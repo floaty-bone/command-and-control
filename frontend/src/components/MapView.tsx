@@ -24,6 +24,7 @@ import {
   SceneTransforms,
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
+  TextureMinificationFilter,
   Transforms,
   UrlTemplateImageryProvider,
   VerticalOrigin,
@@ -157,17 +158,25 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       Cartesian3.subtract(lightDir, Cartesian3.multiplyByScalar(camera.upWC, 0.7, lightOffset), lightDir)
       Cartesian3.normalize(lightDir, light.direction)
     })
-    // One constant level of detail: switching it while moving blurs the view and reloads tiles when it settles.
-    scene.globe.maximumScreenSpaceError = 1.5
-    // Tiles kept beyond the ones in view. Each holds its mesh plus 8 imagery textures (~3-4 MB of
-    // GPU memory), so a large cache grows VRAM as you explore until the GPU starts thrashing.
-    // Revisits stay fast anyway: tiles come back from the service-worker and decoded-height caches.
-    scene.globe.tileCacheSize = 100
+    // Cesium's default. Lower looks crisper but asks for roughly twice the tiles, and the constant
+    // refine-and-evict churn is what shows up as tiles popping in while the camera moves.
+    scene.globe.maximumScreenSpaceError = 2
+    // Tiles kept beyond the ones in view. A view at this error already holds 100-200 of them, so a
+    // cache of 100 evicted tiles that were about to be needed again and re-fetched them on the way
+    // back. Each holds a mesh plus its imagery (~1 MB), so this trades VRAM for far less reloading.
+    scene.globe.tileCacheSize = 384
+    // Load what turning the camera is about to reveal, instead of when it is already on screen.
+    scene.globe.preloadSiblings = true
 
     let moving = false
     camera.moveStart.addEventListener(() => (moving = true))
     camera.moveEnd.addEventListener(() => (moving = false))
-    scene.fog.enabled = false
+    // Fog's tile-loading strategy without the haze: it culls fully fogged terrain and relaxes the
+    // screen-space error with distance, so the horizon stops loading at full detail every time the
+    // camera turns. The factor is raised a little because relief costs more tiles than flat ground.
+    scene.fog.enabled = true
+    scene.fog.renderable = false
+    scene.fog.screenSpaceErrorFactor = 4
     camera.setView({ destination: HOME })
 
     // --- Three.js overlay -------------------------------------------------
@@ -394,23 +403,29 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     const { scene, camera, imageryLayers: layers } = viewer
     layers.removeAll(true)
     for (const l of style.layers) {
+      let provider: ImageryProvider | undefined
       if (!('kind' in l)) {
-        layers.addImageryProvider(
-          new UrlTemplateImageryProvider({
-            url: l.url,
-            subdomains: l.subdomains,
-            credit: l.credit,
-            maximumLevel: l.maxZoom,
-            tilingScheme: new WebMercatorTilingScheme(),
-          }),
-        )
-      } else if (!basemap.terrain) {
-        continue
-      } else {
-        layers.addImageryProvider(
-          streetsProvider(l.tileJson, l.credit, basemap.terrain, EXAGGERATION) as unknown as ImageryProvider,
-        )
+        provider = new UrlTemplateImageryProvider({
+          url: l.url,
+          subdomains: l.subdomains,
+          credit: l.credit,
+          maximumLevel: l.maxZoom,
+          tilingScheme: new WebMercatorTilingScheme(),
+        })
+      } else if (basemap.terrain) {
+        provider = streetsProvider(
+          l.tileJson,
+          l.credit,
+          basemap.terrain,
+          EXAGGERATION,
+        ) as unknown as ImageryProvider
       }
+      if (!provider) continue
+      const layer = layers.addImageryProvider(provider)
+      // Trilinear mipmapping. Cesium's default is plain LINEAR, which has no mip levels to fall
+      // back on, so imagery drawn smaller than its texture — anything distant or oblique — aliases
+      // and the detail crawls around as the camera moves. The tiles are 256px, so mips are cheap.
+      layer.minificationFilter = TextureMinificationFilter.LINEAR_MIPMAP_LINEAR
     }
 
     let removeGridUpdate: (() => void) | undefined
