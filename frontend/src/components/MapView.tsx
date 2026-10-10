@@ -24,7 +24,6 @@ import {
   SceneTransforms,
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
-  TextureMinificationFilter,
   Transforms,
   UrlTemplateImageryProvider,
   VerticalOrigin,
@@ -415,30 +414,25 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     if (!viewer || !style) return
     const { scene, camera, imageryLayers: layers } = viewer
     layers.removeAll(true)
+    // Texture filtering is left alone on purpose: ImageryLayer only accepts NEAREST or LINEAR,
+    // and for power-of-two tiles Cesium already upgrades LINEAR to LINEAR_MIPMAP_LINEAR with
+    // anisotropic filtering internally, so mipmapping is on by default.
     for (const l of style.layers) {
-      let provider: ImageryProvider | undefined
       if (!('kind' in l)) {
-        provider = new UrlTemplateImageryProvider({
-          url: l.url,
-          subdomains: l.subdomains,
-          credit: l.credit,
-          maximumLevel: l.maxZoom,
-          tilingScheme: new WebMercatorTilingScheme(),
-        })
+        layers.addImageryProvider(
+          new UrlTemplateImageryProvider({
+            url: l.url,
+            subdomains: l.subdomains,
+            credit: l.credit,
+            maximumLevel: l.maxZoom,
+            tilingScheme: new WebMercatorTilingScheme(),
+          }),
+        )
       } else if (basemap.terrain) {
-        provider = streetsProvider(
-          l.tileJson,
-          l.credit,
-          basemap.terrain,
-          EXAGGERATION,
-        ) as unknown as ImageryProvider
+        layers.addImageryProvider(
+          streetsProvider(l.tileJson, l.credit, basemap.terrain, EXAGGERATION) as unknown as ImageryProvider,
+        )
       }
-      if (!provider) continue
-      const layer = layers.addImageryProvider(provider)
-      // Trilinear mipmapping. Cesium's default is plain LINEAR, which has no mip levels to fall
-      // back on, so imagery drawn smaller than its texture — anything distant or oblique — aliases
-      // and the detail crawls around as the camera moves. The tiles are 256px, so mips are cheap.
-      layer.minificationFilter = TextureMinificationFilter.LINEAR_MIPMAP_LINEAR
     }
 
     let removeGridUpdate: (() => void) | undefined
