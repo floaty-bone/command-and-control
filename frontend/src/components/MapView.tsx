@@ -7,6 +7,7 @@ import {
   Cartographic,
   Color,
   ColorMaterialProperty,
+  DirectionalLight,
   HeadingPitchRoll,
   TerrainProvider,
   WebMercatorTilingScheme,
@@ -148,10 +149,8 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     if (scene.skyBox) scene.skyBox.show = false
     if (scene.sun) scene.sun.show = false
     if (scene.moon) scene.moon.show = false
-    // No directional light anywhere: the globe is lit uniformly, so a slope reads the same
-    // whichever way it faces. Shape comes from the relief shading drawn into the tiles
-    // (relief.ts), which is aspect-independent for the same reason.
-    scene.globe.enableLighting = false
+    // enableLighting is owned by the style effect below: it depends on whether the style's
+    // relief is baked into its imagery.
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
     if (basemap?.terrain) {
@@ -161,6 +160,17 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
         basemap.terrain.credit,
       ) as unknown as TerrainProvider
     }
+    // Light follows the camera from its upper-left so relief is always shaded.
+    const light = new DirectionalLight({ direction: new Cartesian3(1, 0, 0) })
+    scene.light = light
+    const lightDir = new Cartesian3()
+    const lightOffset = new Cartesian3()
+    const removePreRender = scene.preRender.addEventListener(() => {
+      Cartesian3.clone(camera.directionWC, lightDir)
+      Cartesian3.add(lightDir, Cartesian3.multiplyByScalar(camera.rightWC, 0.7, lightOffset), lightDir)
+      Cartesian3.subtract(lightDir, Cartesian3.multiplyByScalar(camera.upWC, 0.7, lightOffset), lightDir)
+      Cartesian3.normalize(lightDir, light.direction)
+    })
     // Cesium's default. Lower looks crisper but asks for roughly twice the tiles, and the constant
     // refine-and-evict churn is what shows up as tiles popping in while the camera moves.
     scene.globe.maximumScreenSpaceError = 2
@@ -418,6 +428,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       handler.destroy()
       removePostRender()
       removePostUpdate()
+      removePreRender()
       drawOverlay.current = null
       syncAltitude.current = null
       bodies.clear()
@@ -436,6 +447,13 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     if (!viewer || !style) return
     const { scene, camera, imageryLayers: layers } = viewer
     layers.removeAll(true)
+    // Styles whose relief is drawn into the imagery (relief.ts hillshades the street tiles) are
+    // lit evenly: Cesium's own light follows the camera, so it would re-shade the hillshade as
+    // you orbit and leave whichever side faces away too dark to read. Satellite imagery carries
+    // no shading of its own, so it keeps the dynamic light.
+    const bakedRelief = style.layers.some((l) => 'kind' in l && l.kind === 'streets')
+    scene.globe.enableLighting = !bakedRelief
+
     // Texture filtering is left alone on purpose: ImageryLayer only accepts NEAREST or LINEAR,
     // and for power-of-two tiles Cesium already upgrades LINEAR to LINEAR_MIPMAP_LINEAR with
     // anisotropic filtering internally, so mipmapping is on by default.

@@ -5,31 +5,30 @@
 export const TILE = 256
 
 const EARTH_CIRCUMFERENCE = 40_075_016.686
+// Sun from the north-west, 45° up: the cartographic convention, so slopes read as raised, not sunken.
+const SUN_E = -0.5
+const SUN_N = 0.5
+const SUN_UP = Math.SQRT1_2
 
 /**
- * There is no sun. Relief is shaded from two measures that depend only on the shape of the
- * ground, never on which way it faces, so every flank of a ridge is drawn identically and
- * nothing is left in the dark:
+ * Wrap lighting — (dot + 1) / 2 rather than max(0, dot).
  *
- *  - steepness darkens, separating flanks from level ground;
- *  - local form lightens convex ground and darkens hollows. Steepness alone cannot tell a
- *    ridge crest from a valley floor — both are flat — so this is what keeps topography
- *    legible once a light direction is gone.
+ * Clamping at the terminator collapses every slope steeper than the sun's grazing angle onto
+ * one flat black, so a whole hillside facing away from the sun carries no readable shape at
+ * all. Wrapping keeps those slopes separating by steepness while leaving the sunlit side
+ * arithmetically identical, which is what lets both sides of a ridge be read at once.
  */
-// Local form carries most of the signal, so it is weighted above raw steepness. These are
-// measured against real High Atlas tiles rather than guessed: the aim is that nothing crushes
-// to black, ridges brighten without clipping, and the spread stays as wide as a sun hillshade's.
-const STEEP_DARKEN = 0.2 // max alpha of black on the steepest ground
-const FORM_LIGHTEN = 0.44 // max alpha of white on ridges and spurs
-const FORM_DARKEN = 0.48 // max alpha of black in gullies and basins
-// Texels out to which ground is compared against its surroundings to judge convexity. Small
-// enough to pick out individual spurs and gullies, wide enough not to just echo the gradient.
-const FORM_RADIUS = 6
-const FORM_GAIN = 1.4 // real terrain only swings this measure a fraction of its range
-// Steepness that counts as fully steep, as a slope tangent. Mountain terrain sits near the top
-// of its range: measured across these tiles the 95th percentile is ~2.17, and a lower ceiling
-// saturates the median pixel, which flattens the whole tile to one tone.
-const STEEP_FULL = 2.2
+const FLAT = (SUN_UP + 1) / 2 // value over level ground, which stays untinted
+const LIT_SPAN = 1 - FLAT // brightest case: a 45° slope square to the sun
+// Darkest case worth scaling to: a slope of MAX_SLOPE facing directly away. The sun's
+// horizontal component equals SUN_UP here, so the unit normal's dot product is
+// SUN_UP * (cos - sin). Steeper ground is rare at 30 m sampling and simply clamps.
+const MAX_SLOPE = Math.PI / 3
+const SHADE_SPAN = FLAT - (1 + SUN_UP * (Math.cos(MAX_SLOPE) - Math.sin(MAX_SLOPE))) / 2
+// Balanced so neither side of a ridge is crushed: shadows stay off pure black on a dark
+// basemap, and highlights carry a little more weight to compensate.
+const HIGHLIGHT = 0.26 // max alpha of white on sunlit slopes
+const SHADOW = 0.45 // max alpha of black on shaded slopes
 
 /**
  * Shades `pixels` (TILE x TILE RGBA, modified in place) with hillshading from `dem`.
@@ -77,40 +76,22 @@ export function shadeRelief(
     const k = exaggeration / (2 * metresPerTexel)
     const sy = oy + (row + 0.5) * step - 0.5
 
-    const r = FORM_RADIUS * step
-    // Scales a height difference across the ring into the same units as the gradient below.
-    const formK = (2 * k) / FORM_RADIUS
-
     for (let col = 0; col < TILE; col++) {
       const sx = ox + (col + 0.5) * step - 0.5
-      const h = height(sx, sy)
-      if (h <= 0) continue // sea: leave flat
+      if (height(sx, sy) <= 0) continue // sea: leave flat
+      // Surface normal from central differences (y grows southward in the tile).
+      const nx = -(height(sx + step, sy) - height(sx - step, sy)) * k
+      const ny = (height(sx, sy + step) - height(sx, sy - step)) * k
+      const dot = (nx * SUN_E + ny * SUN_N + SUN_UP) / Math.sqrt(nx * nx + ny * ny + 1)
 
-      // Steepness, from central differences (y grows southward in the tile). Only the
-      // magnitude is used, so the direction of the slope never affects the result.
-      const gx = (height(sx + step, sy) - height(sx - step, sy)) * k
-      const gy = (height(sx, sy + step) - height(sx, sy - step)) * k
-      const steep = Math.min(1, Math.sqrt(gx * gx + gy * gy) / STEEP_FULL)
-
-      // Local form: this point against the mean of a ring around it. Above its surroundings
-      // is convex, below is a hollow.
-      const ring =
-        (height(sx + r, sy) +
-          height(sx - r, sy) +
-          height(sx, sy + r) +
-          height(sx, sy - r) +
-          height(sx + r, sy + r) +
-          height(sx - r, sy - r) +
-          height(sx + r, sy - r) +
-          height(sx - r, sy + r)) /
-        8
-      const form = Math.max(-1, Math.min(1, (h - ring) * formK * FORM_GAIN))
-
-      const lighten = Math.max(0, form) * FORM_LIGHTEN
-      const darken = steep * STEEP_DARKEN + Math.max(0, -form) * FORM_DARKEN
-      const net = lighten - darken
-      const tint = net >= 0 ? 255 : 0
-      const a = strength * Math.min(1, Math.abs(net))
+      // White on lit slopes, black on shaded ones, nothing on flat ground.
+      const d = (dot + 1) / 2 - FLAT
+      const tint = d >= 0 ? 255 : 0
+      const a =
+        strength *
+        (d >= 0
+          ? Math.min(1, d / LIT_SPAN) * HIGHLIGHT
+          : Math.min(1, -d / SHADE_SPAN) * SHADOW)
       const i = (row * TILE + col) * 4
       pixels[i] += (tint - pixels[i]) * a
       pixels[i + 1] += (tint - pixels[i + 1]) * a
