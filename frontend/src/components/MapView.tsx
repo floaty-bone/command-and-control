@@ -14,7 +14,6 @@ import {
   EllipsoidalOccluder,
   Ellipsoid,
   HeightReference,
-  ImageryLayer,
   type ImageryProvider,
   Ion,
   LabelStyle,
@@ -36,7 +35,7 @@ import type { Asset } from '../data/assets'
 import { MarkerOverlay, type ProjectedMarker } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle } from '../map/basemap'
-import { nightProvider, streetsProvider } from '../map/WorkerImageryProvider'
+import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrainGrid } from '../map/TerrainGrid'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { COLORS } from '../lib/tokens'
@@ -405,15 +404,12 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
             tilingScheme: new WebMercatorTilingScheme(),
           }),
         )
-      } else if (l.kind === 'streets') {
-        if (!basemap.terrain) continue
+      } else if (!basemap.terrain) {
+        continue
+      } else {
         layers.addImageryProvider(
           streetsProvider(l.tileJson, l.credit, basemap.terrain, EXAGGERATION) as unknown as ImageryProvider,
         )
-      } else {
-        // Takes over where the night imagery runs out (terrain level N draws imagery level ~N+1).
-        const provider = nightProvider(l.tileJson, l.credit, l.lights, l.day) as unknown as ImageryProvider
-        layers.add(new ImageryLayer(provider, { minimumTerrainLevel: l.lights.maxZoom }))
       }
     }
 

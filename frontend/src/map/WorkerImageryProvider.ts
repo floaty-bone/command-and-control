@@ -92,31 +92,3 @@ export function streetsProvider(
   })
 }
 
-/** Close-up night view (nightLights.ts) from measured night lights, streets and day imagery. */
-export function nightProvider(
-  tileJson: string,
-  credit: string,
-  lights: { url: string; maxZoom: number },
-  day: { url: string; maxZoom: number },
-) {
-  const vectors = vectorTiles(tileJson)
-  return new WorkerImageryProvider(credit, (x, y, z) => {
-    const template = vectors()
-    if (!template) return undefined
-    const vector = tileUrl(template, x, y, z, VECTOR_MAX_LEVEL)
-    const light = tileUrl(lights.url, x, y, z, lights.maxZoom)
-    const photo = tileUrl(day.url, x, y, z, day.maxZoom)
-    return {
-      kind: 'night',
-      x,
-      y,
-      z,
-      vectorUrl: vector.url,
-      vectorDepth: vector.depth,
-      lightsUrl: light.url,
-      lightsDepth: light.depth,
-      dayUrl: photo.url,
-      dayDepth: photo.depth,
-    }
-  })
-}

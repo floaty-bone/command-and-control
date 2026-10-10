@@ -3,7 +3,8 @@ import type { MapStyle } from '../map/basemap'
 
 const KEY = 'map-style'
 
-const STYLES: readonly string[] = ['satellite', 'night', 'dark'] satisfies MapStyle[]
+// A style that is no longer offered (an old saved "night") falls back to satellite.
+const STYLES: readonly string[] = ['satellite', 'dark'] satisfies MapStyle[]
 
 function load(): MapStyle {
   try {

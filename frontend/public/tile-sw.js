@@ -2,7 +2,7 @@
 // Only z/x/y tile URLs from known tile hosts are cached; everything else passes through.
 const CACHE = 'map-tiles-v1'
 const MAX_ENTRIES = 12000
-const HOSTS = ['services.arcgisonline.com', 's3.amazonaws.com', 'tiles.openfreemap.org', 'gibs.earthdata.nasa.gov']
+const HOSTS = ['services.arcgisonline.com', 's3.amazonaws.com', 'tiles.openfreemap.org']
 const TILE_PATH = /\/\d+\/\d+\/\d+(\.[a-z0-9]+)?$/i
 
 let writes = 0

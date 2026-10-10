@@ -1,7 +1,6 @@
 // Heavy tile work (fetch, image decode, map rendering) runs here, off the main thread.
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
-import { drawNight } from './nightLights'
 import { shadeRelief, TILE } from './relief'
 import { drawStreets } from './streets'
 
@@ -29,24 +28,9 @@ export interface StreetsRequest {
   exaggeration: number
 }
 
-/** A close-up night tile: measured night light placed on streets, over a moonlit day photo. */
-export interface NightRequest {
-  kind: 'night'
-  id: number
-  x: number
-  y: number
-  z: number
-  vectorUrl: string
-  vectorDepth: number
-  lightsUrl: string
-  lightsDepth: number
-  dayUrl: string
-  dayDepth: number
-}
-
-export type WorkerRequest = TerrainRequest | StreetsRequest | NightRequest
+export type WorkerRequest = TerrainRequest | StreetsRequest
 /** A rendered-tile request, before the client assigns its id. */
-export type TileJob = Omit<StreetsRequest, 'id'> | Omit<NightRequest, 'id'>
+export type TileJob = Omit<StreetsRequest, 'id'>
 
 export type WorkerResponse =
   | { id: number; heights: Float32Array }
@@ -123,17 +107,6 @@ async function streets(req: StreetsRequest) {
   return pixels
 }
 
-async function night(req: NightRequest) {
-  const [tile, lights, day] = await Promise.all([
-    loadVectorTile(req.vectorUrl),
-    loadPixels(req.lightsUrl, req.x, req.y, req.lightsDepth),
-    loadPixels(req.dayUrl, req.x, req.y, req.dayDepth).catch(() => null),
-  ])
-  drawCanvas ??= new OffscreenCanvas(TILE, TILE)
-  const pixels = drawNight(context(drawCanvas), day, lights, tile, req.x, req.y, req.z, req.vectorDepth)
-  return new ImageData(pixels, TILE, TILE)
-}
-
 scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   const req = e.data
   try {
@@ -141,7 +114,7 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const heights = await terrain(req)
       scope.postMessage({ id: req.id, heights } satisfies WorkerResponse, [heights.buffer])
     } else {
-      const pixels = req.kind === 'streets' ? await streets(req) : await night(req)
+      const pixels = await streets(req)
       // Cesium uploads imagery bitmaps pre-flipped (WebGL can't flip ImageBitmaps itself; its own
       // tile loader requests them the same way), so an unflipped tile would show upside down.
       const image = await createImageBitmap(pixels, { imageOrientation: 'flipY' })

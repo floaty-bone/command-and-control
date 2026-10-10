@@ -3,7 +3,7 @@
  * everything provider-specific lives in this file, so switching to a
  * self-hosted tile pipeline later means adding one entry here.
  */
-export type MapStyle = 'satellite' | 'night' | 'dark'
+export type MapStyle = 'satellite' | 'dark'
 
 /** An XYZ raster tile layer. */
 export interface TileLayer {
@@ -21,19 +21,7 @@ export interface StreetsLayer {
   credit: string
 }
 
-/**
- * Close-up night view (nightLights.ts) from `lights` imagery, streets from `tileJson`, and a
- * moonlit `day` photo. Shown only past the last level of `lights`, which shows below that.
- */
-export interface NightDetailLayer {
-  kind: 'night'
-  tileJson: string
-  credit: string
-  lights: TileLayer
-  day: TileLayer
-}
-
-export type Layer = TileLayer | StreetsLayer | NightDetailLayer
+export type Layer = TileLayer | StreetsLayer
 
 export interface StyleLayers {
   /** Bottom to top. */
@@ -61,22 +49,6 @@ const DAY_IMAGERY: TileLayer = {
   credit: 'Imagery © Esri, Maxar, Earthstar Geographics',
 }
 
-// Earth at night: NASA's VIIRS Black Marble composite, real satellite imagery of city lights.
-// Keyless (NASA GIBS); its ~500 m resolution ends at z8.
-const NIGHT_LIGHTS: TileLayer = {
-  url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
-  maxZoom: 8,
-  credit: 'Night imagery: NASA Earth Observatory / NOAA NGDC (VIIRS Black Marble)',
-}
-
-const NIGHT_DETAIL: NightDetailLayer = {
-  kind: 'night',
-  tileJson: OPENFREEMAP,
-  credit: OSM_CREDIT,
-  lights: NIGHT_LIGHTS,
-  day: DAY_IMAGERY,
-}
-
 const PLACES: TileLayer = {
   url: `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`,
   maxZoom: 19,
@@ -89,7 +61,6 @@ const SOURCES: Record<string, () => Basemap | null> = {
     id: 'open-dev',
     styles: {
       satellite: { layers: [DAY_IMAGERY, PLACES] },
-      night: { layers: [NIGHT_LIGHTS, NIGHT_DETAIL, PLACES] },
       dark: {
         layers: [
           { kind: 'streets', tileJson: OPENFREEMAP, credit: OSM_CREDIT },
@@ -113,7 +84,6 @@ const SOURCES: Record<string, () => Basemap | null> = {
             satellite: {
               layers: [{ url: `https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}.jpg?key=${MAPTILER_KEY}`, maxZoom: 19, credit: '© MapTiler © OpenStreetMap contributors' }],
             },
-            night: { layers: [NIGHT_LIGHTS, NIGHT_DETAIL] },
             dark: {
               layers: [{ url: `https://api.maptiler.com/maps/dataviz-dark/256/{z}/{x}/{y}.png?key=${MAPTILER_KEY}`, maxZoom: 19, credit: '© MapTiler © OpenStreetMap contributors' }],
             },
