@@ -101,6 +101,11 @@ export default function ThreeMapView({ assets, selectedId, onSelect }: Props) {
     const camera = new THREE.PerspectiveCamera(55, 1, 1, 50_000)
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // setSize(..., false) below only sets the drawing-buffer resolution, not CSS size —
+    // without this the bare <canvas> falls back to its 300×150 default box.
+    renderer.domElement.style.width = '100%'
+    renderer.domElement.style.height = '100%'
+    renderer.domElement.style.display = 'block'
     container.appendChild(renderer.domElement)
 
     const sun = new THREE.DirectionalLight(0xffffff, 2.2)
@@ -162,7 +167,7 @@ export default function ThreeMapView({ assets, selectedId, onSelect }: Props) {
         }
       }
     }
-    load()
+    load().catch((err) => console.error('[ThreeMapView] tile load failed', err))
 
     function project(lon: number, lat: number) {
       const t = lonLatToTile(lon, lat, ZOOM)
