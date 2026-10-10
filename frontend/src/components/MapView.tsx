@@ -149,8 +149,8 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     if (scene.skyBox) scene.skyBox.show = false
     if (scene.sun) scene.sun.show = false
     if (scene.moon) scene.moon.show = false
-    // enableLighting is owned by the style effect below: it depends on whether the style's
-    // relief is baked into its imagery.
+    // Lit by the camera-following light set up below, in every style.
+    scene.globe.enableLighting = true
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
     if (basemap?.terrain) {
@@ -447,13 +447,6 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     if (!viewer || !style) return
     const { scene, camera, imageryLayers: layers } = viewer
     layers.removeAll(true)
-    // Styles whose relief is drawn into the imagery (relief.ts hillshades the street tiles) are
-    // lit evenly: Cesium's own light follows the camera, so it would re-shade the hillshade as
-    // you orbit and leave whichever side faces away too dark to read. Satellite imagery carries
-    // no shading of its own, so it keeps the dynamic light.
-    const bakedRelief = style.layers.some((l) => 'kind' in l && l.kind === 'streets')
-    scene.globe.enableLighting = !bakedRelief
-
     // Texture filtering is left alone on purpose: ImageryLayer only accepts NEAREST or LINEAR,
     // and for power-of-two tiles Cesium already upgrades LINEAR to LINEAR_MIPMAP_LINEAR with
     // anisotropic filtering internally, so mipmapping is on by default.
