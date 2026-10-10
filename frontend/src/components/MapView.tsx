@@ -160,17 +160,57 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
         basemap.terrain.credit,
       ) as unknown as TerrainProvider
     }
-    // Light follows the camera from its upper-left so relief is always shaded.
+    // The light turns with the camera, but its height above the ground no longer does: only the
+    // bearing follows the view, and the light stays SUN_ELEVATION above the local horizon. That
+    // keeps level ground at a constant brightness instead of varying with camera pitch.
+    const SUN_ELEVATION = CesiumMath.toRadians(55)
+    const SUN_UP = Math.sin(SUN_ELEVATION)
+    const SUN_OUT = Math.cos(SUN_ELEVATION)
+    const SHOULDER = 0.45 // how far round to the camera's left the light sits
+
     const light = new DirectionalLight({ direction: new Cartesian3(1, 0, 0) })
     scene.light = light
-    const lightDir = new Cartesian3()
-    const lightOffset = new Cartesian3()
+    const up = new Cartesian3()
+    const bearing = new Cartesian3()
+    const sideways = new Cartesian3()
+    const lightScratch = new Cartesian3()
+    /** Component of `v` lying in the tangent plane, i.e. with its vertical part removed. */
+    const flatten = (v: Cartesian3, result: Cartesian3) =>
+      Cartesian3.subtract(v, Cartesian3.multiplyByScalar(up, Cartesian3.dot(v, up), lightScratch), result)
+
     const removePreRender = scene.preRender.addEventListener(() => {
-      Cartesian3.clone(camera.directionWC, lightDir)
-      Cartesian3.add(lightDir, Cartesian3.multiplyByScalar(camera.rightWC, 0.7, lightOffset), lightDir)
-      Cartesian3.subtract(lightDir, Cartesian3.multiplyByScalar(camera.upWC, 0.7, lightOffset), lightDir)
-      Cartesian3.normalize(lightDir, light.direction)
+      // Local vertical where the camera is.
+      if (!Ellipsoid.WGS84.geodeticSurfaceNormal(camera.positionWC, up)) {
+        Cartesian3.normalize(camera.positionWC, up)
+      }
+      // Bearing of the view along the ground. Looking straight down leaves nothing to project,
+      // so the camera's own up vector gives the bearing instead.
+      flatten(camera.directionWC, bearing)
+      if (Cartesian3.magnitudeSquared(bearing) < 1e-6) flatten(camera.upWC, bearing)
+      Cartesian3.normalize(bearing, bearing)
+      flatten(camera.rightWC, sideways)
+      Cartesian3.normalize(sideways, sideways)
+      Cartesian3.add(bearing, Cartesian3.multiplyByScalar(sideways, SHOULDER, lightScratch), bearing)
+      Cartesian3.normalize(bearing, bearing)
+
+      // Travels away from the camera and downwards: the light comes from over the viewer's
+      // shoulder, high up, never side-on to the ground.
+      Cartesian3.multiplyByScalar(bearing, SUN_OUT, light.direction)
+      Cartesian3.subtract(
+        light.direction,
+        Cartesian3.multiplyByScalar(up, SUN_UP, lightScratch),
+        light.direction,
+      )
+      Cartesian3.normalize(light.direction, light.direction)
     })
+    // This is what made some angles look pitch black. Terrain lighting is
+    // clamp(diffuse * lambertDiffuseMultiplier + vertexShadowDarkness, 0, 1), so the darkness term
+    // is an ambient floor that applies from every direction — and Cesium defaults it to 0.3 against
+    // a 0.9 multiplier. Anything facing away from the light therefore sat at 30% brightness, which
+    // on an already-dark tile is black. The floor is now 0.62, and the multiplier makes up the rest
+    // so full light still lands exactly on 1 without clipping.
+    scene.globe.vertexShadowDarkness = 0.62
+    scene.globe.lambertDiffuseMultiplier = 0.38
     // Cesium's default. Lower looks crisper but asks for roughly twice the tiles, and the constant
     // refine-and-evict churn is what shows up as tiles popping in while the camera moves.
     scene.globe.maximumScreenSpaceError = 2
