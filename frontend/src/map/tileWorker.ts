@@ -64,11 +64,21 @@ async function loadPixels(url: string, x: number, y: number, depth: number, raw 
   return ctx.getImageData(0, 0, TILE, TILE).data
 }
 
-/** Elevations (metres) of a whole Terrarium tile: height = R*256 + G + B/256 - 32768. */
+/**
+ * Elevations (metres) of a whole Terrarium tile: height = R*256 + G + B/256 - 32768. Clamped at
+ * 0: the source has no water mask, so sea pixels decode as noisy bathymetry/encoding error
+ * rather than a clean zero, and that noise was going straight into the terrain mesh (visible as
+ * bulges on open water) as well as into the hillshade. Flattening it here, once, at the only
+ * place every consumer reads elevation from, means the globe never has to build or light terrain
+ * detail that doesn't exist, instead of each caller separately special-casing "treat <= 0 as sea".
+ */
 async function decodeElevation(url: string) {
   const px = await loadPixels(url, 0, 0, 0, true)
   const dem = new Float32Array(TILE * TILE)
-  for (let i = 0; i < dem.length; i++) dem[i] = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768
+  for (let i = 0; i < dem.length; i++) {
+    const h = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768
+    dem[i] = h > 0 ? h : 0
+  }
   return dem
 }
 

@@ -25,10 +25,28 @@ const LIT_SPAN = 1 - FLAT // brightest case: a 45° slope square to the sun
 // SUN_UP * (cos - sin). Steeper ground is rare at 30 m sampling and simply clamps.
 const MAX_SLOPE = Math.PI / 3
 const SHADE_SPAN = FLAT - (1 + SUN_UP * (Math.cos(MAX_SLOPE) - Math.sin(MAX_SLOPE))) / 2
-// Balanced so neither side of a ridge is crushed: shadows stay off pure black on a dark
-// basemap, and highlights carry a little more weight to compensate.
-const HIGHLIGHT = 0.26 // max alpha of white on sunlit slopes
-const SHADOW = 0.45 // max alpha of black on shaded slopes
+// LAND (streets.ts) is a dark grey again, so highlights have most of the room to climb toward
+// white, while shadows (already close to black) need a bit more alpha to read as darkening
+// rather than just blending into the base.
+const HIGHLIGHT = 0.36 // max alpha of white on sunlit slopes
+const SHADOW = 0.48 // max alpha of black on shaded slopes
+
+/** A bilinear sampler over a TILE x TILE `dem`, clamped at the edges. */
+function sampler(dem: Float32Array) {
+  return (sx: number, sy: number) => {
+    sx = Math.min(TILE - 1, Math.max(0, sx))
+    sy = Math.min(TILE - 1, Math.max(0, sy))
+    const x0 = Math.floor(sx)
+    const y0 = Math.floor(sy)
+    const x1 = Math.min(TILE - 1, x0 + 1)
+    const y1 = Math.min(TILE - 1, y0 + 1)
+    const fx = sx - x0
+    const fy = sy - y0
+    const top = dem[y0 * TILE + x0] * (1 - fx) + dem[y0 * TILE + x1] * fx
+    const bottom = dem[y1 * TILE + x0] * (1 - fx) + dem[y1 * TILE + x1] * fx
+    return top * (1 - fy) + bottom * fy
+  }
+}
 
 /**
  * Shades `pixels` (TILE x TILE RGBA, modified in place) with hillshading from `dem`.
@@ -56,19 +74,7 @@ export function shadeRelief(
   const strength = Math.min(1, Math.max(0, (17 - z) / 4))
   if (strength === 0) return
 
-  const height = (sx: number, sy: number) => {
-    sx = Math.min(TILE - 1, Math.max(0, sx))
-    sy = Math.min(TILE - 1, Math.max(0, sy))
-    const x0 = Math.floor(sx)
-    const y0 = Math.floor(sy)
-    const x1 = Math.min(TILE - 1, x0 + 1)
-    const y1 = Math.min(TILE - 1, y0 + 1)
-    const fx = sx - x0
-    const fy = sy - y0
-    const top = dem[y0 * TILE + x0] * (1 - fx) + dem[y0 * TILE + x1] * fx
-    const bottom = dem[y1 * TILE + x0] * (1 - fx) + dem[y1 * TILE + x1] * fx
-    return top * (1 - fy) + bottom * fy
-  }
+  const height = sampler(dem)
 
   for (let row = 0; row < TILE; row++) {
     const lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + (row + 0.5) / TILE)) / n)))

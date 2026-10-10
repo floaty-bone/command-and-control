@@ -26,8 +26,6 @@ export type Layer = TileLayer | StreetsLayer
 export interface StyleLayers {
   /** Bottom to top. */
   layers: Layer[]
-  /** Drape a wireframe grid over the terrain. */
-  grid?: boolean
 }
 
 export interface Basemap {
@@ -66,7 +64,6 @@ const SOURCES: Record<string, () => Basemap | null> = {
           { kind: 'streets', tileJson: OPENFREEMAP, credit: OSM_CREDIT },
           { url: `${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, maxZoom: 16, credit: 'Labels © Esri' },
         ],
-        grid: true,
       },
     },
     terrain: {

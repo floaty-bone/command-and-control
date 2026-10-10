@@ -39,7 +39,6 @@ import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
 import { warmTileCache } from '../map/prefetch'
 import { streetsProvider } from '../map/WorkerImageryProvider'
-import { TerrainGrid } from '../map/TerrainGrid'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { COLORS } from '../lib/tokens'
 import './MapView.css'
@@ -60,6 +59,16 @@ interface Props {
 
 // High Atlas, around Imlil (south of Marrakech, Morocco).
 const HOME = Rectangle.fromDegrees(-8.2, 30.85, -7.6, 31.25)
+// An oblique camera framing HOME, not a straight top-down fit to the rectangle (what
+// `destination: HOME` on its own gives you): looking straight down from altitude, the relief
+// barely occupies any depth relative to the viewing distance, so perspective convergence is
+// nearly invisible and the scene reads as flat/orthographic no matter the projection. Tilting the
+// camera and bringing it in closer is what actually makes it look like a 3D perspective view.
+const HOME_CENTER = Rectangle.center(HOME)
+const HOME_VIEW = {
+  destination: Cartesian3.fromDegrees(CesiumMath.toDegrees(HOME_CENTER.longitude), CesiumMath.toDegrees(HOME_CENTER.latitude) - 0.75, 150_000),
+  orientation: { heading: 0, pitch: CesiumMath.toRadians(-38), roll: 0 },
+}
 const EXAGGERATION = 1.5
 
 // Tiles pulled onto disk up front (see map/prefetch.ts). Detail narrows as it deepens:
@@ -119,7 +128,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
   useImperativeHandle(ref, () => ({
     zoomIn: () => viewerRef.current?.camera.zoomIn(viewerRef.current.camera.positionCartographic.height * 0.4),
     zoomOut: () => viewerRef.current?.camera.zoomOut(viewerRef.current.camera.positionCartographic.height * 0.6),
-    reset: () => viewerRef.current?.camera.flyTo({ destination: HOME, duration: 1.2 }),
+    reset: () => viewerRef.current?.camera.flyTo({ ...HOME_VIEW, duration: 1.2 }),
   }))
 
   useEffect(() => {
@@ -292,7 +301,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     scene.fog.enabled = true
     scene.fog.renderable = false
     scene.fog.screenSpaceErrorFactor = 4
-    camera.setView({ destination: HOME })
+    camera.setView(HOME_VIEW)
 
     // --- Three.js overlay -------------------------------------------------
     const overlay = new MarkerOverlay(overlayRef.current!)
@@ -663,7 +672,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     const viewer = viewerRef.current
     const style = basemap?.styles[mapStyle]
     if (!viewer || !style) return
-    const { scene, camera, imageryLayers: layers } = viewer
+    const { scene, imageryLayers: layers } = viewer
     layers.removeAll(true)
     // Texture filtering is left alone on purpose: ImageryLayer only accepts NEAREST or LINEAR,
     // and for power-of-two tiles Cesium already upgrades LINEAR to LINEAR_MIPMAP_LINEAR with
@@ -686,14 +695,6 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       }
     }
 
-    let removeGridUpdate: (() => void) | undefined
-    let grid: TerrainGrid | undefined
-    if (style.grid) {
-      grid = new TerrainGrid()
-      scene.globe.material = grid.material
-      removeGridUpdate = scene.preRender.addEventListener(() => grid!.update(camera))
-    }
-
     // Pull this style's tiles onto disk so exploring the area does not wait on the network.
     const stopWarming = warmTileCache({
       layers: style.layers.filter((l): l is TileLayer => !('kind' in l)),
@@ -704,9 +705,6 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     scene.requestRender()
     return () => {
       stopWarming()
-      removeGridUpdate?.()
-      if (grid && !viewer.isDestroyed()) scene.globe.material = undefined
-      grid?.destroy()
     }
   }, [mapStyle])
 
