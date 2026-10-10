@@ -1,0 +1,453 @@
+import '../cesium-setup'
+import {
+  BoundingSphere,
+  Camera,
+  Cartesian2,
+  Cartesian3,
+  Cartographic,
+  Color,
+  ColorMaterialProperty,
+  DirectionalLight,
+  HeadingPitchRoll,
+  TerrainProvider,
+  WebMercatorTilingScheme,
+  EllipsoidalOccluder,
+  Ellipsoid,
+  HeightReference,
+  ImageryLayer,
+  type ImageryProvider,
+  Ion,
+  LabelStyle,
+  Math as CesiumMath,
+  NearFarScalar,
+  PolylineDashMaterialProperty,
+  Rectangle,
+  SceneTransforms,
+  ScreenSpaceEventHandler,
+  ScreenSpaceEventType,
+  Transforms,
+  UrlTemplateImageryProvider,
+  VerticalOrigin,
+  Viewer,
+} from 'cesium'
+import 'cesium/Build/Cesium/Widgets/widgets.css'
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import type { Asset } from '../data/assets'
+import { MarkerOverlay, type ProjectedMarker } from '../lib/MarkerOverlay'
+import { setCursor } from '../lib/cursorStore'
+import { getBasemap, type MapStyle } from '../map/basemap'
+import { nightProvider, streetsProvider } from '../map/WorkerImageryProvider'
+import { TerrainGrid } from '../map/TerrainGrid'
+import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
+import { COLORS } from '../lib/tokens'
+import './MapView.css'
+
+export interface MapHandle {
+  zoomIn: () => void
+  zoomOut: () => void
+  reset: () => void
+}
+
+interface Props {
+  assets: Asset[]
+  selectedId: string | null
+  onSelect: (id: string | null) => void
+  mapStyle: MapStyle
+  ref?: Ref<MapHandle>
+}
+
+// High Atlas, around Imlil (south of Marrakech, Morocco).
+const HOME = Rectangle.fromDegrees(-8.2, 30.85, -7.6, 31.25)
+const EXAGGERATION = 1.5
+const basemap = getBasemap()
+const STATUS_COLOR = { active: COLORS.green, idle: COLORS.secondary, alert: COLORS.red }
+
+Camera.DEFAULT_VIEW_RECTANGLE = HOME
+Camera.DEFAULT_VIEW_FACTOR = 0
+Ion.defaultAccessToken = ''
+
+export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }: Props) {
+  const mapRef = useRef<HTMLDivElement>(null)
+  const overlayRef = useRef<HTMLCanvasElement>(null)
+  const viewerRef = useRef<Viewer | null>(null)
+  const drawOverlay = useRef<(() => void) | null>(null)
+
+  // Latest props for the render loop and event handlers, without re-creating the viewer.
+  const live = useRef({ assets, selectedId, onSelect })
+  const syncAltitude = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    live.current = { assets, selectedId, onSelect }
+    // The fleet moved or the selection changed: only the marker layer needs redrawing.
+    drawOverlay.current?.()
+    syncAltitude.current?.()
+  })
+
+  useImperativeHandle(ref, () => ({
+    zoomIn: () => viewerRef.current?.camera.zoomIn(viewerRef.current.camera.positionCartographic.height * 0.4),
+    zoomOut: () => viewerRef.current?.camera.zoomOut(viewerRef.current.camera.positionCartographic.height * 0.6),
+    reset: () => viewerRef.current?.camera.flyTo({ destination: HOME, duration: 1.2 }),
+  }))
+
+  useEffect(() => {
+    const viewer = new Viewer(mapRef.current!, {
+      baseLayer: false,
+      baseLayerPicker: false,
+      geocoder: false,
+      homeButton: false,
+      sceneModePicker: false,
+      navigationHelpButton: false,
+      animation: false,
+      timeline: false,
+      fullscreenButton: false,
+      infoBox: false,
+      selectionIndicator: false,
+      requestRenderMode: true,
+      maximumRenderTimeChange: Infinity,
+      useDefaultRenderLoop: false, // our own loop below caps the frame rate
+      // Render at the display's native pixel density (resolutionScale stays 1: it multiplies
+      // devicePixelRatio, so anything higher supersamples) with MSAA for clean edges.
+      useBrowserRecommendedResolution: false,
+      msaaSamples: 4,
+      // Nothing on the map is translucent: skip the OIT buffers and passes.
+      orderIndependentTranslucency: false,
+      // Cesium draws into its own MSAA framebuffer; a multisampled canvas would only add a second resolve.
+      contextOptions: { webgl: { antialias: false } },
+    })
+    viewerRef.current = viewer
+    const { scene, camera } = viewer
+
+    // Render at most 60 fps, whatever the display's refresh rate, to keep the GPU cool.
+    // (Cesium's targetFrameRate drops frames on 60 Hz screens: vsync jitter makes some
+    // frames arrive a hair under 1/60 s.) The 1 ms slack absorbs that jitter, and
+    // scheduling against `next` keeps an even 60 on 120 and 144 Hz screens too.
+    const FRAME_MS = 1000 / 60
+    let next = 0
+    let raf = requestAnimationFrame(function loop(t) {
+      raf = requestAnimationFrame(loop)
+      if (t < next - 1) return
+      next = Math.max(next, t - FRAME_MS) + FRAME_MS
+      viewer.resize()
+      viewer.render()
+    })
+
+    scene.backgroundColor = Color.fromCssColorString('#1c1c1e')
+    scene.globe.baseColor = Color.fromCssColorString('#2c2c2e')
+    scene.globe.showGroundAtmosphere = false
+    if (scene.skyAtmosphere) scene.skyAtmosphere.show = false
+    if (scene.skyBox) scene.skyBox.show = false
+    if (scene.sun) scene.sun.show = false
+    if (scene.moon) scene.moon.show = false
+    scene.globe.enableLighting = true
+    scene.globe.dynamicAtmosphereLighting = false
+    scene.verticalExaggeration = EXAGGERATION
+    if (basemap?.terrain) {
+      scene.terrainProvider = new TerrariumTerrainProvider(
+        basemap.terrain.tileUrl,
+        basemap.terrain.maxZoom,
+        basemap.terrain.credit,
+      ) as unknown as TerrainProvider
+    }
+    // Light follows the camera from its upper-left so relief is always shaded.
+    const light = new DirectionalLight({ direction: new Cartesian3(1, 0, 0) })
+    scene.light = light
+    const lightDir = new Cartesian3()
+    const lightOffset = new Cartesian3()
+    const removePreRender = scene.preRender.addEventListener(() => {
+      Cartesian3.clone(camera.directionWC, lightDir)
+      Cartesian3.add(lightDir, Cartesian3.multiplyByScalar(camera.rightWC, 0.7, lightOffset), lightDir)
+      Cartesian3.subtract(lightDir, Cartesian3.multiplyByScalar(camera.upWC, 0.7, lightOffset), lightDir)
+      Cartesian3.normalize(lightDir, light.direction)
+    })
+    // One constant level of detail: switching it while moving blurs the view and reloads tiles when it settles.
+    scene.globe.maximumScreenSpaceError = 1.5
+    // Tiles kept beyond the ones in view. Each holds its mesh plus 8 imagery textures (~3-4 MB of
+    // GPU memory), so a large cache grows VRAM as you explore until the GPU starts thrashing.
+    // Revisits stay fast anyway: tiles come back from the service-worker and decoded-height caches.
+    scene.globe.tileCacheSize = 100
+
+    let moving = false
+    camera.moveStart.addEventListener(() => (moving = true))
+    camera.moveEnd.addEventListener(() => (moving = false))
+    scene.fog.enabled = false
+    camera.setView({ destination: HOME })
+
+    // --- Three.js overlay -------------------------------------------------
+    const overlay = new MarkerOverlay(overlayRef.current!)
+    const resize = () => {
+      const { clientWidth: w, clientHeight: h } = mapRef.current!
+      overlay.resize(w, h)
+      scene.requestRender()
+    }
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(mapRef.current!)
+
+    const scratch = new Cartesian3()
+    const winScratch = new Cartesian2()
+    const boundsScratch = new BoundingSphere()
+    const occluder = new EllipsoidalOccluder(Ellipsoid.WGS84, Cartesian3.ZERO)
+    let projected: { id: string; x: number; y: number }[] = []
+    const t0 = performance.now()
+    const draw = () => {
+      const { assets, selectedId } = live.current
+      occluder.cameraPosition = camera.positionWC
+      const items: ProjectedMarker[] = []
+      projected = []
+      for (const a of assets) {
+        const pos = Cartesian3.fromDegrees(a.lon, a.lat, a.alt, Ellipsoid.WGS84, scratch)
+        if (!occluder.isPointVisible(pos)) continue
+        const win = SceneTransforms.worldToWindowCoordinates(scene, pos, winScratch)
+        if (!win) continue
+        boundsScratch.center = pos
+        boundsScratch.radius = 0
+        const metersPerPixel = camera.getPixelSize(
+          boundsScratch,
+          scene.drawingBufferWidth,
+          scene.drawingBufferHeight,
+        )
+        items.push({
+          id: a.id,
+          x: win.x,
+          y: win.y,
+          heading: a.heading,
+          color: STATUS_COLOR[a.status],
+          selected: a.id === selectedId,
+          rangePx: metersPerPixel > 0 ? a.sensorRange / metersPerPixel : 0,
+        })
+        projected.push({ id: a.id, x: win.x, y: win.y })
+      }
+      overlay.update(items, (performance.now() - t0) / 1000)
+      overlay.render()
+    }
+    drawOverlay.current = draw
+
+    // --- Altitude poles ----------------------------------------------------
+    // Real 3D entities (not screen-space): a dashed line from the ground straight
+    // up to the asset, plus a label with its altitude, so height reads correctly
+    // from any camera angle.
+    const poles = new Map<string, { label: ReturnType<typeof viewer.entities.add> }>()
+    const syncAltitudePoles = () => {
+      const { assets } = live.current
+      const seen = new Set<string>()
+      for (const a of assets) {
+        seen.add(a.id)
+        const ground = Cartesian3.fromDegrees(a.lon, a.lat, 0)
+        const top = Cartesian3.fromDegrees(a.lon, a.lat, a.alt)
+        let p = poles.get(a.id)
+        if (!p) {
+          viewer.entities.add({
+            id: `pole-${a.id}`,
+            polyline: {
+              positions: [ground, top],
+              width: 1.5,
+              material: new PolylineDashMaterialProperty({
+                color: Color.fromCssColorString('#e5e5ea').withAlpha(0.55),
+                dashLength: 8,
+              }),
+            },
+          })
+          const label = viewer.entities.add({
+            id: `pole-label-${a.id}`,
+            position: top,
+            label: {
+              text: `${Math.round(a.alt)} m`,
+              font: '11px monospace',
+              style: LabelStyle.FILL_AND_OUTLINE,
+              outlineWidth: 2,
+              outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
+              fillColor: Color.fromCssColorString('#e5e5ea'),
+              verticalOrigin: VerticalOrigin.BOTTOM,
+              pixelOffset: new Cartesian2(0, -10),
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+              scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+              heightReference: HeightReference.NONE,
+            },
+          })
+          p = { label }
+          poles.set(a.id, p)
+        } else {
+          const line = viewer.entities.getById(`pole-${a.id}`)
+          if (line?.polyline) line.polyline.positions = [ground, top] as never
+          p.label.position = top as never
+          if (p.label.label) p.label.label.text = `${Math.round(a.alt)} m` as never
+        }
+      }
+      for (const [id, p] of poles) {
+        if (seen.has(id)) continue
+        viewer.entities.removeById(`pole-${id}`)
+        viewer.entities.remove(p.label)
+        poles.delete(id)
+      }
+      scene.requestRender()
+    }
+    // --- Aircraft bodies ----------------------------------------------------
+    // A real 3D cone entity per asset (nose = sensor direction), lit and
+    // occluded by terrain like any other object in the scene — not a flat sprite.
+    const bodies = new Map<string, ReturnType<typeof viewer.entities.add>>()
+    const hprScratch = new HeadingPitchRoll()
+    const syncBodies = () => {
+      const { assets } = live.current
+      const seen = new Set<string>()
+      for (const a of assets) {
+        seen.add(a.id)
+        const position = Cartesian3.fromDegrees(a.lon, a.lat, a.alt)
+        hprScratch.heading = CesiumMath.toRadians(a.heading)
+        hprScratch.pitch = CesiumMath.toRadians(-90) // swings the cone's vertical axis into the horizontal heading direction
+        hprScratch.roll = 0
+        const orientation = Transforms.headingPitchRollQuaternion(position, hprScratch)
+        const color = Color.fromBytes((STATUS_COLOR[a.status] >> 16) & 255, (STATUS_COLOR[a.status] >> 8) & 255, STATUS_COLOR[a.status] & 255)
+        let body = bodies.get(a.id)
+        if (!body) {
+          body = viewer.entities.add({
+            id: `body-${a.id}`,
+            position,
+            orientation,
+            cylinder: {
+              length: 90,
+              topRadius: 0,
+              bottomRadius: 26,
+              material: new ColorMaterialProperty(color),
+              outline: true,
+              outlineColor: Color.BLACK.withAlpha(0.5),
+              heightReference: HeightReference.NONE,
+            },
+          })
+          bodies.set(a.id, body)
+        } else {
+          body.position = position as never
+          body.orientation = orientation as never
+          if (body.cylinder) body.cylinder.material = new ColorMaterialProperty(color) as never
+        }
+      }
+      for (const [id, body] of bodies) {
+        if (seen.has(id)) continue
+        viewer.entities.remove(body)
+        bodies.delete(id)
+      }
+      scene.requestRender()
+    }
+    syncBodies()
+    syncAltitudePoles()
+    syncAltitude.current = () => {
+      syncBodies()
+      syncAltitudePoles()
+    }
+    // Exactly one overlay draw per frame, in step with the globe. postUpdate runs every frame
+    // (the camera is final by then), so it drives the selected marker's animation even when
+    // the globe itself has nothing new to render; otherwise draw only when the globe renders.
+    const removePostUpdate = scene.postUpdate.addEventListener(() => {
+      if (live.current.selectedId) draw()
+    })
+    const removePostRender = scene.postRender.addEventListener(() => {
+      if (!live.current.selectedId) draw()
+    })
+
+    // --- Interaction ------------------------------------------------------
+    const handler = new ScreenSpaceEventHandler(scene.canvas)
+    handler.setInputAction((e: ScreenSpaceEventHandler.PositionedEvent) => {
+      let best: string | null = null
+      let bestD = 22
+      for (const p of projected) {
+        const d = Math.hypot(p.x - e.position.x, p.y - e.position.y)
+        if (d < bestD) {
+          best = p.id
+          bestD = d
+        }
+      }
+      live.current.onSelect(best)
+    }, ScreenSpaceEventType.LEFT_CLICK)
+    // Picking tests terrain triangles on the main thread; skip it while the camera moves
+    // (a drag keeps the same ground point under the cursor anyway).
+    let lastPick = 0
+    handler.setInputAction((e: ScreenSpaceEventHandler.MotionEvent) => {
+      const now = performance.now()
+      if (moving || now - lastPick < 60) return
+      lastPick = now
+      const ray = camera.getPickRay(e.endPosition)
+      const hit = ray && scene.globe.pick(ray, scene)
+      if (!hit) return setCursor(null)
+      const c = Cartographic.fromCartesian(hit)
+      setCursor({ lat: CesiumMath.toDegrees(c.latitude), lon: CesiumMath.toDegrees(c.longitude) })
+    }, ScreenSpaceEventType.MOUSE_MOVE)
+
+    return () => {
+      cancelAnimationFrame(raf)
+      handler.destroy()
+      removePostRender()
+      removePostUpdate()
+      removePreRender()
+      drawOverlay.current = null
+      syncAltitude.current = null
+      bodies.clear()
+      poles.clear()
+      observer.disconnect()
+      overlay.dispose()
+      viewer.destroy()
+      viewerRef.current = null
+    }
+  }, [])
+
+  // Swap the imagery for the chosen style; terrain, camera and markers stay as they are.
+  useEffect(() => {
+    const viewer = viewerRef.current
+    const style = basemap?.styles[mapStyle]
+    if (!viewer || !style) return
+    const { scene, camera, imageryLayers: layers } = viewer
+    layers.removeAll(true)
+    for (const l of style.layers) {
+      if (!('kind' in l)) {
+        layers.addImageryProvider(
+          new UrlTemplateImageryProvider({
+            url: l.url,
+            subdomains: l.subdomains,
+            credit: l.credit,
+            maximumLevel: l.maxZoom,
+            tilingScheme: new WebMercatorTilingScheme(),
+          }),
+        )
+      } else if (l.kind === 'streets') {
+        if (!basemap.terrain) continue
+        layers.addImageryProvider(
+          streetsProvider(l.tileJson, l.credit, basemap.terrain, EXAGGERATION) as unknown as ImageryProvider,
+        )
+      } else {
+        // Takes over where the night imagery runs out (terrain level N draws imagery level ~N+1).
+        const provider = nightProvider(l.tileJson, l.credit, l.lights, l.day) as unknown as ImageryProvider
+        layers.add(new ImageryLayer(provider, { minimumTerrainLevel: l.lights.maxZoom }))
+      }
+    }
+
+    let removeGridUpdate: (() => void) | undefined
+    let grid: TerrainGrid | undefined
+    if (style.grid) {
+      grid = new TerrainGrid()
+      scene.globe.material = grid.material
+      removeGridUpdate = scene.preRender.addEventListener(() => grid!.update(camera))
+    }
+    scene.requestRender()
+    return () => {
+      removeGridUpdate?.()
+      if (grid && !viewer.isDestroyed()) scene.globe.material = undefined
+      grid?.destroy()
+    }
+  }, [mapStyle])
+
+  // Fly to the selected asset.
+  useEffect(() => {
+    const viewer = viewerRef.current
+    const a = live.current.assets.find((x) => x.id === selectedId)
+    if (!viewer || !a) return
+    viewer.camera.flyTo({
+      destination: Cartesian3.fromDegrees(a.lon, a.lat - 0.6, 180_000),
+      orientation: { heading: 0, pitch: CesiumMath.toRadians(-55), roll: 0 },
+      duration: 1.2,
+    })
+  }, [selectedId])
+
+  return (
+    <div className="map">
+      <div ref={mapRef} className="map__cesium" />
+      <canvas ref={overlayRef} className="map__overlay" />
+    </div>
+  )
+}

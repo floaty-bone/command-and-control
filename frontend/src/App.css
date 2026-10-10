@@ -1,0 +1,74 @@
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+
+/* The map fills the whole workspace; panels float over it. */
+.app__main {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.app__map {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+}
+
+.overlay {
+  position: absolute;
+  top: var(--s2);
+  bottom: var(--s2);
+  z-index: 4;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--separator);
+  /* Opaque-ish on purpose: live blur over the WebGL map is very expensive while dragging. */
+  background: rgba(35, 35, 37, 0.94);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+.overlay > aside {
+  height: 100%;
+}
+.overlay--left {
+  left: var(--s2);
+  width: var(--left);
+}
+.overlay--right {
+  right: var(--s2);
+  width: var(--right);
+}
+.overlay--collapsed {
+  visibility: hidden;
+}
+
+.app__map-controls {
+  position: absolute;
+  top: var(--s3);
+  right: calc(var(--right) + var(--s2) + var(--s3));
+  z-index: 3;
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-lg);
+  background: rgba(44, 44, 46, 0.94);
+  border: 1px solid var(--separator);
+}
+.app__map-controls .btn {
+  background: transparent;
+}
+.app__map-controls .btn:hover {
+  background: var(--bg-control-hover);
+}
+.app__map-controls .btn[aria-pressed='true'] {
+  background: var(--bg-control-active);
+}
+.app__map-controls-divider {
+  width: 1px;
+  margin: 4px 3px;
+  background: var(--separator);
+}

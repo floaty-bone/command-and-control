@@ -1,0 +1,26 @@
+.topbar {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--s3);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--separator);
+}
+
+.topbar__left,
+.topbar__right {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.topbar__brand {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.topbar__mission {
+  color: var(--text-secondary);
+}
