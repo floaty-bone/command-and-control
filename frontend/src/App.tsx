@@ -14,12 +14,16 @@ import './App.css'
 
 // Cesium and Three.js are heavy: load them after the shell has painted.
 const MapView = lazy(() => import('./components/MapView'))
+const ThreeMapView = lazy(() => import('./components/ThreeMapView'))
+
+type Engine = 'cesium' | 'three'
 
 export default function App() {
   const [assets, setAssets] = useState(INITIAL_ASSETS)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const map = useRef<MapHandle>(null)
   const [mapStyle, setMapStyle] = useMapStyle()
+  const [engine, setEngine] = useState<Engine>('cesium')
   const left = usePanelWidth('panel-left', 240, 180, 520)
   const right = usePanelWidth('panel-right', 264, 200, 520)
 
@@ -39,21 +43,32 @@ export default function App() {
       >
         <div className="app__map">
           <Suspense fallback={null}>
-          <MapView
-            ref={map}
-            assets={assets}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            mapStyle={mapStyle}
-          />
+          {engine === 'cesium' ? (
+            <MapView
+              ref={map}
+              assets={assets}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              mapStyle={mapStyle}
+            />
+          ) : (
+            <ThreeMapView assets={assets} selectedId={selectedId} onSelect={setSelectedId} />
+          )}
           </Suspense>
         </div>
         <div className="app__map-controls">
-          <MapStylePicker value={mapStyle} onChange={setMapStyle} />
+          <button className="btn" aria-pressed={engine === 'cesium'} onClick={() => setEngine('cesium')}>Cesium</button>
+          <button className="btn" aria-pressed={engine === 'three'} onClick={() => setEngine('three')}>Three.js (beta)</button>
           <span className="app__map-controls-divider" />
-          <button className="btn btn--icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
-          <button className="btn btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
-          <button className="btn" onClick={() => map.current?.reset()}>Reset View</button>
+          {engine === 'cesium' && (
+            <>
+              <MapStylePicker value={mapStyle} onChange={setMapStyle} />
+              <span className="app__map-controls-divider" />
+              <button className="btn btn--icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
+              <button className="btn btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
+              <button className="btn" onClick={() => map.current?.reset()}>Reset View</button>
+            </>
+          )}
         </div>
         <div className={`overlay overlay--left${left.width === 0 ? ' overlay--collapsed' : ''}`}>
           <AssetPanel assets={assets} selectedId={selectedId} onSelect={setSelectedId} />
