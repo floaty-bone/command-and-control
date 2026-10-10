@@ -11,6 +11,7 @@ export default function DetailPanel({ asset }: { asset: Asset | null }) {
   }
   const rows: [string, string][] = [
     ['Position', `${asset.lat.toFixed(4)}, ${asset.lon.toFixed(4)}`],
+    ['GPS', `${asset.lat.toFixed(6)}°, ${asset.lon.toFixed(6)}°`],
     ['Altitude', `${Math.round(asset.alt)} m`],
     ['Heading', `${Math.round(asset.heading)}°`],
     ['Speed', `${Math.round(asset.speed)} kn`],

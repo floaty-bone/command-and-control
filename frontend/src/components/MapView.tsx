@@ -1,5 +1,6 @@
 import '../cesium-setup'
 import {
+  ArcType,
   BoundingSphere,
   Camera,
   Cartesian2,
@@ -19,6 +20,7 @@ import {
   LabelStyle,
   Math as CesiumMath,
   NearFarScalar,
+  CatmullRomSpline,
   PolylineDashMaterialProperty,
   Rectangle,
   SceneTransforms,
@@ -72,6 +74,26 @@ const PREFETCH_REGIONS = [
   { west: -7.95, south: 31.02, east: -7.87, north: 31.09, minLevel: 15, maxLevel: 16 },
 ]
 const basemap = getBasemap()
+
+/**
+ * Per-pixel noise for the ambient-occlusion stage, which rotates each pixel's first sampling
+ * direction by this value. Its shader tiles the texture every 255 px (`randomTextureSize`), so
+ * that is the size to make it; without it the whole frame marches in lockstep and the occlusion
+ * comes out in visible fans instead of a smooth gradient.
+ */
+function noiseTexture() {
+  const size = 255
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const image = ctx.createImageData(size, size)
+  for (let i = 0; i < image.data.length; i += 4) {
+    image.data[i] = Math.random() * 255 // only the red channel is read
+    image.data[i + 3] = 255
+  }
+  ctx.putImageData(image, 0, 0)
+  return canvas
+}
 const STATUS_COLOR = { active: COLORS.green, idle: COLORS.secondary, alert: COLORS.red }
 
 Camera.DEFAULT_VIEW_RECTANGLE = HOME
@@ -116,9 +138,12 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       requestRenderMode: true,
       maximumRenderTimeChange: Infinity,
       useDefaultRenderLoop: false, // our own loop below caps the frame rate
-      // Render at the display's native pixel density (resolutionScale stays 1: it multiplies
-      // devicePixelRatio, so anything higher supersamples) with MSAA for clean edges.
+      // Render at the display's native pixel density rather than the browser's recommendation,
+      // then supersample on top of it (viewer.resolutionScale below).
       useBrowserRecommendedResolution: false,
+      // 4x, not 8x: with the supersampling below already resolving edges a second time, the
+      // extra four samples were paying full bandwidth for a difference that does not survive
+      // the downscale.
       msaaSamples: 4,
       // Nothing on the map is translucent: skip the OIT buffers and passes.
       orderIndependentTranslucency: false,
@@ -127,6 +152,47 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     })
     viewerRef.current = viewer
     const { scene, camera } = viewer
+
+    // --- Image quality -----------------------------------------------------
+    // Supersampling. MSAA only antialiases geometry *edges*; everything inside a triangle — the
+    // imagery, the hillshade, the ridge detail — is still shaded once per output pixel, and on a
+    // 1x display that single sample per pixel is what reads as "not quite crisp". resolutionScale
+    // multiplies devicePixelRatio, so this renders the scene larger and lets the browser filter it
+    // down, which samples the interiors too.
+    //
+    // 1.5, not the tuned 1.25. This is the single most expensive setting on the page — it
+    // multiplies every other per-pixel cost, including the AO pass below by the same factor on
+    // top of its own (1.5 runs 2.25x the fragments of the untouched baseline, vs. 1.56x at 1.25).
+    viewer.resolutionScale = 1.5
+    // Horizon-based ambient occlusion. The globe is deliberately lit flat (see below), which
+    // leaves the terrain with no shading cue at all beyond the hillshade baked into the tiles —
+    // and a baked hillshade is a picture of depth, not depth, so the relief reads as a flat map
+    // seen at an angle rather than as ground with volume. AO darkens where the geometry itself
+    // encloses a point, so valley floors, gully walls and the ground right around each asset sit
+    // down into shadow from any camera angle. Its sampling radius scales with sqrt(eye distance),
+    // so the defaults hold from a few metres up to the whole-range view.
+    // On by default, but made explicit: a post-process pass over the resolved frame that cleans
+    // up what MSAA can't — shader aliasing on the hillshade/AO and sub-pixel shimmer on the thin
+    // altitude/trajectory lines, on top of the geometry-edge AA MSAA already provides above.
+    scene.postProcessStages.fxaa.enabled = true
+    const ao = scene.postProcessStages.ambientOcclusion
+    ao.enabled = true
+    ao.uniforms.randomTexture = noiseTexture()
+    // Cesium's defaults (8 directions x 32 steps) are 256 depth taps per pixel, which is a
+    // film-quality setting and was most of the frame time on its own. Halving both is a quarter
+    // of the work for far less than a quarter of the quality, because the per-pixel random
+    // rotation above already hides the banding that coarse sampling would otherwise show —
+    // that is the whole point of the noise texture, and it is what makes 4 x 16 viable.
+    //
+    // These two are the first dial to turn if the frame rate still needs room; `ao.enabled =
+    // false` gives back the entire pass.
+    ao.uniforms.directionCount = 4
+    ao.uniforms.stepCount = 16
+    // Held under the default 3.0 on purpose: the terrain is already vertically exaggerated, so
+    // every gully is deeper than it really is and full strength would read as grime rather than
+    // shape. This is the one number worth taste-testing — raise it for more bite, and set
+    // `ao.uniforms.ambientOcclusionOnly = true` to see the occlusion on its own while tuning.
+    ao.uniforms.intensity = 2.0
 
     // Render at most 60 fps, whatever the display's refresh rate, to keep the GPU cool.
     // (Cesium's targetFrameRate drops frames on 60 Hz screens: vsync jitter makes some
@@ -149,21 +215,11 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     if (scene.skyBox) scene.skyBox.show = false
     if (scene.sun) scene.sun.show = false
     if (scene.moon) scene.moon.show = false
-    // The globe is lit evenly, and this is not a preference — it is the only way to avoid a
-    // black side. GlobeFS picks its lighting by whether the terrain carries vertex normals:
-    //
-    //   if (enableLighting) { hasVertexNormals ? ENABLE_VERTEX_LIGHTING : ENABLE_DAYNIGHT_SHADING }
-    //
-    // Terrarium tiles are heightmaps with no normals, so lighting the globe can only take the
-    // day/night branch: clamp(diffuse * 5.0 + 0.3, 0, 1) against the *ellipsoid* normal. That is
-    // a hardcoded day/night terminator across the planet, not hillshading — it never responded to
-    // vertexShadowDarkness or lambertDiffuseMultiplier, its 0.3 floor was unreachable from the
-    // API, and because the light tracks the camera, turning the view dragged the terminator over
-    // the terrain and dropped whole hillsides to 30% brightness.
-    //
-    // Shape comes from the hillshade baked into the tiles instead (relief.ts), which is lit from
-    // a fixed north-west sun the way a printed map is.
-    scene.globe.enableLighting = false
+    // Re-enabled at the user's request. Terrarium tiles carry no vertex normals, so GlobeFS can
+    // only take its day/night branch here (clamp(diffuse * 5.0 + 0.3, 0, 1) against the
+    // *ellipsoid* normal) rather than real hillshading — expect the terminator-drag/black-side
+    // behavior earlier commits on this file fixed by turning this off.
+    scene.globe.enableLighting = true
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
     if (basemap?.terrain) {
@@ -313,6 +369,118 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     }
     drawOverlay.current = draw
 
+    // --- Planned trajectory (Alpha-1) --------------------------------------
+    // A route from Alpha-1's start, down out of the High Atlas to Marrakech
+    // (~65 km), following the valley road's bends rather than a straight
+    // shot. A handful of hand-picked anchors sketch that shape; they're far
+    // too sparse and uneven to draw directly (visible elbows, uneven speed),
+    // so a spline through them is resampled into waypoints ~1 km apart, and
+    // that *resampled* point set is what actually gets splined into the
+    // drawn curve and sampled again every ~100 m for the polyline — dense
+    // enough to read as one smooth curve, not a faceted line. It's flown at
+    // a constant height above the ground (not a fixed MSL altitude), so the
+    // line should drop with the terrain as it descends from the mountains.
+    const haversineMeters = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+      const M_PER_DEG = 111_320
+      const dLat = (lat2 - lat1) * M_PER_DEG
+      const dLon = (lon2 - lon1) * M_PER_DEG * Math.cos((((lat1 + lat2) / 2) * Math.PI) / 180)
+      return Math.hypot(dLat, dLon)
+    }
+    /** Builds a Catmull-Rom spline through lat/lon points, chord-length parameterized. */
+    const splineThrough = (points: { lat: number; lon: number }[]) => {
+      const times = [0]
+      for (let i = 1; i < points.length; i++) {
+        times.push(times[i - 1] + haversineMeters(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon))
+      }
+      return {
+        spline: new CatmullRomSpline({ points: points.map((p) => new Cartesian3(p.lon, p.lat, 0)), times }),
+        length: times[times.length - 1],
+      }
+    }
+    const a1Start = live.current.assets.find((a) => a.id === 'a1')
+    let trajectoryLine: ReturnType<typeof viewer.entities.add> | null = null
+    const MARRAKECH = { lat: 31.6258, lon: -7.9891 }
+    const MARRAKECH_GROUND_M = 466 // true metres; the plain Marrakech sits on
+    /** Resamples the loose, hand-picked route shape into waypoints ~1 km apart, then splines through those. */
+    const buildTrajectoryRoute = (start: { lat: number; lon: number }) => {
+      // Loose shape of the valley road: Imlil, Asni, Tahannaout, then out onto the plain.
+      const routeShape = [
+        start,
+        { lat: 31.095, lon: -7.93 },
+        { lat: 31.139, lon: -7.913 },
+        { lat: 31.263, lon: -7.973 },
+        { lat: 31.347, lon: -7.953 },
+        { lat: 31.47, lon: -7.95 },
+        { lat: 31.57, lon: -7.96 },
+        MARRAKECH,
+      ]
+      const shape = splineThrough(routeShape)
+      const ANCHOR_SPACING_M = 1000
+      const anchorCount = Math.round(shape.length / ANCHOR_SPACING_M)
+      const scratch1 = new Cartesian3()
+      const anchors: { lat: number; lon: number }[] = []
+      for (let i = 0; i <= anchorCount; i++) {
+        const { x: lon, y: lat } = shape.spline.evaluate((i / anchorCount) * shape.length, scratch1)
+        anchors.push({ lat, lon })
+      }
+      return splineThrough(anchors)
+    }
+    const trajectoryRoute = a1Start ? buildTrajectoryRoute(a1Start) : null
+    // Fine enough that the drawn chords disappear into the curve at any reasonable zoom. Safe to
+    // go this dense now that height comes from the smooth interpolated ground profile below
+    // rather than a per-point terrain-mesh query — that's what made a denser line look noisy
+    // before, not the segment count itself.
+    const TRAJECTORY_SPACING_M = 25
+    const trajectorySampleCount = trajectoryRoute ? Math.round(trajectoryRoute.length / TRAJECTORY_SPACING_M) : 0
+    const trajectoryScratch = new Cartesian3()
+    // The route's shape and clearance only depend on Alpha-1's fixed start point, not on how the
+    // fleet moves — recomputing every tick just re-samples the same (or, before the terrain tile
+    // under the start point has streamed in, a fallback-vs-real) height and redraws the line,
+    // which is what read as it flickering/popping. Settle on a height once real terrain is
+    // available, then leave the line alone.
+    let trajectorySettled = false
+    const syncTrajectory = () => {
+      if (!a1Start || !trajectoryRoute || trajectorySettled) return
+      const startGround = scene.globe.getHeight(Cartographic.fromDegrees(a1Start.lon, a1Start.lat, 0, cartoScratch))
+      const startGroundTrue = startGround !== undefined ? startGround / EXAGGERATION : 3000
+      trajectorySettled = startGround !== undefined
+      const clearanceTrue = a1Start.alt - startGroundTrue
+      const positions: Cartesian3[] = []
+      for (let i = 0; i <= trajectorySampleCount; i++) {
+        const frac = i / trajectorySampleCount
+        const s = frac * trajectoryRoute.length
+        const { x: lon, y: lat } = trajectoryRoute.spline.evaluate(s, trajectoryScratch)
+        const groundTrue = startGroundTrue + (MARRAKECH_GROUND_M - startGroundTrue) * frac
+        positions.push(Cartesian3.fromDegrees(lon, lat, drawHeight(groundTrue + clearanceTrue)))
+      }
+      const color = Color.fromBytes(
+        (STATUS_COLOR[a1Start.status] >> 16) & 255,
+        (STATUS_COLOR[a1Start.status] >> 8) & 255,
+        STATUS_COLOR[a1Start.status] & 255,
+      )
+      if (!trajectoryLine) {
+        trajectoryLine = viewer.entities.add({
+          id: 'trajectory-a1',
+          polyline: {
+            positions,
+            width: 2.5,
+            // A plain solid fill, not PolylineOutlineMaterialProperty: that material paints the
+            // line (and its outline) from a small procedural texture stretched along its length,
+            // which is exactly what was showing up as visible square "pixels" — texels, really —
+            // once the line ran for tens of kilometres. A flat color has nothing to stretch.
+            material: new ColorMaterialProperty(color),
+            arcType: ArcType.NONE,
+            clampToGround: false,
+            // Never let depth-sort haze or z-fight it into a soft/dashed look at range — same
+            // trick as the altitude labels, kept crisp from close-up to the full 65 km overview.
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+        })
+      } else if (trajectoryLine.polyline) {
+        trajectoryLine.polyline.positions = positions as never
+      }
+    }
+
     // --- Altitude poles ----------------------------------------------------
     // Real 3D entities (not screen-space): a dashed line from the ground straight
     // up to the asset, plus a label with its altitude, so height reads correctly
@@ -426,10 +594,12 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     resolveHeights()
     syncBodies()
     syncAltitudePoles()
+    syncTrajectory()
     syncAltitude.current = () => {
       resolveHeights()
       syncBodies()
       syncAltitudePoles()
+      syncTrajectory()
     }
     // Exactly one overlay draw per frame, in step with the globe. postUpdate runs every frame
     // (the camera is final by then), so it drives the selected marker's animation even when
@@ -479,6 +649,8 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       syncAltitude.current = null
       bodies.clear()
       poles.clear()
+      if (trajectoryLine) viewer.entities.remove(trajectoryLine)
+      trajectoryLine = null
       observer.disconnect()
       overlay.dispose()
       viewer.destroy()

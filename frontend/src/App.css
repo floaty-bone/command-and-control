@@ -26,10 +26,17 @@
   z-index: 4;
   overflow: hidden;
   border-radius: var(--r-lg);
-  border: 1px solid var(--separator);
-  /* Opaque-ish on purpose: live blur over the WebGL map is very expensive while dragging. */
-  background: rgba(35, 35, 37, 0.94);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  /* Fully opaque, not translucent: besides looking like a glass panel rather than a solid one,
+     an alpha-blended layer over the live WebGL canvas has to be re-composited with whatever is
+     under it every frame. A solid fill is composited once. */
+  background: var(--bg-sidebar);
+  /* Hairline edges as box-shadows, not `border`: a border on a rounded corner over a bright,
+     busy map anti-aliases into a soft smudge; an inset shadow stays a crisp single pixel.
+     The faint top highlight is the usual macOS vibrancy cue that gives a panel an edge. */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 8px 20px rgba(0, 0, 0, 0.35);
 }
 .overlay > aside {
   height: 100%;
@@ -55,8 +62,11 @@
   gap: 1px;
   padding: 2px;
   border-radius: var(--r-lg);
-  background: rgba(44, 44, 46, 0.94);
-  border: 1px solid var(--separator);
+  background: var(--bg-elevated);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 4px 12px rgba(0, 0, 0, 0.3);
 }
 .app__map-controls .btn {
   background: transparent;
