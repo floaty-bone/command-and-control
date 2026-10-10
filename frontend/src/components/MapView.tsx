@@ -35,7 +35,8 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Asset } from '../data/assets'
 import { MarkerOverlay, type ProjectedMarker } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
-import { getBasemap, type MapStyle } from '../map/basemap'
+import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
+import { warmTileCache } from '../map/prefetch'
 import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrainGrid } from '../map/TerrainGrid'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
@@ -59,6 +60,18 @@ interface Props {
 // High Atlas, around Imlil (south of Marrakech, Morocco).
 const HOME = Rectangle.fromDegrees(-8.2, 30.85, -7.6, 31.25)
 const EXAGGERATION = 1.5
+
+// Tiles pulled onto disk up front (see map/prefetch.ts). Detail narrows as it deepens:
+// each level quadruples the tiles, and every style layer costs its own request, so
+// covering the whole home view at the deepest level would run to tens of thousands.
+const PREFETCH_REGIONS = [
+  // The whole home view, enough to fly around in.
+  { west: -8.2, south: 30.85, east: -7.6, north: 31.25, minLevel: 0, maxLevel: 12 },
+  // ~20 km around the fleet, where relief starts to read.
+  { west: -8.01, south: 30.96, east: -7.81, north: 31.14, minLevel: 13, maxLevel: 14 },
+  // ~8 km: the ground the fleet is actually on.
+  { west: -7.95, south: 31.02, east: -7.87, north: 31.09, minLevel: 15, maxLevel: 16 },
+]
 const basemap = getBasemap()
 const STATUS_COLOR = { active: COLORS.green, idle: COLORS.secondary, alert: COLORS.red }
 
@@ -435,8 +448,17 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       scene.globe.material = grid.material
       removeGridUpdate = scene.preRender.addEventListener(() => grid!.update(camera))
     }
+
+    // Pull this style's tiles onto disk so exploring the area does not wait on the network.
+    const stopWarming = warmTileCache({
+      layers: style.layers.filter((l): l is TileLayer => !('kind' in l)),
+      terrain: basemap.terrain,
+      regions: PREFETCH_REGIONS,
+    })
+
     scene.requestRender()
     return () => {
+      stopWarming()
       removeGridUpdate?.()
       if (grid && !viewer.isDestroyed()) scene.globe.material = undefined
       grid?.destroy()
