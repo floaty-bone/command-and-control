@@ -202,8 +202,33 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     const observer = new ResizeObserver(resize)
     observer.observe(mapRef.current!)
 
+    // The globe is drawn with verticalExaggeration, which Cesium bakes into the terrain meshes
+    // but not into entities, so every asset height needs the same scaling or it sinks into the
+    // ground. (globe.getHeight picks that mesh, so it already comes back exaggerated.)
+    const drawHeight = (metres: number) => metres * EXAGGERATION
+
+    /** Exaggerated height of the terrain under an asset, or undefined if it hasn't streamed in. */
+    const surfaceUnder = (a: Asset) => {
+      Cartographic.fromDegrees(a.lon, a.lat, 0, cartoScratch)
+      return scene.globe.getHeight(cartoScratch)
+    }
+
+    // Where each asset is drawn, resolved once per update rather than per frame: sampling the
+    // terrain is a ray/mesh pick, and the fleet only moves as often as the simulation ticks.
+    // Ground vehicles ride the surface — their own altitude would bury them as they drive, since
+    // the terrain here climbs from 3000 m to nearly 4000 m within a kilometre.
+    const heights = new Map<string, number>()
+    const resolveHeights = () => {
+      for (const a of live.current.assets) {
+        const surface = a.kind === 'ground' ? surfaceUnder(a) : undefined
+        heights.set(a.id, surface ?? drawHeight(a.alt))
+      }
+    }
+    const heightOf = (a: Asset) => heights.get(a.id) ?? drawHeight(a.alt)
+
     const scratch = new Cartesian3()
     const winScratch = new Cartesian2()
+    const cartoScratch = new Cartographic()
     const boundsScratch = new BoundingSphere()
     const occluder = new EllipsoidalOccluder(Ellipsoid.WGS84, Cartesian3.ZERO)
     let projected: { id: string; x: number; y: number }[] = []
@@ -214,7 +239,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       const items: ProjectedMarker[] = []
       projected = []
       for (const a of assets) {
-        const pos = Cartesian3.fromDegrees(a.lon, a.lat, a.alt, Ellipsoid.WGS84, scratch)
+        const pos = Cartesian3.fromDegrees(a.lon, a.lat, heightOf(a), Ellipsoid.WGS84, scratch)
         if (!occluder.isPointVisible(pos)) continue
         const win = SceneTransforms.worldToWindowCoordinates(scene, pos, winScratch)
         if (!win) continue
@@ -251,8 +276,13 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       const seen = new Set<string>()
       for (const a of assets) {
         seen.add(a.id)
-        const ground = Cartesian3.fromDegrees(a.lon, a.lat, 0)
-        const top = Cartesian3.fromDegrees(a.lon, a.lat, a.alt)
+        // Foot of the pole is the terrain under the asset, not sea level. Terrain that has not
+        // streamed in yet reports no height; this runs every tick, so it corrects itself.
+        const drawnHeight = heightOf(a)
+        const ground = Cartesian3.fromDegrees(a.lon, a.lat, surfaceUnder(a) ?? drawnHeight)
+        const top = Cartesian3.fromDegrees(a.lon, a.lat, drawnHeight)
+        // The label reports true metres, undoing the globe's exaggeration.
+        const altitude = `${Math.round(drawnHeight / EXAGGERATION)} m`
         let p = poles.get(a.id)
         if (!p) {
           viewer.entities.add({
@@ -270,7 +300,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
             id: `pole-label-${a.id}`,
             position: top,
             label: {
-              text: `${Math.round(a.alt)} m`,
+              text: altitude,
               font: '11px monospace',
               style: LabelStyle.FILL_AND_OUTLINE,
               outlineWidth: 2,
@@ -289,7 +319,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
           const line = viewer.entities.getById(`pole-${a.id}`)
           if (line?.polyline) line.polyline.positions = [ground, top] as never
           p.label.position = top as never
-          if (p.label.label) p.label.label.text = `${Math.round(a.alt)} m` as never
+          if (p.label.label) p.label.label.text = altitude as never
         }
       }
       for (const [id, p] of poles) {
@@ -310,7 +340,7 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       const seen = new Set<string>()
       for (const a of assets) {
         seen.add(a.id)
-        const position = Cartesian3.fromDegrees(a.lon, a.lat, a.alt)
+        const position = Cartesian3.fromDegrees(a.lon, a.lat, heightOf(a))
         hprScratch.heading = CesiumMath.toRadians(a.heading)
         hprScratch.pitch = CesiumMath.toRadians(-90) // swings the cone's vertical axis into the horizontal heading direction
         hprScratch.roll = 0
@@ -346,9 +376,11 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       }
       scene.requestRender()
     }
+    resolveHeights()
     syncBodies()
     syncAltitudePoles()
     syncAltitude.current = () => {
+      resolveHeights()
       syncBodies()
       syncAltitudePoles()
     }
