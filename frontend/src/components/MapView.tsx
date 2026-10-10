@@ -149,8 +149,21 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
     if (scene.skyBox) scene.skyBox.show = false
     if (scene.sun) scene.sun.show = false
     if (scene.moon) scene.moon.show = false
-    // Lit by the camera-following light set up below, in every style.
-    scene.globe.enableLighting = true
+    // The globe is lit evenly, and this is not a preference — it is the only way to avoid a
+    // black side. GlobeFS picks its lighting by whether the terrain carries vertex normals:
+    //
+    //   if (enableLighting) { hasVertexNormals ? ENABLE_VERTEX_LIGHTING : ENABLE_DAYNIGHT_SHADING }
+    //
+    // Terrarium tiles are heightmaps with no normals, so lighting the globe can only take the
+    // day/night branch: clamp(diffuse * 5.0 + 0.3, 0, 1) against the *ellipsoid* normal. That is
+    // a hardcoded day/night terminator across the planet, not hillshading — it never responded to
+    // vertexShadowDarkness or lambertDiffuseMultiplier, its 0.3 floor was unreachable from the
+    // API, and because the light tracks the camera, turning the view dragged the terminator over
+    // the terrain and dropped whole hillsides to 30% brightness.
+    //
+    // Shape comes from the hillshade baked into the tiles instead (relief.ts), which is lit from
+    // a fixed north-west sun the way a printed map is.
+    scene.globe.enableLighting = false
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
     if (basemap?.terrain) {
@@ -160,9 +173,10 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
         basemap.terrain.credit,
       ) as unknown as TerrainProvider
     }
-    // The light turns with the camera, but its height above the ground no longer does: only the
-    // bearing follows the view, and the light stays SUN_ELEVATION above the local horizon. That
-    // keeps level ground at a constant brightness instead of varying with camera pitch.
+    // scene.light no longer touches the globe (lit evenly above), but it still lights the fleet's
+    // 3D bodies. It follows the camera's bearing from a fixed height above the local horizon, so
+    // an asset is lit from the viewer's side whatever angle you come at it from and never turns
+    // into a dark silhouette.
     const SUN_ELEVATION = CesiumMath.toRadians(55)
     const SUN_UP = Math.sin(SUN_ELEVATION)
     const SUN_OUT = Math.cos(SUN_ELEVATION)
@@ -203,14 +217,6 @@ export default function MapView({ assets, selectedId, onSelect, mapStyle, ref }:
       )
       Cartesian3.normalize(light.direction, light.direction)
     })
-    // This is what made some angles look pitch black. Terrain lighting is
-    // clamp(diffuse * lambertDiffuseMultiplier + vertexShadowDarkness, 0, 1), so the darkness term
-    // is an ambient floor that applies from every direction — and Cesium defaults it to 0.3 against
-    // a 0.9 multiplier. Anything facing away from the light therefore sat at 30% brightness, which
-    // on an already-dark tile is black. The floor is now 0.62, and the multiplier makes up the rest
-    // so full light still lands exactly on 1 without clipping.
-    scene.globe.vertexShadowDarkness = 0.62
-    scene.globe.lambertDiffuseMultiplier = 0.38
     // Cesium's default. Lower looks crisper but asks for roughly twice the tiles, and the constant
     // refine-and-evict churn is what shows up as tiles popping in while the camera moves.
     scene.globe.maximumScreenSpaceError = 2
