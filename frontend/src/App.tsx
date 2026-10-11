@@ -7,8 +7,11 @@ import ResizeHandle from './components/ResizeHandle'
 import Sidebar from './components/Sidebar'
 import StatusBar from './components/StatusBar'
 import TopBar from './components/TopBar'
+import TrackDetail from './components/TrackDetail'
 import { INITIAL_ASSETS } from './data/assets'
+import { INITIAL_CONTACTS } from './data/contacts'
 import { assignTask, isActive, stepWorld, taskFor, type World } from './data/tasks'
+import { isHeld } from './data/tracks'
 import { useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
 import './components/ui.css'
@@ -18,10 +21,14 @@ import './App.css'
 const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
-  const [{ assets, tasks }, setWorld] = useState<World>({
+  const [{ time, assets, tasks, tracks }, setWorld] = useState<World>({
+    time: 0,
     assets: INITIAL_ASSETS,
     tasks: [],
     issued: 0,
+    contacts: INITIAL_CONTACTS,
+    tracks: [],
+    tracksOpened: 0,
   })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Set while the operator is choosing an objective on the map, to the asset being tasked.
@@ -77,6 +84,7 @@ export default function App() {
   )
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
+  const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
 
   return (
     <div className="app">
@@ -91,6 +99,7 @@ export default function App() {
             ref={map}
             assets={assets}
             tasks={tasks}
+            tracks={tracks}
             selectedId={selectedId}
             onSelect={select}
             picking={tasking !== null}
@@ -109,20 +118,33 @@ export default function App() {
         <IconRail
           tab={railTab}
           collapsed={left.width === 0}
+          trackCount={tracks.filter(isHeld).length}
           taskCount={tasks.filter(isActive).length}
           onSelect={selectRailTab}
         />
         <div className={`overlay overlay--left${left.width === 0 ? ' overlay--collapsed' : ''}`}>
-          <Sidebar tab={railTab} assets={assets} tasks={tasks} selectedId={selectedId} onSelect={select} />
+          <Sidebar
+            tab={railTab}
+            assets={assets}
+            tasks={tasks}
+            tracks={tracks}
+            time={time}
+            selectedId={selectedId}
+            onSelect={select}
+          />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
-          <DetailPanel
-            asset={selected}
-            task={taskFor(tasks, selectedId)}
-            picking={tasking !== null}
-            onNewTask={() => setTasking(selectedId)}
-            onCancel={cancelTasking}
-          />
+          {selectedTrack ? (
+            <TrackDetail track={selectedTrack} assets={assets} time={time} />
+          ) : (
+            <DetailPanel
+              asset={selected}
+              task={taskFor(tasks, selectedId)}
+              picking={tasking !== null}
+              onNewTask={() => setTasking(selectedId)}
+              onCancel={cancelTasking}
+            />
+          )}
         </div>
         <ResizeHandle side="left" width={left.width} onChange={left.setWidth} onToggle={left.toggle} />
         <ResizeHandle side="right" width={right.width} onChange={right.setWidth} onToggle={right.toggle} />

@@ -10,6 +10,7 @@ import {
   ColorMaterialProperty,
   DirectionalLight,
   type Entity,
+  HeadingPitchRange,
   HeadingPitchRoll,
   TerrainProvider,
   WebMercatorTilingScheme,
@@ -35,14 +36,16 @@ import {
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Asset } from '../data/assets'
+import { isAirborne } from '../data/contacts'
+import type { Track } from '../data/tracks'
 import { isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
-import { MarkerOverlay, type ProjectedMarker } from '../lib/MarkerOverlay'
+import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
 import { warmTileCache } from '../map/prefetch'
 import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
-import { COLORS } from '../lib/tokens'
+import { DISPOSITION_COLOR } from '../lib/tokens'
 import './MapView.css'
 
 export interface MapHandle {
@@ -54,6 +57,7 @@ export interface MapHandle {
 interface Props {
   assets: Asset[]
   tasks: Task[]
+  tracks: Track[]
   selectedId: string | null
   onSelect: (id: string | null) => void
   /** While true a click picks an objective on the ground instead of selecting an asset. */
@@ -109,7 +113,8 @@ function noiseTexture() {
   ctx.putImageData(image, 0, 0)
   return canvas
 }
-const STATUS_COLOR = { active: COLORS.green, idle: COLORS.secondary, alert: COLORS.red }
+/** A 0xRRGGBB token as a Cesium colour. */
+const cesiumColor = (hex: number) => Color.fromBytes((hex >> 16) & 255, (hex >> 8) & 255, hex & 255)
 
 Camera.DEFAULT_VIEW_RECTANGLE = HOME
 Camera.DEFAULT_VIEW_FACTOR = 0
@@ -118,6 +123,7 @@ Ion.defaultAccessToken = ''
 export default function MapView({
   assets,
   tasks,
+  tracks,
   selectedId,
   onSelect,
   picking,
@@ -131,22 +137,23 @@ export default function MapView({
   const drawOverlay = useRef<(() => void) | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, selectedId, onSelect, picking, onPickObjective })
+  const live = useRef({ assets, tasks, tracks, selectedId, onSelect, picking, onPickObjective })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
   // `onSelect` must always be current. Without this guard each of those renders re-synced every
   // entity and requested a full globe render (AO + FXAA + MSAA at supersampled resolution) for a
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
-  const synced = useRef<{ assets: Asset[]; tasks: Task[]; selectedId: string | null } | null>(null)
+  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; selectedId: string | null } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, selectedId, onSelect, picking, onPickObjective }
+    live.current = { assets, tasks, tracks, selectedId, onSelect, picking, onPickObjective }
     const was = synced.current
-    if (was?.assets === assets && was.tasks === tasks && was.selectedId === selectedId) return
-    synced.current = { assets, tasks, selectedId }
-    // The fleet moved or the selection changed: only the marker layer needs redrawing.
-    drawOverlay.current?.()
+    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.selectedId === selectedId) return
+    synced.current = { assets, tasks, tracks, selectedId }
+    // The fleet moved or the selection changed: only the marker layer needs redrawing. Heights
+    // first, so the redraw places markers on this tick's terrain rather than the last one's.
     syncAltitude.current?.()
+    drawOverlay.current?.()
   })
 
   useImperativeHandle(ref, () => ({
@@ -413,13 +420,22 @@ export default function MapView({
         grounds.set(a.id, surface ?? height)
         // Terrain that has not streamed in yet reports no height, so this signature changes once
         // it arrives and the asset corrects itself on the next tick.
-        const signature = `${a.lon} ${a.lat} ${height} ${a.heading} ${a.status} ${surface}`
+        const signature = `${a.lon} ${a.lat} ${height} ${a.heading} ${a.disposition} ${surface}`
         if (drawn.get(a.id) === signature) continue
         drawn.set(a.id, signature)
         dirty.add(a.id)
       }
+      // Tracks need only a height to project from: they are screen-space symbols, with no 3D
+      // entities to keep in sync. Ground contacts sit on the terrain, airborne ones at their own
+      // altitude; one pick per track per tick, on the same terms as the assets above.
+      trackHeights.clear()
+      for (const t of live.current.tracks) {
+        const ground = isAirborne(t.platform) ? undefined : groundAt(t.lat, t.lon)
+        trackHeights.set(t.id, ground ?? drawHeight(t.alt))
+      }
     }
     const heightOf = (a: Asset) => heights.get(a.id) ?? drawHeight(a.alt)
+    const trackHeights = new Map<string, number>()
 
     const scratch = new Cartesian3()
     const winScratch = new Cartesian2()
@@ -450,13 +466,32 @@ export default function MapView({
           x: win.x,
           y: win.y,
           heading: a.heading,
-          color: STATUS_COLOR[a.status],
+          color: DISPOSITION_COLOR[a.disposition],
           selected: a.id === selectedId,
           rangePx: metersPerPixel > 0 ? a.sensorRange / metersPerPixel : 0,
         })
         projected.push({ id: a.id, x: win.x, y: win.y })
       }
-      overlay.update(items, (performance.now() - t0) / 1000)
+      const trackItems: ProjectedTrack[] = []
+      for (const t of live.current.tracks) {
+        const pos = Cartesian3.fromDegrees(t.lon, t.lat, trackHeights.get(t.id) ?? drawHeight(t.alt), Ellipsoid.WGS84, scratch)
+        if (!occluder.isPointVisible(pos)) continue
+        const win = SceneTransforms.worldToWindowCoordinates(scene, pos, winScratch)
+        if (!win) continue
+        trackItems.push({
+          id: t.id,
+          x: win.x,
+          y: win.y,
+          heading: t.heading,
+          moving: t.speed > 0,
+          disposition: t.disposition,
+          selected: t.id === selectedId,
+        })
+        projected.push({ id: t.id, x: win.x, y: win.y })
+      }
+      const time = (performance.now() - t0) / 1000
+      overlay.update(items, time)
+      overlay.updateTracks(trackItems, time)
       overlay.render()
     }
     drawOverlay.current = draw
@@ -546,17 +581,15 @@ export default function MapView({
         const groundTrue = startGroundTrue + (MARRAKECH_GROUND_M - startGroundTrue) * frac
         positions.push(Cartesian3.fromDegrees(lon, lat, drawHeight(groundTrue + clearanceTrue)))
       }
-      const color = Color.fromBytes(
-        (STATUS_COLOR[a1Start.status] >> 16) & 255,
-        (STATUS_COLOR[a1Start.status] >> 8) & 255,
-        STATUS_COLOR[a1Start.status] & 255,
-      )
+      const color = cesiumColor(DISPOSITION_COLOR[a1Start.disposition])
       if (!trajectoryLine) {
         trajectoryLine = viewer.entities.add({
           id: 'trajectory-a1',
           polyline: {
             positions,
-            width: 2.5,
+            // Hairline, like the trajectory traces in flight-tracker apps: MSAA + FXAA keep a
+            // ~1 px line clean, and anything thicker starts to read as a ribbon over the terrain.
+            width: 1.2,
             // A plain solid fill, not PolylineOutlineMaterialProperty: that material paints the
             // line (and its outline) from a small procedural texture stretched along its length,
             // which is exactly what was showing up as visible square "pixels" — texels, really —
@@ -734,7 +767,7 @@ export default function MapView({
     // --- Aircraft bodies ----------------------------------------------------
     // A real 3D cone entity per asset (nose = sensor direction), lit and
     // occluded by terrain like any other object in the scene — not a flat sprite.
-    const bodies = new Map<string, { entity: ReturnType<typeof viewer.entities.add>; status: Asset['status'] }>()
+    const bodies = new Map<string, { entity: ReturnType<typeof viewer.entities.add>; disposition: Asset['disposition'] }>()
     const hprScratch = new HeadingPitchRoll()
     const syncBodies = () => {
       const { assets } = live.current
@@ -747,7 +780,7 @@ export default function MapView({
         hprScratch.pitch = CesiumMath.toRadians(-90) // swings the cone's vertical axis into the horizontal heading direction
         hprScratch.roll = 0
         const orientation = Transforms.headingPitchRollQuaternion(position, hprScratch)
-        const color = Color.fromBytes((STATUS_COLOR[a.status] >> 16) & 255, (STATUS_COLOR[a.status] >> 8) & 255, STATUS_COLOR[a.status] & 255)
+        const color = cesiumColor(DISPOSITION_COLOR[a.disposition])
         let body = bodies.get(a.id)
         if (!body) {
           const entity = viewer.entities.add({
@@ -764,16 +797,16 @@ export default function MapView({
               heightReference: HeightReference.NONE,
             },
           })
-          body = { entity, status: a.status }
+          body = { entity, disposition: a.disposition }
           bodies.set(a.id, body)
         } else {
           body.entity.position = position as never
           body.entity.orientation = orientation as never
-          // Only on an actual status change: swapping in a new material makes Cesium rebuild the
+          // Only on an actual disposition change: swapping in a new material makes Cesium rebuild the
           // cylinder's primitive, and the colour is the same one it already has on every other tick.
-          if (body.status !== a.status && body.entity.cylinder) {
+          if (body.disposition !== a.disposition && body.entity.cylinder) {
             body.entity.cylinder.material = new ColorMaterialProperty(color) as never
-            body.status = a.status
+            body.disposition = a.disposition
           }
         }
       }
@@ -910,16 +943,25 @@ export default function MapView({
     }
   }, [mapStyle])
 
-  // Fly to the selected asset.
+  // Fly to the selected asset or track.
   useEffect(() => {
     const viewer = viewerRef.current
-    const a = live.current.assets.find((x) => x.id === selectedId)
+    const a =
+      live.current.assets.find((x) => x.id === selectedId) ??
+      live.current.tracks.find((x) => x.id === selectedId)
     if (!viewer || !a) return
-    viewer.camera.flyTo({
-      destination: Cartesian3.fromDegrees(a.lon, a.lat - 0.6, 180_000),
-      orientation: { heading: 0, pitch: CesiumMath.toRadians(-55), roll: 0 },
-      duration: 1.2,
-    })
+    // Orbit in on the selection itself, keeping the current bearing so the view doesn't spin.
+    // (The camera used to be placed 0.6° south at 180 km, which at this pitch framed a point some
+    // 60 km north — Marrakech — with the whole fleet a few pixels at the bottom of the screen.)
+    // ~9 km out shows the selection with its neighbours and the sensor rings around it. Altitude
+    // is the nominal one, exaggerated like the terrain: close enough to aim at from this range.
+    viewer.camera.flyToBoundingSphere(
+      new BoundingSphere(Cartesian3.fromDegrees(a.lon, a.lat, a.alt * EXAGGERATION), 0),
+      {
+        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), 9_000),
+        duration: 1.2,
+      },
+    )
   }, [selectedId])
 
   return (

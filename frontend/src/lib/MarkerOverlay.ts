@@ -1,5 +1,75 @@
 import * as THREE from 'three'
-import { COLORS } from './tokens'
+import type { Disposition } from '../data/disposition'
+import { COLORS, DISPOSITION_COLOR } from './tokens'
+
+export interface ProjectedTrack {
+  id: string
+  x: number
+  y: number
+  heading: number
+  /** Whether to draw the heading tick: a standing contact has no direction worth showing. */
+  moving: boolean
+  disposition: Disposition
+  selected: boolean
+}
+
+/**
+ * MIL-STD-2525 frame shapes, which carry disposition by outline alone — so a track still reads
+ * correctly to anyone who can't tell the colours apart. Suspicious shares hostile's diamond, and
+ * pending shares unknown's quatrefoil, as the standard has them.
+ */
+type Frame = 'circle' | 'diamond' | 'square' | 'quatrefoil'
+const FRAME: Record<Disposition, Frame> = {
+  friendly: 'circle',
+  assumedFriendly: 'circle',
+  neutral: 'square',
+  suspicious: 'diamond',
+  hostile: 'diamond',
+  unknown: 'quatrefoil',
+  pending: 'quatrefoil',
+}
+
+const TRACK_R = 9 // px: nominal frame radius
+const STROKE = 1.75 // px: frame and heading-tick line weight
+
+/** Outline of each frame, as points round the centre, sized so all four read as the same size. */
+const framePoints = (frame: Frame): THREE.Vector2[] => {
+  const around = (n: number, r: (a: number) => number) =>
+    Array.from({ length: n }, (_, i) => {
+      const a = (i / n) * Math.PI * 2
+      return new THREE.Vector2(Math.cos(a) * r(a), Math.sin(a) * r(a))
+    })
+  switch (frame) {
+    case 'circle':
+      return around(48, () => TRACK_R)
+    case 'diamond':
+      return around(4, () => TRACK_R * 1.3)
+    case 'square':
+      return around(4, () => TRACK_R * 1.2).map((p) => p.rotateAround(new THREE.Vector2(), Math.PI / 4))
+    case 'quatrefoil':
+      // Four lobes on the axes: a polar rose, which every ray from the centre crosses once, so
+      // shrinking it toward the centre (below) still gives an even stroke.
+      return around(96, (a) => TRACK_R * (1 + 0.22 * Math.cos(4 * a)))
+  }
+}
+
+/** A stroked outline: the shape with a slightly shrunk copy of itself cut out as a hole. */
+const frameGeometry = (frame: Frame) => {
+  const outer = framePoints(frame)
+  const shape = new THREE.Shape(outer)
+  const inset = 1 - STROKE / TRACK_R
+  shape.holes.push(new THREE.Path(outer.map((p) => p.clone().multiplyScalar(inset)).reverse()))
+  return new THREE.ShapeGeometry(shape)
+}
+
+interface TrackObjects {
+  group: THREE.Group
+  fill: THREE.Mesh
+  frame: THREE.Mesh
+  tick: THREE.Mesh
+  cage: THREE.Mesh
+  disposition: Disposition | null
+}
 
 export interface ProjectedMarker {
   id: string
@@ -45,6 +115,16 @@ export class MarkerOverlay {
   })()
   private ringGeo = new THREE.RingGeometry(0.985, 1, 64)
   private cageGeo = new THREE.OctahedronGeometry(14)
+
+  private tracks = new Map<string, TrackObjects>()
+  private frameGeo = Object.fromEntries(
+    (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, frameGeometry(f)]),
+  ) as Record<Frame, THREE.ShapeGeometry>
+  private fillGeo = Object.fromEntries(
+    (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, new THREE.ShapeGeometry(new THREE.Shape(framePoints(f)))]),
+  ) as Record<Frame, THREE.ShapeGeometry>
+  // Heading tick: a short stroke standing off the frame, pointing the way the contact is moving.
+  private tickGeo = new THREE.PlaneGeometry(STROKE, TRACK_R * 0.9).translate(0, TRACK_R * 1.75, 0)
 
   constructor(canvas: HTMLCanvasElement) {
     // Same GPU as Cesium (which asks for high-performance), so dual-GPU laptops don't split the work.
@@ -110,6 +190,56 @@ export class MarkerOverlay {
     }
   }
 
+  private createTrack(): TrackObjects {
+    const group = new THREE.Group()
+    // A faint wash inside the frame: enough to lift the symbol off busy terrain, not enough to
+    // read as a filled (and so, by convention, different) symbol.
+    const fill = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.18 }))
+    // Transparent (at full opacity) only so these join the transparent pass, which three.js draws
+    // after every opaque mesh: with renderOrder below, that puts tracks over the asset layer's
+    // translucent sensor rings rather than under them.
+    const frame = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true }))
+    const tick = new THREE.Mesh(this.tickGeo, new THREE.MeshBasicMaterial({ transparent: true }))
+    const cage = new THREE.Mesh(
+      this.cageGeo,
+      new THREE.MeshBasicMaterial({ color: COLORS.accent, wireframe: true, transparent: true }),
+    )
+    group.add(fill, frame, tick, cage)
+    for (const child of group.children) child.renderOrder = 1
+    this.scene.add(group)
+    return { group, fill, frame, tick, cage, disposition: null }
+  }
+
+  updateTracks(items: ProjectedTrack[], time: number) {
+    const seen = new Set<string>()
+    for (const t of items) {
+      seen.add(t.id)
+      let o = this.tracks.get(t.id)
+      if (!o) {
+        o = this.createTrack()
+        this.tracks.set(t.id, o)
+      }
+      if (o.disposition !== t.disposition) {
+        const frame = FRAME[t.disposition]
+        o.frame.geometry = this.frameGeo[frame]
+        o.fill.geometry = this.fillGeo[frame]
+        const color = DISPOSITION_COLOR[t.disposition]
+        for (const m of [o.fill, o.frame, o.tick]) (m.material as THREE.MeshBasicMaterial).color.setHex(color)
+        o.disposition = t.disposition
+      }
+      o.group.position.set(t.x, this.height - t.y, 0)
+      o.tick.visible = t.moving
+      o.tick.rotation.z = -THREE.MathUtils.degToRad(t.heading)
+      o.cage.visible = t.selected
+      o.cage.rotation.x = time * 0.8
+      o.cage.rotation.y = time * 1.1
+      o.group.visible = true
+    }
+    for (const [id, o] of this.tracks) {
+      if (!seen.has(id)) o.group.visible = false
+    }
+  }
+
   render() {
     this.renderer.render(this.scene, this.camera)
   }
@@ -119,6 +249,8 @@ export class MarkerOverlay {
     this.coneGeo.dispose()
     this.ringGeo.dispose()
     this.cageGeo.dispose()
+    this.tickGeo.dispose()
+    for (const g of [...Object.values(this.frameGeo), ...Object.values(this.fillGeo)]) g.dispose()
     this.renderer.dispose()
   }
 }

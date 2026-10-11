@@ -1,11 +1,13 @@
 import type { ReactElement } from 'react'
 import './IconRail.css'
 
-export type RailTab = 'assets' | 'tasks'
+export type RailTab = 'assets' | 'tracks' | 'tasks'
 
 interface Props {
   tab: RailTab
   collapsed: boolean
+  /** Tracks some sensor holds right now. */
+  trackCount: number
   taskCount: number
   onSelect: (tab: RailTab) => void
 }
@@ -18,6 +20,13 @@ const ICON: Record<RailTab, ReactElement> = {
       <path d="M10 2.6 17.4 10 10 17.4 2.6 10z" />
     </svg>
   ),
+  // A reticle: what the fleet's sensors are looking at.
+  tracks: (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="5" />
+      <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3" />
+    </svg>
+  ),
   tasks: (
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <path d="M3.5 6h13M3.5 10h13M3.5 14h8" />
@@ -26,7 +35,7 @@ const ICON: Record<RailTab, ReactElement> = {
 }
 
 /** Left nav dock: icon buttons pick what the track-list panel shows. */
-export default function IconRail({ tab, collapsed, taskCount, onSelect }: Props) {
+export default function IconRail({ tab, collapsed, trackCount, taskCount, onSelect }: Props) {
   const item = (key: RailTab, label: string, badge?: number) => (
     <button
       key={key}
@@ -44,6 +53,7 @@ export default function IconRail({ tab, collapsed, taskCount, onSelect }: Props)
   return (
     <nav className="rail">
       {item('assets', 'Assets')}
+      {item('tracks', 'Tracks', trackCount || undefined)}
       {item('tasks', 'Tasks', taskCount || undefined)}
     </nav>
   )

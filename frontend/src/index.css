@@ -26,6 +26,14 @@
   --orange: #ff9f0a;
   --red: #ff453a;
 
+  /* Disposition — MIL-STD-2525 frame colours. Friendly is cyan, not the accent blue, so our own
+     units never read as a button, the selection or a task stake. */
+  --friendly: #64d2ff;
+  --hostile: #ff453a;
+  --suspicious: #ff9f0a;
+  --neutral: #30d158;
+  --unknown: #ffd60a;
+
   /* Radii */
   --r-sm: 5px;
   --r-md: 7px;

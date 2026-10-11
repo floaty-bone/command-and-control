@@ -1,4 +1,7 @@
-import { CRUISE_KNOTS, M_PER_DEG, stepAssets, type Asset } from './assets'
+import { CRUISE_KNOTS, stepAssets, type Asset } from './assets'
+import { stepContacts, type Contact } from './contacts'
+import { bearingTo, metresBetween } from './geo'
+import { sense, type Track } from './tracks'
 
 /**
  * Lattice models a task as an order with an explicit acknowledgement handshake, so the operator
@@ -37,10 +40,18 @@ export interface Task {
 }
 
 export interface World {
+  /** Simulation clock, in seconds since start. */
+  time: number
   assets: Asset[]
   tasks: Task[]
   /** Orders issued so far, so task numbers keep counting up as superseded ones drop out. */
   issued: number
+  /** Ground truth: everything else out there. The operator never sees this, only the tracks. */
+  contacts: Contact[]
+  /** What the fleet's sensors have picked up of the contacts. */
+  tracks: Track[]
+  /** Tracks opened so far, for TRK-001 numbering, on the same pattern as `issued`. */
+  tracksOpened: number
 }
 
 export const isActive = (t: Task) => t.status !== 'complete'
@@ -48,18 +59,6 @@ export const isActive = (t: Task) => t.status !== 'complete'
 /** Close enough to count as arrived — about one map pixel at the overview camera height. */
 const ARRIVAL_M = 200
 
-const metresBetween = (lat1: number, lon1: number, lat2: number, lon2: number) =>
-  Math.hypot(
-    (lat2 - lat1) * M_PER_DEG,
-    (lon2 - lon1) * M_PER_DEG * Math.cos((((lat1 + lat2) / 2) * Math.PI) / 180),
-  )
-
-/** Initial great-circle bearing, in degrees clockwise from north — the asset's `heading` convention. */
-const bearingTo = (lat1: number, lon1: number, lat2: number, lon2: number) => {
-  const north = (lat2 - lat1) * M_PER_DEG
-  const east = (lon2 - lon1) * M_PER_DEG * Math.cos((((lat1 + lat2) / 2) * Math.PI) / 180)
-  return (((Math.atan2(east, north) * 180) / Math.PI) + 360) % 360
-}
 
 /**
  * Orders `assetId` to an objective, replacing whatever it was doing. One active task per asset:
@@ -99,7 +98,8 @@ export const taskFor = (tasks: Task[], assetId: string | null) =>
  * assignee, so the heading has to be set before the asset moves along it, or every vehicle would
  * track one tick behind its order.
  */
-export function stepWorld({ assets, tasks, issued }: World, dt: number): World {
+export function stepWorld(world: World, dt: number): World {
+  const { assets, tasks } = world
   const byId = new Map(assets.map((a) => [a.id, a]))
   const steering = new Map<string, number>()
   const arrived = new Set<string>()
@@ -137,5 +137,11 @@ export function stepWorld({ assets, tasks, issued }: World, dt: number): World {
     }
   })
 
-  return { assets: stepAssets(ordered, dt), tasks: stepped, issued }
+  // Everything moves first, then the sensors look: a track reports where a contact is now, from
+  // where the asset holding it is now.
+  const time = world.time + dt
+  const moved = stepAssets(ordered, dt)
+  const contacts = stepContacts(world.contacts, dt)
+  const sensed = sense(world.tracks, world.tracksOpened, contacts, moved, time)
+  return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed }
 }

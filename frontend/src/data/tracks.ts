@@ -1,0 +1,92 @@
+import type { Asset } from './assets'
+import type { Contact, Platform } from './contacts'
+import type { Disposition } from './disposition'
+import { metresBetween } from './geo'
+
+/**
+ * Something the fleet has sensed — Lattice's `TEMPLATE_TRACK`. A track is not under our control
+ * and only knows what sensing has told it: where the contact was when last seen, and what kind of
+ * thing it is. Allegiance can't be sensed, so every track opens as unknown.
+ */
+export interface Track {
+  id: string
+  /** TRK-001 and so on: what the operator calls it. */
+  name: string
+  /** The contact this track is of. One contact is always one track here (no correlation yet). */
+  contactId: string
+  platform: Platform
+  disposition: Disposition
+  /** Last sensed position and motion; frozen while nothing holds the track. */
+  lat: number
+  lon: number
+  alt: number
+  heading: number
+  speed: number // knots
+  /** Simulation seconds when first and most recently sensed (`tracked.lastMeasurementTime`). */
+  firstSeen: number
+  lastSeen: number
+  /** Ticks on which at least one sensor saw it (`tracked.sensorHits`). */
+  hits: number
+  /** Assets whose sensors hold it right now (`relationships.trackedBy`); empty when lost. */
+  trackedBy: string[]
+}
+
+/** Whether any sensor holds the track right now. */
+export const isHeld = (t: Track) => t.trackedBy.length > 0
+
+/** How long ago a simulation time was, the way an operator says it: "now", "12 s", "4 min". */
+export const ago = (now: number, then: number) => {
+  const s = Math.max(0, Math.round(now - then))
+  if (s < 2) return 'now'
+  return s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ago`
+}
+
+/**
+ * One sensor sweep: every contact inside some asset's sensor range opens or refreshes its track.
+ * Tracks of contacts nobody can see keep their last known state, with `trackedBy` emptied.
+ *
+ * Range is horizontal distance only. The sensors are notional discs (`Asset.sensorRange`), and
+ * every contact here is within a few hundred metres of the ground, so slant range adds nothing.
+ */
+export function sense(
+  tracks: Track[],
+  opened: number,
+  contacts: Contact[],
+  assets: Asset[],
+  time: number,
+): { tracks: Track[]; tracksOpened: number } {
+  const byContact = new Map(tracks.map((t) => [t.contactId, t]))
+  const next = new Map<string, Track>()
+  let count = opened
+
+  for (const c of contacts) {
+    const trackedBy = assets
+      .filter((a) => metresBetween(a.lat, a.lon, c.lat, c.lon) <= a.sensorRange)
+      .map((a) => a.id)
+    const existing = byContact.get(c.id)
+    if (!trackedBy.length) {
+      if (existing) next.set(c.id, existing.trackedBy.length ? { ...existing, trackedBy: [] } : existing)
+      continue
+    }
+    const seen = { lat: c.lat, lon: c.lon, alt: c.alt, heading: c.heading, speed: c.speed, lastSeen: time, trackedBy }
+    if (existing) {
+      next.set(c.id, { ...existing, ...seen, hits: existing.hits + 1 })
+      continue
+    }
+    count += 1
+    next.set(c.id, {
+      id: `trk-${count}`,
+      name: `TRK-${String(count).padStart(3, '0')}`,
+      contactId: c.id,
+      platform: c.platform,
+      disposition: 'unknown',
+      firstSeen: time,
+      hits: 1,
+      ...seen,
+    })
+  }
+  // Keep the order tracks were opened in, so lists built from this don't reshuffle every tick.
+  const ordered = tracks.flatMap((t) => next.get(t.contactId) ?? [])
+  for (const t of next.values()) if (!byContact.has(t.contactId)) ordered.push(t)
+  return { tracks: ordered, tracksOpened: count }
+}
