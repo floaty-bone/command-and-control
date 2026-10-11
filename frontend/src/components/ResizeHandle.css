@@ -8,10 +8,10 @@
   touch-action: none;
 }
 .resize-handle--left {
-  left: calc(var(--left) + var(--s2) - 4px);
+  left: calc(44px + var(--left) - 4px);
 }
 .resize-handle--right {
-  right: calc(var(--right) + var(--s2) - 4px);
+  right: calc(var(--right) - 4px);
 }
 
 .resize-handle::after {

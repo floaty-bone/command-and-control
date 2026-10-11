@@ -2,7 +2,7 @@
 
 ## Design Philosophy
 
-Prioritize simplicity and intuitiveness in everything you build, following Apple's design philosophy for both UI design and overall user experience.
+Prioritize simplicity and intuitiveness in everything you build, following Apple's design philosophy for the overall user experience.
 
 - **Simplicity first:** Remove anything that isn't essential. Fewer elements, fewer options, fewer steps.
 - **Intuitive by default:** The interface should be self-explanatory. Users shouldn't need instructions to figure out what to do.

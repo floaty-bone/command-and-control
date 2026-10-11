@@ -33,7 +33,10 @@ export const KIND_LABEL: Record<AssetKind, string> = { air: 'Air', sea: 'Sea', g
 export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idle: 'Idle', alert: 'Alert' }
 
 const KNOT_MS = 0.514444
-const M_PER_DEG = 111_320
+export const M_PER_DEG = 111_320
+
+/** Speed to get a standing asset moving when it is given somewhere to be. */
+export const CRUISE_KNOTS: Record<AssetKind, number> = { air: 100, sea: 20, ground: 25 }
 
 /** Advance every moving asset along its heading by dt seconds. */
 export function stepAssets(assets: Asset[], dt: number): Asset[] {

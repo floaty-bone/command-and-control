@@ -1,12 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
-import AssetPanel from './components/AssetPanel'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import DetailPanel from './components/DetailPanel'
+import IconRail, { type RailTab } from './components/IconRail'
 import type { MapHandle } from './components/MapView'
 import MapStylePicker from './components/MapStylePicker'
 import ResizeHandle from './components/ResizeHandle'
+import Sidebar from './components/Sidebar'
 import StatusBar from './components/StatusBar'
 import TopBar from './components/TopBar'
-import { INITIAL_ASSETS, stepAssets } from './data/assets'
+import { INITIAL_ASSETS } from './data/assets'
+import { assignTask, isActive, stepWorld, taskFor, type World } from './data/tasks'
 import { useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
 import './components/ui.css'
@@ -16,23 +18,69 @@ import './App.css'
 const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
-  const [assets, setAssets] = useState(INITIAL_ASSETS)
+  const [{ assets, tasks }, setWorld] = useState<World>({
+    assets: INITIAL_ASSETS,
+    tasks: [],
+    issued: 0,
+  })
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Set while the operator is choosing an objective on the map, to the asset being tasked.
+  const [tasking, setTasking] = useState<string | null>(null)
+  const [railTab, setRailTab] = useState<RailTab>('assets')
   const map = useRef<MapHandle>(null)
   const [mapStyle, setMapStyle] = useMapStyle()
   const left = usePanelWidth('panel-left', 240, 180, 520)
   const right = usePanelWidth('panel-right', 264, 200, 520)
 
   useEffect(() => {
-    const t = setInterval(() => setAssets((a) => stepAssets(a, 1)), 1000)
+    const t = setInterval(() => setWorld((w) => stepWorld(w, 1)), 1000)
     return () => clearInterval(t)
   }, [])
+
+  // Issuing an order switches the rail to the tab that shows it running, so the operator sees
+  // the acknowledgement handshake they just set off rather than having to go looking for it.
+  const issuedTasks = useRef(tasks.length)
+  useEffect(() => {
+    if (tasks.length > issuedTasks.current) setRailTab('tasks')
+    issuedTasks.current = tasks.length
+  }, [tasks.length])
+
+  const selectRailTab = useCallback(
+    (next: RailTab) => {
+      setRailTab(next)
+      if (left.width === 0) left.toggle()
+    },
+    [left],
+  )
+
+  const cancelTasking = useCallback(() => setTasking(null), [])
+
+  // Esc backs out of tasking, the one modal state in the app.
+  useEffect(() => {
+    if (!tasking) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setTasking(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [tasking])
+
+  const select = useCallback((id: string | null) => {
+    setSelectedId(id)
+    setTasking(null) // tasking belongs to one asset; changing asset abandons it
+  }, [])
+
+  const pickObjective = useCallback(
+    (lat: number, lon: number) => {
+      setWorld((w) => (tasking ? assignTask(w, tasking, lat, lon) : w))
+      setTasking(null)
+    },
+    [tasking],
+  )
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
 
   return (
     <div className="app">
-      <TopBar />
+      <TopBar tasks={tasks.filter(isActive).length} />
       <main
         className="app__main"
         style={{ '--left': `${left.width}px`, '--right': `${right.width}px` } as CSSProperties}
@@ -42,8 +90,11 @@ export default function App() {
           <MapView
             ref={map}
             assets={assets}
+            tasks={tasks}
             selectedId={selectedId}
-            onSelect={setSelectedId}
+            onSelect={select}
+            picking={tasking !== null}
+            onPickObjective={pickObjective}
             mapStyle={mapStyle}
           />
           </Suspense>
@@ -51,15 +102,27 @@ export default function App() {
         <div className="app__map-controls">
           <MapStylePicker value={mapStyle} onChange={setMapStyle} />
           <span className="app__map-controls-divider" />
-          <button className="btn btn--icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
-          <button className="btn btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
-          <button className="btn" onClick={() => map.current?.reset()}>Reset View</button>
+          <button className="btn btn--quiet btn--icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
+          <button className="btn btn--quiet btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
+          <button className="btn btn--quiet" onClick={() => map.current?.reset()}>Reset</button>
         </div>
+        <IconRail
+          tab={railTab}
+          collapsed={left.width === 0}
+          taskCount={tasks.filter(isActive).length}
+          onSelect={selectRailTab}
+        />
         <div className={`overlay overlay--left${left.width === 0 ? ' overlay--collapsed' : ''}`}>
-          <AssetPanel assets={assets} selectedId={selectedId} onSelect={setSelectedId} />
+          <Sidebar tab={railTab} assets={assets} tasks={tasks} selectedId={selectedId} onSelect={select} />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
-          <DetailPanel asset={selected} />
+          <DetailPanel
+            asset={selected}
+            task={taskFor(tasks, selectedId)}
+            picking={tasking !== null}
+            onNewTask={() => setTasking(selectedId)}
+            onCancel={cancelTasking}
+          />
         </div>
         <ResizeHandle side="left" width={left.width} onChange={left.setWidth} onToggle={left.toggle} />
         <ResizeHandle side="right" width={right.width} onChange={right.setWidth} onToggle={right.toggle} />

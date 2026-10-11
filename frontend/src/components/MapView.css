@@ -17,6 +17,28 @@
   pointer-events: none;
 }
 
+/* Objective picking: the cursor says the next click lands on the ground, the hint says why. */
+.map--picking .map__cesium {
+  cursor: crosshair;
+}
+
+.map__hint {
+  position: absolute;
+  top: var(--s3);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  /* Same floating-card treatment as the map control cluster. */
+  background: rgba(40, 40, 41, 0.72);
+  backdrop-filter: saturate(180%) blur(20px);
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-float);
+}
+
 .map .cesium-viewer-bottom {
   left: auto;
   right: var(--s2);

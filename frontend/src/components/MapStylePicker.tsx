@@ -14,9 +14,9 @@ export default function MapStylePicker({ value, onChange }: Props) {
   )
 
   return (
-    <>
+    <div className="segmented" role="group" aria-label="Basemap">
       {option('Satellite', 'satellite')}
       {option('Dark', 'dark')}
-    </>
+    </div>
   )
 }

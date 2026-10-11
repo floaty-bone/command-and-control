@@ -1,28 +1,43 @@
 import { KIND_LABEL, STATUS_LABEL, type Asset } from '../data/assets'
+import { TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import './DetailPanel.css'
 
-export default function DetailPanel({ asset }: { asset: Asset | null }) {
+interface Props {
+  asset: Asset | null
+  /** The asset's live order, if it has one. */
+  task: Task | null
+  /** True while the operator is choosing this asset's objective on the map. */
+  picking: boolean
+  onNewTask: () => void
+  onCancel: () => void
+}
+
+export default function DetailPanel({ asset, task, picking, onNewTask, onCancel }: Props) {
   if (!asset) {
     return (
       <aside className="inspector">
-        <p className="inspector__empty">No Selection</p>
+        <p className="inspector__empty">Select an asset to see its details.</p>
       </aside>
     )
   }
   const rows: [string, string][] = [
-    ['Position', `${asset.lat.toFixed(4)}, ${asset.lon.toFixed(4)}`],
-    ['GPS', `${asset.lat.toFixed(6)}°, ${asset.lon.toFixed(6)}°`],
+    // One position row, at full GPS precision: the rounded copy said the same thing twice.
+    ['Position', `${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`],
     ['Altitude', `${Math.round(asset.alt)} m`],
     ['Heading', `${Math.round(asset.heading)}°`],
     ['Speed', `${Math.round(asset.speed)} kn`],
     ['Battery', `${asset.battery}%`],
     ['Task', asset.task],
   ]
+  if (task) {
+    rows.push([task.name, TASK_STATUS_LABEL[task.status]])
+    rows.push(['Remaining', `${(task.remainingM / 1000).toFixed(1)} km`])
+  }
   return (
     <aside className="inspector">
       <div className="inspector__head">
         <span className={`dot dot--${asset.status}`} />
-        <div>
+        <div className="inspector__title">
           <h2 className="inspector__name">{asset.callsign}</h2>
           <p className="inspector__sub">
             {KIND_LABEL[asset.kind]} · {STATUS_LABEL[asset.status]}
@@ -38,7 +53,15 @@ export default function DetailPanel({ asset }: { asset: Asset | null }) {
         ))}
       </dl>
       <div className="inspector__actions">
-        <button className="btn btn--primary">Send Command</button>
+        {picking ? (
+          <button className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+        ) : (
+          <button className="btn btn--primary" onClick={onNewTask}>
+            {task ? 'Retask' : 'New Task'}
+          </button>
+        )}
       </div>
     </aside>
   )

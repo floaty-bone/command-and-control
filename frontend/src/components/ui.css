@@ -1,8 +1,11 @@
-/* Shared primitives — compact macOS-style controls */
+/* Shared primitives. One control height, one radius, one transition. */
 .btn {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--r-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
@@ -10,7 +13,7 @@
   white-space: nowrap;
   background: var(--bg-control);
   color: var(--text);
-  transition: background 0.1s;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 .btn:hover {
   background: var(--bg-control-hover);
@@ -22,19 +25,35 @@
 .btn--primary {
   background: var(--accent);
   color: #fff;
+  font-weight: 590;
 }
 .btn--primary:hover {
   background: var(--accent-hover);
 }
 .btn--primary:active {
   background: var(--accent);
-  filter: brightness(0.9);
+  filter: brightness(0.92);
+}
+
+/* Quiet button: no fill until pointed at. Used where several sit in a row and a
+   field of grey chips would be louder than the map behind them. */
+.btn--quiet {
+  background: transparent;
+  color: var(--text-secondary);
+}
+.btn--quiet:hover {
+  background: var(--bg-control);
+  color: var(--text);
+}
+.btn--quiet[aria-pressed='true'] {
+  background: var(--bg-control-hover);
+  color: var(--text);
 }
 
 .btn--icon {
-  width: 24px;
+  width: 26px;
   padding: 0;
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .btn:focus-visible,
@@ -43,28 +62,56 @@
   outline-offset: -2px;
 }
 
+/* Segmented control, macOS-style: options share one recessed track. */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.06);
+}
+.segmented .btn {
+  height: 22px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.segmented .btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+}
+.segmented .btn[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text);
+  font-weight: 590;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 1px 7px;
+  gap: 6px;
+  padding: 2px 9px;
   border-radius: 9999px;
   background: var(--bg-control);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
 .section-label {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 590;
+  letter-spacing: 0.02em;
   color: var(--text-secondary);
 }
 
 .mono {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -79,3 +126,5 @@
 .dot--active { background: var(--green); }
 .dot--alert { background: var(--red); }
 .dot--idle { background: var(--text-secondary); }
+.dot--pending { background: var(--orange); }
+.dot--done { background: var(--text-tertiary); }

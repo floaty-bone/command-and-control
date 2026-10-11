@@ -1,5 +1,5 @@
 .topbar {
-  height: 40px;
+  height: 44px;
   flex: none;
   display: flex;
   align-items: center;
@@ -13,14 +13,37 @@
 .topbar__right {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s3);
 }
 
-.topbar__brand {
-  font-size: 13px;
-  font-weight: 600;
+.topbar__logo-wrap {
+  /* The mark spans the full width of the source SVG but only its center third in
+     height, so the crop window keeps the 3x width-to-height ratio that implies. */
+  height: 32px;
+  width: 96px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.topbar__logo {
+  /* Scale the (square) source 3x so its middle third of height fills the wrapper's
+     height; the wrapper is exactly as wide as the scaled image, so nothing is
+     cropped horizontally — only the top and bottom overflow is clipped. */
+  height: 96px;
+  width: 96px;
+  flex: none;
+  display: block;
+  /* Desaturate the blue mark to a bright metallic silver, keeping its original shading. */
+  filter: grayscale(1) brightness(1.35) contrast(1.15);
 }
 
 .topbar__mission {
+  /* Reads as the logo's caption, so it sits quieter than the mark and closer to it. */
+  margin-left: calc(var(--s1) * -1);
+  padding-left: var(--s3);
+  border-left: 1px solid var(--separator);
   color: var(--text-secondary);
+  font-size: 12.5px;
 }

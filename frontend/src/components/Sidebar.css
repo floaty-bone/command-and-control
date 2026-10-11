@@ -1,0 +1,39 @@
+/* Chrome shared by both tabs; the rows themselves live in AssetPanel.css. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Panel header: the same height and hairline as every other panel header, so the
+   left and right panels line up across the map. */
+.sidebar__head {
+  flex: none;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--s3);
+  border-bottom: 1px solid var(--separator);
+}
+
+.sidebar__count {
+  color: var(--text-tertiary);
+}
+
+.sidebar__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--s2) var(--s2) var(--s3);
+  overflow-y: auto;
+}
+
+.sidebar__empty {
+  margin: auto;
+  padding: var(--s4);
+  max-width: 22ch;
+  color: var(--text-tertiary);
+  text-align: center;
+  line-height: 1.5;
+}

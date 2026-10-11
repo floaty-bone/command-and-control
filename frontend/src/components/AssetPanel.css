@@ -1,29 +1,3 @@
-.sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.sidebar__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--s3) var(--s3) var(--s1);
-}
-
-.sidebar__count {
-  color: var(--text-tertiary);
-  font-size: 11px;
-}
-
-.sidebar__list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: var(--s1) var(--s2);
-  overflow-y: auto;
-}
-
 .row {
   display: flex;
   align-items: center;
@@ -35,6 +9,7 @@
   border-radius: var(--r-md);
   background: transparent;
   text-align: left;
+  transition: background 0.14s ease;
 }
 .row:hover {
   background: var(--bg-control);
@@ -49,22 +24,32 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  line-height: 1.25;
+  line-height: 1.3;
+}
+/* Both lines stay on one line each: the row is a fixed height, so a wrap would push its text
+   out of the row rather than make it taller. */
+.row__name,
+.row__meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .row__name {
-  font-weight: 500;
+  font-weight: 530;
 }
 .row__meta {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-secondary);
 }
 .row__value {
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
 }
-.row--selected .row__meta,
+.row--selected .row__meta {
+  color: rgba(255, 255, 255, 0.82);
+}
 .row--selected .row__value {
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.82);
 }
 .row--selected .dot {
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.5);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
 }
