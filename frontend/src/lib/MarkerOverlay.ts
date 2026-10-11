@@ -87,6 +87,7 @@ export class MarkerOverlay {
   private scene = new THREE.Scene()
   private camera = new THREE.OrthographicCamera(0, 1, 1, 0, -100, 100)
   private markers = new Map<string, MarkerObjects>()
+  private width = 1
   private height = 1
 
   private dotGeo = new THREE.CircleGeometry(4, 24)
@@ -120,6 +121,7 @@ export class MarkerOverlay {
   }
 
   resize(width: number, height: number) {
+    this.width = width
     this.height = height
     this.renderer.setSize(width, height, false)
     this.camera.right = width
@@ -162,8 +164,14 @@ export class MarkerOverlay {
       ;(o.ring.material as THREE.MeshBasicMaterial).color.setHex(m.color)
       ;(o.cone.material as THREE.MeshBasicMaterial).color.setHex(m.color)
       o.cone.rotation.z = -THREE.MathUtils.degToRad(m.heading)
-      o.ring.scale.setScalar(Math.max(m.rangePx, 0))
-      o.cone.scale.setScalar(Math.max(m.rangePx, 0))
+      // Zoomed in, the sensor range is thousands of pixels: a translucent wash over the whole
+      // screen per asset, which is pure fill-rate and tells the operator nothing. Past a couple
+      // of screens' width the ring and cone are skipped (the ring is off-screen by then anyway).
+      const showRange = m.rangePx > 0 && m.rangePx < 2 * Math.hypot(this.width, this.height)
+      o.ring.visible = showRange
+      o.cone.visible = showRange
+      o.ring.scale.setScalar(showRange ? m.rangePx : 0)
+      o.cone.scale.setScalar(showRange ? m.rangePx : 0)
       o.cage.visible = m.selected
       o.cage.rotation.x = time * 0.8
       o.cage.rotation.y = time * 1.1

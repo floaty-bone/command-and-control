@@ -389,8 +389,26 @@ export default function MapView({
     scene.globe.preloadSiblings = true
 
     let moving = false
-    camera.moveStart.addEventListener(() => (moving = true))
-    camera.moveEnd.addEventListener(() => (moving = false))
+    // While the camera is moving (a zoom or a pan) every frame pays for the whole pipeline: the AO
+    // pass, plus terrain at full detail. Neither is readable mid-motion, so the AO pass is off and
+    // the tile error is relaxed until the camera has been still for a moment, which is what makes
+    // zooming into a busy area stay fluid. Both come back (and the globe is redrawn) afterwards.
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
+    const setQuality = (full: boolean) => {
+      ao.enabled = full
+      scene.globe.maximumScreenSpaceError = full ? 2 : 4
+      if (full) scene.requestRender()
+    }
+    camera.moveStart.addEventListener(() => {
+      moving = true
+      clearTimeout(settleTimer)
+      setQuality(false)
+    })
+    camera.moveEnd.addEventListener(() => {
+      moving = false
+      clearTimeout(settleTimer)
+      settleTimer = setTimeout(() => setQuality(true), 250)
+    })
     // Fog culls fully fogged terrain and relaxes the screen-space error with distance, so the
     // horizon stops loading at full detail every time the camera turns — that part runs whether
     // or not the haze itself is drawn. The factor is raised a little because relief costs more
@@ -648,7 +666,24 @@ export default function MapView({
     // they answer the question the task list can't: where, on this ground, is it being sent.
     const OBJECTIVE_COLOR = Color.fromCssColorString('#0a84ff')
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
-    const taskEntities = new Map<string, { stake: Entity; label: Entity; leg: Entity | null; signature: string }>()
+    const taskEntities = new Map<string, { stake: Entity; label: Entity; leg: Entity | null; signature: string; epoch?: number }>()
+    // Bumped whenever the globe finishes loading tiles, i.e. whenever heights may have changed.
+    // Anything that samples terrain for a static shape (an orbit ring, a search pattern's legs)
+    // re-samples only then, not on every one-second tick.
+    let terrainEpoch = 0
+    const legHeights = new Map<string, number | undefined>()
+    let legEpoch = -1
+    const groundCached = (lat: number, lon: number) => {
+      if (legEpoch !== terrainEpoch || legHeights.size > 20000) {
+        legHeights.clear()
+        legEpoch = terrainEpoch
+      }
+      const key = `${lat.toFixed(6)},${lon.toFixed(6)}`
+      if (legHeights.has(key)) return legHeights.get(key)
+      const h = groundAt(lat, lon)
+      legHeights.set(key, h)
+      return h
+    }
     /** Exaggerated terrain height at a point, or undefined until its tile has streamed in. */
     const groundAt = (lat: number, lon: number) =>
       scene.globe.getHeight(Cartographic.fromDegrees(lon, lat, 0, cartoScratch))
@@ -667,15 +702,21 @@ export default function MapView({
           const legs = task.route.slice(index)
           if (!legs.length) continue
           const path = [{ lat: asset.lat, lon: asset.lon }]
+          // ~200 m apart, but never more than a couple of hundred samples for a whole pattern.
+          let lengthM = 0
+          for (let k = 0, prev = path[0]; k < legs.length; prev = legs[k++]) {
+            lengthM += metresBetween(prev.lat, prev.lon, legs[k].lat, legs[k].lon)
+          }
+          const spacingM = Math.max(200, lengthM / 200)
           for (const next of legs) {
             const prev = path[path.length - 1]
-            const steps = Math.max(1, Math.ceil(metresBetween(prev.lat, prev.lon, next.lat, next.lon) / 200))
+            const steps = Math.max(1, Math.ceil(metresBetween(prev.lat, prev.lon, next.lat, next.lon) / spacingM))
             for (let k = 1; k <= steps; k++) {
               path.push({ lat: prev.lat + ((next.lat - prev.lat) * k) / steps, lon: prev.lon + ((next.lon - prev.lon) * k) / steps })
             }
           }
           const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
-          const line = path.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, (groundAt(p.lat, p.lon) ?? fallback) + drawHeight(8)))
+          const line = path.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, (groundCached(p.lat, p.lon) ?? fallback) + drawHeight(8)))
           const text = `${task.name} · Search ${Math.round((task.progress ?? 0) * 100)}%
 ${TASK_STATUS_LABEL[task.status]}`
           const signature = `${asset.lon} ${asset.lat} ${task.status} ${index} ${text}`
@@ -723,12 +764,17 @@ ${TASK_STATUS_LABEL[task.status]}`
           // An orbit is a ring on the terrain with its label on the far side, not a stake and leg.
           const { center, radiusM } = task.spec
           seen.add(task.id)
+          const existing = taskEntities.get(task.id)
+          // A ring is fixed: nothing to re-sample until the terrain has changed or the status has.
+          if (existing?.epoch === terrainEpoch && existing.signature.startsWith(`${task.status} `)) continue
           const ringPoints = Array.from({ length: 72 }, (_, i) => advance(center.lat, center.lon, i * 5, radiusM))
           ringPoints.push(ringPoints[0])
           const heights = ringPoints.map((p) => groundAt(p.lat, p.lon))
           const signature = `${task.status} ${heights.join(',')}`
-          const existing = taskEntities.get(task.id)
-          if (existing?.signature === signature) continue
+          if (existing?.signature === signature) {
+            existing.epoch = terrainEpoch
+            continue
+          }
           changed = true
           const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
           const ring = ringPoints.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, (heights[i] ?? fallback) + drawHeight(8)))
@@ -761,13 +807,14 @@ ${TASK_STATUS_LABEL[task.status]}`
                 scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
               },
             })
-            taskEntities.set(task.id, { stake, label, leg: null, signature })
+            taskEntities.set(task.id, { stake, label, leg: null, signature, epoch: terrainEpoch })
             continue
           }
           if (existing.stake.polyline) existing.stake.polyline.positions = ring as never
           existing.label.position = ring[0] as never
           if (existing.label.label) existing.label.label.text = text as never
           existing.signature = signature
+          existing.epoch = terrainEpoch
           continue
         }
         // An order with nowhere to go (Hold) has nothing to stake out.
@@ -880,7 +927,9 @@ ${TASK_STATUS_LABEL[task.status]}`
     const ZONE_MAX_POINTS = 300
     let terrainDirty = true
     const onTiles = (pending: number) => {
-      if (pending === 0) terrainDirty = true
+      if (pending !== 0) return
+      terrainDirty = true
+      terrainEpoch++
     }
     scene.globe.tileLoadProgressEvent.addEventListener(onTiles)
     const zoneEntities = new Map<
@@ -1232,6 +1281,7 @@ ${TASK_STATUS_LABEL[task.status]}`
 
     return () => {
       cancelAnimationFrame(raf)
+      clearTimeout(settleTimer)
       handler.destroy()
       removePostRender()
       scene.globe.tileLoadProgressEvent.removeEventListener(onTiles)

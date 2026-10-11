@@ -89,5 +89,9 @@ scorecard update (`603e265`).
   they disagreed by hundreds of metres, which on an oblique ray moved a click far up-range (seen as a circle draft
   drawing away from its centre). Every ground pick now goes through `map/groundPick.ts`, which refines the hit
   along the ray against the `getHeight` surface.
+- **Performance pass (zoom on busy areas):** zone outlines are capped at ~300 samples and updated in place; the zone
+  draft is cached between changes; AO is switched off and the tile error relaxed while the camera moves (back after
+  250 ms still); an asset's sensor ring/cone is skipped once it is larger than two screens; orbit rings and search legs
+  re-sample terrain only when tiles settle. Checked by type check and lint only, not profiled in the browser.
 - **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
   takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.
