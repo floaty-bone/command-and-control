@@ -46,6 +46,21 @@ export function groundMaterial(exaggeration: number) {
           color = mix(color, line.rgb, 0.1 * contour(h, 50.0, 1.0));
           color = mix(color, line.rgb, 0.28 * contour(h, 250.0, 1.0));
 
+          // The sea: its lighter grey is the 0 m contour covering the flat sea. The terrain
+          // decoder sets the sea to exactly 0 m from the OpenStreetMap coastline and keeps all
+          // land, below sea level too, at least 1 m away from 0 (tileWorker.ts). So the sea is
+          // only what sits within SEA_M of 0, lit as flat ground, with one crisp antialiased
+          // shore. Height alone can't tell: it put false islands offshore, flooded low towns, and
+          // would drown every inland basin below sea level.
+          const float SEA_M = 0.5;
+          float perPx = max(fwidth(h), 1e-4);
+          float sea = 1.0 - smoothstep(SEA_M - 0.5 * perPx, SEA_M + 0.5 * perPx, abs(h));
+          vec3 up = normalize(czm_viewRotation * normalize((czm_inverseView * vec4(p, 1.0)).xyz));
+          float flatLit = clamp(dot(up, czm_lightDirectionEC), 0.0, 1.0);
+          vec3 seaColor = base.rgb * mix(0.62, 1.12, flatLit);
+          seaColor = mix(mix(seaColor, line.rgb, 0.1), line.rgb, 0.28);
+          color = mix(color, seaColor, sea);
+
           // Far ground sinks toward the background, so ridgelines stack up in depth.
           float far = smoothstep(25000.0, 200000.0, length(p));
           m.diffuse = mix(color, horizon.rgb, 0.7 * far);

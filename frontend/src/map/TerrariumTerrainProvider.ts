@@ -38,11 +38,14 @@ export class TerrariumTerrainProvider {
   private decoded = new Map<string, Float32Array>()
   private urlTemplate: string
   private maxLevel: number
+  private coastline?: string
 
-  constructor(urlTemplate: string, maxLevel: number, credit: string) {
+  /** `coastline`: TileJSON of OpenMapTiles vector tiles whose ocean sets where the sea is. */
+  constructor(urlTemplate: string, maxLevel: number, credit: string, coastline?: string) {
     this.urlTemplate = urlTemplate
     this.maxLevel = maxLevel
     this.credit = new Credit(credit)
+    this.coastline = coastline
   }
 
   getLevelMaximumGeometricError(level: number) {
@@ -66,7 +69,7 @@ export class TerrariumTerrainProvider {
       return undefined // Cesium retries next frame, in its own priority order
     } else {
       const url = this.urlTemplate.replace('{z}', String(level)).replace('{x}', String(x)).replace('{y}', String(y))
-      heights = loadHeights(url, SAMPLES)
+      heights = loadHeights(url, SAMPLES, { x, y, z: level, coastline: this.coastline })
       heights.then(
         (h) => this.cache.has(key) && this.decoded.set(key, h),
         () => this.cache.delete(key),

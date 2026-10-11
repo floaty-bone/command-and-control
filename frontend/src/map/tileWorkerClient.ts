@@ -38,8 +38,12 @@ function run(request: DistributiveOmit<WorkerRequest, 'id'>) {
   })
 }
 
-export async function loadHeights(url: string, samples: number): Promise<Float32Array> {
-  const r = await run({ kind: 'terrain', url, samples })
+export async function loadHeights(
+  url: string,
+  samples: number,
+  tile: { x: number; y: number; z: number; coastline?: string },
+): Promise<Float32Array> {
+  const r = await run({ kind: 'terrain', url, samples, ...tile })
   if ('heights' in r) return r.heights
   throw new Error('error' in r ? r.error : 'terrain failed')
 }

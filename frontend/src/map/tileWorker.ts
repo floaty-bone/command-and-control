@@ -8,9 +8,14 @@ export interface TerrainRequest {
   id: number
   url: string
   samples: number
+  x: number
+  y: number
+  z: number
+  /** TileJSON of OpenMapTiles-schema vector tiles to take the coastline from, if any. */
+  coastline?: string
 }
 
-/** Names, roads and built-up areas from a set of vector tiles (see map/features.ts). */
+/** Names, roads, built-up areas and buildings from a set of vector tiles (see map/features.ts). */
 export interface FeaturesRequest {
   kind: 'features'
   id: number
@@ -42,22 +47,80 @@ async function loadPixels(url: string) {
 }
 
 /**
- * Elevations (metres) of a whole Terrarium tile: height = R*256 + G + B/256 - 32768. Clamped at
- * 0: the source has no water mask, so sea pixels decode as noisy bathymetry/encoding error
- * rather than a clean zero, and that noise would go straight into the terrain mesh.
+ * Elevations (metres) of a whole Terrarium tile: height = R*256 + G + B/256 - 32768. Kept as they
+ * are, below sea level included: plenty of dry land lies below it. Only the coastline (below)
+ * decides what is sea.
  */
 async function decodeElevation(url: string) {
   const px = await loadPixels(url)
   const dem = new Float32Array(TILE * TILE)
-  for (let i = 0; i < dem.length; i++) {
-    const h = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768
-    dem[i] = h > 0 ? h : 0
-  }
+  for (let i = 0; i < dem.length; i++) dem[i] = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768
   return dem
+}
+
+const COAST_MAX_ZOOM = 14 // the vector tiles' deepest zoom; deeper terrain reads its ancestor
+/** Land is kept at least this far from 0 m, above or below it, so only the sea sits at exactly 0. */
+const LAND_GAP_M = 1
+/** Heights below this, somewhere in the tile, mean it may touch the sea: look the coast up. */
+const LOW_M = 20
+let coastTemplate: Promise<string> | null = null
+let maskCanvas: OffscreenCanvas | null = null
+
+/**
+ * Which pixels of terrain tile x/y/z are ocean, from the OpenStreetMap coastline, or null if
+ * it couldn't be read. The elevation data alone can't say: a low coastal town (Essaouira's streets
+ * read 0-1 m) is as flat as the sea beside it, and there is metres of noise just offshore.
+ */
+async function oceanMask(tileJson: string, x: number, y: number, z: number) {
+  coastTemplate ??= fetch(tileJson)
+    .then((r) => r.json() as Promise<{ tiles: string[] }>)
+    .then((j) => j.tiles[0])
+  coastTemplate.catch(() => (coastTemplate = null)) // try again on a later tile
+  const vz = Math.min(z, COAST_MAX_ZOOM)
+  const scale = 2 ** (z - vz)
+  const vx = Math.floor(x / scale)
+  const vy = Math.floor(y / scale)
+  const url = (await coastTemplate).replace('{z}', String(vz)).replace('{x}', String(vx)).replace('{y}', String(vy))
+  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+  if (!res.ok) return null
+  const layer = new VectorTile(new PbfReader(await res.arrayBuffer())).layers.water
+  maskCanvas ??= new OffscreenCanvas(TILE, TILE)
+  const ctx = maskCanvas.getContext('2d', { willReadFrequently: true })!
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.clearRect(0, 0, TILE, TILE)
+  // Vector-tile coordinates (0..extent across the tile) to this terrain tile's pixels.
+  const k = (TILE * scale) / (layer?.extent ?? 4096)
+  ctx.setTransform(k, 0, 0, k, -(x - vx * scale) * TILE, -(y - vy * scale) * TILE)
+  ctx.beginPath()
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const f = layer!.feature(i)
+    if (f.type !== 3 || f.properties.class !== 'ocean') continue
+    for (const ring of f.loadGeometry()) {
+      ring.forEach((p, j) => (j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
+      ctx.closePath()
+    }
+  }
+  ctx.fillStyle = '#000'
+  ctx.fill('evenodd')
+  const px = ctx.getImageData(0, 0, TILE, TILE).data
+  const ocean = new Uint8Array(TILE * TILE)
+  for (let i = 0; i < ocean.length; i++) ocean[i] = px[i * 4 + 3] >= 128 ? 1 : 0
+  return ocean
 }
 
 async function terrain(req: TerrainRequest) {
   const dem = await decodeElevation(req.url)
+  // The sea is wherever OpenStreetMap's ocean is, and only there: flat at exactly 0 m. Land, at
+  // any height, is kept at least LAND_GAP_M from 0, so the ground shader, which draws 0 m as sea,
+  // never takes a low town or a basin below sea level for sea. A coastline that fails to load
+  // fails the tile, and Cesium asks for it again, rather than leaving the seabed showing.
+  if (req.coastline && dem.some((h) => h < LOW_M)) {
+    const ocean = await oceanMask(req.coastline, req.x, req.y, req.z)
+    for (let i = 0; i < dem.length; i++) {
+      const h = dem[i]
+      dem[i] = ocean?.[i] ? 0 : Math.abs(h) >= LAND_GAP_M ? h : h < 0 ? -LAND_GAP_M : LAND_GAP_M
+    }
+  }
   const n = req.samples
   const heights = new Float32Array(n * n)
   const step = (TILE - 1) / (n - 1)
@@ -120,11 +183,16 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
   const places = new Map<string, Place>()
   const roads: Road[] = []
   const areas: Area[] = []
+  const buildings: LonLat[][] = []
   await Promise.all(
     req.tiles.map(async (t) => {
       const res = await fetch(t.url, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => null)
       if (!res?.ok) return // a missing tile just has nothing in it
       const tile = new VectorTile(new PbfReader(await res.arrayBuffer()))
+      const bounds = tileBounds(t.x, t.y, t.z)
+      // Tiles carry a margin of their neighbours' features; each one is kept by the tile it's in.
+      const inTile = ([lon, lat]: LonLat) =>
+        lon >= bounds.west && lon < bounds.east && lat > bounds.south && lat <= bounds.north
       const each = (layerName: string, fn: (f: ReturnType<VectorTile['layers'][string]['feature']>) => void) => {
         const layer = tile.layers[layerName]
         for (let i = 0; i < (layer?.length ?? 0); i++) fn(layer!.feature(i))
@@ -138,6 +206,7 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
         // rather than shown in a script most operators can't read.
         if (!t.places.includes(kind) || !/[a-z]/i.test(name) || f.type !== 1) return
         const [lon, lat] = geometry(f as never).coordinates as LonLat
+        if (!inTile([lon, lat])) return
         const ele = Number(f.properties.ele)
         const rank = Number(f.properties.rank)
         // The same place appears in every tile that buffers it: keep one.
@@ -161,7 +230,6 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
       }
 
       if (t.areas) {
-        const bounds = tileBounds(t.x, t.y, t.z)
         each('landuse', (f) => {
           if (f.type !== 3 || !BUILT_UP.includes(String(f.properties.class))) return
           const g = geometry(f)
@@ -173,9 +241,29 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
           }
         })
       }
+
+      if (t.buildings) {
+        // Footprints come merged into a few multipolygons per tile; every ring is one outline.
+        each('building', (f) => {
+          if (f.type !== 3) return
+          const g = geometry(f)
+          const polygons = (g.type === 'Polygon' ? [g.coordinates] : g.coordinates) as LonLat[][][]
+          for (const rings of polygons) {
+            for (const ring of rings) {
+              if (ring.length < 4) continue
+              // A building on a tile edge is in both tiles: the one holding its middle draws it.
+              let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity
+              for (const [lon, lat] of ring) {
+                w = Math.min(w, lon); e = Math.max(e, lon); s = Math.min(s, lat); n = Math.max(n, lat)
+              }
+              if (inTile([(w + e) / 2, (s + n) / 2])) buildings.push(ring)
+            }
+          }
+        })
+      }
     }),
   )
-  return { places: [...places.values()], roads, areas }
+  return { places: [...places.values()], roads, areas, buildings }
 }
 
 scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {

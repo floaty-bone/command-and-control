@@ -10,8 +10,14 @@ import {
   Color,
   ColorGeometryInstanceAttribute,
   ColorMaterialProperty,
+  ComponentDatatype,
   Credit,
   DistanceDisplayCondition,
+  DistanceDisplayConditionGeometryInstanceAttribute,
+  Geometry,
+  GeometryAttribute,
+  type GeometryAttributes,
+  PrimitiveType,
   DirectionalLight,
   type Entity,
   GeometryInstance,
@@ -61,7 +67,19 @@ import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle } from '../map/basemap'
 import { groundMaterial } from '../map/ground'
-import { fetchFeatures, type Area, type FeatureRegion, type Place, type PlaceKind, type Road, type RoadClass } from '../map/features'
+import {
+  featureSource,
+  fetchFeatureTile,
+  tilesAround,
+  type Area,
+  type FeatureTier,
+  type MapFeatures,
+  type Place,
+  type PlaceKind,
+  type Road,
+  type RoadClass,
+  type TileId,
+} from '../map/features'
 import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DrawShape, type DrawStatus } from '../map/ZoneDrawer'
@@ -125,16 +143,21 @@ const PREFETCH_REGIONS = [
   // ~8 km: the ground the fleet is actually on.
   { west: -7.95, south: 31.02, east: -7.87, north: 31.09, minLevel: 15, maxLevel: 16 },
 ]
-// The terrain style's ground detail. Deeper zooms carry smaller things, so the vector tiles are
-// read wide and shallow for cities, towns, main roads and built-up areas, then deeper only around
-// the home view for villages, peaks and lesser roads.
-const FEATURE_REGIONS: FeatureRegion[] = [
-  // Out to Marrakech, the end of Alpha-1's route.
+// The terrain style's ground detail, read around wherever the camera is looking. Deeper zooms
+// carry smaller things, so each tier reads deeper but over less ground, and only once the camera
+// is low enough for what it carries to show.
+const FEATURE_TIERS: FeatureTier[] = [
+  // City and town names, from far out.
+  { zoom: 8, radiusM: 250_000, maxHeightM: 400_000, places: ['city', 'town'], roads: [], areas: false, buildings: false },
+  // Main roads and built-up areas.
   {
-    west: -8.4, south: 30.8, east: -7.4, north: 31.75, zoom: 11,
-    places: ['city', 'town'], roads: ['motorway', 'trunk', 'primary', 'secondary'], areas: true,
+    zoom: 11, radiusM: 60_000, maxHeightM: 250_000,
+    places: [], roads: ['motorway', 'trunk', 'primary', 'secondary'], areas: true, buildings: false,
   },
-  { west: -8.2, south: 30.85, east: -7.6, north: 31.25, zoom: 12, places: ['village', 'peak'], roads: ['tertiary'], areas: false },
+  // Villages, peaks and lesser roads.
+  { zoom: 12, radiusM: 20_000, maxHeightM: 60_000, places: ['village', 'peak'], roads: ['tertiary'], areas: false, buildings: false },
+  // Building outlines, near the ground only.
+  { zoom: 14, radiusM: 3_000, maxHeightM: 8_000, places: [], roads: [], areas: false, buildings: true },
 ]
 const basemap = getBasemap()
 
@@ -311,7 +334,7 @@ export default function MapView({
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
     const terrain = basemap?.terrain
-      ? new TerrariumTerrainProvider(basemap.terrain.tileUrl, basemap.terrain.maxZoom, basemap.terrain.credit)
+      ? new TerrariumTerrainProvider(basemap.terrain.tileUrl, basemap.terrain.maxZoom, basemap.terrain.credit, basemap.places?.tileJson)
       : null
     if (terrain) scene.terrainProvider = terrain as unknown as TerrainProvider
     /**
@@ -1025,52 +1048,69 @@ export default function MapView({
       if (syncZones()) scene.requestRender()
     })
 
-    // --- Ground detail: names, roads, built-up areas ----------------------------
+    // --- Ground detail: names, roads, built-up areas, buildings ------------------
     // The terrain style's only detail besides the contours (see map/features.ts), all drawn as
     // geometry and text so it is as sharp as the rest of the map. Shown with the terrain style
     // only: satellite imagery carries its own.
+    //
+    // Read around wherever the camera is looking, a vector tile at a time and tier by tier
+    // (FEATURE_TIERS): city names from far out, roads and built-up areas nearer, building outlines
+    // only close to the ground. Each tile is its own chunk of labels and primitives, so a new one
+    // never rebuilds what is already on screen, and the least recently needed are let go.
     let detailShown = true
     const placeLabels = scene.primitives.add(new LabelCollection({ scene })) as LabelCollection
-    let places: { place: Place; label: Label }[] = []
-    let roads: Road[] = []
-    let roadPrimitive: Primitive | null = null
-    let pendingRoads: Primitive | null = null
-    let areaPrimitive: GroundPrimitive | null = null
+    interface Chunk {
+      key: string
+      tier: FeatureTier
+      /** null while the tile is loading. */
+      features: MapFeatures | null
+      labels: { place: Place; label: Label }[]
+      roads: Primitive | null
+      pendingRoads: Primitive | null
+      areas: GroundPrimitive | null
+      buildings: Primitive | null
+      /** When it was last in range of the camera. */
+      used: number
+    }
+    const chunks = new Map<string, Chunk>()
+    const primitivesOf = (c: Chunk) => [c.roads, c.pendingRoads, c.areas, c.buildings]
     detailRef.current = (on) => {
       detailShown = on
       placeLabels.show = on
-      for (const p of [roadPrimitive, pendingRoads, areaPrimitive]) if (p) p.show = on
+      for (const c of chunks.values()) for (const p of primitivesOf(c)) if (p) p.show = on
     }
 
     const PLACE_LIFT_M = 30 // true metres above the ground, so the text never dips into a slope
     const placePosition = ({ lat, lon }: Place) =>
       Cartesian3.fromDegrees(lon, lat, (groundAt(lat, lon) ?? drawHeight(3000)) + drawHeight(PLACE_LIFT_M))
-    const addPlaces = (found: Place[]) => {
-      places = found.map((place) => {
-        const style = PLACE_STYLE[place.kind]
-        const label = placeLabels.add({
-          position: placePosition(place),
-          text: place.kind === 'peak' && place.ele ? `${place.name} ${Math.round(place.ele)} m` : place.name,
-          font: `400 ${px(style.size)}px ${SANS}`,
-          style: LabelStyle.FILL_AND_OUTLINE,
-          outlineWidth: px(1.5),
-          outlineColor: HALO,
-          fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
-          verticalOrigin: VerticalOrigin.CENTER,
-          horizontalOrigin: HorizontalOrigin.CENTER,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
-          distanceDisplayCondition: new DistanceDisplayCondition(0, style.maxM),
-        })
-        return { place, label }
+    const addPlace = (place: Place) => {
+      const style = PLACE_STYLE[place.kind]
+      const label = placeLabels.add({
+        position: placePosition(place),
+        text: place.kind === 'peak' && place.ele ? `${place.name} ${Math.round(place.ele)} m` : place.name,
+        font: `400 ${px(style.size)}px ${SANS}`,
+        style: LabelStyle.FILL_AND_OUTLINE,
+        outlineWidth: px(1.5),
+        outlineColor: HALO,
+        fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
+        verticalOrigin: VerticalOrigin.CENTER,
+        horizontalOrigin: HorizontalOrigin.CENTER,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        distanceDisplayCondition: new DistanceDisplayCondition(0, style.maxM),
       })
+      return { place, label }
     }
 
-    // Roads are draped: sampled every ~80 m on the ground and lifted a few metres, like the zone
-    // outlines, and depth tested so a ridge hides them. Where the drawn terrain is coarser than
-    // the heights they were sampled from, the hidden part still shows, faintly, rather than the
-    // road breaking up.
+    // Roads and building outlines are draped: sampled on the ground and lifted a few metres, like
+    // the zone outlines, and depth tested so a ridge hides them. Where the drawn terrain is coarser
+    // than the heights they were sampled from, a hidden road still shows, faintly, rather than
+    // breaking up.
     const ROAD_STEP_M = 80
     const ROAD_LIFT_M = 6
+    const ROAD_MAX_M = 300_000 // roads further than this from the camera are left out
+    const BUILDING_LIFT_M = 3
+    const BUILDING_MAX_M = 12_000
+    const BUILDING_COLOR = Color.fromCssColorString('#d8d8dc').withAlpha(0.3)
     const onGround = (lon: number, lat: number, lift: number) =>
       Cartesian3.fromDegrees(lon, lat, (groundAt(lat, lon) ?? drawHeight(3000)) + drawHeight(lift))
     const drape = (path: Road['path']) => {
@@ -1087,11 +1127,12 @@ export default function MapView({
       out.push(onGround(lon, lat, ROAD_LIFT_M))
       return out
     }
-    const buildRoads = () => {
-      if (!roads.length || viewer.isDestroyed()) return
+    const buildRoads = (c: Chunk) => {
+      const roads = c.features?.roads
+      if (!roads?.length) return
       // Built off the main thread; the one on screen stays until this one is ready (swapRoads).
-      if (pendingRoads) scene.primitives.remove(pendingRoads)
-      pendingRoads = scene.primitives.add(
+      if (c.pendingRoads) scene.primitives.remove(c.pendingRoads)
+      c.pendingRoads = scene.primitives.add(
         new Primitive({
           geometryInstances: roads.map(
             (r) =>
@@ -1102,7 +1143,10 @@ export default function MapView({
                   arcType: ArcType.NONE,
                   vertexFormat: PolylineMaterialAppearance.VERTEX_FORMAT,
                 }),
-                attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(ROAD_STYLE[r.cls].color)) },
+                attributes: {
+                  color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(ROAD_STYLE[r.cls].color)),
+                  distanceDisplayCondition: new DistanceDisplayConditionGeometryInstanceAttribute(0, ROAD_MAX_M),
+                },
               }),
           ),
           appearance: new PolylineColorAppearance(),
@@ -1112,50 +1156,168 @@ export default function MapView({
           show: detailShown,
         }),
       ) as Primitive
-      scene.requestRender()
     }
-    // Terrain refines as the camera moves, and the roads were draped on whatever had loaded.
-    // Re-draped when tiles settle, at most every few seconds: it is a whole new primitive.
-    let lastRoadBuild = -Infinity
-    let roadTimer: ReturnType<typeof setTimeout> | undefined
-    const ROAD_REBUILD_MS = 4000
-    const scheduleRoads = () => {
-      clearTimeout(roadTimer)
-      roadTimer = setTimeout(() => {
-        lastRoadBuild = performance.now()
-        buildRoads()
-      }, Math.max(0, lastRoadBuild + ROAD_REBUILD_MS - performance.now()))
-    }
-
-    const addAreas = (areas: Area[]) => {
-      if (!areas.length) return
-      areaPrimitive = scene.groundPrimitives.add(
-        new GroundPrimitive({
-          geometryInstances: areas.map(
-            (a) =>
-              new GeometryInstance({
-                geometry: new PolygonGeometry({
-                  polygonHierarchy: new PolygonHierarchy(
-                    a.outer.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat)),
-                    a.holes.map((h) => new PolygonHierarchy(h.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat)))),
-                  ),
-                }),
-                attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.WHITE.withAlpha(0.09)) },
-              }),
-          ),
+    /**
+     * A tile's building outlines as one batch of 1 px lines: thousands of footprints per tile, so
+     * they share a single geometry rather than being a polyline each.
+     */
+    const buildBuildings = (c: Chunk) => {
+      const rings = c.features?.buildings
+      if (!rings?.length) return
+      let vertices = 0
+      for (const r of rings) vertices += r.length
+      const positions = new Float64Array(vertices * 3)
+      const indices = new Uint32Array((vertices - rings.length) * 2)
+      let v = 0
+      let k = 0
+      for (const ring of rings) {
+        for (let i = 0; i < ring.length; i++, v++) {
+          const p = onGround(ring[i][0], ring[i][1], BUILDING_LIFT_M)
+          positions[v * 3] = p.x
+          positions[v * 3 + 1] = p.y
+          positions[v * 3 + 2] = p.z
+          if (i) {
+            indices[k++] = v - 1
+            indices[k++] = v
+          }
+        }
+      }
+      const next = scene.primitives.add(
+        new Primitive({
+          geometryInstances: new GeometryInstance({
+            geometry: new Geometry({
+              attributes: {
+                position: new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: positions }),
+              } as unknown as GeometryAttributes,
+              indices,
+              primitiveType: PrimitiveType.LINES,
+              boundingSphere: BoundingSphere.fromVertices(positions as unknown as number[]),
+            }),
+            attributes: {
+              color: ColorGeometryInstanceAttribute.fromColor(BUILDING_COLOR),
+              distanceDisplayCondition: new DistanceDisplayConditionGeometryInstanceAttribute(0, BUILDING_MAX_M),
+            },
+          }),
           appearance: new PerInstanceColorAppearance({ flat: true, translucent: true }),
-          classificationType: ClassificationType.TERRAIN,
+          asynchronous: false, // a raw geometry can't go to Cesium's workers; it needs no tessellating anyway
           show: detailShown,
         }),
-      ) as GroundPrimitive
+      ) as Primitive
+      if (c.buildings) scene.primitives.remove(c.buildings)
+      c.buildings = next
+    }
+    const addAreas = (areas: Area[]) =>
+      areas.length
+        ? (scene.groundPrimitives.add(
+            new GroundPrimitive({
+              geometryInstances: areas.map(
+                (a) =>
+                  new GeometryInstance({
+                    geometry: new PolygonGeometry({
+                      polygonHierarchy: new PolygonHierarchy(
+                        a.outer.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat)),
+                        a.holes.map((h) => new PolygonHierarchy(h.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat)))),
+                      ),
+                    }),
+                    attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.WHITE.withAlpha(0.09)) },
+                  }),
+              ),
+              appearance: new PerInstanceColorAppearance({ flat: true, translucent: true }),
+              classificationType: ClassificationType.TERRAIN,
+              show: detailShown,
+            }),
+          ) as GroundPrimitive)
+        : null
+
+    const showChunk = (c: Chunk, features: MapFeatures) => {
+      c.features = features
+      c.labels = features.places.map(addPlace)
+      c.areas = addAreas(features.areas)
+      buildRoads(c)
+      buildBuildings(c)
       scene.requestRender()
     }
+    const dropChunk = (c: Chunk) => {
+      for (const { label } of c.labels) placeLabels.remove(label)
+      for (const p of [c.roads, c.pendingRoads, c.buildings]) if (p) scene.primitives.remove(p)
+      if (c.areas) scene.groundPrimitives.remove(c.areas)
+      chunks.delete(c.key)
+    }
+
+    /** The ground point the camera is looking at, kept within a few camera heights of below it. */
+    const lookingAt = () => {
+      const below = camera.positionCartographic
+      const lat = CesiumMath.toDegrees(below.latitude)
+      const lon = CesiumMath.toDegrees(below.longitude)
+      const hit = camera.pickEllipsoid(new Cartesian2(scene.canvas.clientWidth / 2, scene.canvas.clientHeight / 2))
+      if (!hit) return { lat, lon, height: below.height }
+      const at = Cartographic.fromCartesian(hit)
+      const atLat = CesiumMath.toDegrees(at.latitude)
+      const atLon = CesiumMath.toDegrees(at.longitude)
+      // Looking out toward the horizon, the centre of the view can be a long way off: stop short.
+      const t = Math.min(1, (3 * below.height) / Math.max(1, metresBetween(lat, lon, atLat, atLon)))
+      return { lat: lat + (atLat - lat) * t, lon: lon + (atLon - lon) * t, height: below.height }
+    }
+
+    let source: { template: string; maxZoom: number } | null = null
+    let queue: { tier: FeatureTier; tile: TileId; key: string }[] = []
+    let loading = 0
+    const LOADS_AT_ONCE = 4
+    /** Starts loading the queued tiles, nearest first, a few at a time. */
+    const pump = () => {
+      while (source && loading < LOADS_AT_ONCE && queue.length && !viewer.isDestroyed()) {
+        const { tier, tile, key } = queue.shift()!
+        if (chunks.has(key)) continue
+        const chunk: Chunk = {
+          key, tier, features: null, labels: [], roads: null, pendingRoads: null, areas: null, buildings: null,
+          used: performance.now(),
+        }
+        chunks.set(key, chunk)
+        loading++
+        fetchFeatureTile(source.template, tier, tile)
+          .then((f) => chunks.get(key) === chunk && !viewer.isDestroyed() && showChunk(chunk, f))
+          .catch(() => chunks.get(key) === chunk && chunks.delete(key)) // tried again when next in range
+          .finally(() => {
+            loading--
+            pump()
+          })
+      }
+    }
+    // Each tier keeps this many times the tiles its radius covers, so turning back is instant.
+    const KEEP_FACTOR = 3
+    let detailEpoch = 0
+    /** Queues the tiles in range of the camera; lets go of the ones longest out of range. */
+    const updateDetail = () => {
+      if (!source || viewer.isDestroyed()) return
+      const { lat, lon, height } = lookingAt()
+      detailEpoch = performance.now()
+      queue = []
+      for (const tier of FEATURE_TIERS) {
+        if (height > tier.maxHeightM) continue
+        const z = Math.min(tier.zoom, source.maxZoom)
+        const tiles = tilesAround(lat, lon, tier.radiusM, z)
+        for (const tile of tiles) {
+          const key = `${tier.zoom}/${tile.x}/${tile.y}`
+          const held = chunks.get(key)
+          if (held) held.used = detailEpoch
+          else queue.push({ tier, tile, key })
+        }
+        const mine = [...chunks.values()].filter((c) => c.tier === tier && c.features)
+        const keep = KEEP_FACTOR * tiles.length
+        if (mine.length > keep) {
+          mine.sort((a, b) => a.used - b.used)
+          for (const c of mine.slice(0, mine.length - keep)) dropChunk(c)
+        }
+      }
+      pump()
+    }
+    camera.moveEnd.addEventListener(updateDetail)
 
     if (basemap?.places) {
       const { tileJson, credit } = basemap.places
       viewer.creditDisplay.addStaticCredit(new Credit(credit))
       Promise.all([
-        fetchFeatures(tileJson, FEATURE_REGIONS),
+        featureSource(tileJson),
         // Canvas text falls back to another face silently if the font isn't loaded yet.
         document.fonts.load(`400 ${px(12)}px ${SANS}`),
         // Ground-clamped fills need Cesium's terrain-height table first.
@@ -1163,27 +1325,49 @@ export default function MapView({
       ])
         .then(([found]) => {
           if (viewer.isDestroyed()) return
-          addPlaces(found.places)
-          roads = found.roads
-          scheduleRoads()
-          addAreas(found.areas)
-          scene.requestRender()
+          source = found
+          updateDetail()
         })
         .catch((err) => console.warn('Map detail unavailable', err))
     }
-    /** The ground under the detail has refined: lift the names back onto it, re-drape the roads. */
+
+    // Terrain refines as the camera moves, and roads and buildings were draped on whatever had
+    // loaded. The ones in range are re-draped when tiles settle, at most every few seconds: each
+    // is a whole new primitive.
+    let lastDrape = -Infinity
+    let drapeTimer: ReturnType<typeof setTimeout> | undefined
+    const DRAPE_EVERY_MS = 4000
+    const scheduleDrape = () => {
+      clearTimeout(drapeTimer)
+      drapeTimer = setTimeout(() => {
+        lastDrape = performance.now()
+        if (viewer.isDestroyed()) return
+        for (const c of chunks.values()) {
+          if (c.used < detailEpoch || !c.features) continue
+          buildRoads(c)
+          buildBuildings(c)
+        }
+        scene.requestRender()
+      }, Math.max(0, lastDrape + DRAPE_EVERY_MS - performance.now()))
+    }
+    /** The ground under the detail has refined: lift the names back onto it, re-drape the rest. */
     const syncGroundDetail = () => {
-      for (const { place, label } of places) label.position = placePosition(place)
-      if (roads.length) scheduleRoads()
+      for (const c of chunks.values()) for (const { place, label } of c.labels) label.position = placePosition(place)
+      if (chunks.size) scheduleDrape()
     }
     /** Swaps in re-draped roads once they're built; keeps frames coming until then. */
     const swapRoads = () => {
-      if (!pendingRoads) return
-      if (!pendingRoads.ready) return scene.requestRender()
-      if (roadPrimitive) scene.primitives.remove(roadPrimitive)
-      roadPrimitive = pendingRoads
-      pendingRoads = null
-      scene.requestRender()
+      for (const c of chunks.values()) {
+        if (!c.pendingRoads) continue
+        if (!c.pendingRoads.ready) {
+          scene.requestRender()
+          continue
+        }
+        if (c.roads) scene.primitives.remove(c.roads)
+        c.roads = c.pendingRoads
+        c.pendingRoads = null
+        scene.requestRender()
+      }
     }
 
     // --- Altitude poles ----------------------------------------------------
@@ -1417,7 +1601,8 @@ export default function MapView({
     return () => {
       cancelAnimationFrame(raf)
       detailRef.current = null
-      clearTimeout(roadTimer)
+      clearTimeout(drapeTimer)
+      camera.moveEnd.removeEventListener(updateDetail)
       handler.destroy()
       removePostRender()
       scene.globe.tileLoadProgressEvent.removeEventListener(onTiles)

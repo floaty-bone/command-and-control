@@ -31,27 +31,36 @@ export interface MapFeatures {
   places: Place[]
   roads: Road[]
   areas: Area[]
+  /** Building footprints, every ring an outline (outer edges and courtyards alike). */
+  buildings: LonLat[][]
 }
 
 /**
- * A lon/lat box, the vector-tile zoom to read it at, and what to take from it. Each kind of
- * feature should come from one zoom only: the same road or area read at two zooms would be
- * drawn twice.
+ * One layer of ground detail: what to read, the vector-tile zoom to read it at, and how near the
+ * camera has to be for it. Each kind of feature should come from one tier only: the same road
+ * read at two zooms would be drawn twice.
  */
-export interface FeatureRegion {
-  west: number
-  south: number
-  east: number
-  north: number
+export interface FeatureTier {
   zoom: number
+  /** Tiles are read this far around the point the camera is looking at. */
+  radiusM: number
+  /** And only while the camera is lower than this. */
+  maxHeightM: number
   places: PlaceKind[]
   roads: RoadClass[]
   areas: boolean
+  buildings: boolean
 }
 
-/** What one tile is read for: its URL and coordinates, and the region's choice of features. */
-export type FeatureTile = Omit<FeatureRegion, 'west' | 'south' | 'east' | 'north' | 'zoom'> & {
+/** What one tile is read for: its URL and coordinates, and the tier's choice of features. */
+export type FeatureTile = Omit<FeatureTier, 'zoom' | 'radiusM' | 'maxHeightM'> & {
   url: string
+  x: number
+  y: number
+  z: number
+}
+
+export interface TileId {
   x: number
   y: number
   z: number
@@ -62,27 +71,36 @@ const tileY = (lat: number, z: number) => {
   const r = (lat * Math.PI) / 180
   return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z)
 }
+const M_PER_DEG = 111_320
+
+/** The tiles at zoom z within radiusM of a point, nearest first. */
+export function tilesAround(lat: number, lon: number, radiusM: number, z: number): TileId[] {
+  const dLat = radiusM / M_PER_DEG
+  const dLon = radiusM / (M_PER_DEG * Math.max(0.1, Math.cos((lat * Math.PI) / 180)))
+  const x0 = tileX(lon - dLon, z), x1 = tileX(lon + dLon, z)
+  const y0 = tileY(Math.min(85, lat + dLat), z), y1 = tileY(Math.max(-85, lat - dLat), z)
+  const cx = tileX(lon, z), cy = tileY(lat, z)
+  const out: TileId[] = []
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out.push({ x, y, z })
+  return out.sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))
+}
+
+/** The vector tiles' URL template and deepest zoom, from their TileJSON. */
+export async function featureSource(tileJsonUrl: string) {
+  const tileJson = (await (await fetch(tileJsonUrl)).json()) as { tiles: string[]; maxzoom?: number }
+  return { template: tileJson.tiles[0], maxZoom: tileJson.maxzoom ?? 14 }
+}
 
 /**
- * The terrain style's ground detail (names, roads, built-up areas), read once from
- * OpenMapTiles-schema vector tiles in the tile workers. All of it is drawn as geometry and text
+ * The terrain style's ground detail (names, roads, built-up areas, buildings) from one
+ * OpenMapTiles-schema vector tile, read in a tile worker. All of it is drawn as geometry and text
  * rather than baked into image tiles, so it is as sharp as the rest of the interface and never
  * sits blurry while a tile loads.
  */
-export async function fetchFeatures(tileJsonUrl: string, regions: FeatureRegion[]): Promise<MapFeatures> {
-  const tileJson = (await (await fetch(tileJsonUrl)).json()) as { tiles: string[]; maxzoom?: number }
-  const template = tileJson.tiles[0]
-  const tiles: FeatureTile[] = []
-  for (const { west, south, east, north, zoom, ...what } of regions) {
-    const z = Math.min(zoom, tileJson.maxzoom ?? 14)
-    for (let y = tileY(north, z); y <= tileY(south, z); y++) {
-      for (let x = tileX(west, z); x <= tileX(east, z); x++) {
-        const url = template.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
-        tiles.push({ url, x, y, z, ...what })
-      }
-    }
-  }
-  const features = await loadFeatures(tiles)
+export async function fetchFeatureTile(template: string, tier: FeatureTier, { x, y, z }: TileId): Promise<MapFeatures> {
+  const { places, roads, areas, buildings } = tier
+  const url = template.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
+  const features = await loadFeatures([{ url, x, y, z, places, roads, areas, buildings }])
   return { ...features, places: thin(features.places) }
 }
 

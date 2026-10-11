@@ -116,3 +116,15 @@ scorecard update (`603e265`).
   toggle. The saved style key moved to `map-style-v2`, so everyone starts on Terrain once.
 - **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
   takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.
+- **Ground detail loads wherever the camera goes.** Names, roads and built-up areas used to be read once for a
+  fixed box (Marrakech to the fleet), so nowhere else had any. They are now read around the point the camera looks
+  at, in tiers (`FEATURE_TIERS` in MapView): city and town names (z8, under 400 km), main roads and built-up areas
+  (z11, under 250 km), villages, peaks and tertiary roads (z12, under 60 km), and **building outlines** (z14, under
+  8 km; 1 px lines, one batched geometry per tile). Each vector tile is its own chunk of labels and primitives; the
+  least recently needed are dropped. Checked in the browser at Essaouira, Casablanca and Tarfaya.
+- **Fixed: false islands along the coast, and Essaouira drawn as sea.** The sea's lighter grey is the 0 m contour
+  flooding flat ground, and the coast came from elevation alone: noise offshore read as land, and low towns
+  (Essaouira's streets read 0–1 m) as sea. The terrain decoder now takes the coastline from the OpenStreetMap ocean
+  polygons in the same vector tiles: ocean is exactly 0 m, land is kept at least 1 m from 0. Heights are no longer
+  clamped at 0, so land below sea level (Sebkha Tah, −63 m, checked) stays land. Sea and land colours unchanged.
+  Cost: one extra vector tile per low-lying terrain tile (cached by the tile service worker).
