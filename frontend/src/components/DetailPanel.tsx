@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { KIND_LABEL, STATUS_LABEL, type Asset } from '../data/assets'
+import { formatRuntime, KIND_LABEL, runtimeS, STATUS_LABEL, type Asset } from '../data/assets'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
 import TaskGlyph from './TaskGlyph'
 import './DetailPanel.css'
@@ -35,7 +35,7 @@ export default function DetailPanel({ asset, task, failure, picking, onOrder, on
     ['Altitude', `${Math.round(asset.alt)} m`],
     ['Heading', `${Math.round(asset.heading)}°`],
     ['Speed', `${Math.round(asset.speed)} kn`],
-    ['Battery', `${asset.battery}%`],
+    ['Battery', `${Math.round(asset.battery)}% · ${formatRuntime(runtimeS(asset))}`],
     ['Activity', activity(asset, task)],
   ]
   if (task) {

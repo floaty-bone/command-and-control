@@ -103,7 +103,7 @@ export const LOW_BATTERY = 25
 /** Why an asset won't take this order, or null if it will. Judged by the asset, not the planner. */
 export function refusal(asset: Asset, spec: TaskSpec): string | null {
   if (asset.battery < LOW_BATTERY && spec.type !== 'returnToBase') {
-    return `Battery ${asset.battery}%: returning to base only`
+    return `Battery ${Math.round(asset.battery)}%: returning to base only`
   }
   return null
 }
@@ -314,7 +314,7 @@ export function stepWorld(world: World, dt: number): World {
       // The asset's answer to a stop: a low battery has to be brought home, so it declines to
       // drop that order; anything else it accepts.
       if (asset.battery < LOW_BATTERY && task.spec.type === 'returnToBase') {
-        return { ...task, cancelRequested: false, note: `Cancel refused: battery ${asset.battery}%, returning to base` }
+        return { ...task, cancelRequested: false, note: `Cancel refused: battery ${Math.round(asset.battery)}%, returning to base` }
       }
       return { ...task, status: 'cancelled', cancelRequested: false, error: { code: 'cancelled', message: 'Cancelled by operator' } }
     }

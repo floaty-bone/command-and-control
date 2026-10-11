@@ -3,7 +3,7 @@
 The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
-**Now:** Roadmap item 3, tasking, is done. Next: item 4, asset health (no plan written yet).
+**Now:** Roadmap item 4, asset health. Step 1 done; next: step 2, components and the health roll-up.
 
 ---
 
@@ -14,7 +14,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 | 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
 | 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | ✅ Done (6/6) |
 | 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./TASKING_PLAN.md) | ✅ Done (6/6) |
-| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | — | Not started |
+| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./HEALTH_PLAN.md) | 🔨 In progress (1/6) |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
 | 6 | Media (thumbnails, live video) | — | Not started |
 | 7 | Connect to Lattice Sandboxes | — | Not started |
@@ -22,6 +22,17 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 Benchmark scorecard: **✅ 13 · 🟡 20 · ❌ 31** of 64 (as of roadmap item 3).
 
 ---
+
+## Item 4 — Asset health 🔨
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Battery that drains, with runtime | ✅ | (this commit) |
+| 2 | Components and the health roll-up | | |
+| 3 | Health alerts | | |
+| 4 | Online and offline | | |
+| 5 | Sensors and field of view | | |
+| 6 | Persistence, polish, scorecard | | |
 
 ## Item 3 — Tasking ✅
 

@@ -17,7 +17,7 @@ export interface Asset {
   alt: number // metres, above the ellipsoid
   heading: number // degrees clockwise from north
   speed: number // knots
-  battery: number // percent
+  battery: number // percent, falling as it's used
   sensorRange: number // metres, sensor pickup radius
   /** Where an untasked aircraft circles: set the tick it runs out of orders, since it can't stop in the air. */
   anchor?: { lat: number; lon: number }
@@ -42,9 +42,32 @@ export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idl
 /** Speed to get a standing asset moving when it is given somewhere to be. */
 export const CRUISE_KNOTS: Record<AssetKind, number> = { air: 100, sea: 20, ground: 25 }
 
-/** Advance every moving asset along its heading by dt seconds. */
+/**
+ * Battery used per second, as a percentage, while moving: demo-scale, so a full aircraft battery
+ * lasts 90 minutes and a ground vehicle's six hours. Quick enough to watch, slow enough that a
+ * session doesn't empty the fleet.
+ */
+const DRAIN_PCT_PER_S: Record<AssetKind, number> = { air: 100 / (90 * 60), sea: 100 / (240 * 60), ground: 100 / (360 * 60) }
+
+/** A vehicle standing still draws a third of what it does moving. */
+const STILL_DRAIN = 1 / 3
+
+/** Percent per second the asset is using right now. */
+export const drainRate = (a: Asset) => DRAIN_PCT_PER_S[a.kind] * (a.speed === 0 ? STILL_DRAIN : 1)
+
+/** Seconds of battery left at the rate it's using now (Lattice's `remainingRuntimeS`). */
+export const runtimeS = (a: Asset) => a.battery / drainRate(a)
+
+/** "1 h 08 min", "42 min": how an operator says how long is left. */
+export function formatRuntime(seconds: number): string {
+  const minutes = Math.max(0, Math.round(seconds / 60))
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min` : `${minutes} min`
+}
+
+/** Advance every moving asset along its heading by dt seconds, and draw down its battery. */
 export function stepAssets(assets: Asset[], dt: number): Asset[] {
-  return assets.map((a) =>
-    a.speed === 0 ? a : { ...a, ...advance(a.lat, a.lon, a.heading, a.speed * KNOT_MS * dt) },
-  )
+  return assets.map((a) => {
+    const battery = Math.max(0, a.battery - drainRate(a) * dt)
+    return a.speed === 0 ? { ...a, battery } : { ...a, battery, ...advance(a.lat, a.lon, a.heading, a.speed * KNOT_MS * dt) }
+  })
 }
