@@ -54,7 +54,7 @@ import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } fr
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
-import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
+import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
 import { advance, metresBetween } from '../data/geo'
 import { destination, isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
@@ -261,14 +261,19 @@ export default function MapView({
     // size they appear, one texel per screen pixel. They are never scaled with distance either,
     // which resampled the text and is what made it soft.
     //
-    // Minimal on purpose: one regular weight, no outline (a dark stroke round every glyph is what
-    // made the text read as heavy and bold), hierarchy carried by size and brightness alone.
+    // Minimal on purpose: one regular weight, no dark outline (a black stroke round every glyph
+    // is what made the text read as heavy and bold), hierarchy carried by size and brightness.
     const px = (css: number) => Math.round(css * window.devicePixelRatio * viewer.resolutionScale)
     const LABEL_TEXT = Color.fromCssColorString('#e5e5ea')
+    // Apple Maps' trick: a thin halo in the colour of the ground behind the text, not a dark
+    // outline, so a label separates from a line under it without its letters getting heavier.
+    const HALO = Color.fromCssColorString('#3e3e43').withAlpha(0.9)
     /** The look shared by every label on the map, `lift` CSS pixels above its point. */
     const tag = (fillColor: Color, lift = 6) => ({
       font: `400 ${px(11)}px ${SANS}`,
-      style: LabelStyle.FILL,
+      style: LabelStyle.FILL_AND_OUTLINE,
+      outlineWidth: px(1.5),
+      outlineColor: HALO,
       fillColor,
       verticalOrigin: VerticalOrigin.BOTTOM,
       pixelOffset: new Cartesian2(0, -px(lift)),
@@ -665,7 +670,10 @@ export default function MapView({
     // they answer the question the task list can't: where, on this ground, is it being sent.
     const OBJECTIVE_COLOR = Color.fromCssColorString('#0a84ff')
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
-    const taskEntities = new Map<string, { stake: Entity; label: Entity; leg: Entity | null; signature: string; epoch?: number }>()
+    const taskEntities = new Map<
+      string,
+      { assetId: string; stake: Entity; label: Entity; leg: Entity | null; signature: string; epoch?: number }
+    >()
     // Bumped whenever the globe finishes loading tiles, i.e. whenever heights may have changed.
     // A static shape on the terrain (an orbit ring) is rebuilt only then, not on every tick.
     let terrainEpoch = 0
@@ -699,8 +707,7 @@ export default function MapView({
           }
           const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
           const line = path.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, (groundAt(p.lat, p.lon) ?? fallback) + drawHeight(8)))
-          const text = `${task.name} · Search ${Math.round((task.progress ?? 0) * 100)}%
-${TASK_STATUS_LABEL[task.status]}`
+          const text = `Search ${Math.round((task.progress ?? 0) * 100)}% · ${TASK_STATUS_LABEL[task.status]}`
           const signature = `${asset.lon} ${asset.lat} ${task.status} ${index} ${text}`
           const existing = taskEntities.get(task.id)
           if (existing?.signature === signature) continue
@@ -725,7 +732,7 @@ ${TASK_STATUS_LABEL[task.status]}`
                 ...tag(LABEL_TEXT),
               },
             })
-            taskEntities.set(task.id, { stake, label, leg: null, signature })
+            taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg: null, signature })
             continue
           }
           if (existing.stake.polyline) existing.stake.polyline.positions = line as never
@@ -752,8 +759,7 @@ ${TASK_STATUS_LABEL[task.status]}`
           changed = true
           const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
           const ring = ringPoints.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, (heights[i] ?? fallback) + drawHeight(8)))
-          const text = `${task.name} · Orbit
-${TASK_STATUS_LABEL[task.status]}`
+          const text = `Orbit · ${TASK_STATUS_LABEL[task.status]}`
           if (!existing) {
             const stake = viewer.entities.add({
               id: `objective-${task.id}`,
@@ -773,7 +779,7 @@ ${TASK_STATUS_LABEL[task.status]}`
                 ...tag(LABEL_TEXT),
               },
             })
-            taskEntities.set(task.id, { stake, label, leg: null, signature, epoch: terrainEpoch })
+            taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg: null, signature, epoch: terrainEpoch })
             continue
           }
           if (existing.stake.polyline) existing.stake.polyline.positions = ring as never
@@ -799,8 +805,7 @@ ${TASK_STATUS_LABEL[task.status]}`
         const foot = Cartesian3.fromDegrees(to.lon, to.lat, base)
         const head = Cartesian3.fromDegrees(to.lon, to.lat, base + drawHeight(STAKE_M))
         const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
-        const text = `${task.name} · ${TASK_DEFS[task.spec.type].label}
-${TASK_STATUS_LABEL[task.status]}`
+        const text = `${TASK_DEFS[task.spec.type].label} · ${TASK_STATUS_LABEL[task.status]}`
 
         if (!existing) {
           const stake = viewer.entities.add({
@@ -835,7 +840,7 @@ ${TASK_STATUS_LABEL[task.status]}`
               disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
           })
-          taskEntities.set(task.id, { stake, label, leg, signature })
+          taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg, signature })
           continue
         }
         if (existing.stake.polyline) existing.stake.polyline.positions = [foot, head] as never
@@ -1000,7 +1005,7 @@ ${TASK_STATUS_LABEL[task.status]}`
         const label = viewer.entities.add({
           position: ring[top],
           label: {
-            text: `${zone.name} · ${ZONE_KIND_LABEL[zone.kind]}`,
+            text: zone.name,
             ...tag(line),
           },
         })
@@ -1047,7 +1052,9 @@ ${TASK_STATUS_LABEL[task.status]}`
           position: placePosition(place),
           text: place.kind === 'peak' && place.ele ? `${place.name} ${Math.round(place.ele)} m` : place.name,
           font: `400 ${px(style.size)}px ${SANS}`,
-          style: LabelStyle.FILL,
+          style: LabelStyle.FILL_AND_OUTLINE,
+          outlineWidth: px(1.5),
+          outlineColor: HALO,
           fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
           verticalOrigin: VerticalOrigin.CENTER,
           horizontalOrigin: HorizontalOrigin.CENTER,
@@ -1286,13 +1293,36 @@ ${TASK_STATUS_LABEL[task.status]}`
         bodies.delete(id)
       }
     }
+    // --- Progressive disclosure -------------------------------------------------
+    // Detail text belongs to what the operator is looking at, not to everything at once: an
+    // order's label and an asset's altitude show only for the selected asset. The lines (task
+    // legs, objective stakes, altitude poles) stay for all, so the picture is still complete.
+    const labelShown = new Map<Entity, boolean>()
+    /** Returns whether any label appeared or went. */
+    const syncLabels = () => {
+      const selected = live.current.selectedId
+      let changed = false
+      const show = (label: Entity, on: boolean) => {
+        if (labelShown.get(label) === on) return
+        label.show = on
+        labelShown.set(label, on)
+        changed = true
+      }
+      for (const e of taskEntities.values()) show(e.label, e.assetId === selected)
+      for (const [id, p] of poles) show(p.label, id === selected)
+      for (const label of labelShown.keys()) if (!viewer.entities.contains(label)) labelShown.delete(label)
+      return changed
+    }
+
     resolveHeights()
     syncBodies()
     syncAltitudePoles()
     syncTrajectory()
     syncTasks()
     syncZones()
+    syncLabels()
     scene.requestRender()
+
     syncAltitude.current = () => {
       resolveHeights()
       // Runs first and reports for itself: the task array is rebuilt every tick whether or not
@@ -1300,7 +1330,8 @@ ${TASK_STATUS_LABEL[task.status]}`
       const tasksChanged = syncTasks()
       const zonesChanged = syncZones()
       // Nothing moved, no order or zone changed and nothing left the fleet: leave the frame as it is.
-      if (!dirty.size && !tasksChanged && !zonesChanged && trajectorySettled && bodies.size === live.current.assets.length) return
+      const labelsChanged = syncLabels()
+      if (!dirty.size && !tasksChanged && !zonesChanged && !labelsChanged && trajectorySettled && bodies.size === live.current.assets.length) return
       syncBodies()
       syncAltitudePoles()
       syncTrajectory()
