@@ -19,6 +19,16 @@ export const bearingTo = (lat1: number, lon1: number, lat2: number, lon2: number
   return ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360
 }
 
+/**
+ * The heading that flies a clockwise circle of `radiusM` round a centre: along the tangent when on
+ * the circle, turning in towards it from outside (straight at it from far off) and out from inside.
+ */
+export const orbitHeading = (lat: number, lon: number, center: { lat: number; lon: number }, radiusM: number) => {
+  const off = (metresBetween(lat, lon, center.lat, center.lon) - radiusM) / radiusM
+  const correction = Math.max(-1, Math.min(1, off)) * 90
+  return (bearingTo(lat, lon, center.lat, center.lon) - 90 + correction + 360) % 360
+}
+
 /** The point `metres` along `heading` from lat/lon. */
 export const advance = (lat: number, lon: number, heading: number, metres: number) => {
   const h = (heading * Math.PI) / 180

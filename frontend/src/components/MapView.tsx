@@ -43,7 +43,7 @@ import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
 import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
+import { destination, isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
@@ -655,9 +655,11 @@ export default function MapView({
       for (const task of live.current.tasks) {
         if (!isActive(task)) continue
         const asset = live.current.assets.find((a) => a.id === task.assetId)
-        if (!asset) continue
+        // An order with nowhere to go (Hold) has nothing to stake out.
+        const to = destination(task.spec)
+        if (!asset || !to) continue
         seen.add(task.id)
-        const objectiveGround = groundAt(task.lat, task.lon)
+        const objectiveGround = groundAt(to.lat, to.lon)
         // Signed so an unchanged task costs nothing: writing positions back rebuilds the
         // polyline's buffers, and the objective itself never moves once placed.
         const signature = `${asset.lon} ${asset.lat} ${heightOf(asset)} ${task.status} ${objectiveGround}`
@@ -666,8 +668,8 @@ export default function MapView({
         changed = true
 
         const base = objectiveGround ?? grounds.get(asset.id) ?? drawHeight(asset.alt)
-        const foot = Cartesian3.fromDegrees(task.lon, task.lat, base)
-        const head = Cartesian3.fromDegrees(task.lon, task.lat, base + drawHeight(STAKE_M))
+        const foot = Cartesian3.fromDegrees(to.lon, to.lat, base)
+        const head = Cartesian3.fromDegrees(to.lon, to.lat, base + drawHeight(STAKE_M))
         const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
         const text = `${task.name} · ${TASK_STATUS_LABEL[task.status]}`
 

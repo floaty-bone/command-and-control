@@ -1,0 +1,131 @@
+# Tasking: a real vocabulary of orders
+
+Roadmap item 3 from [LATTICE_BENCHMARK.md](./LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
+**T3** (per-asset catalog), **T4** (task types), **T5** (entity-targeted tasks), **T6** (task form), **T7** (cancel
+with accept/reject), **T9** (failure with a reason), and on the way **T8** (operator-requested completion) and **T11**
+(replaced tasks).
+
+**Goal:** the operator can give each asset the orders it can actually carry out, such as go here, hold, circle this,
+search that zone, investigate that track or come home. They can see each order run, stop it, and read a plain reason
+when one fails or is refused. Nothing on the map drives off forever any more.
+
+It's split into six steps. Each ships something visible and leaves the app working, same as the
+[adversary picture](./ADVERSARY_PICTURE_PLAN.md) and [zones](./ZONES_PLAN.md).
+
+---
+
+## How Lattice models it (what we're copying)
+
+| Lattice | Here |
+| ------- | ---- |
+| `taskCatalog.taskDefinitions[]` on the asset entity; the UI offers only those | `catalogFor(asset)`: the task types an asset's kind supports, and the only ones its New Task menu lists |
+| Task `specification` (a typed protobuf `Any`, e.g. `Objective` with oneof `entity_id` / `lla`) | `spec`, a tagged union: `moveTo {point}`, `hold`, `returnToBase`, `orbit {center, radiusM}`, `search {zoneId}`, `investigate {trackId}` |
+| Task Details panel, a form generated from the task's schema | `TASK_DEFS[type].target`, which says what the order needs (`point`, `zone`, `track` or nothing), and the UI asks for exactly that: a map pick or nothing at all |
+| `STATUS_CREATED → SENT → WILCO → EXECUTING → DONE_OK / DONE_NOT_OK`, side state `REPLACED` | `created → sent → wilco → executing → done / failed`, plus `replaced`. Machine-receipt and ack stay folded into Sent |
+| `TaskError {code: CANCELLED / REJECTED / TIMEOUT / FAILED, message}` | `error {code: 'cancelled' \| 'rejected' \| 'failed', message}` on a failed task. Timeouts are left out |
+| Cancel: before sending it's immediate; after sending the agent **accepts** (DONE_NOT_OK + CANCELLED) or **rejects** (keeps going, reason attached) | Same: `cancelRequested`, answered by the asset on its next tick |
+| `CompleteRequest`: the operator asks the agent to finish, and it ends DONE_OK | How a *continuous* order (hold, orbit, investigate) is stopped: it ends Complete, not Cancelled |
+| Activity text on the entity (`status`: "RECONNAISSANCE", "RTB") | The asset's free-text `task` field goes; its activity is read off its task ("Orbiting", "Returning to base", "Standing by") |
+
+## The catalog
+
+| Task | Needs | Air | Ground | Ends when |
+| ---- | ----- | :-: | :----: | --------- |
+| **Move to** | a point | ✓ | ✓ | it arrives (within 200 m) |
+| **Hold** | — | | ✓ | the operator stops it (continuous) |
+| **Orbit** | a point (or a loiter zone's centre) | ✓ | | the operator stops it (continuous) |
+| **Search** | a zone | ✓ | | it has flown the whole pattern |
+| **Investigate** | a track | ✓ | ✓ (ground tracks only) | the operator stops it (continuous), or **fails** if the track is lost |
+| **Return to base** | — | ✓ | ✓ | it's home |
+
+An asset with no order doesn't drive off. A ground vehicle stops where it is, and an aircraft circles where it is
+(it can't stop in the air). "Base" is one shared point inside AO, near the bottom of the valley.
+
+---
+
+## Steps
+
+### Step 1 — Task model, catalog, and nothing drifts ✅
+
+- `data/tasks.ts`: `TaskType`, the `spec` union, `TASK_DEFS` (label, target, continuous, which kinds), `catalogFor`,
+  and the new statuses (`done`, `failed`, `replaced`) with `error`. Superseded tasks stay in history as **Replaced**
+  instead of vanishing.
+- Execution for **Move to**, **Hold** and **Return to base**, plus the untasked behaviour: ground stops and air circles
+  in place. That fixes the known issue where untasked assets drift off and keep-in Cautions never clear.
+- Assets lose the free-text `task` and read their activity from their task.
+- The demo starts with real orders instead of fake labels, so the Tasks tab is populated on load and the fleet stays in
+  view.
+- Existing UI keeps working: New Task still means Move to.
+
+*Done when:* a headless run shows no asset more than a few km from the AO after 20 minutes, and the Tasks tab shows the
+seeded orders, with Replaced history when one is retasked.
+
+*As built:* one shared `BASE` (31.04, −7.93) rather than a home per asset, so a seeded Return to base has somewhere to
+go. Opening orders (`initialWorld`): ALPHA-1 and BRAVO-2 move to points in AO and then circle there, CHARLIE-3 drives
+through NO-GO, DELTA-4 holds, ECHO-5 returns to base and FOXTROT-6 moves west. Idle aircraft circle 500 m round
+where they were left (`orbitHeading` in `geo.ts`, which step 3 reuses).
+
+*Verified:* in a 20-minute headless run no asset left AO at any tick. CHARLIE-3's NO-GO Warning was raised at 116 s
+and cleared at 185 s, no zone alert was still active at the end, and all five tracks were still held. The idle
+circle held 514 m throughout. In the browser the Tasks tab opened with six executing orders, and retasking DELTA-4
+left TASK-004 as Replaced under the new TASK-007, with Activity going from "Holding" to "En route".
+
+### Step 2 — The New Task menu
+
+- **New Task** opens a short menu of the selected asset's catalog, one row per type with an icon. The menu is driven by
+  `TASK_DEFS`, so it's the schema-driven form: an order that needs a point goes into map pick mode with a hint naming
+  the order ("Click where ALPHA-1 should go"), and one that needs nothing (Hold, Return to base) is sent at once.
+- The asset panel shows the order's type, target and status, and the task list shows the type on each row.
+- The objective stake and leg are labelled with the type ("TASK-007 · Return to base").
+
+*Done when:* each asset's menu lists only its catalog, and Move to, Hold and Return to base can all be sent from it.
+
+### Step 3 — Orbit
+
+- Air assets get **Orbit**: pick a point and it circles at a default radius (one per kind, no form). Clicking inside a
+  loiter zone orbits that zone's centre, which is what loiter zones are for.
+- On the map, an orbit is a ring on the terrain instead of a stake.
+- The idle circling from step 1 uses the same steering.
+
+*Done when:* an aircraft flies a steady circle round the picked point and the ring matches its path.
+
+### Step 4 — Investigate a track
+
+- **Investigate** targets a track rather than a point (T5). From the asset's menu, pick it on the map; from a track's
+  panel, **Investigate** lists the capable assets nearest first.
+- The asset closes to a stand-off distance and keeps the track in its sensor: ground vehicles stop at stand-off, and
+  aircraft orbit the track as it moves.
+- If the track is dropped, the order **fails** with "Lost TRK-004". Ground assets aren't offered airborne tracks.
+
+*Done when:* an investigated track stays fresh while it's followed, and losing it fails the order with that reason.
+
+### Step 5 — Search a zone
+
+- Air assets get **Search**: pick a zone, and the asset flies a lawnmower pattern across it, spaced by its sensor
+  range, then completes. Progress shows as a percentage in the task's row and panel.
+- On the map, the remaining legs of the pattern draw faintly over the zone.
+- Tracks found on the way appear as they're sensed, which is the point of searching.
+
+*Done when:* a search over AO completes, its progress climbs smoothly, and contacts inside AO turn into tracks along
+the way.
+
+### Step 6 — Stop, refusal, and failure reasons
+
+- **Stop** on a live order (in the asset panel and on its task row). A continuous order ends **Complete**. A finite one
+  is **Cancelled**: at once if it hasn't been sent yet, otherwise the asset accepts or refuses on its next tick.
+- Assets **refuse** orders they can't carry out, with a reason:
+  - Low battery (below 25%): only Return to base is accepted ("Battery 23%: returning to base only").
+  - A low-battery asset that's returning to base also refuses to be cancelled.
+- Failed, cancelled and rejected tasks show their reason in the task list and asset panel, in the alert colours:
+  rejected and failed in amber, cancelled in quiet grey.
+- Scorecard updated.
+
+*Done when:* Stop works for both kinds of order, ECHO-5 refuses a Move to with its reason, and every terminal state
+reads clearly.
+
+---
+
+## Out of scope for this item
+
+Teams and sub-tasks (T12, T13), scheduled delivery and retries (T14, T15), the author trail (T17) and automation (T18).
+Battery drain belongs to item 4, so battery stays a fixed number here and only feeds the refusal rule.

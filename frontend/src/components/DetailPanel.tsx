@@ -1,5 +1,5 @@
 import { KIND_LABEL, STATUS_LABEL, type Asset } from '../data/assets'
-import { TASK_STATUS_LABEL, type Task } from '../data/tasks'
+import { activity, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import './DetailPanel.css'
 
 interface Props {
@@ -27,11 +27,11 @@ export default function DetailPanel({ asset, task, picking, onNewTask, onCancel 
     ['Heading', `${Math.round(asset.heading)}°`],
     ['Speed', `${Math.round(asset.speed)} kn`],
     ['Battery', `${asset.battery}%`],
-    ['Task', asset.task],
+    ['Activity', activity(asset, task)],
   ]
   if (task) {
     rows.push([task.name, TASK_STATUS_LABEL[task.status]])
-    rows.push(['Remaining', `${(task.remainingM / 1000).toFixed(1)} km`])
+    if (task.remainingM !== null) rows.push(['Remaining', `${(task.remainingM / 1000).toFixed(1)} km`])
   }
   return (
     <aside className="inspector">

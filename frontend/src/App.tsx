@@ -10,12 +10,10 @@ import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
 import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
-import { INITIAL_ASSETS } from './data/assets'
-import { INITIAL_CONTACTS } from './data/contacts'
 import { addZone, removeZone, renameZone, setZoneKind, type ZoneKind, type ZoneShape } from './data/zones'
 import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
-import { assignTask, isActive, stepWorld, taskFor, withZones, type World } from './data/tasks'
+import { assignTask, initialWorld, isActive, stepWorld, taskFor, withZones, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -27,18 +25,7 @@ import './App.css'
 const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
-  const [{ time, assets, tasks, tracks, zones, alerts }, setWorld] = useState<World>(() => ({
-    time: 0,
-    assets: INITIAL_ASSETS,
-    tasks: [],
-    issued: 0,
-    contacts: INITIAL_CONTACTS,
-    tracks: [],
-    tracksOpened: 0,
-    zones: loadZones(),
-    alerts: [],
-    alertsRaised: 0,
-  }))
+  const [{ time, assets, tasks, tracks, zones, alerts }, setWorld] = useState<World>(() => initialWorld(loadZones()))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Set while the operator is choosing an objective on the map, to the asset being tasked.
   const [tasking, setTasking] = useState<string | null>(null)
@@ -110,7 +97,7 @@ export default function App() {
 
   const pickObjective = useCallback(
     (lat: number, lon: number) => {
-      setWorld((w) => (tasking ? assignTask(w, tasking, lat, lon) : w))
+      setWorld((w) => (tasking ? assignTask(w, tasking, { type: 'moveTo', point: { lat, lon } }) : w))
       setTasking(null)
     },
     [tasking],

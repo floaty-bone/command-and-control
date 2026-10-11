@@ -1,17 +1,47 @@
 import { evaluate, type Alert } from './alerts'
-import { CRUISE_KNOTS, stepAssets, type Asset } from './assets'
-import { stepContacts, type Contact } from './contacts'
-import { bearingTo, metresBetween } from './geo'
+import { CRUISE_KNOTS, INITIAL_ASSETS, stepAssets, type Asset, type AssetKind } from './assets'
+import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
+import { bearingTo, metresBetween, orbitHeading } from './geo'
 import { sense, type Track } from './tracks'
-import type { Zone } from './zones'
+import type { LatLon, Zone } from './zones'
+
+/**
+ * What an order asks for — Lattice's typed task `specification`, as a tagged union rather than a
+ * protobuf `Any`. Each type carries exactly the target it needs, which is what the New Task menu
+ * asks the operator for (see TASK_DEFS).
+ */
+export type TaskSpec = { type: 'moveTo'; point: LatLon } | { type: 'hold' } | { type: 'returnToBase' }
+
+export type TaskType = TaskSpec['type']
+
+/**
+ * The task definitions: Lattice's schema registry in miniature. `target` is the one thing an order
+ * of this type needs from the operator; `continuous` orders run until stopped rather than ending by
+ * themselves; `kinds` are the assets that advertise it in their catalog.
+ */
+export const TASK_DEFS: Record<TaskType, { label: string; activity: string; target: 'point' | null; continuous: boolean; kinds: AssetKind[] }> = {
+  moveTo: { label: 'Move to', activity: 'En route', target: 'point', continuous: false, kinds: ['air', 'sea', 'ground'] },
+  // An aircraft can't stand still, so holding is something only vehicles on the ground do.
+  hold: { label: 'Hold', activity: 'Holding', target: null, continuous: true, kinds: ['sea', 'ground'] },
+  returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false, kinds: ['air', 'sea', 'ground'] },
+}
+
+const TASK_TYPES = Object.keys(TASK_DEFS) as TaskType[]
+
+/** The asset's task catalog — Lattice's `taskCatalog`: the only orders it can be given. */
+export const catalogFor = (asset: Asset) => TASK_TYPES.filter((t) => TASK_DEFS[t].kinds.includes(asset.kind))
+
+/** Where the fleet returns to: one shared point inside AO, near the bottom of the valley. */
+export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
 
 /**
  * Lattice models a task as an order with an explicit acknowledgement handshake, so the operator
  * can see an agent receive an order and agree to it before it starts moving — rather than issuing
  * an order into silence and inferring from the map whether it landed. These are the stages of
- * that handshake an operator actually reads; "wilco" is the agent answering "will comply".
+ * that handshake an operator actually reads; "wilco" is the agent answering "will comply". An order
+ * ends complete, or replaced when a newer one for the same asset supersedes it.
  */
-export type TaskStatus = 'created' | 'sent' | 'wilco' | 'executing' | 'complete'
+export type TaskStatus = 'created' | 'sent' | 'wilco' | 'executing' | 'complete' | 'replaced'
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   created: 'Created',
@@ -19,6 +49,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   wilco: 'Wilco',
   executing: 'Executing',
   complete: 'Complete',
+  replaced: 'Replaced',
 }
 
 /** Each handshake stage holds for one tick, so the sequence reads as a sequence rather than a flash. */
@@ -34,11 +65,10 @@ export interface Task {
   name: string
   /** Callsign of the assignee, denormalised so a task reads on its own. */
   assetId: string
-  lat: number
-  lon: number
+  spec: TaskSpec
   status: TaskStatus
-  /** Metres from the assignee to the objective, refreshed each tick while executing. */
-  remainingM: number
+  /** Metres from the assignee to where it's going, refreshed each tick; null for an order with no destination. */
+  remainingM: number | null
 }
 
 export interface World {
@@ -62,14 +92,23 @@ export interface World {
   alertsRaised: number
 }
 
-export const isActive = (t: Task) => t.status !== 'complete'
+export const isActive = (t: Task) => t.status === 'created' || t.status === 'sent' || t.status === 'wilco' || t.status === 'executing'
+
+/** Where an order sends its asset, or null if it doesn't send it anywhere. */
+export function destination(spec: TaskSpec): LatLon | null {
+  if (spec.type === 'moveTo') return spec.point
+  if (spec.type === 'returnToBase') return BASE
+  return null
+}
 
 /** Close enough to count as arrived — about one map pixel at the overview camera height. */
 const ARRIVAL_M = 200
 
+/** How wide an untasked aircraft circles: tight enough to stay where it was left. */
+const IDLE_ORBIT_M = 500
 
 /**
- * Orders `assetId` to an objective, replacing whatever it was doing. One active task per asset:
+ * Orders `assetId` to carry out `spec`, replacing whatever it was doing. One active task per asset:
  * a queue would mean the operator has to reason about ordering to know where a vehicle is headed,
  * and the map can only ever show it going one place at a time anyway.
  *
@@ -77,29 +116,35 @@ const ARRIVAL_M = 200
  * of its argument — React calls a state updater more than once, and a counter outside would skip
  * a number every time it did.
  */
-export function assignTask(world: World, assetId: string, lat: number, lon: number): World {
+export function assignTask(world: World, assetId: string, spec: TaskSpec): World {
   const issued = world.issued + 1
   const asset = world.assets.find((a) => a.id === assetId)
+  const to = destination(spec)
   const task: Task = {
     id: `task-${issued}`,
     name: `TASK-${String(issued).padStart(3, '0')}`,
     assetId,
-    lat,
-    lon,
+    spec,
     status: 'created',
     // Known from the moment the order is given, so the distance never reads as zero while the
     // handshake runs and the asset has not started moving.
-    remainingM: asset ? metresBetween(asset.lat, asset.lon, lat, lon) : 0,
+    remainingM: asset && to ? metresBetween(asset.lat, asset.lon, to.lat, to.lon) : null,
   }
-  // Completed tasks stay as history; the superseded one drops out, since two live orders for one
-  // asset is exactly the ambiguity this avoids.
-  const kept = world.tasks.filter((t) => t.assetId !== assetId || !isActive(t))
-  return { ...world, tasks: [...kept, task], issued }
+  // The order it supersedes stays in history as replaced, so the operator can see it was overruled
+  // rather than finding it gone.
+  const tasks = world.tasks.map((t): Task => (t.assetId === assetId && isActive(t) ? { ...t, status: 'replaced' } : t))
+  return { ...world, tasks: [...tasks, task], issued }
 }
 
 /** The active task for an asset, if it has one. */
 export const taskFor = (tasks: Task[], assetId: string | null) =>
   tasks.find((t) => t.assetId === assetId && isActive(t)) ?? null
+
+/** What an asset is doing, in a few words: its order's activity, or what it does without one. */
+export function activity(asset: Asset, task: Task | null): string {
+  if (task) return TASK_DEFS[task.spec.type].activity
+  return asset.kind === 'air' ? 'Circling' : 'Standing by'
+}
 
 /**
  * Advances tasks and then the fleet, in that order and in one step: an executing task steers its
@@ -109,39 +154,50 @@ export const taskFor = (tasks: Task[], assetId: string | null) =>
 export function stepWorld(world: World, dt: number): World {
   const { assets, tasks } = world
   const byId = new Map(assets.map((a) => [a.id, a]))
-  const steering = new Map<string, number>()
-  const arrived = new Set<string>()
+  /** Heading for each asset an executing order is steering this tick, or null for one it holds still. */
+  const steering = new Map<string, number | null>()
 
   const stepped = tasks.map((task): Task => {
-    if (task.status === 'complete') return task
+    if (!isActive(task)) return task
     const asset = byId.get(task.assetId)
     if (!asset) return task
-    const remainingM = metresBetween(asset.lat, asset.lon, task.lat, task.lon)
+    const to = destination(task.spec)
+    const remainingM = to ? metresBetween(asset.lat, asset.lon, to.lat, to.lon) : null
     // The handshake stages keep the distance current without steering anything: the agent has the
     // order but has not started on it.
     const handshake = NEXT[task.status]
     if (handshake) return { ...task, status: handshake, remainingM }
-    if (remainingM <= ARRIVAL_M) {
-      arrived.add(asset.id)
-      return { ...task, status: 'complete', remainingM: 0 }
+    if (!to) {
+      steering.set(asset.id, null)
+      return task
     }
-    steering.set(asset.id, bearingTo(asset.lat, asset.lon, task.lat, task.lon))
+    if (remainingM !== null && remainingM <= ARRIVAL_M) return { ...task, status: 'complete', remainingM: 0 }
+    steering.set(asset.id, bearingTo(asset.lat, asset.lon, to.lat, to.lon))
     return { ...task, remainingM }
   })
 
   const ordered = assets.map((asset): Asset => {
-    if (arrived.has(asset.id)) {
-      return { ...asset, speed: 0, status: 'idle', task: 'Holding at objective' }
-    }
     const heading = steering.get(asset.id)
-    if (heading === undefined) return asset
+    if (heading === null) return { ...asset, speed: 0, status: 'active', anchor: undefined }
+    if (heading !== undefined) {
+      return {
+        ...asset,
+        heading,
+        // A standing asset has to be given a speed to go anywhere.
+        speed: asset.speed || CRUISE_KNOTS[asset.kind],
+        status: 'active',
+        anchor: undefined,
+      }
+    }
+    // No order steering it: vehicles stop where they are, and aircraft circle where they were left.
+    if (asset.kind !== 'air') return asset.speed === 0 && asset.status === 'idle' ? asset : { ...asset, speed: 0, status: 'idle' }
+    const anchor = asset.anchor ?? { lat: asset.lat, lon: asset.lon }
     return {
       ...asset,
-      heading,
-      // A standing asset has to be given a speed to go anywhere.
-      speed: asset.speed || CRUISE_KNOTS[asset.kind],
-      status: 'active',
-      task: 'En route to objective',
+      anchor,
+      heading: orbitHeading(asset.lat, asset.lon, anchor, IDLE_ORBIT_M),
+      speed: asset.speed || CRUISE_KNOTS.air,
+      status: 'idle',
     }
   })
 
@@ -163,4 +219,35 @@ export function stepWorld(world: World, dt: number): World {
 export function withZones(world: World, zones: Zone[]): World {
   const alerted = evaluate(world.alerts, world.alertsRaised, zones, world.assets, world.tracks, world.time)
   return { ...world, zones, ...alerted }
+}
+
+// The orders the fleet is already carrying out when the demo opens, so the picture starts as a
+// picture of work rather than of vehicles wandering. Every destination is inside AO, and CHARLIE-3's
+// route runs through NO-GO, so a keep-out Warning is raised and then clears in the first few minutes.
+const OPENING_ORDERS: [string, TaskSpec][] = [
+  ['a1', { type: 'moveTo', point: { lat: 31.058, lon: -7.918 } }],
+  ['a2', { type: 'moveTo', point: { lat: 31.044, lon: -7.912 } }],
+  ['g3', { type: 'moveTo', point: { lat: 31.049, lon: -7.892 } }],
+  ['g4', { type: 'hold' }],
+  ['g5', { type: 'returnToBase' }],
+  ['g6', { type: 'moveTo', point: { lat: 31.045, lon: -7.925 } }],
+]
+
+/** The world as the demo opens: the seeded fleet and contacts, already under orders, with these zones. */
+export function initialWorld(zones: Zone[]): World {
+  const empty: World = {
+    time: 0,
+    assets: INITIAL_ASSETS,
+    tasks: [],
+    issued: 0,
+    contacts: INITIAL_CONTACTS,
+    tracks: [],
+    tracksOpened: 0,
+    zones,
+    alerts: [],
+    alertsRaised: 0,
+  }
+  const ordered = OPENING_ORDERS.reduce((w, [assetId, spec]) => assignTask(w, assetId, spec), empty)
+  // Already acknowledged and under way: the handshake happened before the operator sat down.
+  return { ...ordered, tasks: ordered.tasks.map((t) => ({ ...t, status: 'executing' })) }
 }

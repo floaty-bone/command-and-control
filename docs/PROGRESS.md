@@ -3,7 +3,7 @@
 The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
-**Now:** Roadmap item 2 done. Next: item 3, real tasking vocabulary (needs a plan).
+**Now:** Roadmap item 3, tasking. Step 1 done; next: step 2, the New Task menu.
 
 ---
 
@@ -13,7 +13,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 | - | ---- | ---- | ------ |
 | 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
 | 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | ✅ Done (6/6) |
-| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | — | Not started |
+| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./TASKING_PLAN.md) | 🔨 In progress (1/6) |
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | — | Not started |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
 | 6 | Media (thumbnails, live video) | — | Not started |
@@ -22,6 +22,17 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 Benchmark scorecard: **✅ 6 · 🟡 20 · ❌ 38** of 64 (as of roadmap item 2).
 
 ---
+
+## Item 3 — Tasking 🔨
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Task model, catalog, opening orders, nothing drifts | ✅ | *(this commit)* |
+| 2 | The New Task menu (schema-driven) | | |
+| 3 | Orbit | | |
+| 4 | Investigate a track | | |
+| 5 | Search a zone | | |
+| 6 | Stop, refusal, failure reasons; scorecard | | |
 
 ## Item 2 — Zones and breach alerts ✅
 
@@ -54,9 +65,10 @@ scorecard update (`603e265`).
 
 - **`npm run build` fails** on three pre-existing type errors: `disableDepthTestDistance` on polylines in
   `MapView.tsx`, which the Cesium typings don't declare. Runtime is fine and lint is clean; the dev server works.
-- **Untasked assets drive off forever** in a straight line, so after a few minutes mostly DELTA-4 is still sensing,
-  and since zones step 2 every asset that leaves AO holds a keep-in Caution that never clears. Fix with "hold" /
-  "patrol" orders in item 3.
+- **Fixed (item 3 step 1): untasked assets drove off forever**, leaving keep-in Cautions that never cleared. Now
+  vehicles stop and aircraft circle when they run out of orders.
+- **Map clicks need rendered terrain.** In the automation tab, clicks before the terrain has drawn land on nothing
+  (`globe.pick` has no tiles) and are ignored. Wait for the relief before clicking.
 - **Ground-clamped polylines don't draw** with this terrain provider plus vertical exaggeration, so zone outlines
   are terrain-sampled polylines instead (see ZONES_PLAN step 1). They can spike briefly while terrain streams in.
 - **CSS load order:** component stylesheets load before `ui.css`, so a component rule that overrides a shared

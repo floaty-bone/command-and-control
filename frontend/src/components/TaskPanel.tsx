@@ -1,13 +1,14 @@
 import type { Asset } from '../data/assets'
 import { isActive, TASK_STATUS_LABEL, type Task, type TaskStatus } from '../data/tasks'
 
-/** Status dot: amber through the acknowledgement handshake, green once it is actually running. */
+/** Status dot: amber through the acknowledgement handshake, green once it is actually running, grey once over. */
 const DOT: Record<TaskStatus, string> = {
   created: 'pending',
   sent: 'pending',
   wilco: 'pending',
   executing: 'active',
   complete: 'done',
+  replaced: 'done',
 }
 
 const distance = (metres: number) =>
@@ -44,7 +45,7 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect }: Props
                 {assignee?.callsign ?? 'Unassigned'} · {TASK_STATUS_LABEL[t.status]}
               </span>
             </span>
-            <span className="mono row__value">{isActive(t) ? distance(t.remainingM) : ''}</span>
+            <span className="mono row__value">{isActive(t) && t.remainingM !== null ? distance(t.remainingM) : ''}</span>
           </button>
         )
       })}
