@@ -32,7 +32,7 @@ Benchmark scorecard: **✅ 6 · 🟡 20 · ❌ 38** of 64 (as of roadmap item 2)
 | 3 | Alerts in the UI (rail tab, badge, acknowledge, zone highlight, top bar) | ✅ | `5a9f473` |
 | 4 | Zones tab and zone details (rename, re-type, contents, delete) | ✅ | `97005fc` |
 | 5 | Drawing new zones (polygon, circle) | ✅ | `f3bacf7` |
-| 6 | Persistence and polish (localStorage, tasking guard, scorecard) | ✅ | *(this commit)* |
+| 6 | Persistence and polish (localStorage, tasking guard, scorecard) | ✅ | `4d0e604` |
 
 ## Item 1 — Adversary picture ✅
 
