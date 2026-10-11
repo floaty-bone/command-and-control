@@ -24,6 +24,9 @@ interface Props {
   onSelect: (id: string) => void
   onAcknowledge: (alertId: string) => void
   onAcknowledgeAll: () => void
+  drawing: boolean
+  onNewZone: () => void
+  onCancelDraw: () => void
 }
 
 const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks' }
@@ -41,6 +44,9 @@ export default function Sidebar({
   onSelect,
   onAcknowledge,
   onAcknowledgeAll,
+  drawing,
+  onNewZone,
+  onCancelDraw,
 }: Props) {
   // Alerts count what's going on now; cleared ones below are history, not a number to act on.
   const count = {
@@ -67,7 +73,17 @@ export default function Sidebar({
       {tab === 'assets' && <AssetPanel assets={assets} selectedId={selectedId} onSelect={onSelect} />}
       {tab === 'tracks' && <TrackPanel tracks={tracks} time={time} selectedId={selectedId} onSelect={onSelect} />}
       {tab === 'zones' && (
-        <ZonePanel zones={zones} assets={assets} tracks={tracks} alerts={alerts} selectedId={selectedId} onSelect={onSelect} />
+        <ZonePanel
+          zones={zones}
+          assets={assets}
+          tracks={tracks}
+          alerts={alerts}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          drawing={drawing}
+          onNewZone={onNewZone}
+          onCancelDraw={onCancelDraw}
+        />
       )}
       {tab === 'alerts' && (
         <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} />

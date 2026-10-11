@@ -61,6 +61,36 @@ export function contains(zone: Zone, lat: number, lon: number): boolean {
   return inside
 }
 
+/**
+ * Whether any two non-adjacent edges of a chain of points cross: the chain as drawn so far
+ * (`closed` false), or the finished ring including its closing edge (`closed` true). A polygon
+ * whose edges cross has no single inside, so containment and area would both lie about it.
+ */
+export function edgesCross(points: LatLon[], closed: boolean): boolean {
+  // Three points or fewer have no two edges that aren't neighbours.
+  if (points.length < 4) return false
+  const p = toLocal(points, points[0])
+  const edges: [number, number][] = []
+  for (let i = 0; i < p.length - 1; i++) edges.push([i, i + 1])
+  if (closed) edges.push([p.length - 1, 0])
+  const side = (a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }) =>
+    Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+  for (let i = 0; i < edges.length; i++) {
+    for (let j = i + 1; j < edges.length; j++) {
+      const [a, b] = edges[i]
+      const [c, d] = edges[j]
+      if (a === c || a === d || b === c || b === d) continue // neighbours share a corner, not a crossing
+      if (
+        side(p[a], p[b], p[c]) !== side(p[a], p[b], p[d]) &&
+        side(p[c], p[d], p[a]) !== side(p[c], p[d], p[b])
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 /** Area in km², for the zone's details. */
 export function areaKm2(zone: Zone): number {
   if ('circle' in zone.shape) return (Math.PI * zone.shape.circle.radiusM ** 2) / 1e6
@@ -95,10 +125,10 @@ export function outline(zone: Zone, spacingM = 40): LatLon[] {
   return points
 }
 
-/** "Circle · 250 m radius" / "Polygon · 5 corners", for the zone's details. */
+/** "250 m circle" / "5-corner polygon", for the zone's details: short enough for a narrow panel. */
 export function shapeSummary(zone: Zone): string {
-  if ('circle' in zone.shape) return `Circle · ${Math.round(zone.shape.circle.radiusM)} m radius`
-  return `Polygon · ${zone.shape.polygon.length} corners`
+  if ('circle' in zone.shape) return `${Math.round(zone.shape.circle.radiusM)} m circle`
+  return `${zone.shape.polygon.length}-corner polygon`
 }
 
 /** Longest name a zone can have: it's a map label, not a description. */
@@ -114,6 +144,21 @@ export const renameZone = (zones: Zone[], id: string, name: string) =>
 export const setZoneKind = (zones: Zone[], id: string, kind: ZoneKind) => edit(zones, id, { kind })
 
 export const removeZone = (zones: Zone[], id: string) => zones.filter((z) => z.id !== id)
+
+/** ZONE-01, ZONE-02…: one past the highest number already used, so a deleted name isn't reused. */
+export function nextZoneName(zones: Zone[]): string {
+  const used = zones.map((z) => /^ZONE-(\d+)$/.exec(z.name)?.[1]).map(Number).filter(Number.isFinite)
+  return `ZONE-${String(Math.max(0, ...used) + 1).padStart(2, '0')}`
+}
+
+/**
+ * A new zone from a drawn shape: keep-out, since a line drawn round something is most often "stay
+ * out of there", and the operator re-types it in the panel that opens on it.
+ */
+export const addZone = (zones: Zone[], id: string, shape: ZoneShape): Zone[] => [
+  ...zones,
+  { id, name: nextZoneName(zones), kind: 'keepOut', shape },
+]
 
 /** A strip `halfWidthM` either side of the straight line a→b: a road or a track to watch. */
 const corridor = (a: LatLon, b: LatLon, halfWidthM: number): LatLon[] => {

@@ -12,7 +12,8 @@ import ZoneDetail from './components/ZoneDetail'
 import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
 import { INITIAL_ASSETS } from './data/assets'
 import { INITIAL_CONTACTS } from './data/contacts'
-import { INITIAL_ZONES, removeZone, renameZone, setZoneKind, type ZoneKind } from './data/zones'
+import { addZone, INITIAL_ZONES, removeZone, renameZone, setZoneKind, type ZoneKind, type ZoneShape } from './data/zones'
+import type { DrawShape } from './map/ZoneDrawer'
 import { assignTask, isActive, stepWorld, taskFor, withZones, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
@@ -40,6 +41,9 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Set while the operator is choosing an objective on the map, to the asset being tasked.
   const [tasking, setTasking] = useState<string | null>(null)
+  // Set while the operator is drawing a new zone on the map, to the shape being drawn. The map
+  // takes one kind of click at a time, so this and `tasking` are never both set.
+  const [drawing, setDrawing] = useState<DrawShape | null>(null)
   const [railTab, setRailTab] = useState<RailTab>('assets')
   const map = useRef<MapHandle>(null)
   const [mapStyle, setMapStyle] = useMapStyle()
@@ -81,6 +85,24 @@ export default function App() {
     setSelectedId(id)
     setTasking(null) // tasking belongs to one asset; changing asset abandons it
   }, [])
+
+  const startDrawing = useCallback(() => {
+    setTasking(null)
+    setDrawing('polygon')
+  }, [])
+  const cancelDrawing = useCallback(() => setDrawing(null), [])
+  // A finished drawing becomes a keep-out zone, selected with its panel open, ready to name and
+  // re-type: draw first, configure after.
+  const zoneDrawn = useCallback(
+    (shape: ZoneShape) => {
+      const id = `z-${crypto.randomUUID()}`
+      setWorld((w) => withZones(w, addZone(w.zones, id, shape)))
+      setDrawing(null)
+      setSelectedId(id)
+      if (right.width === 0) right.toggle()
+    },
+    [right],
+  )
 
   const pickObjective = useCallback(
     (lat: number, lon: number) => {
@@ -151,6 +173,10 @@ export default function App() {
             onSelect={select}
             picking={tasking !== null}
             onPickObjective={pickObjective}
+            drawing={drawing}
+            onDrawShape={setDrawing}
+            onDrawn={zoneDrawn}
+            onCancelDraw={cancelDrawing}
             mapStyle={mapStyle}
           />
           </Suspense>
@@ -184,6 +210,9 @@ export default function App() {
             onSelect={select}
             onAcknowledge={acknowledgeAlert}
             onAcknowledgeAll={acknowledgeAllAlerts}
+            drawing={drawing !== null}
+            onNewZone={startDrawing}
+            onCancelDraw={cancelDrawing}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
@@ -206,7 +235,10 @@ export default function App() {
               asset={selected}
               task={taskFor(tasks, selectedId)}
               picking={tasking !== null}
-              onNewTask={() => setTasking(selectedId)}
+              onNewTask={() => {
+                setDrawing(null)
+                setTasking(selectedId)
+              }}
               onCancel={cancelTasking}
             />
           )}

@@ -3,7 +3,7 @@
 The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
-**Now:** Roadmap item 2, Zones, step 5 of 6: drawing new zones.
+**Now:** Roadmap item 2, Zones: fix the circle-draft bug (below), then step 6.
 
 ---
 
@@ -12,7 +12,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 | # | Item | Plan | Status |
 | - | ---- | ---- | ------ |
 | 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
-| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | 🔨 In progress (4/6) |
+| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | 🔨 In progress (5/6) |
 | 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | — | Not started |
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | — | Not started |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
@@ -31,7 +31,7 @@ Benchmark scorecard: **✅ 6 · 🟡 18 · ❌ 40** of 64 (as of roadmap item 1)
 | 2 | Containment and the alert engine (headless) | ✅ | `32fe7fa` |
 | 3 | Alerts in the UI (rail tab, badge, acknowledge, zone highlight, top bar) | ✅ | `5a9f473` |
 | 4 | Zones tab and zone details (rename, re-type, contents, delete) | ✅ | `97005fc` |
-| 5 | Drawing new zones (polygon, circle) | 🔨 | |
+| 5 | Drawing new zones (polygon, circle) | ✅ (one open bug) | *(this commit)* |
 | 6 | Persistence and polish (localStorage, tasking guard, scorecard) | | |
 
 ## Item 1 — Adversary picture ✅
@@ -61,5 +61,8 @@ scorecard update (`603e265`).
   are terrain-sampled polylines instead (see ZONES_PLAN step 1). They can spike briefly while terrain streams in.
 - **CSS load order:** component stylesheets load before `ui.css`, so a component rule that overrides a shared
   primitive (`.dot`, `.segmented .btn`) needs a doubled class to win. Hit twice so far (Classify, alert dots).
+- **OPEN BUG, circle draft:** while sizing a circle, the live draft once drew as a blob far from its centre
+  (radius readout was right; a previously drawn circle came out correct). Not yet diagnosed; start with
+  `draftPositions()` in `map/ZoneDrawer.ts`. Polygon drafts, finished circles, Backspace and Esc all verified.
 - **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
   takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.

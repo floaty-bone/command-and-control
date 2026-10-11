@@ -37,6 +37,17 @@
   overflow-y: auto;
 }
 
+.sidebar__footer {
+  flex: none;
+  display: flex;
+  margin-top: auto;
+  padding: var(--s3);
+}
+.sidebar__footer .btn {
+  flex: 1;
+  height: 30px;
+}
+
 .sidebar__empty {
   margin: auto;
   padding: var(--s4);

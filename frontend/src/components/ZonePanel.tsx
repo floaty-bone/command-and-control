@@ -13,12 +13,34 @@ interface Props {
   alerts: Alert[]
   selectedId: string | null
   onSelect: (id: string) => void
+  /** Whether a zone is being drawn on the map right now. */
+  drawing: boolean
+  onNewZone: () => void
+  onCancelDraw: () => void
 }
 
-export default function ZonePanel({ zones, assets, tracks, alerts, selectedId, onSelect }: Props) {
-  if (!zones.length) {
-    return <p className="sidebar__empty">No zones.</p>
-  }
+export default function ZonePanel(props: Props) {
+  const { drawing, onNewZone, onCancelDraw } = props
+  return (
+    <>
+      {props.zones.length ? <ZoneList {...props} /> : <p className="sidebar__empty">No zones yet.</p>}
+      {/* Where a new zone starts, and where it's abandoned: the same place, like New Task / Cancel. */}
+      <div className="sidebar__footer">
+        {drawing ? (
+          <button className="btn" onClick={onCancelDraw}>
+            Cancel Drawing
+          </button>
+        ) : (
+          <button className="btn btn--primary" onClick={onNewZone}>
+            New Zone
+          </button>
+        )}
+      </div>
+    </>
+  )
+}
+
+function ZoneList({ zones, assets, tracks, alerts, selectedId, onSelect }: Props) {
   return (
     <div className="sidebar__list">
       {zones.map((z) => {

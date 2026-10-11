@@ -37,12 +37,12 @@ import {
   Viewer,
 } from 'cesium'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
-import { areaKm2, contains, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
+import { areaKm2, contains, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
 import { isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
@@ -50,6 +50,7 @@ import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
 import { warmTileCache } from '../map/prefetch'
 import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
+import { ZoneDrawer, type DrawShape, type DrawStatus } from '../map/ZoneDrawer'
 import { ALERT_COLOR, DISPOSITION_COLOR } from '../lib/tokens'
 import './MapView.css'
 
@@ -73,6 +74,11 @@ interface Props {
   /** While true a click picks an objective on the ground instead of selecting an asset. */
   picking: boolean
   onPickObjective: (lat: number, lon: number) => void
+  /** While set, clicks draw a zone of this shape instead of selecting. */
+  drawing: DrawShape | null
+  onDrawShape: (shape: DrawShape) => void
+  onDrawn: (shape: ZoneShape) => void
+  onCancelDraw: () => void
   mapStyle: MapStyle
   ref?: Ref<MapHandle>
 }
@@ -141,6 +147,10 @@ export default function MapView({
   onSelect,
   picking,
   onPickObjective,
+  drawing,
+  onDrawShape,
+  onDrawn,
+  onCancelDraw,
   mapStyle,
   ref,
 }: Props) {
@@ -148,9 +158,11 @@ export default function MapView({
   const overlayRef = useRef<HTMLCanvasElement>(null)
   const viewerRef = useRef<Viewer | null>(null)
   const drawOverlay = useRef<(() => void) | null>(null)
+  const drawer = useRef<ZoneDrawer | null>(null)
+  const [drawStatus, setDrawStatus] = useState<DrawStatus | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective })
+  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective, drawing, onDrawn })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -159,7 +171,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective }
+    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective, drawing, onDrawn }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId) return
     synced.current = { assets, tasks, tracks, zones, selectedId }
@@ -385,6 +397,8 @@ export default function MapView({
     scene.fog.minimumBrightness = 0.0
     scene.fog.screenSpaceErrorFactor = 4
     camera.setView(HOME_VIEW)
+
+    drawer.current = new ZoneDrawer(viewer, setDrawStatus, (shape) => live.current.onDrawn(shape))
 
     // --- Three.js overlay -------------------------------------------------
     const overlay = new MarkerOverlay(overlayRef.current!)
@@ -1019,6 +1033,13 @@ export default function MapView({
     // --- Interaction ------------------------------------------------------
     const handler = new ScreenSpaceEventHandler(scene.canvas)
     handler.setInputAction((e: ScreenSpaceEventHandler.PositionedEvent) => {
+      // Drawing a zone: every click is a corner (or the centre, or the radius) on the ground.
+      if (live.current.drawing) {
+        const ray = camera.getPickRay(e.position)
+        const hit = ray && scene.globe.pick(ray, scene)
+        if (hit) drawer.current?.click(e.position, hit)
+        return
+      }
       // Choosing an objective: the click names a point on the ground, not an asset.
       if (live.current.picking) {
         const ray = camera.getPickRay(e.position)
@@ -1062,6 +1083,8 @@ export default function MapView({
       lastPick = now
       const ray = camera.getPickRay(e.endPosition)
       const hit = ray && scene.globe.pick(ray, scene)
+      // The same pick drives the draft's rubber band, so drawing costs no extra terrain picks.
+      if (live.current.drawing) drawer.current?.move(hit ?? null)
       if (!hit) return setCursor(null)
       const c = Cartographic.fromCartesian(hit)
       setCursor({ lat: CesiumMath.toDegrees(c.latitude), lon: CesiumMath.toDegrees(c.longitude) })
@@ -1075,6 +1098,8 @@ export default function MapView({
       removePreRender()
       drawOverlay.current = null
       syncAltitude.current = null
+      drawer.current?.stop()
+      drawer.current = null
       bodies.clear()
       poles.clear()
       taskEntities.clear()
@@ -1129,6 +1154,27 @@ export default function MapView({
     }
   }, [mapStyle])
 
+  // Start or end drawing with the mode; switching shape starts the draft over.
+  useEffect(() => {
+    if (drawing) drawer.current?.start(drawing)
+    else if (drawer.current?.active) drawer.current.stop()
+  }, [drawing])
+
+  // Keys while drawing: Enter finishes a polygon, Backspace takes back a corner, Esc gives up.
+  useEffect(() => {
+    if (!drawing) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return
+      if (e.key === 'Enter') drawer.current?.finish()
+      else if (e.key === 'Backspace') drawer.current?.undo()
+      else if (e.key === 'Escape') onCancelDraw()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawing, onCancelDraw])
+
   // Fly to the selected asset, track or zone.
   useEffect(() => {
     const viewer = viewerRef.current
@@ -1163,10 +1209,23 @@ export default function MapView({
   }, [selectedId])
 
   return (
-    <div className={`map${picking ? ' map--picking' : ''}`}>
+    <div className={`map${picking || drawing ? ' map--picking' : ''}`}>
       <div ref={mapRef} className="map__cesium" />
       <canvas ref={overlayRef} className="map__overlay" />
       {picking && <p className="map__hint">Click the map to set the objective · Esc to cancel</p>}
+      {drawing && (
+        <div className="map__hint map__hint--draw">
+          <div className="segmented" role="group" aria-label="Zone shape">
+            <button className="btn" aria-pressed={drawing === 'polygon'} onClick={() => onDrawShape('polygon')}>
+              Polygon
+            </button>
+            <button className="btn" aria-pressed={drawing === 'circle'} onClick={() => onDrawShape('circle')}>
+              Circle
+            </button>
+          </div>
+          <span className={drawStatus?.error ? 'map__hint-error' : undefined}>{drawStatus?.text}</span>
+        </div>
+      )}
     </div>
   )
 }
