@@ -26,7 +26,8 @@ export default function AssetPanel({ assets, selectedId, onSelect }: Props) {
               {KIND_LABEL[a.kind]} · {HEALTH_LABEL[health]}
             </span>
           </span>
-          <span className="mono row__value">{Math.round(a.speed)} kn</span>
+          {/* A speed we aren't being told is worse than none, so an offline asset shows a dash. */}
+          <span className="mono row__value">{health === 'offline' ? '—' : `${Math.round(a.speed)} kn`}</span>
         </button>
         )
       })}

@@ -86,7 +86,7 @@ import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
 import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
-import { ALERT_COLOR, DISPOSITION_COLOR } from '../lib/tokens'
+import { ALERT_COLOR, DISPOSITION_COLOR, OFFLINE_COLOR } from '../lib/tokens'
 import './MapView.css'
 
 export interface MapHandle {
@@ -521,6 +521,9 @@ export default function MapView({
     // ground. (groundAt already comes back exaggerated, like the mesh.)
     const drawHeight = (metres: number) => metres * EXAGGERATION
 
+    /** What an asset is drawn in: its disposition, or grey once its link has timed out. */
+    const assetColor = (a: Asset) => (a.link === 'offline' ? OFFLINE_COLOR : DISPOSITION_COLOR[a.disposition])
+
     /** Exaggerated height of the terrain under an asset, or undefined if it hasn't streamed in. */
     const surfaceUnder = (a: Asset) => groundAt(a.lat, a.lon)
 
@@ -547,7 +550,7 @@ export default function MapView({
         grounds.set(a.id, surface ?? height)
         // Terrain that has not streamed in yet reports no height, so this signature changes once
         // it arrives and the asset corrects itself on the next tick.
-        const signature = `${a.lon} ${a.lat} ${height} ${a.heading} ${a.disposition} ${surface}`
+        const signature = `${a.lon} ${a.lat} ${height} ${a.heading} ${assetColor(a)} ${surface}`
         if (drawn.get(a.id) === signature) continue
         drawn.set(a.id, signature)
         dirty.add(a.id)
@@ -594,7 +597,7 @@ export default function MapView({
           // Relative to the screen, not to north: the cone points where the asset is facing
           // however the camera is turned.
           heading: a.heading - CesiumMath.toDegrees(camera.heading),
-          color: DISPOSITION_COLOR[a.disposition],
+          color: assetColor(a),
           selected: a.id === selectedId,
           rangePx: metersPerPixel > 0 ? a.sensorRange / metersPerPixel : 0,
         })
@@ -1479,7 +1482,7 @@ export default function MapView({
     // --- Aircraft bodies ----------------------------------------------------
     // A real 3D cone entity per asset (nose = sensor direction), lit and
     // occluded by terrain like any other object in the scene — not a flat sprite.
-    const bodies = new Map<string, { entity: ReturnType<typeof viewer.entities.add>; disposition: Asset['disposition'] }>()
+    const bodies = new Map<string, { entity: ReturnType<typeof viewer.entities.add>; color: number }>()
     const hprScratch = new HeadingPitchRoll()
     const syncBodies = () => {
       const { assets } = live.current
@@ -1492,7 +1495,8 @@ export default function MapView({
         hprScratch.pitch = CesiumMath.toRadians(-90) // swings the cone's vertical axis into the horizontal heading direction
         hprScratch.roll = 0
         const orientation = Transforms.headingPitchRollQuaternion(position, hprScratch)
-        const color = cesiumColor(DISPOSITION_COLOR[a.disposition])
+        const rgb = assetColor(a)
+        const color = cesiumColor(rgb)
         let body = bodies.get(a.id)
         if (!body) {
           const entity = viewer.entities.add({
@@ -1509,16 +1513,16 @@ export default function MapView({
               heightReference: HeightReference.NONE,
             },
           })
-          body = { entity, disposition: a.disposition }
+          body = { entity, color: rgb }
           bodies.set(a.id, body)
         } else {
           body.entity.position = position as never
           body.entity.orientation = orientation as never
-          // Only on an actual disposition change: swapping in a new material makes Cesium rebuild the
+          // Only on an actual colour change: swapping in a new material makes Cesium rebuild the
           // cylinder's primitive, and the colour is the same one it already has on every other tick.
-          if (body.disposition !== a.disposition && body.entity.cylinder) {
+          if (body.color !== rgb && body.entity.cylinder) {
             body.entity.cylinder.material = new ColorMaterialProperty(color) as never
-            body.disposition = a.disposition
+            body.color = rgb
           }
         }
       }

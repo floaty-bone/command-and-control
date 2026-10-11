@@ -1,5 +1,5 @@
 import { evaluate, type Alert } from './alerts'
-import { CRUISE_KNOTS, INITIAL_ASSETS, stepAssets, type Asset, type AssetKind } from './assets'
+import { CRUISE_KNOTS, INITIAL_ASSETS, isSilent, stepAssets, type Asset, type AssetKind } from './assets'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { isAirborne } from './contacts'
@@ -113,6 +113,9 @@ export const LOW_BATTERY = 25
 
 /** Why an asset won't take this order, or null if it will. Judged by the asset, not the planner. */
 export function refusal(asset: Asset, spec: TaskSpec): string | null {
+  // Nothing can be sent to an asset we aren't in contact with, whatever the order is: the refusal
+  // is the ground station's, not the asset's, and it comes back at once.
+  if (asset.link === 'offline') return 'Link down: no contact with the asset'
   if (asset.battery < LOW_BATTERY && spec.type !== 'returnToBase') {
     return `Battery ${Math.round(asset.battery)}%: returning to base only`
   }
@@ -313,7 +316,12 @@ export function activity(asset: Asset, task: Task | null): string {
  */
 export function stepWorld(world: World, dt: number): World {
   const { assets, tasks } = world
+  const time = world.time + dt
   const byId = new Map(assets.map((a) => [a.id, a]))
+  // Assets sending nothing this tick. Everything downstream leaves them alone: their order does not
+  // advance, they are not steered, they do not move, and their sensors report nothing — none of
+  // which we would know about from the ground anyway.
+  const silent = new Set(assets.filter((a) => isSilent(a.id, time)).map((a) => a.id))
   /** Heading for each asset an executing order is steering this tick, or null for one it holds still. */
   const steering = new Map<string, number | null>()
 
@@ -321,6 +329,9 @@ export function stepWorld(world: World, dt: number): World {
     if (!isActive(task)) return task
     const asset = byId.get(task.assetId)
     if (!asset) return task
+    // Out of contact: the order stays exactly as it was, including an unanswered stop. It is not
+    // failed — as far as anyone knows the asset is still carrying it out.
+    if (silent.has(asset.id)) return task
     if (task.cancelRequested) {
       // The asset's answer to a stop: a low battery has to be brought home, so it declines to
       // drop that order; anything else it accepts.
@@ -374,6 +385,7 @@ export function stepWorld(world: World, dt: number): World {
   })
 
   const ordered = assets.map((asset): Asset => {
+    if (silent.has(asset.id)) return asset
     const heading = steering.get(asset.id)
     if (heading === null) return { ...asset, speed: 0, status: 'active', anchor: undefined }
     if (heading !== undefined) {
@@ -399,11 +411,11 @@ export function stepWorld(world: World, dt: number): World {
   })
 
   // Everything moves first, then the sensors look: a track reports where a contact is now, from
-  // where the asset holding it is now.
-  const time = world.time + dt
-  const moved = stepAssets(ordered, dt)
+  // where the asset holding it is now. A sensor we aren't hearing from holds nothing — its last
+  // report is already in the track, which now ages and goes stale like any other.
+  const moved = stepAssets(ordered, dt, time)
   const contacts = stepContacts(world.contacts, dt)
-  const sensed = sense(world.tracks, world.tracksOpened, contacts, moved, time)
+  const sensed = sense(world.tracks, world.tracksOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
   // Then the rules, against where everything is after this tick's move and sweep.
   const alerted = evaluate(world.alerts, world.alertsRaised, world.zones, moved, sensed.tracks, time)
   return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed, ...alerted }

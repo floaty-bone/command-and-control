@@ -1,9 +1,18 @@
 import type { Asset } from './assets'
 
-/** Lattice's `healthStatus`, without NOT_READY: fine, degraded, or not usable. */
-export type Health = 'healthy' | 'warn' | 'fail'
+/**
+ * Lattice's `healthStatus`, without NOT_READY: fine, degraded, not usable, or not in contact.
+ * Offline is its own state rather than the worst kind of failure — nothing is known to be broken,
+ * we just aren't hearing it — so it replaces the roll-up instead of ranking against it.
+ */
+export type Health = 'healthy' | 'warn' | 'fail' | 'offline'
 
-export const HEALTH_LABEL: Record<Health, string> = { healthy: 'Healthy', warn: 'Warning', fail: 'Failed' }
+export const HEALTH_LABEL: Record<Health, string> = {
+  healthy: 'Healthy',
+  warn: 'Warning',
+  fail: 'Failed',
+  offline: 'Offline',
+}
 
 /** One subsystem's state, as Lattice's `health.components[]`: a name, a health and a message. */
 export interface Component {
@@ -18,12 +27,15 @@ export interface Component {
 export const BATTERY_WARN = 40
 export const BATTERY_FAIL = 15
 
-const RANK: Record<Health, number> = { healthy: 0, warn: 1, fail: 2 }
+const RANK: Record<Health, number> = { healthy: 0, warn: 1, fail: 2, offline: 3 }
 
 /**
- * The asset's components, worked out from its state. Datalink, Sensor and Mobility have nothing
- * that can go wrong yet (links and sensors arrive in steps 4 and 5), so they read healthy; they're
- * listed anyway so the panel already has the shape it will keep.
+ * The asset's components, worked out from its state. Sensor and Mobility have nothing that can go
+ * wrong yet (sensors arrive in step 5), so they read healthy; they're listed anyway so the panel
+ * already has the shape it will keep.
+ *
+ * While the link is down the Datalink component carries it; the rest keep reporting the last thing
+ * they said, which is all anyone has.
  */
 export function componentsOf(asset: Asset): Component[] {
   const pct = Math.round(asset.battery)
@@ -35,15 +47,19 @@ export function componentsOf(asset: Asset): Component[] {
         : { id: 'battery', name: 'Battery', health: 'healthy', message: '' }
   return [
     battery,
-    { id: 'datalink', name: 'Datalink', health: 'healthy', message: '' },
+    asset.link === 'offline'
+      ? { id: 'datalink', name: 'Datalink', health: 'offline', message: 'No contact' }
+      : { id: 'datalink', name: 'Datalink', health: 'healthy', message: '' },
     { id: 'sensor', name: 'Sensor', health: 'healthy', message: '' },
     { id: 'mobility', name: 'Mobility', health: 'healthy', message: '' },
   ]
 }
 
-/** The roll-up: the worst of the components (Lattice's `healthStatus`). */
+/** The roll-up: offline if the link is down, otherwise the worst of the components. */
 export const healthOf = (asset: Asset): Health =>
-  componentsOf(asset).reduce<Health>((w, c) => (RANK[c.health] > RANK[w] ? c.health : w), 'healthy')
+  asset.link === 'offline'
+    ? 'offline'
+    : componentsOf(asset).reduce<Health>((w, c) => (RANK[c.health] > RANK[w] ? c.health : w), 'healthy')
 
-/** Dot class for a health, reusing the existing palette: green, amber, red. */
-export const HEALTH_DOT: Record<Health, string> = { healthy: 'active', warn: 'pending', fail: 'alert' }
+/** Dot class for a health, reusing the existing palette: green, amber, red, grey. */
+export const HEALTH_DOT: Record<Health, string> = { healthy: 'active', warn: 'pending', fail: 'alert', offline: 'idle' }

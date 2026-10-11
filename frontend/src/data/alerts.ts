@@ -1,4 +1,4 @@
-import type { Asset } from './assets'
+import { LINK_TIMEOUT_S, type Asset } from './assets'
 import { BATTERY_FAIL, BATTERY_WARN } from './health'
 import { DISPOSITION_LABEL, type Disposition } from './disposition'
 import type { Track } from './tracks'
@@ -121,7 +121,10 @@ function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
   for (const a of assets) {
     const health = (level: AlertLevel, rule: string, detail: string) =>
       found.set(keyOf(null, a.id), { level, zoneId: null, subjectId: a.id, subject: a.callsign, rule, detail })
-    if (a.battery < BATTERY_FAIL) health('warning', 'Battery critical', `battery below ${BATTERY_FAIL}%: failed`)
+    // A link down outranks whatever the battery last read: the figure is stale, and the thing the
+    // operator has to deal with is that nobody is talking to it.
+    if (a.link === 'offline') health('caution', 'Link down', `no contact for over ${LINK_TIMEOUT_S} s`)
+    else if (a.battery < BATTERY_FAIL) health('warning', 'Battery critical', `battery below ${BATTERY_FAIL}%: failed`)
     else if (a.battery < REFUSES_BELOW) health('caution', 'Battery low', `battery below ${REFUSES_BELOW}%: return to base only`)
     else if (a.battery < BATTERY_WARN) health('advisory', 'Battery running down', `battery below ${BATTERY_WARN}%`)
   }

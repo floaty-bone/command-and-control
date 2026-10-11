@@ -33,6 +33,13 @@ export const DISPOSITION_COLOR: Record<Disposition, number> = {
   pending: 0xffd60a,
 }
 
+/**
+ * An asset we are out of contact with, on the map: the secondary grey, which already means "not
+ * current" everywhere else in the interface. Deliberately not a disposition colour — it is not a
+ * claim about what the thing is, but about what we know of it.
+ */
+export const OFFLINE_COLOR = 0x98989d
+
 // Mirrors the alert-level tokens in index.css, for the map.
 export const ALERT_COLOR: Record<AlertLevel, string> = {
   warning: '#ff453a',

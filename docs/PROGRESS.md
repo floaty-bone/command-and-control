@@ -3,7 +3,7 @@
 The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
-**Now:** Roadmap item 4, asset health. Steps 1–3 done; next: step 4, online and offline.
+**Now:** Roadmap item 4, asset health. Steps 1–4 done; next: step 5, sensors and field of view.
 
 ---
 
@@ -30,7 +30,7 @@ Benchmark scorecard: **✅ 13 · 🟡 20 · ❌ 31** of 64 (as of roadmap item 3
 | 1 | Battery that drains, with runtime | ✅ | `2ab20b8` |
 | 2 | Components and the health roll-up | ✅ | `12f3d15` |
 | 3 | Health alerts | ✅ | `ba0fb4b` |
-| 4 | Online and offline | | |
+| 4 | Online and offline | ✅ | — |
 | 5 | Sensors and field of view | | |
 | 6 | Persistence, polish, scorecard | | |
 
@@ -166,6 +166,13 @@ scorecard update (`603e265`).
   and 18 px glyphs; the rail's width is now `--rail-w`, which the left panel and its resize handle
   read instead of repeating 44 px. The logo artwork was replaced, so the grayscale/brightness filter
   that used to silver it is gone; it is nudged into place by eye, since the source has transparent
-  margin. Every
-  control that does something shows the hand cursor (`button`, `[role=button]`, `select`,
-  `summary`), and disabled ones don't.
+  margin. Every control that does something shows the hand cursor (`button`, `[role=button]`,
+  `select`, `summary`), and disabled ones don't.
+- **Assets can go offline (item 4 step 4).** An asset carries `lastHeard` and a `link`, and is offline after 60 s of
+  silence, as Lattice's connection status is. FOXTROT-6 goes quiet from 90 s to 210 s of the demo, while it is still
+  driving. A silent asset is left entirely alone — no task step, no steering, no movement, and out of the sensor
+  sweep — so its position, battery and order freeze at its last report and the tracks it held go stale and drop.
+  Offline is its own health, taken ahead of every component, with Datalink reading "No contact"; the panel shows
+  "Last heard" from the first quiet tick and stops quoting a battery runtime it can no longer project. The map draws
+  it in the secondary grey rather than a disposition colour, orders are refused with "Link down", and the top bar's
+  Live badge becomes "1 link down". See docs/HEALTH_PLAN.md.

@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { formatRuntime, KIND_LABEL, runtimeS, type Asset } from '../data/assets'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
 import { componentsOf, HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
+import { ago } from '../data/tracks'
 import TaskGlyph from './TaskGlyph'
 import './DetailPanel.css'
 
 interface Props {
   asset: Asset | null
+  /** Simulation clock, for reading how long ago an offline asset was last heard. */
+  time: number
   /** The asset's live order, if it has one. */
   task: Task | null
   /** The asset's latest order that ended unsuccessfully, so its reason is readable after the fact. */
@@ -20,7 +23,7 @@ interface Props {
   onCancel: () => void
 }
 
-export default function DetailPanel({ asset, task, failure, picking, onOrder, onStop, onCancel }: Props) {
+export default function DetailPanel({ asset, time, task, failure, picking, onOrder, onStop, onCancel }: Props) {
   const [menu, setMenu] = useState(false)
   if (!asset) {
     return (
@@ -29,6 +32,7 @@ export default function DetailPanel({ asset, task, failure, picking, onOrder, on
       </aside>
     )
   }
+  const offline = healthOf(asset) === 'offline'
   // A third element tints the value: warn for a refusal or failure, quiet for a cancel.
   const rows: [string, string, ('warn' | 'quiet')?][] = [
     // One position row, at full GPS precision: the rounded copy said the same thing twice.
@@ -36,9 +40,13 @@ export default function DetailPanel({ asset, task, failure, picking, onOrder, on
     ['Altitude', `${Math.round(asset.alt)} m`],
     ['Heading', `${Math.round(asset.heading)}°`],
     ['Speed', `${Math.round(asset.speed)} kn`],
-    ['Battery', `${Math.round(asset.battery)}% · ${formatRuntime(runtimeS(asset))}`],
+    // A runtime projected from a reading we stopped receiving would be a guess stated as a figure.
+    ['Battery', offline ? `${Math.round(asset.battery)}%` : `${Math.round(asset.battery)}% · ${formatRuntime(runtimeS(asset))}`],
     ['Activity', activity(asset, task)],
   ]
+  // The moment it stops reporting, everything above is last-known, and how old it is is the thing
+  // to read first — a minute before the link formally times out, which is when it matters most.
+  if (time - asset.lastHeard >= 2) rows.unshift(['Last heard', ago(time, asset.lastHeard), offline ? 'warn' : undefined])
   if (task) {
     rows.push(['Order', TASK_DEFS[task.spec.type].label])
     const target = targetLabel(task.spec)

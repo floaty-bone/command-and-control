@@ -99,7 +99,7 @@ selecting one selects the asset. Map zone highlighting skips health alerts.
 a Caution from the first tick and its acknowledgement survived 2000 ticks, ids stayed unique. Not yet seen in the
 browser.
 
-### Step 4 — Online and offline
+### Step 4 — Online and offline ✅
 
 - A link model: a scripted dropout in the demo (FOXTROT-6 goes quiet for two minutes shortly after the start), a 60 s
   timeout, and an online / offline state on every asset.
@@ -110,6 +110,27 @@ browser.
 
 *Done when:* the dropout shows as Offline in the list, panel and top bar, tracks it was holding go stale, and it comes
 back by itself.
+
+*As built:* `Asset.lastHeard` and `Asset.link` in `data/assets.ts`, with `LINK_TIMEOUT_S` (60 s) and a `DROPOUTS`
+schedule — FOXTROT-6 silent from 90 s to 210 s, while its opening order still has it driving, so the freeze is
+visible on the map rather than only in the panel. An asset that is sending nothing is left *entirely* alone:
+`stepWorld` skips its task, its steering and its movement, and leaves it out of the sensor sweep, so its position,
+battery and order all hold at the last report and the tracks it held age out. Offline is its own `Health`, taken by
+`healthOf` before any component, with Datalink reading "No contact". The panel shows "Last heard" from the first
+quiet tick — a minute before the formal timeout, which is when it is most worth knowing — and drops the battery
+runtime, which would be a projection from a reading that stopped arriving. The map draws an offline asset in the
+secondary grey (`OFFLINE_COLOR`), not a disposition colour: it is a statement about what we know, not about what the
+thing is. Orders are refused by `refusal` with "Link down: no contact with the asset", ahead of the battery rule.
+The top bar's Live badge becomes "1 link down" in amber, and a `caution` alert carries it into the same list as
+zone breaches.
+
+*Verified:* headless over 300 s — the position, battery and order froze at the t=89 report, the link went offline
+at t=150 (61 s of silence), `linksDown` read 1, a Hold sent at t=160 came back rejected with the link reason while
+the prior TASK-007 stayed executing, and at t=210 it came back by itself and resumed the same order. Seen in the
+browser too: "Ground · Offline" with a grey dot and a dash for speed in the list, "Last heard 1 min ago" in amber,
+Datalink "No contact", the battery without a runtime, "1 link down" in the top bar, the position frozen at the last
+report, and the link coming back on its own. Two things are headless-only so far: the refused order's reason as it
+reads in the panel, and the grey asset symbol on the map.
 
 ### Step 5 — Sensors and field of view
 

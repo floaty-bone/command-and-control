@@ -10,6 +10,7 @@ import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
 import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
+import { linksDown } from './data/assets'
 import { addZone, contains, removeZone, renameZone, setZoneKind, zoneCenter, type ZoneKind, type ZoneShape } from './data/zones'
 import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -207,6 +208,7 @@ export default function App() {
         tasks={tasks.filter(isActive).length}
         alerts={attention.length}
         alertLevel={attentionLevel}
+        linksDown={linksDown(assets)}
         onOpenAlerts={() => selectRailTab('alerts')}
       />
       <main
@@ -305,6 +307,7 @@ export default function App() {
             <DetailPanel
               key={selected?.id ?? 'none'}
               asset={selected}
+              time={time}
               task={taskFor(tasks, selectedId)}
               failure={lastFailure(tasks, selectedId)}
               picking={tasking !== null}
