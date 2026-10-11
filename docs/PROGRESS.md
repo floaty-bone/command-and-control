@@ -101,8 +101,10 @@ scorecard update (`603e265`).
   well under a microsecond, matches Cesium's own `interpolateHeight`), and `globe.getHeight` / `scene.updateHeight`
   are routed to it. Measured on a forced-GPU-sync bench: zooming 47 → ~8–19 ms/frame avg; each draft mouse move
   152 → 24 ms (max 460 → 44); sim tick ~9 ms; no mesh picks left in the render pass.
-- **Open: "An error occurred while rendering" after finishing a zone.** Not reproduced (scripted: 6 zones drawn and
-  finished with Enter, 16 renames, 16 re-types, zooming between). Most likely a side effect of the getHeight
-  flood above, which is gone; if it recurs, the error panel's details text names the cause.
+- **Fixed: "An error occurred while rendering … This object was destroyed" after clicking a zone.** The
+  motion-time quality switch turned the AO stage off and on. Disabling a Cesium post-process stage destroys the
+  texture built from its noise-canvas uniform; re-enabling only queues a replacement for the next frame, so a
+  disable within that frame (a fly-to starting as the 250 ms settle timer fires) destroyed it twice. AO now drops to
+  zero steps while moving (no samples, no occlusion) and is never disabled. Reproduced and verified in the browser.
 - **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
   takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.

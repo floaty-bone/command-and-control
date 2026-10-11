@@ -100,6 +100,8 @@ const HOME_VIEW = {
   orientation: { heading: 0, pitch: CesiumMath.toRadians(-38), roll: 0 },
 }
 const EXAGGERATION = 1.5
+/** Ambient-occlusion steps per direction while the camera is still (see the AO setup below). */
+const AO_STEPS = 16
 
 // Tiles pulled onto disk up front (see map/prefetch.ts). Detail narrows as it deepens:
 // each level quadruples the tiles, and every style layer costs its own request, so
@@ -259,10 +261,9 @@ export default function MapView({
     // rotation above already hides the banding that coarse sampling would otherwise show —
     // that is the whole point of the noise texture, and it is what makes 4 x 16 viable.
     //
-    // These two are the first dial to turn if the frame rate still needs room; `ao.enabled =
-    // false` gives back the entire pass.
+    // These two are the first dial to turn if the frame rate still needs room.
     ao.uniforms.directionCount = 4
-    ao.uniforms.stepCount = 16
+    ao.uniforms.stepCount = AO_STEPS
     // Held under the default 3.0 on purpose: the terrain is already vertically exaggerated, so
     // every gully is deeper than it really is and full strength would read as grime rather than
     // shape. This is the one number worth taste-testing — raise it for more bite, and set
@@ -426,12 +427,18 @@ export default function MapView({
 
     let moving = false
     // While the camera is moving (a zoom or a pan) every frame pays for the whole pipeline: the AO
-    // pass, plus terrain at full detail. Neither is readable mid-motion, so the AO pass is off and
-    // the tile error is relaxed until the camera has been still for a moment, which is what makes
-    // zooming into a busy area stay fluid. Both come back (and the globe is redrawn) afterwards.
+    // pass, plus terrain at full detail. Neither is readable mid-motion, so the AO takes no samples
+    // and the tile error is relaxed until the camera has been still for a moment, which is what
+    // makes zooming into a busy area stay fluid. Both come back (and the globe is redrawn) afterwards.
+    //
+    // Zero steps, never `ao.enabled = false`: disabling a stage makes Cesium destroy the texture
+    // it built from the noise canvas, and re-enabling only queues a new one for the frame after.
+    // Disabled again in between (a fly-to starting just as the settle timer fires, which is what
+    // clicking a zone does), it destroys the same texture twice and rendering stops with "This
+    // object was destroyed". With no steps the shader samples nothing and outputs no occlusion.
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const setQuality = (full: boolean) => {
-      ao.enabled = full
+      ao.uniforms.stepCount = full ? AO_STEPS : 0
       scene.globe.maximumScreenSpaceError = full ? 2 : 4
       if (full) scene.requestRender()
     }
