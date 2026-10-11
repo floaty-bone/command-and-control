@@ -141,11 +141,11 @@ const basemap = getBasemap()
 /** The interface's own typeface (index.css `--font-sans`), so text on the map matches the panels. */
 const SANS = `-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'Inter Variable', system-ui, sans-serif`
 /** Each kind of place shows only from close enough that names don't pile up, quieter the smaller it is. */
-const PLACE_STYLE: Record<PlaceKind, { size: number; weight: number; alpha: number; maxM: number }> = {
-  city: { size: 13, weight: 600, alpha: 0.9, maxM: 400_000 },
-  town: { size: 12, weight: 500, alpha: 0.8, maxM: 60_000 },
-  village: { size: 11, weight: 400, alpha: 0.65, maxM: 12_000 },
-  peak: { size: 11, weight: 400, alpha: 0.55, maxM: 25_000 },
+const PLACE_STYLE: Record<PlaceKind, { size: number; alpha: number; maxM: number }> = {
+  city: { size: 12, alpha: 0.85, maxM: 400_000 },
+  town: { size: 11, alpha: 0.7, maxM: 60_000 },
+  village: { size: 10, alpha: 0.7, maxM: 12_000 },
+  peak: { size: 10, alpha: 0.6, maxM: 25_000 },
 }
 /** Roads, major to minor: lighter and wider the more major. Widths in CSS pixels. */
 const ROAD_STYLE: Record<RoadClass, { color: string; width: number }> = {
@@ -260,14 +260,15 @@ export default function MapView({
     // so every size here is scaled by the pixel ratio: the glyphs are then drawn at exactly the
     // size they appear, one texel per screen pixel. They are never scaled with distance either,
     // which resampled the text and is what made it soft.
+    //
+    // Minimal on purpose: one regular weight, no outline (a dark stroke round every glyph is what
+    // made the text read as heavy and bold), hierarchy carried by size and brightness alone.
     const px = (css: number) => Math.round(css * window.devicePixelRatio * viewer.resolutionScale)
     const LABEL_TEXT = Color.fromCssColorString('#e5e5ea')
     /** The look shared by every label on the map, `lift` CSS pixels above its point. */
     const tag = (fillColor: Color, lift = 6) => ({
-      font: `500 ${px(12)}px ${SANS}`,
-      style: LabelStyle.FILL_AND_OUTLINE,
-      outlineWidth: px(2),
-      outlineColor: Color.BLACK.withAlpha(0.8),
+      font: `400 ${px(11)}px ${SANS}`,
+      style: LabelStyle.FILL,
       fillColor,
       verticalOrigin: VerticalOrigin.BOTTOM,
       pixelOffset: new Cartesian2(0, -px(lift)),
@@ -1045,11 +1046,8 @@ ${TASK_STATUS_LABEL[task.status]}`
         const label = placeLabels.add({
           position: placePosition(place),
           text: place.kind === 'peak' && place.ele ? `${place.name} ${Math.round(place.ele)} m` : place.name,
-          font: `${style.weight} ${px(style.size)}px ${SANS}`,
-          // A soft dark edge, just enough to keep the name off a contour line under it.
-          style: LabelStyle.FILL_AND_OUTLINE,
-          outlineWidth: px(2),
-          outlineColor: Color.fromCssColorString('#1c1c1f').withAlpha(0.6),
+          font: `400 ${px(style.size)}px ${SANS}`,
+          style: LabelStyle.FILL,
           fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
           verticalOrigin: VerticalOrigin.CENTER,
           horizontalOrigin: HorizontalOrigin.CENTER,
@@ -1152,7 +1150,7 @@ ${TASK_STATUS_LABEL[task.status]}`
       Promise.all([
         fetchFeatures(tileJson, FEATURE_REGIONS),
         // Canvas text falls back to another face silently if the font isn't loaded yet.
-        document.fonts.load(`600 ${px(13)}px ${SANS}`),
+        document.fonts.load(`400 ${px(12)}px ${SANS}`),
         // Ground-clamped fills need Cesium's terrain-height table first.
         GroundPrimitive.initializeTerrainHeights(),
       ])
