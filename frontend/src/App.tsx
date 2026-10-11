@@ -13,7 +13,7 @@ import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/
 import { addZone, removeZone, renameZone, setZoneKind, type ZoneKind, type ZoneShape } from './data/zones'
 import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
-import { assignTask, initialWorld, isActive, stepWorld, taskFor, withZones, type World } from './data/tasks'
+import { assignTask, initialWorld, isActive, stepWorld, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -27,8 +27,9 @@ const MapView = lazy(() => import('./components/MapView'))
 export default function App() {
   const [{ time, assets, tasks, tracks, zones, alerts }, setWorld] = useState<World>(() => initialWorld(loadZones()))
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  // Set while the operator is choosing an objective on the map, to the asset being tasked.
-  const [tasking, setTasking] = useState<string | null>(null)
+  // Set while the operator is choosing an objective on the map: the asset being tasked and the
+  // order it's being given. Only orders that need a point get here; the rest are sent from the menu.
+  const [tasking, setTasking] = useState<{ assetId: string; type: TaskType } | null>(null)
   // Set while the operator is drawing a new zone on the map, to the shape being drawn. The map
   // takes one kind of click at a time, so this and `tasking` are never both set.
   const [drawing, setDrawing] = useState<DrawShape | null>(null)
@@ -97,10 +98,25 @@ export default function App() {
 
   const pickObjective = useCallback(
     (lat: number, lon: number) => {
-      setWorld((w) => (tasking ? assignTask(w, tasking, { type: 'moveTo', point: { lat, lon } }) : w))
+      setWorld((w) => (tasking?.type === 'moveTo' ? assignTask(w, tasking.assetId, { type: 'moveTo', point: { lat, lon } }) : w))
       setTasking(null)
     },
     [tasking],
+  )
+
+  // Choosing from the New Task menu: an order that needs nothing goes at once, one that needs a
+  // point waits for the map click.
+  const startOrder = useCallback(
+    (type: TaskType) => {
+      if (!selectedId) return
+      if (TASK_DEFS[type].target === null) {
+        if (type === 'hold' || type === 'returnToBase') setWorld((w) => assignTask(w, selectedId, { type }))
+        return
+      }
+      setDrawing(null)
+      setTasking({ assetId: selectedId, type })
+    },
+    [selectedId],
   )
 
   const classifySelected = useCallback(
@@ -163,6 +179,11 @@ export default function App() {
             selectedId={selectedId}
             onSelect={select}
             picking={tasking !== null}
+            pickPrompt={
+              tasking
+                ? `Click where ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} ${TASK_DEFS[tasking.type].ask ?? 'should go'}`
+                : ''
+            }
             onPickObjective={pickObjective}
             drawing={drawing}
             onDrawShape={setDrawing}
@@ -223,13 +244,11 @@ export default function App() {
             <TrackDetail track={selectedTrack} assets={assets} time={time} onClassify={classifySelected} />
           ) : (
             <DetailPanel
+              key={selected?.id ?? 'none'}
               asset={selected}
               task={taskFor(tasks, selectedId)}
               picking={tasking !== null}
-              onNewTask={() => {
-                setDrawing(null)
-                setTasking(selectedId)
-              }}
+              onOrder={startOrder}
               onCancel={cancelTasking}
             />
           )}

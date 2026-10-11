@@ -1,0 +1,17 @@
+import type { TaskType } from '../data/tasks'
+
+// One simple outline per order, drawn on a 14px grid like ZoneGlyph, so the New Task menu reads
+// by shape as well as by name.
+const SHAPE: Record<TaskType, React.ReactNode> = {
+  moveTo: <path d="M2.5 7h8M7.5 3.5L11 7l-3.5 3.5" />,
+  hold: <path d="M5 3v8M9 3v8" />,
+  returnToBase: <path d="M2 7l5-4.5L12 7M3.75 6v5h6.5V6" />,
+}
+
+export default function TaskGlyph({ type }: { type: TaskType }) {
+  return (
+    <svg className="task-glyph" viewBox="0 0 14 14" aria-hidden="true">
+      {SHAPE[type]}
+    </svg>
+  )
+}

@@ -43,7 +43,7 @@ import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
 import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { destination, isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
+import { destination, isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
@@ -74,6 +74,8 @@ interface Props {
   onSelect: (id: string | null) => void
   /** While true a click picks an objective on the ground instead of selecting an asset. */
   picking: boolean
+  /** The hint shown while picking, naming the order and the asset ("Click where ALPHA-1 should go"). */
+  pickPrompt: string
   onPickObjective: (lat: number, lon: number) => void
   /** While set, clicks draw a zone of this shape instead of selecting. */
   drawing: DrawShape | null
@@ -147,6 +149,7 @@ export default function MapView({
   selectedId,
   onSelect,
   picking,
+  pickPrompt,
   onPickObjective,
   drawing,
   onDrawShape,
@@ -671,7 +674,8 @@ export default function MapView({
         const foot = Cartesian3.fromDegrees(to.lon, to.lat, base)
         const head = Cartesian3.fromDegrees(to.lon, to.lat, base + drawHeight(STAKE_M))
         const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
-        const text = `${task.name} · ${TASK_STATUS_LABEL[task.status]}`
+        const text = `${task.name} · ${TASK_DEFS[task.spec.type].label}
+${TASK_STATUS_LABEL[task.status]}`
 
         if (!existing) {
           const stake = viewer.entities.add({
@@ -1229,7 +1233,7 @@ export default function MapView({
             <span className="map__hint-error">{pickWarning}</span> · click to send anyway · Esc to cancel
           </p>
         ) : (
-          <p className="map__hint">Click the map to set the objective · Esc to cancel</p>
+          <p className="map__hint">{pickPrompt} · Esc to cancel</p>
         ))}
       {drawing && (
         <div className="map__hint map__hint--draw">

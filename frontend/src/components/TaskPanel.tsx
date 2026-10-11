@@ -1,5 +1,5 @@
 import type { Asset } from '../data/assets'
-import { isActive, TASK_STATUS_LABEL, type Task, type TaskStatus } from '../data/tasks'
+import { isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task, type TaskStatus } from '../data/tasks'
 
 /** Status dot: amber through the acknowledgement handshake, green once it is actually running, grey once over. */
 const DOT: Record<TaskStatus, string> = {
@@ -40,7 +40,9 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect }: Props
           >
             <span className={`dot dot--${DOT[t.status]}`} />
             <span className="row__main">
-              <span className="row__name">{t.name}</span>
+              <span className="row__name">
+                {t.name} · {TASK_DEFS[t.spec.type].label}
+              </span>
               <span className="row__meta">
                 {assignee?.callsign ?? 'Unassigned'} · {TASK_STATUS_LABEL[t.status]}
               </span>

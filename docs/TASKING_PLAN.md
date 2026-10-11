@@ -70,7 +70,7 @@ and cleared at 185 s, no zone alert was still active at the end, and all five tr
 circle held 514 m throughout. In the browser the Tasks tab opened with six executing orders, and retasking DELTA-4
 left TASK-004 as Replaced under the new TASK-007, with Activity going from "Holding" to "En route".
 
-### Step 2 — The New Task menu
+### Step 2 — The New Task menu ✅
 
 - **New Task** opens a short menu of the selected asset's catalog, one row per type with an icon. The menu is driven by
   `TASK_DEFS`, so it's the schema-driven form: an order that needs a point goes into map pick mode with a hint naming
@@ -79,6 +79,14 @@ left TASK-004 as Replaced under the new TASK-007, with Activity going from "Hold
 - The objective stake and leg are labelled with the type ("TASK-007 · Return to base").
 
 *Done when:* each asset's menu lists only its catalog, and Move to, Hold and Return to base can all be sent from it.
+
+*As built:* the menu replaces the New Task button in the asset panel's footer (Cancel closes it), with a small
+glyph per order (`TaskGlyph`). `TASK_DEFS` gained `ask`, which finishes the map hint. The asset panel shows Order,
+Target and the task's status; task rows read "TASK-007 · Move to"; the map label is two lines, the order then its
+handshake stage. A long order name such as "Return to base" truncates in a default-width task list.
+
+*Verified:* in the browser, ALPHA-1's menu listed only Move to and Return to base, Move to showed "Click where
+ALPHA-1 should go · Esc to cancel", and the click produced TASK-007 with Target and Remaining in the panel.
 
 ### Step 3 — Orbit
 

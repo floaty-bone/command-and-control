@@ -19,8 +19,12 @@ export type TaskType = TaskSpec['type']
  * of this type needs from the operator; `continuous` orders run until stopped rather than ending by
  * themselves; `kinds` are the assets that advertise it in their catalog.
  */
-export const TASK_DEFS: Record<TaskType, { label: string; activity: string; target: 'point' | null; continuous: boolean; kinds: AssetKind[] }> = {
-  moveTo: { label: 'Move to', activity: 'En route', target: 'point', continuous: false, kinds: ['air', 'sea', 'ground'] },
+export const TASK_DEFS: Record<
+  TaskType,
+  { label: string; activity: string; target: 'point' | null; ask?: string; continuous: boolean; kinds: AssetKind[] }
+> = {
+  // `ask` finishes the map hint "Click where <callsign> …" for an order that needs a point.
+  moveTo: { label: 'Move to', activity: 'En route', target: 'point', ask: 'should go', continuous: false, kinds: ['air', 'sea', 'ground'] },
   // An aircraft can't stand still, so holding is something only vehicles on the ground do.
   hold: { label: 'Hold', activity: 'Holding', target: null, continuous: true, kinds: ['sea', 'ground'] },
   returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false, kinds: ['air', 'sea', 'ground'] },
@@ -139,6 +143,13 @@ export function assignTask(world: World, assetId: string, spec: TaskSpec): World
 /** The active task for an asset, if it has one. */
 export const taskFor = (tasks: Task[], assetId: string | null) =>
   tasks.find((t) => t.assetId === assetId && isActive(t)) ?? null
+
+/** What an order is aimed at, for reading in a panel: a place, "Base", or null for one with no target. */
+export function targetLabel(spec: TaskSpec): string | null {
+  if (spec.type === 'returnToBase') return 'Base'
+  if (spec.type === 'moveTo') return `${spec.point.lat.toFixed(4)}°, ${spec.point.lon.toFixed(4)}°`
+  return null
+}
 
 /** What an asset is doing, in a few words: its order's activity, or what it does without one. */
 export function activity(asset: Asset, task: Task | null): string {
