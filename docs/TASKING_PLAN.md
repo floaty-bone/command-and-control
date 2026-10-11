@@ -106,7 +106,7 @@ polygon's vertex average for the loiter-zone click.
 In the browser Orbit appeared only in the air asset's menu, and picking a point produced "TASK-007 · Orbit" with the
 ring drawn and the aircraft on it. Clicking inside a loiter zone was not exercised in the browser.
 
-### Step 4 — Investigate a track
+### Step 4 — Investigate a track ✅
 
 - **Investigate** targets a track rather than a point (T5). From the asset's menu, pick it on the map; from a track's
   panel, **Investigate** lists the capable assets nearest first.
@@ -115,6 +115,18 @@ ring drawn and the aircraft on it. Clicking inside a loiter zone was not exercis
 - If the track is dropped, the order **fails** with "Lost TRK-004". Ground assets aren't offered airborne tracks.
 
 *Done when:* an investigated track stays fresh while it's followed, and losing it fails the order with that reason.
+
+*As built:* `investigate {trackId, trackName}`. From an asset's menu the operator clicks a track marker on the map
+(a track that asset can't reach, such as an airborne one for a ground vehicle, is ignored and the order stays open).
+From a track's panel an Investigate list shows every capable asset with its distance, nearest first. Ground vehicles
+close to 250 m and stop; aircraft orbit the track at 800 m. The stake and dashed leg follow the track as it moves.
+`failed` is now a real status with `error {code, message}`; it shows in the task list as "Failed: Lost TRK-001"
+(amber dot). Step 6 still owns refusals and the final colours.
+
+*Verified:* headless, a vehicle and an aircraft investigating a moving ground track kept it fresh for 400 s (never
+more than a tick unseen), settling at 233 m and 805 m. Removing its contact made both orders fail with
+"Lost TRK-001" once it was dropped. In the browser the track panel listed assets nearest first and sending ALPHA-1
+produced an executing TASK-007 · Investigate.
 
 ### Step 5 — Search a zone
 

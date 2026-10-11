@@ -711,13 +711,13 @@ ${TASK_STATUS_LABEL[task.status]}`
           continue
         }
         // An order with nowhere to go (Hold) has nothing to stake out.
-        const to = destination(task.spec)
+        const to = destination(task.spec, live.current.tracks)
         if (!asset || !to) continue
         seen.add(task.id)
         const objectiveGround = groundAt(to.lat, to.lon)
         // Signed so an unchanged task costs nothing: writing positions back rebuilds the
         // polyline's buffers, and the objective itself never moves once placed.
-        const signature = `${asset.lon} ${asset.lat} ${heightOf(asset)} ${task.status} ${objectiveGround}`
+        const signature = `${asset.lon} ${asset.lat} ${heightOf(asset)} ${task.status} ${objectiveGround} ${to.lat} ${to.lon}`
         const existing = taskEntities.get(task.id)
         if (existing?.signature === signature) continue
         changed = true
@@ -1287,6 +1287,7 @@ ${TASK_STATUS_LABEL[task.status]}`
         ) : (
           <p className="map__hint">{pickPrompt} · Esc to cancel</p>
         ))}
+      {!picking && pickPrompt && <p className="map__hint">{pickPrompt} · Esc to cancel</p>}
       {drawing && (
         <div className="map__hint map__hint--draw">
           <div className="segmented" role="group" aria-label="Zone shape">

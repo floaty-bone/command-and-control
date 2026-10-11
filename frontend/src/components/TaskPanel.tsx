@@ -8,6 +8,7 @@ const DOT: Record<TaskStatus, string> = {
   wilco: 'pending',
   executing: 'active',
   complete: 'done',
+  failed: 'pending',
   replaced: 'done',
 }
 
@@ -44,7 +45,7 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect }: Props
                 {t.name} · {TASK_DEFS[t.spec.type].label}
               </span>
               <span className="row__meta">
-                {assignee?.callsign ?? 'Unassigned'} · {TASK_STATUS_LABEL[t.status]}
+                {assignee?.callsign ?? 'Unassigned'} · {t.error ? `${TASK_STATUS_LABEL[t.status]}: ${t.error.message}` : TASK_STATUS_LABEL[t.status]}
               </span>
             </span>
             <span className="mono row__value">{isActive(t) && t.remainingM !== null ? distance(t.remainingM) : ''}</span>

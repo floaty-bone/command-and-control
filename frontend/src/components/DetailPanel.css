@@ -224,3 +224,8 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+.order-menu__meta {
+  margin-left: auto;
+  color: var(--text-secondary);
+}

@@ -2,6 +2,7 @@ import { evaluate, type Alert } from './alerts'
 import { CRUISE_KNOTS, INITIAL_ASSETS, stepAssets, type Asset, type AssetKind } from './assets'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, metresBetween, orbitHeading } from './geo'
+import { isAirborne } from './contacts'
 import { sense, type Track } from './tracks'
 import type { LatLon, Zone } from './zones'
 
@@ -15,6 +16,7 @@ export type TaskSpec =
   | { type: 'hold' }
   | { type: 'returnToBase' }
   | { type: 'orbit'; center: LatLon; radiusM: number }
+  | { type: 'investigate'; trackId: string; trackName: string }
 
 export type TaskType = TaskSpec['type']
 
@@ -25,13 +27,14 @@ export type TaskType = TaskSpec['type']
  */
 export const TASK_DEFS: Record<
   TaskType,
-  { label: string; activity: string; target: 'point' | null; ask?: string; continuous: boolean; kinds: AssetKind[] }
+  { label: string; activity: string; target: 'point' | 'track' | null; ask?: string; continuous: boolean; kinds: AssetKind[] }
 > = {
   // `ask` finishes the map hint "Click where <callsign> …" for an order that needs a point.
   moveTo: { label: 'Move to', activity: 'En route', target: 'point', ask: 'should go', continuous: false, kinds: ['air', 'sea', 'ground'] },
   // An aircraft can't stand still, so holding is something only vehicles on the ground do.
   hold: { label: 'Hold', activity: 'Holding', target: null, continuous: true, kinds: ['sea', 'ground'] },
   orbit: { label: 'Orbit', activity: 'Orbiting', target: 'point', ask: 'should orbit', continuous: true, kinds: ['air'] },
+  investigate: { label: 'Investigate', activity: 'Investigating', target: 'track', continuous: true, kinds: ['air', 'ground'] },
   returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false, kinds: ['air', 'sea', 'ground'] },
 }
 
@@ -43,6 +46,13 @@ export const catalogFor = (asset: Asset) => TASK_TYPES.filter((t) => TASK_DEFS[t
 /** How wide an ordered orbit is. One per kind, with no form: only aircraft orbit, and the operator picks where. */
 export const ORBIT_RADIUS_M: Partial<Record<AssetKind, number>> = { air: 800 }
 
+/** Whether an asset can be sent to investigate a track: ground vehicles can't reach an airborne one. */
+export const canInvestigate = (asset: Asset, track: Track) =>
+  TASK_DEFS.investigate.kinds.includes(asset.kind) && (asset.kind === 'air' || !isAirborne(track.platform))
+
+/** How close a ground vehicle closes on a track it investigates, inside its sensor range so it keeps it. */
+const STANDOFF_M = 250
+
 /** Where the fleet returns to: one shared point inside AO, near the bottom of the valley. */
 export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
 
@@ -53,7 +63,7 @@ export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
  * that handshake an operator actually reads; "wilco" is the agent answering "will comply". An order
  * ends complete, or replaced when a newer one for the same asset supersedes it.
  */
-export type TaskStatus = 'created' | 'sent' | 'wilco' | 'executing' | 'complete' | 'replaced'
+export type TaskStatus = 'created' | 'sent' | 'wilco' | 'executing' | 'complete' | 'failed' | 'replaced'
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   created: 'Created',
@@ -61,6 +71,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   wilco: 'Wilco',
   executing: 'Executing',
   complete: 'Complete',
+  failed: 'Failed',
   replaced: 'Replaced',
 }
 
@@ -81,6 +92,8 @@ export interface Task {
   status: TaskStatus
   /** Metres from the assignee to where it's going, refreshed each tick; null for an order with no destination. */
   remainingM: number | null
+  /** Why it ended unsuccessfully: Lattice's `TaskError`. Set on a failed task. */
+  error?: { code: 'failed'; message: string }
 }
 
 export interface World {
@@ -107,8 +120,9 @@ export interface World {
 export const isActive = (t: Task) => t.status === 'created' || t.status === 'sent' || t.status === 'wilco' || t.status === 'executing'
 
 /** Where an order sends its asset, or null if it doesn't send it anywhere (an orbit is a ring, not a place). */
-export function destination(spec: TaskSpec): LatLon | null {
+export function destination(spec: TaskSpec, tracks: Track[] = []): LatLon | null {
   if (spec.type === 'moveTo') return spec.point
+  if (spec.type === 'investigate') return tracks.find((t) => t.id === spec.trackId) ?? null
   if (spec.type === 'returnToBase') return BASE
   return null
 }
@@ -131,7 +145,7 @@ const IDLE_ORBIT_M = 500
 export function assignTask(world: World, assetId: string, spec: TaskSpec): World {
   const issued = world.issued + 1
   const asset = world.assets.find((a) => a.id === assetId)
-  const to = destination(spec)
+  const to = destination(spec, world.tracks)
   const task: Task = {
     id: `task-${issued}`,
     name: `TASK-${String(issued).padStart(3, '0')}`,
@@ -155,6 +169,7 @@ export const taskFor = (tasks: Task[], assetId: string | null) =>
 /** What an order is aimed at, for reading in a panel: a place, "Base", or null for one with no target. */
 export function targetLabel(spec: TaskSpec): string | null {
   if (spec.type === 'returnToBase') return 'Base'
+  if (spec.type === 'investigate') return spec.trackName
   if (spec.type === 'orbit') return `${spec.center.lat.toFixed(4)}°, ${spec.center.lon.toFixed(4)}°`
   if (spec.type === 'moveTo') return `${spec.point.lat.toFixed(4)}°, ${spec.point.lon.toFixed(4)}°`
   return null
@@ -181,12 +196,22 @@ export function stepWorld(world: World, dt: number): World {
     if (!isActive(task)) return task
     const asset = byId.get(task.assetId)
     if (!asset) return task
-    const to = destination(task.spec)
+    const to = destination(task.spec, world.tracks)
     const remainingM = to ? metresBetween(asset.lat, asset.lon, to.lat, to.lon) : null
     // The handshake stages keep the distance current without steering anything: the agent has the
     // order but has not started on it.
     const handshake = NEXT[task.status]
     if (handshake) return { ...task, status: handshake, remainingM }
+    if (task.spec.type === 'investigate') {
+      // No destination means the track is gone: dropped for going unseen too long.
+      if (!to || remainingM === null) {
+        return { ...task, status: 'failed', remainingM: null, error: { code: 'failed', message: `Lost ${task.spec.trackName}` } }
+      }
+      // Aircraft circle it as it moves; vehicles close to stand-off and stop, keeping it in sensor.
+      if (asset.kind === 'air') steering.set(asset.id, orbitHeading(asset.lat, asset.lon, to, ORBIT_RADIUS_M.air ?? 800))
+      else steering.set(asset.id, remainingM > STANDOFF_M ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
+      return { ...task, remainingM }
+    }
     if (task.spec.type === 'orbit') {
       // Flies the ring round its centre, closing on it from wherever it was and then holding it.
       steering.set(asset.id, orbitHeading(asset.lat, asset.lon, task.spec.center, task.spec.radiusM))

@@ -2,6 +2,8 @@ import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import FrameIcon from './FrameIcon'
+import { canInvestigate } from '../data/tasks'
+import { metresBetween } from '../data/geo'
 import { ago, isHeld, MAX_QUALITY, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import './DetailPanel.css'
@@ -13,10 +15,17 @@ interface Props {
   /** Simulation clock, for first/last-seen ages. */
   time: number
   onClassify: (disposition: Disposition) => void
+  /** Send this asset to investigate the track. */
+  onInvestigate: (assetId: string) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, onClassify }: Props) {
+export default function TrackDetail({ track: t, assets, time, onClassify, onInvestigate }: Props) {
+  // The assets that could go and look, nearest first.
+  const capable = assets
+    .filter((a) => canInvestigate(a, t))
+    .map((a) => ({ a, m: metresBetween(a.lat, a.lon, t.lat, t.lon) }))
+    .sort((x, y) => x.m - y.m)
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
   const rows: [string, string][] = [
     ['Disposition', DISPOSITION_LABEL[t.disposition]],
@@ -69,6 +78,15 @@ export default function TrackDetail({ track: t, assets, time, onClassify }: Prop
               onClick={() => onClassify(d)}
             >
               <FrameIcon disposition={d} />
+            </button>
+          ))}
+        </div>
+        <span className="section-label">Investigate</span>
+        <div className="order-menu">
+          {capable.map(({ a, m }) => (
+            <button key={a.id} className="order-menu__item" onClick={() => onInvestigate(a.id)}>
+              {a.callsign}
+              <span className="mono order-menu__meta">{(m / 1000).toFixed(1)} km</span>
             </button>
           ))}
         </div>
