@@ -79,16 +79,25 @@ read the roll-up; the Health section sits under the asset's rows. `Asset.status`
 
 *Verified:* type check and lint clean; not yet seen in the browser (the automation tab was unresponsive).
 
-### Step 3 — Health alerts
+### Step 3 — Health alerts ✅
 
 - Alerts gain a `source` of zone or asset, so the engine, the Alerts tab, the badge and the top bar all carry health
   alerts too. Zone alerts keep working unchanged.
-- Rules: battery under 40% is an Advisory, under 25% a Caution ("ECHO-5 battery 23%: returning to base only"), under
-  10% a Warning; any failed component is a Warning.
+- Rules: battery under 40% is an Advisory, under 25% a Caution (return to base only), under 15% (the component's
+  fail line) a Warning; any failed component is a Warning.
 - Clicking one selects the asset, as a zone alert does.
 
 *Done when:* a draining battery raises an Advisory, then a Caution, then a Warning for the same asset in order, each
 clearing when the condition does, and acknowledging works as it does for zones.
+
+*As built:* `Alert.zoneId` is now `string | null`, null for an asset's health; matching across ticks uses one key
+(`keyOf`). The rule text carries no live number ("Battery low", "Battery critical"), so one alert stays one alert as the
+battery falls and the figure is read in the asset panel. Alerts of both sources share the tab, badge and top bar, and
+selecting one selects the asset. Map zone highlighting skips health alerts.
+
+*Verified:* headless, with BRAVO-2 started at 41%: Advisory at 54 s, Caution at 864 s, Warning at 1404 s, ECHO-5 held
+a Caution from the first tick and its acknowledgement survived 2000 ticks, ids stayed unique. Not yet seen in the
+browser.
 
 ### Step 4 — Online and offline
 

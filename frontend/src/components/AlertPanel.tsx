@@ -20,7 +20,7 @@ interface Props {
  */
 export default function AlertPanel({ alerts, time, selectedId, onSelect, onAcknowledge }: Props) {
   if (!alerts.length) {
-    return <p className="sidebar__empty">No alerts. Zone breaches will show here.</p>
+    return <p className="sidebar__empty">No alerts. Zone breaches and asset health will show here.</p>
   }
   return (
     <div className="sidebar__list">

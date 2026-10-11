@@ -903,7 +903,7 @@ ${TASK_STATUS_LABEL[task.status]}`
       // supersampling included, every frame for as long as the breach lasts.
       const alerting = new Map<string, Alert[]>()
       for (const a of live.current.alerts) {
-        if (isAlertActive(a)) alerting.set(a.zoneId, [...(alerting.get(a.zoneId) ?? []), a])
+        if (isAlertActive(a) && a.zoneId) alerting.set(a.zoneId, [...(alerting.get(a.zoneId) ?? []), a])
       }
       for (const zone of live.current.zones) {
         seen.add(zone.id)

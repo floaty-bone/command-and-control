@@ -1,4 +1,5 @@
 import type { Asset } from './assets'
+import { BATTERY_FAIL, BATTERY_WARN } from './health'
 import { DISPOSITION_LABEL, type Disposition } from './disposition'
 import type { Track } from './tracks'
 import { contains, ZONE_KIND_LABEL, type Zone } from './zones'
@@ -15,13 +16,15 @@ export const ALERT_LEVEL_LABEL: Record<AlertLevel, string> = {
 const RANK: Record<AlertLevel, number> = { advisory: 0, caution: 1, warning: 2 }
 
 /**
- * A zone rule being broken by one asset or track — Lattice's `health.activeAlerts` entry. Active
+ * A rule being broken by one asset or track: a zone's, or an asset's own health — Lattice's
+ * `health.activeAlerts` entry. Active
  * while `clearedAt` is null; it clears itself the tick the condition stops, as Lattice's do.
  */
 export interface Alert {
   id: string
   level: AlertLevel
-  zoneId: string
+  /** The zone whose rule it is, or null for an asset's health, which has no zone. */
+  zoneId: string | null
   /** The asset or track breaking the rule. */
   subjectId: string
   /** Its callsign or track name, as of the last evaluation. */
@@ -77,11 +80,17 @@ const WATCH_LEVEL: Partial<Record<Disposition, AlertLevel>> = {
   // Friendly and assumed friendly in a watch zone are no cause for alarm.
 }
 
+/** The key an alert is matched on from one tick to the next: its zone (or health) and its subject. */
+const keyOf = (zoneId: string | null, subjectId: string) => `${zoneId ?? 'health'}|${subjectId}`
+
+/** Below this the asset accepts only an order to come home (the refusal rule in tasking). */
+const REFUSES_BELOW = 25
+
 /** Every rule being broken right now, keyed by zone and subject. */
 function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
   const found = new Map<string, Pick<Alert, 'level' | 'zoneId' | 'subjectId' | 'subject' | 'rule' | 'detail'>>()
   const add = (zone: Zone, subjectId: string, subject: string, level: AlertLevel, rule: string, detail: string) =>
-    found.set(`${zone.id}|${subjectId}`, { level, zoneId: zone.id, subjectId, subject, rule, detail })
+    found.set(keyOf(zone.id, subjectId), { level, zoneId: zone.id, subjectId, subject, rule, detail })
 
   for (const zone of zones) {
     const kind = ZONE_KIND_LABEL[zone.kind].toLowerCase()
@@ -107,11 +116,20 @@ function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
     }
     // Loiter zones are places, not rules: nothing to break.
   }
+  // An asset's own health. The text carries no live number, so an alert stays one alert as the
+  // battery falls rather than being re-worded every tick; the panel shows the figure.
+  for (const a of assets) {
+    const health = (level: AlertLevel, rule: string, detail: string) =>
+      found.set(keyOf(null, a.id), { level, zoneId: null, subjectId: a.id, subject: a.callsign, rule, detail })
+    if (a.battery < BATTERY_FAIL) health('warning', 'Battery critical', `battery below ${BATTERY_FAIL}%: failed`)
+    else if (a.battery < REFUSES_BELOW) health('caution', 'Battery low', `battery below ${REFUSES_BELOW}%: return to base only`)
+    else if (a.battery < BATTERY_WARN) health('advisory', 'Battery running down', `battery below ${BATTERY_WARN}%`)
+  }
   return found
 }
 
 /**
- * One evaluation of every zone rule against where everything is now: raises an alert for each new
+ * One evaluation of every zone rule and asset-health rule against where everything is now: raises an alert for each new
  * breach, re-levels one whose subject has been reclassified, and clears the ones that have
  * stopped. Escalation un-acknowledges, so a track that turns out hostile can't hide behind the
  * caution the operator already dismissed.
@@ -134,7 +152,7 @@ export function evaluate(
       cleared.push(a)
       continue
     }
-    const key = `${a.zoneId}|${a.subjectId}`
+    const key = keyOf(a.zoneId, a.subjectId)
     const breach = now.get(key)
     if (!breach) {
       cleared.push({ ...a, clearedAt: time })
