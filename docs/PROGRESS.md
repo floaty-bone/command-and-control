@@ -108,9 +108,11 @@ scorecard update (`603e265`).
   zero steps while moving (no samples, no occlusion) and is never disabled. Reproduced and verified in the browser.
 - **Map look: crisp over realistic.** The Dark style is replaced by **Terrain** (the default): no imagery, the
   ground drawn by the globe's shader (`map/ground.ts`) in one grey with flat-shaded facets and per-pixel contours
-  (50 m / 250 m), so nothing loads blurry. Place names (towns, villages, the highest peak per ~8 km) are screen-space
-  text from OpenFreeMap vector tiles (`map/places.ts`). AO, FXAA, supersampling, atmosphere and haze are gone;
-  labels are sized in device pixels with no distance scaling; sensor rings are 1 px lines. Satellite stays as a
+  (50 m / 250 m), so nothing loads blurry. Names, roads and built-up areas come from OpenFreeMap vector tiles
+  (`map/features.ts`) and are drawn as geometry and text, never as tiles: roads draped on the ground, built-up areas
+  as a faint clamped fill, names in the interface's own font (cities and towns, a village per ~4 km up close, the
+  highest peak per ~15 km). AO, FXAA, supersampling, atmosphere and haze are gone; labels are sized in device pixels
+  with no distance scaling; sensor rings are 1 px lines. Satellite stays as a
   toggle. The saved style key moved to `map-style-v2`, so everyone starts on Terrain once.
 - **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
   takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.

@@ -1,5 +1,5 @@
-import type { Place } from './places'
-import type { PlacesRequest, WorkerRequest, WorkerResponse } from './tileWorker'
+import type { FeatureTile, MapFeatures } from './features'
+import type { WorkerRequest, WorkerResponse } from './tileWorker'
 
 const POOL_SIZE = Math.max(2, Math.min(4, (navigator.hardwareConcurrency ?? 4) - 1))
 const MAX_IN_FLIGHT = 8
@@ -44,8 +44,8 @@ export async function loadHeights(url: string, samples: number): Promise<Float32
   throw new Error('error' in r ? r.error : 'terrain failed')
 }
 
-export async function loadPlaces(tiles: PlacesRequest['tiles']): Promise<Place[]> {
-  const r = await run({ kind: 'places', tiles })
-  if ('places' in r) return r.places
-  throw new Error('error' in r ? r.error : 'places failed')
+export async function loadFeatures(tiles: FeatureTile[]): Promise<MapFeatures> {
+  const r = await run({ kind: 'features', tiles })
+  if ('features' in r) return r.features
+  throw new Error('error' in r ? r.error : 'features failed')
 }

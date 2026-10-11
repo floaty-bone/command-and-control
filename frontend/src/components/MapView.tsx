@@ -8,11 +8,13 @@ import {
   Cartesian3,
   Cartographic,
   Color,
+  ColorGeometryInstanceAttribute,
   ColorMaterialProperty,
   Credit,
   DistanceDisplayCondition,
   DirectionalLight,
   type Entity,
+  GeometryInstance,
   HeadingPitchRange,
   HeadingPitchRoll,
   TerrainProvider,
@@ -29,7 +31,13 @@ import {
   Material,
   Math as CesiumMath,
   CatmullRomSpline,
+  PerInstanceColorAppearance,
+  PolygonGeometry,
   PolygonHierarchy,
+  PolylineColorAppearance,
+  PolylineGeometry,
+  PolylineMaterialAppearance,
+  Primitive,
   PolylineDashMaterialProperty,
   Rectangle,
   SceneTransforms,
@@ -53,7 +61,7 @@ import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle } from '../map/basemap'
 import { groundMaterial } from '../map/ground'
-import { fetchPlaces, type Place, type PlaceKind, type PlaceRegion } from '../map/places'
+import { fetchFeatures, type Area, type FeatureRegion, type Place, type PlaceKind, type Road, type RoadClass } from '../map/features'
 import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DrawShape, type DrawStatus } from '../map/ZoneDrawer'
@@ -117,30 +125,35 @@ const PREFETCH_REGIONS = [
   // ~8 km: the ground the fleet is actually on.
   { west: -7.95, south: 31.02, east: -7.87, north: 31.09, minLevel: 15, maxLevel: 16 },
 ]
-// Place names for the terrain style. Deeper zooms carry smaller places, so the vector tiles are
-// read wide and shallow for towns, then deeper only where the fleet works.
-const PLACE_REGIONS: PlaceRegion[] = [
-  // Out to Marrakech, the end of Alpha-1's route: cities and towns.
-  { west: -8.4, south: 30.8, east: -7.4, north: 31.75, zoom: 10 },
-  // The home view: villages and peaks.
-  { west: -8.2, south: 30.85, east: -7.6, north: 31.25, zoom: 12 },
+// The terrain style's ground detail. Deeper zooms carry smaller things, so the vector tiles are
+// read wide and shallow for cities, towns, main roads and built-up areas, then deeper only around
+// the home view for villages, peaks and lesser roads.
+const FEATURE_REGIONS: FeatureRegion[] = [
+  // Out to Marrakech, the end of Alpha-1's route.
+  {
+    west: -8.4, south: 30.8, east: -7.4, north: 31.75, zoom: 11,
+    places: ['city', 'town'], roads: ['motorway', 'trunk', 'primary', 'secondary'], areas: true,
+  },
+  { west: -8.2, south: 30.85, east: -7.6, north: 31.25, zoom: 12, places: ['village', 'peak'], roads: ['tertiary'], areas: false },
 ]
 const basemap = getBasemap()
 
-const SANS = `'Inter Variable', 'Segoe UI Variable', system-ui, sans-serif`
-const MONO = `'JetBrains Mono Variable', ui-monospace, monospace`
-/**
- * Spaced-out capitals for a place name ("ASNI" → "A S N I" with hair spaces): canvas text, which
- * Cesium draws labels with, has no letter-spacing of its own.
- */
-const tracked = (name: string) => [...name.toUpperCase()].join(' ')
-/** Each kind of place shows only from close enough that the names don't pile up. */
+/** The interface's own typeface (index.css `--font-sans`), so text on the map matches the panels. */
+const SANS = `-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'Inter Variable', system-ui, sans-serif`
+/** Each kind of place shows only from close enough that names don't pile up, quieter the smaller it is. */
 const PLACE_STYLE: Record<PlaceKind, { size: number; weight: number; alpha: number; maxM: number }> = {
-  city: { size: 13, weight: 600, alpha: 0.9, maxM: 600_000 },
-  town: { size: 12, weight: 600, alpha: 0.85, maxM: 150_000 },
-  village: { size: 11, weight: 500, alpha: 0.75, maxM: 16_000 },
-  hamlet: { size: 10, weight: 500, alpha: 0.6, maxM: 8_000 }, // thinned out (map/places.ts)
-  peak: { size: 10, weight: 500, alpha: 0.55, maxM: 30_000 },
+  city: { size: 13, weight: 600, alpha: 0.9, maxM: 400_000 },
+  town: { size: 12, weight: 500, alpha: 0.8, maxM: 60_000 },
+  village: { size: 11, weight: 400, alpha: 0.65, maxM: 12_000 },
+  peak: { size: 11, weight: 400, alpha: 0.55, maxM: 25_000 },
+}
+/** Roads, major to minor: lighter and wider the more major. Widths in CSS pixels. */
+const ROAD_STYLE: Record<RoadClass, { color: string; width: number }> = {
+  motorway: { color: '#d8d8dc', width: 2 },
+  trunk: { color: '#d8d8dc', width: 2 },
+  primary: { color: '#c2c2c7', width: 1.6 },
+  secondary: { color: '#a8a8ae', width: 1.25 },
+  tertiary: { color: '#8e8e94', width: 1 },
 }
 /** A 0xRRGGBB token as a Cesium colour. */
 const cesiumColor = (hex: number) => Color.fromBytes((hex >> 16) & 255, (hex >> 8) & 255, hex & 255)
@@ -173,7 +186,8 @@ export default function MapView({
   const viewerRef = useRef<Viewer | null>(null)
   const drawOverlay = useRef<(() => void) | null>(null)
   const drawer = useRef<ZoneDrawer | null>(null)
-  const placeLabelsRef = useRef<LabelCollection | null>(null)
+  /** Shows or hides the terrain style's ground detail (names, roads, built-up areas). */
+  const detailRef = useRef<((on: boolean) => void) | null>(null)
   const groundRef = useRef<Material | null>(null)
   const [drawStatus, setDrawStatus] = useState<DrawStatus | null>(null)
   // While choosing an objective: the zone rule the point under the cursor would break, if any.
@@ -250,7 +264,7 @@ export default function MapView({
     const LABEL_TEXT = Color.fromCssColorString('#e5e5ea')
     /** The look shared by every label on the map, `lift` CSS pixels above its point. */
     const tag = (fillColor: Color, lift = 6) => ({
-      font: `500 ${px(11)}px ${MONO}`,
+      font: `500 ${px(12)}px ${SANS}`,
       style: LabelStyle.FILL_AND_OUTLINE,
       outlineWidth: px(2),
       outlineColor: Color.BLACK.withAlpha(0.8),
@@ -873,7 +887,7 @@ ${TASK_STATUS_LABEL[task.status]}`
       if (pending !== 0) return
       terrainDirty = true
       terrainEpoch++
-      syncPlaces()
+      syncGroundDetail()
       scene.requestRender()
     }
     scene.globe.tileLoadProgressEvent.addEventListener(onTiles)
@@ -1005,51 +1019,166 @@ ${TASK_STATUS_LABEL[task.status]}`
       if (syncZones()) scene.requestRender()
     })
 
-    // --- Place names ---------------------------------------------------------
-    // The terrain style's only ground detail besides the contours: towns, villages and peaks, as
-    // screen-space text over the ground they name (see map/places.ts). Spaced capitals, quieter
-    // the smaller the place, each kind shown only from close enough that names don't pile up.
+    // --- Ground detail: names, roads, built-up areas ----------------------------
+    // The terrain style's only detail besides the contours (see map/features.ts), all drawn as
+    // geometry and text so it is as sharp as the rest of the map. Shown with the terrain style
+    // only: satellite imagery carries its own.
+    let detailShown = true
     const placeLabels = scene.primitives.add(new LabelCollection({ scene })) as LabelCollection
-    placeLabelsRef.current = placeLabels // shown with the terrain style (see the style effect)
     let places: { place: Place; label: Label }[] = []
+    let roads: Road[] = []
+    let roadPrimitive: Primitive | null = null
+    let pendingRoads: Primitive | null = null
+    let areaPrimitive: GroundPrimitive | null = null
+    detailRef.current = (on) => {
+      detailShown = on
+      placeLabels.show = on
+      for (const p of [roadPrimitive, pendingRoads, areaPrimitive]) if (p) p.show = on
+    }
+
     const PLACE_LIFT_M = 30 // true metres above the ground, so the text never dips into a slope
     const placePosition = ({ lat, lon }: Place) =>
       Cartesian3.fromDegrees(lon, lat, (groundAt(lat, lon) ?? drawHeight(3000)) + drawHeight(PLACE_LIFT_M))
+    const addPlaces = (found: Place[]) => {
+      places = found.map((place) => {
+        const style = PLACE_STYLE[place.kind]
+        const label = placeLabels.add({
+          position: placePosition(place),
+          text: place.kind === 'peak' && place.ele ? `${place.name} ${Math.round(place.ele)} m` : place.name,
+          font: `${style.weight} ${px(style.size)}px ${SANS}`,
+          // A soft dark edge, just enough to keep the name off a contour line under it.
+          style: LabelStyle.FILL_AND_OUTLINE,
+          outlineWidth: px(2),
+          outlineColor: Color.fromCssColorString('#1c1c1f').withAlpha(0.6),
+          fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
+          verticalOrigin: VerticalOrigin.CENTER,
+          horizontalOrigin: HorizontalOrigin.CENTER,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          distanceDisplayCondition: new DistanceDisplayCondition(0, style.maxM),
+        })
+        return { place, label }
+      })
+    }
+
+    // Roads are draped: sampled every ~80 m on the ground and lifted a few metres, like the zone
+    // outlines, and depth tested so a ridge hides them. Where the drawn terrain is coarser than
+    // the heights they were sampled from, the hidden part still shows, faintly, rather than the
+    // road breaking up.
+    const ROAD_STEP_M = 80
+    const ROAD_LIFT_M = 6
+    const onGround = (lon: number, lat: number, lift: number) =>
+      Cartesian3.fromDegrees(lon, lat, (groundAt(lat, lon) ?? drawHeight(3000)) + drawHeight(lift))
+    const drape = (path: Road['path']) => {
+      const out: Cartesian3[] = []
+      for (let i = 0; i < path.length - 1; i++) {
+        const [lon0, lat0] = path[i]
+        const [lon1, lat1] = path[i + 1]
+        const steps = Math.max(1, Math.ceil(metresBetween(lat0, lon0, lat1, lon1) / ROAD_STEP_M))
+        for (let k = 0; k < steps; k++) {
+          out.push(onGround(lon0 + ((lon1 - lon0) * k) / steps, lat0 + ((lat1 - lat0) * k) / steps, ROAD_LIFT_M))
+        }
+      }
+      const [lon, lat] = path[path.length - 1]
+      out.push(onGround(lon, lat, ROAD_LIFT_M))
+      return out
+    }
+    const buildRoads = () => {
+      if (!roads.length || viewer.isDestroyed()) return
+      // Built off the main thread; the one on screen stays until this one is ready (swapRoads).
+      if (pendingRoads) scene.primitives.remove(pendingRoads)
+      pendingRoads = scene.primitives.add(
+        new Primitive({
+          geometryInstances: roads.map(
+            (r) =>
+              new GeometryInstance({
+                geometry: new PolylineGeometry({
+                  positions: drape(r.path),
+                  width: ROAD_STYLE[r.cls].width,
+                  arcType: ArcType.NONE,
+                  vertexFormat: PolylineMaterialAppearance.VERTEX_FORMAT,
+                }),
+                attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(ROAD_STYLE[r.cls].color)) },
+              }),
+          ),
+          appearance: new PolylineColorAppearance(),
+          depthFailAppearance: new PolylineMaterialAppearance({
+            material: Material.fromType('Color', { color: Color.fromCssColorString('#a8a8ae').withAlpha(0.18) }),
+          }),
+          show: detailShown,
+        }),
+      ) as Primitive
+      scene.requestRender()
+    }
+    // Terrain refines as the camera moves, and the roads were draped on whatever had loaded.
+    // Re-draped when tiles settle, at most every few seconds: it is a whole new primitive.
+    let lastRoadBuild = -Infinity
+    let roadTimer: ReturnType<typeof setTimeout> | undefined
+    const ROAD_REBUILD_MS = 4000
+    const scheduleRoads = () => {
+      clearTimeout(roadTimer)
+      roadTimer = setTimeout(() => {
+        lastRoadBuild = performance.now()
+        buildRoads()
+      }, Math.max(0, lastRoadBuild + ROAD_REBUILD_MS - performance.now()))
+    }
+
+    const addAreas = (areas: Area[]) => {
+      if (!areas.length) return
+      areaPrimitive = scene.groundPrimitives.add(
+        new GroundPrimitive({
+          geometryInstances: areas.map(
+            (a) =>
+              new GeometryInstance({
+                geometry: new PolygonGeometry({
+                  polygonHierarchy: new PolygonHierarchy(
+                    a.outer.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat)),
+                    a.holes.map((h) => new PolygonHierarchy(h.map(([lon, lat]) => Cartesian3.fromDegrees(lon, lat)))),
+                  ),
+                }),
+                attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.WHITE.withAlpha(0.09)) },
+              }),
+          ),
+          appearance: new PerInstanceColorAppearance({ flat: true, translucent: true }),
+          classificationType: ClassificationType.TERRAIN,
+          show: detailShown,
+        }),
+      ) as GroundPrimitive
+      scene.requestRender()
+    }
+
     if (basemap?.places) {
       const { tileJson, credit } = basemap.places
       viewer.creditDisplay.addStaticCredit(new Credit(credit))
       Promise.all([
-        fetchPlaces(tileJson, PLACE_REGIONS),
+        fetchFeatures(tileJson, FEATURE_REGIONS),
         // Canvas text falls back to another face silently if the font isn't loaded yet.
         document.fonts.load(`600 ${px(13)}px ${SANS}`),
+        // Ground-clamped fills need Cesium's terrain-height table first.
+        GroundPrimitive.initializeTerrainHeights(),
       ])
         .then(([found]) => {
           if (viewer.isDestroyed()) return
-          places = found.map((place) => {
-            const style = PLACE_STYLE[place.kind]
-            const peak = place.kind === 'peak'
-            const label = placeLabels.add({
-              position: placePosition(place),
-              text: peak ? `▲ ${tracked(place.name)}${place.ele ? `  ${Math.round(place.ele)}` : ''}` : tracked(place.name),
-              font: `${style.weight} ${px(style.size)}px ${SANS}`,
-              style: LabelStyle.FILL_AND_OUTLINE,
-              outlineWidth: px(3),
-              outlineColor: Color.BLACK.withAlpha(0.55),
-              fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
-              verticalOrigin: VerticalOrigin.CENTER,
-              horizontalOrigin: HorizontalOrigin.CENTER,
-              disableDepthTestDistance: Number.POSITIVE_INFINITY,
-              distanceDisplayCondition: new DistanceDisplayCondition(0, style.maxM),
-            })
-            return { place, label }
-          })
+          addPlaces(found.places)
+          roads = found.roads
+          scheduleRoads()
+          addAreas(found.areas)
           scene.requestRender()
         })
-        .catch((err) => console.warn('Place names unavailable', err))
+        .catch((err) => console.warn('Map detail unavailable', err))
     }
-    /** The ground under each name has refined: lift the names back onto it. */
-    const syncPlaces = () => {
+    /** The ground under the detail has refined: lift the names back onto it, re-drape the roads. */
+    const syncGroundDetail = () => {
       for (const { place, label } of places) label.position = placePosition(place)
+      if (roads.length) scheduleRoads()
+    }
+    /** Swaps in re-draped roads once they're built; keeps frames coming until then. */
+    const swapRoads = () => {
+      if (!pendingRoads) return
+      if (!pendingRoads.ready) return scene.requestRender()
+      if (roadPrimitive) scene.primitives.remove(roadPrimitive)
+      roadPrimitive = pendingRoads
+      pendingRoads = null
+      scene.requestRender()
     }
 
     // --- Altitude poles ----------------------------------------------------
@@ -1188,6 +1317,7 @@ ${TASK_STATUS_LABEL[task.status]}`
     })
     const removePostRender = scene.postRender.addEventListener(() => {
       if (!live.current.selectedId) draw()
+      swapRoads()
     })
 
     // --- Interaction ------------------------------------------------------
@@ -1257,7 +1387,8 @@ ${TASK_STATUS_LABEL[task.status]}`
 
     return () => {
       cancelAnimationFrame(raf)
-      placeLabelsRef.current = null
+      detailRef.current = null
+      clearTimeout(roadTimer)
       handler.destroy()
       removePostRender()
       scene.globe.tileLoadProgressEvent.removeEventListener(onTiles)
@@ -1291,7 +1422,7 @@ ${TASK_STATUS_LABEL[task.status]}`
     const terrain = mapStyle === 'terrain'
     groundRef.current ??= groundMaterial(EXAGGERATION)
     scene.globe.material = terrain ? groundRef.current : undefined
-    if (placeLabelsRef.current) placeLabelsRef.current.show = terrain
+    detailRef.current?.(terrain)
     layers.removeAll(true)
     // Texture filtering is left alone on purpose: ImageryLayer only accepts NEAREST or LINEAR,
     // and for power-of-two tiles Cesium already upgrades LINEAR to LINEAR_MIPMAP_LINEAR with
