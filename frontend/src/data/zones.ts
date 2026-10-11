@@ -125,6 +125,21 @@ export function outline(zone: Zone, spacingM = 40): LatLon[] {
   return points
 }
 
+/**
+ * Which zone rule an asset sent to this point would break, as a short warning, or null if none:
+ * inside a keep-out zone, or (when there are keep-in zones) outside all of them. The same rules the
+ * alert engine applies, asked before the order goes rather than after the asset arrives.
+ */
+export function objectiveConflict(zones: Zone[], lat: number, lon: number): string | null {
+  const out = zones.find((z) => z.kind === 'keepOut' && contains(z, lat, lon))
+  if (out) return `Inside keep-out ${out.name}`
+  const keepIns = zones.filter((z) => z.kind === 'keepIn')
+  if (keepIns.length && !keepIns.some((z) => contains(z, lat, lon))) {
+    return `Outside keep-in ${keepIns.map((z) => z.name).join(', ')}`
+  }
+  return null
+}
+
 /** "250 m circle" / "5-corner polygon", for the zone's details: short enough for a narrow panel. */
 export function shapeSummary(zone: Zone): string {
   if ('circle' in zone.shape) return `${Math.round(zone.shape.circle.radiusM)} m circle`

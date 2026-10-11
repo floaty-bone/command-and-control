@@ -455,12 +455,12 @@ These are the operator-facing behaviours the guides show or imply:
 | E4 | Tracks (non-friendly detected objects) | `TEMPLATE_TRACK` | ✅ |
 | E5 | Sensor points of interest | `TEMPLATE_SENSOR_POINT_OF_INTEREST` | ❌ |
 | E6 | Signals of interest with lines of bearing | `TEMPLATE_SIGNAL_OF_INTEREST`, `signal` | ❌ |
-| E7 | Geo-entities: point, line, polygon, ellipse, ellipsoid | `TEMPLATE_GEO`, `geoShape` | ❌ |
-| E8 | Control areas: keep-in, keep-out, loiter, ditch; hazard/engagement/bullseye/landing zone | `geoDetails` | ❌ |
+| E7 | Geo-entities: point, line, polygon, ellipse, ellipsoid | `TEMPLATE_GEO`, `geoShape` | 🟡 polygon + circle, drawn by the operator |
+| E8 | Control areas: keep-in, keep-out, loiter, ditch; hazard/engagement/bullseye/landing zone | `geoDetails` | 🟡 keep-in, keep-out, loiter + watch, with breach alerts |
 | E9 | Entity expiry / staleness and delete handling | `expiryTime`, `isLive`, events | ✅ tracks stale at 5 s, drop at 30 s |
 | E10 | Online/offline connection status (1 min timeout) | `health.connectionStatus` | ❌ |
 | E11 | Health roll-up plus per-component health | `health.healthStatus`, `components` | 🟡 active/idle/alert only |
-| E12 | Active alerts (advisory / caution / warning) | `health.activeAlerts` | 🟡 a single "alert" status |
+| E12 | Active alerts (advisory / caution / warning) | `health.activeAlerts` | 🟡 three-level zone alerts with acknowledge; no asset-health alerts yet |
 | E13 | Power: percentage, runtime-to-empty, voltage | `powerState` | 🟡 battery % only |
 | E14 | Fuel and munitions | `supplies` | ❌ |
 | E15 | Sensor list with type and operational state | `sensors` | ❌ |
@@ -525,7 +525,7 @@ These are the operator-facing behaviours the guides show or imply:
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | ❌ |
 | P4 | Auth, TLS, retries, schema registry | §6 | — |
 
-**Tally:** ✅ 6 · 🟡 18 · ❌ 40 of 64 operator-relevant features (was ✅ 3 · 🟡 15 · ❌ 46 before roadmap item 1).
+**Tally:** ✅ 6 · 🟡 20 · ❌ 38 of 64 operator-relevant features (✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 
@@ -535,7 +535,7 @@ Grouped so each step builds on the last, and ordered by how much each makes the 
 
 1. ✅ **The adversary picture: tracks + disposition** (E3, E4, E20, E9) — done, see [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md). Assets' sensors create tracks when something
    enters range; colour everything by disposition; tracks age out when no longer sensed.
-2. **Zones** (E7, E8) — planned in [ZONES_PLAN.md](./ZONES_PLAN.md). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
+2. ✅ **Zones** (E7, E8) — done, see [ZONES_PLAN.md](./ZONES_PLAN.md). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
 3. **Real tasking vocabulary** (T3, T4, T5, T6, T7, T9). A per-asset catalog with Investigate track, Orbit, Grid
    search and Return to base; cancel with accept/reject; failure reasons.
 4. **Asset health done properly** (E10–E13, E15, E16, P2). Online/offline, component health, three-level alerts,

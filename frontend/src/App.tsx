@@ -12,7 +12,8 @@ import ZoneDetail from './components/ZoneDetail'
 import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
 import { INITIAL_ASSETS } from './data/assets'
 import { INITIAL_CONTACTS } from './data/contacts'
-import { addZone, INITIAL_ZONES, removeZone, renameZone, setZoneKind, type ZoneKind, type ZoneShape } from './data/zones'
+import { addZone, removeZone, renameZone, setZoneKind, type ZoneKind, type ZoneShape } from './data/zones'
+import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
 import { assignTask, isActive, stepWorld, taskFor, withZones, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
@@ -26,7 +27,7 @@ import './App.css'
 const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
-  const [{ time, assets, tasks, tracks, zones, alerts }, setWorld] = useState<World>({
+  const [{ time, assets, tasks, tracks, zones, alerts }, setWorld] = useState<World>(() => ({
     time: 0,
     assets: INITIAL_ASSETS,
     tasks: [],
@@ -34,10 +35,10 @@ export default function App() {
     contacts: INITIAL_CONTACTS,
     tracks: [],
     tracksOpened: 0,
-    zones: INITIAL_ZONES,
+    zones: loadZones(),
     alerts: [],
     alertsRaised: 0,
-  })
+  }))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Set while the operator is choosing an objective on the map, to the asset being tasked.
   const [tasking, setTasking] = useState<string | null>(null)
@@ -54,6 +55,9 @@ export default function App() {
     const t = setInterval(() => setWorld((w) => stepWorld(w, 1)), 1000)
     return () => clearInterval(t)
   }, [])
+
+  // Zones are immutable and only replaced on an edit, so this writes once per change, not per tick.
+  useEffect(() => saveZones(zones), [zones])
 
   // Issuing an order switches the rail to the tab that shows it running, so the operator sees
   // the acknowledgement handshake they just set off rather than having to go looking for it.

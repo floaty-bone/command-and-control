@@ -42,7 +42,7 @@ import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } fr
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
-import { areaKm2, contains, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
+import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
 import { isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
@@ -161,6 +161,8 @@ export default function MapView({
   const drawOverlay = useRef<(() => void) | null>(null)
   const drawer = useRef<ZoneDrawer | null>(null)
   const [drawStatus, setDrawStatus] = useState<DrawStatus | null>(null)
+  // While choosing an objective: the zone rule the point under the cursor would break, if any.
+  const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
   const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective, drawing, onDrawn })
@@ -1088,7 +1090,12 @@ export default function MapView({
       if (live.current.drawing) drawer.current?.move(hit ?? null)
       if (!hit) return setCursor(null)
       const c = Cartographic.fromCartesian(hit)
-      setCursor({ lat: CesiumMath.toDegrees(c.latitude), lon: CesiumMath.toDegrees(c.longitude) })
+      const lat = CesiumMath.toDegrees(c.latitude)
+      const lon = CesiumMath.toDegrees(c.longitude)
+      setCursor({ lat, lon })
+      // React bails out of an unchanged string, so this only re-renders when the verdict changes.
+      // Cleared whenever not picking, so the next pick never opens on the last one's warning.
+      setPickWarning(live.current.picking ? objectiveConflict(live.current.zones, lat, lon) : null)
     }, ScreenSpaceEventType.MOUSE_MOVE)
 
     return () => {
@@ -1213,7 +1220,15 @@ export default function MapView({
     <div className={`map${picking || drawing ? ' map--picking' : ''}`}>
       <div ref={mapRef} className="map__cesium" />
       <canvas ref={overlayRef} className="map__overlay" />
-      {picking && <p className="map__hint">Click the map to set the objective · Esc to cancel</p>}
+      {picking &&
+        (pickWarning ? (
+          // A warning, not a block: the operator may mean to send it there.
+          <p className="map__hint">
+            <span className="map__hint-error">{pickWarning}</span> · click to send anyway · Esc to cancel
+          </p>
+        ) : (
+          <p className="map__hint">Click the map to set the objective · Esc to cancel</p>
+        ))}
       {drawing && (
         <div className="map__hint map__hint--draw">
           <div className="segmented" role="group" aria-label="Zone shape">

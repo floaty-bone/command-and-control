@@ -3,7 +3,7 @@
 The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
-**Now:** Roadmap item 2, Zones, step 6 of 6: persistence and polish.
+**Now:** Roadmap item 2 done. Next: item 3, real tasking vocabulary (needs a plan).
 
 ---
 
@@ -12,18 +12,18 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 | # | Item | Plan | Status |
 | - | ---- | ---- | ------ |
 | 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
-| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | 🔨 In progress (5/6) |
+| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | ✅ Done (6/6) |
 | 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | — | Not started |
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | — | Not started |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
 | 6 | Media (thumbnails, live video) | — | Not started |
 | 7 | Connect to Lattice Sandboxes | — | Not started |
 
-Benchmark scorecard: **✅ 6 · 🟡 18 · ❌ 40** of 64 (as of roadmap item 1).
+Benchmark scorecard: **✅ 6 · 🟡 20 · ❌ 38** of 64 (as of roadmap item 2).
 
 ---
 
-## Item 2 — Zones and breach alerts
+## Item 2 — Zones and breach alerts ✅
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -32,7 +32,7 @@ Benchmark scorecard: **✅ 6 · 🟡 18 · ❌ 40** of 64 (as of roadmap item 1)
 | 3 | Alerts in the UI (rail tab, badge, acknowledge, zone highlight, top bar) | ✅ | `5a9f473` |
 | 4 | Zones tab and zone details (rename, re-type, contents, delete) | ✅ | `97005fc` |
 | 5 | Drawing new zones (polygon, circle) | ✅ | `f3bacf7` |
-| 6 | Persistence and polish (localStorage, tasking guard, scorecard) | 🔨 | |
+| 6 | Persistence and polish (localStorage, tasking guard, scorecard) | ✅ | *(this commit)* |
 
 ## Item 1 — Adversary picture ✅
 

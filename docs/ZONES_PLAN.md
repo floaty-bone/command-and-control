@@ -155,7 +155,13 @@ re-type it to Watch (label, line style and list all update), two-step delete, an
 
 *Done when:* every zone can be inspected, renamed, re-typed and deleted.
 
-### Step 5 — Drawing new zones
+### Step 5 — Drawing new zones ✅
+
+*As built:* as planned, plus Backspace to undo a corner (or move a circle's centre), a centre dot for circles, and
+the draft **draped over the terrain** like a finished zone. Straight 3D chords between corners at different heights
+made edges look crossed when they weren't (or the reverse), so the operator saw one shape and the crossing check
+judged another. Testing also exposed a pick error that affected every ground click while terrain refines; fixed in
+`map/groundPick.ts` (see PROGRESS.md).
 
 - **New Zone** at the foot of the Zones list enters drawing mode, using the same modal pattern as tasking (map
   cursor changes, hint bar, Esc cancels):
@@ -169,7 +175,13 @@ re-type it to Watch (label, line style and list all update), two-step delete, an
 
 *Done when:* an operator can draw both shapes, and the new zones alert like the seeded ones.
 
-### Step 6 — Persistence and polish
+### Step 6 — Persistence and polish ✅
+
+*As built:* zones are saved to `localStorage` on every change and loaded at start (`lib/zoneStore.ts`). Stored
+zones are validated and anything malformed is dropped; unreadable storage falls back to the seeds. While choosing a
+task objective, the hint bar warns live — "Inside keep-out NO-GO" / "Outside keep-in AO" · click to send anyway —
+without blocking. *Verified:* a deleted zone stays deleted across reloads, corrupted storage falls back to the seeds,
+and the guard's three states (inside keep-out, outside keep-in, clear) show as the cursor moves.
 
 - Zones persist in `localStorage` (wrapped in try/catch, falling back to the seeds), so they survive a reload, the
   way Lattice's `noExpiry` geo-entities outlive any one session. Alerts don't persist: they're re-derived on the
