@@ -128,7 +128,7 @@ more than a tick unseen), settling at 233 m and 805 m. Removing its contact made
 "Lost TRK-001" once it was dropped. In the browser the track panel listed assets nearest first and sending ALPHA-1
 produced an executing TASK-007 · Investigate.
 
-### Step 5 — Search a zone
+### Step 5 — Search a zone ✅
 
 - Air assets get **Search**: pick a zone, and the asset flies a lawnmower pattern across it, spaced by its sensor
   range, then completes. Progress shows as a percentage in the task's row and panel.
@@ -137,6 +137,18 @@ produced an executing TASK-007 · Investigate.
 
 *Done when:* a search over AO completes, its progress climbs smoothly, and contacts inside AO turn into tracks along
 the way.
+
+*As built:* `search {zoneId, zoneName}`; the route is computed once when the order is given (`searchRoute`: east-west
+legs one sensor range apart, clipped to the zone, alternating direction) and kept on the task with `routeIndex`,
+`progress` and `routeLengthM`. From the asset's menu the operator clicks a zone on the map. Progress is 1 minus
+remaining over total route length, shown as a percentage on the task row and in the asset panel. The remaining legs
+draw as a faint dashed line following the terrain, from the asset forward.
+
+*Verified:* headless, BRAVO-2 searching AO flew 4 legs (13.0 km) and completed after 219 s with progress never
+falling. In the browser Search appeared only for air assets, the hint read "Click the zone BRAVO-2 should search",
+and a click inside AO produced TASK-007 · Search at 2%. Note the seeded contacts are already tracked by the fleet's
+sensors before any search starts, so "tracks appear along the way" only shows for a contact outside the sensors'
+current reach; the sensing itself is unchanged.
 
 ### Step 6 — Stop, refusal, and failure reasons
 

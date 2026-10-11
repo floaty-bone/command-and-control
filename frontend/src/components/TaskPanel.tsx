@@ -48,7 +48,7 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect }: Props
                 {assignee?.callsign ?? 'Unassigned'} · {t.error ? `${TASK_STATUS_LABEL[t.status]}: ${t.error.message}` : TASK_STATUS_LABEL[t.status]}
               </span>
             </span>
-            <span className="mono row__value">{isActive(t) && t.remainingM !== null ? distance(t.remainingM) : ''}</span>
+            <span className="mono row__value">{!isActive(t) ? '' : t.progress !== undefined ? `${Math.round(t.progress * 100)}%` : t.remainingM !== null ? distance(t.remainingM) : ''}</span>
           </button>
         )
       })}

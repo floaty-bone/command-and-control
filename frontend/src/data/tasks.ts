@@ -1,10 +1,10 @@
 import { evaluate, type Alert } from './alerts'
 import { CRUISE_KNOTS, INITIAL_ASSETS, stepAssets, type Asset, type AssetKind } from './assets'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
-import { bearingTo, metresBetween, orbitHeading } from './geo'
+import { bearingTo, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { isAirborne } from './contacts'
 import { sense, type Track } from './tracks'
-import type { LatLon, Zone } from './zones'
+import { contains, outline, zoneCenter, type LatLon, type Zone } from './zones'
 
 /**
  * What an order asks for — Lattice's typed task `specification`, as a tagged union rather than a
@@ -17,6 +17,7 @@ export type TaskSpec =
   | { type: 'returnToBase' }
   | { type: 'orbit'; center: LatLon; radiusM: number }
   | { type: 'investigate'; trackId: string; trackName: string }
+  | { type: 'search'; zoneId: string; zoneName: string }
 
 export type TaskType = TaskSpec['type']
 
@@ -27,7 +28,7 @@ export type TaskType = TaskSpec['type']
  */
 export const TASK_DEFS: Record<
   TaskType,
-  { label: string; activity: string; target: 'point' | 'track' | null; ask?: string; continuous: boolean; kinds: AssetKind[] }
+  { label: string; activity: string; target: 'point' | 'track' | 'zone' | null; ask?: string; continuous: boolean; kinds: AssetKind[] }
 > = {
   // `ask` finishes the map hint "Click where <callsign> …" for an order that needs a point.
   moveTo: { label: 'Move to', activity: 'En route', target: 'point', ask: 'should go', continuous: false, kinds: ['air', 'sea', 'ground'] },
@@ -35,6 +36,7 @@ export const TASK_DEFS: Record<
   hold: { label: 'Hold', activity: 'Holding', target: null, continuous: true, kinds: ['sea', 'ground'] },
   orbit: { label: 'Orbit', activity: 'Orbiting', target: 'point', ask: 'should orbit', continuous: true, kinds: ['air'] },
   investigate: { label: 'Investigate', activity: 'Investigating', target: 'track', continuous: true, kinds: ['air', 'ground'] },
+  search: { label: 'Search', activity: 'Searching', target: 'zone', continuous: false, kinds: ['air'] },
   returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false, kinds: ['air', 'sea', 'ground'] },
 }
 
@@ -49,6 +51,48 @@ export const ORBIT_RADIUS_M: Partial<Record<AssetKind, number>> = { air: 800 }
 /** Whether an asset can be sent to investigate a track: ground vehicles can't reach an airborne one. */
 export const canInvestigate = (asset: Asset, track: Track) =>
   TASK_DEFS.investigate.kinds.includes(asset.kind) && (asset.kind === 'air' || !isAirborne(track.platform))
+
+/**
+ * A lawnmower pattern over a zone: east-west legs `spacingM` apart, each clipped to where the zone
+ * is, alternating direction so the aircraft sweeps back and forth with no empty transits. Rows are
+ * centred in their strip, so the first and last sit half a spacing in from the zone's edge.
+ */
+export function searchRoute(zone: Zone, spacingM: number): LatLon[] {
+  const edge = outline(zone, 200)
+  const lats = edge.map((p) => p.lat)
+  const lons = edge.map((p) => p.lon)
+  const [south, north] = [Math.min(...lats), Math.max(...lats)]
+  const [west, east] = [Math.min(...lons), Math.max(...lons)]
+  const mid = (south + north) / 2
+  const dLon = 40 / (M_PER_DEG * Math.cos((mid * Math.PI) / 180))
+  const route: LatLon[] = []
+  let eastward = true
+  for (let lat = south + spacingM / 2 / M_PER_DEG; lat < north; lat += spacingM / M_PER_DEG) {
+    let first: number | null = null
+    let last: number | null = null
+    for (let lon = west; lon <= east; lon += dLon) {
+      if (!contains(zone, lat, lon)) continue
+      first ??= lon
+      last = lon
+    }
+    if (first === null || last === null) continue
+    const [a, b] = [{ lat, lon: first }, { lat, lon: last }]
+    route.push(...(eastward ? [a, b] : [b, a]))
+    eastward = !eastward
+  }
+  // A zone too small for a single row still gets looked at.
+  return route.length ? route : [zoneCenter(zone)]
+}
+
+const routeLength = (from: LatLon, route: LatLon[]) => {
+  let m = 0
+  let at = from
+  for (const p of route) {
+    m += metresBetween(at.lat, at.lon, p.lat, p.lon)
+    at = p
+  }
+  return m
+}
 
 /** How close a ground vehicle closes on a track it investigates, inside its sensor range so it keeps it. */
 const STANDOFF_M = 250
@@ -94,6 +138,13 @@ export interface Task {
   remainingM: number | null
   /** Why it ended unsuccessfully: Lattice's `TaskError`. Set on a failed task. */
   error?: { code: 'failed'; message: string }
+  /** A search's legs, in order, and which one the asset is flying to. */
+  route?: LatLon[]
+  routeIndex?: number
+  /** How far through a search it is, 0 to 1. */
+  progress?: number
+  /** Total metres of the search, from where the asset started, for working out progress. */
+  routeLengthM?: number
 }
 
 export interface World {
@@ -156,6 +207,15 @@ export function assignTask(world: World, assetId: string, spec: TaskSpec): World
     // handshake runs and the asset has not started moving.
     remainingM: asset && to ? metresBetween(asset.lat, asset.lon, to.lat, to.lon) : null,
   }
+  if (asset && spec.type === 'search') {
+    const zone = world.zones.find((z) => z.id === spec.zoneId)
+    // Spaced by the asset's own sensor range, so a wide-looking asset makes fewer passes.
+    task.route = zone ? searchRoute(zone, asset.sensorRange) : []
+    task.routeIndex = 0
+    task.progress = 0
+    task.routeLengthM = routeLength(asset, task.route)
+    task.remainingM = task.routeLengthM
+  }
   // The order it supersedes stays in history as replaced, so the operator can see it was overruled
   // rather than finding it gone.
   const tasks = world.tasks.map((t): Task => (t.assetId === assetId && isActive(t) ? { ...t, status: 'replaced' } : t))
@@ -169,6 +229,7 @@ export const taskFor = (tasks: Task[], assetId: string | null) =>
 /** What an order is aimed at, for reading in a panel: a place, "Base", or null for one with no target. */
 export function targetLabel(spec: TaskSpec): string | null {
   if (spec.type === 'returnToBase') return 'Base'
+  if (spec.type === 'search') return spec.zoneName
   if (spec.type === 'investigate') return spec.trackName
   if (spec.type === 'orbit') return `${spec.center.lat.toFixed(4)}°, ${spec.center.lon.toFixed(4)}°`
   if (spec.type === 'moveTo') return `${spec.point.lat.toFixed(4)}°, ${spec.point.lon.toFixed(4)}°`
@@ -202,6 +263,18 @@ export function stepWorld(world: World, dt: number): World {
     // order but has not started on it.
     const handshake = NEXT[task.status]
     if (handshake) return { ...task, status: handshake, remainingM }
+    if (task.spec.type === 'search') {
+      const route = task.route ?? []
+      let index = task.routeIndex ?? 0
+      // Arriving at a leg's end turns it onto the next; the last one completes the search.
+      if (route[index] && metresBetween(asset.lat, asset.lon, route[index].lat, route[index].lon) <= ARRIVAL_M) index += 1
+      const next = route[index]
+      if (!next) return { ...task, status: 'complete', routeIndex: index, remainingM: 0, progress: 1 }
+      const remainingM = routeLength(asset, route.slice(index))
+      steering.set(asset.id, bearingTo(asset.lat, asset.lon, next.lat, next.lon))
+      const total = task.routeLengthM || remainingM || 1
+      return { ...task, routeIndex: index, remainingM, progress: Math.max(0, Math.min(1, 1 - remainingM / total)) }
+    }
     if (task.spec.type === 'investigate') {
       // No destination means the track is gone: dropped for going unseen too long.
       if (!to || remainingM === null) {

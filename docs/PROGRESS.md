@@ -3,7 +3,7 @@
 The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
-**Now:** Roadmap item 3, tasking. Steps 1–4 done; next: step 5, Search a zone.
+**Now:** Roadmap item 3, tasking. Steps 1–5 done; next: step 6, Stop, refusal and failure reasons.
 
 ---
 
@@ -13,7 +13,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 | - | ---- | ---- | ------ |
 | 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
 | 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | ✅ Done (6/6) |
-| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./TASKING_PLAN.md) | 🔨 In progress (4/6) |
+| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./TASKING_PLAN.md) | 🔨 In progress (5/6) |
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | — | Not started |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
 | 6 | Media (thumbnails, live video) | — | Not started |
@@ -31,7 +31,7 @@ Benchmark scorecard: **✅ 6 · 🟡 20 · ❌ 38** of 64 (as of roadmap item 2)
 | 2 | The New Task menu (schema-driven) | ✅ | `3526019` |
 | 3 | Orbit | ✅ | `74f03b2` |
 | 4 | Investigate a track | ✅ | `9decf98` |
-| 5 | Search a zone | | |
+| 5 | Search a zone | ✅ | (this commit) |
 | 6 | Stop, refusal, failure reasons; scorecard | | |
 
 ## Item 2 — Zones and breach alerts ✅

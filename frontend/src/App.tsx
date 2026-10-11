@@ -75,6 +75,15 @@ export default function App() {
 
   const select = useCallback(
     (id: string | null) => {
+      // While a Search order waits for its zone, a click that lands on a zone is the answer.
+      if (tasking?.type === 'search') {
+        const zone = zones.find((z) => z.id === id)
+        if (zone) {
+          setWorld((w) => assignTask(w, tasking.assetId, { type: 'search', zoneId: zone.id, zoneName: zone.name }))
+          setTasking(null)
+          return
+        }
+      }
       // While an Investigate order waits for its track, a click on a track is the answer.
       if (tasking?.type === 'investigate') {
         const track = tracks.find((t) => t.id === id)
@@ -90,7 +99,7 @@ export default function App() {
       setSelectedId(id)
       setTasking(null) // tasking belongs to one asset; changing asset abandons it
     },
-    [tasking, tracks, assets],
+    [tasking, tracks, assets, zones],
   )
 
   // From a track's panel: send this asset to investigate the selected track.
@@ -219,7 +228,9 @@ export default function App() {
               tasking
                 ? TASK_DEFS[tasking.type].target === 'track'
                   ? `Click the track ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} should investigate`
-                  : `Click where ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} ${TASK_DEFS[tasking.type].ask ?? 'should go'}`
+                  : TASK_DEFS[tasking.type].target === 'zone'
+                    ? `Click the zone ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} should search`
+                    : `Click where ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} ${TASK_DEFS[tasking.type].ask ?? 'should go'}`
                 : ''
             }
             onPickObjective={pickObjective}

@@ -43,7 +43,7 @@ import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
 import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { advance } from '../data/geo'
+import { advance, metresBetween } from '../data/geo'
 import { destination, isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
@@ -659,6 +659,66 @@ export default function MapView({
       for (const task of live.current.tasks) {
         if (!isActive(task)) continue
         const asset = live.current.assets.find((a) => a.id === task.assetId)
+        if (asset && task.spec.type === 'search' && task.route?.length) {
+          // The legs still to fly, faintly, on the terrain under them: from the asset along the
+          // pattern's remaining legs, sampled every ~200 m so the line follows the relief.
+          seen.add(task.id)
+          const index = task.routeIndex ?? 0
+          const legs = task.route.slice(index)
+          if (!legs.length) continue
+          const path = [{ lat: asset.lat, lon: asset.lon }]
+          for (const next of legs) {
+            const prev = path[path.length - 1]
+            const steps = Math.max(1, Math.ceil(metresBetween(prev.lat, prev.lon, next.lat, next.lon) / 200))
+            for (let k = 1; k <= steps; k++) {
+              path.push({ lat: prev.lat + ((next.lat - prev.lat) * k) / steps, lon: prev.lon + ((next.lon - prev.lon) * k) / steps })
+            }
+          }
+          const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
+          const line = path.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, (groundAt(p.lat, p.lon) ?? fallback) + drawHeight(8)))
+          const text = `${task.name} · Search ${Math.round((task.progress ?? 0) * 100)}%
+${TASK_STATUS_LABEL[task.status]}`
+          const signature = `${asset.lon} ${asset.lat} ${task.status} ${index} ${text}`
+          const existing = taskEntities.get(task.id)
+          if (existing?.signature === signature) continue
+          changed = true
+          const labelAt = line[Math.min(line.length - 1, 1)]
+          if (!existing) {
+            const stake = viewer.entities.add({
+              id: `objective-${task.id}`,
+              polyline: {
+                positions: line,
+                width: 1.5,
+                arcType: ArcType.NONE,
+                material: new PolylineDashMaterialProperty({ color: OBJECTIVE_COLOR.withAlpha(0.55), dashLength: 10 }),
+                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+              },
+            })
+            const label = viewer.entities.add({
+              id: `objective-label-${task.id}`,
+              position: labelAt,
+              label: {
+                text,
+                font: '11px monospace',
+                style: LabelStyle.FILL_AND_OUTLINE,
+                outlineWidth: 2,
+                outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
+                fillColor: Color.fromCssColorString('#e5e5ea'),
+                verticalOrigin: VerticalOrigin.BOTTOM,
+                pixelOffset: new Cartesian2(0, -6),
+                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+              },
+            })
+            taskEntities.set(task.id, { stake, label, leg: null, signature })
+            continue
+          }
+          if (existing.stake.polyline) existing.stake.polyline.positions = line as never
+          existing.label.position = labelAt as never
+          if (existing.label.label) existing.label.label.text = text as never
+          existing.signature = signature
+          continue
+        }
         if (asset && task.spec.type === 'orbit') {
           // An orbit is a ring on the terrain with its label on the far side, not a stake and leg.
           const { center, radiusM } = task.spec

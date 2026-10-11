@@ -37,6 +37,7 @@ export default function DetailPanel({ asset, task, picking, onOrder, onCancel }:
     rows.push(['Order', TASK_DEFS[task.spec.type].label])
     const target = targetLabel(task.spec)
     if (target) rows.push(['Target', target])
+    if (task.progress !== undefined) rows.push(['Progress', `${Math.round(task.progress * 100)}%`])
     if (task.error) rows.push(['Reason', task.error.message])
     rows.push([task.name, TASK_STATUS_LABEL[task.status]])
     if (task.remainingM !== null) rows.push(['Remaining', `${(task.remainingM / 1000).toFixed(1)} km`])
