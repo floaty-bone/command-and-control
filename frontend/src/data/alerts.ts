@@ -1,0 +1,123 @@
+import type { Asset } from './assets'
+import { DISPOSITION_LABEL, type Disposition } from './disposition'
+import type { Track } from './tracks'
+import { contains, ZONE_KIND_LABEL, type Zone } from './zones'
+
+/** Lattice's `Alert.level`, in aviation CAS order: warning demands action, advisory is just to know. */
+export type AlertLevel = 'advisory' | 'caution' | 'warning'
+
+export const ALERT_LEVEL_LABEL: Record<AlertLevel, string> = {
+  advisory: 'Advisory',
+  caution: 'Caution',
+  warning: 'Warning',
+}
+
+const RANK: Record<AlertLevel, number> = { advisory: 0, caution: 1, warning: 2 }
+
+/**
+ * A zone rule being broken by one asset or track — Lattice's `health.activeAlerts` entry. Active
+ * while `clearedAt` is null; it clears itself the tick the condition stops, as Lattice's do.
+ */
+export interface Alert {
+  id: string
+  level: AlertLevel
+  zoneId: string
+  /** The asset or track breaking the rule. */
+  subjectId: string
+  message: string
+  raisedAt: number
+  clearedAt: number | null
+  /** The operator has seen it: it stops demanding attention but stays listed until it clears. */
+  acknowledged: boolean
+}
+
+export const isActive = (a: Alert) => a.clearedAt === null
+
+/** Cleared alerts kept as history, most recent first, so the list shows what just happened. */
+const HISTORY = 50
+
+/** A watch zone's alert level for a track inside it, by what the track is thought to be. */
+const WATCH_LEVEL: Partial<Record<Disposition, AlertLevel>> = {
+  hostile: 'warning',
+  suspicious: 'warning',
+  unknown: 'caution',
+  pending: 'caution',
+  neutral: 'advisory',
+  // Friendly and assumed friendly in a watch zone are no cause for alarm.
+}
+
+/** Every rule being broken right now, keyed by zone and subject. */
+function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
+  const found = new Map<string, Pick<Alert, 'level' | 'zoneId' | 'subjectId' | 'message'>>()
+  const add = (zone: Zone, subjectId: string, level: AlertLevel, message: string) =>
+    found.set(`${zone.id}|${subjectId}`, { level, zoneId: zone.id, subjectId, message })
+
+  for (const zone of zones) {
+    const kind = ZONE_KIND_LABEL[zone.kind].toLowerCase()
+    if (zone.kind === 'keepOut' || zone.kind === 'keepIn') {
+      for (const a of assets) {
+        const inside = contains(zone, a.lat, a.lon)
+        if (zone.kind === 'keepOut' && inside) add(zone, a.id, 'warning', `${a.callsign} inside ${kind} ${zone.name}`)
+        if (zone.kind === 'keepIn' && !inside) add(zone, a.id, 'caution', `${a.callsign} left ${kind} ${zone.name}`)
+      }
+    }
+    if (zone.kind === 'watch') {
+      // A stale track still counts: its last known position is inside. A dropped one is gone.
+      for (const t of tracks) {
+        const level = WATCH_LEVEL[t.disposition]
+        if (!level || !contains(zone, t.lat, t.lon)) continue
+        const who = DISPOSITION_LABEL[t.disposition].toLowerCase()
+        add(zone, t.id, level, `${t.name} (${who}) in ${kind} zone ${zone.name}`)
+      }
+    }
+    // Loiter zones are places, not rules: nothing to break.
+  }
+  return found
+}
+
+/**
+ * One evaluation of every zone rule against where everything is now: raises an alert for each new
+ * breach, re-levels one whose subject has been reclassified, and clears the ones that have
+ * stopped. Escalation un-acknowledges, so a track that turns out hostile can't hide behind the
+ * caution the operator already dismissed.
+ */
+export function evaluate(
+  alerts: Alert[],
+  raised: number,
+  zones: Zone[],
+  assets: Asset[],
+  tracks: Track[],
+  time: number,
+): { alerts: Alert[]; alertsRaised: number } {
+  const now = breaches(zones, assets, tracks)
+  let count = raised
+  const active: Alert[] = []
+  const cleared: Alert[] = []
+
+  for (const a of alerts) {
+    if (!isActive(a)) {
+      cleared.push(a)
+      continue
+    }
+    const key = `${a.zoneId}|${a.subjectId}`
+    const breach = now.get(key)
+    if (!breach) {
+      cleared.push({ ...a, clearedAt: time })
+      continue
+    }
+    now.delete(key) // handled: still breaking the same rule
+    if (breach.level === a.level && breach.message === a.message) {
+      active.push(a)
+      continue
+    }
+    const escalated = RANK[breach.level] > RANK[a.level]
+    active.push({ ...a, level: breach.level, message: breach.message, acknowledged: a.acknowledged && !escalated })
+  }
+  for (const breach of now.values()) {
+    count += 1
+    active.push({ id: `alert-${count}`, ...breach, raisedAt: time, clearedAt: null, acknowledged: false })
+  }
+  // Most recently cleared first, so trimming the history drops the oldest.
+  cleared.sort((x, y) => (y.clearedAt ?? 0) - (x.clearedAt ?? 0))
+  return { alerts: [...active, ...cleared.slice(0, HISTORY)], alertsRaised: count }
+}

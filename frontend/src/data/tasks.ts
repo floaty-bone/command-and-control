@@ -1,3 +1,4 @@
+import { evaluate, type Alert } from './alerts'
 import { CRUISE_KNOTS, stepAssets, type Asset } from './assets'
 import { stepContacts, type Contact } from './contacts'
 import { bearingTo, metresBetween } from './geo'
@@ -55,6 +56,10 @@ export interface World {
   tracksOpened: number
   /** Operator-drawn areas: keep-in, keep-out, watch and loiter. */
   zones: Zone[]
+  /** Zone rules being broken now, then recently cleared ones. */
+  alerts: Alert[]
+  /** Alerts raised so far, for unique ids, on the same pattern as `issued`. */
+  alertsRaised: number
 }
 
 export const isActive = (t: Task) => t.status !== 'complete'
@@ -146,5 +151,7 @@ export function stepWorld(world: World, dt: number): World {
   const moved = stepAssets(ordered, dt)
   const contacts = stepContacts(world.contacts, dt)
   const sensed = sense(world.tracks, world.tracksOpened, contacts, moved, time)
-  return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed }
+  // Then the rules, against where everything is after this tick's move and sweep.
+  const alerted = evaluate(world.alerts, world.alertsRaised, world.zones, moved, sensed.tracks, time)
+  return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed, ...alerted }
 }

@@ -78,7 +78,7 @@ up). Labels hang at each zone's northernmost point.
 26–34 s, CHARLIE-3 at 116–185 s; assets leave AO at 39, 60, 156, 329 and 381 s). While terrain is still streaming,
 outlines can show brief spikes until the next re-sample.
 
-### Step 2 — Containment and the alert engine (headless)
+### Step 2 — Containment and the alert engine (headless) ✅
 
 - `data/alerts.ts`: `Alert` {id, level, zoneId, subjectId, message, raisedAt, clearedAt, acknowledged} and a pure
   `evaluate(alerts, zones, assets, tracks, time)` implementing the rules above: raise, re-level, clear.
@@ -86,6 +86,23 @@ outlines can show brief spikes until the next re-sample.
 - Verified headless like tracks were: run 15 simulated minutes and print the alert timeline.
 
 *Done when:* the expected alerts raise and clear on schedule in the headless run. Nothing new is drawn yet.
+
+*Verified* headless over 15 simulated minutes, with 11 alerts:
+
+```
+t=26  RAISE   WARNING "ALPHA-1 inside keep-out NO-GO"          → CLEAR t=34 (8 s)
+t=39  RAISE   CAUTION "BRAVO-2 left keep-in AO"
+t=51  RAISE   CAUTION "ALPHA-1 left keep-in AO"
+t=74  RAISE   CAUTION "TRK-005 (unknown) in watch zone ROAD"   ← operator acknowledges
+t=80  RELEVEL caution→warning, ack=false "TRK-005 (hostile)…"  ← after classifying it hostile at t=79
+t=116 RAISE   WARNING "CHARLIE-3 inside keep-out NO-GO"        → CLEAR t=185 (69 s)
+t=144 CLEAR   TRK-005 (left ROAD)
+t=156 / 321 / 329  FOXTROT-6, CHARLIE-3, ECHO-5 left keep-in AO
+t=395… later tracks of the car and the pickup pass through ROAD, raising and clearing Cautions
+```
+
+*Consequence:* untasked assets drive off forever, so their keep-in Cautions never clear. That's the fleet-drift issue
+(see PROGRESS.md), now made visible rather than caused here.
 
 ### Step 3 — Alerts in the UI
 

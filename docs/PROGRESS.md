@@ -1,0 +1,63 @@
+# Progress
+
+The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
+step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
+
+**Now:** Roadmap item 2, Zones, step 3 of 6: alerts in the UI.
+
+---
+
+## Roadmap
+
+| # | Item | Plan | Status |
+| - | ---- | ---- | ------ |
+| 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
+| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | 🔨 In progress (2/6) |
+| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | — | Not started |
+| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | — | Not started |
+| 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
+| 6 | Media (thumbnails, live video) | — | Not started |
+| 7 | Connect to Lattice Sandboxes | — | Not started |
+
+Benchmark scorecard: **✅ 6 · 🟡 18 · ❌ 40** of 64 (as of roadmap item 1).
+
+---
+
+## Item 2 — Zones and breach alerts
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Zone model, seeded zones (AO, NO-GO, ROAD), drawn on the terrain | ✅ | `1926a35` |
+| 2 | Containment and the alert engine (headless) | ✅ | *(this commit)* |
+| 3 | Alerts in the UI (rail tab, badge, acknowledge, zone highlight, top bar) | 🔨 | |
+| 4 | Zones tab and zone details (rename, re-type, contents, delete) | | |
+| 5 | Drawing new zones (polygon, circle) | | |
+| 6 | Persistence and polish (localStorage, tasking guard, scorecard) | | |
+
+## Item 1 — Adversary picture ✅
+
+| Step | What | Commit |
+| ---- | ---- | ------ |
+| 1 | Disposition palette; fleet drawn as friendly | `08725a5` |
+| 2 | Simulated contacts, sensed into tracks | `08725a5` |
+| 3 | Tracks on the map (MIL-STD frames) | `08725a5` |
+| 4 | Tracks tab and track details; fly-to fix | `08725a5` |
+| 5 | Classify (operator override) | `1e37d14` |
+| 6 | Ageing: quality, stale, dropped | `eeb8bbc` |
+
+Also: removed the "Eastern Med" label (`4ab0d44`), the benchmark and plan docs (`0a5a660`, `41a2782`), and the
+scorecard update (`603e265`).
+
+---
+
+## Known issues and notes
+
+- **`npm run build` fails** on three pre-existing type errors: `disableDepthTestDistance` on polylines in
+  `MapView.tsx`, which the Cesium typings don't declare. Runtime is fine and lint is clean; the dev server works.
+- **Untasked assets drive off forever** in a straight line, so after a few minutes mostly DELTA-4 is still sensing,
+  and since zones step 2 every asset that leaves AO holds a keep-in Caution that never clears. Fix with "hold" /
+  "patrol" orders in item 3.
+- **Ground-clamped polylines don't draw** with this terrain provider plus vertical exaggeration, so zone outlines
+  are terrain-sampled polylines instead (see ZONES_PLAN step 1). They can spike briefly while terrain streams in.
+- **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
+  takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.

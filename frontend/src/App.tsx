@@ -32,6 +32,8 @@ export default function App() {
     tracks: [],
     tracksOpened: 0,
     zones: INITIAL_ZONES,
+    alerts: [],
+    alertsRaised: 0,
   })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Set while the operator is choosing an objective on the map, to the asset being tasked.
