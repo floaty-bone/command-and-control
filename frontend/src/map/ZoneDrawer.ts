@@ -13,6 +13,7 @@ import {
 } from 'cesium'
 import { advance, metresBetween } from '../data/geo'
 import { edgesCross, type LatLon, type ZoneShape } from '../data/zones'
+import type { GroundHeight } from './groundPick'
 
 export type DrawShape = 'polygon' | 'circle'
 
@@ -62,15 +63,18 @@ export class ZoneDrawer {
     if (pending === 0) this.rev++
   }
   private viewer: Viewer
+  private ground: GroundHeight
   private onStatus: (status: DrawStatus | null) => void
   private onDone: (shape: ZoneShape) => void
 
   constructor(
     viewer: Viewer,
+    ground: GroundHeight,
     onStatus: (status: DrawStatus | null) => void,
     onDone: (shape: ZoneShape) => void,
   ) {
     this.viewer = viewer
+    this.ground = ground
     this.onStatus = onStatus
     this.onDone = onDone
   }
@@ -211,7 +215,7 @@ export class ZoneDrawer {
 
   /** The ground height at a point (as drawn, exaggerated), or `fallback` where terrain hasn't loaded. */
   private groundAt(p: LatLon, fallback: number) {
-    return this.viewer.scene.globe.getHeight(Cartographic.fromDegrees(p.lon, p.lat)) ?? fallback
+    return this.ground(p.lat, p.lon) ?? fallback
   }
 
   /** The edge a→b as ground points every ~40 m, excluding b (the next edge starts there). */

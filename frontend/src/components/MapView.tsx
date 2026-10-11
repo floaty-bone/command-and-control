@@ -52,7 +52,7 @@ import { warmTileCache } from '../map/prefetch'
 import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DrawShape, type DrawStatus } from '../map/ZoneDrawer'
-import { groundPick } from '../map/groundPick'
+import { groundPick, type GroundHeight } from '../map/groundPick'
 import { ALERT_COLOR, DISPOSITION_COLOR } from '../lib/tokens'
 import './MapView.css'
 
@@ -317,13 +317,49 @@ export default function MapView({
     scene.globe.enableLighting = false
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
-    if (basemap?.terrain) {
-      scene.terrainProvider = new TerrariumTerrainProvider(
-        basemap.terrain.tileUrl,
-        basemap.terrain.maxZoom,
-        basemap.terrain.credit,
-      ) as unknown as TerrainProvider
+    const terrain = basemap?.terrain
+      ? new TerrariumTerrainProvider(basemap.terrain.tileUrl, basemap.terrain.maxZoom, basemap.terrain.credit)
+      : null
+    if (terrain) scene.terrainProvider = terrain as unknown as TerrainProvider
+    /**
+     * Height of the ground as drawn (exaggerated) at a point, or undefined until its tile has
+     * streamed in. Everything placed on the ground goes through this, never `globe.getHeight`:
+     * see TerrariumTerrainProvider.heightAt for why that one is far too slow to call in bulk.
+     */
+    const groundAt: GroundHeight = (lat, lon) => {
+      if (!terrain) return 0
+      const h = terrain.heightAt(lat, lon)
+      return h === undefined ? undefined : h * EXAGGERATION
     }
+    // Cesium asks the globe for heights itself too: the ground under the camera on every frame the
+    // camera moves, and again whenever an entity changes. Each of those was the same multi-
+    // millisecond mesh ray-cast; answering from the heightmaps gives the same height for free.
+    if (terrain) {
+      scene.globe.getHeight = (c: Cartographic) =>
+        groundAt(CesiumMath.toDegrees(c.latitude), CesiumMath.toDegrees(c.longitude))
+    }
+    // It also keeps heights current as the terrain refines (the ground under the camera, above
+    // all), by mesh-picking every newly loaded tile inside the render pass: the same cost again,
+    // and the 20-40 ms hitches left while zooming. Nothing here is clamped to the ground by
+    // Cesium, so those requests are answered from the heightmaps whenever tiles land instead.
+    const heightWatchers = new Set<{ at: Cartographic; callback: (c: Cartographic) => void }>()
+    if (terrain) {
+      ;(scene as unknown as { updateHeight: unknown }).updateHeight = (
+        at: Cartographic,
+        callback: (c: Cartographic) => void,
+      ) => {
+        const watcher = { at: Cartographic.clone(at), callback }
+        heightWatchers.add(watcher)
+        return () => heightWatchers.delete(watcher)
+      }
+    }
+    const refreshWatchers = () => {
+      for (const { at, callback } of heightWatchers) {
+        const h = groundAt(CesiumMath.toDegrees(at.latitude), CesiumMath.toDegrees(at.longitude))
+        if (h !== undefined) callback(new Cartographic(at.longitude, at.latitude, h))
+      }
+    }
+    scene.globe.tileLoadProgressEvent.addEventListener(refreshWatchers)
     // scene.light no longer touches the globe (lit evenly above), but it still lights the fleet's
     // 3D bodies. It follows the camera's bearing from a fixed height above the local horizon, so
     // an asset is lit from the viewer's side whatever angle you come at it from and never turns
@@ -423,7 +459,7 @@ export default function MapView({
     scene.fog.screenSpaceErrorFactor = 4
     camera.setView(HOME_VIEW)
 
-    drawer.current = new ZoneDrawer(viewer, setDrawStatus, (shape) => live.current.onDrawn(shape))
+    drawer.current = new ZoneDrawer(viewer, groundAt, setDrawStatus, (shape) => live.current.onDrawn(shape))
 
     // --- Three.js overlay -------------------------------------------------
     const overlay = new MarkerOverlay(overlayRef.current!)
@@ -439,23 +475,19 @@ export default function MapView({
 
     // The globe is drawn with verticalExaggeration, which Cesium bakes into the terrain meshes
     // but not into entities, so every asset height needs the same scaling or it sinks into the
-    // ground. (globe.getHeight picks that mesh, so it already comes back exaggerated.)
+    // ground. (groundAt already comes back exaggerated, like the mesh.)
     const drawHeight = (metres: number) => metres * EXAGGERATION
 
     /** Exaggerated height of the terrain under an asset, or undefined if it hasn't streamed in. */
-    const surfaceUnder = (a: Asset) => {
-      Cartographic.fromDegrees(a.lon, a.lat, 0, cartoScratch)
-      return scene.globe.getHeight(cartoScratch)
-    }
+    const surfaceUnder = (a: Asset) => groundAt(a.lat, a.lon)
 
-    // Where each asset is drawn, resolved once per update rather than per frame: sampling the
-    // terrain is a ray/mesh pick, and the fleet only moves as often as the simulation ticks.
+    // Where each asset is drawn, resolved once per update rather than per frame: the fleet only
+    // moves as often as the simulation ticks.
     // Ground vehicles ride the surface — their own altitude would bury them as they drive, since
     // the terrain here climbs from 3000 m to nearly 4000 m within a kilometre.
     const heights = new Map<string, number>()
-    // Exaggerated terrain height under each asset, from the same single pick that resolves its
-    // draw height — the altitude poles need it too, and sampling it twice per tick per asset was
-    // two ray/mesh intersections where one does.
+    // Exaggerated terrain height under each asset, from the same sample that resolves its draw
+    // height — the altitude poles need it too.
     const grounds = new Map<string, number>()
     // What each asset last had drawn. Anything whose position, heading, status and height are all
     // unchanged needs no entity writes at all: re-assigning a polyline's positions or a cylinder's
@@ -479,7 +511,7 @@ export default function MapView({
       }
       // Tracks need only a height to project from: they are screen-space symbols, with no 3D
       // entities to keep in sync. Ground contacts sit on the terrain, airborne ones at their own
-      // altitude; one pick per track per tick, on the same terms as the assets above.
+      // altitude.
       trackHeights.clear()
       for (const t of live.current.tracks) {
         const ground = isAirborne(t.platform) ? undefined : groundAt(t.lat, t.lon)
@@ -491,7 +523,6 @@ export default function MapView({
 
     const scratch = new Cartesian3()
     const winScratch = new Cartesian2()
-    const cartoScratch = new Cartographic()
     const boundsScratch = new BoundingSphere()
     const occluder = new EllipsoidalOccluder(Ellipsoid.WGS84, Cartesian3.ZERO)
     let projected: { id: string; x: number; y: number }[] = []
@@ -622,7 +653,7 @@ export default function MapView({
     let trajectorySettled = false
     const syncTrajectory = () => {
       if (!a1Start || !trajectoryRoute || trajectorySettled) return
-      const startGround = scene.globe.getHeight(Cartographic.fromDegrees(a1Start.lon, a1Start.lat, 0, cartoScratch))
+      const startGround = groundAt(a1Start.lat, a1Start.lon)
       const startGroundTrue = startGround !== undefined ? startGround / EXAGGERATION : 3000
       trajectorySettled = startGround !== undefined
       const clearanceTrue = a1Start.alt - startGroundTrue
@@ -668,25 +699,8 @@ export default function MapView({
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
     const taskEntities = new Map<string, { stake: Entity; label: Entity; leg: Entity | null; signature: string; epoch?: number }>()
     // Bumped whenever the globe finishes loading tiles, i.e. whenever heights may have changed.
-    // Anything that samples terrain for a static shape (an orbit ring, a search pattern's legs)
-    // re-samples only then, not on every one-second tick.
+    // A static shape on the terrain (an orbit ring) is rebuilt only then, not on every tick.
     let terrainEpoch = 0
-    const legHeights = new Map<string, number | undefined>()
-    let legEpoch = -1
-    const groundCached = (lat: number, lon: number) => {
-      if (legEpoch !== terrainEpoch || legHeights.size > 20000) {
-        legHeights.clear()
-        legEpoch = terrainEpoch
-      }
-      const key = `${lat.toFixed(6)},${lon.toFixed(6)}`
-      if (legHeights.has(key)) return legHeights.get(key)
-      const h = groundAt(lat, lon)
-      legHeights.set(key, h)
-      return h
-    }
-    /** Exaggerated terrain height at a point, or undefined until its tile has streamed in. */
-    const groundAt = (lat: number, lon: number) =>
-      scene.globe.getHeight(Cartographic.fromDegrees(lon, lat, 0, cartoScratch))
     /** Returns whether anything was actually drawn differently, so an idle fleet costs no frame. */
     const syncTasks = () => {
       const seen = new Set<string>()
@@ -716,7 +730,7 @@ export default function MapView({
             }
           }
           const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
-          const line = path.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, (groundCached(p.lat, p.lon) ?? fallback) + drawHeight(8)))
+          const line = path.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, (groundAt(p.lat, p.lon) ?? fallback) + drawHeight(8)))
           const text = `${task.name} · Search ${Math.round((task.progress ?? 0) * 100)}%
 ${TASK_STATUS_LABEL[task.status]}`
           const signature = `${asset.lon} ${asset.lat} ${task.status} ${index} ${text}`
@@ -1220,14 +1234,14 @@ ${TASK_STATUS_LABEL[task.status]}`
       // Drawing a zone: every click is a corner (or the centre, or the radius) on the ground.
       if (live.current.drawing) {
         const ray = camera.getPickRay(e.position)
-        const hit = ray && groundPick(scene, ray)
+        const hit = ray && groundPick(scene, ray, groundAt)
         if (hit) drawer.current?.click(e.position, hit)
         return
       }
       // Choosing an objective: the click names a point on the ground, not an asset.
       if (live.current.picking) {
         const ray = camera.getPickRay(e.position)
-        const hit = ray && groundPick(scene, ray)
+        const hit = ray && groundPick(scene, ray, groundAt)
         if (!hit) return
         const c = Cartographic.fromCartesian(hit)
         live.current.onPickObjective(CesiumMath.toDegrees(c.latitude), CesiumMath.toDegrees(c.longitude))
@@ -1246,7 +1260,7 @@ ${TASK_STATUS_LABEL[task.status]}`
       // smallest wins, so a zone drawn inside AO can still be picked rather than AO every time.
       if (!best) {
         const ray = camera.getPickRay(e.position)
-        const hit = ray && groundPick(scene, ray)
+        const hit = ray && groundPick(scene, ray, groundAt)
         if (hit) {
           const c = Cartographic.fromCartesian(hit)
           const lat = CesiumMath.toDegrees(c.latitude)
@@ -1266,7 +1280,7 @@ ${TASK_STATUS_LABEL[task.status]}`
       if (moving || now - lastPick < 60) return
       lastPick = now
       const ray = camera.getPickRay(e.endPosition)
-      const hit = ray && groundPick(scene, ray)
+      const hit = ray && groundPick(scene, ray, groundAt)
       // The same pick drives the draft's rubber band, so drawing costs no extra terrain picks.
       if (live.current.drawing) drawer.current?.move(hit ?? null)
       if (!hit) return setCursor(null)
@@ -1285,6 +1299,7 @@ ${TASK_STATUS_LABEL[task.status]}`
       handler.destroy()
       removePostRender()
       scene.globe.tileLoadProgressEvent.removeEventListener(onTiles)
+      scene.globe.tileLoadProgressEvent.removeEventListener(refreshWatchers)
       removePostUpdate()
       removePreRender()
       drawOverlay.current = null
