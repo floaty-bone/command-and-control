@@ -1,6 +1,7 @@
 import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
-import { DISPOSITION_LABEL } from '../data/disposition'
+import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
+import FrameIcon from './FrameIcon'
 import { ago, isHeld, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import './DetailPanel.css'
@@ -11,13 +12,17 @@ interface Props {
   assets: Asset[]
   /** Simulation clock, for first/last-seen ages. */
   time: number
+  onClassify: (disposition: Disposition) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time }: Props) {
+export default function TrackDetail({ track: t, assets, time, onClassify }: Props) {
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
   const rows: [string, string][] = [
     ['Disposition', DISPOSITION_LABEL[t.disposition]],
+    // When an operator decided it, Lattice-override style. Sensing never classifies, so there's no
+    // "by whom" to show: it was the operator, or it hasn't happened.
+    ['Classified', t.classifiedAt === null ? 'Not yet' : ago(time, t.classifiedAt)],
     ['Platform', PLATFORM_LABEL[t.platform]],
     ['Position', `${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`],
   ]
@@ -50,6 +55,23 @@ export default function TrackDetail({ track: t, assets, time }: Props) {
           </div>
         ))}
       </dl>
+      <div className="inspector__actions inspector__actions--stacked">
+        <span className="section-label">Classify</span>
+        <div className="segmented segmented--fill" role="group" aria-label="Classify track">
+          {CLASSIFY_OPTIONS.map((d) => (
+            <button
+              key={d}
+              className="btn"
+              aria-label={DISPOSITION_LABEL[d]}
+              title={DISPOSITION_LABEL[d]}
+              aria-pressed={t.disposition === d}
+              onClick={() => onClassify(d)}
+            >
+              <FrameIcon disposition={d} />
+            </button>
+          ))}
+        </div>
+      </div>
     </aside>
   )
 }

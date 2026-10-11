@@ -99,11 +99,18 @@ Selecting a track still shows the empty detail panel until step 4.
 *Verified* in the browser: tab and badge, list, selecting from the list (cage, details, camera framing), and asset
 fly-to.
 
-### Step 5 — Classify (operator override)
+### Step 5 — Classify (operator override) ✅
 
-- In a track's detail panel, a compact segmented control: **Hostile · Suspicious · Unknown · Neutral · Friendly**.
-- Classifying recolours the track everywhere at once. It's recorded as an operator override (who/when) so later
-  sensing doesn't overwrite it, which is the same rule as a Lattice override beating the publisher.
+- In a track's detail panel, a **Classify** segmented control: **Hostile · Suspicious · Unknown · Neutral ·
+  Friendly**. Each segment is the MIL-STD frame itself in its colour (label on hover), so the control shows exactly
+  the symbol it will put on the map.
+- Classifying recolours and reshapes the track everywhere at once: map, list dot, panel. It's recorded
+  (`classifiedAt`, shown as "Classified 3 s ago") and sensing never touches disposition, which is the same rule as a
+  Lattice override beating the publisher.
+- The frame-shape mapping moved to `data/disposition.ts`, shared by the map (Three.js) and the icon (SVG).
+
+*Verified* in the browser: Unknown → Hostile → Neutral on one track. The change holds through later sensor sweeps,
+and the control fits a narrow (≈200 px) panel.
 
 ### Step 6 — Ageing: quality, staleness, expiry
 

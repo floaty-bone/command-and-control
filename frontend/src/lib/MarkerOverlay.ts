@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Disposition } from '../data/disposition'
+import { FRAME, type Disposition, type Frame } from '../data/disposition'
 import { COLORS, DISPOSITION_COLOR } from './tokens'
 
 export interface ProjectedTrack {
@@ -11,22 +11,6 @@ export interface ProjectedTrack {
   moving: boolean
   disposition: Disposition
   selected: boolean
-}
-
-/**
- * MIL-STD-2525 frame shapes, which carry disposition by outline alone — so a track still reads
- * correctly to anyone who can't tell the colours apart. Suspicious shares hostile's diamond, and
- * pending shares unknown's quatrefoil, as the standard has them.
- */
-type Frame = 'circle' | 'diamond' | 'square' | 'quatrefoil'
-const FRAME: Record<Disposition, Frame> = {
-  friendly: 'circle',
-  assumedFriendly: 'circle',
-  neutral: 'square',
-  suspicious: 'diamond',
-  hostile: 'diamond',
-  unknown: 'quatrefoil',
-  pending: 'quatrefoil',
 }
 
 const TRACK_R = 9 // px: nominal frame radius

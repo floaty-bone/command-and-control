@@ -11,7 +11,8 @@ import TrackDetail from './components/TrackDetail'
 import { INITIAL_ASSETS } from './data/assets'
 import { INITIAL_CONTACTS } from './data/contacts'
 import { assignTask, isActive, stepWorld, taskFor, type World } from './data/tasks'
-import { isHeld } from './data/tracks'
+import { classify, isHeld } from './data/tracks'
+import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
 import './components/ui.css'
@@ -83,6 +84,12 @@ export default function App() {
     [tasking],
   )
 
+  const classifySelected = useCallback(
+    (disposition: Disposition) =>
+      setWorld((w) => (selectedId ? { ...w, tracks: classify(w.tracks, selectedId, disposition, w.time) } : w)),
+    [selectedId],
+  )
+
   const selected = assets.find((a) => a.id === selectedId) ?? null
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
 
@@ -135,7 +142,7 @@ export default function App() {
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
           {selectedTrack ? (
-            <TrackDetail track={selectedTrack} assets={assets} time={time} />
+            <TrackDetail track={selectedTrack} assets={assets} time={time} onClassify={classifySelected} />
           ) : (
             <DetailPanel
               asset={selected}

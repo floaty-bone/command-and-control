@@ -84,3 +84,30 @@
   flex: 1;
   height: 30px;
 }
+/* A labelled control rather than a lone button: label above, control full width below. */
+.inspector__actions--stacked {
+  flex-direction: column;
+  gap: var(--s2);
+}
+.inspector__actions--stacked .btn {
+  height: 28px;
+}
+
+/* A segmented control stretched to its container, options sharing the width equally. Doubled
+   class: this file loads before ui.css, so at equal specificity `.segmented .btn`'s padding would
+   win and set a floor on each option's width that a narrow panel can't fit. */
+.segmented.segmented--fill {
+  display: flex;
+}
+.segmented.segmented--fill .btn {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+.frame-icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}

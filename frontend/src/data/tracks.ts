@@ -16,6 +16,11 @@ export interface Track {
   contactId: string
   platform: Platform
   disposition: Disposition
+  /**
+   * Simulation seconds when an operator last set `disposition`, or null if never — the record of a
+   * Lattice override. Sensing never touches disposition, so a classification always stands.
+   */
+  classifiedAt: number | null
   /** Last sensed position and motion; frozen while nothing holds the track. */
   lat: number
   lon: number
@@ -40,6 +45,10 @@ export const ago = (now: number, then: number) => {
   if (s < 2) return 'now'
   return s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ago`
 }
+
+/** An operator's call on who a track belongs to. */
+export const classify = (tracks: Track[], id: string, disposition: Disposition, time: number) =>
+  tracks.map((t) => (t.id === id ? { ...t, disposition, classifiedAt: time } : t))
 
 /**
  * One sensor sweep: every contact inside some asset's sensor range opens or refreshes its track.
@@ -80,6 +89,7 @@ export function sense(
       contactId: c.id,
       platform: c.platform,
       disposition: 'unknown',
+      classifiedAt: null,
       firstSeen: time,
       hits: 1,
       ...seen,
