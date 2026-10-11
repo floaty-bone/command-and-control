@@ -150,7 +150,7 @@ and a click inside AO produced TASK-007 · Search at 2%. Note the seeded contact
 sensors before any search starts, so "tracks appear along the way" only shows for a contact outside the sensors'
 current reach; the sensing itself is unchanged.
 
-### Step 6 — Stop, refusal, and failure reasons
+### Step 6 — Stop, refusal, and failure reasons ✅
 
 - **Stop** on a live order (in the asset panel and on its task row). A continuous order ends **Complete**. A finite one
   is **Cancelled**: at once if it hasn't been sent yet, otherwise the asset accepts or refuses on its next tick.
@@ -163,6 +163,19 @@ current reach; the sensing itself is unchanged.
 
 *Done when:* Stop works for both kinds of order, ECHO-5 refuses a Move to with its reason, and every terminal state
 reads clearly.
+
+*As built:* `stopTask` in `data/tasks.ts`. `rejected` and `cancelled` join `failed` as terminal statuses with an
+`error {code, message}`. A refused order is recorded as Rejected and never starts, so what the asset was doing
+carries on. A refused cancel leaves the order running with a `note`. While a stop awaits the asset's answer the
+status reads "Cancelling". Stop is on the asset panel beside Retask, and on the selected row of the task list (a
+button on every row squeezed the order names out). With no live order, the asset panel keeps the last failed,
+rejected or cancelled order and its reason until something replaces it.
+
+*Verified:* headless, stopping Hold completed it at once; stopping an executing Move to cancelled it on the next
+tick; stopping one not yet sent cancelled it immediately; ECHO-5 (battery 23%) rejected a Move to with "Battery 23%:
+returning to base only" while its Return to base kept running, and refused to cancel that with "Cancel refused:
+battery 23%, returning to base". In the browser the Move to showed as TASK-007 Rejected with the reason in amber,
+and Stop sat beside Retask. Scorecard: ✅ 13 · 🟡 20 · ❌ 31.
 
 ---
 

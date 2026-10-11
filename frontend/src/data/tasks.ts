@@ -97,6 +97,20 @@ const routeLength = (from: LatLon, route: LatLon[]) => {
 /** How close a ground vehicle closes on a track it investigates, inside its sensor range so it keeps it. */
 const STANDOFF_M = 250
 
+/** Below this a battery can carry only an order to come home. */
+export const LOW_BATTERY = 25
+
+/** Why an asset won't take this order, or null if it will. Judged by the asset, not the planner. */
+export function refusal(asset: Asset, spec: TaskSpec): string | null {
+  if (asset.battery < LOW_BATTERY && spec.type !== 'returnToBase') {
+    return `Battery ${asset.battery}%: returning to base only`
+  }
+  return null
+}
+
+/** What an order's state reads as: "Cancelling" while a stop is awaiting the asset's answer. */
+export const statusLabel = (t: Task) => (t.cancelRequested && isActive(t) ? 'Cancelling' : TASK_STATUS_LABEL[t.status])
+
 /** Where the fleet returns to: one shared point inside AO, near the bottom of the valley. */
 export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
 
@@ -107,7 +121,7 @@ export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
  * that handshake an operator actually reads; "wilco" is the agent answering "will comply". An order
  * ends complete, or replaced when a newer one for the same asset supersedes it.
  */
-export type TaskStatus = 'created' | 'sent' | 'wilco' | 'executing' | 'complete' | 'failed' | 'replaced'
+export type TaskStatus = 'created' | 'sent' | 'wilco' | 'executing' | 'complete' | 'failed' | 'rejected' | 'cancelled' | 'replaced'
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   created: 'Created',
@@ -116,6 +130,8 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   executing: 'Executing',
   complete: 'Complete',
   failed: 'Failed',
+  rejected: 'Rejected',
+  cancelled: 'Cancelled',
   replaced: 'Replaced',
 }
 
@@ -137,7 +153,11 @@ export interface Task {
   /** Metres from the assignee to where it's going, refreshed each tick; null for an order with no destination. */
   remainingM: number | null
   /** Why it ended unsuccessfully: Lattice's `TaskError`. Set on a failed task. */
-  error?: { code: 'failed'; message: string }
+  error?: { code: 'failed' | 'rejected' | 'cancelled'; message: string }
+  /** The operator has asked it to stop and the asset has not answered yet. */
+  cancelRequested?: boolean
+  /** Something the operator should know about a live order, such as a refused cancel. */
+  note?: string
   /** A search's legs, in order, and which one the asset is flying to. */
   route?: LatLon[]
   routeIndex?: number
@@ -216,11 +236,44 @@ export function assignTask(world: World, assetId: string, spec: TaskSpec): World
     task.routeLengthM = routeLength(asset, task.route)
     task.remainingM = task.routeLengthM
   }
+  const why = asset && refusal(asset, spec)
+  if (why) {
+    // Refused: it never starts, and what the asset was already doing carries on.
+    return {
+      ...world,
+      tasks: [...world.tasks, { ...task, status: 'rejected', remainingM: null, error: { code: 'rejected', message: why } }],
+      issued,
+    }
+  }
   // The order it supersedes stays in history as replaced, so the operator can see it was overruled
   // rather than finding it gone.
   const tasks = world.tasks.map((t): Task => (t.assetId === assetId && isActive(t) ? { ...t, status: 'replaced' } : t))
   return { ...world, tasks: [...tasks, task], issued }
 }
+
+/**
+ * The operator stops whatever `assetId` is doing. A continuous order has no end of its own, so
+ * stopping it is the operator saying "done": it ends Complete (Lattice's CompleteRequest). A finite
+ * one is cancelled: at once if it hasn't gone out yet, otherwise as a request the asset answers on
+ * its next tick, accepting or refusing.
+ */
+export function stopTask(world: World, assetId: string): World {
+  const task = world.tasks.find((t) => t.assetId === assetId && isActive(t))
+  if (!task || task.cancelRequested) return world
+  const next = (): Task => {
+    if (TASK_DEFS[task.spec.type].continuous) return { ...task, status: 'complete', remainingM: task.remainingM }
+    if (task.status === 'created') {
+      return { ...task, status: 'cancelled', remainingM: null, error: { code: 'cancelled', message: 'Cancelled by operator' } }
+    }
+    return { ...task, cancelRequested: true, note: undefined }
+  }
+  const stopped = next()
+  return { ...world, tasks: world.tasks.map((t) => (t.id === task.id ? stopped : t)) }
+}
+
+/** The most recent order for an asset that ended without succeeding, so its reason can be read. */
+export const lastFailure = (tasks: Task[], assetId: string | null) =>
+  [...tasks].reverse().find((t) => t.assetId === assetId && t.error) ?? null
 
 /** The active task for an asset, if it has one. */
 export const taskFor = (tasks: Task[], assetId: string | null) =>
@@ -257,6 +310,14 @@ export function stepWorld(world: World, dt: number): World {
     if (!isActive(task)) return task
     const asset = byId.get(task.assetId)
     if (!asset) return task
+    if (task.cancelRequested) {
+      // The asset's answer to a stop: a low battery has to be brought home, so it declines to
+      // drop that order; anything else it accepts.
+      if (asset.battery < LOW_BATTERY && task.spec.type === 'returnToBase') {
+        return { ...task, cancelRequested: false, note: `Cancel refused: battery ${asset.battery}%, returning to base` }
+      }
+      return { ...task, status: 'cancelled', cancelRequested: false, error: { code: 'cancelled', message: 'Cancelled by operator' } }
+    }
     const to = destination(task.spec, world.tracks)
     const remainingM = to ? metresBetween(asset.lat, asset.lon, to.lat, to.lon) : null
     // The handshake stages keep the distance current without steering anything: the agent has the

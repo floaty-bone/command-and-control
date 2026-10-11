@@ -27,6 +27,8 @@ interface Props {
   drawing: boolean
   onNewZone: () => void
   onCancelDraw: () => void
+  /** Stop an asset's live order. */
+  onStop: (assetId: string) => void
 }
 
 const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks' }
@@ -47,6 +49,7 @@ export default function Sidebar({
   drawing,
   onNewZone,
   onCancelDraw,
+  onStop,
 }: Props) {
   // Alerts count what's going on now; cleared ones below are history, not a number to act on.
   const count = {
@@ -88,7 +91,7 @@ export default function Sidebar({
       {tab === 'alerts' && (
         <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} />
       )}
-      {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} />}
+      {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} />}
     </aside>
   )
 }

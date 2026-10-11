@@ -13,7 +13,7 @@ import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/
 import { addZone, contains, removeZone, renameZone, setZoneKind, zoneCenter, type ZoneKind, type ZoneShape } from './data/zones'
 import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
-import { assignTask, canInvestigate, initialWorld, isActive, ORBIT_RADIUS_M, stepWorld, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
+import { assignTask, canInvestigate, initialWorld, isActive, lastFailure, ORBIT_RADIUS_M, stepWorld, stopTask, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -163,6 +163,8 @@ export default function App() {
     [selectedId],
   )
 
+  const stopAsset = useCallback((assetId: string) => setWorld((w) => stopTask(w, assetId)), [])
+
   const classifySelected = useCallback(
     (disposition: Disposition) =>
       setWorld((w) => (selectedId ? { ...w, tracks: classify(w.tracks, selectedId, disposition, w.time) } : w)),
@@ -274,6 +276,7 @@ export default function App() {
             drawing={drawing !== null}
             onNewZone={startDrawing}
             onCancelDraw={cancelDrawing}
+            onStop={stopAsset}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
@@ -302,8 +305,10 @@ export default function App() {
               key={selected?.id ?? 'none'}
               asset={selected}
               task={taskFor(tasks, selectedId)}
+              failure={lastFailure(tasks, selectedId)}
               picking={tasking !== null}
               onOrder={startOrder}
+              onStop={() => selectedId && stopAsset(selectedId)}
               onCancel={cancelTasking}
             />
           )}

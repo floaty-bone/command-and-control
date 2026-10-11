@@ -1,7 +1,8 @@
 import type { Asset } from '../data/assets'
-import { isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task, type TaskStatus } from '../data/tasks'
+import { isActive, statusLabel, TASK_DEFS, type Task, type TaskStatus } from '../data/tasks'
+import './TaskPanel.css'
 
-/** Status dot: amber through the acknowledgement handshake, green once it is actually running, grey once over. */
+/** Status dot: amber through the handshake and for refusals and failures, green once running, grey once over. */
 const DOT: Record<TaskStatus, string> = {
   created: 'pending',
   sent: 'pending',
@@ -9,6 +10,8 @@ const DOT: Record<TaskStatus, string> = {
   executing: 'active',
   complete: 'done',
   failed: 'pending',
+  rejected: 'pending',
+  cancelled: 'done',
   replaced: 'done',
 }
 
@@ -20,9 +23,10 @@ interface Props {
   assets: Asset[]
   selectedId: string | null
   onSelect: (id: string) => void
+  onStop: (assetId: string) => void
 }
 
-export default function TaskPanel({ tasks, assets, selectedId, onSelect }: Props) {
+export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop }: Props) {
   if (!tasks.length) {
     return <p className="sidebar__empty">Select an asset, then New Task.</p>
   }
@@ -33,23 +37,41 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect }: Props
     <div className="sidebar__list">
       {ordered.map((t) => {
         const assignee = assets.find((a) => a.id === t.assetId)
+        const live = isActive(t)
+        // Waiting on the asset's answer to a stop: nothing more to ask of the operator.
+        // Offered on the selected row only: a button on every row squeezes the order's name out.
+        const stoppable = live && !t.cancelRequested && t.assetId === selectedId
+        const tone = t.error ? (t.error.code === 'cancelled' ? 'quiet' : 'warn') : null
+        // A row can't be one button with another inside it, so the select area is its own button
+        // (styled in AlertPanel.css, shared with the alert rows) and Stop sits beside it.
         return (
-          <button
-            key={t.id}
-            className={`row${t.assetId === selectedId ? ' row--selected' : ''}`}
-            onClick={() => onSelect(t.assetId)}
-          >
-            <span className={`dot dot--${DOT[t.status]}`} />
-            <span className="row__main">
-              <span className="row__name">
-                {t.name} · {TASK_DEFS[t.spec.type].label}
+          <div key={t.id} className={`row${t.assetId === selectedId ? ' row--selected' : ''}`}>
+            <button className="alert-row__select" title={t.error?.message} onClick={() => onSelect(t.assetId)}>
+              <span className={`dot dot--${DOT[t.status]}`} />
+              <span className="row__main">
+                <span className="row__name">
+                  {t.name} · {TASK_DEFS[t.spec.type].label}
+                </span>
+                <span className={`row__meta${tone ? ` row__meta--${tone}` : ''}`}>
+                  {assignee?.callsign ?? 'Unassigned'} · {t.error ? t.error.message : statusLabel(t)}
+                </span>
               </span>
-              <span className="row__meta">
-                {assignee?.callsign ?? 'Unassigned'} · {t.error ? `${TASK_STATUS_LABEL[t.status]}: ${t.error.message}` : TASK_STATUS_LABEL[t.status]}
+              <span className="mono row__value">
+                {!live
+                  ? ''
+                  : t.progress !== undefined
+                    ? `${Math.round(t.progress * 100)}%`
+                    : t.remainingM !== null
+                      ? distance(t.remainingM)
+                      : ''}
               </span>
-            </span>
-            <span className="mono row__value">{!isActive(t) ? '' : t.progress !== undefined ? `${Math.round(t.progress * 100)}%` : t.remainingM !== null ? distance(t.remainingM) : ''}</span>
-          </button>
+            </button>
+            {stoppable && (
+              <button className="btn task-row__stop" onClick={() => onStop(t.assetId)}>
+                Stop
+              </button>
+            )}
+          </div>
         )
       })}
     </div>

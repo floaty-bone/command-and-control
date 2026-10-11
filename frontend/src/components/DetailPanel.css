@@ -229,3 +229,17 @@
   margin-left: auto;
   color: var(--text-secondary);
 }
+
+/* Why an order ended badly: amber for a refusal or failure, quiet for a cancel the operator asked for. */
+.inspector__row dd.inspector__value--warn {
+  color: var(--orange);
+  white-space: normal;
+}
+.inspector__row dd.inspector__value--quiet {
+  color: var(--text-tertiary);
+  white-space: normal;
+}
+/* Stop beside Retask. */
+.inspector__actions {
+  gap: var(--s2);
+}

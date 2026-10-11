@@ -1,0 +1,23 @@
+/* Stop on a live order's row, the same small size as an alert's Ack. */
+.task-row__stop {
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+.row--selected .task-row__stop {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* Why an order ended badly, on its row: amber for a refusal or failure, quiet for a cancel. On the
+   selected row the accent fill sets the colours instead. Doubled class to beat .row__meta. */
+.row__meta.row__meta--warn {
+  color: var(--orange);
+}
+.row__meta.row__meta--quiet {
+  color: var(--text-tertiary);
+}
+.row--selected .row__meta.row__meta--warn,
+.row--selected .row__meta.row__meta--quiet {
+  color: rgba(255, 255, 255, 0.82);
+}

@@ -494,15 +494,15 @@ These are the operator-facing behaviours the guides show or imply:
 | - | ------- | ----------------- | ---- |
 | T1 | Assign a task to an asset from the UI | CreateTask, Assets panel → Task | ✅ move-to |
 | T2 | Ack handshake (sent → wilco → executing → done) | `STATUS_*` | ✅ simplified (no machine-receipt / ack) |
-| T3 | Per-asset task catalog (only show valid tasks) | `taskCatalog` | ❌ |
-| T4 | Multiple task types (orbit, grid / sector search, investigate entity, sensor on/off) | Custom task definitions | ❌ |
-| T5 | Entity-targeted tasks (task against a track or zone) | `Objective.entity_id`, `initialEntities` | ❌ |
-| T6 | Schema-driven task form | Task Details panel | ❌ |
-| T7 | Cancel task (with agent accept/reject) | CancelTask | ❌ |
-| T8 | Operator-requested completion | CompleteRequest | ❌ |
-| T9 | Failure / rejection with a reason | `DONE_NOT_OK` + `TaskError` | ❌ |
+| T3 | Per-asset task catalog (only show valid tasks) | `taskCatalog` | ✅ per-kind catalog; the menu lists only it |
+| T4 | Multiple task types (orbit, grid / sector search, investigate entity, sensor on/off) | Custom task definitions | ✅ move to, hold, orbit, search, investigate, return to base (no sensor on/off) |
+| T5 | Entity-targeted tasks (task against a track or zone) | `Objective.entity_id`, `initialEntities` | ✅ investigate a track, search a zone |
+| T6 | Schema-driven task form | Task Details panel | 🟡 a menu driven by the task definitions, not a form |
+| T7 | Cancel task (with agent accept/reject) | CancelTask | ✅ stop; the asset accepts or refuses |
+| T8 | Operator-requested completion | CompleteRequest | ✅ stopping a continuous order completes it |
+| T9 | Failure / rejection with a reason | `DONE_NOT_OK` + `TaskError` | ✅ failed, rejected and cancelled, each with a reason |
 | T10 | Progress, estimate and result reporting | `status.progress/estimate/result` | 🟡 remaining distance |
-| T11 | Superseded tasks | `STATUS_REPLACED` | 🟡 old task silently dropped |
+| T11 | Superseded tasks | `STATUS_REPLACED` | ✅ kept in history as Replaced |
 | T12 | Sub-tasks / parent tasks | `relations.parentTaskId` | ❌ |
 | T13 | Team assignment / multiple active agents | `Principal.team`, `allocation` | ❌ |
 | T14 | Scheduled delivery / execution windows | Delivery / execution constraints | ❌ |
@@ -525,7 +525,7 @@ These are the operator-facing behaviours the guides show or imply:
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | ❌ |
 | P4 | Auth, TLS, retries, schema registry | §6 | — |
 
-**Tally:** ✅ 6 · 🟡 20 · ❌ 38 of 64 operator-relevant features (✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
+**Tally:** ✅ 13 · 🟡 20 · ❌ 31 of 64 operator-relevant features (✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 
@@ -536,8 +536,8 @@ Grouped so each step builds on the last, and ordered by how much each makes the 
 1. ✅ **The adversary picture: tracks + disposition** (E3, E4, E20, E9) — done, see [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md). Assets' sensors create tracks when something
    enters range; colour everything by disposition; tracks age out when no longer sensed.
 2. ✅ **Zones** (E7, E8) — done, see [ZONES_PLAN.md](./ZONES_PLAN.md). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
-3. **Real tasking vocabulary** (T3, T4, T5, T6, T7, T9). A per-asset catalog with Investigate track, Orbit, Grid
-   search and Return to base; cancel with accept/reject; failure reasons.
+3. ✅ **Real tasking vocabulary** (T3, T4, T5, T6, T7, T9). A per-asset catalog with Investigate track, Orbit, Grid
+   search and Return to base; cancel with accept/reject; failure reasons. Done, see [TASKING_PLAN.md](./TASKING_PLAN.md).
 4. **Asset health done properly** (E10–E13, E15, E16, P2). Online/offline, component health, three-level alerts,
    power runtime, and real sensor FOV cones on the map.
 5. **Operator decisions on tracks** (E24, E34, E21, E36, E37). Mark as threat or re-classify, merge/split tracks,

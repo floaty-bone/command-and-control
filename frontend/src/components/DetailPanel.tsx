@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { KIND_LABEL, STATUS_LABEL, type Asset } from '../data/assets'
-import { activity, catalogFor, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
+import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
 import TaskGlyph from './TaskGlyph'
 import './DetailPanel.css'
 
@@ -8,14 +8,18 @@ interface Props {
   asset: Asset | null
   /** The asset's live order, if it has one. */
   task: Task | null
+  /** The asset's latest order that ended unsuccessfully, so its reason is readable after the fact. */
+  failure: Task | null
   /** True while the operator is choosing this asset's objective on the map. */
   picking: boolean
   /** The operator chose an order from the menu. */
   onOrder: (type: TaskType) => void
+  /** Stop the asset's live order. */
+  onStop: () => void
   onCancel: () => void
 }
 
-export default function DetailPanel({ asset, task, picking, onOrder, onCancel }: Props) {
+export default function DetailPanel({ asset, task, failure, picking, onOrder, onStop, onCancel }: Props) {
   const [menu, setMenu] = useState(false)
   if (!asset) {
     return (
@@ -24,7 +28,8 @@ export default function DetailPanel({ asset, task, picking, onOrder, onCancel }:
       </aside>
     )
   }
-  const rows: [string, string][] = [
+  // A third element tints the value: warn for a refusal or failure, quiet for a cancel.
+  const rows: [string, string, ('warn' | 'quiet')?][] = [
     // One position row, at full GPS precision: the rounded copy said the same thing twice.
     ['Position', `${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`],
     ['Altitude', `${Math.round(asset.alt)} m`],
@@ -38,9 +43,15 @@ export default function DetailPanel({ asset, task, picking, onOrder, onCancel }:
     const target = targetLabel(task.spec)
     if (target) rows.push(['Target', target])
     if (task.progress !== undefined) rows.push(['Progress', `${Math.round(task.progress * 100)}%`])
-    if (task.error) rows.push(['Reason', task.error.message])
-    rows.push([task.name, TASK_STATUS_LABEL[task.status]])
+    rows.push([task.name, statusLabel(task)])
+    if (task.note) rows.push(['Note', task.note, 'warn'])
     if (task.remainingM !== null) rows.push(['Remaining', `${(task.remainingM / 1000).toFixed(1)} km`])
+  }
+  // With no live order, the last one that went wrong stays readable until something replaces it.
+  if (!task && failure) {
+    const tone = failure.error?.code === 'cancelled' ? 'quiet' : 'warn'
+    rows.push(['Last order', `${TASK_DEFS[failure.spec.type].label} · ${TASK_STATUS_LABEL[failure.status]}`, tone])
+    if (failure.error) rows.push(['Reason', failure.error.message, tone])
   }
   return (
     <aside className="inspector">
@@ -54,10 +65,10 @@ export default function DetailPanel({ asset, task, picking, onOrder, onCancel }:
         </div>
       </div>
       <dl className="inspector__rows">
-        {rows.map(([k, v]) => (
+        {rows.map(([k, v, tone]) => (
           <div key={k} className="inspector__row">
             <dt>{k}</dt>
-            <dd className="mono">{v}</dd>
+            <dd className={`mono${tone ? ` inspector__value--${tone}` : ''}`}>{v}</dd>
           </div>
         ))}
       </dl>
@@ -88,9 +99,16 @@ export default function DetailPanel({ asset, task, picking, onOrder, onCancel }:
             </button>
           </div>
         ) : (
-          <button className="btn btn--primary" onClick={() => setMenu(true)}>
-            {task ? 'Retask' : 'New Task'}
-          </button>
+          <>
+            {task && !task.cancelRequested && (
+              <button className="btn" onClick={onStop}>
+                Stop
+              </button>
+            )}
+            <button className="btn btn--primary" onClick={() => setMenu(true)}>
+              {task ? 'Retask' : 'New Task'}
+            </button>
+          </>
         )}
       </div>
     </aside>
