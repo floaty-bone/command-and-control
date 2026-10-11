@@ -32,12 +32,27 @@ export interface Track {
   lastSeen: number
   /** Ticks on which at least one sensor saw it (`tracked.sensorHits`). */
   hits: number
+  /**
+   * Confidence in the track, 0-15 (`tracked.trackQualityWrapper`): builds a point per tick held,
+   * so a contact needs a steady 15 s of sensing to reach full quality, and drains a point per tick
+   * lost, so a track gone quiet stops being trusted well before it is dropped.
+   */
+  quality: number
   /** Assets whose sensors hold it right now (`relationships.trackedBy`); empty when lost. */
   trackedBy: string[]
 }
 
+export const MAX_QUALITY = 15
+/** Unseen this long, a track is stale: still shown, dimmed, at its last known position. */
+export const STALE_S = 5
+/** Unseen this long, a track is dropped — Lattice's entity expiry. A contact that turns up again
+ * later opens a new track: nothing says it's the same one. */
+export const DROP_S = 30
+
 /** Whether any sensor holds the track right now. */
 export const isHeld = (t: Track) => t.trackedBy.length > 0
+
+export const isStale = (t: Track, time: number) => time - t.lastSeen > STALE_S
 
 /** How long ago a simulation time was, the way an operator says it: "now", "12 s", "4 min". */
 export const ago = (now: number, then: number) => {
@@ -52,7 +67,8 @@ export const classify = (tracks: Track[], id: string, disposition: Disposition, 
 
 /**
  * One sensor sweep: every contact inside some asset's sensor range opens or refreshes its track.
- * Tracks of contacts nobody can see keep their last known state, with `trackedBy` emptied.
+ * Tracks of contacts nobody can see keep their last known position, with `trackedBy` emptied and
+ * quality draining, until they go unseen for `DROP_S` and are dropped.
  *
  * Range is horizontal distance only. The sensors are notional discs (`Asset.sensorRange`), and
  * every contact here is within a few hundred metres of the ground, so slant range adds nothing.
@@ -74,12 +90,19 @@ export function sense(
       .map((a) => a.id)
     const existing = byContact.get(c.id)
     if (!trackedBy.length) {
-      if (existing) next.set(c.id, existing.trackedBy.length ? { ...existing, trackedBy: [] } : existing)
+      if (existing && time - existing.lastSeen <= DROP_S) {
+        next.set(c.id, { ...existing, trackedBy: [], quality: Math.max(0, existing.quality - 1) })
+      }
       continue
     }
     const seen = { lat: c.lat, lon: c.lon, alt: c.alt, heading: c.heading, speed: c.speed, lastSeen: time, trackedBy }
     if (existing) {
-      next.set(c.id, { ...existing, ...seen, hits: existing.hits + 1 })
+      next.set(c.id, {
+        ...existing,
+        ...seen,
+        hits: existing.hits + 1,
+        quality: Math.min(MAX_QUALITY, existing.quality + 1),
+      })
       continue
     }
     count += 1
@@ -92,6 +115,7 @@ export function sense(
       classifiedAt: null,
       firstSeen: time,
       hits: 1,
+      quality: 1,
       ...seen,
     })
   }

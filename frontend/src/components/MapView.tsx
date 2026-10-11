@@ -37,7 +37,7 @@ import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
-import type { Track } from '../data/tracks'
+import { isStale, type Track } from '../data/tracks'
 import { isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
@@ -58,6 +58,8 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  /** Simulation clock, for which tracks have gone stale. */
+  time: number
   selectedId: string | null
   onSelect: (id: string | null) => void
   /** While true a click picks an objective on the ground instead of selecting an asset. */
@@ -124,6 +126,7 @@ export default function MapView({
   assets,
   tasks,
   tracks,
+  time,
   selectedId,
   onSelect,
   picking,
@@ -137,7 +140,7 @@ export default function MapView({
   const drawOverlay = useRef<(() => void) | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, selectedId, onSelect, picking, onPickObjective })
+  const live = useRef({ assets, tasks, tracks, time, selectedId, onSelect, picking, onPickObjective })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -146,7 +149,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; selectedId: string | null } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, selectedId, onSelect, picking, onPickObjective }
+    live.current = { assets, tasks, tracks, time, selectedId, onSelect, picking, onPickObjective }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.selectedId === selectedId) return
     synced.current = { assets, tasks, tracks, selectedId }
@@ -485,6 +488,7 @@ export default function MapView({
           heading: t.heading,
           moving: t.speed > 0,
           disposition: t.disposition,
+          stale: isStale(t, live.current.time),
           selected: t.id === selectedId,
         })
         projected.push({ id: t.id, x: win.x, y: win.y })

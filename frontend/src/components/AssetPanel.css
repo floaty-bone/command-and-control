@@ -50,6 +50,14 @@
 .row--selected .row__value {
   color: rgba(255, 255, 255, 0.82);
 }
+/* A track gone quiet: still listed at its last known state, but receding. */
+.row--stale .dot {
+  opacity: 0.35;
+}
+/* Not on the selected row: grey on the accent fill is unreadable, and selection already sets it apart. */
+.row--stale:not(.row--selected) .row__name {
+  color: var(--text-secondary);
+}
 .row--selected .dot {
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
 }

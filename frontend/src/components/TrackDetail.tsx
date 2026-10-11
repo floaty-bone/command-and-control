@@ -2,7 +2,7 @@ import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import FrameIcon from './FrameIcon'
-import { ago, isHeld, type Track } from '../data/tracks'
+import { ago, isHeld, MAX_QUALITY, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import './DetailPanel.css'
 
@@ -34,6 +34,7 @@ export default function TrackDetail({ track: t, assets, time, onClassify }: Prop
     ['First seen', ago(time, t.firstSeen)],
     ['Last seen', ago(time, t.lastSeen)],
     ['Sensor hits', String(t.hits)],
+    ['Quality', `${t.quality} / ${MAX_QUALITY}`],
     ['Tracked by', isHeld(t) ? holders.join(', ') : 'Lost'],
   )
   return (

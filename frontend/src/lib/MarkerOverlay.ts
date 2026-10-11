@@ -10,6 +10,8 @@ export interface ProjectedTrack {
   /** Whether to draw the heading tick: a standing contact has no direction worth showing. */
   moving: boolean
   disposition: Disposition
+  /** Unseen for a while: drawn faded at its last known position, with no heading. */
+  stale: boolean
   selected: boolean
 }
 
@@ -212,7 +214,9 @@ export class MarkerOverlay {
         o.disposition = t.disposition
       }
       o.group.position.set(t.x, this.height - t.y, 0)
-      o.tick.visible = t.moving
+      ;(o.frame.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.4 : 1
+      ;(o.fill.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.06 : 0.18
+      o.tick.visible = t.moving && !t.stale
       o.tick.rotation.z = -THREE.MathUtils.degToRad(t.heading)
       o.cage.visible = t.selected
       o.cage.rotation.x = time * 0.8

@@ -1,6 +1,6 @@
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL } from '../data/disposition'
-import { ago, type Track } from '../data/tracks'
+import { ago, isStale, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 
 interface Props {
@@ -22,7 +22,7 @@ export default function TrackPanel({ tracks, time, selectedId, onSelect }: Props
       {[...tracks].reverse().map((t) => (
         <button
           key={t.id}
-          className={`row${t.id === selectedId ? ' row--selected' : ''}`}
+          className={`row${t.id === selectedId ? ' row--selected' : ''}${isStale(t, time) ? ' row--stale' : ''}`}
           onClick={() => onSelect(t.id)}
         >
           <span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />

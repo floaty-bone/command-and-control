@@ -112,13 +112,23 @@ fly-to.
 *Verified* in the browser: Unknown → Hostile → Neutral on one track. The change holds through later sensor sweeps,
 and the control fits a narrow (≈200 px) panel.
 
-### Step 6 — Ageing: quality, staleness, expiry
+### Step 6 — Ageing: quality, staleness, expiry ✅
 
-- `quality` (0–15) climbs with consecutive hits and decays while unseen.
-- **Stale** when unseen for more than ~5 s: the marker dims and the list shows "lost 12 s".
-- **Dropped** when unseen for more than ~30 s: removed from map and list (Lattice's expiry → `DELETED`). Selecting it
-  clears gracefully.
-- The status bar / top bar get a live-tracks count.
+- `quality` (0–15, Lattice's `trackQualityWrapper`) gains a point per tick held and loses one per tick unseen.
+  Shown in the track panel as "12 / 15".
+- **Stale** when unseen for more than 5 s: the map symbol fades and loses its heading tick, and the list row dims,
+  with its age ("8 s ago") already in the row.
+- **Dropped** when unseen for more than 30 s: removed from map and list (Lattice's expiry → `DELETED`). A contact that
+  turns up again later opens a new track. A dropped selection reads as no selection, since track IDs are never reused.
+- *Changed from the original plan:* no extra live-tracks count in the top or status bar. The Tracks rail badge
+  already counts tracks held right now, and a second copy would just be noise.
+
+*Verified* headless (stale at +5 s, dropped at +31 s, re-sensed contacts get new numbers) and in the browser
+(faded symbol, dimmed row, selected track dropping to the empty panel).
+
+---
+
+**All six steps done.** Roadmap item 1 covers benchmark rows E3, E4, E9 and E20.
 
 ---
 

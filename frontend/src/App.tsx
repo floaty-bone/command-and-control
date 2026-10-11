@@ -91,6 +91,9 @@ export default function App() {
   )
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
+  // A selected track can be dropped from under the operator once it goes unseen too long. Its id
+  // then matches nothing, which reads everywhere as no selection (empty panel, no highlight or
+  // cage), and track ids are never reused, so it can't come back pointing at a different track.
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
 
   return (
@@ -107,6 +110,7 @@ export default function App() {
             assets={assets}
             tasks={tasks}
             tracks={tracks}
+            time={time}
             selectedId={selectedId}
             onSelect={select}
             picking={tasking !== null}
