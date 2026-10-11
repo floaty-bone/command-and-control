@@ -32,7 +32,7 @@ Benchmark scorecard: **✅ 13 · 🟡 20 · ❌ 31** of 64 (as of roadmap item 3
 | 3 | Orbit | ✅ | `74f03b2` |
 | 4 | Investigate a track | ✅ | `9decf98` |
 | 5 | Search a zone | ✅ | `cf32e06` |
-| 6 | Stop, refusal, failure reasons; scorecard | ✅ | (this commit) |
+| 6 | Stop, refusal, failure reasons; scorecard | ✅ | `c44cfb6` |
 
 ## Item 2 — Zones and breach alerts ✅
 
