@@ -31,7 +31,7 @@ Benchmark scorecard: **✅ 6 · 🟡 20 · ❌ 38** of 64 (as of roadmap item 2)
 | 2 | The New Task menu (schema-driven) | ✅ | `3526019` |
 | 3 | Orbit | ✅ | `74f03b2` |
 | 4 | Investigate a track | ✅ | `9decf98` |
-| 5 | Search a zone | ✅ | (this commit) |
+| 5 | Search a zone | ✅ | `cf32e06` |
 | 6 | Stop, refusal, failure reasons; scorecard | | |
 
 ## Item 2 — Zones and breach alerts ✅
