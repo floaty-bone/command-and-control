@@ -111,13 +111,21 @@ export function zoneCenter(zone: Zone): LatLon {
  * The outline as points no more than `spacingM` apart, closed (last equals first). Dense enough to
  * follow the terrain between corners when each point is lifted to the ground height under it.
  */
-export function outline(zone: Zone, spacingM = 40): LatLon[] {
+export function outline(zone: Zone, spacingM = 40, maxPoints = Infinity): LatLon[] {
   if ('circle' in zone.shape) {
     const { center, radiusM } = zone.shape.circle
-    const n = Math.max(24, Math.ceil((2 * Math.PI * radiusM) / spacingM))
+    const n = Math.min(maxPoints, Math.max(24, Math.ceil((2 * Math.PI * radiusM) / spacingM)))
     return Array.from({ length: n + 1 }, (_, i) => advance(center.lat, center.lon, (i * 360) / n, radiusM))
   }
   const corners = [...zone.shape.polygon, zone.shape.polygon[0]]
+  // A big zone's outline is thinned to roughly `maxPoints` samples, so its cost stays bounded.
+  if (Number.isFinite(maxPoints)) {
+    let perimeterM = 0
+    for (let i = 0; i < corners.length - 1; i++) {
+      perimeterM += metresBetween(corners[i].lat, corners[i].lon, corners[i + 1].lat, corners[i + 1].lon)
+    }
+    spacingM = Math.max(spacingM, perimeterM / maxPoints)
+  }
   const points: LatLon[] = []
   for (let i = 0; i < corners.length - 1; i++) {
     const a = corners[i]

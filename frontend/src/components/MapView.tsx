@@ -42,7 +42,7 @@ import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } fr
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
-import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
+import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
 import { advance, metresBetween } from '../data/geo'
 import { destination, isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
@@ -861,7 +861,7 @@ ${TASK_STATUS_LABEL[task.status]}`
     // the terrain is something this file already does for every asset. The fill is a ground-clamped
     // polygon, which does work, but only once Cesium's terrain-height table has loaded: entities
     // added before then were never picked up again.
-    const ZONE_LINE = Color.fromCssColorString('#f5f5f7').withAlpha(0.75)
+    const ZONE_LINE = Color.fromCssColorString('#f5f5f7').withAlpha(0.9)
     const ZONE_LIFT_M = 8 // true metres above the sampled ground, clear of z-fighting with it
     const zoneStyle: Record<ZoneKind, { fill: number; dashLength?: number; dashPattern?: number }> = {
       // No fill on keep-in: it's usually the whole area of operations, and filling it would grey
@@ -872,17 +872,26 @@ ${TASK_STATUS_LABEL[task.status]}`
       loiter: { fill: 0.06, dashLength: 32, dashPattern: 0b0000111111111111 },
     }
     let groundReady = false
-    // Terrain refines as it streams, so an outline sampled early can sit at a coarse tile's height.
-    // Re-sample every few seconds and rebuild only if the ground under it actually moved.
-    const ZONE_RESAMPLE_MS = 5000
+    // Terrain refines as it streams (and again after every zoom), so an outline sampled early can
+    // sit at a coarse tile's height. Re-sample only when the globe reports it has finished loading
+    // tiles, and update the line in place if the ground under it actually moved.
     const ZONE_REBUILD_M = 5
+    // A zone's outline is thinned to about this many samples, however large the zone is.
+    const ZONE_MAX_POINTS = 300
+    let terrainDirty = true
+    const onTiles = (pending: number) => {
+      if (pending === 0) terrainDirty = true
+    }
+    scene.globe.tileLoadProgressEvent.addEventListener(onTiles)
     const zoneEntities = new Map<
       string,
       {
-        entities: Entity[]
+        fill: Entity | null
+        line: Entity
+        label: Entity
         zone: Zone
+        points: LatLon[]
         heights: number[]
-        sampledAt: number
         filled: boolean
         level: AlertLevel | null
         selected: boolean
@@ -890,13 +899,14 @@ ${TASK_STATUS_LABEL[task.status]}`
     >()
     /**
      * Returns whether anything was drawn differently. Zones are immutable, so a changed zone is a
-     * new object; an unchanged one is only redrawn when the terrain under it has refined, or once
+     * new object; an unchanged one is only touched when the terrain under it has refined, or once
      * when fills become possible.
      */
     const syncZones = () => {
-      const now = performance.now()
       const seen = new Set<string>()
       let changed = false
+      const resample = terrainDirty
+      terrainDirty = false
       // A zone with an active alert takes that alert's colour (the worst, if several), and a
       // heavier line: the only time a zone asks to be looked at. No pulse for a Warning, unlike
       // the plan: the globe renders on demand, and a pulse would mean redrawing all of it, AO and
@@ -916,8 +926,8 @@ ${TASK_STATUS_LABEL[task.status]}`
         const selected = zone.id === live.current.selectedId
         const same =
           existing?.zone === zone && existing.filled === wantsFill && existing.level === level && existing.selected === selected
-        if (same && now - existing.sampledAt < ZONE_RESAMPLE_MS) continue
-        const points = outline(zone)
+        if (same && !resample) continue
+        const points = existing?.zone === zone ? existing.points : outline(zone, 40, ZONE_MAX_POINTS)
         // Terrain streams in patchily, so some samples can have no ground under them yet. Fill
         // those from the nearest sample that has one rather than a flat guess: a guess hundreds
         // of metres off its neighbours draws the outline as spikes plunging off the ridge.
@@ -929,71 +939,75 @@ ${TASK_STATUS_LABEL[task.status]}`
           const nearest = known.reduce((a, b) => (Math.abs(b - i) < Math.abs(a - i) ? b : a))
           return sampled[nearest]! + drawHeight(ZONE_LIFT_M)
         })
-        if (same && heights.every((h, i) => Math.abs(h - existing.heights[i]) < drawHeight(ZONE_REBUILD_M))) {
-          existing.sampledAt = now
+        const ring = points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, heights[i]))
+        const top = points.reduce((best, p, i) => (p.lat > points[best].lat ? i : best), 0)
+        if (same) {
+          if (heights.every((h, i) => Math.abs(h - existing.heights[i]) < drawHeight(ZONE_REBUILD_M))) continue
+          // Only the ground moved: swap the positions, leave the fill and the style alone.
+          existing.line.polyline!.positions = ring as never
+          existing.label.position = ring[top] as never
+          existing.heights = heights
+          changed = true
           continue
         }
-        if (existing) for (const e of existing.entities) viewer.entities.remove(e)
+        if (existing) {
+          for (const e of [existing.fill, existing.line, existing.label]) if (e) viewer.entities.remove(e)
+        }
         changed = true
 
-        const ring = points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, heights[i]))
         const line = level ? Color.fromCssColorString(ALERT_COLOR[level]) : ZONE_LINE
-        const entities: Entity[] = []
-        const fill = selected ? Math.max(style.fill, 0.05) + 0.08 : style.fill
-        if (groundReady && fill > 0) {
-          entities.push(
-            viewer.entities.add({
-              polygon: {
-                hierarchy: new PolygonHierarchy(points.slice(0, -1).map((p) => Cartesian3.fromDegrees(p.lon, p.lat))),
-                material: new ColorMaterialProperty(line.withAlpha(level ? Math.max(fill, 0.12) : fill)),
-                classificationType: ClassificationType.TERRAIN,
-              },
-            }),
-          )
-        }
-        entities.push(
-          viewer.entities.add({
-            polyline: {
-              positions: ring,
-              width: (level ? 2.5 : 1.5) + (selected ? 1.5 : 0),
-              arcType: ArcType.NONE,
-              material: style.dashLength
-                ? new PolylineDashMaterialProperty({
-                    color: line,
-                    dashLength: style.dashLength,
-                    ...(style.dashPattern !== undefined && { dashPattern: style.dashPattern }),
-                  })
-                : new ColorMaterialProperty(line),
-              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        const fillAlpha = selected ? Math.max(style.fill, 0.05) + 0.08 : style.fill
+        let fill: Entity | null = null
+        if (groundReady && fillAlpha > 0) {
+          // The fill needs only the shape's corners (a circle gets a coarse ring): triangulating
+          // the dense outline made every rebuild expensive and bought nothing.
+          const corners = 'polygon' in zone.shape ? zone.shape.polygon : outline(zone, 40, 72).slice(0, -1)
+          fill = viewer.entities.add({
+            polygon: {
+              hierarchy: new PolygonHierarchy(corners.map((p) => Cartesian3.fromDegrees(p.lon, p.lat))),
+              material: new ColorMaterialProperty(line.withAlpha(level ? Math.max(fillAlpha, 0.12) : fillAlpha)),
+              classificationType: ClassificationType.TERRAIN,
             },
-          }),
-        )
+          })
+        }
+        const lineEntity = viewer.entities.add({
+          polyline: {
+            positions: ring,
+            width: (level ? 1.75 : 1) + (selected ? 1 : 0),
+            arcType: ArcType.NONE,
+            material: style.dashLength
+              ? new PolylineDashMaterialProperty({
+                  color: line,
+                  dashLength: style.dashLength,
+                  ...(style.dashPattern !== undefined && { dashPattern: style.dashPattern }),
+                })
+              : new ColorMaterialProperty(line),
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+        })
         // The label hangs off the outline's northernmost sample, at that sample's height: a label
         // at the centre of a large zone lands on whatever it contains (for AO, the whole fleet),
         // while the top edge is reliably clear, and in the same place relative to every zone.
-        const top = points.reduce((best, p, i) => (p.lat > points[best].lat ? i : best), 0)
-        entities.push(
-          viewer.entities.add({
-            position: ring[top],
-            label: {
-              text: `${zone.name} · ${ZONE_KIND_LABEL[zone.kind]}`,
-              font: '11px monospace',
-              style: LabelStyle.FILL_AND_OUTLINE,
-              outlineWidth: 2,
-              outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
-              fillColor: line,
-              verticalOrigin: VerticalOrigin.BOTTOM,
-              pixelOffset: new Cartesian2(0, -6),
-              disableDepthTestDistance: Number.POSITIVE_INFINITY,
-              scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
-            },
-          }),
-        )
-        zoneEntities.set(zone.id, { entities, zone, heights, sampledAt: now, filled: wantsFill, level, selected })
+        const label = viewer.entities.add({
+          position: ring[top],
+          label: {
+            text: `${zone.name} · ${ZONE_KIND_LABEL[zone.kind]}`,
+            font: '11px monospace',
+            style: LabelStyle.FILL_AND_OUTLINE,
+            outlineWidth: 2,
+            outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
+            fillColor: line,
+            verticalOrigin: VerticalOrigin.BOTTOM,
+            pixelOffset: new Cartesian2(0, -6),
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+          },
+        })
+        zoneEntities.set(zone.id, { fill, line: lineEntity, label, zone, points, heights, filled: wantsFill, level, selected })
       }
       for (const [id, z] of zoneEntities) {
         if (seen.has(id)) continue
-        for (const e of z.entities) viewer.entities.remove(e)
+        for (const e of [z.fill, z.line, z.label]) if (e) viewer.entities.remove(e)
         zoneEntities.delete(id)
         changed = true
       }
@@ -1220,6 +1234,7 @@ ${TASK_STATUS_LABEL[task.status]}`
       cancelAnimationFrame(raf)
       handler.destroy()
       removePostRender()
+      scene.globe.tileLoadProgressEvent.removeEventListener(onTiles)
       removePostUpdate()
       removePreRender()
       drawOverlay.current = null

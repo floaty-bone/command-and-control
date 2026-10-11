@@ -31,6 +31,8 @@ const DRAFT = Color.fromCssColorString('#0a84ff') // the accent: this is the ope
 
 /** Draft edges are sampled this often, so they follow the ground the zone will actually cover. */
 const DRAPE_M = 40
+/** ...but never more than this many samples per edge or circle: a long edge must not cost a frame. */
+const MAX_SAMPLES = 160
 
 const toLatLon = (c: Cartesian3): LatLon => {
   const g = Cartographic.fromCartesian(c)
@@ -53,6 +55,12 @@ export class ZoneDrawer {
   private cursor: Cartesian3 | null = null
   private line: Entity | null = null
   private dots: Entity[] = []
+  /** Bumped whenever the draft or the terrain under it changes; the sampled line is reused until then. */
+  private rev = 0
+  private cache: { rev: number; positions: Cartesian3[] } | null = null
+  private onTiles = (pending: number) => {
+    if (pending === 0) this.rev++
+  }
   private viewer: Viewer
   private onStatus: (status: DrawStatus | null) => void
   private onDone: (shape: ZoneShape) => void
@@ -74,10 +82,12 @@ export class ZoneDrawer {
   start(shape: DrawShape) {
     this.stop()
     this.shape = shape
+    this.rev++
+    this.viewer.scene.globe.tileLoadProgressEvent.addEventListener(this.onTiles)
     this.line = this.viewer.entities.add({
       polyline: {
-        positions: new CallbackProperty(() => this.draftPositions(), false),
-        width: 2,
+        positions: new CallbackProperty(() => this.positions(), false),
+        width: 1.5,
         arcType: ArcType.NONE,
         material: new ColorMaterialProperty(DRAFT),
         // @ts-expect-error -- supported at runtime, missing from Cesium's PolylineGraphics typings
@@ -88,6 +98,8 @@ export class ZoneDrawer {
   }
 
   stop() {
+    this.viewer.scene.globe.tileLoadProgressEvent.removeEventListener(this.onTiles)
+    this.rev++
     if (this.line) this.viewer.entities.remove(this.line)
     for (const d of this.dots) this.viewer.entities.remove(d)
     this.line = null
@@ -110,6 +122,7 @@ export class ZoneDrawer {
     }
     if (edgesCross([...this.corners, hit].map(toLatLon), false)) return this.refuse("Edges can't cross")
     this.corners.push(hit)
+    this.rev++
     // The first corner is the close target, so it's the one drawn bigger.
     this.addDot(hit, this.corners.length === 1 ? 9 : 6)
     this.report()
@@ -133,6 +146,7 @@ export class ZoneDrawer {
   private clickCircle(hit: Cartesian3) {
     if (!this.corners.length) {
       this.corners.push(hit)
+      this.rev++
       this.addDot(hit, 7) // the centre, so it's clear what the radius is measured from
       return this.report()
     }
@@ -147,6 +161,7 @@ export class ZoneDrawer {
   move(hit: Cartesian3 | null) {
     if (!this.shape) return
     this.cursor = hit
+    this.rev++
     if (this.shape === 'circle' && this.corners.length) this.report()
     this.viewer.scene.requestRender()
   }
@@ -164,6 +179,7 @@ export class ZoneDrawer {
   undo() {
     if (!this.corners.length) return
     this.corners.pop()
+    this.rev++
     const dot = this.dots.pop()
     if (dot) this.viewer.entities.remove(dot)
     this.report()
@@ -204,12 +220,18 @@ export class ZoneDrawer {
     const pb = toLatLon(b)
     const ha = Cartographic.fromCartesian(a).height
     const hb = Cartographic.fromCartesian(b).height
-    const steps = Math.max(1, Math.ceil(metresBetween(pa.lat, pa.lon, pb.lat, pb.lon) / DRAPE_M))
+    const steps = Math.min(MAX_SAMPLES, Math.max(1, Math.ceil(metresBetween(pa.lat, pa.lon, pb.lat, pb.lon) / DRAPE_M)))
     return Array.from({ length: steps }, (_, s) => {
       const f = s / steps
       const p = { lat: pa.lat + (pb.lat - pa.lat) * f, lon: pa.lon + (pb.lon - pa.lon) * f }
       return Cartesian3.fromDegrees(p.lon, p.lat, this.groundAt(p, ha + (hb - ha) * f))
     })
+  }
+
+  /** Sampling the ground is the costly part, so a frame that changed nothing reuses the last line. */
+  private positions(): Cartesian3[] {
+    if (this.cache?.rev !== this.rev) this.cache = { rev: this.rev, positions: this.draftPositions() }
+    return this.cache.positions
   }
 
   /** The draft as drawn this frame: corners, the edge to the cursor, and the edge back to the start. */
@@ -221,7 +243,7 @@ export class ZoneDrawer {
       const e = toLatLon(this.cursor)
       const r = metresBetween(c.lat, c.lon, e.lat, e.lon)
       const height = Cartographic.fromCartesian(center).height
-      const n = Math.max(32, Math.ceil((2 * Math.PI * r) / DRAPE_M))
+      const n = Math.min(MAX_SAMPLES, Math.max(32, Math.ceil((2 * Math.PI * r) / DRAPE_M)))
       return Array.from({ length: n + 1 }, (_, i) => {
         const p = advance(c.lat, c.lon, (i * 360) / n, r)
         return Cartesian3.fromDegrees(p.lon, p.lat, this.groundAt(p, height))
