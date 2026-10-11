@@ -13,7 +13,7 @@ import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/
 import { addZone, contains, removeZone, renameZone, setZoneKind, zoneCenter, type ZoneKind, type ZoneShape } from './data/zones'
 import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
-import { assignTask, canInvestigate, initialWorld, isActive, lastFailure, ORBIT_RADIUS_M, stepWorld, stopTask, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
+import { assignTask, canTarget, initialWorld, isActive, lastFailure, ORBIT_RADIUS_M, stepWorld, stopTask, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -85,12 +85,13 @@ export default function App() {
         }
       }
       // While an Investigate order waits for its track, a click on a track is the answer.
-      if (tasking?.type === 'investigate') {
+      if (tasking?.type === 'investigate' || tasking?.type === 'engage') {
         const track = tracks.find((t) => t.id === id)
         const asset = assets.find((a) => a.id === tasking.assetId)
         if (track && asset) {
-          if (canInvestigate(asset, track)) {
-            setWorld((w) => assignTask(w, asset.id, { type: 'investigate', trackId: track.id, trackName: track.name }))
+          const type = tasking.type
+          if (canTarget(type, asset, track)) {
+            setWorld((w) => assignTask(w, asset.id, { type, trackId: track.id, trackName: track.name }))
             setTasking(null)
           }
           return // a track this asset can't reach is ignored, and the order stays open
@@ -103,11 +104,11 @@ export default function App() {
   )
 
   // From a track's panel: send this asset to investigate the selected track.
-  const investigateSelected = useCallback(
-    (assetId: string) =>
+  const orderOnSelectedTrack = useCallback(
+    (type: 'investigate' | 'engage', assetId: string) =>
       setWorld((w) => {
         const track = w.tracks.find((t) => t.id === selectedId)
-        return track ? assignTask(w, assetId, { type: 'investigate', trackId: track.id, trackName: track.name }) : w
+        return track ? assignTask(w, assetId, { type, trackId: track.id, trackName: track.name }) : w
       }),
     [selectedId],
   )
@@ -229,7 +230,7 @@ export default function App() {
             pickPrompt={
               tasking
                 ? TASK_DEFS[tasking.type].target === 'track'
-                  ? `Click the track ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} should investigate`
+                  ? `Click the track ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} should ${tasking.type === 'engage' ? 'engage' : 'investigate'}`
                   : TASK_DEFS[tasking.type].target === 'zone'
                     ? `Click the zone ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} should search`
                     : `Click where ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} ${TASK_DEFS[tasking.type].ask ?? 'should go'}`
@@ -298,7 +299,7 @@ export default function App() {
               assets={assets}
               time={time}
               onClassify={classifySelected}
-              onInvestigate={investigateSelected}
+              onOrder={orderOnSelectedTrack}
             />
           ) : (
             <DetailPanel

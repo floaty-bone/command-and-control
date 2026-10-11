@@ -17,6 +17,7 @@ export type TaskSpec =
   | { type: 'returnToBase' }
   | { type: 'orbit'; center: LatLon; radiusM: number }
   | { type: 'investigate'; trackId: string; trackName: string }
+  | { type: 'engage'; trackId: string; trackName: string }
   | { type: 'search'; zoneId: string; zoneName: string }
 
 export type TaskType = TaskSpec['type']
@@ -37,6 +38,8 @@ export const TASK_DEFS: Record<
   orbit: { label: 'Orbit', activity: 'Orbiting', target: 'point', ask: 'should orbit', continuous: true, kinds: ['air'] },
   investigate: { label: 'Investigate', activity: 'Investigating', target: 'track', continuous: true, kinds: ['air', 'ground'] },
   search: { label: 'Search', activity: 'Searching', target: 'zone', continuous: false, kinds: ['air'] },
+  // Closer in than Investigate, and only against something that isn't ours (see canEngage).
+  engage: { label: 'Engage', activity: 'Engaging', target: 'track', continuous: true, kinds: ['air', 'ground'] },
   returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false, kinds: ['air', 'sea', 'ground'] },
 }
 
@@ -93,6 +96,14 @@ const routeLength = (from: LatLon, route: LatLon[]) => {
   }
   return m
 }
+
+/** Engage is Investigate that won't be aimed at our own: no friendly or assumed-friendly tracks. */
+export const canEngage = (asset: Asset, track: Track) =>
+  canInvestigate(asset, track) && track.disposition !== 'friendly' && track.disposition !== 'assumedFriendly'
+
+/** Whether an order that targets a track can go to this track from this asset. */
+export const canTarget = (type: TaskType, asset: Asset, track: Track) =>
+  type === 'engage' ? canEngage(asset, track) : canInvestigate(asset, track)
 
 /** How close a ground vehicle closes on a track it investigates, inside its sensor range so it keeps it. */
 const STANDOFF_M = 250
@@ -193,7 +204,7 @@ export const isActive = (t: Task) => t.status === 'created' || t.status === 'sen
 /** Where an order sends its asset, or null if it doesn't send it anywhere (an orbit is a ring, not a place). */
 export function destination(spec: TaskSpec, tracks: Track[] = []): LatLon | null {
   if (spec.type === 'moveTo') return spec.point
-  if (spec.type === 'investigate') return tracks.find((t) => t.id === spec.trackId) ?? null
+  if (spec.type === 'investigate' || spec.type === 'engage') return tracks.find((t) => t.id === spec.trackId) ?? null
   if (spec.type === 'returnToBase') return BASE
   return null
 }
@@ -283,7 +294,7 @@ export const taskFor = (tasks: Task[], assetId: string | null) =>
 export function targetLabel(spec: TaskSpec): string | null {
   if (spec.type === 'returnToBase') return 'Base'
   if (spec.type === 'search') return spec.zoneName
-  if (spec.type === 'investigate') return spec.trackName
+  if (spec.type === 'investigate' || spec.type === 'engage') return spec.trackName
   if (spec.type === 'orbit') return `${spec.center.lat.toFixed(4)}°, ${spec.center.lon.toFixed(4)}°`
   if (spec.type === 'moveTo') return `${spec.point.lat.toFixed(4)}°, ${spec.point.lon.toFixed(4)}°`
   return null
@@ -336,14 +347,16 @@ export function stepWorld(world: World, dt: number): World {
       const total = task.routeLengthM || remainingM || 1
       return { ...task, routeIndex: index, remainingM, progress: Math.max(0, Math.min(1, 1 - remainingM / total)) }
     }
-    if (task.spec.type === 'investigate') {
+    if (task.spec.type === 'investigate' || task.spec.type === 'engage') {
       // No destination means the track is gone: dropped for going unseen too long.
       if (!to || remainingM === null) {
         return { ...task, status: 'failed', remainingM: null, error: { code: 'failed', message: `Lost ${task.spec.trackName}` } }
       }
       // Aircraft circle it as it moves; vehicles close to stand-off and stop, keeping it in sensor.
-      if (asset.kind === 'air') steering.set(asset.id, orbitHeading(asset.lat, asset.lon, to, ORBIT_RADIUS_M.air ?? 800))
-      else steering.set(asset.id, remainingM > STANDOFF_M ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
+      // Engaging stands in closer than investigating.
+      const closer = task.spec.type === 'engage'
+      if (asset.kind === 'air') steering.set(asset.id, orbitHeading(asset.lat, asset.lon, to, closer ? 400 : (ORBIT_RADIUS_M.air ?? 800)))
+      else steering.set(asset.id, remainingM > (closer ? 120 : STANDOFF_M) ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
       return { ...task, remainingM }
     }
     if (task.spec.type === 'orbit') {

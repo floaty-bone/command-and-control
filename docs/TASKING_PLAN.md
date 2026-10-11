@@ -179,6 +179,19 @@ and Stop sat beside Retask. Scorecard: ✅ 13 · 🟡 20 · ❌ 31.
 
 ---
 
+## Added afterwards: Engage
+
+Asked for after the six steps: **Engage** is Investigate against a track that isn't ours. It closes in tighter (a
+ground vehicle to 120 m, an aircraft orbiting at 400 m), is continuous, fails with "Lost TRK-nnn" like Investigate, and
+is never offered against a friendly or assumed-friendly track (`canEngage`). It's in an asset's menu (click a
+track) and in a track's panel under its own Engage list. Verified headless: a vehicle and an aircraft settled at 116 m
+and 419 m, and a friendly track was refused.
+
+Not built, though mentioned: a loiter-when-battery-low behaviour, which would be a rule on the asset rather than an
+order, and belongs with the health work.
+
+---
+
 ## Out of scope for this item
 
 Teams and sub-tasks (T12, T13), scheduled delivery and retries (T14, T15), the author trail (T17) and automation (T18).

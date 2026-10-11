@@ -7,6 +7,7 @@ const SHAPE: Record<TaskType, React.ReactNode> = {
   orbit: <path d="M7 2.5a4.5 4.5 0 1 1-4.5 4.5M2.5 4.5V7H5" />,
   investigate: <path d="M6 2.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 0 1 0-7zM8.6 8.6L11.5 11.5" />,
   search: <path d="M2.5 3.5h9v3.5h-9v3.5h9" />,
+  engage: <path d="M7 2.5v3M7 8.5v3M2.5 7h3M8.5 7h3M7 5.6a1.4 1.4 0 1 1 0 2.8a1.4 1.4 0 0 1 0-2.8z" />,
   hold: <path d="M5 3v8M9 3v8" />,
   returnToBase: <path d="M2 7l5-4.5L12 7M3.75 6v5h6.5V6" />,
 }

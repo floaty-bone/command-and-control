@@ -243,3 +243,9 @@
 .inspector__actions {
   gap: var(--s2);
 }
+
+.inspector__order-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}

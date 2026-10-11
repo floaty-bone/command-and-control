@@ -2,7 +2,7 @@ import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import FrameIcon from './FrameIcon'
-import { canInvestigate } from '../data/tasks'
+import { canEngage, canInvestigate } from '../data/tasks'
 import { metresBetween } from '../data/geo'
 import { ago, isHeld, MAX_QUALITY, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
@@ -15,17 +15,23 @@ interface Props {
   /** Simulation clock, for first/last-seen ages. */
   time: number
   onClassify: (disposition: Disposition) => void
-  /** Send this asset to investigate the track. */
-  onInvestigate: (assetId: string) => void
+  /** Send this asset to investigate or engage the track. */
+  onOrder: (type: 'investigate' | 'engage', assetId: string) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, onClassify, onInvestigate }: Props) {
+export default function TrackDetail({ track: t, assets, time, onClassify, onOrder }: Props) {
   // The assets that could go and look, nearest first.
-  const capable = assets
-    .filter((a) => canInvestigate(a, t))
-    .map((a) => ({ a, m: metresBetween(a.lat, a.lon, t.lat, t.lon) }))
-    .sort((x, y) => x.m - y.m)
+  const nearest = (can: typeof canInvestigate) =>
+    assets
+      .filter((a) => can(a, t))
+      .map((a) => ({ a, m: metresBetween(a.lat, a.lon, t.lat, t.lon) }))
+      .sort((x, y) => x.m - y.m)
+  const sections = [
+    { type: 'investigate' as const, label: 'Investigate', capable: nearest(canInvestigate) },
+    // Nothing is offered against a track believed to be ours.
+    { type: 'engage' as const, label: 'Engage', capable: nearest(canEngage) },
+  ].filter((s) => s.capable.length)
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
   const rows: [string, string][] = [
     ['Disposition', DISPOSITION_LABEL[t.disposition]],
@@ -81,15 +87,19 @@ export default function TrackDetail({ track: t, assets, time, onClassify, onInve
             </button>
           ))}
         </div>
-        <span className="section-label">Investigate</span>
-        <div className="order-menu">
-          {capable.map(({ a, m }) => (
-            <button key={a.id} className="order-menu__item" onClick={() => onInvestigate(a.id)}>
-              {a.callsign}
-              <span className="mono order-menu__meta">{(m / 1000).toFixed(1)} km</span>
-            </button>
-          ))}
-        </div>
+        {sections.map((s) => (
+          <div key={s.type} className="inspector__order-section">
+            <span className="section-label">{s.label}</span>
+            <div className="order-menu">
+              {s.capable.map(({ a, m }) => (
+                <button key={a.id} className="order-menu__item" onClick={() => onOrder(s.type, a.id)}>
+                  {a.callsign}
+                  <span className="mono order-menu__meta">{(m / 1000).toFixed(1)} km</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
     </aside>
   )

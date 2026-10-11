@@ -61,7 +61,7 @@ by 1.9–2.6% and ECHO-5 23 → 20.6%, with runtimes of 54 and 38 minutes for th
 complete: the automation tab stopped answering screenshot calls (see the testing caveat in PROGRESS.md), so the
 panel row is unconfirmed by eye. Type check and lint are clean.
 
-### Step 2 — Components and the health roll-up
+### Step 2 — Components and the health roll-up ✅
 
 - Each asset gets four components: Battery, Datalink, Sensor and Mobility, each healthy, warn or fail with a message
   ("Low: 24%").
@@ -72,6 +72,12 @@ panel row is unconfirmed by eye. Type check and lint are clean.
 
 *Done when:* an asset's roll-up follows its worst component, and a draining battery walks Healthy → Warn → Fail in the
 panel.
+
+*As built:* `data/health.ts` (`componentsOf`, `healthOf`). Battery warns under 40% and fails under 15%; the other
+three components are listed and always healthy until steps 4 and 5. The list dot, list subtitle and panel header all
+read the roll-up; the Health section sits under the asset's rows. `Asset.status` is no longer displayed.
+
+*Verified:* type check and lint clean; not yet seen in the browser (the automation tab was unresponsive).
 
 ### Step 3 — Health alerts
 

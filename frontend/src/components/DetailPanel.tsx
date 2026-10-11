@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { formatRuntime, KIND_LABEL, runtimeS, STATUS_LABEL, type Asset } from '../data/assets'
+import { formatRuntime, KIND_LABEL, runtimeS, type Asset } from '../data/assets'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
+import { componentsOf, HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import TaskGlyph from './TaskGlyph'
 import './DetailPanel.css'
 
@@ -56,11 +57,11 @@ export default function DetailPanel({ asset, task, failure, picking, onOrder, on
   return (
     <aside className="inspector">
       <div className="inspector__head">
-        <span className={`dot dot--${asset.status}`} />
+        <span className={`dot dot--${HEALTH_DOT[healthOf(asset)]}`} />
         <div className="inspector__title">
           <h2 className="inspector__name">{asset.callsign}</h2>
           <p className="inspector__sub">
-            {KIND_LABEL[asset.kind]} · {STATUS_LABEL[asset.status]}
+            {KIND_LABEL[asset.kind]} · {HEALTH_LABEL[healthOf(asset)]}
           </p>
         </div>
       </div>
@@ -69,6 +70,19 @@ export default function DetailPanel({ asset, task, failure, picking, onOrder, on
           <div key={k} className="inspector__row">
             <dt>{k}</dt>
             <dd className={`mono${tone ? ` inspector__value--${tone}` : ''}`}>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <dl className="inspector__rows">
+        <div className="inspector__row">
+          <dt className="section-label">Health</dt>
+        </div>
+        {componentsOf(asset).map((c) => (
+          <div key={c.id} className="inspector__row">
+            <dt>{c.name}</dt>
+            <dd className={`mono${c.health === 'healthy' ? '' : ' inspector__value--warn'}`}>
+              {c.health === 'healthy' ? HEALTH_LABEL.healthy : c.message}
+            </dd>
           </div>
         ))}
       </dl>

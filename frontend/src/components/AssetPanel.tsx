@@ -1,4 +1,5 @@
-import { KIND_LABEL, STATUS_LABEL, type Asset } from '../data/assets'
+import { KIND_LABEL, type Asset } from '../data/assets'
+import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import './AssetPanel.css'
 
 interface Props {
@@ -10,22 +11,25 @@ interface Props {
 export default function AssetPanel({ assets, selectedId, onSelect }: Props) {
   return (
     <div className="sidebar__list">
-      {assets.map((a) => (
+      {assets.map((a) => {
+        const health = healthOf(a)
+        return (
         <button
           key={a.id}
           className={`row${a.id === selectedId ? ' row--selected' : ''}`}
           onClick={() => onSelect(a.id)}
         >
-          <span className={`dot dot--${a.status}`} />
+          <span className={`dot dot--${HEALTH_DOT[health]}`} />
           <span className="row__main">
             <span className="row__name">{a.callsign}</span>
             <span className="row__meta">
-              {KIND_LABEL[a.kind]} · {STATUS_LABEL[a.status]}
+              {KIND_LABEL[a.kind]} · {HEALTH_LABEL[health]}
             </span>
           </span>
           <span className="mono row__value">{Math.round(a.speed)} kn</span>
         </button>
-      ))}
+        )
+      })}
     </div>
   )
 }
