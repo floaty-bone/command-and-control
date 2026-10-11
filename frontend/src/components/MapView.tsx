@@ -43,6 +43,7 @@ import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
 import { areaKm2, contains, objectiveConflict, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
+import { advance } from '../data/geo'
 import { destination, isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
@@ -647,7 +648,7 @@ export default function MapView({
     // they answer the question the task list can't: where, on this ground, is it being sent.
     const OBJECTIVE_COLOR = Color.fromCssColorString('#0a84ff')
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
-    const taskEntities = new Map<string, { stake: Entity; label: Entity; leg: Entity; signature: string }>()
+    const taskEntities = new Map<string, { stake: Entity; label: Entity; leg: Entity | null; signature: string }>()
     /** Exaggerated terrain height at a point, or undefined until its tile has streamed in. */
     const groundAt = (lat: number, lon: number) =>
       scene.globe.getHeight(Cartographic.fromDegrees(lon, lat, 0, cartoScratch))
@@ -658,6 +659,57 @@ export default function MapView({
       for (const task of live.current.tasks) {
         if (!isActive(task)) continue
         const asset = live.current.assets.find((a) => a.id === task.assetId)
+        if (asset && task.spec.type === 'orbit') {
+          // An orbit is a ring on the terrain with its label on the far side, not a stake and leg.
+          const { center, radiusM } = task.spec
+          seen.add(task.id)
+          const ringPoints = Array.from({ length: 72 }, (_, i) => advance(center.lat, center.lon, i * 5, radiusM))
+          ringPoints.push(ringPoints[0])
+          const heights = ringPoints.map((p) => groundAt(p.lat, p.lon))
+          const signature = `${task.status} ${heights.join(',')}`
+          const existing = taskEntities.get(task.id)
+          if (existing?.signature === signature) continue
+          changed = true
+          const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
+          const ring = ringPoints.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, (heights[i] ?? fallback) + drawHeight(8)))
+          const text = `${task.name} · Orbit
+${TASK_STATUS_LABEL[task.status]}`
+          if (!existing) {
+            const stake = viewer.entities.add({
+              id: `objective-${task.id}`,
+              polyline: {
+                positions: ring,
+                width: 2,
+                arcType: ArcType.NONE,
+                material: new ColorMaterialProperty(OBJECTIVE_COLOR),
+                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+              },
+            })
+            const label = viewer.entities.add({
+              id: `objective-label-${task.id}`,
+              position: ring[0],
+              label: {
+                text,
+                font: '11px monospace',
+                style: LabelStyle.FILL_AND_OUTLINE,
+                outlineWidth: 2,
+                outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
+                fillColor: Color.fromCssColorString('#e5e5ea'),
+                verticalOrigin: VerticalOrigin.BOTTOM,
+                pixelOffset: new Cartesian2(0, -6),
+                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+              },
+            })
+            taskEntities.set(task.id, { stake, label, leg: null, signature })
+            continue
+          }
+          if (existing.stake.polyline) existing.stake.polyline.positions = ring as never
+          existing.label.position = ring[0] as never
+          if (existing.label.label) existing.label.label.text = text as never
+          existing.signature = signature
+          continue
+        }
         // An order with nowhere to go (Hold) has nothing to stake out.
         const to = destination(task.spec)
         if (!asset || !to) continue
@@ -722,7 +774,7 @@ ${TASK_STATUS_LABEL[task.status]}`
           continue
         }
         if (existing.stake.polyline) existing.stake.polyline.positions = [foot, head] as never
-        if (existing.leg.polyline) existing.leg.polyline.positions = [from, head] as never
+        if (existing.leg?.polyline) existing.leg.polyline.positions = [from, head] as never
         existing.label.position = head as never
         if (existing.label.label) existing.label.label.text = text as never
         existing.signature = signature
@@ -731,7 +783,7 @@ ${TASK_STATUS_LABEL[task.status]}`
         if (seen.has(id)) continue
         viewer.entities.remove(e.stake)
         viewer.entities.remove(e.label)
-        viewer.entities.remove(e.leg)
+        if (e.leg) viewer.entities.remove(e.leg)
         taskEntities.delete(id)
         changed = true
       }

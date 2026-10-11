@@ -10,10 +10,10 @@ import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
 import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
-import { addZone, removeZone, renameZone, setZoneKind, type ZoneKind, type ZoneShape } from './data/zones'
+import { addZone, contains, removeZone, renameZone, setZoneKind, zoneCenter, type ZoneKind, type ZoneShape } from './data/zones'
 import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
-import { assignTask, initialWorld, isActive, stepWorld, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
+import { assignTask, initialWorld, isActive, ORBIT_RADIUS_M, stepWorld, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -98,7 +98,17 @@ export default function App() {
 
   const pickObjective = useCallback(
     (lat: number, lon: number) => {
-      setWorld((w) => (tasking?.type === 'moveTo' ? assignTask(w, tasking.assetId, { type: 'moveTo', point: { lat, lon } }) : w))
+      setWorld((w) => {
+        if (tasking?.type === 'moveTo') return assignTask(w, tasking.assetId, { type: 'moveTo', point: { lat, lon } })
+        if (tasking?.type === 'orbit') {
+          // A click inside a loiter zone orbits its centre: that's what loiter zones are for.
+          const loiter = w.zones.find((z) => z.kind === 'loiter' && contains(z, lat, lon))
+          const kind = w.assets.find((x) => x.id === tasking.assetId)?.kind
+          const center = loiter ? zoneCenter(loiter) : { lat, lon }
+          return assignTask(w, tasking.assetId, { type: 'orbit', center, radiusM: (kind && ORBIT_RADIUS_M[kind]) || 800 })
+        }
+        return w
+      })
       setTasking(null)
     },
     [tasking],

@@ -100,6 +100,13 @@ export function areaKm2(zone: Zone): number {
   return Math.abs(twice) / 2 / 1e6
 }
 
+/** Where a zone is centred: a circle's centre, or a polygon's vertex average. */
+export function zoneCenter(zone: Zone): LatLon {
+  if ('circle' in zone.shape) return zone.shape.circle.center
+  const ring = zone.shape.polygon
+  return { lat: ring.reduce((s, p) => s + p.lat, 0) / ring.length, lon: ring.reduce((s, p) => s + p.lon, 0) / ring.length }
+}
+
 /**
  * The outline as points no more than `spacingM` apart, closed (last equals first). Dense enough to
  * follow the terrain between corners when each point is lifted to the ground height under it.

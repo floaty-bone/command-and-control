@@ -4,6 +4,7 @@ import type { TaskType } from '../data/tasks'
 // by shape as well as by name.
 const SHAPE: Record<TaskType, React.ReactNode> = {
   moveTo: <path d="M2.5 7h8M7.5 3.5L11 7l-3.5 3.5" />,
+  orbit: <path d="M7 2.5a4.5 4.5 0 1 1-4.5 4.5M2.5 4.5V7H5" />,
   hold: <path d="M5 3v8M9 3v8" />,
   returnToBase: <path d="M2 7l5-4.5L12 7M3.75 6v5h6.5V6" />,
 }

@@ -88,7 +88,7 @@ handshake stage. A long order name such as "Return to base" truncates in a defau
 *Verified:* in the browser, ALPHA-1's menu listed only Move to and Return to base, Move to showed "Click where
 ALPHA-1 should go · Esc to cancel", and the click produced TASK-007 with Target and Remaining in the panel.
 
-### Step 3 — Orbit
+### Step 3 — Orbit ✅
 
 - Air assets get **Orbit**: pick a point and it circles at a default radius (one per kind, no form). Clicking inside a
   loiter zone orbits that zone's centre, which is what loiter zones are for.
@@ -96,6 +96,15 @@ ALPHA-1 should go · Esc to cancel", and the click produced TASK-007 with Target
 - The idle circling from step 1 uses the same steering.
 
 *Done when:* an aircraft flies a steady circle round the picked point and the ring matches its path.
+
+*As built:* `orbit {center, radiusM}` with one radius per kind (`ORBIT_RADIUS_M`, 800 m for air). Orbit is a
+continuous order, so it runs until retasked until step 6 adds Stop. The ring is a terrain-sampled polyline like the
+zone outlines, so it follows the relief and looks lumpy on steep ground. `zoneCenter` gives a circle's centre or a
+polygon's vertex average for the loiter-zone click.
+
+*Verified:* a headless 10-minute run held the aircraft at 814 m from a 800 m orbit throughout (min and max equal).
+In the browser Orbit appeared only in the air asset's menu, and picking a point produced "TASK-007 · Orbit" with the
+ring drawn and the aircraft on it. Clicking inside a loiter zone was not exercised in the browser.
 
 ### Step 4 — Investigate a track
 

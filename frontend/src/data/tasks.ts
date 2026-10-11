@@ -10,7 +10,11 @@ import type { LatLon, Zone } from './zones'
  * protobuf `Any`. Each type carries exactly the target it needs, which is what the New Task menu
  * asks the operator for (see TASK_DEFS).
  */
-export type TaskSpec = { type: 'moveTo'; point: LatLon } | { type: 'hold' } | { type: 'returnToBase' }
+export type TaskSpec =
+  | { type: 'moveTo'; point: LatLon }
+  | { type: 'hold' }
+  | { type: 'returnToBase' }
+  | { type: 'orbit'; center: LatLon; radiusM: number }
 
 export type TaskType = TaskSpec['type']
 
@@ -27,6 +31,7 @@ export const TASK_DEFS: Record<
   moveTo: { label: 'Move to', activity: 'En route', target: 'point', ask: 'should go', continuous: false, kinds: ['air', 'sea', 'ground'] },
   // An aircraft can't stand still, so holding is something only vehicles on the ground do.
   hold: { label: 'Hold', activity: 'Holding', target: null, continuous: true, kinds: ['sea', 'ground'] },
+  orbit: { label: 'Orbit', activity: 'Orbiting', target: 'point', ask: 'should orbit', continuous: true, kinds: ['air'] },
   returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false, kinds: ['air', 'sea', 'ground'] },
 }
 
@@ -34,6 +39,9 @@ const TASK_TYPES = Object.keys(TASK_DEFS) as TaskType[]
 
 /** The asset's task catalog — Lattice's `taskCatalog`: the only orders it can be given. */
 export const catalogFor = (asset: Asset) => TASK_TYPES.filter((t) => TASK_DEFS[t].kinds.includes(asset.kind))
+
+/** How wide an ordered orbit is. One per kind, with no form: only aircraft orbit, and the operator picks where. */
+export const ORBIT_RADIUS_M: Partial<Record<AssetKind, number>> = { air: 800 }
 
 /** Where the fleet returns to: one shared point inside AO, near the bottom of the valley. */
 export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
@@ -98,7 +106,7 @@ export interface World {
 
 export const isActive = (t: Task) => t.status === 'created' || t.status === 'sent' || t.status === 'wilco' || t.status === 'executing'
 
-/** Where an order sends its asset, or null if it doesn't send it anywhere. */
+/** Where an order sends its asset, or null if it doesn't send it anywhere (an orbit is a ring, not a place). */
 export function destination(spec: TaskSpec): LatLon | null {
   if (spec.type === 'moveTo') return spec.point
   if (spec.type === 'returnToBase') return BASE
@@ -147,6 +155,7 @@ export const taskFor = (tasks: Task[], assetId: string | null) =>
 /** What an order is aimed at, for reading in a panel: a place, "Base", or null for one with no target. */
 export function targetLabel(spec: TaskSpec): string | null {
   if (spec.type === 'returnToBase') return 'Base'
+  if (spec.type === 'orbit') return `${spec.center.lat.toFixed(4)}°, ${spec.center.lon.toFixed(4)}°`
   if (spec.type === 'moveTo') return `${spec.point.lat.toFixed(4)}°, ${spec.point.lon.toFixed(4)}°`
   return null
 }
@@ -178,6 +187,11 @@ export function stepWorld(world: World, dt: number): World {
     // order but has not started on it.
     const handshake = NEXT[task.status]
     if (handshake) return { ...task, status: handshake, remainingM }
+    if (task.spec.type === 'orbit') {
+      // Flies the ring round its centre, closing on it from wherever it was and then holding it.
+      steering.set(asset.id, orbitHeading(asset.lat, asset.lon, task.spec.center, task.spec.radiusM))
+      return task
+    }
     if (!to) {
       steering.set(asset.id, null)
       return task
