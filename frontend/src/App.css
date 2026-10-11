@@ -50,7 +50,7 @@
 }
 
 .overlay--left {
-  left: 44px;
+  left: var(--rail-w);
   width: var(--left);
 }
 .overlay--right {

@@ -1,5 +1,5 @@
 .topbar {
-  height: 44px;
+  height: 36px;
   flex: none;
   display: flex;
   align-items: center;
@@ -19,8 +19,10 @@
 .topbar__logo-wrap {
   /* The mark spans the full width of the source SVG but only its center third in
      height, so the crop window keeps the 3x width-to-height ratio that implies. */
-  height: 32px;
-  width: 96px;
+  height: 28px;
+  width: 84px;
+  /* Placed by eye: the source has transparent margin, so the mark sits where it looks right. */
+  transform: translate(-13px, 1px);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -31,10 +33,8 @@
   /* Scale the (square) source 3x so its middle third of height fills the wrapper's
      height; the wrapper is exactly as wide as the scaled image, so nothing is
      cropped horizontally — only the top and bottom overflow is clipped. */
-  height: 96px;
-  width: 96px;
+  height: 84px;
+  width: 84px;
   flex: none;
   display: block;
-  /* Desaturate the blue mark to a bright metallic silver, keeping its original shading. */
-  filter: grayscale(1) brightness(1.6) contrast(1.15);
 }

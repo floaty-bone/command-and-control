@@ -162,3 +162,10 @@ scorecard update (`603e265`).
   selected node's leg bearing and length; circles take a typed radius in metres. Typed edits go
   through the same crossing check as clicks, so the panel can't make a shape the map would refuse.
   See docs/ZONE_DRAFT_PLAN.md.
+- **Slimmer chrome.** The top bar is 36 px (was 44) and the icon rail 36 px wide with 28 px buttons
+  and 18 px glyphs; the rail's width is now `--rail-w`, which the left panel and its resize handle
+  read instead of repeating 44 px. The logo artwork was replaced, so the grayscale/brightness filter
+  that used to silver it is gone; it is nudged into place by eye, since the source has transparent
+  margin. Every
+  control that does something shows the hand cursor (`button`, `[role=button]`, `select`,
+  `summary`), and disabled ones don't.
