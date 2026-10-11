@@ -28,7 +28,7 @@ Benchmark scorecard: **✅ 6 · 🟡 20 · ❌ 38** of 64 (as of roadmap item 2)
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Task model, catalog, opening orders, nothing drifts | ✅ | `8f8b0a7` |
-| 2 | The New Task menu (schema-driven) | ✅ | (this commit) |
+| 2 | The New Task menu (schema-driven) | ✅ | `3526019` |
 | 3 | Orbit | | |
 | 4 | Investigate a track | | |
 | 5 | Search a zone | | |
