@@ -3,7 +3,11 @@
  * everything provider-specific lives in this file, so switching to a
  * self-hosted tile pipeline later means adding one entry here.
  */
-export type MapStyle = 'satellite' | 'dark'
+/**
+ * terrain: the ground drawn in one grey by the globe's own shader (map/ground.ts), with no imagery
+ * at all, so it is sharp at every zoom and has nothing to load. satellite: real imagery.
+ */
+export type MapStyle = 'terrain' | 'satellite'
 
 /** An XYZ raster tile layer. */
 export interface TileLayer {
@@ -14,18 +18,9 @@ export interface TileLayer {
   credit: string
 }
 
-/** Our own dark street map (streets.ts), drawn from OpenMapTiles-schema vector tiles and shaded with the terrain. */
-export interface StreetsLayer {
-  kind: 'streets'
-  tileJson: string
-  credit: string
-}
-
-export type Layer = TileLayer | StreetsLayer
-
 export interface StyleLayers {
   /** Bottom to top. */
-  layers: Layer[]
+  layers: TileLayer[]
 }
 
 export interface Basemap {
@@ -33,6 +28,8 @@ export interface Basemap {
   styles: Record<MapStyle, StyleLayers>
   /** Optional Terrarium-encoded elevation tiles for 3D topography. */
   terrain?: { tileUrl: string; maxZoom: number; credit: string }
+  /** OpenMapTiles-schema vector tiles (TileJSON) that the terrain style's place names come from. */
+  places?: { tileJson: string; credit: string }
 }
 
 const MAPTILER_KEY = import.meta.env.VITE_MAPTILER_KEY as string | undefined
@@ -58,19 +55,15 @@ const SOURCES: Record<string, () => Basemap | null> = {
   open: () => ({
     id: 'open-dev',
     styles: {
+      terrain: { layers: [] },
       satellite: { layers: [DAY_IMAGERY, PLACES] },
-      dark: {
-        layers: [
-          { kind: 'streets', tileJson: OPENFREEMAP, credit: OSM_CREDIT },
-          { url: `${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, maxZoom: 16, credit: 'Labels © Esri' },
-        ],
-      },
     },
     terrain: {
       tileUrl: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
       maxZoom: 15,
       credit: 'Terrain © Mapzen, AWS Open Data',
     },
+    places: { tileJson: OPENFREEMAP, credit: OSM_CREDIT },
   }),
   // Rate-limited on the free plan; needs VITE_MAPTILER_KEY.
   maptiler: () =>
@@ -78,11 +71,9 @@ const SOURCES: Record<string, () => Basemap | null> = {
       ? {
           id: 'maptiler',
           styles: {
+            terrain: { layers: [] },
             satellite: {
               layers: [{ url: `https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}.jpg?key=${MAPTILER_KEY}`, maxZoom: 19, credit: '© MapTiler © OpenStreetMap contributors' }],
-            },
-            dark: {
-              layers: [{ url: `https://api.maptiler.com/maps/dataviz-dark/256/{z}/{x}/{y}.png?key=${MAPTILER_KEY}`, maxZoom: 19, credit: '© MapTiler © OpenStreetMap contributors' }],
             },
           },
         }

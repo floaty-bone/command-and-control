@@ -70,7 +70,7 @@ export interface ProjectedMarker {
 
 interface MarkerObjects {
   group: THREE.Group
-  ring: THREE.Mesh
+  ring: THREE.LineLoop
   cone: THREE.Mesh
   dot: THREE.Mesh
   cage: THREE.Mesh
@@ -100,7 +100,11 @@ export class MarkerOverlay {
     s.closePath()
     return new THREE.ShapeGeometry(s)
   })()
-  private ringGeo = new THREE.RingGeometry(0.985, 1, 64)
+  // A unit circle drawn as a line, not a ring mesh: a ring's band is a fixed fraction of its
+  // radius, so zoomed in it swelled into a thick soft stripe. A line stays one pixel at any size.
+  private ringGeo = new THREE.BufferGeometry().setFromPoints(
+    Array.from({ length: 128 }, (_, i) => new THREE.Vector3(Math.cos((i / 128) * Math.PI * 2), Math.sin((i / 128) * Math.PI * 2), 0)),
+  )
   private cageGeo = new THREE.OctahedronGeometry(14)
 
   private tracks = new Map<string, TrackObjects>()
@@ -131,10 +135,7 @@ export class MarkerOverlay {
 
   private create(): MarkerObjects {
     const group = new THREE.Group()
-    const ring = new THREE.Mesh(
-      this.ringGeo,
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55 }),
-    )
+    const ring = new THREE.LineLoop(this.ringGeo, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 }))
     const cone = new THREE.Mesh(
       this.coneGeo,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.12 }),
@@ -161,7 +162,7 @@ export class MarkerOverlay {
       }
       o.group.position.set(m.x, this.height - m.y, 0)
       ;(o.dot.material as THREE.MeshBasicMaterial).color.setHex(m.color)
-      ;(o.ring.material as THREE.MeshBasicMaterial).color.setHex(m.color)
+      ;(o.ring.material as THREE.LineBasicMaterial).color.setHex(m.color)
       ;(o.cone.material as THREE.MeshBasicMaterial).color.setHex(m.color)
       o.cone.rotation.z = -THREE.MathUtils.degToRad(m.heading)
       // Zoomed in, the sensor range is thousands of pixels: a translucent wash over the whole

@@ -9,6 +9,8 @@ import {
   Cartographic,
   Color,
   ColorMaterialProperty,
+  Credit,
+  DistanceDisplayCondition,
   DirectionalLight,
   type Entity,
   HeadingPitchRange,
@@ -19,11 +21,13 @@ import {
   Ellipsoid,
   GroundPrimitive,
   HeightReference,
-  type ImageryProvider,
+  HorizontalOrigin,
   Ion,
+  type Label,
+  LabelCollection,
   LabelStyle,
+  Material,
   Math as CesiumMath,
-  NearFarScalar,
   CatmullRomSpline,
   PolygonHierarchy,
   PolylineDashMaterialProperty,
@@ -47,9 +51,10 @@ import { advance, metresBetween } from '../data/geo'
 import { destination, isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
-import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
+import { getBasemap, type MapStyle } from '../map/basemap'
+import { groundMaterial } from '../map/ground'
+import { fetchPlaces, type Place, type PlaceKind, type PlaceRegion } from '../map/places'
 import { warmTileCache } from '../map/prefetch'
-import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DrawShape, type DrawStatus } from '../map/ZoneDrawer'
 import { groundPick, type GroundHeight } from '../map/groundPick'
@@ -100,8 +105,6 @@ const HOME_VIEW = {
   orientation: { heading: 0, pitch: CesiumMath.toRadians(-38), roll: 0 },
 }
 const EXAGGERATION = 1.5
-/** Ambient-occlusion steps per direction while the camera is still (see the AO setup below). */
-const AO_STEPS = 16
 
 // Tiles pulled onto disk up front (see map/prefetch.ts). Detail narrows as it deepens:
 // each level quadruples the tiles, and every style layer costs its own request, so
@@ -114,26 +117,30 @@ const PREFETCH_REGIONS = [
   // ~8 km: the ground the fleet is actually on.
   { west: -7.95, south: 31.02, east: -7.87, north: 31.09, minLevel: 15, maxLevel: 16 },
 ]
+// Place names for the terrain style. Deeper zooms carry smaller places, so the vector tiles are
+// read wide and shallow for towns, then deeper only where the fleet works.
+const PLACE_REGIONS: PlaceRegion[] = [
+  // Out to Marrakech, the end of Alpha-1's route: cities and towns.
+  { west: -8.4, south: 30.8, east: -7.4, north: 31.75, zoom: 10 },
+  // The home view: villages and peaks.
+  { west: -8.2, south: 30.85, east: -7.6, north: 31.25, zoom: 12 },
+]
 const basemap = getBasemap()
 
+const SANS = `'Inter Variable', 'Segoe UI Variable', system-ui, sans-serif`
+const MONO = `'JetBrains Mono Variable', ui-monospace, monospace`
 /**
- * Per-pixel noise for the ambient-occlusion stage, which rotates each pixel's first sampling
- * direction by this value. Its shader tiles the texture every 255 px (`randomTextureSize`), so
- * that is the size to make it; without it the whole frame marches in lockstep and the occlusion
- * comes out in visible fans instead of a smooth gradient.
+ * Spaced-out capitals for a place name ("ASNI" → "A S N I" with hair spaces): canvas text, which
+ * Cesium draws labels with, has no letter-spacing of its own.
  */
-function noiseTexture() {
-  const size = 255
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  const image = ctx.createImageData(size, size)
-  for (let i = 0; i < image.data.length; i += 4) {
-    image.data[i] = Math.random() * 255 // only the red channel is read
-    image.data[i + 3] = 255
-  }
-  ctx.putImageData(image, 0, 0)
-  return canvas
+const tracked = (name: string) => [...name.toUpperCase()].join(' ')
+/** Each kind of place shows only from close enough that the names don't pile up. */
+const PLACE_STYLE: Record<PlaceKind, { size: number; weight: number; alpha: number; maxM: number }> = {
+  city: { size: 13, weight: 600, alpha: 0.9, maxM: 600_000 },
+  town: { size: 12, weight: 600, alpha: 0.85, maxM: 150_000 },
+  village: { size: 11, weight: 500, alpha: 0.75, maxM: 16_000 },
+  hamlet: { size: 10, weight: 500, alpha: 0.6, maxM: 8_000 }, // thinned out (map/places.ts)
+  peak: { size: 10, weight: 500, alpha: 0.55, maxM: 30_000 },
 }
 /** A 0xRRGGBB token as a Cesium colour. */
 const cesiumColor = (hex: number) => Color.fromBytes((hex >> 16) & 255, (hex >> 8) & 255, hex & 255)
@@ -166,6 +173,8 @@ export default function MapView({
   const viewerRef = useRef<Viewer | null>(null)
   const drawOverlay = useRef<(() => void) | null>(null)
   const drawer = useRef<ZoneDrawer | null>(null)
+  const placeLabelsRef = useRef<LabelCollection | null>(null)
+  const groundRef = useRef<Material | null>(null)
   const [drawStatus, setDrawStatus] = useState<DrawStatus | null>(null)
   // While choosing an objective: the zone rule the point under the cursor would break, if any.
   const [pickWarning, setPickWarning] = useState<string | null>(null)
@@ -176,7 +185,7 @@ export default function MapView({
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
   // `onSelect` must always be current. Without this guard each of those renders re-synced every
-  // entity and requested a full globe render (AO + FXAA + MSAA at supersampled resolution) for a
+  // entity and requested a full globe render for a
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null } | null>(null)
   useEffect(() => {
@@ -212,12 +221,9 @@ export default function MapView({
       requestRenderMode: true,
       maximumRenderTimeChange: Infinity,
       useDefaultRenderLoop: false, // our own loop below caps the frame rate
-      // Render at the display's native pixel density rather than the browser's recommendation,
-      // then supersample on top of it (viewer.resolutionScale below).
+      // Render at exactly the display's pixel density: one drawing-buffer pixel per screen pixel,
+      // so lines and text land on whole pixels with no resampling by the browser afterwards.
       useBrowserRecommendedResolution: false,
-      // 4x, not 8x: with the supersampling below already resolving edges a second time, the
-      // extra four samples were paying full bandwidth for a difference that does not survive
-      // the downscale.
       msaaSamples: 4,
       // Nothing on the map is translucent: skip the OIT buffers and passes.
       orderIndependentTranslucency: false,
@@ -228,47 +234,31 @@ export default function MapView({
     const { scene, camera } = viewer
 
     // --- Image quality -----------------------------------------------------
-    // Supersampling. MSAA only antialiases geometry *edges*; everything inside a triangle — the
-    // imagery, the hillshade, the ridge detail — is still shaded once per output pixel, and on a
-    // 1x display that single sample per pixel is what reads as "not quite crisp". resolutionScale
-    // multiplies devicePixelRatio, so this renders the scene larger and lets the browser filter it
-    // down, which samples the interiors too.
-    //
-    // 1.25, clamped against devicePixelRatio: this is the single most expensive setting on the
-    // page, a multiplier on every other per-pixel cost including the AO pass below by the same
-    // factor on top of its own (1.25 runs 1.56x the fragments of the untouched baseline; a flat
-    // 1.5 runs 2.25x). The clamp is the free part — a Retina/HiDPI panel already supersamples by
-    // virtue of its own pixel density, so forcing the same multiplier there on top buys no extra
-    // sharpness for real cost. Below 2x device pixel density it still renders the full 1.25x.
-    viewer.resolutionScale = Math.max(1, Math.min(1.25, 2 / window.devicePixelRatio))
-    // Horizon-based ambient occlusion. The globe is deliberately lit flat (see below), which
-    // leaves the terrain with no shading cue at all beyond the hillshade baked into the tiles —
-    // and a baked hillshade is a picture of depth, not depth, so the relief reads as a flat map
-    // seen at an angle rather than as ground with volume. AO darkens where the geometry itself
-    // encloses a point, so valley floors, gully walls and the ground right around each asset sit
-    // down into shadow from any camera angle. Its sampling radius scales with sqrt(eye distance),
-    // so the defaults hold from a few metres up to the whole-range view.
-    // On by default, but made explicit: a post-process pass over the resolved frame that cleans
-    // up what MSAA can't — shader aliasing on the hillshade/AO and sub-pixel shimmer on the thin
-    // altitude/trajectory lines, on top of the geometry-edge AA MSAA already provides above.
-    scene.postProcessStages.fxaa.enabled = true
-    const ao = scene.postProcessStages.ambientOcclusion
-    ao.enabled = true
-    ao.uniforms.randomTexture = noiseTexture()
-    // Cesium's defaults (8 directions x 32 steps) are 256 depth taps per pixel, which is a
-    // film-quality setting and was most of the frame time on its own. Halving both is a quarter
-    // of the work for far less than a quarter of the quality, because the per-pixel random
-    // rotation above already hides the banding that coarse sampling would otherwise show —
-    // that is the whole point of the noise texture, and it is what makes 4 x 16 viable.
-    //
-    // These two are the first dial to turn if the frame rate still needs room.
-    ao.uniforms.directionCount = 4
-    ao.uniforms.stepCount = AO_STEPS
-    // Held under the default 3.0 on purpose: the terrain is already vertically exaggerated, so
-    // every gully is deeper than it really is and full strength would read as grime rather than
-    // shape. This is the one number worth taste-testing — raise it for more bite, and set
-    // `ao.uniforms.ambientOcclusionOnly = true` to see the occlusion on its own while tuning.
-    ao.uniforms.intensity = 2.0
+    // Crisp over realistic: no supersampling, ambient occlusion, FXAA, atmosphere or haze. Edges
+    // come from MSAA, the ground's lines are antialiased in its own shader (map/ground.ts), and
+    // text is drawn at device pixels (see `tag` below). FXAA in particular softened every thin
+    // line and every label on the map to clean up aliasing that MSAA already handles.
+    viewer.resolutionScale = 1
+    scene.postProcessStages.fxaa.enabled = false
+    scene.postProcessStages.ambientOcclusion.enabled = false
+
+    // Cesium sizes label text in drawing-buffer pixels, not CSS pixels (unlike lines and points),
+    // so every size here is scaled by the pixel ratio: the glyphs are then drawn at exactly the
+    // size they appear, one texel per screen pixel. They are never scaled with distance either,
+    // which resampled the text and is what made it soft.
+    const px = (css: number) => Math.round(css * window.devicePixelRatio * viewer.resolutionScale)
+    const LABEL_TEXT = Color.fromCssColorString('#e5e5ea')
+    /** The look shared by every label on the map, `lift` CSS pixels above its point. */
+    const tag = (fillColor: Color, lift = 6) => ({
+      font: `500 ${px(11)}px ${MONO}`,
+      style: LabelStyle.FILL_AND_OUTLINE,
+      outlineWidth: px(2),
+      outlineColor: Color.BLACK.withAlpha(0.8),
+      fillColor,
+      verticalOrigin: VerticalOrigin.BOTTOM,
+      pixelOffset: new Cartesian2(0, -px(lift)),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+    })
 
     // Render at most 60 fps, whatever the display's refresh rate, to keep the GPU cool.
     // (Cesium's targetFrameRate drops frames on 60 Hz screens: vsync jitter makes some
@@ -286,35 +276,17 @@ export default function MapView({
       viewer.render()
     })
 
-    // True near-black, not the app's panel grey: a flat horizon cut into the same grey the UI
-    // sits on read as murky, not crisp. The darker space behind it gives the atmosphere glow
-    // below something to actually contrast against.
+    // Flat dark space behind a clean horizon: no glow, no sky, no stars.
     scene.backgroundColor = Color.fromCssColorString('#050507')
     scene.globe.baseColor = Color.fromCssColorString('#2c2c2e')
-    // A horizon glow instead of the globe cutting straight to flat space — without it there's no
-    // falloff cue at all for "this is where the ground ends". Desaturated and dimmed well off
-    // Cesium's default bright daytime blue so it reads as a dark, moody rim rather than a sky.
-    scene.globe.showGroundAtmosphere = true
-    scene.globe.atmosphereHueShift = -0.04
-    scene.globe.atmosphereSaturationShift = -0.72
-    scene.globe.atmosphereBrightnessShift = -0.42
-    if (scene.skyAtmosphere) {
-      scene.skyAtmosphere.show = true
-      scene.skyAtmosphere.hueShift = -0.04
-      scene.skyAtmosphere.saturationShift = -0.72
-      scene.skyAtmosphere.brightnessShift = -0.42
-    }
-    if (scene.skyBox) scene.skyBox.show = false // no starfield — stick with the flat space color above
+    scene.globe.showGroundAtmosphere = false
+    if (scene.skyAtmosphere) scene.skyAtmosphere.show = false
+    if (scene.skyBox) scene.skyBox.show = false
     if (scene.sun) scene.sun.show = false // no literal sun disc; the camera-following light stands in
     if (scene.moon) scene.moon.show = false
-    // Off for good, not just as of this commit: HeightmapTessellator — the function that actually
-    // builds the terrain mesh for heightmap-encoded data like Terrarium — never computes vertex
-    // normals at all, in any configuration. There is no "enable lighting properly" path for this
-    // terrain pipeline short of switching to an entirely different (quantized-mesh) data format;
-    // enableLighting=true can only ever force GlobeFS's day/night branch (clamp(diffuse * 5.0 +
-    // 0.3, 0, 1) against the *ellipsoid* normal, not the terrain's), which is the hardcoded
-    // terminator/black-side bug earlier commits on this file fixed by turning this off. Shape
-    // comes from the baked hillshade (relief.ts) and the AO pass below instead.
+    // Off for good: HeightmapTessellator, which builds the mesh for heightmap data like Terrarium,
+    // never computes vertex normals, so enableLighting could only light the *ellipsoid* (the old
+    // terminator/black-side bug). The terrain style shades each facet in its own shader instead.
     scene.globe.enableLighting = false
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
@@ -374,8 +346,8 @@ export default function MapView({
     // no specular term (a flat ColorMaterialProperty — see syncBodies), so the only shading they
     // get at all is this light's own diffuse falloff. Raising it is what gives their lit/shadowed
     // faces actual contrast instead of reading as a flat silhouette with a slightly darker side.
-    // The warm/cool split against the atmosphere's blue-grey horizon tint is what keeps it from
-    // reading as flat even where this light and the AO pass agree.
+    // The terrain style's ground is shaded from the same direction (map/ground.ts), so the fleet
+    // and the slopes under it are always lit alike.
     const light = new DirectionalLight({
       direction: new Cartesian3(1, 0, 0),
       color: Color.fromCssColorString('#fff2e0'),
@@ -425,44 +397,18 @@ export default function MapView({
     // Load what turning the camera is about to reveal, instead of when it is already on screen.
     scene.globe.preloadSiblings = true
 
+    // Ground picks under the cursor are skipped while the camera moves (see MOUSE_MOVE below).
+    // Terrain detail no longer drops while moving: with the AO pass gone the frame doesn't need
+    // it, and coarse ground sharpening after every zoom read as the landscape loading in.
     let moving = false
-    // While the camera is moving (a zoom or a pan) every frame pays for the whole pipeline: the AO
-    // pass, plus terrain at full detail. Neither is readable mid-motion, so the AO takes no samples
-    // and the tile error is relaxed until the camera has been still for a moment, which is what
-    // makes zooming into a busy area stay fluid. Both come back (and the globe is redrawn) afterwards.
-    //
-    // Zero steps, never `ao.enabled = false`: disabling a stage makes Cesium destroy the texture
-    // it built from the noise canvas, and re-enabling only queues a new one for the frame after.
-    // Disabled again in between (a fly-to starting just as the settle timer fires, which is what
-    // clicking a zone does), it destroys the same texture twice and rendering stops with "This
-    // object was destroyed". With no steps the shader samples nothing and outputs no occlusion.
-    let settleTimer: ReturnType<typeof setTimeout> | undefined
-    const setQuality = (full: boolean) => {
-      ao.uniforms.stepCount = full ? AO_STEPS : 0
-      scene.globe.maximumScreenSpaceError = full ? 2 : 4
-      if (full) scene.requestRender()
-    }
-    camera.moveStart.addEventListener(() => {
-      moving = true
-      clearTimeout(settleTimer)
-      setQuality(false)
-    })
-    camera.moveEnd.addEventListener(() => {
-      moving = false
-      clearTimeout(settleTimer)
-      settleTimer = setTimeout(() => setQuality(true), 250)
-    })
+    camera.moveStart.addEventListener(() => (moving = true))
+    camera.moveEnd.addEventListener(() => (moving = false))
     // Fog culls fully fogged terrain and relaxes the screen-space error with distance, so the
-    // horizon stops loading at full detail every time the camera turns — that part runs whether
-    // or not the haze itself is drawn. The factor is raised a little because relief costs more
-    // tiles than flat ground. The haze is now drawn too (renderable, lightly): it's the aerial-
-    // perspective cue that makes distant ridgelines read as *far*, fading toward the same
-    // atmosphere tone the horizon glow above uses, instead of staying full-contrast all the way
-    // to the edge of the view and looking flat regardless of camera angle.
+    // horizon stops loading at full detail every time the camera turns. Only that part: the haze
+    // itself isn't drawn (the terrain style fades distance in its own shader, crisply).
     scene.fog.enabled = true
-    scene.fog.renderable = true
+    scene.fog.renderable = false
     scene.fog.density = 1.5e-4
-    scene.fog.minimumBrightness = 0.0
     scene.fog.screenSpaceErrorFactor = 4
     camera.setView(HOME_VIEW)
 
@@ -761,15 +707,7 @@ ${TASK_STATUS_LABEL[task.status]}`
               position: labelAt,
               label: {
                 text,
-                font: '11px monospace',
-                style: LabelStyle.FILL_AND_OUTLINE,
-                outlineWidth: 2,
-                outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
-                fillColor: Color.fromCssColorString('#e5e5ea'),
-                verticalOrigin: VerticalOrigin.BOTTOM,
-                pixelOffset: new Cartesian2(0, -6),
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
-                scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+                ...tag(LABEL_TEXT),
               },
             })
             taskEntities.set(task.id, { stake, label, leg: null, signature })
@@ -817,15 +755,7 @@ ${TASK_STATUS_LABEL[task.status]}`
               position: ring[0],
               label: {
                 text,
-                font: '11px monospace',
-                style: LabelStyle.FILL_AND_OUTLINE,
-                outlineWidth: 2,
-                outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
-                fillColor: Color.fromCssColorString('#e5e5ea'),
-                verticalOrigin: VerticalOrigin.BOTTOM,
-                pixelOffset: new Cartesian2(0, -6),
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
-                scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+                ...tag(LABEL_TEXT),
               },
             })
             taskEntities.set(task.id, { stake, label, leg: null, signature, epoch: terrainEpoch })
@@ -872,15 +802,7 @@ ${TASK_STATUS_LABEL[task.status]}`
             position: head,
             label: {
               text,
-              font: '11px monospace',
-              style: LabelStyle.FILL_AND_OUTLINE,
-              outlineWidth: 2,
-              outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
-              fillColor: Color.fromCssColorString('#e5e5ea'),
-              verticalOrigin: VerticalOrigin.BOTTOM,
-              pixelOffset: new Cartesian2(0, -6),
-              disableDepthTestDistance: Number.POSITIVE_INFINITY,
-              scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+              ...tag(LABEL_TEXT),
             },
           })
           // Dashed, so the leg reads as intent rather than as a path already flown — the solid
@@ -951,6 +873,8 @@ ${TASK_STATUS_LABEL[task.status]}`
       if (pending !== 0) return
       terrainDirty = true
       terrainEpoch++
+      syncPlaces()
+      scene.requestRender()
     }
     scene.globe.tileLoadProgressEvent.addEventListener(onTiles)
     const zoneEntities = new Map<
@@ -979,8 +903,8 @@ ${TASK_STATUS_LABEL[task.status]}`
       terrainDirty = false
       // A zone with an active alert takes that alert's colour (the worst, if several), and a
       // heavier line: the only time a zone asks to be looked at. No pulse for a Warning, unlike
-      // the plan: the globe renders on demand, and a pulse would mean redrawing all of it, AO and
-      // supersampling included, every frame for as long as the breach lasts.
+      // the plan: the globe renders on demand, and a pulse would mean redrawing all of it
+      // every frame for as long as the breach lasts.
       const alerting = new Map<string, Alert[]>()
       for (const a of live.current.alerts) {
         if (isAlertActive(a) && a.zoneId) alerting.set(a.zoneId, [...(alerting.get(a.zoneId) ?? []), a])
@@ -1062,15 +986,7 @@ ${TASK_STATUS_LABEL[task.status]}`
           position: ring[top],
           label: {
             text: `${zone.name} · ${ZONE_KIND_LABEL[zone.kind]}`,
-            font: '11px monospace',
-            style: LabelStyle.FILL_AND_OUTLINE,
-            outlineWidth: 2,
-            outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
-            fillColor: line,
-            verticalOrigin: VerticalOrigin.BOTTOM,
-            pixelOffset: new Cartesian2(0, -6),
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-            scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+            ...tag(line),
           },
         })
         zoneEntities.set(zone.id, { fill, line: lineEntity, label, zone, points, heights, filled: wantsFill, level, selected })
@@ -1088,6 +1004,53 @@ ${TASK_STATUS_LABEL[task.status]}`
       groundReady = true
       if (syncZones()) scene.requestRender()
     })
+
+    // --- Place names ---------------------------------------------------------
+    // The terrain style's only ground detail besides the contours: towns, villages and peaks, as
+    // screen-space text over the ground they name (see map/places.ts). Spaced capitals, quieter
+    // the smaller the place, each kind shown only from close enough that names don't pile up.
+    const placeLabels = scene.primitives.add(new LabelCollection({ scene })) as LabelCollection
+    placeLabelsRef.current = placeLabels // shown with the terrain style (see the style effect)
+    let places: { place: Place; label: Label }[] = []
+    const PLACE_LIFT_M = 30 // true metres above the ground, so the text never dips into a slope
+    const placePosition = ({ lat, lon }: Place) =>
+      Cartesian3.fromDegrees(lon, lat, (groundAt(lat, lon) ?? drawHeight(3000)) + drawHeight(PLACE_LIFT_M))
+    if (basemap?.places) {
+      const { tileJson, credit } = basemap.places
+      viewer.creditDisplay.addStaticCredit(new Credit(credit))
+      Promise.all([
+        fetchPlaces(tileJson, PLACE_REGIONS),
+        // Canvas text falls back to another face silently if the font isn't loaded yet.
+        document.fonts.load(`600 ${px(13)}px ${SANS}`),
+      ])
+        .then(([found]) => {
+          if (viewer.isDestroyed()) return
+          places = found.map((place) => {
+            const style = PLACE_STYLE[place.kind]
+            const peak = place.kind === 'peak'
+            const label = placeLabels.add({
+              position: placePosition(place),
+              text: peak ? `▲ ${tracked(place.name)}${place.ele ? `  ${Math.round(place.ele)}` : ''}` : tracked(place.name),
+              font: `${style.weight} ${px(style.size)}px ${SANS}`,
+              style: LabelStyle.FILL_AND_OUTLINE,
+              outlineWidth: px(3),
+              outlineColor: Color.BLACK.withAlpha(0.55),
+              fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
+              verticalOrigin: VerticalOrigin.CENTER,
+              horizontalOrigin: HorizontalOrigin.CENTER,
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+              distanceDisplayCondition: new DistanceDisplayCondition(0, style.maxM),
+            })
+            return { place, label }
+          })
+          scene.requestRender()
+        })
+        .catch((err) => console.warn('Place names unavailable', err))
+    }
+    /** The ground under each name has refined: lift the names back onto it. */
+    const syncPlaces = () => {
+      for (const { place, label } of places) label.position = placePosition(place)
+    }
 
     // --- Altitude poles ----------------------------------------------------
     // Real 3D entities (not screen-space): a dashed line from the ground straight
@@ -1124,15 +1087,7 @@ ${TASK_STATUS_LABEL[task.status]}`
             position: top,
             label: {
               text: altitude,
-              font: '11px monospace',
-              style: LabelStyle.FILL_AND_OUTLINE,
-              outlineWidth: 2,
-              outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
-              fillColor: Color.fromCssColorString('#e5e5ea'),
-              verticalOrigin: VerticalOrigin.BOTTOM,
-              pixelOffset: new Cartesian2(0, -10),
-              disableDepthTestDistance: Number.POSITIVE_INFINITY,
-              scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+              ...tag(LABEL_TEXT, 10),
               heightReference: HeightReference.NONE,
             },
           })
@@ -1302,7 +1257,7 @@ ${TASK_STATUS_LABEL[task.status]}`
 
     return () => {
       cancelAnimationFrame(raf)
-      clearTimeout(settleTimer)
+      placeLabelsRef.current = null
       handler.destroy()
       removePostRender()
       scene.globe.tileLoadProgressEvent.removeEventListener(onTiles)
@@ -1326,37 +1281,36 @@ ${TASK_STATUS_LABEL[task.status]}`
     }
   }, [])
 
-  // Swap the imagery for the chosen style; terrain, camera and markers stay as they are.
+  // Swap the ground for the chosen style; terrain, camera and markers stay as they are. Terrain is
+  // the grey shader with place names over it; satellite is imagery with its own names baked in.
   useEffect(() => {
     const viewer = viewerRef.current
     const style = basemap?.styles[mapStyle]
     if (!viewer || !style) return
     const { scene, imageryLayers: layers } = viewer
+    const terrain = mapStyle === 'terrain'
+    groundRef.current ??= groundMaterial(EXAGGERATION)
+    scene.globe.material = terrain ? groundRef.current : undefined
+    if (placeLabelsRef.current) placeLabelsRef.current.show = terrain
     layers.removeAll(true)
     // Texture filtering is left alone on purpose: ImageryLayer only accepts NEAREST or LINEAR,
     // and for power-of-two tiles Cesium already upgrades LINEAR to LINEAR_MIPMAP_LINEAR with
     // anisotropic filtering internally, so mipmapping is on by default.
     for (const l of style.layers) {
-      if (!('kind' in l)) {
-        layers.addImageryProvider(
-          new UrlTemplateImageryProvider({
-            url: l.url,
-            subdomains: l.subdomains,
-            credit: l.credit,
-            maximumLevel: l.maxZoom,
-            tilingScheme: new WebMercatorTilingScheme(),
-          }),
-        )
-      } else if (basemap.terrain) {
-        layers.addImageryProvider(
-          streetsProvider(l.tileJson, l.credit, basemap.terrain, EXAGGERATION) as unknown as ImageryProvider,
-        )
-      }
+      layers.addImageryProvider(
+        new UrlTemplateImageryProvider({
+          url: l.url,
+          subdomains: l.subdomains,
+          credit: l.credit,
+          maximumLevel: l.maxZoom,
+          tilingScheme: new WebMercatorTilingScheme(),
+        }),
+      )
     }
 
     // Pull this style's tiles onto disk so exploring the area does not wait on the network.
     const stopWarming = warmTileCache({
-      layers: style.layers.filter((l): l is TileLayer => !('kind' in l)),
+      layers: style.layers,
       terrain: basemap.terrain,
       regions: PREFETCH_REGIONS,
     })

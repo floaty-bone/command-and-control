@@ -1,8 +1,7 @@
-// Heavy tile work (fetch, image decode, map rendering) runs here, off the main thread.
+// Heavy tile work (fetch, image decode, vector tile parsing) runs here, off the main thread.
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
-import { shadeRelief, TILE } from './relief'
-import { drawStreets } from './streets'
+import type { Place, PlaceKind } from './places'
 
 export interface TerrainRequest {
   kind: 'terrain'
@@ -11,55 +10,33 @@ export interface TerrainRequest {
   samples: number
 }
 
-// Rendered tiles. Each source is the tile `…Depth` levels above x/y/z (sources stop at
-// different zooms; deeper tiles magnify a part of them).
-
-/** A dark street-map tile: vector data drawn, then shaded with the terrain. */
-export interface StreetsRequest {
-  kind: 'streets'
+/** The named places (settlements and peaks) in a set of vector tiles. */
+export interface PlacesRequest {
+  kind: 'places'
   id: number
-  x: number
-  y: number
-  z: number
-  vectorUrl: string
-  vectorDepth: number
-  elevationUrl: string
-  elevationDepth: number
-  exaggeration: number
+  tiles: { url: string; x: number; y: number; z: number }[]
 }
 
-export type WorkerRequest = TerrainRequest | StreetsRequest
-/** A rendered-tile request, before the client assigns its id. */
-export type TileJob = Omit<StreetsRequest, 'id'>
+export type WorkerRequest = TerrainRequest | PlacesRequest
 
 export type WorkerResponse =
   | { id: number; heights: Float32Array }
-  | { id: number; image: ImageBitmap }
+  | { id: number; places: Place[] }
   | { id: number; error: string }
 
+const TILE = 256 // pixels per edge of a source elevation tile
 const TIMEOUT_MS = 15_000 // a stalled fetch must not hold a worker slot forever
 const scope = self as unknown as Worker
 let decodeCanvas: OffscreenCanvas | null = null
-let drawCanvas: OffscreenCanvas | null = null
 
-const context = (canvas: OffscreenCanvas) => canvas.getContext('2d', { willReadFrequently: true })!
-
-/**
- * RGBA pixels of the part of an image tile covering the tile `depth` levels below it,
- * magnified to TILE x TILE. `raw` keeps encoded values exact (no colour management).
- */
-async function loadPixels(url: string, x: number, y: number, depth: number, raw = false) {
+/** RGBA pixels of an image tile, with encoded values kept exact (no colour management). */
+async function loadPixels(url: string) {
   const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
   if (!res.ok) throw new Error(`${res.status} ${url}`)
-  const bitmap = await createImageBitmap(
-    await res.blob(),
-    raw ? { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } : {},
-  )
-  const span = bitmap.width / 2 ** depth
+  const bitmap = await createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
   decodeCanvas ??= new OffscreenCanvas(TILE, TILE)
-  const ctx = context(decodeCanvas)
-  ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(bitmap, (x % 2 ** depth) * span, (y % 2 ** depth) * span, span, span, 0, 0, TILE, TILE)
+  const ctx = decodeCanvas.getContext('2d', { willReadFrequently: true })!
+  ctx.drawImage(bitmap, 0, 0, TILE, TILE)
   bitmap.close()
   return ctx.getImageData(0, 0, TILE, TILE).data
 }
@@ -67,13 +44,10 @@ async function loadPixels(url: string, x: number, y: number, depth: number, raw 
 /**
  * Elevations (metres) of a whole Terrarium tile: height = R*256 + G + B/256 - 32768. Clamped at
  * 0: the source has no water mask, so sea pixels decode as noisy bathymetry/encoding error
- * rather than a clean zero, and that noise was going straight into the terrain mesh (visible as
- * bulges on open water) as well as into the hillshade. Flattening it here, once, at the only
- * place every consumer reads elevation from, means the globe never has to build or light terrain
- * detail that doesn't exist, instead of each caller separately special-casing "treat <= 0 as sea".
+ * rather than a clean zero, and that noise would go straight into the terrain mesh.
  */
 async function decodeElevation(url: string) {
-  const px = await loadPixels(url, 0, 0, 0, true)
+  const px = await loadPixels(url)
   const dem = new Float32Array(TILE * TILE)
   for (let i = 0; i < dem.length; i++) {
     const h = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768
@@ -95,26 +69,39 @@ async function terrain(req: TerrainRequest) {
   return heights
 }
 
-async function loadVectorTile(url: string) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
-    return res.ok ? new VectorTile(new PbfReader(await res.arrayBuffer())) : null
-  } catch {
-    return null // no vector data: the tile is drawn from its other sources
-  }
-}
+const SETTLEMENTS: readonly string[] = ['city', 'town', 'village', 'hamlet'] satisfies PlaceKind[]
 
-async function streets(req: StreetsRequest) {
-  const [tile, dem] = await Promise.all([
-    loadVectorTile(req.vectorUrl),
-    decodeElevation(req.elevationUrl).catch(() => null),
-  ])
-  drawCanvas ??= new OffscreenCanvas(TILE, TILE)
-  const ctx = context(drawCanvas)
-  drawStreets(ctx, tile, req.x, req.y, req.z, req.vectorDepth)
-  const pixels = ctx.getImageData(0, 0, TILE, TILE)
-  if (dem) shadeRelief(pixels.data, dem, req.x, req.y, req.z, req.elevationDepth, req.exaggeration)
-  return pixels
+/** A name an operator can read: the Latin-script one where the data has it. */
+const nameOf = (p: Record<string, unknown>) =>
+  String(p['name:latin'] ?? p.name_en ?? p['name:en'] ?? p.name_int ?? p.name ?? '').trim()
+
+async function places(req: PlacesRequest) {
+  const out = new Map<string, Place>()
+  await Promise.all(
+    req.tiles.map(async ({ url, x, y, z }) => {
+      const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => null)
+      if (!res?.ok) return // a missing tile just has no names in it
+      const tile = new VectorTile(new PbfReader(await res.arrayBuffer()))
+      const read = (layerName: string, kindOf: (p: Record<string, unknown>) => PlaceKind | null) => {
+        const layer = tile.layers[layerName]
+        for (let i = 0; i < (layer?.length ?? 0); i++) {
+          const f = layer!.feature(i)
+          const kind = kindOf(f.properties)
+          const name = nameOf(f.properties)
+          // A name with no Latin letters at all (some only exist in Arabic or Tifinagh here) is
+          // left out rather than shown in a script most operators can't read.
+          if (!kind || !/[a-z]/i.test(name) || f.type !== 1) continue
+          const [lon, lat] = (f.toGeoJSON(x, y, z).geometry as { coordinates: number[] }).coordinates
+          const ele = Number(f.properties.ele)
+          // The same place appears in every tile that buffers it: keep one.
+          out.set(`${kind}:${name}`, { name, kind, lat, lon, ...(Number.isFinite(ele) && ele > 0 && { ele }) })
+        }
+      }
+      read('place', (p) => (SETTLEMENTS.includes(String(p.class)) ? (p.class as PlaceKind) : null))
+      read('mountain_peak', (p) => (p.class === 'peak' || p.class === 'volcano' ? 'peak' : null))
+    }),
+  )
+  return [...out.values()]
 }
 
 scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
@@ -124,11 +111,7 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const heights = await terrain(req)
       scope.postMessage({ id: req.id, heights } satisfies WorkerResponse, [heights.buffer])
     } else {
-      const pixels = await streets(req)
-      // Cesium uploads imagery bitmaps pre-flipped (WebGL can't flip ImageBitmaps itself; its own
-      // tile loader requests them the same way), so an unflipped tile would show upside down.
-      const image = await createImageBitmap(pixels, { imageOrientation: 'flipY' })
-      scope.postMessage({ id: req.id, image } satisfies WorkerResponse, [image])
+      scope.postMessage({ id: req.id, places: await places(req) } satisfies WorkerResponse)
     }
   } catch (err) {
     scope.postMessage({ id: req.id, error: String(err) } satisfies WorkerResponse)

@@ -106,5 +106,11 @@ scorecard update (`603e265`).
   texture built from its noise-canvas uniform; re-enabling only queues a replacement for the next frame, so a
   disable within that frame (a fly-to starting as the 250 ms settle timer fires) destroyed it twice. AO now drops to
   zero steps while moving (no samples, no occlusion) and is never disabled. Reproduced and verified in the browser.
+- **Map look: crisp over realistic.** The Dark style is replaced by **Terrain** (the default): no imagery, the
+  ground drawn by the globe's shader (`map/ground.ts`) in one grey with flat-shaded facets and per-pixel contours
+  (50 m / 250 m), so nothing loads blurry. Place names (towns, villages, the highest peak per ~8 km) are screen-space
+  text from OpenFreeMap vector tiles (`map/places.ts`). AO, FXAA, supersampling, atmosphere and haze are gone;
+  labels are sized in device pixels with no distance scaling; sensor rings are 1 px lines. Satellite stays as a
+  toggle. The saved style key moved to `map-style-v2`, so everyone starts on Terrain once.
 - **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
   takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.

@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
 import type { MapStyle } from '../map/basemap'
 
-const KEY = 'map-style'
+// v2: the grey terrain style replaced the old dark one, and everyone starts on it once.
+const KEY = 'map-style-v2'
 
-// A style that is no longer offered (an old saved "night") falls back to satellite.
-const STYLES: readonly string[] = ['satellite', 'dark'] satisfies MapStyle[]
+// A style that is no longer offered (an old saved "dark" or "night") falls back to terrain.
+const STYLES: readonly string[] = ['terrain', 'satellite'] satisfies MapStyle[]
 
 function load(): MapStyle {
   try {
     const saved = localStorage.getItem(KEY)
-    return saved && STYLES.includes(saved) ? (saved as MapStyle) : 'satellite'
+    return saved && STYLES.includes(saved) ? (saved as MapStyle) : 'terrain'
   } catch {
-    return 'satellite'
+    return 'terrain'
   }
 }
 
