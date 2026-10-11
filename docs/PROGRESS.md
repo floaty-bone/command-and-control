@@ -31,7 +31,7 @@ Benchmark scorecard: **✅ 6 · 🟡 18 · ❌ 40** of 64 (as of roadmap item 1)
 | 2 | Containment and the alert engine (headless) | ✅ | `32fe7fa` |
 | 3 | Alerts in the UI (rail tab, badge, acknowledge, zone highlight, top bar) | ✅ | `5a9f473` |
 | 4 | Zones tab and zone details (rename, re-type, contents, delete) | ✅ | `97005fc` |
-| 5 | Drawing new zones (polygon, circle) | ✅ (one open bug) | *(this commit)* |
+| 5 | Drawing new zones (polygon, circle) | ✅ (one open bug) | `f3bacf7` |
 | 6 | Persistence and polish (localStorage, tasking guard, scorecard) | | |
 
 ## Item 1 — Adversary picture ✅
