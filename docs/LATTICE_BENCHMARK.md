@@ -535,7 +535,7 @@ Grouped so each step builds on the last, and ordered by how much each makes the 
 
 1. ✅ **The adversary picture: tracks + disposition** (E3, E4, E20, E9) — done, see [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md). Assets' sensors create tracks when something
    enters range; colour everything by disposition; tracks age out when no longer sensed.
-2. **Zones** (E7, E8). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
+2. **Zones** (E7, E8) — planned in [ZONES_PLAN.md](./ZONES_PLAN.md). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
 3. **Real tasking vocabulary** (T3, T4, T5, T6, T7, T9). A per-asset catalog with Investigate track, Orbit, Grid
    search and Return to base; cancel with accept/reject; failure reasons.
 4. **Asset health done properly** (E10–E13, E15, E16, P2). Online/offline, component health, three-level alerts,

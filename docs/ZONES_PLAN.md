@@ -1,0 +1,151 @@
+# Zones: control areas and breach alerts
+
+Roadmap item 2 from [LATTICE_BENCHMARK.md](./LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
+**E7** (geo-entities), **E8** (control areas), and the alert half of **E12** (advisory / caution / warning).
+
+**Goal:** the operator can draw areas on the map that mean something — where our assets may and may not go, and what
+ground we're watching — and the app says so the moment something crosses one, instead of the operator having to spot
+it.
+
+It's split into six steps. Each one ships something visible and leaves the app working, same as the
+[adversary picture](./ADVERSARY_PICTURE_PLAN.md).
+
+---
+
+## How Lattice models it (what we're copying)
+
+| Lattice | Here |
+| ------- | ---- |
+| `TEMPLATE_GEO` entity with `noExpiry` | `Zone`, which persists until deleted |
+| `geoShape.polygon` (rings, ≥ 4 points, closed) and `geoShape.ellipse` (a circle when the axes are equal) | `shape: { polygon: LatLon[] } \| { circle: { center, radiusM } }`. Lines, points, ellipsoids and holes are out of scope |
+| `geoDetails.type = GEO_TYPE_CONTROL_AREA` + `controlArea.type` (`KEEP_IN_ZONE`, `KEEP_OUT_ZONE`, `LOITER_ZONE`, `DITCH_ZONE`) | `kind: 'keepIn' \| 'keepOut' \| 'loiter'`. Ditch zones are skipped: nothing here ditches |
+| `geoDetails.type = GEO_TYPE_ENGAGEMENT_ZONE` / `HAZARD` (ground being watched for threats) | `kind: 'watch'`: no constraint on our assets; alerts when a non-friendly track enters |
+| `geoDetails.visualDetails` {fillColor, lineColor} | Colour and dash come from the kind, not chosen per zone (one consistent legend) |
+| `health.activeAlerts[]` {alertCode, description, level `ADVISORY`/`CAUTION`/`WARNING`, activatedTime, conditions}, listed only while active | `Alert`, active while its condition holds, cleared automatically when it stops |
+| Filter predicate `COMPARATOR_WITHIN` + `boundedShapeType` (polygon) | `contains(zone, lat, lon)`, used by the alert engine |
+
+---
+
+## Alert rules
+
+What counts as crossing a zone depends on its kind. Everything here is pure (`data/zones.ts`, `data/alerts.ts`), run
+once per tick in `stepWorld` after sensing.
+
+| Zone kind | Fires when | Level | Example message |
+| --------- | ---------- | ----- | --------------- |
+| **Keep-out** | A friendly asset is inside | Warning | "BRAVO-2 inside keep-out IMLIL" |
+| **Keep-in** | A friendly asset is outside | Caution | "ALPHA-1 left keep-in AO NORTH" |
+| **Watch** | A track is inside: hostile or suspicious | Warning | "TRK-005 (hostile) entered watch zone ROAD" |
+| | unknown or pending | Caution | |
+| | neutral | Advisory | |
+| **Loiter** | Never: it's a place, not a rule (it becomes a task target in roadmap item 3) | — | — |
+
+- **One alert per (zone, subject) pair**, raised on the tick the condition starts and **cleared** on the tick it stops.
+  A lingering breach doesn't re-alert every second.
+- A track's alert **re-levels** if the track is reclassified while inside (unknown → hostile escalates to Warning).
+- A track that's **dropped** clears its alerts. Stale tracks keep theirs (their last known position is still inside).
+- Operators can **acknowledge** an active alert: it stops counting toward the badge but stays listed until it clears,
+  as in an aircraft's caution/warning panel.
+
+---
+
+## Steps
+
+### Step 1 — Zone model, seeded zones, drawn on the map
+
+- `data/zones.ts`: the `Zone` type ({id, name, kind, shape}), `contains(zone, lat, lon)` (ray-cast for polygons in
+  the same flat-earth frame as `geo.ts`, distance for circles), and `areaKm2(zone)`.
+- Three **seeded zones** round Imlil, so the demo has something on screen before anyone draws:
+  - **AO** — a keep-in polygon around the fleet's start, which the moving assets will drive out of.
+  - **VILLAGE** — a keep-out circle that one of the tasks or patrols would cross.
+  - **ROAD** — a watch polygon over the hostile pickup's route.
+- Drawn as **Cesium ground-clamped polygons and outlines** (they follow the terrain rather than float), with a faint
+  fill, an outline styled by kind (see the visual language below), and a name label at the centroid.
+- Zones sit **under** assets and tracks in both draw order and visual weight: context, not subject.
+
+*Done when:* three zones are visible on the terrain, each kind distinguishable at a glance.
+
+### Step 2 — Containment and the alert engine (headless)
+
+- `data/alerts.ts`: `Alert` {id, level, zoneId, subjectId, message, raisedAt, clearedAt, acknowledged} and a pure
+  `evaluate(alerts, zones, assets, tracks, time)` implementing the rules above: raise, re-level, clear.
+- `World` gains `zones` and `alerts`, with cleared alerts kept as history (capped at the last ~50).
+- Verified headless like tracks were: run 15 simulated minutes and print the alert timeline.
+
+*Done when:* the expected alerts raise and clear on schedule in the headless run. Nothing new is drawn yet.
+
+### Step 3 — Alerts in the UI
+
+- An **Alerts** rail tab whose badge shows the count of unacknowledged active alerts, coloured by the highest level.
+  Its list shows a level dot, the message and the age, active first, then recent cleared ones dimmed.
+- Selecting an alert selects its **subject** (asset or track) and flies there, so "what's wrong" is one click from
+  "where".
+- **Acknowledge** on each active alert, plus **Acknowledge all** in the list header.
+- **Map:** a zone with an active alert draws its outline in that alert's colour, with a slow pulse for a Warning.
+- **Top bar:** the existing badge row gets an alert badge (e.g. "1 Warning") next to "N Tasks", visible from any tab.
+
+*Done when:* the seeded scenario raises visible alerts that clear on their own, and acknowledging quiets the badge.
+
+### Step 4 — Zones tab and zone details
+
+- A **Zones** rail tab: a list showing each zone's kind glyph, name, kind, and count of things inside.
+- **Selecting a zone** (from the list, or by clicking inside it on the map where no marker is closer) highlights it
+  and flies to fit it.
+- The detail panel for a zone shows name (editable inline), kind (segmented control: Keep-in · Keep-out · Watch ·
+  Loiter), shape and area, what's inside it right now (assets and tracks, each clickable), its active alerts, and
+  **Delete**.
+- Changing the kind re-evaluates alerts immediately.
+
+*Done when:* every zone can be inspected, renamed, re-typed and deleted.
+
+### Step 5 — Drawing new zones
+
+- **New Zone** at the foot of the Zones list enters drawing mode, using the same modal pattern as tasking (map
+  cursor changes, hint bar, Esc cancels):
+  - **Polygon:** click to drop vertices, with a live rubber-band edge to the cursor. Click the first vertex, or press
+    Enter, to close (3+ vertices).
+  - **Circle:** click the centre, move to size it (radius shown live in the hint), click to set.
+  - A two-option segmented control (Polygon · Circle) in the hint bar picks the shape. Polygon is the default.
+- On close, the zone is created as **Keep-out** with the next free name (ZONE-01…), selected, and its detail panel
+  opens for naming and re-typing. Draw first, configure after.
+- Self-intersecting polygons are refused with a hint ("Edges can't cross").
+
+*Done when:* an operator can draw both shapes, and the new zones alert like the seeded ones.
+
+### Step 6 — Persistence and polish
+
+- Zones persist in `localStorage` (wrapped in try/catch, falling back to the seeds), so they survive a reload, the
+  way Lattice's `noExpiry` geo-entities outlive any one session. Alerts don't persist: they're re-derived on the
+  first tick.
+- **Tasking guard:** picking a task objective inside a keep-out zone (or outside every keep-in zone) shows a warning
+  in the hint bar before the order is sent. It doesn't block, since the operator may mean it.
+- Update the benchmark scorecard.
+
+---
+
+## Visual language (decisions; say if you want different)
+
+Zones must not compete with the disposition colours, which already own red, orange, yellow, green and cyan on this
+map. So **zones are neutral by default and only take colour when they alert**:
+
+| Kind | Outline | Fill |
+| ---- | ------- | ---- |
+| Keep-out | White, **dashed** | White 6%, plus a diagonal hatch if Cesium's stripe material reads cleanly; otherwise flat |
+| Keep-in | White, solid | None (it's usually large; a fill would grey out the whole AO) |
+| Watch | White, **dotted** | White 4% |
+| Loiter | White, long dash | White 4% |
+| Any zone with an active alert | The alert's colour: Warning red, Caution amber, Advisory white | Fill in the alert colour at 10% |
+
+Alert levels follow aviation CAS convention: **Warning red, Caution amber, Advisory white**. Red is shared with
+hostile, but alerts are text-led (badge, list) and a zone isn't a symbol, so they don't collide in practice.
+
+---
+
+## Out of scope (later)
+
+- **Editing vertices** of an existing zone. Delete and redraw for now.
+- **Altitude floors / ceilings** (extruded zones, Lattice `heightM`) and **schedules** (Lattice cron windows,
+  `ZONE_TEMP_ENABLED`).
+- **Route planning around** keep-out zones, and loiter zones as task targets: roadmap item 3 (task types).
+- **Per-asset assignment** of zones (e.g. keep-in only for ALPHA-1). Every zone applies to the whole fleet.
+- Zones shared between operators. That needs a backend; this app is single-user and local.
