@@ -22,6 +22,18 @@
   cursor: crosshair;
 }
 
+.map__fps {
+  position: absolute;
+  right: var(--s2);
+  /* Sits just above the map credits, which occupy the very corner. */
+  bottom: 28px;
+  z-index: 5;
+  color: var(--text);
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .map__hint {
   position: absolute;
   top: var(--s3);

@@ -213,6 +213,7 @@ export default function MapView({
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
+  const fpsRef = useRef<HTMLSpanElement>(null)
   const viewerRef = useRef<Viewer | null>(null)
   const drawOverlay = useRef<(() => void) | null>(null)
   const drawer = useRef<ZoneDrawer | null>(null)
@@ -268,7 +269,9 @@ export default function MapView({
       // Render at exactly the display's pixel density: one drawing-buffer pixel per screen pixel,
       // so lines and text land on whole pixels with no resampling by the browser afterwards.
       useBrowserRecommendedResolution: false,
-      msaaSamples: 4,
+      // 2x supersampling (resolutionScale below) already smooths edges, so 4 samples on top of
+      // it only multiplied the fill cost.
+      msaaSamples: 2,
       // Nothing on the map is translucent: skip the OIT buffers and passes.
       orderIndependentTranslucency: false,
       // Cesium draws into its own MSAA framebuffer; a multisampled canvas would only add a second resolve.
@@ -282,18 +285,19 @@ export default function MapView({
     // come from MSAA, the ground's lines are antialiased in its own shader (map/ground.ts), and
     // text is drawn at device pixels (see `tag` below). FXAA in particular softened every thin
     // line and every label on the map to clean up aliasing that MSAA already handles.
-    viewer.resolutionScale = 1
+    viewer.resolutionScale = 2 // TEMP: supersample 2x to test
     scene.postProcessStages.fxaa.enabled = false
     scene.postProcessStages.ambientOcclusion.enabled = false
 
     // Cesium sizes label text in drawing-buffer pixels, not CSS pixels (unlike lines and points),
-    // so every size here is scaled by the pixel ratio: the glyphs are then drawn at exactly the
-    // size they appear, one texel per screen pixel. They are never scaled with distance either,
-    // which resampled the text and is what made it soft.
+    // so every size here is scaled by the device pixel ratio: the glyphs are then drawn at exactly
+    // the size they appear, one texel per screen pixel. Not by resolutionScale: supersampling
+    // renders the same text at the same on-screen size, it must not make it bigger. They are
+    // never scaled with distance either, which resampled the text and is what made it soft.
     //
     // Minimal on purpose: one regular weight, no dark outline (a black stroke round every glyph
     // is what made the text read as heavy and bold), hierarchy carried by size and brightness.
-    const px = (css: number) => Math.round(css * window.devicePixelRatio * viewer.resolutionScale)
+    const px = (css: number) => Math.round(css * window.devicePixelRatio)
     const LABEL_TEXT = Color.fromCssColorString('#e5e5ea')
     // Apple Maps' trick: a thin halo in the colour of the ground behind the text, not a dark
     // outline, so a label separates from a line under it without its letters getting heavier.
@@ -308,6 +312,18 @@ export default function MapView({
       verticalOrigin: VerticalOrigin.BOTTOM,
       pixelOffset: new Cartesian2(0, -px(lift)),
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
+    })
+
+    // Frames per second actually drawn, written straight to the DOM twice a second.
+    let frames = 0
+    let since = performance.now()
+    scene.postRender.addEventListener(() => {
+      frames++
+      const now = performance.now()
+      if (now - since < 500) return
+      if (fpsRef.current) fpsRef.current.textContent = `${Math.round((frames * 1000) / (now - since))} fps`
+      frames = 0
+      since = now
     })
 
     // Render at most 60 fps, whatever the display's refresh rate, to keep the GPU cool.
@@ -1732,6 +1748,7 @@ export default function MapView({
     <div className={`map${picking || drawing ? ' map--picking' : ''}`}>
       <div ref={mapRef} className="map__cesium" />
       <canvas ref={overlayRef} className="map__overlay" />
+      <span ref={fpsRef} className="map__fps" />
       {picking &&
         (pickWarning ? (
           // A warning, not a block: the operator may mean to send it there.
