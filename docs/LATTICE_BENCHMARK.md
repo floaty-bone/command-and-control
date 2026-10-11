@@ -451,13 +451,13 @@ These are the operator-facing behaviours the guides show or imply:
 | - | ------- | ----------------- | ---- |
 | E1 | Friendly assets on a map with position, altitude, heading, speed | `location`, `TEMPLATE_ASSET` | ✅ |
 | E2 | Asset kinds and icons by platform type | `ontology.platformType` (10+ types) | 🟡 air/sea/ground only |
-| E3 | Disposition / environment / nationality and colour coding | `milView` | ❌ |
-| E4 | Tracks (non-friendly detected objects) | `TEMPLATE_TRACK` | ❌ |
+| E3 | Disposition / environment / nationality and colour coding | `milView` | ✅ disposition (no environment / nationality) |
+| E4 | Tracks (non-friendly detected objects) | `TEMPLATE_TRACK` | ✅ |
 | E5 | Sensor points of interest | `TEMPLATE_SENSOR_POINT_OF_INTEREST` | ❌ |
 | E6 | Signals of interest with lines of bearing | `TEMPLATE_SIGNAL_OF_INTEREST`, `signal` | ❌ |
 | E7 | Geo-entities: point, line, polygon, ellipse, ellipsoid | `TEMPLATE_GEO`, `geoShape` | ❌ |
 | E8 | Control areas: keep-in, keep-out, loiter, ditch; hazard/engagement/bullseye/landing zone | `geoDetails` | ❌ |
-| E9 | Entity expiry / staleness and delete handling | `expiryTime`, `isLive`, events | ❌ |
+| E9 | Entity expiry / staleness and delete handling | `expiryTime`, `isLive`, events | ✅ tracks stale at 5 s, drop at 30 s |
 | E10 | Online/offline connection status (1 min timeout) | `health.connectionStatus` | ❌ |
 | E11 | Health roll-up plus per-component health | `health.healthStatus`, `components` | 🟡 active/idle/alert only |
 | E12 | Active alerts (advisory / caution / warning) | `health.activeAlerts` | 🟡 a single "alert" status |
@@ -468,9 +468,9 @@ These are the operator-facing behaviours the guides show or imply:
 | E17 | Range rings | `visualDetails.rangeRings` | ❌ |
 | E18 | Location uncertainty ellipses | `locationUncertainty` | ❌ |
 | E19 | Velocity / attitude vectors | `velocityEnu`, `attitudeEnu` | 🟡 heading only |
-| E20 | Track quality, sensor hits, RCS, strength | `tracked` | ❌ |
+| E20 | Track quality, sensor hits, RCS, strength | `tracked` | 🟡 quality + hits |
 | E21 | Track correlation / decorrelation (manual and automated) | `correlation` | ❌ |
-| E22 | Relationships: tracked-by, active target, groups | `relationships` | ❌ |
+| E22 | Relationships: tracked-by, active target, groups | `relationships` | 🟡 tracked-by |
 | E23 | Teams / echelons (task a group) | `groupDetails` | ❌ |
 | E24 | Threat and high-value-target flags | `targetPriority` | ❌ |
 | E25 | Simulated / exercise / emergency / starred indicators | `indicators` | ❌ |
@@ -482,7 +482,7 @@ These are the operator-facing behaviours the guides show or imply:
 | E31 | Route / destination / ETA | `routeDetails` | 🟡 task target + remaining distance; no ETA |
 | E32 | Scheduled zones (cron windows) | `schedules` | ❌ |
 | E33 | Orbital objects (TLE / Keplerian) | `orbit` | ❌ |
-| E34 | Operator overrides of others' entities (e.g. re-classify) | Override API | ❌ |
+| E34 | Operator overrides of others' entities (e.g. re-classify) | Override API | 🟡 classify tracks |
 | E35 | Provenance shown (source, last update) | `provenance` | ❌ |
 | E36 | Entity search / explorer | Entity Explorer | ❌ |
 | E37 | Filtered views (e.g. hostile air only, inside an area) | `Statement` filter | ❌ |
@@ -525,7 +525,7 @@ These are the operator-facing behaviours the guides show or imply:
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | ❌ |
 | P4 | Auth, TLS, retries, schema registry | §6 | — |
 
-**Tally:** ✅ 3 · 🟡 15 · ❌ 46 of 64 operator-relevant features.
+**Tally:** ✅ 6 · 🟡 18 · ❌ 40 of 64 operator-relevant features (was ✅ 3 · 🟡 15 · ❌ 46 before roadmap item 1).
 
 ---
 
@@ -533,7 +533,7 @@ These are the operator-facing behaviours the guides show or imply:
 
 Grouped so each step builds on the last, and ordered by how much each makes the app read as a real C2 picture.
 
-1. **The adversary picture: tracks + disposition** (E3, E4, E20, E9). Assets' sensors create tracks when something
+1. ✅ **The adversary picture: tracks + disposition** (E3, E4, E20, E9) — done, see [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md). Assets' sensors create tracks when something
    enters range; colour everything by disposition; tracks age out when no longer sensed.
 2. **Zones** (E7, E8). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
 3. **Real tasking vocabulary** (T3, T4, T5, T6, T7, T9). A per-asset catalog with Investigate track, Orbit, Grid
