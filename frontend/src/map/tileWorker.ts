@@ -1,6 +1,7 @@
 // Heavy tile work (fetch, image decode, vector tile parsing) runs here, off the main thread.
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { PMTiles } from 'pmtiles'
 import type { Area, FeatureTile, LonLat, MapFeatures, Place, PlaceKind, Road, RoadClass } from './features'
 
 export interface TerrainRequest {
@@ -249,9 +250,14 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
       }
 
       if (t.buildings) {
-        // Footprints come merged into a few multipolygons per tile; every ring is one outline.
-        each('building', (f) => {
-          if (f.type !== 3) return
+        // Overture's footprints where its archive can be read, OpenStreetMap's in this tile if not.
+        const archived = t.buildingsArchive ? await archiveTile(t.buildingsArchive, t.x, t.y, t.z).catch(() => null) : null
+        const from = archived ?? tile
+        // Footprints come merged into multipolygons; every ring is one outline.
+        const layer = from.layers.building
+        for (let i = 0; i < (layer?.length ?? 0); i++) {
+          const f = layer!.feature(i)
+          if (f.type !== 3) continue
           const g = geometry(f)
           const polygons = (g.type === 'Polygon' ? [g.coordinates] : g.coordinates) as LonLat[][][]
           for (const rings of polygons) {
@@ -265,11 +271,20 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
               if (inTile([(w + e) / 2, (s + n) / 2])) buildings.push(ring)
             }
           }
-        })
+        }
       }
     }),
   )
   return { places: [...places.values()], roads, areas, buildings }
+}
+
+/** Open PMTiles archives by URL: each keeps its directory cached, so a tile costs one range request. */
+const archives = new Map<string, PMTiles>()
+async function archiveTile(url: string, x: number, y: number, z: number) {
+  let archive = archives.get(url)
+  if (!archive) archives.set(url, (archive = new PMTiles(url)))
+  const res = await archive.getZxy(z, x, y)
+  return res ? new VectorTile(new PbfReader(new Uint8Array(res.data))) : null
 }
 
 scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {

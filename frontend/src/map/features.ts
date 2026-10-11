@@ -1,7 +1,7 @@
 import { loadFeatures } from './tileWorkerClient'
 
 export type PlaceKind = 'city' | 'town' | 'village' | 'peak'
-export type RoadClass = 'motorway' | 'trunk' | 'primary' | 'secondary' | 'tertiary'
+export type RoadClass = 'motorway' | 'trunk' | 'primary' | 'secondary' | 'tertiary' | 'minor' | 'service'
 export type LonLat = [number, number]
 
 /** A named settlement or peak. */
@@ -58,6 +58,18 @@ export type FeatureTile = Omit<FeatureTier, 'zoom' | 'radiusM' | 'maxHeightM'> &
   x: number
   y: number
   z: number
+  /**
+   * A PMTiles archive to read buildings from instead of `url`, when there is one: Overture's,
+   * which adds machine-detected footprints where OpenStreetMap has none.
+   */
+  buildingsArchive?: string
+}
+
+/** Where the tiles come from: the vector tiles' URL template and deepest zoom, and the building archive. */
+export interface FeatureSource {
+  template: string
+  maxZoom: number
+  buildingsArchive?: string
 }
 
 export interface TileId {
@@ -85,10 +97,29 @@ export function tilesAround(lat: number, lon: number, radiusM: number, z: number
   return out.sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))
 }
 
-/** The vector tiles' URL template and deepest zoom, from their TileJSON. */
-export async function featureSource(tileJsonUrl: string) {
-  const tileJson = (await (await fetch(tileJsonUrl)).json()) as { tiles: string[]; maxzoom?: number }
-  return { template: tileJson.tiles[0], maxZoom: tileJson.maxzoom ?? 14 }
+/**
+ * The vector tiles' URL template and deepest zoom, from their TileJSON, and the building archive
+ * of the latest release in a STAC catalog of them (`buildings`), if one is given and can be read.
+ * Releases are deleted a couple of months after they come out, so the archive is never pinned.
+ */
+export async function featureSource(
+  tileJsonUrl: string,
+  buildings?: { catalog: string; archive: (release: string) => string },
+): Promise<FeatureSource> {
+  const [tileJson, release] = await Promise.all([
+    fetch(tileJsonUrl).then((r) => r.json() as Promise<{ tiles: string[]; maxzoom?: number }>),
+    buildings
+      ? fetch(buildings.catalog)
+          .then((r) => r.json() as Promise<{ latest?: string }>)
+          .then((c) => c.latest)
+          .catch(() => undefined) // OpenStreetMap's buildings, then
+      : undefined,
+  ])
+  return {
+    template: tileJson.tiles[0],
+    maxZoom: tileJson.maxzoom ?? 14,
+    ...(buildings && release && { buildingsArchive: buildings.archive(release) }),
+  }
 }
 
 /**
@@ -97,10 +128,12 @@ export async function featureSource(tileJsonUrl: string) {
  * rather than baked into image tiles, so it is as sharp as the rest of the interface and never
  * sits blurry while a tile loads.
  */
-export async function fetchFeatureTile(template: string, tier: FeatureTier, { x, y, z }: TileId): Promise<MapFeatures> {
+export async function fetchFeatureTile(source: FeatureSource, tier: FeatureTier, { x, y, z }: TileId): Promise<MapFeatures> {
   const { places, roads, areas, buildings } = tier
-  const url = template.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
-  const features = await loadFeatures([{ url, x, y, z, places, roads, areas, buildings }])
+  const url = source.template.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
+  const tile: FeatureTile = { url, x, y, z, places, roads, areas, buildings }
+  if (buildings && source.buildingsArchive) tile.buildingsArchive = source.buildingsArchive
+  const features = await loadFeatures([tile])
   return { ...features, places: thin(features.places) }
 }
 

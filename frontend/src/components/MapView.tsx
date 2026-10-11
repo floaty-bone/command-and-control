@@ -72,6 +72,7 @@ import {
   fetchFeatureTile,
   tilesAround,
   type Area,
+  type FeatureSource,
   type FeatureTier,
   type MapFeatures,
   type Place,
@@ -156,8 +157,8 @@ const FEATURE_TIERS: FeatureTier[] = [
   },
   // Villages, peaks and lesser roads.
   { zoom: 12, radiusM: 20_000, maxHeightM: 60_000, places: ['village', 'peak'], roads: ['tertiary'], areas: false, buildings: false },
-  // Building outlines, near the ground only.
-  { zoom: 14, radiusM: 3_000, maxHeightM: 8_000, places: [], roads: [], areas: false, buildings: true },
+  // Streets and building outlines, near the ground only.
+  { zoom: 14, radiusM: 4_000, maxHeightM: 10_000, places: [], roads: ['minor', 'service'], areas: false, buildings: true },
 ]
 const basemap = getBasemap()
 
@@ -170,13 +171,19 @@ const PLACE_STYLE: Record<PlaceKind, { size: number; alpha: number; maxM: number
   village: { size: 10, alpha: 0.7, maxM: 12_000 },
   peak: { size: 10, alpha: 0.6, maxM: 25_000 },
 }
-/** Roads, major to minor: lighter and wider the more major. Widths in CSS pixels. */
-const ROAD_STYLE: Record<RoadClass, { color: string; width: number }> = {
-  motorway: { color: '#d8d8dc', width: 2 },
-  trunk: { color: '#d8d8dc', width: 2 },
-  primary: { color: '#c2c2c7', width: 1.6 },
-  secondary: { color: '#a8a8ae', width: 1.25 },
-  tertiary: { color: '#8e8e94', width: 1 },
+/**
+ * Roads, major to minor: lighter and wider the more major. Widths in CSS pixels; each is left out
+ * beyond maxM from the camera.
+ */
+const ROAD_STYLE: Record<RoadClass, { color: string; width: number; maxM: number }> = {
+  motorway: { color: '#d8d8dc', width: 2, maxM: 300_000 },
+  trunk: { color: '#d8d8dc', width: 2, maxM: 300_000 },
+  primary: { color: '#c2c2c7', width: 1.6, maxM: 300_000 },
+  secondary: { color: '#a8a8ae', width: 1.25, maxM: 300_000 },
+  tertiary: { color: '#8e8e94', width: 1, maxM: 300_000 },
+  // City streets: continuing the same scale of greys, quieter than every road above them.
+  minor: { color: '#7c7c82', width: 1, maxM: 15_000 },
+  service: { color: '#6e6e74', width: 1, maxM: 8_000 },
 }
 /** A 0xRRGGBB token as a Cesium colour. */
 const cesiumColor = (hex: number) => Color.fromBytes((hex >> 16) & 255, (hex >> 8) & 255, hex & 255)
@@ -1107,7 +1114,6 @@ export default function MapView({
     // breaking up.
     const ROAD_STEP_M = 80
     const ROAD_LIFT_M = 6
-    const ROAD_MAX_M = 300_000 // roads further than this from the camera are left out
     const BUILDING_LIFT_M = 3
     const BUILDING_MAX_M = 12_000
     const BUILDING_COLOR = Color.fromCssColorString('#d8d8dc').withAlpha(0.3)
@@ -1145,7 +1151,7 @@ export default function MapView({
                 }),
                 attributes: {
                   color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(ROAD_STYLE[r.cls].color)),
-                  distanceDisplayCondition: new DistanceDisplayConditionGeometryInstanceAttribute(0, ROAD_MAX_M),
+                  distanceDisplayCondition: new DistanceDisplayConditionGeometryInstanceAttribute(0, ROAD_STYLE[r.cls].maxM),
                 },
               }),
           ),
@@ -1259,7 +1265,7 @@ export default function MapView({
       return { lat: lat + (atLat - lat) * t, lon: lon + (atLon - lon) * t, height: below.height }
     }
 
-    let source: { template: string; maxZoom: number } | null = null
+    let source: FeatureSource | null = null
     let queue: { tier: FeatureTier; tile: TileId; key: string }[] = []
     let loading = 0
     const LOADS_AT_ONCE = 4
@@ -1274,7 +1280,7 @@ export default function MapView({
         }
         chunks.set(key, chunk)
         loading++
-        fetchFeatureTile(source.template, tier, tile)
+        fetchFeatureTile(source, tier, tile)
           .then((f) => chunks.get(key) === chunk && !viewer.isDestroyed() && showChunk(chunk, f))
           .catch(() => chunks.get(key) === chunk && chunks.delete(key)) // tried again when next in range
           .finally(() => {
@@ -1292,7 +1298,8 @@ export default function MapView({
       const { lat, lon, height } = lookingAt()
       detailEpoch = performance.now()
       queue = []
-      for (const tier of FEATURE_TIERS) {
+      // Finest first: the closer the camera, the more of the view is the detail only it carries.
+      for (const tier of [...FEATURE_TIERS].reverse()) {
         if (height > tier.maxHeightM) continue
         const z = Math.min(tier.zoom, source.maxZoom)
         const tiles = tilesAround(lat, lon, tier.radiusM, z)
@@ -1316,8 +1323,9 @@ export default function MapView({
     if (basemap?.places) {
       const { tileJson, credit } = basemap.places
       viewer.creditDisplay.addStaticCredit(new Credit(credit))
+      if (basemap.buildings) viewer.creditDisplay.addStaticCredit(new Credit(basemap.buildings.credit))
       Promise.all([
-        featureSource(tileJson),
+        featureSource(tileJson, basemap.buildings),
         // Canvas text falls back to another face silently if the font isn't loaded yet.
         document.fonts.load(`400 ${px(12)}px ${SANS}`),
         // Ground-clamped fills need Cesium's terrain-height table first.

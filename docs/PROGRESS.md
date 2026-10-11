@@ -128,3 +128,16 @@ scorecard update (`603e265`).
   polygons in the same vector tiles: ocean is exactly 0 m, land is kept at least 1 m from 0. Heights are no longer
   clamped at 0, so land below sea level (Sebkha Tah, −63 m, checked) stays land. Sea and land colours unchanged.
   Cost: one extra vector tile per low-lying terrain tile (cached by the tile service worker).
+- **Fixed: sea-coloured holes in low coastal towns (Essaouira).** Only flat ground at 0 m is drawn as sea, and land
+  within a few metres of sea level is lifted to 1 m. Colours unchanged.
+- **Denser cities.** Streets (`minor`) and service roads now load with the building tier (under 10 km), in quieter
+  greys than the tertiary roads. Buildings come from Overture's PMTiles archive (OpenStreetMap plus Microsoft's
+  machine-detected footprints, 2× OSM's count in eastern Casablanca); the release is read from Overture's STAC
+  catalog at startup because each release is deleted after ~60 days, with OpenFreeMap's buildings as the fallback.
+  The finest tier now loads first, so streets and buildings arrive before the coarse names.
+- **Not done: crisp coastline.** The shore still follows the terrain mesh grid (stair-stepped from far out). A sea
+  overlay drawn from the coastline polygons (one GroundPrimitive per tile with a custom material) froze the page and
+  was backed out; see `git stash list`. A future attempt should merge the sea into a few primitives, not hundreds.
+- **Cesium gotcha:** a particular comment line inside the globe material's GLSL made Cesium silently drop the
+  material (ground drawn in the plain base colour, no error). Keep GLSL comments short, and check the ground colour
+  after any shader edit.

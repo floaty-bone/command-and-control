@@ -30,6 +30,11 @@ export interface Basemap {
   terrain?: { tileUrl: string; maxZoom: number; credit: string }
   /** OpenMapTiles-schema vector tiles (TileJSON) that the terrain style's place names come from. */
   places?: { tileJson: string; credit: string }
+  /**
+   * Building footprints with better coverage than `places` has: a STAC catalog of releases and
+   * the PMTiles archive of buildings in each. Without it, buildings come from `places`.
+   */
+  buildings?: { catalog: string; archive: (release: string) => string; credit: string }
 }
 
 const MAPTILER_KEY = import.meta.env.VITE_MAPTILER_KEY as string | undefined
@@ -64,6 +69,12 @@ const SOURCES: Record<string, () => Basemap | null> = {
       credit: 'Terrain © Mapzen, AWS Open Data',
     },
     places: { tileJson: OPENFREEMAP, credit: OSM_CREDIT },
+    // Overture's buildings: OpenStreetMap's, plus machine-detected footprints where it has none.
+    buildings: {
+      catalog: 'https://stac.overturemaps.org/catalog.json',
+      archive: (release) => `https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/${release}/buildings.pmtiles`,
+      credit: 'Buildings © Overture Maps Foundation, OpenStreetMap contributors, Microsoft',
+    },
   }),
   // Rate-limited on the free plan; needs VITE_MAPTILER_KEY.
   maptiler: () =>
