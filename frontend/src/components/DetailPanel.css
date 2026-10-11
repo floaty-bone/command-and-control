@@ -92,6 +92,13 @@
 .inspector__actions--stacked .btn {
   height: 28px;
 }
+/* A lone button in a stacked footer (Delete Zone): full width, and the same 30px as New Task. The
+   shared `flex: 1` above sets a zero flex-basis, which in a column runs vertically and collapsed
+   the button to its text height, so its hover fill showed as a thin strip. */
+.inspector__actions--stacked > .btn {
+  flex: none;
+  height: 30px;
+}
 
 /* A segmented control stretched to its container, options sharing the width equally. Doubled
    class: this file loads before ui.css, so at equal specificity `.segmented .btn`'s padding would
@@ -169,6 +176,7 @@
 }
 .inspector__buttons .btn {
   flex: 1;
+  height: 30px;
 }
 
 .zone-glyph {
