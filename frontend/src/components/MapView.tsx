@@ -83,7 +83,8 @@ import {
 } from '../map/features'
 import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
-import { ZoneDrawer, type DrawShape, type DrawStatus } from '../map/ZoneDrawer'
+import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
+import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
 import { ALERT_COLOR, DISPOSITION_COLOR } from '../lib/tokens'
 import './MapView.css'
@@ -162,14 +163,21 @@ const FEATURE_TIERS: FeatureTier[] = [
 ]
 const basemap = getBasemap()
 
-/** The interface's own typeface (index.css `--font-sans`), so text on the map matches the panels. */
-const SANS = `-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'Inter Variable', system-ui, sans-serif`
+/**
+ * The map's text face: Inter (the interface's own typeface, see index.css), bundled so it looks the
+ * same on every machine. At map label sizes it runs at 400, not the lighter 300 the labels used to
+ * use: a Light stem at 8 px resolves to well under one pixel and greys out, where Regular gives a
+ * stem the rasteriser can actually land on. Smaller than before, and crisp because the glyphs are
+ * rasterised well past the buffer's own density (TEXT_SCALE).
+ */
+const MAP_FONT = `'Inter Variable', system-ui, sans-serif`
+const MAP_WEIGHT = 400
 /** Each kind of place shows only from close enough that names don't pile up, quieter the smaller it is. */
 const PLACE_STYLE: Record<PlaceKind, { size: number; alpha: number; maxM: number }> = {
-  city: { size: 12, alpha: 0.85, maxM: 400_000 },
-  town: { size: 11, alpha: 0.7, maxM: 60_000 },
-  village: { size: 10, alpha: 0.7, maxM: 12_000 },
-  peak: { size: 10, alpha: 0.6, maxM: 25_000 },
+  city: { size: 9, alpha: 0.95, maxM: 400_000 },
+  town: { size: 8, alpha: 0.85, maxM: 60_000 },
+  village: { size: 7, alpha: 0.8, maxM: 12_000 },
+  peak: { size: 7, alpha: 0.7, maxM: 25_000 },
 }
 /**
  * Roads, major to minor: lighter and wider the more major. Widths in CSS pixels; each is left out
@@ -220,7 +228,8 @@ export default function MapView({
   /** Shows or hides the terrain style's ground detail (names, roads, built-up areas). */
   const detailRef = useRef<((on: boolean) => void) | null>(null)
   const groundRef = useRef<Material | null>(null)
-  const [drawStatus, setDrawStatus] = useState<DrawStatus | null>(null)
+  /** The zone being drawn, as the coordinate panel reads it; null when nothing is being drawn. */
+  const [draft, setDraft] = useState<DraftState | null>(null)
   // While choosing an objective: the zone rule the point under the cursor would break, if any.
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
@@ -286,7 +295,7 @@ export default function MapView({
     // text is drawn at device pixels (see `tag` below). FXAA in particular softened every thin
     // line and every label on the map to clean up aliasing that MSAA already handles.
     // Supersample 2x, always: the same size as the screen's pixels doubled each way, then
-    // downsampled by the browser. Text is rasterised for it (see `px`).
+    // downsampled by the browser. Text is rasterised finer still (see `px` and TEXT_SCALE).
     const STILL_SCALE = 2
     viewer.resolutionScale = STILL_SCALE
     scene.postProcessStages.fxaa.enabled = false
@@ -295,23 +304,26 @@ export default function MapView({
     // Cesium sizes label text in drawing-buffer pixels, not CSS pixels (unlike lines and points),
     // so every size here is scaled by the device pixel ratio. Measured: a label's on-screen size
     // does not change with resolutionScale (Cesium scales it with the buffer), so supersampling
-    // alone would only magnify the same texels. Glyphs are therefore rasterised at STILL_SCALE times
-    // the size and drawn at 1 / STILL_SCALE: at the still scale that is one texel per buffer pixel,
-    // sharp. They are never scaled with distance either, which resampled the text and is what made it soft.
+    // alone would only magnify the same texels. Glyphs are therefore rasterised at TEXT_SCALE times
+    // the size and drawn at 1 / TEXT_SCALE, so a buffer pixel of text comes from more than one
+    // texel. Oversampling the glyphs past the buffer's own density (TEXT_SCALE > STILL_SCALE) is
+    // what keeps small text crisp: the thin stems land on texel boundaries instead of between them.
+    // Labels are never scaled with distance either, which resampled the text and is what made it soft.
     //
     // Minimal on purpose: one regular weight, no dark outline (a black stroke round every glyph
     // is what made the text read as heavy and bold), hierarchy carried by size and brightness.
-    const px = (css: number) => Math.round(css * window.devicePixelRatio * STILL_SCALE)
-    const LABEL_SCALE = 1 / STILL_SCALE
-    const LABEL_TEXT = Color.fromCssColorString('#e5e5ea')
+    const TEXT_SCALE = 4
+    const px = (css: number) => Math.round(css * window.devicePixelRatio * TEXT_SCALE)
+    const LABEL_SCALE = 1 / TEXT_SCALE
+    const LABEL_TEXT = Color.fromCssColorString('#f2f2f7')
     // Apple Maps' trick: a thin halo in the colour of the ground behind the text, not a dark
     // outline, so a label separates from a line under it without its letters getting heavier.
     const HALO = Color.fromCssColorString('#3e3e43').withAlpha(0.9)
     /** The look shared by every label on the map, `lift` CSS pixels above its point. */
     const tag = (fillColor: Color, lift = 6) => ({
-      font: `400 ${px(11)}px ${SANS}`,
+      font: `${MAP_WEIGHT} ${px(8)}px ${MAP_FONT}`,
       style: LabelStyle.FILL_AND_OUTLINE,
-      outlineWidth: px(1.5),
+      outlineWidth: px(1),
       outlineColor: HALO,
       fillColor,
       verticalOrigin: VerticalOrigin.BOTTOM,
@@ -484,7 +496,13 @@ export default function MapView({
     scene.fog.screenSpaceErrorFactor = 4
     camera.setView(HOME_VIEW)
 
-    drawer.current = new ZoneDrawer(viewer, groundAt, setDrawStatus, (shape) => live.current.onDrawn(shape))
+    drawer.current = new ZoneDrawer(
+      viewer,
+      groundAt,
+      (shape) => live.current.onDrawn(shape),
+      setDraft,
+      tag,
+    )
 
     // --- Three.js overlay -------------------------------------------------
     const overlay = new MarkerOverlay(overlayRef.current!)
@@ -573,7 +591,9 @@ export default function MapView({
           id: a.id,
           x: win.x,
           y: win.y,
-          heading: a.heading,
+          // Relative to the screen, not to north: the cone points where the asset is facing
+          // however the camera is turned.
+          heading: a.heading - CesiumMath.toDegrees(camera.heading),
           color: DISPOSITION_COLOR[a.disposition],
           selected: a.id === selectedId,
           rangePx: metersPerPixel > 0 ? a.sensorRange / metersPerPixel : 0,
@@ -1117,9 +1137,9 @@ export default function MapView({
       const label = placeLabels.add({
         position: placePosition(place),
         text: place.kind === 'peak' && place.ele ? `${place.name} ${Math.round(place.ele)} m` : place.name,
-        font: `400 ${px(style.size)}px ${SANS}`,
+        font: `${MAP_WEIGHT} ${px(style.size)}px ${MAP_FONT}`,
         style: LabelStyle.FILL_AND_OUTLINE,
-        outlineWidth: px(1.5),
+        outlineWidth: px(1),
         outlineColor: HALO,
         fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
         verticalOrigin: VerticalOrigin.CENTER,
@@ -1350,7 +1370,7 @@ export default function MapView({
       Promise.all([
         featureSource(tileJson, basemap.buildings),
         // Canvas text falls back to another face silently if the font isn't loaded yet.
-        document.fonts.load(`400 ${px(12)}px ${SANS}`),
+        document.fonts.load(`${MAP_WEIGHT} ${px(12)}px ${MAP_FONT}`),
         // Ground-clamped fills need Cesium's terrain-height table first.
         GroundPrimitive.initializeTerrainHeights(),
       ])
@@ -1611,14 +1631,22 @@ export default function MapView({
     // Picking tests terrain triangles on the main thread; skip it while the camera moves
     // (a drag keeps the same ground point under the cursor anyway).
     let lastPick = 0
+    let lastReadout = 0
     handler.setInputAction((e: ScreenSpaceEventHandler.MotionEvent) => {
       const now = performance.now()
-      if (moving || now - lastPick < 60) return
+      const drawing = live.current.drawing !== null
+      // Hovering is picked at most every 60 ms. While drawing, the rubber band has to keep up with
+      // the cursor, so it picks on every mouse event (the browser delivers one per frame).
+      if (moving || now - lastPick < (drawing ? 0 : 60)) return
       lastPick = now
       const ray = camera.getPickRay(e.endPosition)
       const hit = ray && groundPick(scene, ray, groundAt)
       // The same pick drives the draft's rubber band, so drawing costs no extra terrain picks.
-      if (live.current.drawing) drawer.current?.move(hit ?? null)
+      if (drawing) drawer.current?.move(hit ?? null)
+      // The coordinate readout re-renders React, which the rubber band doesn't need: keep it at
+      // the hover rate even while drawing.
+      if (now - lastReadout < 60) return
+      lastReadout = now
       if (!hit) return setCursor(null)
       const c = Cartographic.fromCartesian(hit)
       const lat = CesiumMath.toDegrees(c.latitude)
@@ -1740,7 +1768,7 @@ export default function MapView({
     // Orbit in on the selection itself, keeping the current bearing so the view doesn't spin.
     // (The camera used to be placed 0.6° south at 180 km, which at this pitch framed a point some
     // 60 km north — Marrakech — with the whole fleet a few pixels at the bottom of the screen.)
-    // ~9 km out shows the selection with its neighbours and the sensor rings around it. Altitude
+    // ~9 km out shows the selection with its neighbours and its sensor cone. Altitude
     // is the nominal one, exaggerated like the terrain: close enough to aim at from this range.
     viewer.camera.flyToBoundingSphere(
       new BoundingSphere(Cartesian3.fromDegrees(a.lon, a.lat, a.alt * EXAGGERATION), 0),
@@ -1766,18 +1794,20 @@ export default function MapView({
           <p className="map__hint">{pickPrompt} · Esc to cancel</p>
         ))}
       {!picking && pickPrompt && <p className="map__hint">{pickPrompt} · Esc to cancel</p>}
-      {drawing && (
-        <div className="map__hint map__hint--draw">
-          <div className="segmented" role="group" aria-label="Zone shape">
-            <button className="btn" aria-pressed={drawing === 'polygon'} onClick={() => onDrawShape('polygon')}>
-              Polygon
-            </button>
-            <button className="btn" aria-pressed={drawing === 'circle'} onClick={() => onDrawShape('circle')}>
-              Circle
-            </button>
-          </div>
-          <span className={drawStatus?.error ? 'map__hint-error' : undefined}>{drawStatus?.text}</span>
-        </div>
+      {/* Drawing a zone: the draft's own panel carries the shape picker, the coordinates and the
+          hint, so there is nothing left for the hint pill to say. */}
+      {drawing && draft && (
+        <ZoneDraftPanel
+          draft={draft}
+          onShape={onDrawShape}
+          onSetNode={(i, lat, lon) => drawer.current?.setNode(i, lat, lon)}
+          onInsertAfter={(i) => drawer.current?.insertNodeAfter(i)}
+          onRemove={(i) => drawer.current?.removeNode(i)}
+          onSelect={(i) => drawer.current?.select(i)}
+          onSetRadius={(m) => drawer.current?.setRadius(m)}
+          onFinish={() => drawer.current?.finish()}
+          onCancel={onCancelDraw}
+        />
       )}
     </div>
   )

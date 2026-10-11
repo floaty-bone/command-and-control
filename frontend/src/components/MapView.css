@@ -51,14 +51,6 @@
   box-shadow: var(--shadow-float);
 }
 
-.map__hint--draw {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  padding: 4px 14px 4px 4px;
-  /* Holds a control (the shape picker), so unlike the plain hint it takes the pointer. */
-  pointer-events: auto;
-}
 .map__hint-error {
   color: var(--caution);
 }

@@ -141,3 +141,24 @@ scorecard update (`603e265`).
 - **Cesium gotcha:** a particular comment line inside the globe material's GLSL made Cesium silently drop the
   material (ground drawn in the plain base colour, no error). Keep GLSL comments short, and check the ground colour
   after any shader edit.
+- **Smaller, crisper map text.** Labels are rasterised at 4× device density and drawn at 1/4
+  (`TEXT_SCALE` in MapView), independently of the 2× buffer supersample — oversampling past the
+  buffer's own density is what keeps thin stems on texel boundaries. Weight went 300 → 400 (a Light
+  stem at 8 px is sub-pixel and greys out) and every size dropped a point: city 9, town 8,
+  village/peak 7, asset/track tags 8, halo 1 px.
+- **Zone drawing no longer freezes on zoom or pan.** Two causes, both in `ZoneDrawer`: the draft
+  line was an entity fed by a non-constant `CallbackProperty`, so a few thousand draped points
+  rebuilt their vertex buffer *every frame* the camera moved; and `tileLoadProgressEvent`
+  re-draped every placed edge each time pending hit zero, which while zooming is many times a
+  second. Now the line is written only when the draft changes, split into placed edges (solid,
+  dense, rare) and a rubber band (dashed, coarse, per mouse move), with terrain re-drapes debounced
+  350 ms after loading settles *and* the camera stops. Drape spacing widens to fit a fixed sample
+  budget, so a 60 km draft costs what a 600 m one does.
+- **Fixed: a small draft circle drew nothing.** Draft geometry sat exactly on the sampled ground and
+  the terrain swallowed it; it is now lifted 8 m like the finished zone outlines. Only long edges
+  crossing valleys had been visible, which is why it looked like a circle-only bug.
+- **Zones can be drawn by coordinate.** A draft panel over the map lists every node with editable
+  5-decimal lat/lon, numbered to match the map, with add/remove, live area, perimeter and the
+  selected node's leg bearing and length; circles take a typed radius in metres. Typed edits go
+  through the same crossing check as clicks, so the panel can't make a shape the map would refuse.
+  See docs/ZONE_DRAFT_PLAN.md.

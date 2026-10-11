@@ -64,13 +64,14 @@ export interface ProjectedMarker {
   heading: number
   color: number
   selected: boolean
-  /** Sensor pickup radius, in screen pixels at this marker's position. */
+  /** Sensor pickup radius, in screen pixels at this marker's position; only drawn when selected. */
   rangePx: number
 }
 
 interface MarkerObjects {
   group: THREE.Group
-  ring: THREE.LineLoop
+  /** The cone's outline: the two edges and the arc between them. */
+  edge: THREE.LineLoop
   cone: THREE.Mesh
   dot: THREE.Mesh
   cage: THREE.Mesh
@@ -91,8 +92,10 @@ export class MarkerOverlay {
   private height = 1
 
   private dotGeo = new THREE.CircleGeometry(4, 24)
-  // Unit-radius sensor cone (60° field of view, nose-forward) and full-range ring; both
-  // scaled per-marker by the sensor's pixel radius at render time.
+  // Unit-radius sensor cone (60° field of view, nose-forward), scaled per-marker by the sensor's
+  // pixel radius at render time: a faint fill, and its outline as a line, not a mesh band: a
+  // band is a fixed fraction of the radius, so zoomed in it swelled into a thick soft stripe.
+  // A line stays one pixel at any size.
   private coneGeo = (() => {
     const s = new THREE.Shape()
     s.moveTo(0, 0)
@@ -100,11 +103,13 @@ export class MarkerOverlay {
     s.closePath()
     return new THREE.ShapeGeometry(s)
   })()
-  // A unit circle drawn as a line, not a ring mesh: a ring's band is a fixed fraction of its
-  // radius, so zoomed in it swelled into a thick soft stripe. A line stays one pixel at any size.
-  private ringGeo = new THREE.BufferGeometry().setFromPoints(
-    Array.from({ length: 128 }, (_, i) => new THREE.Vector3(Math.cos((i / 128) * Math.PI * 2), Math.sin((i / 128) * Math.PI * 2), 0)),
-  )
+  private edgeGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0, 0),
+    ...Array.from({ length: 25 }, (_, i) => {
+      const a = Math.PI / 2 - Math.PI / 6 + (i / 24) * (Math.PI / 3)
+      return new THREE.Vector3(Math.cos(a), Math.sin(a), 0)
+    }),
+  ])
   private cageGeo = new THREE.OctahedronGeometry(14)
 
   private tracks = new Map<string, TrackObjects>()
@@ -135,7 +140,7 @@ export class MarkerOverlay {
 
   private create(): MarkerObjects {
     const group = new THREE.Group()
-    const ring = new THREE.LineLoop(this.ringGeo, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 }))
+    const edge = new THREE.LineLoop(this.edgeGeo, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 }))
     const cone = new THREE.Mesh(
       this.coneGeo,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.12 }),
@@ -145,10 +150,10 @@ export class MarkerOverlay {
       this.cageGeo,
       new THREE.MeshBasicMaterial({ color: COLORS.accent, wireframe: true }),
     )
-    // Render order: range ring/cone under the click-target dot, selection cage on top.
-    group.add(ring, cone, dot, cage)
+    // Render order: sensor cone under the click-target dot, selection cage on top.
+    group.add(edge, cone, dot, cage)
     this.scene.add(group)
-    return { group, ring, cone, dot, cage }
+    return { group, edge, cone, dot, cage }
   }
 
   update(items: ProjectedMarker[], time: number) {
@@ -162,17 +167,19 @@ export class MarkerOverlay {
       }
       o.group.position.set(m.x, this.height - m.y, 0)
       ;(o.dot.material as THREE.MeshBasicMaterial).color.setHex(m.color)
-      ;(o.ring.material as THREE.LineBasicMaterial).color.setHex(m.color)
+      ;(o.edge.material as THREE.LineBasicMaterial).color.setHex(m.color)
       ;(o.cone.material as THREE.MeshBasicMaterial).color.setHex(m.color)
       o.cone.rotation.z = -THREE.MathUtils.degToRad(m.heading)
-      // Zoomed in, the sensor range is thousands of pixels: a translucent wash over the whole
-      // screen per asset, which is pure fill-rate and tells the operator nothing. Past a couple
-      // of screens' width the ring and cone are skipped (the ring is off-screen by then anyway).
-      const showRange = m.rangePx > 0 && m.rangePx < 2 * Math.hypot(this.width, this.height)
-      o.ring.visible = showRange
+      // The sensor cone is shown for the selected asset only: a fleet's worth of them is clutter,
+      // and the one the operator is looking at is the one whose coverage they want. Zoomed in, the
+      // range is thousands of pixels: a translucent wash over the whole screen, which is pure
+      // fill-rate and tells the operator nothing, so past a couple of screens' width it is skipped.
+      const showRange = m.selected && m.rangePx > 0 && m.rangePx < 2 * Math.hypot(this.width, this.height)
+      o.edge.visible = showRange
       o.cone.visible = showRange
-      o.ring.scale.setScalar(showRange ? m.rangePx : 0)
+      o.edge.scale.setScalar(showRange ? m.rangePx : 0)
       o.cone.scale.setScalar(showRange ? m.rangePx : 0)
+      o.edge.rotation.z = o.cone.rotation.z
       o.cage.visible = m.selected
       o.cage.rotation.x = time * 0.8
       o.cage.rotation.y = time * 1.1
@@ -192,7 +199,7 @@ export class MarkerOverlay {
     const fill = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.18 }))
     // Transparent (at full opacity) only so these join the transparent pass, which three.js draws
     // after every opaque mesh: with renderOrder below, that puts tracks over the asset layer's
-    // translucent sensor rings rather than under them.
+    // translucent sensor cones rather than under them.
     const frame = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true }))
     const tick = new THREE.Mesh(this.tickGeo, new THREE.MeshBasicMaterial({ transparent: true }))
     const cage = new THREE.Mesh(
@@ -244,7 +251,7 @@ export class MarkerOverlay {
   dispose() {
     this.dotGeo.dispose()
     this.coneGeo.dispose()
-    this.ringGeo.dispose()
+    this.edgeGeo.dispose()
     this.cageGeo.dispose()
     this.tickGeo.dispose()
     for (const g of [...Object.values(this.frameGeo), ...Object.values(this.fillGeo)]) g.dispose()
