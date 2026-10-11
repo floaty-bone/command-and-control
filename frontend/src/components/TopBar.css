@@ -36,14 +36,5 @@
   flex: none;
   display: block;
   /* Desaturate the blue mark to a bright metallic silver, keeping its original shading. */
-  filter: grayscale(1) brightness(1.35) contrast(1.15);
-}
-
-.topbar__mission {
-  /* Reads as the logo's caption, so it sits quieter than the mark and closer to it. */
-  margin-left: calc(var(--s1) * -1);
-  padding-left: var(--s3);
-  border-left: 1px solid var(--separator);
-  color: var(--text-secondary);
-  font-size: 12.5px;
+  filter: grayscale(1) brightness(1.6) contrast(1.15);
 }

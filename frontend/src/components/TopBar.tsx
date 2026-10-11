@@ -9,7 +9,6 @@ export default function TopBar({ tasks }: { tasks: number }) {
         <span className="topbar__logo-wrap">
           <img className="topbar__logo" src={logo} alt="" />
         </span>
-        <span className="topbar__mission">Eastern Med</span>
       </div>
       <div className="topbar__right">
         {tasks > 0 && (
