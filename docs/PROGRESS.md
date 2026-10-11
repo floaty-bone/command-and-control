@@ -28,7 +28,7 @@ Benchmark scorecard: **✅ 13 · 🟡 20 · ❌ 31** of 64 (as of roadmap item 3
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Battery that drains, with runtime | ✅ | `2ab20b8` |
-| 2 | Components and the health roll-up | ✅ | (this commit) |
+| 2 | Components and the health roll-up | ✅ | `12f3d15` |
 | 3 | Health alerts | | |
 | 4 | Online and offline | | |
 | 5 | Sensors and field of view | | |
