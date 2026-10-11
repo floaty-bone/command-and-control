@@ -24,7 +24,12 @@ export interface Alert {
   zoneId: string
   /** The asset or track breaking the rule. */
   subjectId: string
-  message: string
+  /** Its callsign or track name, as of the last evaluation. */
+  subject: string
+  /** What it's doing wrong, short enough for a list row: "Inside NO-GO", "Left AO", "Hostile in ROAD". */
+  rule: string
+  /** The same in full, naming the zone's kind: "inside keep-out NO-GO". */
+  detail: string
   raisedAt: number
   clearedAt: number | null
   /** The operator has seen it: it stops demanding attention but stays listed until it clears. */
@@ -32,6 +37,32 @@ export interface Alert {
 }
 
 export const isActive = (a: Alert) => a.clearedAt === null
+
+/** Active and not yet acknowledged: what the badges count. */
+export const needsAttention = (a: Alert) => isActive(a) && !a.acknowledged
+
+/** The most severe level among some alerts, or null if there are none. */
+export const worstLevel = (alerts: Alert[]): AlertLevel | null =>
+  alerts.reduce<AlertLevel | null>((w, a) => (w === null || RANK[a.level] > RANK[w] ? a.level : w), null)
+
+/**
+ * List order: active before cleared, then most severe first, then **oldest first**, so a new alert
+ * joins the bottom of its level instead of pushing every row down. A list that reorders as alerts
+ * arrive moves rows out from under the cursor, and the Ack the operator aimed at one alert lands
+ * on another. Acknowledging doesn't move a row either: its dot turning to a ring is enough.
+ * Cleared alerts follow, most recently cleared first.
+ */
+export const byUrgency = (a: Alert, b: Alert) =>
+  Number(isActive(b)) - Number(isActive(a)) ||
+  (isActive(a)
+    ? RANK[b.level] - RANK[a.level] || a.raisedAt - b.raisedAt
+    : (b.clearedAt ?? 0) - (a.clearedAt ?? 0))
+
+export const acknowledge = (alerts: Alert[], id: string) =>
+  alerts.map((a) => (a.id === id && isActive(a) ? { ...a, acknowledged: true } : a))
+
+export const acknowledgeAll = (alerts: Alert[]) =>
+  alerts.map((a) => (needsAttention(a) ? { ...a, acknowledged: true } : a))
 
 /** Cleared alerts kept as history, most recent first, so the list shows what just happened. */
 const HISTORY = 50
@@ -48,17 +79,21 @@ const WATCH_LEVEL: Partial<Record<Disposition, AlertLevel>> = {
 
 /** Every rule being broken right now, keyed by zone and subject. */
 function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
-  const found = new Map<string, Pick<Alert, 'level' | 'zoneId' | 'subjectId' | 'message'>>()
-  const add = (zone: Zone, subjectId: string, level: AlertLevel, message: string) =>
-    found.set(`${zone.id}|${subjectId}`, { level, zoneId: zone.id, subjectId, message })
+  const found = new Map<string, Pick<Alert, 'level' | 'zoneId' | 'subjectId' | 'subject' | 'rule' | 'detail'>>()
+  const add = (zone: Zone, subjectId: string, subject: string, level: AlertLevel, rule: string, detail: string) =>
+    found.set(`${zone.id}|${subjectId}`, { level, zoneId: zone.id, subjectId, subject, rule, detail })
 
   for (const zone of zones) {
     const kind = ZONE_KIND_LABEL[zone.kind].toLowerCase()
     if (zone.kind === 'keepOut' || zone.kind === 'keepIn') {
       for (const a of assets) {
         const inside = contains(zone, a.lat, a.lon)
-        if (zone.kind === 'keepOut' && inside) add(zone, a.id, 'warning', `${a.callsign} inside ${kind} ${zone.name}`)
-        if (zone.kind === 'keepIn' && !inside) add(zone, a.id, 'caution', `${a.callsign} left ${kind} ${zone.name}`)
+        if (zone.kind === 'keepOut' && inside) {
+          add(zone, a.id, a.callsign, 'warning', `Inside ${zone.name}`, `inside ${kind} ${zone.name}`)
+        }
+        if (zone.kind === 'keepIn' && !inside) {
+          add(zone, a.id, a.callsign, 'caution', `Left ${zone.name}`, `left ${kind} ${zone.name}`)
+        }
       }
     }
     if (zone.kind === 'watch') {
@@ -66,8 +101,8 @@ function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
       for (const t of tracks) {
         const level = WATCH_LEVEL[t.disposition]
         if (!level || !contains(zone, t.lat, t.lon)) continue
-        const who = DISPOSITION_LABEL[t.disposition].toLowerCase()
-        add(zone, t.id, level, `${t.name} (${who}) in ${kind} zone ${zone.name}`)
+        const who = DISPOSITION_LABEL[t.disposition]
+        add(zone, t.id, t.name, level, `${who} in ${zone.name}`, `${who.toLowerCase()} in ${kind} zone ${zone.name}`)
       }
     }
     // Loiter zones are places, not rules: nothing to break.
@@ -106,12 +141,12 @@ export function evaluate(
       continue
     }
     now.delete(key) // handled: still breaking the same rule
-    if (breach.level === a.level && breach.message === a.message) {
+    if (breach.level === a.level && breach.rule === a.rule && breach.subject === a.subject) {
       active.push(a)
       continue
     }
     const escalated = RANK[breach.level] > RANK[a.level]
-    active.push({ ...a, level: breach.level, message: breach.message, acknowledged: a.acknowledged && !escalated })
+    active.push({ ...a, ...breach, acknowledged: a.acknowledged && !escalated })
   }
   for (const breach of now.values()) {
     count += 1

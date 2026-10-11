@@ -8,6 +8,7 @@ import Sidebar from './components/Sidebar'
 import StatusBar from './components/StatusBar'
 import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
+import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
 import { INITIAL_ASSETS } from './data/assets'
 import { INITIAL_CONTACTS } from './data/contacts'
 import { INITIAL_ZONES } from './data/zones'
@@ -23,7 +24,7 @@ import './App.css'
 const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
-  const [{ time, assets, tasks, tracks, zones }, setWorld] = useState<World>({
+  const [{ time, assets, tasks, tracks, zones, alerts }, setWorld] = useState<World>({
     time: 0,
     assets: INITIAL_ASSETS,
     tasks: [],
@@ -94,6 +95,14 @@ export default function App() {
     [selectedId],
   )
 
+  const acknowledgeAlert = useCallback(
+    (id: string) => setWorld((w) => ({ ...w, alerts: acknowledge(w.alerts, id) })),
+    [],
+  )
+  const acknowledgeAllAlerts = useCallback(() => setWorld((w) => ({ ...w, alerts: acknowledgeAll(w.alerts) })), [])
+  const attention = alerts.filter(needsAttention)
+  const attentionLevel = worstLevel(attention)
+
   const selected = assets.find((a) => a.id === selectedId) ?? null
   // A selected track can be dropped from under the operator once it goes unseen too long. Its id
   // then matches nothing, which reads everywhere as no selection (empty panel, no highlight or
@@ -102,7 +111,12 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar tasks={tasks.filter(isActive).length} />
+      <TopBar
+        tasks={tasks.filter(isActive).length}
+        alerts={attention.length}
+        alertLevel={attentionLevel}
+        onOpenAlerts={() => selectRailTab('alerts')}
+      />
       <main
         className="app__main"
         style={{ '--left': `${left.width}px`, '--right': `${right.width}px` } as CSSProperties}
@@ -115,6 +129,7 @@ export default function App() {
             tasks={tasks}
             tracks={tracks}
             zones={zones}
+            alerts={alerts}
             time={time}
             selectedId={selectedId}
             onSelect={select}
@@ -135,6 +150,8 @@ export default function App() {
           tab={railTab}
           collapsed={left.width === 0}
           trackCount={tracks.filter(isHeld).length}
+          alertCount={attention.length}
+          alertLevel={attentionLevel}
           taskCount={tasks.filter(isActive).length}
           onSelect={selectRailTab}
         />
@@ -144,9 +161,12 @@ export default function App() {
             assets={assets}
             tasks={tasks}
             tracks={tracks}
+            alerts={alerts}
             time={time}
             selectedId={selectedId}
             onSelect={select}
+            onAcknowledge={acknowledgeAlert}
+            onAcknowledgeAll={acknowledgeAllAlerts}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>

@@ -38,6 +38,7 @@ import {
 } from 'cesium'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
@@ -49,7 +50,7 @@ import { getBasemap, type MapStyle, type TileLayer } from '../map/basemap'
 import { warmTileCache } from '../map/prefetch'
 import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
-import { DISPOSITION_COLOR } from '../lib/tokens'
+import { ALERT_COLOR, DISPOSITION_COLOR } from '../lib/tokens'
 import './MapView.css'
 
 export interface MapHandle {
@@ -63,6 +64,8 @@ interface Props {
   tasks: Task[]
   tracks: Track[]
   zones: Zone[]
+  /** Active ones colour the zone they're about. */
+  alerts: Alert[]
   /** Simulation clock, for which tracks have gone stale. */
   time: number
   selectedId: string | null
@@ -132,6 +135,7 @@ export default function MapView({
   tasks,
   tracks,
   zones,
+  alerts,
   time,
   selectedId,
   onSelect,
@@ -146,7 +150,7 @@ export default function MapView({
   const drawOverlay = useRef<(() => void) | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, zones, time, selectedId, onSelect, picking, onPickObjective })
+  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -155,7 +159,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, zones, time, selectedId, onSelect, picking, onPickObjective }
+    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId) return
     synced.current = { assets, tasks, tracks, zones, selectedId }
@@ -739,7 +743,7 @@ export default function MapView({
     const ZONE_REBUILD_M = 5
     const zoneEntities = new Map<
       string,
-      { entities: Entity[]; zone: Zone; heights: number[]; sampledAt: number; filled: boolean }
+      { entities: Entity[]; zone: Zone; heights: number[]; sampledAt: number; filled: boolean; level: AlertLevel | null }
     >()
     /**
      * Returns whether anything was drawn differently. Zones are immutable, so a changed zone is a
@@ -750,12 +754,21 @@ export default function MapView({
       const now = performance.now()
       const seen = new Set<string>()
       let changed = false
+      // A zone with an active alert takes that alert's colour (the worst, if several), and a
+      // heavier line: the only time a zone asks to be looked at. No pulse for a Warning, unlike
+      // the plan: the globe renders on demand, and a pulse would mean redrawing all of it, AO and
+      // supersampling included, every frame for as long as the breach lasts.
+      const alerting = new Map<string, Alert[]>()
+      for (const a of live.current.alerts) {
+        if (isAlertActive(a)) alerting.set(a.zoneId, [...(alerting.get(a.zoneId) ?? []), a])
+      }
       for (const zone of live.current.zones) {
         seen.add(zone.id)
         const existing = zoneEntities.get(zone.id)
         const style = zoneStyle[zone.kind]
         const wantsFill = style.fill > 0 && groundReady
-        const same = existing?.zone === zone && existing.filled === wantsFill
+        const level = worstLevel(alerting.get(zone.id) ?? [])
+        const same = existing?.zone === zone && existing.filled === wantsFill && existing.level === level
         if (same && now - existing.sampledAt < ZONE_RESAMPLE_MS) continue
         const points = outline(zone)
         // Terrain streams in patchily, so some samples can have no ground under them yet. Fill
@@ -777,13 +790,14 @@ export default function MapView({
         changed = true
 
         const ring = points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, heights[i]))
+        const line = level ? Color.fromCssColorString(ALERT_COLOR[level]) : ZONE_LINE
         const entities: Entity[] = []
         if (wantsFill) {
           entities.push(
             viewer.entities.add({
               polygon: {
                 hierarchy: new PolygonHierarchy(points.slice(0, -1).map((p) => Cartesian3.fromDegrees(p.lon, p.lat))),
-                material: new ColorMaterialProperty(ZONE_LINE.withAlpha(style.fill)),
+                material: new ColorMaterialProperty(line.withAlpha(level ? Math.max(style.fill, 0.12) : style.fill)),
                 classificationType: ClassificationType.TERRAIN,
               },
             }),
@@ -793,15 +807,15 @@ export default function MapView({
           viewer.entities.add({
             polyline: {
               positions: ring,
-              width: 1.5,
+              width: level ? 2.5 : 1.5,
               arcType: ArcType.NONE,
               material: style.dashLength
                 ? new PolylineDashMaterialProperty({
-                    color: ZONE_LINE,
+                    color: line,
                     dashLength: style.dashLength,
                     ...(style.dashPattern !== undefined && { dashPattern: style.dashPattern }),
                   })
-                : new ColorMaterialProperty(ZONE_LINE),
+                : new ColorMaterialProperty(line),
               disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
           }),
@@ -819,7 +833,7 @@ export default function MapView({
               style: LabelStyle.FILL_AND_OUTLINE,
               outlineWidth: 2,
               outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
-              fillColor: ZONE_LINE,
+              fillColor: line,
               verticalOrigin: VerticalOrigin.BOTTOM,
               pixelOffset: new Cartesian2(0, -6),
               disableDepthTestDistance: Number.POSITIVE_INFINITY,
@@ -827,7 +841,7 @@ export default function MapView({
             },
           }),
         )
-        zoneEntities.set(zone.id, { entities, zone, heights, sampledAt: now, filled: wantsFill })
+        zoneEntities.set(zone.id, { entities, zone, heights, sampledAt: now, filled: wantsFill, level })
       }
       for (const [id, z] of zoneEntities) {
         if (seen.has(id)) continue

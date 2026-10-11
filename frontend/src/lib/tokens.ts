@@ -1,3 +1,4 @@
+import type { AlertLevel } from '../data/alerts'
 import type { Disposition } from '../data/disposition'
 
 // Mirrors the color tokens in index.css for canvas (Three.js) drawing.
@@ -30,4 +31,18 @@ export const DISPOSITION_COLOR: Record<Disposition, number> = {
   hostile: 0xff453a,
   unknown: 0xffd60a,
   pending: 0xffd60a,
+}
+
+// Mirrors the alert-level tokens in index.css, for the map.
+export const ALERT_COLOR: Record<AlertLevel, string> = {
+  warning: '#ff453a',
+  caution: '#ff9f0a',
+  advisory: '#f5f5f7',
+}
+
+/** The index.css custom property each alert level is drawn in, for DOM UI. */
+export const ALERT_VAR: Record<AlertLevel, string> = {
+  warning: 'var(--warning)',
+  caution: 'var(--caution)',
+  advisory: 'var(--advisory)',
 }

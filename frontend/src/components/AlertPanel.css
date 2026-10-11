@@ -1,0 +1,42 @@
+/* An alert row is a .row (AssetPanel.css) holding two controls: selecting the subject, and
+   acknowledging. A row can't be one button with another inside it, so the select area is its own
+   button stretched across the row, and the row keeps the hover and selection fill. */
+.alert-row__select {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.alert-row__select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--r-sm);
+}
+
+/* Filled until acknowledged, a ring after: seen, but still going on. Doubled class: ui.css loads
+   after this file, so at equal specificity its .dot grey would win. */
+.dot.alert-row__dot {
+  background: var(--level);
+}
+.alert-row--acknowledged .dot.alert-row__dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--level);
+}
+
+.alert-row__ack {
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+.row--selected .alert-row__ack {
+  background: rgba(255, 255, 255, 0.2);
+}

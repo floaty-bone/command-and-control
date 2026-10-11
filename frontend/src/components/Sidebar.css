@@ -21,6 +21,14 @@
   color: var(--text-tertiary);
 }
 
+/* A header action in place of the count, sized to sit inside the 38px header. */
+.sidebar__action {
+  height: 22px;
+  margin-right: calc(var(--s2) * -1);
+  padding: 0 8px;
+  font-size: 11px;
+}
+
 .sidebar__list {
   display: flex;
   flex-direction: column;

@@ -1,7 +1,9 @@
+import { isActive, needsAttention, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Task } from '../data/tasks'
 import type { Track } from '../data/tracks'
 import type { RailTab } from './IconRail'
+import AlertPanel from './AlertPanel'
 import AssetPanel from './AssetPanel'
 import TaskPanel from './TaskPanel'
 import TrackPanel from './TrackPanel'
@@ -12,26 +14,51 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  alerts: Alert[]
   /** Simulation clock, for track ages. */
   time: number
   selectedId: string | null
   onSelect: (id: string) => void
+  onAcknowledge: (alertId: string) => void
+  onAcknowledgeAll: () => void
 }
 
-const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', tasks: 'Tasks' }
+const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', alerts: 'Alerts', tasks: 'Tasks' }
 
 /** The left panel: a track list, driven by the icon rail rather than its own tabs. */
-export default function Sidebar({ tab, assets, tasks, tracks, time, selectedId, onSelect }: Props) {
-  const count = { assets: assets.length, tracks: tracks.length, tasks: tasks.length }[tab]
+export default function Sidebar({
+  tab,
+  assets,
+  tasks,
+  tracks,
+  alerts,
+  time,
+  selectedId,
+  onSelect,
+  onAcknowledge,
+  onAcknowledgeAll,
+}: Props) {
+  // Alerts count what's going on now; cleared ones below are history, not a number to act on.
+  const count = { assets: assets.length, tracks: tracks.length, alerts: alerts.filter(isActive).length, tasks: tasks.length }[tab]
+  const unacknowledged = alerts.some(needsAttention)
 
   return (
     <aside className="sidebar">
       <div className="sidebar__head">
         <span className="section-label">{TITLE[tab]}</span>
-        <span className="mono sidebar__count">{count}</span>
+        {tab === 'alerts' && unacknowledged ? (
+          <button className="btn btn--quiet sidebar__action" onClick={onAcknowledgeAll}>
+            Ack all
+          </button>
+        ) : (
+          <span className="mono sidebar__count">{count}</span>
+        )}
       </div>
       {tab === 'assets' && <AssetPanel assets={assets} selectedId={selectedId} onSelect={onSelect} />}
       {tab === 'tracks' && <TrackPanel tracks={tracks} time={time} selectedId={selectedId} onSelect={onSelect} />}
+      {tab === 'alerts' && (
+        <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} />
+      )}
       {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} />}
     </aside>
   )

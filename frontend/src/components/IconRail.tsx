@@ -1,13 +1,17 @@
 import type { ReactElement } from 'react'
+import type { AlertLevel } from '../data/alerts'
 import './IconRail.css'
 
-export type RailTab = 'assets' | 'tracks' | 'tasks'
+export type RailTab = 'assets' | 'tracks' | 'alerts' | 'tasks'
 
 interface Props {
   tab: RailTab
   collapsed: boolean
   /** Tracks some sensor holds right now. */
   trackCount: number
+  /** Alerts needing attention, and the most severe of their levels for the badge colour. */
+  alertCount: number
+  alertLevel: AlertLevel | null
   taskCount: number
   onSelect: (tab: RailTab) => void
 }
@@ -27,6 +31,13 @@ const ICON: Record<RailTab, ReactElement> = {
       <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3" />
     </svg>
   ),
+  // A warning triangle.
+  alerts: (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M10 3 17.5 16.5h-15z" strokeLinejoin="round" />
+      <path d="M10 8.25v3.75M10 14.4v.1" />
+    </svg>
+  ),
   tasks: (
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <path d="M3.5 6h13M3.5 10h13M3.5 14h8" />
@@ -35,8 +46,8 @@ const ICON: Record<RailTab, ReactElement> = {
 }
 
 /** Left nav dock: icon buttons pick what the track-list panel shows. */
-export default function IconRail({ tab, collapsed, trackCount, taskCount, onSelect }: Props) {
-  const item = (key: RailTab, label: string, badge?: number) => (
+export default function IconRail({ tab, collapsed, trackCount, alertCount, alertLevel, taskCount, onSelect }: Props) {
+  const item = (key: RailTab, label: string, badge?: number, tone?: AlertLevel | null) => (
     <button
       key={key}
       className="rail__btn"
@@ -46,7 +57,7 @@ export default function IconRail({ tab, collapsed, trackCount, taskCount, onSele
       onClick={() => onSelect(key)}
     >
       {ICON[key]}
-      {!!badge && <span className="rail__badge">{badge}</span>}
+      {!!badge && <span className={`rail__badge${tone ? ` rail__badge--${tone}` : ''}`}>{badge}</span>}
     </button>
   )
 
@@ -54,6 +65,7 @@ export default function IconRail({ tab, collapsed, trackCount, taskCount, onSele
     <nav className="rail">
       {item('assets', 'Assets')}
       {item('tracks', 'Tracks', trackCount || undefined)}
+      {item('alerts', 'Alerts', alertCount || undefined, alertLevel)}
       {item('tasks', 'Tasks', taskCount || undefined)}
     </nav>
   )

@@ -104,7 +104,23 @@ t=395… later tracks of the car and the pickup pass through ROAD, raising and c
 *Consequence:* untasked assets drive off forever, so their keep-in Cautions never clear. That's the fleet-drift issue
 (see PROGRESS.md), now made visible rather than caused here.
 
-### Step 3 — Alerts in the UI
+### Step 3 — Alerts in the UI ✅
+
+*As built (differences from the bullets below):*
+- **List order is stable:** active alerts by level, then **oldest first**; acknowledging doesn't move a row. The
+  first version sorted newest-first, and in testing a new alert pushed the rows down between look and click, so an
+  Ack landed on the wrong alert.
+- **Rows** show the subject over a short rule ("Left AO", "Inside NO-GO", "Unknown in ROAD"); the full wording with
+  the zone's kind is in the hover title. Unacknowledged alerts get a filled dot and an **Ack** button; acknowledged
+  ones a ring dot and their age.
+- **No pulse** for a Warning zone: the globe renders on demand, and a pulse would redraw all of it (AO and
+  supersampling included) every frame. An alerting zone gets its alert's colour and a heavier line instead.
+- Top bar badge reads "N Alerts" with a level-coloured dot, and opens the Alerts tab.
+
+*Verified* in the browser: badges in both places coloured by the worst level (amber, then red once CHARLIE-3 entered
+NO-GO), Ack and Ack all, selecting an alert flying to its subject, and AO / ROAD amber and NO-GO red on the map.
+
+*Original plan:*
 
 - An **Alerts** rail tab whose badge shows the count of unacknowledged active alerts, coloured by the highest level.
   Its list shows a level dot, the message and the age, active first, then recent cleared ones dimmed.

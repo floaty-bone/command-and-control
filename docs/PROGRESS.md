@@ -3,7 +3,7 @@
 The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
-**Now:** Roadmap item 2, Zones, step 3 of 6: alerts in the UI.
+**Now:** Roadmap item 2, Zones, step 4 of 6: Zones tab and zone details.
 
 ---
 
@@ -12,7 +12,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 | # | Item | Plan | Status |
 | - | ---- | ---- | ------ |
 | 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
-| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | 🔨 In progress (2/6) |
+| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | 🔨 In progress (3/6) |
 | 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | — | Not started |
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | — | Not started |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
@@ -29,8 +29,8 @@ Benchmark scorecard: **✅ 6 · 🟡 18 · ❌ 40** of 64 (as of roadmap item 1)
 | ---- | ---- | ------ | ------ |
 | 1 | Zone model, seeded zones (AO, NO-GO, ROAD), drawn on the terrain | ✅ | `1926a35` |
 | 2 | Containment and the alert engine (headless) | ✅ | `32fe7fa` |
-| 3 | Alerts in the UI (rail tab, badge, acknowledge, zone highlight, top bar) | 🔨 | |
-| 4 | Zones tab and zone details (rename, re-type, contents, delete) | | |
+| 3 | Alerts in the UI (rail tab, badge, acknowledge, zone highlight, top bar) | ✅ | *(this commit)* |
+| 4 | Zones tab and zone details (rename, re-type, contents, delete) | 🔨 | |
 | 5 | Drawing new zones (polygon, circle) | | |
 | 6 | Persistence and polish (localStorage, tasking guard, scorecard) | | |
 
@@ -59,5 +59,7 @@ scorecard update (`603e265`).
   "patrol" orders in item 3.
 - **Ground-clamped polylines don't draw** with this terrain provider plus vertical exaggeration, so zone outlines
   are terrain-sampled polylines instead (see ZONES_PLAN step 1). They can spike briefly while terrain streams in.
+- **CSS load order:** component stylesheets load before `ui.css`, so a component rule that overrides a shared
+  primitive (`.dot`, `.segmented .btn`) needs a doubled class to win. Hit twice so far (Classify, alert dots).
 - **Browser testing caveat:** the automation tab runs in the background, where Chrome pauses rendering. The map
   takes 30–60 s to appear and early clicks are dropped. Probably not the app; unconfirmed by hand.

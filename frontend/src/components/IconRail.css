@@ -64,3 +64,7 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+/* An alert badge takes its most severe alert's colour, so the rail says how bad, not just how many. */
+.rail__badge--warning { background: var(--warning); }
+.rail__badge--caution { background: var(--caution); color: #1c1c1e; }
+.rail__badge--advisory { background: var(--advisory); color: #1c1c1e; }
