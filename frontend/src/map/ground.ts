@@ -55,6 +55,7 @@ export function groundMaterial(exaggeration: number) {
           const float SEA_M = 0.5;
           float perPx = max(fwidth(h), 1e-4);
           float sea = 1.0 - smoothstep(SEA_M - 0.5 * perPx, SEA_M + 0.5 * perPx, abs(h));
+          sea *= 1.0 - step(1e-4, fwidth(h)); // flat ground only
           vec3 up = normalize(czm_viewRotation * normalize((czm_inverseView * vec4(p, 1.0)).xyz));
           float flatLit = clamp(dot(up, czm_lightDirectionEC), 0.0, 1.0);
           vec3 seaColor = base.rgb * mix(0.62, 1.12, flatLit);

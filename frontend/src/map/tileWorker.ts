@@ -59,8 +59,14 @@ async function decodeElevation(url: string) {
 }
 
 const COAST_MAX_ZOOM = 14 // the vector tiles' deepest zoom; deeper terrain reads its ancestor
-/** Land is kept at least this far from 0 m, above or below it, so only the sea sits at exactly 0. */
+/** Land is kept at least this far above 0 m, so only the sea sits at exactly 0. */
 const LAND_GAP_M = 1
+/**
+ * Land between this and 0 m is noise around sea level (Essaouira's streets read -1 to 1 m) and is
+ * lifted to LAND_GAP_M; left alone it drew rings of 0 m contour all over low towns. Real basins
+ * below sea level (Sebkha Tah, -63 m) are far deeper and keep their height.
+ */
+const NOISE_BELOW_M = -5
 /** Heights below this, somewhere in the tile, mean it may touch the sea: look the coast up. */
 const LOW_M = 20
 let coastTemplate: Promise<string> | null = null
@@ -110,15 +116,15 @@ async function oceanMask(tileJson: string, x: number, y: number, z: number) {
 
 async function terrain(req: TerrainRequest) {
   const dem = await decodeElevation(req.url)
-  // The sea is wherever OpenStreetMap's ocean is, and only there: flat at exactly 0 m. Land, at
-  // any height, is kept at least LAND_GAP_M from 0, so the ground shader, which draws 0 m as sea,
+  // The sea is wherever OpenStreetMap's ocean is, and only there: flat at exactly 0 m. Land never
+  // sits flat at 0 (see NOISE_BELOW_M), so the ground shader, which draws flat 0 m ground as sea,
   // never takes a low town or a basin below sea level for sea. A coastline that fails to load
   // fails the tile, and Cesium asks for it again, rather than leaving the seabed showing.
   if (req.coastline && dem.some((h) => h < LOW_M)) {
     const ocean = await oceanMask(req.coastline, req.x, req.y, req.z)
     for (let i = 0; i < dem.length; i++) {
       const h = dem[i]
-      dem[i] = ocean?.[i] ? 0 : Math.abs(h) >= LAND_GAP_M ? h : h < 0 ? -LAND_GAP_M : LAND_GAP_M
+      dem[i] = ocean?.[i] ? 0 : h > NOISE_BELOW_M && h < LAND_GAP_M ? LAND_GAP_M : h
     }
   }
   const n = req.samples
