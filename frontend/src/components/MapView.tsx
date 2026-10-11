@@ -51,6 +51,7 @@ import { warmTileCache } from '../map/prefetch'
 import { streetsProvider } from '../map/WorkerImageryProvider'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DrawShape, type DrawStatus } from '../map/ZoneDrawer'
+import { groundPick } from '../map/groundPick'
 import { ALERT_COLOR, DISPOSITION_COLOR } from '../lib/tokens'
 import './MapView.css'
 
@@ -1036,14 +1037,14 @@ export default function MapView({
       // Drawing a zone: every click is a corner (or the centre, or the radius) on the ground.
       if (live.current.drawing) {
         const ray = camera.getPickRay(e.position)
-        const hit = ray && scene.globe.pick(ray, scene)
+        const hit = ray && groundPick(scene, ray)
         if (hit) drawer.current?.click(e.position, hit)
         return
       }
       // Choosing an objective: the click names a point on the ground, not an asset.
       if (live.current.picking) {
         const ray = camera.getPickRay(e.position)
-        const hit = ray && scene.globe.pick(ray, scene)
+        const hit = ray && groundPick(scene, ray)
         if (!hit) return
         const c = Cartographic.fromCartesian(hit)
         live.current.onPickObjective(CesiumMath.toDegrees(c.latitude), CesiumMath.toDegrees(c.longitude))
@@ -1062,7 +1063,7 @@ export default function MapView({
       // smallest wins, so a zone drawn inside AO can still be picked rather than AO every time.
       if (!best) {
         const ray = camera.getPickRay(e.position)
-        const hit = ray && scene.globe.pick(ray, scene)
+        const hit = ray && groundPick(scene, ray)
         if (hit) {
           const c = Cartographic.fromCartesian(hit)
           const lat = CesiumMath.toDegrees(c.latitude)
@@ -1082,7 +1083,7 @@ export default function MapView({
       if (moving || now - lastPick < 60) return
       lastPick = now
       const ray = camera.getPickRay(e.endPosition)
-      const hit = ray && scene.globe.pick(ray, scene)
+      const hit = ray && groundPick(scene, ray)
       // The same pick drives the draft's rubber band, so drawing costs no extra terrain picks.
       if (live.current.drawing) drawer.current?.move(hit ?? null)
       if (!hit) return setCursor(null)
