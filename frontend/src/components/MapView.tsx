@@ -1,6 +1,7 @@
 import '../cesium-setup'
 import {
   ArcType,
+  ClassificationType,
   BoundingSphere,
   Camera,
   Cartesian2,
@@ -16,6 +17,7 @@ import {
   WebMercatorTilingScheme,
   EllipsoidalOccluder,
   Ellipsoid,
+  GroundPrimitive,
   HeightReference,
   type ImageryProvider,
   Ion,
@@ -23,6 +25,7 @@ import {
   Math as CesiumMath,
   NearFarScalar,
   CatmullRomSpline,
+  PolygonHierarchy,
   PolylineDashMaterialProperty,
   Rectangle,
   SceneTransforms,
@@ -38,6 +41,7 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
+import { outline, ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
 import { isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
@@ -58,6 +62,7 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  zones: Zone[]
   /** Simulation clock, for which tracks have gone stale. */
   time: number
   selectedId: string | null
@@ -126,6 +131,7 @@ export default function MapView({
   assets,
   tasks,
   tracks,
+  zones,
   time,
   selectedId,
   onSelect,
@@ -140,19 +146,19 @@ export default function MapView({
   const drawOverlay = useRef<(() => void) | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, time, selectedId, onSelect, picking, onPickObjective })
+  const live = useRef({ assets, tasks, tracks, zones, time, selectedId, onSelect, picking, onPickObjective })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
   // `onSelect` must always be current. Without this guard each of those renders re-synced every
   // entity and requested a full globe render (AO + FXAA + MSAA at supersampled resolution) for a
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
-  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; selectedId: string | null } | null>(null)
+  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, time, selectedId, onSelect, picking, onPickObjective }
+    live.current = { assets, tasks, tracks, zones, time, selectedId, onSelect, picking, onPickObjective }
     const was = synced.current
-    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.selectedId === selectedId) return
-    synced.current = { assets, tasks, tracks, selectedId }
+    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId) return
+    synced.current = { assets, tasks, tracks, zones, selectedId }
     // The fleet moved or the selection changed: only the marker layer needs redrawing. Heights
     // first, so the redraw places markers on this tick's terrain rather than the last one's.
     syncAltitude.current?.()
@@ -705,6 +711,138 @@ export default function MapView({
       return changed
     }
 
+    // --- Zones ---------------------------------------------------------------
+    // Zones are context, not subject, so they're drawn in quiet white and told apart by line style
+    // alone (see docs/ZONES_PLAN.md): every strong colour on this map already means a disposition.
+    //
+    // The outline is an ordinary polyline sampled every ~40 m and lifted just off the terrain, with
+    // depth testing off like the trajectory and task legs, so it reads through ridges rather than
+    // vanishing behind them. Cesium's ground-clamped polylines were the obvious tool but never drew
+    // here (with this terrain provider and vertical exaggeration they came up empty), and sampling
+    // the terrain is something this file already does for every asset. The fill is a ground-clamped
+    // polygon, which does work, but only once Cesium's terrain-height table has loaded: entities
+    // added before then were never picked up again.
+    const ZONE_LINE = Color.fromCssColorString('#f5f5f7').withAlpha(0.75)
+    const ZONE_LIFT_M = 8 // true metres above the sampled ground, clear of z-fighting with it
+    const zoneStyle: Record<ZoneKind, { fill: number; dashLength?: number; dashPattern?: number }> = {
+      // No fill on keep-in: it's usually the whole area of operations, and filling it would grey
+      // out everything that matters.
+      keepIn: { fill: 0 },
+      keepOut: { fill: 0.1, dashLength: 16 },
+      watch: { fill: 0.06, dashLength: 8, dashPattern: 0b0011001100110011 },
+      loiter: { fill: 0.06, dashLength: 32, dashPattern: 0b0000111111111111 },
+    }
+    let groundReady = false
+    // Terrain refines as it streams, so an outline sampled early can sit at a coarse tile's height.
+    // Re-sample every few seconds and rebuild only if the ground under it actually moved.
+    const ZONE_RESAMPLE_MS = 5000
+    const ZONE_REBUILD_M = 5
+    const zoneEntities = new Map<
+      string,
+      { entities: Entity[]; zone: Zone; heights: number[]; sampledAt: number; filled: boolean }
+    >()
+    /**
+     * Returns whether anything was drawn differently. Zones are immutable, so a changed zone is a
+     * new object; an unchanged one is only redrawn when the terrain under it has refined, or once
+     * when fills become possible.
+     */
+    const syncZones = () => {
+      const now = performance.now()
+      const seen = new Set<string>()
+      let changed = false
+      for (const zone of live.current.zones) {
+        seen.add(zone.id)
+        const existing = zoneEntities.get(zone.id)
+        const style = zoneStyle[zone.kind]
+        const wantsFill = style.fill > 0 && groundReady
+        const same = existing?.zone === zone && existing.filled === wantsFill
+        if (same && now - existing.sampledAt < ZONE_RESAMPLE_MS) continue
+        const points = outline(zone)
+        // Terrain streams in patchily, so some samples can have no ground under them yet. Fill
+        // those from the nearest sample that has one rather than a flat guess: a guess hundreds
+        // of metres off its neighbours draws the outline as spikes plunging off the ridge.
+        const sampled = points.map((p) => groundAt(p.lat, p.lon))
+        const known = sampled.flatMap((h, i) => (h === undefined ? [] : [i]))
+        const heights = sampled.map((h, i) => {
+          if (h !== undefined) return h + drawHeight(ZONE_LIFT_M)
+          if (!known.length) return drawHeight(3300 + ZONE_LIFT_M)
+          const nearest = known.reduce((a, b) => (Math.abs(b - i) < Math.abs(a - i) ? b : a))
+          return sampled[nearest]! + drawHeight(ZONE_LIFT_M)
+        })
+        if (same && heights.every((h, i) => Math.abs(h - existing.heights[i]) < drawHeight(ZONE_REBUILD_M))) {
+          existing.sampledAt = now
+          continue
+        }
+        if (existing) for (const e of existing.entities) viewer.entities.remove(e)
+        changed = true
+
+        const ring = points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, heights[i]))
+        const entities: Entity[] = []
+        if (wantsFill) {
+          entities.push(
+            viewer.entities.add({
+              polygon: {
+                hierarchy: new PolygonHierarchy(points.slice(0, -1).map((p) => Cartesian3.fromDegrees(p.lon, p.lat))),
+                material: new ColorMaterialProperty(ZONE_LINE.withAlpha(style.fill)),
+                classificationType: ClassificationType.TERRAIN,
+              },
+            }),
+          )
+        }
+        entities.push(
+          viewer.entities.add({
+            polyline: {
+              positions: ring,
+              width: 1.5,
+              arcType: ArcType.NONE,
+              material: style.dashLength
+                ? new PolylineDashMaterialProperty({
+                    color: ZONE_LINE,
+                    dashLength: style.dashLength,
+                    ...(style.dashPattern !== undefined && { dashPattern: style.dashPattern }),
+                  })
+                : new ColorMaterialProperty(ZONE_LINE),
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            },
+          }),
+        )
+        // The label hangs off the outline's northernmost sample, at that sample's height: a label
+        // at the centre of a large zone lands on whatever it contains (for AO, the whole fleet),
+        // while the top edge is reliably clear, and in the same place relative to every zone.
+        const top = points.reduce((best, p, i) => (p.lat > points[best].lat ? i : best), 0)
+        entities.push(
+          viewer.entities.add({
+            position: ring[top],
+            label: {
+              text: `${zone.name} · ${ZONE_KIND_LABEL[zone.kind]}`,
+              font: '11px monospace',
+              style: LabelStyle.FILL_AND_OUTLINE,
+              outlineWidth: 2,
+              outlineColor: Color.fromCssColorString('#000000').withAlpha(0.8),
+              fillColor: ZONE_LINE,
+              verticalOrigin: VerticalOrigin.BOTTOM,
+              pixelOffset: new Cartesian2(0, -6),
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+              scaleByDistance: new NearFarScalar(1.0e3, 1.0, 5.0e5, 0.4),
+            },
+          }),
+        )
+        zoneEntities.set(zone.id, { entities, zone, heights, sampledAt: now, filled: wantsFill })
+      }
+      for (const [id, z] of zoneEntities) {
+        if (seen.has(id)) continue
+        for (const e of z.entities) viewer.entities.remove(e)
+        zoneEntities.delete(id)
+        changed = true
+      }
+      return changed
+    }
+    GroundPrimitive.initializeTerrainHeights().then(() => {
+      if (viewer.isDestroyed()) return
+      groundReady = true
+      if (syncZones()) scene.requestRender()
+    })
+
     // --- Altitude poles ----------------------------------------------------
     // Real 3D entities (not screen-space): a dashed line from the ground straight
     // up to the asset, plus a label with its altitude, so height reads correctly
@@ -825,14 +963,16 @@ export default function MapView({
     syncAltitudePoles()
     syncTrajectory()
     syncTasks()
+    syncZones()
     scene.requestRender()
     syncAltitude.current = () => {
       resolveHeights()
       // Runs first and reports for itself: the task array is rebuilt every tick whether or not
       // any order actually changed, so its identity says nothing about whether a redraw is due.
       const tasksChanged = syncTasks()
-      // Nothing moved, no order changed and nothing left the fleet: leave the frame as it is.
-      if (!dirty.size && !tasksChanged && trajectorySettled && bodies.size === live.current.assets.length) return
+      const zonesChanged = syncZones()
+      // Nothing moved, no order or zone changed and nothing left the fleet: leave the frame as it is.
+      if (!dirty.size && !tasksChanged && !zonesChanged && trajectorySettled && bodies.size === live.current.assets.length) return
       syncBodies()
       syncAltitudePoles()
       syncTrajectory()
@@ -897,6 +1037,7 @@ export default function MapView({
       bodies.clear()
       poles.clear()
       taskEntities.clear()
+      zoneEntities.clear()
       if (trajectoryLine) viewer.entities.remove(trajectoryLine)
       trajectoryLine = null
       observer.disconnect()

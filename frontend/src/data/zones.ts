@@ -1,0 +1,136 @@
+import { advance, bearingTo, M_PER_DEG, metresBetween } from './geo'
+
+/**
+ * What an area means — Lattice's control-area types (`geoDetails.controlArea.type`) plus a watch
+ * area standing in for its engagement / hazard zones:
+ *
+ * - keepIn: our assets must stay inside.
+ * - keepOut: our assets must stay out.
+ * - watch: ground we're watching; places no constraint on our assets.
+ * - loiter: somewhere to hold; a place, not a rule.
+ */
+export type ZoneKind = 'keepIn' | 'keepOut' | 'watch' | 'loiter'
+
+export const ZONE_KIND_LABEL: Record<ZoneKind, string> = {
+  keepIn: 'Keep-in',
+  keepOut: 'Keep-out',
+  watch: 'Watch',
+  loiter: 'Loiter',
+}
+
+export interface LatLon {
+  lat: number
+  lon: number
+}
+
+/**
+ * Lattice's `geoShape` narrowed to the two shapes an operator draws: a polygon (its single outer
+ * ring, listed open — the closing point is implied, unlike Lattice's) or a circle (Lattice's
+ * ellipse with equal axes).
+ */
+export type ZoneShape = { polygon: LatLon[] } | { circle: { center: LatLon; radiusM: number } }
+
+/** An area drawn on the map that means something — Lattice's `TEMPLATE_GEO`, with `noExpiry`. */
+export interface Zone {
+  id: string
+  name: string
+  kind: ZoneKind
+  shape: ZoneShape
+}
+
+/** Polygon vertices as metres east/north of a reference point, in the same flat frame as geo.ts. */
+const toLocal = (points: LatLon[], ref: LatLon) => {
+  const cos = Math.cos((ref.lat * Math.PI) / 180)
+  return points.map((p) => ({ x: (p.lon - ref.lon) * M_PER_DEG * cos, y: (p.lat - ref.lat) * M_PER_DEG }))
+}
+
+/** Whether a point lies inside the zone — Lattice's `COMPARATOR_WITHIN`. */
+export function contains(zone: Zone, lat: number, lon: number): boolean {
+  if ('circle' in zone.shape) {
+    const { center, radiusM } = zone.shape.circle
+    return metresBetween(lat, lon, center.lat, center.lon) <= radiusM
+  }
+  // Ray cast eastward from the point, counting edge crossings; odd means inside.
+  const ring = toLocal(zone.shape.polygon, { lat, lon })
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]
+    const b = ring[j]
+    if (a.y > 0 !== b.y > 0 && a.x + ((0 - a.y) * (b.x - a.x)) / (b.y - a.y) > 0) inside = !inside
+  }
+  return inside
+}
+
+/** Area in km², for the zone's details. */
+export function areaKm2(zone: Zone): number {
+  if ('circle' in zone.shape) return (Math.PI * zone.shape.circle.radiusM ** 2) / 1e6
+  const ring = toLocal(zone.shape.polygon, zone.shape.polygon[0])
+  let twice = 0
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) twice += ring[j].x * ring[i].y - ring[i].x * ring[j].y
+  return Math.abs(twice) / 2 / 1e6
+}
+
+/**
+ * The outline as points no more than `spacingM` apart, closed (last equals first). Dense enough to
+ * follow the terrain between corners when each point is lifted to the ground height under it.
+ */
+export function outline(zone: Zone, spacingM = 40): LatLon[] {
+  if ('circle' in zone.shape) {
+    const { center, radiusM } = zone.shape.circle
+    const n = Math.max(24, Math.ceil((2 * Math.PI * radiusM) / spacingM))
+    return Array.from({ length: n + 1 }, (_, i) => advance(center.lat, center.lon, (i * 360) / n, radiusM))
+  }
+  const corners = [...zone.shape.polygon, zone.shape.polygon[0]]
+  const points: LatLon[] = []
+  for (let i = 0; i < corners.length - 1; i++) {
+    const a = corners[i]
+    const b = corners[i + 1]
+    const steps = Math.max(1, Math.ceil(metresBetween(a.lat, a.lon, b.lat, b.lon) / spacingM))
+    for (let s = 0; s < steps; s++) {
+      const f = s / steps
+      points.push({ lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f })
+    }
+  }
+  points.push(corners[0])
+  return points
+}
+
+/** A strip `halfWidthM` either side of the straight line a→b: a road or a track to watch. */
+const corridor = (a: LatLon, b: LatLon, halfWidthM: number): LatLon[] => {
+  const along = bearingTo(a.lat, a.lon, b.lat, b.lon)
+  const side = (p: LatLon, turn: number) => advance(p.lat, p.lon, along + turn, halfWidthM)
+  return [side(a, -90), side(b, -90), side(b, 90), side(a, 90)]
+}
+
+// Seeded so the picture means something before anyone draws. Placed against the simulation
+// (see docs/ZONES_PLAN.md): the moving assets leave AO at staggered times in the first six
+// minutes, ALPHA-1 clips NO-GO at ~30 s and CHARLIE-3 drives through it at ~2-3 min, and ROAD
+// lies over the hostile pickup's westbound leg.
+export const INITIAL_ZONES: Zone[] = [
+  {
+    id: 'z-ao',
+    name: 'AO',
+    kind: 'keepIn',
+    shape: {
+      polygon: [
+        { lat: 31.07, lon: -7.935 },
+        { lat: 31.07, lon: -7.895 },
+        { lat: 31.05, lon: -7.885 },
+        { lat: 31.035, lon: -7.9 },
+        { lat: 31.035, lon: -7.935 },
+      ],
+    },
+  },
+  {
+    id: 'z-nogo',
+    name: 'NO-GO',
+    kind: 'keepOut',
+    shape: { circle: { center: { lat: 31.0537, lon: -7.8983 }, radiusM: 250 } },
+  },
+  {
+    id: 'z-road',
+    name: 'ROAD',
+    kind: 'watch',
+    shape: { polygon: corridor({ lat: 31.062, lon: -7.93 }, { lat: 31.056, lon: -7.918 }, 150) },
+  },
+]

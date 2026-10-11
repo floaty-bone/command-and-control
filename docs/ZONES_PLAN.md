@@ -51,10 +51,11 @@ once per tick in `stepWorld` after sensing.
 
 ## Steps
 
-### Step 1 — Zone model, seeded zones, drawn on the map
+### Step 1 — Zone model, seeded zones, drawn on the map ✅
 
 - `data/zones.ts`: the `Zone` type ({id, name, kind, shape}), `contains(zone, lat, lon)` (ray-cast for polygons in
-  the same flat-earth frame as `geo.ts`, distance for circles), and `areaKm2(zone)`.
+  the same flat-earth frame as `geo.ts`, distance for circles), `areaKm2(zone)`, and `outline(zone)` (the edge
+  densified to ~40 m, for drawing).
 - Three **seeded zones** round Imlil, so the demo has something on screen before anyone draws:
   - **AO** — a keep-in polygon around the fleet's start, which the moving assets will drive out of.
   - **VILLAGE** — a keep-out circle that one of the tasks or patrols would cross.
@@ -64,6 +65,18 @@ once per tick in `stepWorld` after sensing.
 - Zones sit **under** assets and tracks in both draw order and visual weight: context, not subject.
 
 *Done when:* three zones are visible on the terrain, each kind distinguishable at a glance.
+
+*As built:* outlines are **not** ground-clamped polylines: those never drew with this terrain provider plus vertical
+exaggeration. Instead each outline is sampled every ~40 m and lifted 8 m off the terrain, re-sampled every 5 s and
+rebuilt only if the ground moved more than 5 m. Gaps where terrain hasn't streamed in take the nearest sample's
+height. Depth testing is off, like the trajectory, so outlines read through ridges. Fills *are* ground-clamped
+polygons, created only once Cesium's terrain-height table has loaded (entities added before then were never picked
+up). Labels hang at each zone's northernmost point.
+
+*Verified* in the browser: AO (solid) drapes over the ridges, ROAD (dotted) lies over the pickup's route, and NO-GO
+(dashed, faint fill) has CHARLIE-3 inside it about two minutes in, matching the placement run (ALPHA-1 clips it at
+26–34 s, CHARLIE-3 at 116–185 s; assets leave AO at 39, 60, 156, 329 and 381 s). While terrain is still streaming,
+outlines can show brief spikes until the next re-sample.
 
 ### Step 2 — Containment and the alert engine (headless)
 

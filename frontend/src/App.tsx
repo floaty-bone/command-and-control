@@ -10,6 +10,7 @@ import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import { INITIAL_ASSETS } from './data/assets'
 import { INITIAL_CONTACTS } from './data/contacts'
+import { INITIAL_ZONES } from './data/zones'
 import { assignTask, isActive, stepWorld, taskFor, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
@@ -22,7 +23,7 @@ import './App.css'
 const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
-  const [{ time, assets, tasks, tracks }, setWorld] = useState<World>({
+  const [{ time, assets, tasks, tracks, zones }, setWorld] = useState<World>({
     time: 0,
     assets: INITIAL_ASSETS,
     tasks: [],
@@ -30,6 +31,7 @@ export default function App() {
     contacts: INITIAL_CONTACTS,
     tracks: [],
     tracksOpened: 0,
+    zones: INITIAL_ZONES,
   })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Set while the operator is choosing an objective on the map, to the asset being tasked.
@@ -110,6 +112,7 @@ export default function App() {
             assets={assets}
             tasks={tasks}
             tracks={tracks}
+            zones={zones}
             time={time}
             selectedId={selectedId}
             onSelect={select}

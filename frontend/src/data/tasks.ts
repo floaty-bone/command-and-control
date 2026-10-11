@@ -2,6 +2,7 @@ import { CRUISE_KNOTS, stepAssets, type Asset } from './assets'
 import { stepContacts, type Contact } from './contacts'
 import { bearingTo, metresBetween } from './geo'
 import { sense, type Track } from './tracks'
+import type { Zone } from './zones'
 
 /**
  * Lattice models a task as an order with an explicit acknowledgement handshake, so the operator
@@ -52,6 +53,8 @@ export interface World {
   tracks: Track[]
   /** Tracks opened so far, for TRK-001 numbering, on the same pattern as `issued`. */
   tracksOpened: number
+  /** Operator-drawn areas: keep-in, keep-out, watch and loiter. */
+  zones: Zone[]
 }
 
 export const isActive = (t: Task) => t.status !== 'complete'
