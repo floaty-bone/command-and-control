@@ -285,19 +285,24 @@ export default function MapView({
     // come from MSAA, the ground's lines are antialiased in its own shader (map/ground.ts), and
     // text is drawn at device pixels (see `tag` below). FXAA in particular softened every thin
     // line and every label on the map to clean up aliasing that MSAA already handles.
-    viewer.resolutionScale = 2 // TEMP: supersample 2x to test
+    // Supersample 2x, always: the same size as the screen's pixels doubled each way, then
+    // downsampled by the browser. Text is rasterised for it (see `px`).
+    const STILL_SCALE = 2
+    viewer.resolutionScale = STILL_SCALE
     scene.postProcessStages.fxaa.enabled = false
     scene.postProcessStages.ambientOcclusion.enabled = false
 
     // Cesium sizes label text in drawing-buffer pixels, not CSS pixels (unlike lines and points),
-    // so every size here is scaled by the device pixel ratio: the glyphs are then drawn at exactly
-    // the size they appear, one texel per screen pixel. Not by resolutionScale: supersampling
-    // renders the same text at the same on-screen size, it must not make it bigger. They are
-    // never scaled with distance either, which resampled the text and is what made it soft.
+    // so every size here is scaled by the device pixel ratio. Measured: a label's on-screen size
+    // does not change with resolutionScale (Cesium scales it with the buffer), so supersampling
+    // alone would only magnify the same texels. Glyphs are therefore rasterised at STILL_SCALE times
+    // the size and drawn at 1 / STILL_SCALE: at the still scale that is one texel per buffer pixel,
+    // sharp. They are never scaled with distance either, which resampled the text and is what made it soft.
     //
     // Minimal on purpose: one regular weight, no dark outline (a black stroke round every glyph
     // is what made the text read as heavy and bold), hierarchy carried by size and brightness.
-    const px = (css: number) => Math.round(css * window.devicePixelRatio)
+    const px = (css: number) => Math.round(css * window.devicePixelRatio * STILL_SCALE)
+    const LABEL_SCALE = 1 / STILL_SCALE
     const LABEL_TEXT = Color.fromCssColorString('#e5e5ea')
     // Apple Maps' trick: a thin halo in the colour of the ground behind the text, not a dark
     // outline, so a label separates from a line under it without its letters getting heavier.
@@ -310,7 +315,8 @@ export default function MapView({
       outlineColor: HALO,
       fillColor,
       verticalOrigin: VerticalOrigin.BOTTOM,
-      pixelOffset: new Cartesian2(0, -px(lift)),
+      pixelOffset: new Cartesian2(0, -Math.round(lift * window.devicePixelRatio)),
+      scale: LABEL_SCALE,
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
     })
 
@@ -1118,6 +1124,7 @@ export default function MapView({
         fillColor: Color.fromCssColorString('#f5f5f7').withAlpha(style.alpha),
         verticalOrigin: VerticalOrigin.CENTER,
         horizontalOrigin: HorizontalOrigin.CENTER,
+        scale: LABEL_SCALE,
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
         distanceDisplayCondition: new DistanceDisplayCondition(0, style.maxM),
       })
