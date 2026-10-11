@@ -111,3 +111,70 @@
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
+
+/* Editable settings above the read-only rows: label over control, one column. */
+.inspector__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s3) var(--s1);
+}
+.inspector__section .section-label:not(:first-child) {
+  margin-top: var(--s1);
+}
+
+/* Options too long for one row in a narrow panel: two per row, sharing the width. Doubled class
+   for the same load-order reason as .segmented--fill. */
+.segmented.segmented--grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.segmented.segmented--grid .btn {
+  min-width: 0;
+  padding: 0 6px;
+}
+
+/* A row whose value is a list of things to jump to: wraps instead of truncating. */
+.inspector__row--list {
+  align-items: flex-start;
+}
+.inspector__row--list dd {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 8px;
+  white-space: normal;
+}
+.inspector__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--text-tertiary);
+  text-underline-offset: 2px;
+}
+.inspector__link:hover {
+  text-decoration-color: var(--text);
+}
+
+.inspector__note {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.inspector__buttons {
+  display: flex;
+  gap: var(--s2);
+}
+.inspector__buttons .btn {
+  flex: 1;
+}
+
+.zone-glyph {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke-width: 1.5;
+}

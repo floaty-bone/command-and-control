@@ -132,7 +132,18 @@ NO-GO), Ack and Ack all, selecting an alert flying to its subject, and AO / ROAD
 
 *Done when:* the seeded scenario raises visible alerts that clear on their own, and acknowledging quiets the badge.
 
-### Step 4 — Zones tab and zone details
+### Step 4 — Zones tab and zone details ✅
+
+*As built:* a **Zones** rail tab (dashed-polygon icon, between Tracks and Alerts) lists each zone with a small glyph
+in its line style (alert-coloured while alerting), its kind, and how many things are inside. The detail panel has a
+Name field (Enter or blur commits, Esc reverts), Kind as a 2×2 grid (four labels don't fit one row of a narrow
+panel), shape, area, what's inside and its active alerts (both clickable), and **Delete Zone**. Delete takes a second
+press on a red button, with a sentence saying what happens. A selected zone draws heavier with a stronger fill.
+Clicking ground with no marker nearby selects the smallest zone under the cursor. Edits re-run the alert rules
+immediately (`withZones`) instead of waiting for the next tick.
+
+*Verified* in the browser: list and counts, selecting from the list (fly-to fits the zone), rename NO-GO → VILLAGE,
+re-type it to Watch (label, line style and list all update), two-step delete, and clicking inside AO selecting AO.
 
 - A **Zones** rail tab: a list showing each zone's kind glyph, name, kind, and count of things inside.
 - **Selecting a zone** (from the list, or by clicking inside it on the map where no marker is closer) highlights it

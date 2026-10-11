@@ -155,3 +155,12 @@ export function stepWorld(world: World, dt: number): World {
   const alerted = evaluate(world.alerts, world.alertsRaised, world.zones, moved, sensed.tracks, time)
   return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed, ...alerted }
 }
+
+/**
+ * Replaces the zones and re-runs the alert rules at once, rather than waiting for the next tick:
+ * re-typing or deleting a zone should change its alerts the moment the operator does it.
+ */
+export function withZones(world: World, zones: Zone[]): World {
+  const alerted = evaluate(world.alerts, world.alertsRaised, zones, world.assets, world.tracks, world.time)
+  return { ...world, zones, ...alerted }
+}

@@ -2,11 +2,13 @@ import { isActive, needsAttention, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Task } from '../data/tasks'
 import type { Track } from '../data/tracks'
+import type { Zone } from '../data/zones'
 import type { RailTab } from './IconRail'
 import AlertPanel from './AlertPanel'
 import AssetPanel from './AssetPanel'
 import TaskPanel from './TaskPanel'
 import TrackPanel from './TrackPanel'
+import ZonePanel from './ZonePanel'
 import './Sidebar.css'
 
 interface Props {
@@ -14,6 +16,7 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  zones: Zone[]
   alerts: Alert[]
   /** Simulation clock, for track ages. */
   time: number
@@ -23,7 +26,7 @@ interface Props {
   onAcknowledgeAll: () => void
 }
 
-const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', alerts: 'Alerts', tasks: 'Tasks' }
+const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks' }
 
 /** The left panel: a track list, driven by the icon rail rather than its own tabs. */
 export default function Sidebar({
@@ -31,6 +34,7 @@ export default function Sidebar({
   assets,
   tasks,
   tracks,
+  zones,
   alerts,
   time,
   selectedId,
@@ -39,7 +43,13 @@ export default function Sidebar({
   onAcknowledgeAll,
 }: Props) {
   // Alerts count what's going on now; cleared ones below are history, not a number to act on.
-  const count = { assets: assets.length, tracks: tracks.length, alerts: alerts.filter(isActive).length, tasks: tasks.length }[tab]
+  const count = {
+    assets: assets.length,
+    tracks: tracks.length,
+    zones: zones.length,
+    alerts: alerts.filter(isActive).length,
+    tasks: tasks.length,
+  }[tab]
   const unacknowledged = alerts.some(needsAttention)
 
   return (
@@ -56,6 +66,9 @@ export default function Sidebar({
       </div>
       {tab === 'assets' && <AssetPanel assets={assets} selectedId={selectedId} onSelect={onSelect} />}
       {tab === 'tracks' && <TrackPanel tracks={tracks} time={time} selectedId={selectedId} onSelect={onSelect} />}
+      {tab === 'zones' && (
+        <ZonePanel zones={zones} assets={assets} tracks={tracks} alerts={alerts} selectedId={selectedId} onSelect={onSelect} />
+      )}
       {tab === 'alerts' && (
         <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} />
       )}

@@ -95,6 +95,26 @@ export function outline(zone: Zone, spacingM = 40): LatLon[] {
   return points
 }
 
+/** "Circle · 250 m radius" / "Polygon · 5 corners", for the zone's details. */
+export function shapeSummary(zone: Zone): string {
+  if ('circle' in zone.shape) return `Circle · ${Math.round(zone.shape.circle.radiusM)} m radius`
+  return `Polygon · ${zone.shape.polygon.length} corners`
+}
+
+/** Longest name a zone can have: it's a map label, not a description. */
+export const ZONE_NAME_MAX = 20
+
+/** Zones are immutable: an edit replaces the one zone, so the map redraws only that one. */
+const edit = (zones: Zone[], id: string, change: Partial<Zone>) =>
+  zones.map((z) => (z.id === id ? { ...z, ...change } : z))
+
+export const renameZone = (zones: Zone[], id: string, name: string) =>
+  edit(zones, id, { name: name.trim().slice(0, ZONE_NAME_MAX) })
+
+export const setZoneKind = (zones: Zone[], id: string, kind: ZoneKind) => edit(zones, id, { kind })
+
+export const removeZone = (zones: Zone[], id: string) => zones.filter((z) => z.id !== id)
+
 /** A strip `halfWidthM` either side of the straight line a→b: a road or a track to watch. */
 const corridor = (a: LatLon, b: LatLon, halfWidthM: number): LatLon[] => {
   const along = bearingTo(a.lat, a.lon, b.lat, b.lon)

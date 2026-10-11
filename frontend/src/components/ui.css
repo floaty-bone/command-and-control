@@ -101,6 +101,45 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Destructive: a solid red button for the confirming press, and a quiet red-text one that
+   only fills on hover, for the first. */
+.btn--destructive {
+  background: var(--red);
+  color: #fff;
+  font-weight: 590;
+}
+.btn--destructive:hover {
+  background: var(--red);
+  filter: brightness(1.1);
+}
+.btn--quiet-destructive {
+  background: transparent;
+  color: var(--red);
+}
+.btn--quiet-destructive:hover {
+  background: rgba(255, 69, 58, 0.12);
+}
+
+/* Single-line text input, the same height and radius as a button. */
+.field {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  transition: border-color 0.14s ease;
+}
+.field:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.field:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 /* A badge that does something when pressed: same look, a hover to say so. */
 .badge--button {
   border: 0;

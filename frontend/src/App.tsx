@@ -8,11 +8,12 @@ import Sidebar from './components/Sidebar'
 import StatusBar from './components/StatusBar'
 import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
+import ZoneDetail from './components/ZoneDetail'
 import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
 import { INITIAL_ASSETS } from './data/assets'
 import { INITIAL_CONTACTS } from './data/contacts'
-import { INITIAL_ZONES } from './data/zones'
-import { assignTask, isActive, stepWorld, taskFor, type World } from './data/tasks'
+import { INITIAL_ZONES, removeZone, renameZone, setZoneKind, type ZoneKind } from './data/zones'
+import { assignTask, isActive, stepWorld, taskFor, withZones, type World } from './data/tasks'
 import { classify, isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -100,6 +101,20 @@ export default function App() {
     [],
   )
   const acknowledgeAllAlerts = useCallback(() => setWorld((w) => ({ ...w, alerts: acknowledgeAll(w.alerts) })), [])
+  // Zone edits apply to the selected zone, and re-run the alert rules at once (withZones).
+  const renameSelectedZone = useCallback(
+    (name: string) => setWorld((w) => (selectedId ? withZones(w, renameZone(w.zones, selectedId, name)) : w)),
+    [selectedId],
+  )
+  const setSelectedZoneKind = useCallback(
+    (kind: ZoneKind) => setWorld((w) => (selectedId ? withZones(w, setZoneKind(w.zones, selectedId, kind)) : w)),
+    [selectedId],
+  )
+  const deleteSelectedZone = useCallback(() => {
+    setWorld((w) => (selectedId ? withZones(w, removeZone(w.zones, selectedId)) : w))
+    setSelectedId(null)
+  }, [selectedId])
+
   const attention = alerts.filter(needsAttention)
   const attentionLevel = worstLevel(attention)
 
@@ -108,6 +123,7 @@ export default function App() {
   // then matches nothing, which reads everywhere as no selection (empty panel, no highlight or
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
+  const selectedZone = zones.find((z) => z.id === selectedId) ?? null
 
   return (
     <div className="app">
@@ -161,6 +177,7 @@ export default function App() {
             assets={assets}
             tasks={tasks}
             tracks={tracks}
+            zones={zones}
             alerts={alerts}
             time={time}
             selectedId={selectedId}
@@ -170,7 +187,19 @@ export default function App() {
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
-          {selectedTrack ? (
+          {selectedZone ? (
+            <ZoneDetail
+              key={selectedZone.id}
+              zone={selectedZone}
+              assets={assets}
+              tracks={tracks}
+              alerts={alerts}
+              onSelect={select}
+              onRename={renameSelectedZone}
+              onSetKind={setSelectedZoneKind}
+              onDelete={deleteSelectedZone}
+            />
+          ) : selectedTrack ? (
             <TrackDetail track={selectedTrack} assets={assets} time={time} onClassify={classifySelected} />
           ) : (
             <DetailPanel

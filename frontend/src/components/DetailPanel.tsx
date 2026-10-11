@@ -16,7 +16,7 @@ export default function DetailPanel({ asset, task, picking, onNewTask, onCancel 
   if (!asset) {
     return (
       <aside className="inspector">
-        <p className="inspector__empty">Select an asset or track to see its details.</p>
+        <p className="inspector__empty">Select an asset, track or zone to see its details.</p>
       </aside>
     )
   }

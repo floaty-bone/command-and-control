@@ -42,7 +42,7 @@ import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } fr
 import type { Asset } from '../data/assets'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
-import { outline, ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
+import { areaKm2, contains, outline, ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
 import { isActive, TASK_STATUS_LABEL, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
@@ -743,7 +743,15 @@ export default function MapView({
     const ZONE_REBUILD_M = 5
     const zoneEntities = new Map<
       string,
-      { entities: Entity[]; zone: Zone; heights: number[]; sampledAt: number; filled: boolean; level: AlertLevel | null }
+      {
+        entities: Entity[]
+        zone: Zone
+        heights: number[]
+        sampledAt: number
+        filled: boolean
+        level: AlertLevel | null
+        selected: boolean
+      }
     >()
     /**
      * Returns whether anything was drawn differently. Zones are immutable, so a changed zone is a
@@ -768,7 +776,11 @@ export default function MapView({
         const style = zoneStyle[zone.kind]
         const wantsFill = style.fill > 0 && groundReady
         const level = worstLevel(alerting.get(zone.id) ?? [])
-        const same = existing?.zone === zone && existing.filled === wantsFill && existing.level === level
+        // Selected: a heavier line and a stronger fill (keep-in included, so its area shows while
+        // it's being looked at). Not the accent colour: an alerting zone keeps its alert colour.
+        const selected = zone.id === live.current.selectedId
+        const same =
+          existing?.zone === zone && existing.filled === wantsFill && existing.level === level && existing.selected === selected
         if (same && now - existing.sampledAt < ZONE_RESAMPLE_MS) continue
         const points = outline(zone)
         // Terrain streams in patchily, so some samples can have no ground under them yet. Fill
@@ -792,12 +804,13 @@ export default function MapView({
         const ring = points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, heights[i]))
         const line = level ? Color.fromCssColorString(ALERT_COLOR[level]) : ZONE_LINE
         const entities: Entity[] = []
-        if (wantsFill) {
+        const fill = selected ? Math.max(style.fill, 0.05) + 0.08 : style.fill
+        if (groundReady && fill > 0) {
           entities.push(
             viewer.entities.add({
               polygon: {
                 hierarchy: new PolygonHierarchy(points.slice(0, -1).map((p) => Cartesian3.fromDegrees(p.lon, p.lat))),
-                material: new ColorMaterialProperty(line.withAlpha(level ? Math.max(style.fill, 0.12) : style.fill)),
+                material: new ColorMaterialProperty(line.withAlpha(level ? Math.max(fill, 0.12) : fill)),
                 classificationType: ClassificationType.TERRAIN,
               },
             }),
@@ -807,7 +820,7 @@ export default function MapView({
           viewer.entities.add({
             polyline: {
               positions: ring,
-              width: level ? 2.5 : 1.5,
+              width: (level ? 2.5 : 1.5) + (selected ? 1.5 : 0),
               arcType: ArcType.NONE,
               material: style.dashLength
                 ? new PolylineDashMaterialProperty({
@@ -841,7 +854,7 @@ export default function MapView({
             },
           }),
         )
-        zoneEntities.set(zone.id, { entities, zone, heights, sampledAt: now, filled: wantsFill, level })
+        zoneEntities.set(zone.id, { entities, zone, heights, sampledAt: now, filled: wantsFill, level, selected })
       }
       for (const [id, z] of zoneEntities) {
         if (seen.has(id)) continue
@@ -1024,6 +1037,20 @@ export default function MapView({
           bestD = d
         }
       }
+      // Nothing close enough on the marker layer: a click inside a zone selects the zone. The
+      // smallest wins, so a zone drawn inside AO can still be picked rather than AO every time.
+      if (!best) {
+        const ray = camera.getPickRay(e.position)
+        const hit = ray && scene.globe.pick(ray, scene)
+        if (hit) {
+          const c = Cartographic.fromCartesian(hit)
+          const lat = CesiumMath.toDegrees(c.latitude)
+          const lon = CesiumMath.toDegrees(c.longitude)
+          const under = live.current.zones.filter((z) => contains(z, lat, lon))
+          under.sort((a, b) => areaKm2(a) - areaKm2(b))
+          best = under[0]?.id ?? null
+        }
+      }
       live.current.onSelect(best)
     }, ScreenSpaceEventType.LEFT_CLICK)
     // Picking tests terrain triangles on the main thread; skip it while the camera moves
@@ -1102,9 +1129,21 @@ export default function MapView({
     }
   }, [mapStyle])
 
-  // Fly to the selected asset or track.
+  // Fly to the selected asset, track or zone.
   useEffect(() => {
     const viewer = viewerRef.current
+    const zone = live.current.zones.find((z) => z.id === selectedId)
+    if (viewer && zone) {
+      // Frame the whole zone: a sphere round its outline at the area's rough ground height, seen
+      // from far enough back to fit it, at the same pitch and bearing as an asset fly-to.
+      const ring = outline(zone, 200).map((p) => Cartesian3.fromDegrees(p.lon, p.lat, 3300 * EXAGGERATION))
+      const sphere = BoundingSphere.fromPoints(ring)
+      viewer.camera.flyToBoundingSphere(sphere, {
+        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(4_000, sphere.radius * 3)),
+        duration: 1.2,
+      })
+      return
+    }
     const a =
       live.current.assets.find((x) => x.id === selectedId) ??
       live.current.tracks.find((x) => x.id === selectedId)

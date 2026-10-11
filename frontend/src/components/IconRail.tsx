@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import type { AlertLevel } from '../data/alerts'
 import './IconRail.css'
 
-export type RailTab = 'assets' | 'tracks' | 'alerts' | 'tasks'
+export type RailTab = 'assets' | 'tracks' | 'zones' | 'alerts' | 'tasks'
 
 interface Props {
   tab: RailTab
@@ -29,6 +29,12 @@ const ICON: Record<RailTab, ReactElement> = {
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <circle cx="10" cy="10" r="5" />
       <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3" />
+    </svg>
+  ),
+  // A drawn area: an irregular polygon, like the zones themselves.
+  zones: (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M4 5.5 12.5 3.5 16.5 10 13 16.5 4.5 14.5z" strokeLinejoin="round" strokeDasharray="2.6 1.6" />
     </svg>
   ),
   // A warning triangle.
@@ -65,6 +71,7 @@ export default function IconRail({ tab, collapsed, trackCount, alertCount, alert
     <nav className="rail">
       {item('assets', 'Assets')}
       {item('tracks', 'Tracks', trackCount || undefined)}
+      {item('zones', 'Zones')}
       {item('alerts', 'Alerts', alertCount || undefined, alertLevel)}
       {item('tasks', 'Tasks', taskCount || undefined)}
     </nav>
