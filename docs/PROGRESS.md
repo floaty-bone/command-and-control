@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 1, schemas ([SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md)). Steps 1–4 done; next: step 5, TypeScript generation.
+**Now:** Node core phase 1, schemas ([SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md)). Steps 1–5 done; next: step 6, round trip and the breaking check.
 
 ---
 
@@ -36,8 +36,8 @@ The data model as Protobuf in `proto/`, checked by Buf. See [SCHEMA_PLAN.md](./p
 | 1 | Buf workspace and common types | ✅ | `a20e138` |
 | 2 | Entities: assets and tracks | ✅ | `47eb167` |
 | 3 | Zones and alerts | ✅ | `de7e751` |
-| 4 | Tasks | ✅ | — |
-| 5 | TypeScript generation | | |
+| 4 | Tasks | ✅ | `5058831` |
+| 5 | TypeScript generation | ✅ | — |
 | 6 | Round trip and the breaking check | | |
 
 ## Item 4 — Asset health ✅

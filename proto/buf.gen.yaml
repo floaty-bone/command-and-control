@@ -7,5 +7,5 @@ plugins:
   - local: protoc-gen-es
     out: ../frontend/src/gen
     opt:
-      - target=ts
+      - target=js+dts
       - import_extension=none

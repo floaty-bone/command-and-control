@@ -12,6 +12,7 @@
     "prebuild": "node scripts/copy-cesium.mjs"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "^2.16.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@mapbox/vector-tile": "^3.0.0",

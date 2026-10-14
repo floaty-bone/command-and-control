@@ -83,12 +83,14 @@ the well-known types (`Timestamp`) are built into Buf.
 
 *As built:* `task.proto`: `Task` with a `TaskSpec` oneof of the seven orders, Lattice's full status lifecycle, `TaskError`, `status_version`, `TaskProgress` (remaining metres, fraction) and the delivery fields (`deliver_before`, `complete_before`, `DeliveryState`) for phase 5. Our failed, rejected and cancelled become `DONE_NOT_OK` with an error code, and complete becomes `DONE_OK`. Track and zone names ride along with their ids so an order still reads after its target is gone. `TaskCatalog` (a list of `TaskType`) is entity component 21. A search's route is planner state and stays out.
 
-### Step 5 — TypeScript generation
+### Step 5 — TypeScript generation ✅
 
-- `buf generate` writes `frontend/src/gen/c2/v1alpha/*_pb.ts`; `@bufbuild/protobuf` joins the frontend's runtime
+- `buf generate` writes `frontend/src/gen/c2/v1alpha/*_pb.js` (with `.d.ts`); `@bufbuild/protobuf` joins the frontend's runtime
   dependencies. Generated code is committed so the frontend builds without the schema tooling.
 
 *Done when:* the generated code type-checks inside the frontend.
+
+*As built:* `npm run generate` in `proto/` writes `frontend/src/gen/c2/v1alpha/*_pb.js` with `.d.ts` declarations, not `.ts`: protobuf-es generates TypeScript `enum`s, which the frontend's `erasableSyntaxOnly` setting rejects in implementation files but allows in declarations. `@bufbuild/protobuf` 2.16 is a frontend dependency.
 
 ### Step 6 — Round trip and the breaking check
 
