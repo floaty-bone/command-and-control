@@ -1,3 +1,5 @@
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
+import type { Alert as PbAlert } from '../src/gen/c2/v1alpha/alert_pb'
 import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Template } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus as PbTaskStatus } from '../src/gen/c2/v1alpha/task_pb'
@@ -69,8 +71,9 @@ const client = new NodeClient(URL, { role: ClientRole.WORKLOAD, name: NAME })
 
 const fail = (what: string) => (e: unknown) => {
   const m = e instanceof Error ? e.message : String(e)
-  // Expected after a reconnect: the node already holds something newer.
-  if (m.includes('older than what the node holds')) return
+  // Expected after a reconnect, when everything is sent again: the node holds something newer, or
+  // the task ended long ago.
+  if (m.includes('older than what the node holds') || m.includes('already ended')) return
   console.warn(`sim: ${what} refused: ${m}`)
 }
 
@@ -141,7 +144,12 @@ client.onTask = (type, pb) => {
   if (pb.cancelRequested && !held.cancelRequested) world = stopTask(world, held.assetId)
 }
 
+/** Alerts that were active when this run started and belong to an earlier one. */
+const orphaned: PbAlert[] = []
+let starting = true
+
 client.onAlert = (type, pb) => {
+  if (type === EventType.PREEXISTING && starting && !pb.clearedTime && unwire(pb.alertId) === null) orphaned.push(pb)
   if (type === EventType.PREEXISTING || !pb.acknowledged) return
   const id = unwire(pb.alertId)
   if (id === null) return
@@ -149,7 +157,14 @@ client.onAlert = (type, pb) => {
   if (held && !held.acknowledged) world = { ...world, alerts: acknowledge(world.alerts, id) }
 }
 
-client.onStatus = (up) => console.log(up ? 'sim: node link up' : 'sim: node link down')
+client.onStatus = (up) => {
+  console.log(up ? 'sim: node link up' : 'sim: node link down')
+  if (!up) return
+  // Updates in flight when the link dropped may never have arrived, and were marked sent. Send
+  // everything current again; `versions` stays, so resending at a higher version is accepted.
+  sentTasks.clear()
+  sentAlerts.clear()
+}
 
 // --- Startup ------------------------------------------------------------------------------------
 
@@ -159,6 +174,14 @@ async function start() {
   // Tracks are subscribed to only to read operators' overrides back.
   await client.subscribe({ templates: [Template.GEO, Template.TRACK], tasks: true, alerts: true })
   console.log(`sim: ${zones.size} zones from the node`)
+
+  // An alert from a run that died is active forever otherwise: nothing else would clear it.
+  starting = false
+  for (const a of orphaned) {
+    const cleared = { ...a, clearedTime: timestampFromMs(Date.now()), detail: `${a.detail} (simulation restarted)` }
+    client.request({ case: 'publishAlert', value: { alert: cleared } }).catch(fail(`clearing ${a.alertId}`))
+  }
+  if (orphaned.length) console.log(`sim: cleared ${orphaned.length} alert(s) from an earlier run`)
 
   // The opening orders were already under way. Registering them lets the node name them and keeps
   // its numbering continuous across restarts; they replace the last run's live orders.

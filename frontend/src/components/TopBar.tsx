@@ -12,10 +12,12 @@ interface Props {
   alertLevel: AlertLevel | null
   /** Fleet links that have timed out, which the Live badge reports (Lattice's data-link indicator). */
   linksDown: number
+  /** The link to the node is down: what is shown is the last picture received. */
+  nodeOffline: boolean
   onOpenAlerts: () => void
 }
 
-export default function TopBar({ tasks, alerts, alertLevel, linksDown, onOpenAlerts }: Props) {
+export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, onOpenAlerts }: Props) {
   return (
     <header className="topbar">
       <div className="topbar__left">
@@ -39,7 +41,11 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, onOpenAle
         )}
         {/* One badge for the fleet's links: green and silent while everything is reporting, amber
             and counting while anything has gone quiet. */}
-        {linksDown > 0 ? (
+        {nodeOffline ? (
+          <span className="badge">
+            <span className="dot dot--pending" /> Node offline
+          </span>
+        ) : linksDown > 0 ? (
           <span className="badge">
             <span className="dot dot--pending" /> {linksDown} {linksDown === 1 ? 'link' : 'links'} down
           </span>

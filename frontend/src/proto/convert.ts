@@ -131,8 +131,11 @@ const ALERT_LEVEL = table<AlertLevel, PbAlertLevel>({
   warning: PbAlertLevel.WARNING,
 })
 
+/** An operator's classification as the wire carries it. */
+export const dispositionToProto = (d: Disposition): PbDisposition => DISPOSITION.to(d)
+
 /** The field an operator's classification overrides. */
-const DISPOSITION_PATH = 'mil_view.disposition'
+export const DISPOSITION_PATH = 'mil_view.disposition'
 
 // --- Assets ------------------------------------------------------------------------------------
 
@@ -317,7 +320,7 @@ const ERROR_CODE = table<NotOk, TaskErrorCode>({
   cancelled: TaskErrorCode.CANCELLED,
 })
 
-function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSchema>['spec'] {
+export function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSchema>['spec'] {
   const ll = (p: { lat: number; lon: number }) => ({ latDeg: p.lat, lonDeg: p.lon })
   switch (spec.type) {
     case 'moveTo':

@@ -469,7 +469,7 @@ stay active forever.
 - **Leftovers from an earlier run stay visible** until they expire: its tracks for up to 5 minutes, and its alerts for good (an active alert nobody clears). Fixing it belongs with the alert lifecycle in step 7 or later.
 - **Escalation can't un-acknowledge.** The alert engine un-acknowledges an alert whose subject turns hostile, but the node's acknowledgement is sticky by design (step 4), so it stays acknowledged. Worth deciding in step 7 whether the node or the sim owns that.
 
-### Step 7 — The browser on the stream
+### Step 7 — The browser on the stream ✅
 
 The browser stops running the simulation and draws what the node streams to it. Every operator action becomes a
 request to the node. Nothing on screen should look different.
@@ -584,6 +584,15 @@ refused; classify; zone draw, rename, re-kind and delete; alerts, acknowledge, a
 and return; the hover card and right-click menus. Then: closing and reopening the browser shows the same picture;
 restarting the node keeps zones, classifications and task history; stopping the node shows "Node offline" and the
 app recovers by itself when it's back. `npm run check:schema`, `npm run sim:smoke`, the type check and lint pass.
+
+*As built:*
+- **7a** (`sim/main.ts`): `sentTasks` and `sentAlerts` are cleared when the link comes back; alerts active from an earlier run are published again as cleared, with " (simulation restarted)". Checked: a 15 s node outage with the sim running recovers by itself and the smoke test passes after it.
+- **7b** (`src/lib/useNodePicture.ts`): the hook as specified, plus `NodeClient.onHeartbeat`. Each collection (assets, tracks, zones, tasks, alerts) keeps its array identity until something in it changes, because `MapView` rebuilds zones and tasks on identity, not on content. `ready` is exposed for the zone migration.
+- **7c** (`App.tsx`): `act()` sends a request and shows a node refusal in `.app__notice` until the next selection. `specToProto`, `dispositionToProto` and `DISPOSITION_PATH` are exported from `convert.ts`.
+- **7d**: zone edits are `publishEntity` or `deleteEntity`; rename already committed on blur or Enter. **`lib/zoneStore.ts` became `lib/legacyZones.ts`, not deleted:** the one-time migration needs its validation. `takeLegacyZones()` returns the saved zones once, then sets `zones-migrated` and removes the old key, so deleting every zone later doesn't bring them back.
+- **7e**: "Node offline" in the top bar after 1.5 s of no link; `npm run dev` runs node, sim and web together; the in-browser simulation is gone from `App.tsx`.
+
+*Not checked by hand:* the browser walk-through in *Done when*. The only Chrome available during this work stalled under the map's software rendering (the pre-step-7 app did the same), so orders, zones and menus were checked at the API level by `sim:smoke` and by the type check and lint, not clicked through. A live page was seen once with the sim running: tasks with their statuses, alerts, the Live badge, and "1 link down" for FOXTROT-6.
 
 ---
 

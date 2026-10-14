@@ -102,3 +102,18 @@
 .app__map-controls .segmented .btn {
   padding: 0 8px;
 }
+
+/* The node's refusal of a request, over the top of the inspector until the next selection. */
+.app__notice {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--separator);
+  color: var(--orange);
+  font-size: 12px;
+}

@@ -1,8 +1,7 @@
 import { INITIAL_ZONES, type LatLon, type Zone, type ZoneKind } from '../data/zones'
 
-// Zones outlive a session, the way Lattice's `noExpiry` geo-entities outlive any one operation.
-// Kept in this browser's storage: this app is single-user and local, with no backend to share
-// zones through. Alerts aren't stored — the first tick re-derives them from the zones.
+// Zones used to be kept in this browser's storage. They live in the node now; this stays only to
+// carry what a browser saved across, once (see `takeLegacyZones`).
 const KEY = 'zones'
 const KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
 
@@ -32,10 +31,21 @@ export function loadZones(): Zone[] {
   }
 }
 
-export function saveZones(zones: Zone[]) {
+const MIGRATED = 'zones-migrated'
+
+/**
+ * Zones this browser kept before they lived in the node, to be published once. Returns nothing once
+ * that has happened, so deleting every zone later doesn't bring the old ones back; on a browser that
+ * never had any, the seeded ones.
+ */
+export function takeLegacyZones(): Zone[] {
   try {
-    localStorage.setItem(KEY, JSON.stringify(zones))
+    if (localStorage.getItem(MIGRATED) !== null) return []
+    const zones = loadZones()
+    localStorage.setItem(MIGRATED, '1')
+    localStorage.removeItem(KEY)
+    return zones
   } catch {
-    /* storage unavailable (private window, quota): zones just won't survive a reload */
+    return []
   }
 }

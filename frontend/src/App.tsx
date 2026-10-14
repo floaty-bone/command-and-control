@@ -10,14 +10,18 @@ import Sidebar from './components/Sidebar'
 import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
-import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
+import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
-import { addZone, contains, removeZone, renameZone, setZoneKind, zoneCenter, type ZoneKind, type ZoneShape } from './data/zones'
+import { addZone, contains, renameZone, setZoneKind, zoneCenter, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
 import { alertMenu, assetMenu, taskMenu, trackMenu, zoneMenu, type MenuActions, type MenuTarget } from './lib/menus'
-import { loadZones, saveZones } from './lib/zoneStore'
+import { create } from '@bufbuild/protobuf'
+import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
+import type { NodeClient } from './lib/nodeClient'
+import { useNodePicture } from './lib/useNodePicture'
+import { dispositionToProto, DISPOSITION_PATH, specToProto, zoneToEntity } from './proto/convert'
 import type { DrawShape } from './map/ZoneDrawer'
-import { assignTask, canTarget, initialWorld, isActive, lastFailure, ORBIT_RADIUS_M, stepWorld, stopTask, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
-import { classify, isHeld } from './data/tracks'
+import { canTarget, isActive, lastFailure, ORBIT_RADIUS_M, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
+import { isHeld } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
@@ -28,8 +32,15 @@ import './App.css'
 const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
-  const [{ time, assets, tasks, tracks, zones, alerts }, setWorld] = useState<World>(() => initialWorld(loadZones()))
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The picture is the node's; everything the operator does is a request to it.
+  const { time, assets, tasks, tracks, zones, alerts, nodeOffline, client } = useNodePicture()
+  // The node's own refusal of a request (role, validation), until the next selection.
+  const [notice, setNotice] = useState<string | null>(null)
+  const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
+  const setSelectedId = useCallback((id: string | null) => {
+    setNotice(null)
+    setSelectedIdRaw(id)
+  }, [])
   // Set while the operator is choosing an objective on the map: the asset being tasked and the
   // order it's being given. Only orders that need a point get here; the rest are sent from the menu.
   const [tasking, setTasking] = useState<{ assetId: string; type: TaskType } | null>(null)
@@ -47,13 +58,41 @@ export default function App() {
   const left = usePanelWidth('panel-left', 240, 180, 520)
   const right = usePanelWidth('panel-right', 264, 200, 520)
 
-  useEffect(() => {
-    const t = setInterval(() => setWorld((w) => stepWorld(w, 1)), 1000)
-    return () => clearInterval(t)
-  }, [])
-
-  // Zones are immutable and only replaced on an edit, so this writes once per change, not per tick.
-  useEffect(() => saveZones(zones), [zones])
+  /** Sends a request; the node's refusal shows in the inspector. `onAccepted` gets the reply's id. */
+  const act = useCallback(
+    (body: Parameters<NodeClient['request']>[0], onAccepted?: (id: string) => void) => {
+      if (!client) return
+      client
+        .request(body)
+        .then((id) => onAccepted?.(id))
+        .catch((e: unknown) => setNotice(e instanceof Error ? e.message : 'The request failed'))
+    },
+    [client],
+  )
+  const order = useCallback(
+    (assetId: string, spec: TaskSpec) =>
+      act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) } } }),
+    [act],
+  )
+  const publishZone = useCallback(
+    (id: string, edit: (z: Zone) => Zone) => {
+      const zone = zones.find((z) => z.id === id)
+      if (zone) act({ case: 'publishEntity', value: { entity: zoneToEntity(edit(zone)) } })
+    },
+    [act, zones],
+  )
+  const classifyTrack = useCallback(
+    (trackId: string, disposition: Disposition) =>
+      act({
+        case: 'overrideEntity',
+        value: {
+          entityId: trackId,
+          fieldPath: DISPOSITION_PATH,
+          value: create(EntitySchema, { milView: { disposition: dispositionToProto(disposition) } }),
+        },
+      }),
+    [act],
+  )
 
   // Issuing an order switches the rail to the tab that shows it running, so the operator sees
   // the acknowledgement handshake they just set off rather than having to go looking for it.
@@ -87,7 +126,7 @@ export default function App() {
       if (tasking?.type === 'search') {
         const zone = zones.find((z) => z.id === id)
         if (zone) {
-          setWorld((w) => assignTask(w, tasking.assetId, { type: 'search', zoneId: zone.id, zoneName: zone.name }))
+          order(tasking.assetId, { type: 'search', zoneId: zone.id, zoneName: zone.name })
           setTasking(null)
           return
         }
@@ -99,7 +138,7 @@ export default function App() {
         if (track && asset) {
           const type = tasking.type
           if (canTarget(type, asset, track)) {
-            setWorld((w) => assignTask(w, asset.id, { type, trackId: track.id, trackName: track.name }))
+            order(asset.id, { type, trackId: track.id, trackName: track.name })
             setTasking(null)
           }
           return // a track this asset can't reach is ignored, and the order stays open
@@ -108,17 +147,16 @@ export default function App() {
       setSelectedId(id)
       setTasking(null) // tasking belongs to one asset; changing asset abandons it
     },
-    [tasking, tracks, assets, zones],
+    [tasking, tracks, assets, zones, order, setSelectedId],
   )
 
   // From a track's panel: send this asset to investigate the selected track.
   const orderOnSelectedTrack = useCallback(
-    (type: 'investigate' | 'engage', assetId: string) =>
-      setWorld((w) => {
-        const track = w.tracks.find((t) => t.id === selectedId)
-        return track ? assignTask(w, assetId, { type, trackId: track.id, trackName: track.name }) : w
-      }),
-    [selectedId],
+    (type: 'investigate' | 'engage', assetId: string) => {
+      const track = tracks.find((t) => t.id === selectedId)
+      if (track) order(assetId, { type, trackId: track.id, trackName: track.name })
+    },
+    [selectedId, tracks, order],
   )
 
   const startDrawing = useCallback(() => {
@@ -131,43 +169,45 @@ export default function App() {
   const zoneDrawn = useCallback(
     (shape: ZoneShape) => {
       const id = `z-${crypto.randomUUID()}`
-      setWorld((w) => withZones(w, addZone(w.zones, id, shape)))
+      const zone = addZone(zones, id, shape).find((z) => z.id === id)
+      if (zone) act({ case: 'publishEntity', value: { entity: zoneToEntity(zone) } })
       setDrawing(null)
+      // Selected at once; it appears as soon as the node echoes it back.
       setSelectedId(id)
       if (right.width === 0) right.toggle()
     },
-    [right],
+    [right, zones, act, setSelectedId],
   )
 
   const pickObjective = useCallback(
     (lat: number, lon: number) => {
-      setWorld((w) => {
-        if (tasking?.type === 'moveTo') return assignTask(w, tasking.assetId, { type: 'moveTo', point: { lat, lon } })
-        if (tasking?.type === 'orbit') {
-          // A click inside a loiter zone orbits its centre: that's what loiter zones are for.
-          const loiter = w.zones.find((z) => z.kind === 'loiter' && contains(z, lat, lon))
-          const kind = w.assets.find((x) => x.id === tasking.assetId)?.kind
-          const center = loiter ? zoneCenter(loiter) : { lat, lon }
-          return assignTask(w, tasking.assetId, { type: 'orbit', center, radiusM: (kind && ORBIT_RADIUS_M[kind]) || 800 })
-        }
-        return w
-      })
+      if (tasking?.type === 'moveTo') order(tasking.assetId, { type: 'moveTo', point: { lat, lon } })
+      if (tasking?.type === 'orbit') {
+        // A click inside a loiter zone orbits its centre: that's what loiter zones are for.
+        const loiter = zones.find((z) => z.kind === 'loiter' && contains(z, lat, lon))
+        const kind = assets.find((x) => x.id === tasking.assetId)?.kind
+        const center = loiter ? zoneCenter(loiter) : { lat, lon }
+        order(tasking.assetId, { type: 'orbit', center, radiusM: (kind && ORBIT_RADIUS_M[kind]) || 800 })
+      }
       setTasking(null)
     },
-    [tasking],
+    [tasking, zones, assets, order],
   )
 
   // Choosing from a New Task menu: an order that needs nothing goes at once, one that needs a
   // point waits for the map click.
-  const startOrderFor = useCallback((assetId: string, type: TaskType) => {
-    setSelectedId(assetId)
-    if (TASK_DEFS[type].target === null) {
-      if (type === 'hold' || type === 'returnToBase') setWorld((w) => assignTask(w, assetId, { type }))
-      return
-    }
-    setDrawing(null)
-    setTasking({ assetId, type })
-  }, [])
+  const startOrderFor = useCallback(
+    (assetId: string, type: TaskType) => {
+      setSelectedId(assetId)
+      if (TASK_DEFS[type].target === null) {
+        if (type === 'hold' || type === 'returnToBase') order(assetId, { type })
+        return
+      }
+      setDrawing(null)
+      setTasking({ assetId, type })
+    },
+    [order, setSelectedId],
+  )
   const startOrder = useCallback(
     (type: TaskType) => {
       if (selectedId) startOrderFor(selectedId, type)
@@ -175,32 +215,47 @@ export default function App() {
     [selectedId, startOrderFor],
   )
 
-  const stopAsset = useCallback((assetId: string) => setWorld((w) => stopTask(w, assetId)), [])
+  const stopAsset = useCallback(
+    (assetId: string) => {
+      const task = taskFor(tasks, assetId)
+      if (task) act({ case: 'cancelTask', value: { taskId: task.id } })
+    },
+    [tasks, act],
+  )
 
   const classifySelected = useCallback(
-    (disposition: Disposition) =>
-      setWorld((w) => (selectedId ? { ...w, tracks: classify(w.tracks, selectedId, disposition, w.time) } : w)),
-    [selectedId],
+    (disposition: Disposition) => {
+      if (selectedId) classifyTrack(selectedId, disposition)
+    },
+    [selectedId, classifyTrack],
   )
 
   const acknowledgeAlert = useCallback(
-    (id: string) => setWorld((w) => ({ ...w, alerts: acknowledge(w.alerts, id) })),
-    [],
+    (id: string) => act({ case: 'acknowledgeAlert', value: { alertId: id } }),
+    [act],
   )
-  const acknowledgeAllAlerts = useCallback(() => setWorld((w) => ({ ...w, alerts: acknowledgeAll(w.alerts) })), [])
-  // Zone edits apply to the selected zone, and re-run the alert rules at once (withZones).
+  const acknowledgeAllAlerts = useCallback(
+    () => alerts.filter(needsAttention).forEach((a) => acknowledgeAlert(a.id)),
+    [alerts, acknowledgeAlert],
+  )
+  // Zone edits are a publish of the edited zone, or a delete. The sim re-runs the alert rules when
+  // the change reaches it.
   const renameSelectedZone = useCallback(
-    (name: string) => setWorld((w) => (selectedId ? withZones(w, renameZone(w.zones, selectedId, name)) : w)),
-    [selectedId],
+    (name: string) => {
+      if (selectedId) publishZone(selectedId, (z) => renameZone([z], z.id, name)[0])
+    },
+    [selectedId, publishZone],
   )
   const setSelectedZoneKind = useCallback(
-    (kind: ZoneKind) => setWorld((w) => (selectedId ? withZones(w, setZoneKind(w.zones, selectedId, kind)) : w)),
-    [selectedId],
+    (kind: ZoneKind) => {
+      if (selectedId) publishZone(selectedId, (z) => setZoneKind([z], z.id, kind)[0])
+    },
+    [selectedId, publishZone],
   )
   const deleteSelectedZone = useCallback(() => {
-    setWorld((w) => (selectedId ? withZones(w, removeZone(w.zones, selectedId)) : w))
+    if (selectedId) act({ case: 'deleteEntity', value: { entityId: selectedId } })
     setSelectedId(null)
-  }, [selectedId])
+  }, [selectedId, act, setSelectedId])
 
   // Right-click menus. Each names the same calls the panels use, aimed at an id rather than at
   // whatever happens to be selected.
@@ -216,15 +271,13 @@ export default function App() {
     },
     order: startOrderFor,
     stop: stopAsset,
-    classify: (trackId, disposition) =>
-      setWorld((w) => ({ ...w, tracks: classify(w.tracks, trackId, disposition, w.time) })),
-    orderOnTrack: (type, assetId, trackId) =>
-      setWorld((w) => {
-        const track = w.tracks.find((t) => t.id === trackId)
-        return track ? assignTask(w, assetId, { type, trackId: track.id, trackName: track.name }) : w
-      }),
+    classify: classifyTrack,
+    orderOnTrack: (type, assetId, trackId) => {
+      const track = tracks.find((t) => t.id === trackId)
+      if (track) order(assetId, { type, trackId: track.id, trackName: track.name })
+    },
     renameZone: (id) => askZone(id, 'rename'),
-    setZoneKind: (id, kind) => setWorld((w) => withZones(w, setZoneKind(w.zones, id, kind))),
+    setZoneKind: (id, kind) => publishZone(id, (z) => setZoneKind([z], id, kind)[0]),
     deleteZone: (id) => askZone(id, 'delete'),
     acknowledge: acknowledgeAlert,
   }
@@ -299,6 +352,7 @@ export default function App() {
         alerts={attention.length}
         alertLevel={attentionLevel}
         linksDown={linksDown(assets)}
+        nodeOffline={nodeOffline}
         onOpenAlerts={() => selectRailTab('alerts')}
       />
       <main
@@ -376,6 +430,7 @@ export default function App() {
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
+          {notice && <p className="app__notice">{notice}</p>}
           {selectedZone ? (
             <ZoneDetail
               key={`${selectedZone.id}:${zoneIntent?.id === selectedZone.id ? zoneIntent.n : 0}`}

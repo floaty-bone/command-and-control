@@ -1,0 +1,182 @@
+import { useEffect, useState } from 'react'
+import { ClientRole, EventType } from '../gen/c2/v1alpha/api_pb'
+import { Template } from '../gen/c2/v1alpha/entity_pb'
+import type { Alert } from '../data/alerts'
+import type { Asset } from '../data/assets'
+import type { Task } from '../data/tasks'
+import type { Track } from '../data/tracks'
+import type { Zone } from '../data/zones'
+import { entityToAsset, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
+import { takeLegacyZones } from './legacyZones'
+import { NodeClient } from './nodeClient'
+
+/**
+ * The picture as the node streams it: what `App` used to get from running the simulation. The same
+ * shape, so the map and the panels don't change. Ids are exactly the node's own, the simulation's
+ * run prefix on tracks and alerts included, and task specs already refer to tracks by them.
+ */
+
+export interface NodePicture {
+  /** Seconds, on the node's clock. Every time on screen is shown relative to it. */
+  time: number
+  assets: Asset[]
+  tasks: Task[]
+  tracks: Track[]
+  zones: Zone[]
+  alerts: Alert[]
+  /** The socket is down or its heartbeats have stopped, and has been for a moment. The last picture stays. */
+  nodeOffline: boolean
+  /** The first snapshot has arrived, so what the node holds is known. */
+  ready: boolean
+  /** For requests; null until the page has made one. */
+  client: NodeClient | null
+}
+
+const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:7070/api`
+
+/** How often what arrived is copied into React state: many events a second would render the map each time. */
+const FLUSH_MS = 100
+
+/** How long the link is down before the app says so. */
+const OFFLINE_GRACE_MS = 1500
+
+// Times from the node are wall-clock; with the epoch at zero they come out as plain Unix seconds,
+// the scale the simulator publishes on.
+setEpoch(0)
+
+const EMPTY: NodePicture = {
+  time: Date.now() / 1000,
+  assets: [],
+  tasks: [],
+  tracks: [],
+  zones: [],
+  alerts: [],
+  nodeOffline: false,
+  ready: false,
+  client: null,
+}
+
+export function useNodePicture(): NodePicture {
+  const [picture, setPicture] = useState<NodePicture>(EMPTY)
+
+  useEffect(() => {
+    const client = new NodeClient(URL, { role: ClientRole.OPERATOR, name: 'browser' })
+    const assets = new Map<string, Asset>()
+    const tracks = new Map<string, Track>()
+    const zones = new Map<string, Zone>()
+    const tasks = new Map<string, Task>()
+    const alerts = new Map<string, Alert>()
+    let dirty = true
+    // Which collections changed since the last flush. An array whose contents haven't changed keeps
+    // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
+    const changed = { assets: true, tracks: true, zones: true, tasks: true, alerts: true }
+    let offsetMs = 0
+    let ready = false
+    // When the link went down (or the page started), so that a first connection doesn't flash offline.
+    let downSince: number | null = Date.now()
+    let nodeOffline = false
+
+    const publish = () => {
+      const c = { ...changed }
+      changed.assets = changed.tracks = changed.zones = changed.tasks = changed.alerts = false
+      setPicture((p) => ({
+        ...p,
+        assets: c.assets ? [...assets.values()] : p.assets,
+        tracks: c.tracks ? [...tracks.values()].sort((a, b) => a.firstSeen - b.firstSeen) : p.tracks,
+        zones: c.zones ? [...zones.values()] : p.zones,
+        tasks: c.tasks ? [...tasks.values()] : p.tasks,
+        alerts: c.alerts ? [...alerts.values()] : p.alerts,
+        nodeOffline,
+        ready,
+        client,
+      }))
+    }
+
+    client.onEntity = (type, e) => {
+      const gone = type === EventType.DELETED
+      switch (e.ontology?.template) {
+        case Template.ASSET:
+          if (gone) assets.delete(e.entityId)
+          else assets.set(e.entityId, entityToAsset(e))
+          changed.assets = true
+          break
+        case Template.TRACK:
+          if (gone) tracks.delete(e.entityId)
+          else tracks.set(e.entityId, entityToTrack(e))
+          changed.tracks = true
+          break
+        case Template.GEO:
+          if (gone) zones.delete(e.entityId)
+          else zones.set(e.entityId, entityToZone(e))
+          changed.zones = true
+          break
+        default:
+          // A deleted entity carries little more than its id, so remove it from wherever it is.
+          if (gone) {
+            assets.delete(e.entityId)
+            tracks.delete(e.entityId)
+            zones.delete(e.entityId)
+            changed.assets = changed.tracks = changed.zones = true
+          }
+      }
+      dirty = true
+    }
+    client.onTask = (type, t) => {
+      if (type === EventType.DELETED) tasks.delete(t.taskId)
+      else tasks.set(t.taskId, protoToTask(t))
+      changed.tasks = true
+      dirty = true
+    }
+    client.onAlert = (type, a) => {
+      if (type === EventType.DELETED) alerts.delete(a.alertId)
+      else alerts.set(a.alertId, protoToAlert(a))
+      changed.alerts = true
+      dirty = true
+    }
+    client.onStatus = (up) => {
+      downSince = up ? null : Date.now()
+    }
+    client.onHeartbeat = (hlc) => {
+      offsetMs = Number(hlc.physicalMs) - Date.now()
+    }
+
+    const flush = setInterval(() => {
+      const off = downSince !== null && Date.now() - downSince > OFFLINE_GRACE_MS
+      if (off !== nodeOffline) {
+        nodeOffline = off
+        dirty = true
+      }
+      if (!dirty) return
+      dirty = false
+      publish()
+    }, FLUSH_MS)
+    // Time ticks locally between heartbeats, which come only every 5 s.
+    const clock = setInterval(() => setPicture((p) => ({ ...p, time: (Date.now() + offsetMs) / 1000 })), 1000)
+
+    client
+      .connect()
+      .then(async () => {
+        downSince = null
+        await client.subscribe({ templates: [], tasks: true, alerts: true, rateLimitMs: 250 })
+        // The first snapshot is in. A node with no zones gets the ones this browser had, once.
+        if (zones.size === 0) {
+          for (const z of takeLegacyZones()) {
+            await client
+              .request({ case: 'publishEntity', value: { entity: zoneToEntity(z) } })
+              .catch(() => {})
+          }
+        }
+        ready = true
+        dirty = true
+      })
+      .catch(() => {})
+
+    return () => {
+      clearInterval(flush)
+      clearInterval(clock)
+      client.close()
+    }
+  }, [])
+
+  return picture
+}

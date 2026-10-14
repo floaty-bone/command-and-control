@@ -11,6 +11,7 @@ import {
   type Subscribe,
   type Welcome,
 } from '../gen/c2/v1alpha/api_pb'
+import type { Hlc } from '../gen/c2/v1alpha/common_pb'
 import type { Entity } from '../gen/c2/v1alpha/entity_pb'
 import type { Task } from '../gen/c2/v1alpha/task_pb'
 
@@ -31,6 +32,8 @@ export class NodeClient {
   onTask: (type: EventType, task: Task) => void = () => {}
   onAlert: (type: EventType, alert: Alert) => void = () => {}
   onStatus: (up: boolean) => void = () => {}
+  /** The node's clock, on Welcome and on each heartbeat (every 5 s). */
+  onHeartbeat: (time: Hlc) => void = () => {}
 
   private ws: WebSocket | null = null
   private welcome: Welcome | null = null
@@ -120,6 +123,7 @@ export class NodeClient {
       case 'welcome': {
         this.welcome = b.value
         this.attempts = 0
+        if (b.value.time) this.onHeartbeat(b.value.time)
         if (this.first) {
           this.first.resolve(b.value)
           this.first = null
@@ -154,8 +158,11 @@ export class NodeClient {
         p?.reject(new Error(b.value.reason))
         break
       }
+      case 'heartbeat':
+        if (b.value.time) this.onHeartbeat(b.value.time)
+        break
       default:
-        break // heartbeat: arming the watchdog was all it was for
+        break
     }
   }
 

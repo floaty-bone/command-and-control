@@ -6,7 +6,23 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Steps 1–6 done and reviewed; next: step 7, the browser on the stream (planned as parts 7a–7e).
+**Now:** Node core phase 3, two nodes (not yet planned; see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this)). Phase 2, one node, is done: the app is a client of a Rust node, and the simulation runs beside it as a workload.
+
+### Running it
+
+One command, from `frontend/`: `npm run dev` starts the node, the simulator and the web app together (`concurrently`).
+It needs `cargo` on the PATH. The node's database is `node/c2-node.db`.
+
+The three separately, in three terminals; start order doesn't matter, each reconnects:
+
+| Where | Command | What |
+| ----- | ------- | ---- |
+| `node/` | `cargo run -j 2 -- --db c2-node.db` | The node: store, tasks, alerts, WebSocket API on port 7070 |
+| `frontend/` | `npm run sim` | The simulation, as a workload |
+| `frontend/` | `npm run dev:web` | The web app |
+
+`npm run sim:smoke` (add `-- --long` for the 4-minute offline check) tests a running node and simulator from outside.
+`C2_NODE_URL` points the simulator and smoke test at another node; `VITE_C2_NODE_URL` does the same for the browser.
 
 ---
 
@@ -26,7 +42,7 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
-## Node core, phase 2 — One node 🔨
+## Node core, phase 2 — One node ✅
 
 The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md).
 
@@ -38,7 +54,7 @@ The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./pl
 | 4 | The WebSocket API | ✅ | `78b7bd3` |
 | 5 | Persistence | ✅ | `bb7540c` |
 | 6 | The simulator as a workload | ✅ | `b5683f1` |
-| 7 | The browser on the stream | | |
+| 7 | The browser on the stream | ✅ | — |
 
 ## Node core, phase 1 — Schemas ✅
 

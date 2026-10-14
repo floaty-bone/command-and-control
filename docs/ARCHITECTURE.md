@@ -402,7 +402,7 @@ browser. We grow out of it without a rewrite:
    check that they match `data/*.ts`. ✅ Done: `proto/`, see [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md).
 2. **Node core, single node.** A Rust process with the entity store, task manager and the stream API. The simulator moves
    behind it as a workload that publishes assets and tracks. The UI switches from the in-browser tick to the WebSocket
-   stream and looks the same.
+   stream and looks the same. ✅ Done: `node/` and `frontend/sim`, see [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md).
 3. **Two nodes.** An operator node and a simulated asset node over Zenoh on localhost. Ownership, HLCs, overrides and
    the task handshake now cross a real link. Add link impairment (loss, latency, bandwidth caps) to test budgets.
 4. **Data classes and replication.** Anti-entropy for durable data, CRDT zones, the bandwidth scheduler.
