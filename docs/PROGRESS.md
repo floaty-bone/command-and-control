@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Steps 1–3 done; next: step 4, the WebSocket API.
+**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Steps 1–3 done; steps 4–7 are planned in detail there, next: step 4, the WebSocket API.
 
 ---
 
