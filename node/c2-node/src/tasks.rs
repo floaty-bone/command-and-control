@@ -60,6 +60,24 @@ impl Tasks {
         Self::default()
     }
 
+    /// Puts back tasks read from storage, oldest first, and the counter numbering continues from.
+    pub fn restore(tasks: Vec<Task>, issued: u64) -> Self {
+        let mut t = Tasks {
+            issued,
+            ..Default::default()
+        };
+        for task in tasks {
+            t.order.push(task.task_id.clone());
+            t.by_id.insert(task.task_id.clone(), task);
+        }
+        t
+    }
+
+    /// How many task numbers have been handed out.
+    pub fn issued(&self) -> u64 {
+        self.issued
+    }
+
     pub fn get(&self, id: &str) -> Option<&Task> {
         self.by_id.get(id)
     }

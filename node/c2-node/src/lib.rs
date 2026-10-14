@@ -3,6 +3,7 @@ pub mod pb {
 }
 
 pub mod alerts;
+pub mod db;
 pub mod hlc;
 pub mod node;
 pub mod server;

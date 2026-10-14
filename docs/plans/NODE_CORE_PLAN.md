@@ -195,7 +195,7 @@ connection rather than a separate writer task, which is fine: a slow client only
 review found three problems in how the sim's data will meet the node. They are fixes in `convert.ts` and one node
 feature, listed at the top of step 6.
 
-### Step 5 — Persistence
+### Step 5 — Persistence ✅
 
 The node keeps what people made (zones, classifications, orders, alerts and their acknowledgements) across a
 restart. What sensors and assets publish is not kept: the publishers republish within seconds, which is Lattice's
@@ -290,6 +290,8 @@ zones, corrections, tasks and alerts were restored. Add `*.db`, `*.db-wal` and `
 
 *Done when:* the tests pass, clippy and fmt are clean, and by hand: run `cargo run -- --db test.db`, connect,
 publish a zone, stop the node with Ctrl-C, start it again, and the zone is in the first snapshot.
+
+*As built:* `src/db.rs` (schema as above, `Db::open`, `load`, `batch` giving a `Writer` for one transaction, `within`, `bounds`). `Node::open` restores the store, tasks, alerts and clock and logs the counts; `Node::new` is `open(":memory:")`. `Store::restore`, `published` and `corrections_of`, `Tasks::restore` and `issued`, `Alerts::restore`, and `Clock::restore` as specified. `apply` now runs `State::handle`, then `State::persist` (one transaction), then sends the events. The alert history keeps every active alert and the 500 most recently cleared, and the dropped rows are deleted from the table. `load` clears the R*Tree and rebuilds it for the restored zones only, so it never holds a box for a track the node lacks. 27 unit tests, 8 API tests, 3 in `tests/persistence.rs`. Checked by hand that the binary starts, creates the database and logs the restore counts; the zone-survives-a-restart case is the `tests/persistence.rs` one, which drives `Node::apply` directly rather than a socket.
 
 ### Step 6 — The simulator as a workload
 

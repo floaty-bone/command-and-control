@@ -4,15 +4,17 @@
 //! lock. A subscriber takes the lock, reads the snapshot and subscribes to the bus before
 //! releasing it, so between its snapshot and the live events there is no gap and no duplicate.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, broadcast};
 
 use crate::alerts::Alerts;
+use crate::db::Db;
 use crate::hlc::Clock;
-use crate::pb::{Alert, ClientRole, Provenance, Template, client_message::Body as Request};
-use crate::store::{self, Store};
+use crate::pb::{Alert, ClientRole, Entity, Provenance, Template, client_message::Body as Request};
+use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
 
 /// How far a client may fall behind before it is cut off and must resubscribe.
@@ -30,6 +32,31 @@ pub struct State {
     pub store: Store,
     pub tasks: Tasks,
     pub alerts: Alerts,
+    /// Where accepted changes are kept. `:memory:` for a node that forgets on restart.
+    pub db: Db,
+}
+
+/// An operator's correction, as the database keeps it: entity, field path, value, who.
+type Correction = (String, String, Entity, Provenance);
+
+/// What an accepted request did.
+struct Outcome {
+    id: String,
+    events: Vec<Event>,
+    correction: Option<Correction>,
+    /// Cleared alerts the history bound dropped, to delete from the database too.
+    dropped_alerts: Vec<String>,
+}
+
+impl Outcome {
+    fn new(id: impl Into<String>, events: Vec<Event>) -> Outcome {
+        Outcome {
+            id: id.into(),
+            events,
+            correction: None,
+            dropped_alerts: Vec::new(),
+        }
+    }
 }
 
 pub struct Node {
@@ -39,37 +66,80 @@ pub struct Node {
 }
 
 impl Node {
+    /// A node that keeps nothing across restarts.
     pub fn new(node_id: impl Into<String>) -> Arc<Node> {
+        Node::open(node_id, ":memory:").expect("an in-memory database opens")
+    }
+
+    /// A node backed by the database at `path`, restoring what it holds: zones, corrections,
+    /// tasks, alerts, the task counter and the clock. `:memory:` gives a throwaway database.
+    pub fn open(node_id: impl Into<String>, path: impl AsRef<Path>) -> rusqlite::Result<Arc<Node>> {
         let node_id = node_id.into();
+        let mut db = Db::open(path)?;
+        let kept = db.load()?;
+
+        let mut clock = Clock::new(node_id.clone());
+        if let Some(last) = &kept.clock {
+            clock.restore(last);
+        }
+        tracing::info!(
+            zones = kept.entities.len(),
+            corrections = kept.corrections.len(),
+            tasks = kept.tasks.len(),
+            alerts = kept.alerts.len(),
+            "restored from the database"
+        );
+        let state = State {
+            clock,
+            store: Store::restore(kept.entities, kept.corrections),
+            tasks: Tasks::restore(kept.tasks, kept.issued),
+            alerts: Alerts::restore(kept.alerts),
+            db,
+        };
+        Ok(Node::with_state(node_id, state))
+    }
+
+    fn with_state(node_id: String, state: State) -> Arc<Node> {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         Arc::new(Node {
-            state: Mutex::new(State {
-                clock: Clock::new(node_id.clone()),
-                store: Store::new(),
-                tasks: Tasks::new(),
-                alerts: Alerts::new(),
-            }),
             node_id,
+            state: Mutex::new(state),
             events,
         })
     }
 
     /// Applies one request from a client. Returns the id of what it touched, or the reason it
-    /// was refused.
+    /// was refused. An accepted request is written to the database, then announced, all under
+    /// the lock.
     pub async fn apply(
         &self,
         role: ClientRole,
         owner: &str,
         body: Request,
     ) -> Result<String, String> {
-        let mut guard = self.state.lock().await;
-        let st = &mut *guard;
-        let operator = role == ClientRole::Operator;
-        let denied = || "not allowed for this role".to_string();
-        let send = |event: Event| {
+        let mut st = self.state.lock().await;
+        let done = st.handle(role, owner, body)?;
+        st.persist(&done.events, done.correction.as_ref(), &done.dropped_alerts);
+        for event in done.events {
             // No receivers is fine.
             let _ = self.events.send(Arc::new(event));
-        };
+        }
+        Ok(done.id)
+    }
+
+    /// Wall time in milliseconds, for expiry.
+    pub fn now_ms() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}
+
+impl State {
+    fn handle(&mut self, role: ClientRole, owner: &str, body: Request) -> Result<Outcome, String> {
+        let operator = role == ClientRole::Operator;
+        let denied = || "not allowed for this role".to_string();
         match body {
             Request::PublishEntity(p) => {
                 let entity = p.entity.ok_or("no entity")?;
@@ -82,45 +152,44 @@ impl Node {
                     .as_ref()
                     .and_then(|p| p.source_update_time.as_ref())
                 {
-                    st.clock.observe(t);
+                    self.clock.observe(t);
                 }
                 let id = entity.entity_id.clone();
-                let now = st.clock.now();
-                let change = st
+                let now = self.clock.now();
+                let change = self
                     .store
                     .publish(owner, entity, now)
                     .map_err(|e| e.to_string())?;
-                send(Event::Entity(change));
-                Ok(id)
+                Ok(Outcome::new(id, vec![Event::Entity(change)]))
             }
             Request::DeleteEntity(d) => {
-                let change = st
+                let change = self
                     .store
                     .delete(owner, &d.entity_id)
                     .map_err(|e| e.to_string())?;
-                send(Event::Entity(change));
-                Ok(d.entity_id)
+                Ok(Outcome::new(d.entity_id, vec![Event::Entity(change)]))
             }
             Request::OverrideEntity(o) => {
                 if !operator {
                     return Err(denied());
                 }
                 let value = o.value.ok_or("no value")?;
-                let by = provenance(&mut st.clock, owner);
-                let change = st
+                let by = provenance(&mut self.clock, owner);
+                let change = self
                     .store
-                    .override_field(&o.entity_id, &o.field_path, value, by)
+                    .override_field(&o.entity_id, &o.field_path, value.clone(), by.clone())
                     .map_err(|e| e.to_string())?;
-                send(Event::Entity(change));
-                Ok(o.entity_id)
+                let mut done = Outcome::new(o.entity_id.clone(), vec![Event::Entity(change)]);
+                done.correction = Some((o.entity_id, o.field_path, value, by));
+                Ok(done)
             }
             Request::CreateTask(c) => {
                 if !operator {
                     return Err(denied());
                 }
                 let spec = c.spec.ok_or("no order")?;
-                let by = provenance(&mut st.clock, owner);
-                let changes = st
+                let by = provenance(&mut self.clock, owner);
+                let changes = self
                     .tasks
                     .create(&c.assignee_id, spec, by)
                     .map_err(|e| e.to_string())?;
@@ -128,60 +197,100 @@ impl Node {
                     .last()
                     .map(|c| c.task.task_id.clone())
                     .unwrap_or_default();
-                for change in changes {
-                    send(Event::Task(change));
-                }
-                Ok(id)
+                Ok(Outcome::new(
+                    id,
+                    changes.into_iter().map(Event::Task).collect(),
+                ))
             }
             Request::CancelTask(c) => {
                 if !operator {
                     return Err(denied());
                 }
-                let change = st.tasks.cancel(&c.task_id).map_err(|e| e.to_string())?;
-                send(Event::Task(change));
-                Ok(c.task_id)
+                let change = self.tasks.cancel(&c.task_id).map_err(|e| e.to_string())?;
+                Ok(Outcome::new(c.task_id, vec![Event::Task(change)]))
             }
             Request::UpdateTask(u) => {
                 if operator {
                     return Err(denied());
                 }
                 let task = u.task.ok_or("no task")?;
-                let change = st.tasks.update(task).map_err(|e| e.to_string())?;
+                let change = self.tasks.update(task).map_err(|e| e.to_string())?;
                 let id = change.task.task_id.clone();
-                send(Event::Task(change));
-                Ok(id)
+                Ok(Outcome::new(id, vec![Event::Task(change)]))
             }
             Request::PublishAlert(p) => {
                 if operator {
                     return Err(denied());
                 }
                 let alert = p.alert.ok_or("no alert")?;
-                let (alert, created) = st.alerts.publish(alert);
+                let (alert, created) = self.alerts.publish(alert);
                 let id = alert.alert_id.clone();
-                send(Event::Alert { alert, created });
-                Ok(id)
+                let mut done = Outcome::new(id, vec![Event::Alert { alert, created }]);
+                done.dropped_alerts = self.alerts.drain_dropped();
+                Ok(done)
             }
             Request::AcknowledgeAlert(a) => {
                 if !operator {
                     return Err(denied());
                 }
-                let alert = st.alerts.acknowledge(&a.alert_id)?;
-                send(Event::Alert {
+                let alert = self.alerts.acknowledge(&a.alert_id)?;
+                let event = Event::Alert {
                     alert,
                     created: false,
-                });
-                Ok(a.alert_id)
+                };
+                Ok(Outcome::new(a.alert_id, vec![event]))
             }
             Request::Hello(_) | Request::Subscribe(_) => Err("not a request".into()),
         }
     }
 
-    /// Wall time in milliseconds, for expiry.
-    pub fn now_ms() -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0)
+    /// Writes what `events` changed, in one transaction. A write that fails is logged, not
+    /// fatal: the live picture matters more than one lost row.
+    fn persist(
+        &mut self,
+        events: &[Event],
+        correction: Option<&Correction>,
+        dropped_alerts: &[String],
+    ) {
+        let State {
+            clock,
+            store,
+            tasks,
+            db,
+            ..
+        } = self;
+        let result = db.batch(|w| {
+            for event in events {
+                match event {
+                    Event::Entity(c) if c.kind == ChangeKind::Deleted => {
+                        w.delete_entity(&c.entity.entity_id)?;
+                    }
+                    Event::Entity(c) => {
+                        w.index_area(&c.entity)?;
+                        if let Some((owner, raw)) = store.published(&c.entity.entity_id)
+                            && raw.no_expiry
+                        {
+                            w.put_entity(owner, raw)?;
+                        }
+                    }
+                    Event::Task(c) => w.put_task(&c.task)?,
+                    Event::Alert { alert, .. } => w.put_alert(alert)?,
+                }
+            }
+            for id in dropped_alerts {
+                w.delete_alert(id)?;
+            }
+            if let Some((id, path, value, by)) = correction {
+                w.put_correction(id, path, value, by)?;
+            }
+            if events.iter().any(|e| matches!(e, Event::Task(_))) {
+                w.set_issued(tasks.issued())?;
+            }
+            w.set_clock(&clock.last())
+        });
+        if let Err(e) = result {
+            tracing::error!(error = %e, "could not write to the database");
+        }
     }
 }
 
@@ -201,8 +310,18 @@ pub fn spawn_expiry(node: Arc<Node>) {
         loop {
             tick.tick().await;
             let mut st = node.state.lock().await;
-            for change in st.store.expire(Node::now_ms()) {
-                let _ = node.events.send(Arc::new(Event::Entity(change)));
+            let events: Vec<Event> = st
+                .store
+                .expire(Node::now_ms())
+                .into_iter()
+                .map(Event::Entity)
+                .collect();
+            if events.is_empty() {
+                continue;
+            }
+            st.persist(&events, None, &[]);
+            for event in events {
+                let _ = node.events.send(Arc::new(event));
             }
         }
     });

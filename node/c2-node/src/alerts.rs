@@ -7,15 +7,45 @@ use std::collections::HashMap;
 
 use crate::pb::Alert;
 
-#[derive(Default)]
+/// How many cleared alerts are kept; every active one is kept.
+pub const MAX_CLEARED: usize = 500;
+
 pub struct Alerts {
     by_id: HashMap<String, Alert>,
     order: Vec<String>,
+    /// Ids dropped by the history bound since the last `drain_dropped`.
+    dropped: Vec<String>,
+    max_cleared: usize,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self::with_max_cleared(MAX_CLEARED)
+    }
 }
 
 impl Alerts {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_max_cleared(max_cleared: usize) -> Self {
+        Alerts {
+            by_id: HashMap::new(),
+            order: Vec::new(),
+            dropped: Vec::new(),
+            max_cleared,
+        }
+    }
+
+    /// Puts back alerts read from storage, oldest first.
+    pub fn restore(alerts: Vec<Alert>) -> Self {
+        let mut a = Alerts::default();
+        for alert in alerts {
+            a.order.push(alert.alert_id.clone());
+            a.by_id.insert(alert.alert_id.clone(), alert);
+        }
+        a
     }
 
     /// Upserts by `alert_id`. Returns the stored alert and whether it is new.
@@ -28,7 +58,41 @@ impl Alerts {
             self.order.push(alert.alert_id.clone());
         }
         self.by_id.insert(alert.alert_id.clone(), alert.clone());
+        self.bound_history();
         (alert, created)
+    }
+
+    /// Keeps every active alert and the `max_cleared` most recently cleared; drops the rest.
+    fn bound_history(&mut self) {
+        let mut cleared: Vec<(i64, usize)> = self
+            .order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                let t = self.by_id.get(id)?.cleared_time.as_ref()?;
+                Some((t.seconds, i))
+            })
+            .collect();
+        if cleared.len() <= self.max_cleared {
+            return;
+        }
+        // Oldest cleared first; the position breaks ties.
+        cleared.sort();
+        let excess = cleared.len() - self.max_cleared;
+        let gone: Vec<String> = cleared[..excess]
+            .iter()
+            .map(|(_, i)| self.order[*i].clone())
+            .collect();
+        for id in &gone {
+            self.by_id.remove(id);
+        }
+        self.order.retain(|id| !gone.contains(id));
+        self.dropped.extend(gone);
+    }
+
+    /// The ids dropped by the history bound since the last call, so the database can follow.
+    pub fn drain_dropped(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.dropped)
     }
 
     pub fn acknowledge(&mut self, id: &str) -> Result<Alert, String> {
@@ -75,6 +139,28 @@ mod tests {
         a.acknowledge("a1").unwrap();
         let (kept, _) = a.publish(alert("a1", false));
         assert!(kept.acknowledged);
+    }
+
+    #[test]
+    fn history_keeps_active_alerts_and_the_latest_cleared() {
+        let cleared_at = |id: &str, secs: i64| Alert {
+            alert_id: id.into(),
+            cleared_time: Some(prost_types::Timestamp {
+                seconds: secs,
+                nanos: 0,
+            }),
+            ..Default::default()
+        };
+        let mut a = Alerts::with_max_cleared(2);
+        a.publish(alert("active", false));
+        a.publish(cleared_at("c1", 10));
+        a.publish(cleared_at("c2", 20));
+        assert!(a.drain_dropped().is_empty());
+        a.publish(cleared_at("c3", 30));
+        assert_eq!(a.drain_dropped(), ["c1"]);
+        let ids: Vec<_> = a.all().into_iter().map(|x| x.alert_id).collect();
+        assert_eq!(ids, ["active", "c2", "c3"]);
+        assert!(a.drain_dropped().is_empty());
     }
 
     #[test]

@@ -77,6 +77,20 @@ impl Clock {
         self.physical_ms = top;
     }
 
+    /// Puts the clock back at a stamp it made before a restart: the next stamp orders after
+    /// it, even if the wall clock is behind. Like `observe`, without moving past it yet.
+    pub fn restore(&mut self, last: &Hlc) {
+        if (last.physical_ms, last.logical) > (self.physical_ms, self.logical) {
+            self.physical_ms = last.physical_ms;
+            self.logical = last.logical;
+        }
+    }
+
+    /// The latest stamp made or observed, without advancing the clock.
+    pub fn last(&self) -> Hlc {
+        self.stamp()
+    }
+
     fn stamp(&self) -> Hlc {
         Hlc {
             physical_ms: self.physical_ms,
@@ -110,6 +124,23 @@ mod tests {
         c.observe(&remote);
         let next = c.now();
         assert_eq!(compare(&remote, &next), Ordering::Less);
+    }
+
+    #[test]
+    fn a_restored_clock_stamps_after_the_stored_stamp() {
+        let stored = Hlc {
+            physical_ms: 5_000,
+            logical: 3,
+            node_id: "n1".into(),
+        };
+        // Wall clock behind the stored stamp.
+        let mut behind = Clock::with_wall("n1", || 1_000);
+        behind.restore(&stored);
+        assert_eq!(compare(&stored, &behind.now()), Ordering::Less);
+        // Wall clock ahead of it.
+        let mut ahead = Clock::with_wall("n1", || 9_000);
+        ahead.restore(&stored);
+        assert_eq!(compare(&stored, &ahead.now()), Ordering::Less);
     }
 
     #[test]

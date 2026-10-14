@@ -1,0 +1,260 @@
+//! What a restart keeps: zones, corrections, task history, alerts and task numbering.
+
+use ClientRole::{Operator, Workload};
+use c2_node::node::Node;
+use c2_node::pb::{
+    AcknowledgeAlert, Alert, ClientRole, CreateTask, DeleteEntity, Disposition, Entity, GeoShape,
+    Hlc, Hold, LatLon, Location, MilView, Ontology, OverrideEntity, Polygon, Position, Provenance,
+    PublishAlert, PublishEntity, Task, TaskSpec, TaskStatus, Template, UpdateTask,
+    client_message::Body, geo_shape, task_spec,
+};
+
+fn stamp(ms: u64) -> Hlc {
+    Hlc {
+        physical_ms: ms,
+        logical: 0,
+        node_id: "peer".into(),
+    }
+}
+
+fn track(update_ms: u64) -> Entity {
+    Entity {
+        entity_id: "trk-1".into(),
+        is_live: true,
+        ontology: Some(Ontology {
+            template: Template::Track as i32,
+            ..Default::default()
+        }),
+        location: Some(Location {
+            position: Some(Position {
+                lat_deg: 10.0,
+                lon_deg: 10.0,
+                alt_hae_m: 0.0,
+            }),
+            ..Default::default()
+        }),
+        provenance: Some(Provenance {
+            source_update_time: Some(stamp(update_ms)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn zone() -> Entity {
+    let pt = |lat, lon| LatLon {
+        lat_deg: lat,
+        lon_deg: lon,
+    };
+    Entity {
+        entity_id: "zone-1".into(),
+        is_live: true,
+        no_expiry: true,
+        ontology: Some(Ontology {
+            template: Template::Geo as i32,
+            ..Default::default()
+        }),
+        geo_shape: Some(GeoShape {
+            shape: Some(geo_shape::Shape::Polygon(Polygon {
+                points: vec![pt(1.0, 1.0), pt(1.0, 2.0), pt(2.0, 2.0), pt(2.0, 1.0)],
+            })),
+        }),
+        ..Default::default()
+    }
+}
+
+fn hostile() -> Entity {
+    Entity {
+        mil_view: Some(MilView {
+            disposition: Disposition::Hostile as i32,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn hold() -> TaskSpec {
+    TaskSpec {
+        spec: Some(task_spec::Spec::Hold(Hold {})),
+    }
+}
+
+fn publish(e: Entity) -> Body {
+    Body::PublishEntity(PublishEntity { entity: Some(e) })
+}
+
+fn order() -> Body {
+    Body::CreateTask(CreateTask {
+        assignee_id: "a1".into(),
+        spec: Some(hold()),
+    })
+}
+
+#[tokio::test]
+async fn a_restart_keeps_what_it_should() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("c2.db");
+
+    {
+        let node = Node::open("n1", &path).unwrap();
+        node.apply(Operator, "browser", publish(zone()))
+            .await
+            .unwrap();
+        node.apply(Workload, "sim", publish(track(1)))
+            .await
+            .unwrap();
+        node.apply(
+            Operator,
+            "browser",
+            Body::OverrideEntity(OverrideEntity {
+                entity_id: "trk-1".into(),
+                field_path: "mil_view.disposition".into(),
+                value: Some(hostile()),
+            }),
+        )
+        .await
+        .unwrap();
+
+        let id = node.apply(Operator, "browser", order()).await.unwrap();
+        assert_eq!(id, "task-1");
+        let sent = Task {
+            task_id: "task-1".into(),
+            assignee_id: "a1".into(),
+            status: TaskStatus::Executing as i32,
+            status_version: 2,
+            spec: Some(hold()),
+            ..Default::default()
+        };
+        node.apply(
+            Workload,
+            "sim",
+            Body::UpdateTask(UpdateTask { task: Some(sent) }),
+        )
+        .await
+        .unwrap();
+
+        node.apply(
+            Workload,
+            "sim",
+            Body::PublishAlert(PublishAlert {
+                alert: Some(Alert {
+                    alert_id: "alert-1".into(),
+                    ..Default::default()
+                }),
+            }),
+        )
+        .await
+        .unwrap();
+        node.apply(
+            Operator,
+            "browser",
+            Body::AcknowledgeAlert(AcknowledgeAlert {
+                alert_id: "alert-1".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    }
+
+    let node = Node::open("n1", &path).unwrap();
+    {
+        let st = node.state.lock().await;
+        assert!(st.store.get("zone-1").is_some(), "zone is back");
+        assert!(st.store.get("trk-1").is_none(), "tracks are not restored");
+        let task = st.tasks.get("task-1").unwrap();
+        assert_eq!(task.status(), TaskStatus::Executing);
+        assert_eq!(task.status_version, 2);
+        assert!(st.alerts.all()[0].acknowledged);
+    }
+
+    // The correction applies when the track is republished.
+    node.apply(Workload, "sim", publish(track(2)))
+        .await
+        .unwrap();
+    {
+        let st = node.state.lock().await;
+        let seen = st.store.get("trk-1").unwrap();
+        assert_eq!(seen.mil_view.unwrap().disposition(), Disposition::Hostile);
+    }
+
+    // Numbering continues past the restored tasks.
+    let next = node.apply(Operator, "browser", order()).await.unwrap();
+    assert_eq!(next, "task-2");
+
+    // The restored zone is still the operator's: a workload can't touch it, the operator can
+    // rename it.
+    let del = Body::DeleteEntity(DeleteEntity {
+        entity_id: "zone-1".into(),
+    });
+    assert!(node.apply(Workload, "sim", del).await.is_err());
+    let mut renamed = zone();
+    renamed.aliases = Some(c2_node::pb::Aliases {
+        name: "Renamed".into(),
+    });
+    node.apply(Operator, "browser", publish(renamed))
+        .await
+        .unwrap();
+
+    // A deleted zone stays deleted after another restart.
+    node.apply(
+        Operator,
+        "browser",
+        Body::DeleteEntity(DeleteEntity {
+            entity_id: "zone-1".into(),
+        }),
+    )
+    .await
+    .unwrap();
+    drop(node);
+    let node = Node::open("n1", &path).unwrap();
+    assert!(node.state.lock().await.store.get("zone-1").is_none());
+}
+
+#[tokio::test]
+async fn the_clock_never_goes_back_across_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("c2.db");
+    let before = {
+        let node = Node::open("n1", &path).unwrap();
+        let mut e = zone();
+        // A stamp from a peer whose clock runs far ahead.
+        e.provenance = Some(Provenance {
+            source_update_time: Some(stamp(u64::MAX / 4)),
+            ..Default::default()
+        });
+        node.apply(Operator, "browser", publish(e)).await.unwrap();
+        node.state.lock().await.clock.last()
+    };
+    let node = Node::open("n1", &path).unwrap();
+    let after = node.state.lock().await.clock.now();
+    assert_eq!(
+        c2_node::hlc::compare(&before, &after),
+        std::cmp::Ordering::Less
+    );
+}
+
+#[tokio::test]
+async fn within_finds_what_is_in_the_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("c2.db");
+    {
+        let node = Node::open("n1", &path).unwrap();
+        node.apply(Operator, "browser", publish(zone()))
+            .await
+            .unwrap();
+        node.apply(Workload, "sim", publish(track(1)))
+            .await
+            .unwrap();
+        let st = node.state.lock().await;
+        let db = &st.db;
+        assert_eq!(db.within(0.5, 0.5, 2.5, 2.5).unwrap(), ["zone-1"]);
+        assert!(db.within(40.0, 40.0, 41.0, 41.0).unwrap().is_empty());
+        assert_eq!(db.within(9.0, 9.0, 11.0, 11.0).unwrap(), ["trk-1"]);
+    }
+
+    // After a restart the track's area went with the track; the zone's is back.
+    let node = Node::open("n1", &path).unwrap();
+    let st = node.state.lock().await;
+    let db = &st.db;
+    assert_eq!(db.within(0.0, 0.0, 50.0, 50.0).unwrap(), ["zone-1"]);
+}

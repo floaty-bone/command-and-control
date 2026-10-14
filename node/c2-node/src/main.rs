@@ -13,6 +13,10 @@ struct Args {
     /// Port for the client API (the browser and workloads).
     #[arg(long, default_value_t = 7070)]
     port: u16,
+
+    /// SQLite file holding zones, corrections, tasks and alerts across restarts.
+    #[arg(long, default_value = "c2-node.db")]
+    db: std::path::PathBuf,
 }
 
 #[tokio::main]
@@ -21,7 +25,8 @@ async fn main() -> std::io::Result<()> {
     let args = Args::parse();
     tracing::info!(node_id = %args.node_id, port = args.port, "c2-node starting");
 
-    let node = Node::new(args.node_id);
+    let node = Node::open(args.node_id, &args.db).map_err(std::io::Error::other)?;
+    tracing::info!(db = %args.db.display(), "database open");
     node::spawn_expiry(node.clone());
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", args.port)).await?;
     tracing::info!("serving ws://0.0.0.0:{}/api", args.port);

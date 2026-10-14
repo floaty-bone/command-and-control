@@ -1,0 +1,422 @@
+//! SQLite persistence (ARCHITECTURE.md §8).
+//!
+//! Records are stored as prost-encoded bytes, so the schema stays the only definition of what a
+//! record is. The in-memory store, task manager and alert table stay I/O free; `node.rs` writes
+//! each accepted change here, in one transaction per request.
+//!
+//! What is kept: entities that never expire (zones), operator corrections, tasks, alerts, the task
+//! counter and the clock's last stamp. Assets and tracks are not: their publishers republish them
+//! within seconds. The R*Tree covers every entity with a position or a shape, restored or not.
+
+use std::path::Path;
+
+use prost::Message;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+use crate::pb::{Alert, Entity, Hlc, Provenance, Task, geo_shape};
+
+pub type Result<T> = rusqlite::Result<T>;
+
+pub struct Db {
+    conn: Connection,
+}
+
+/// Everything read back when a node starts.
+#[derive(Default)]
+pub struct Restored {
+    /// (owner, entity)
+    pub entities: Vec<(String, Entity)>,
+    /// (entity id, field path, value, who corrected it)
+    pub corrections: Vec<(String, String, Entity, Provenance)>,
+    pub tasks: Vec<Task>,
+    pub issued: u64,
+    pub alerts: Vec<Alert>,
+    pub clock: Option<Hlc>,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS corrections(
+    entity_id TEXT NOT NULL, field_path TEXT NOT NULL, value BLOB NOT NULL, provenance BLOB NOT NULL,
+    PRIMARY KEY(entity_id, field_path));
+CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value BLOB NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon);
+CREATE TABLE IF NOT EXISTS entity_area_id(id TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
+";
+
+impl Db {
+    /// Opens (creating if need be) the database at `path`; `:memory:` for a throwaway one.
+    pub fn open(path: impl AsRef<Path>) -> Result<Db> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Db { conn })
+    }
+
+    /// Reads back what a restart restores. Also drops the area index of everything that isn't
+    /// restored and rebuilds it for what is, so it never points at an entity the node lacks.
+    pub fn load(&mut self) -> Result<Restored> {
+        let mut r = Restored::default();
+        {
+            let mut q = self
+                .conn
+                .prepare("SELECT owner, bytes FROM entities ORDER BY id")?;
+            let rows = q.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            for row in rows {
+                let (owner, bytes) = row?;
+                r.entities.push((owner, decode(&bytes)?));
+            }
+        }
+        {
+            let mut q = self
+                .conn
+                .prepare("SELECT entity_id, field_path, value, provenance FROM corrections")?;
+            let rows = q.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, Vec<u8>>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, path, value, by) = row?;
+                r.corrections
+                    .push((id, path, decode(&value)?, decode(&by)?));
+            }
+        }
+        r.tasks = self.records("tasks")?;
+        r.alerts = self.records("alerts")?;
+        r.issued = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = 'issued'", [], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+            .optional()?
+            .and_then(|b| <[u8; 8]>::try_from(b).ok())
+            .map(u64::from_le_bytes)
+            .unwrap_or(0);
+        r.clock = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = 'clock'", [], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+            .optional()?
+            .map(|b| decode::<Hlc>(&b))
+            .transpose()?;
+
+        self.batch(|w| {
+            w.0.execute_batch("DELETE FROM entity_area; DELETE FROM entity_area_id;")?;
+            for (_, e) in &r.entities {
+                w.index_area(e)?;
+            }
+            Ok(())
+        })?;
+        Ok(r)
+    }
+
+    fn records<T: Message + Default>(&self, table: &str) -> Result<Vec<T>> {
+        let mut q = self
+            .conn
+            .prepare(&format!("SELECT bytes FROM {table} ORDER BY seq"))?;
+        let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        rows.map(|b| decode(&b?)).collect()
+    }
+
+    /// Runs `f` in one transaction.
+    pub fn batch(&mut self, f: impl FnOnce(&Writer) -> Result<()>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        f(&Writer(&tx))?;
+        tx.commit()
+    }
+
+    /// Ids of stored entities whose bounding box meets the given box.
+    pub fn within(
+        &self,
+        min_lat: f64,
+        min_lon: f64,
+        max_lat: f64,
+        max_lon: f64,
+    ) -> Result<Vec<String>> {
+        let mut q = self.conn.prepare(
+            "SELECT r.id FROM entity_area a JOIN entity_area_id r ON r.rowid = a.rowid
+             WHERE a.max_lat >= ?1 AND a.min_lat <= ?2 AND a.max_lon >= ?3 AND a.min_lon <= ?4
+             ORDER BY r.id",
+        )?;
+        let rows = q.query_map(params![min_lat, max_lat, min_lon, max_lon], |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.collect()
+    }
+}
+
+fn decode<T: Message + Default>(bytes: &[u8]) -> Result<T> {
+    T::decode(bytes).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Blob, Box::new(e))
+    })
+}
+
+/// The writes of one transaction.
+pub struct Writer<'a>(&'a Transaction<'a>);
+
+impl Writer<'_> {
+    pub fn put_entity(&self, owner: &str, e: &Entity) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO entities(id, owner, bytes) VALUES(?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET owner = ?2, bytes = ?3",
+            params![e.entity_id, owner, e.encode_to_vec()],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets the entity and its area. Its corrections stay: they outlive it.
+    pub fn delete_entity(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM entities WHERE id = ?1", params![id])?;
+        self.unindex_area(id)
+    }
+
+    pub fn put_correction(
+        &self,
+        entity_id: &str,
+        field_path: &str,
+        value: &Entity,
+        by: &Provenance,
+    ) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO corrections(entity_id, field_path, value, provenance) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(entity_id, field_path) DO UPDATE SET value = ?3, provenance = ?4",
+            params![entity_id, field_path, value.encode_to_vec(), by.encode_to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn put_task(&self, t: &Task) -> Result<()> {
+        self.put_ordered("tasks", &t.task_id, t.encode_to_vec())
+    }
+
+    pub fn delete_alert(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM alerts WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn put_alert(&self, a: &Alert) -> Result<()> {
+        self.put_ordered("alerts", &a.alert_id, a.encode_to_vec())
+    }
+
+    /// Insert keeping creation order: an existing row keeps its `seq`.
+    fn put_ordered(&self, table: &str, id: &str, bytes: Vec<u8>) -> Result<()> {
+        self.0.execute(
+            &format!(
+                "INSERT INTO {table}(id, seq, bytes)
+                 VALUES(?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM {table}), ?2)
+                 ON CONFLICT(id) DO UPDATE SET bytes = ?2"
+            ),
+            params![id, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_issued(&self, issued: u64) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO meta(key, value) VALUES('issued', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = ?1",
+            params![issued.to_le_bytes().to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_clock(&self, stamp: &Hlc) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO meta(key, value) VALUES('clock', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = ?1",
+            params![stamp.encode_to_vec()],
+        )?;
+        Ok(())
+    }
+
+    /// Records the entity's bounding box, or removes its row if it has no position or shape.
+    pub fn index_area(&self, e: &Entity) -> Result<()> {
+        let Some((min_lat, max_lat, min_lon, max_lon)) = bounds(e) else {
+            return self.unindex_area(&e.entity_id);
+        };
+        let held: Option<i64> = self
+            .0
+            .query_row(
+                "SELECT rowid FROM entity_area_id WHERE id = ?1",
+                params![e.entity_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match held {
+            Some(rowid) => {
+                self.0.execute(
+                    "UPDATE entity_area SET min_lat=?2, max_lat=?3, min_lon=?4, max_lon=?5 WHERE rowid=?1",
+                    params![rowid, min_lat, max_lat, min_lon, max_lon],
+                )?;
+            }
+            None => {
+                self.0.execute(
+                    "INSERT INTO entity_area(min_lat, max_lat, min_lon, max_lon) VALUES(?1, ?2, ?3, ?4)",
+                    params![min_lat, max_lat, min_lon, max_lon],
+                )?;
+                self.0.execute(
+                    "INSERT INTO entity_area_id(id, rowid) VALUES(?1, ?2)",
+                    params![e.entity_id, self.0.last_insert_rowid()],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn unindex_area(&self, id: &str) -> Result<()> {
+        let held: Option<i64> = self
+            .0
+            .query_row(
+                "SELECT rowid FROM entity_area_id WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(rowid) = held {
+            self.0
+                .execute("DELETE FROM entity_area WHERE rowid = ?1", params![rowid])?;
+            self.0
+                .execute("DELETE FROM entity_area_id WHERE id = ?1", params![id])?;
+        }
+        Ok(())
+    }
+}
+
+/// (min_lat, max_lat, min_lon, max_lon) of an entity's position or shape.
+fn bounds(e: &Entity) -> Option<(f64, f64, f64, f64)> {
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    let mut pad = (0.0, 0.0);
+    if let Some(p) = e.location.as_ref().and_then(|l| l.position.as_ref()) {
+        points.push((p.lat_deg, p.lon_deg));
+    }
+    match e.geo_shape.as_ref().and_then(|s| s.shape.as_ref()) {
+        Some(geo_shape::Shape::Polygon(poly)) => {
+            points.extend(poly.points.iter().map(|p| (p.lat_deg, p.lon_deg)));
+        }
+        Some(geo_shape::Shape::Circle(c)) => {
+            if let Some(center) = &c.center {
+                points.push((center.lat_deg, center.lon_deg));
+                // Metres to degrees; a degree of latitude is about 111.32 km.
+                let dlat = c.radius_m / 111_320.0;
+                let dlon = dlat / center.lat_deg.to_radians().cos().abs().max(0.01);
+                pad = (dlat, dlon);
+            }
+        }
+        None => {}
+    }
+    let first = *points.first()?;
+    let (mut min_lat, mut max_lat, mut min_lon, mut max_lon) = (first.0, first.0, first.1, first.1);
+    for (lat, lon) in &points {
+        min_lat = min_lat.min(*lat);
+        max_lat = max_lat.max(*lat);
+        min_lon = min_lon.min(*lon);
+        max_lon = max_lon.max(*lon);
+    }
+    Some((
+        min_lat - pad.0,
+        max_lat + pad.0,
+        min_lon - pad.1,
+        max_lon + pad.1,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pb::{Circle, GeoShape, LatLon, Location, Polygon, Position};
+
+    fn at(lat: f64, lon: f64) -> Entity {
+        Entity {
+            entity_id: "p".into(),
+            location: Some(Location {
+                position: Some(Position {
+                    lat_deg: lat,
+                    lon_deg: lon,
+                    alt_hae_m: 0.0,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn shaped(id: &str, shape: geo_shape::Shape) -> Entity {
+        Entity {
+            entity_id: id.into(),
+            geo_shape: Some(GeoShape { shape: Some(shape) }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn opening_twice_is_harmless_and_a_fresh_database_is_empty() {
+        let dir = std::env::temp_dir().join(format!("c2-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut db = Db::open(&path).unwrap();
+            let kept = db.load().unwrap();
+            assert!(kept.entities.is_empty() && kept.tasks.is_empty() && kept.clock.is_none());
+            assert_eq!(kept.issued, 0);
+        }
+        Db::open(&path).unwrap().load().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bounds_of_a_point_a_polygon_and_a_circle() {
+        assert_eq!(bounds(&at(10.0, 20.0)), Some((10.0, 10.0, 20.0, 20.0)));
+        assert_eq!(bounds(&Entity::default()), None);
+
+        let pt = |lat, lon| LatLon {
+            lat_deg: lat,
+            lon_deg: lon,
+        };
+        let poly = shaped(
+            "z",
+            geo_shape::Shape::Polygon(Polygon {
+                points: vec![pt(1.0, 5.0), pt(3.0, 4.0), pt(2.0, 6.0)],
+            }),
+        );
+        assert_eq!(bounds(&poly), Some((1.0, 3.0, 4.0, 6.0)));
+
+        let circle = shaped(
+            "c",
+            geo_shape::Shape::Circle(Circle {
+                center: Some(pt(0.0, 0.0)),
+                radius_m: 111_320.0,
+            }),
+        );
+        let (min_lat, max_lat, min_lon, max_lon) = bounds(&circle).unwrap();
+        assert!((min_lat + 1.0).abs() < 1e-9 && (max_lat - 1.0).abs() < 1e-9);
+        assert!((min_lon + 1.0).abs() < 1e-9 && (max_lon - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn within_finds_an_entity_for_a_box_around_it_and_not_elsewhere() {
+        let mut db = Db::open(":memory:").unwrap();
+        db.load().unwrap();
+        db.batch(|w| w.index_area(&at(10.0, 20.0))).unwrap();
+        assert_eq!(db.within(9.0, 19.0, 11.0, 21.0).unwrap(), ["p"]);
+        assert!(db.within(30.0, 30.0, 31.0, 31.0).unwrap().is_empty());
+        // Moving it updates the box rather than adding another.
+        db.batch(|w| w.index_area(&at(40.0, 40.0))).unwrap();
+        assert!(db.within(9.0, 19.0, 11.0, 21.0).unwrap().is_empty());
+        assert_eq!(db.within(39.0, 39.0, 41.0, 41.0).unwrap(), ["p"]);
+        db.batch(|w| w.delete_entity("p")).unwrap();
+        assert!(db.within(-90.0, -180.0, 90.0, 180.0).unwrap().is_empty());
+    }
+}

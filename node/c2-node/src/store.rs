@@ -103,6 +103,47 @@ impl Store {
         Self::default()
     }
 
+    /// A store holding what was read from storage, without the ownership and age checks.
+    /// Entities come with their owner; a correction applies when its entity is published.
+    pub fn restore(
+        entities: Vec<(String, Entity)>,
+        corrections: Vec<(String, String, Entity, Provenance)>,
+    ) -> Store {
+        let mut store = Store::new();
+        for (owner, entity) in entities {
+            store
+                .published
+                .insert(entity.entity_id.clone(), (owner, entity));
+        }
+        for (id, field_path, value, provenance) in corrections {
+            let list = store.corrections.entry(id).or_default();
+            list.retain(|c| c.field_path != field_path);
+            list.push(Correction {
+                field_path,
+                value,
+                provenance,
+            });
+        }
+        store
+    }
+
+    /// The owner and the entity as published, before corrections: what gets stored.
+    pub fn published(&self, id: &str) -> Option<(&str, &Entity)> {
+        self.published.get(id).map(|(o, e)| (o.as_str(), e))
+    }
+
+    /// The corrections held for an entity: field path, value, and who made it.
+    pub fn corrections_of(&self, id: &str) -> Vec<(String, Entity, Provenance)> {
+        self.corrections
+            .get(id)
+            .map(|list| {
+                list.iter()
+                    .map(|c| (c.field_path.clone(), c.value.clone(), c.provenance.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn len(&self) -> usize {
         self.published.len()
     }
