@@ -3,6 +3,7 @@ syntax = "proto3";
 package c2.v1alpha;
 
 import "c2/v1alpha/common.proto";
+import "c2/v1alpha/task.proto";
 import "google/protobuf/timestamp.proto";
 
 // Anything in the world that matters to an operator: an asset we control, a track we've sensed, or
@@ -35,6 +36,7 @@ message Entity {
   Overrides overrides = 18;
   GeoShape geo_shape = 19;
   GeoDetails geo_details = 20;
+  TaskCatalog task_catalog = 21;
 }
 
 // What kind of thing it is.
@@ -244,4 +246,9 @@ enum ZoneKind {
   ZONE_KIND_WATCH = 3;
   // Somewhere to hold. A place, not a rule.
   ZONE_KIND_LOITER = 4;
+}
+
+// The orders an asset advertises. It can only be given these.
+message TaskCatalog {
+  repeated TaskType task_types = 1;
 }

@@ -72,7 +72,7 @@ the well-known types (`Timestamp`) are built into Buf.
 
 *As built:* `GeoShape` (an open polygon ring or a circle) and `GeoDetails` (zone kind) on `Entity`; a zone is a `TEMPLATE_GEO` entity with `no_expiry`. `alert.proto`: `Alert`, with an empty `zone_id` for health alerts and an unset `cleared_time` while active.
 
-### Step 4 — Tasks
+### Step 4 — Tasks ✅
 
 - `task.proto`: `Task` with `TaskSpec` as a oneof of today's orders (move to, hold, orbit, investigate, engage,
   search, return to base), the full status lifecycle (created → sent → machine receipt → ack → wilco → executing →
@@ -80,6 +80,8 @@ the well-known types (`Timestamp`) are built into Buf.
   adds (`deliver_before`, `complete_before`, delivery state).
 
 *Done when:* `Task` maps field for field, with room for the delivery work in phase 5, and lint passes.
+
+*As built:* `task.proto`: `Task` with a `TaskSpec` oneof of the seven orders, Lattice's full status lifecycle, `TaskError`, `status_version`, `TaskProgress` (remaining metres, fraction) and the delivery fields (`deliver_before`, `complete_before`, `DeliveryState`) for phase 5. Our failed, rejected and cancelled become `DONE_NOT_OK` with an error code, and complete becomes `DONE_OK`. Track and zone names ride along with their ids so an order still reads after its target is gone. `TaskCatalog` (a list of `TaskType`) is entity component 21. A search's route is planner state and stays out.
 
 ### Step 5 — TypeScript generation
 

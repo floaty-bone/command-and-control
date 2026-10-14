@@ -1,0 +1,146 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "c2/v1alpha/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// An order to one asset, and where it has got to. Orders are not replicated state: they are
+// authenticated, acknowledged and they expire, and they are never merged.
+message Task {
+  string task_id = 1;
+  // TASK-001 and so on: what the operator calls it.
+  string name = 2;
+  // Entity id of the asset carrying it out.
+  string assignee_id = 3;
+  TaskSpec spec = 4;
+  TaskStatus status = 5;
+  // Goes up by one on every status change. An update carrying an older version is refused.
+  uint64 status_version = 6;
+  // Why it ended unsuccessfully. Set only with STATUS_DONE_NOT_OK.
+  TaskError error = 7;
+  // The operator has asked it to stop and the asset has not answered yet.
+  bool cancel_requested = 8;
+  // Something the operator should know about a live order, such as a refused cancel.
+  string note = 9;
+  TaskProgress progress = 10;
+  // Who issued it, and when it last changed.
+  Provenance provenance = 11;
+  google.protobuf.Timestamp create_time = 12;
+  // Not delivered by then, it fails rather than arriving late.
+  google.protobuf.Timestamp deliver_before = 13;
+  // Not done by then, the asset gives up on it.
+  google.protobuf.Timestamp complete_before = 14;
+  // Whether it has reached the asset, tracked apart from whether the asset is carrying it out.
+  DeliveryState delivery_state = 15;
+}
+
+// What the order is. One message per order type, so each carries exactly what it needs.
+message TaskSpec {
+  oneof spec {
+    MoveTo move_to = 1;
+    Hold hold = 2;
+    Orbit orbit = 3;
+    Investigate investigate = 4;
+    Engage engage = 5;
+    Search search = 6;
+    ReturnToBase return_to_base = 7;
+  }
+}
+
+message MoveTo {
+  LatLon point = 1;
+}
+
+// Stay where it is. Only assets that can stand still advertise it.
+message Hold {}
+
+message Orbit {
+  LatLon center = 1;
+  double radius_m = 2;
+}
+
+// Close on a track and keep it in sensor range.
+message Investigate {
+  string track_id = 1;
+  // The track's name when the order was given, so the order still reads after the track drops.
+  string track_name = 2;
+}
+
+// Closer than Investigate, and only against something that isn't ours.
+message Engage {
+  string track_id = 1;
+  string track_name = 2;
+}
+
+// Sweep a zone.
+message Search {
+  string zone_id = 1;
+  string zone_name = 2;
+}
+
+message ReturnToBase {}
+
+// The order types, for an asset's catalog: the only orders it can be given.
+enum TaskType {
+  TASK_TYPE_UNSPECIFIED = 0;
+  TASK_TYPE_MOVE_TO = 1;
+  TASK_TYPE_HOLD = 2;
+  TASK_TYPE_ORBIT = 3;
+  TASK_TYPE_INVESTIGATE = 4;
+  TASK_TYPE_ENGAGE = 5;
+  TASK_TYPE_SEARCH = 6;
+  TASK_TYPE_RETURN_TO_BASE = 7;
+}
+
+// Lattice's lifecycle. The asset moves it from MACHINE_RECEIPT on; terminal states never change.
+enum TaskStatus {
+  TASK_STATUS_UNSPECIFIED = 0;
+  TASK_STATUS_CREATED = 1;
+  // Held for a delivery or execution window.
+  TASK_STATUS_SCHEDULED = 2;
+  TASK_STATUS_SENT = 3;
+  // The asset's software has it.
+  TASK_STATUS_MACHINE_RECEIPT = 4;
+  TASK_STATUS_ACK = 5;
+  // "Will comply": the asset intends to carry it out.
+  TASK_STATUS_WILCO = 6;
+  TASK_STATUS_EXECUTING = 7;
+  // Paused, waiting for input.
+  TASK_STATUS_WAITING_FOR_UPDATE = 8;
+  TASK_STATUS_DONE_OK = 9;
+  TASK_STATUS_DONE_NOT_OK = 10;
+  // Superseded by a newer order for the same asset.
+  TASK_STATUS_REPLACED = 11;
+}
+
+message TaskError {
+  TaskErrorCode code = 1;
+  string message = 2;
+}
+
+enum TaskErrorCode {
+  TASK_ERROR_CODE_UNSPECIFIED = 0;
+  TASK_ERROR_CODE_CANCELLED = 1;
+  // The asset refused it, with a reason.
+  TASK_ERROR_CODE_REJECTED = 2;
+  TASK_ERROR_CODE_TIMEOUT = 3;
+  TASK_ERROR_CODE_FAILED = 4;
+}
+
+message TaskProgress {
+  // Metres to where it's going. Unset for an order with no destination.
+  optional double remaining_m = 1;
+  // How far through, 0 to 1, for orders that have an end: a search.
+  optional double fraction = 2;
+}
+
+enum DeliveryState {
+  DELIVERY_STATE_UNSPECIFIED = 0;
+  DELIVERY_STATE_PENDING = 1;
+  DELIVERY_STATE_DELIVERED = 2;
+  // Delivered, but the asset never acknowledged it.
+  DELIVERY_STATE_NOT_ACKNOWLEDGED = 3;
+  // Never reached the asset before deliver_before.
+  DELIVERY_STATE_TIMEOUT = 4;
+}
