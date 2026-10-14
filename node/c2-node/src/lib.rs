@@ -10,3 +10,4 @@ pub mod pb {
 
 pub mod hlc;
 pub mod store;
+pub mod tasks;

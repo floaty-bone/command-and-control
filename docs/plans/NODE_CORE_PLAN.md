@@ -63,12 +63,14 @@ logs its node id.
 
 *As built:* `src/hlc.rs`: a hybrid logical clock (stamps always increase, observing a remote stamp moves past it, node id breaks ties). `src/store.rs`: the entity store as plain data, no I/O. The publishing client is the owner; only it may update or delete. An update whose `source_update_time` isn't newer is dropped, the same update arriving twice included. Unstamped publishes are stamped by the node. Overrides live in a separate table, so a classification survives the owner's next publish and the entity expiring and returning; only listed fields (`mil_view.disposition`, `aliases.name`) can be overridden. Expiry skips `no_expiry` entities. 12 unit tests.
 
-### Step 3 — Task manager
+### Step 3 — Task manager ✅
 
 - Create, cancel and complete; the lifecycle with monotonic `status_version` (stale updates refused, terminal states
   immutable); a new order for an asset replaces its live one; agent updates; task events.
 
 *Done when:* unit tests walk every transition the simulator uses today, plus the refusals.
+
+*As built:* `src/tasks.rs`: create (numbered TASK-001 on, replacing the asset's live order), cancel (an unsent order ends at once; a sent one is flagged for the agent, which may refuse), and agent updates (`status_version` must rise, ended orders never change, the assignee can't change). An agent may register an order it was already carrying out, and numbering continues past its id. 7 unit tests.
 
 ### Step 4 — The WebSocket API
 
