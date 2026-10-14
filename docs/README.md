@@ -18,6 +18,7 @@ One per roadmap item, with step-by-step detail. Status lives in [PROGRESS.md](./
 | 2a. Zone drawing tool | [ZONE_DRAFT_PLAN.md](./plans/ZONE_DRAFT_PLAN.md) |
 | 3. Tasking vocabulary | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) |
 | 4. Asset health | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) |
+| Node core 1. Schemas | [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) |
 
 ## Reference
 

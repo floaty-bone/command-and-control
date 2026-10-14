@@ -9,7 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "predev": "node scripts/copy-cesium.mjs",
-    "prebuild": "node scripts/copy-cesium.mjs"
+    "prebuild": "node scripts/copy-cesium.mjs",
+    "check:schema": "rolldown src/proto/roundtrip.check.ts --format esm --file node_modules/.cache/roundtrip.mjs --log-level warn && node node_modules/.cache/roundtrip.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.16.0",

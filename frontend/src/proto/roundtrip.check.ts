@@ -1,0 +1,113 @@
+/**
+ * The schema round trip, run headless: `npm run check:schema`.
+ *
+ * Runs the simulation for ten minutes with every kind of order in play, and every 30 s converts each
+ * asset, track, zone, task and alert to its schema message, encodes it to bytes, decodes it and
+ * converts it back. Anything an operator can see that doesn't survive is a schema or converter bug.
+ * Fields only the simulator has (ground truth, planner state) are left out on purpose.
+ */
+import { fromBinary, toBinary } from '@bufbuild/protobuf'
+import { EntitySchema } from '../gen/c2/v1alpha/entity_pb'
+import { TaskSchema } from '../gen/c2/v1alpha/task_pb'
+import { AlertSchema } from '../gen/c2/v1alpha/alert_pb'
+import * as C from './convert'
+import { assignTask, initialWorld, stepWorld, stopTask, type World } from '../data/tasks'
+import { INITIAL_ZONES } from '../data/zones'
+import { classify } from '../data/tracks'
+import { acknowledge } from '../data/alerts'
+
+/** Fields only the simulator has, which the wire deliberately doesn't carry. */
+const SIM_ONLY: Record<string, string[]> = {
+  asset: ['status', 'anchor'],
+  track: ['contactId'],
+  task: ['route', 'routeIndex', 'routeLengthM'],
+  zone: [],
+  alert: [],
+}
+
+const normalise = (o: unknown, kind: string): unknown => {
+  if (Array.isArray(o)) return o.map((x) => normalise(x, ''))
+  if (o && typeof o === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(o)) {
+      if (SIM_ONLY[kind]?.includes(k)) continue
+      if (v === undefined || (kind === 'task' && k === 'cancelRequested' && v === false)) continue
+      out[k] = normalise(v, '')
+    }
+    return out
+  }
+  return o
+}
+
+let compared = 0
+const diffs: string[] = []
+const same = (a: unknown, b: unknown, path: string) => {
+  if (typeof a === 'number' && typeof b === 'number') {
+    if (Math.abs(a - b) > 1e-6 * Math.max(1, Math.abs(a))) diffs.push(`${path}: ${a} != ${b}`)
+    return
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+    for (const k of keys) same((a as never)[k], (b as never)[k], `${path}.${k}`)
+    return
+  }
+  if (a !== b) diffs.push(`${path}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`)
+}
+
+let bytes = 0
+function check(w: World) {
+  const round = <T, M>(kind: string, items: T[], to: (x: T) => M, schema: never, from: (m: M) => T, id: (x: T) => string) => {
+    for (const x of items) {
+      const bin = toBinary(schema, to(x) as never)
+      bytes += bin.length
+      const back = from(fromBinary(schema, bin) as M)
+      same(normalise(x, kind), normalise(back, kind), `t=${w.time} ${kind} ${id(x)}`)
+      compared++
+    }
+  }
+  round('asset', w.assets, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
+  round('track', w.tracks, C.trackToEntity, EntitySchema as never, C.entityToTrack, (t) => t.name)
+  round('zone', w.zones, C.zoneToEntity, EntitySchema as never, C.entityToZone, (z) => z.name)
+  round('task', w.tasks, C.taskToProto, TaskSchema as never, C.protoToTask, (t) => t.name)
+  round('alert', w.alerts, C.alertToProto, AlertSchema as never, C.protoToAlert, (a) => a.id)
+}
+
+let w = initialWorld(INITIAL_ZONES)
+const seen = new Set<string>()
+for (let t = 1; t <= 600; t++) {
+  w = stepWorld(w, 1)
+  if (t === 20) {
+    const zone = w.zones[0]
+    const track = w.tracks[0]
+    w = assignTask(w, 'a1', { type: 'orbit', center: { lat: 31.05, lon: -7.91 }, radiusM: 800 })
+    w = assignTask(w, 'a2', { type: 'search', zoneId: zone.id, zoneName: zone.name })
+    if (track) w = assignTask(w, 'g3', { type: 'investigate', trackId: track.id, trackName: track.name })
+    if (track) w = assignTask(w, 'g4', { type: 'engage', trackId: track.id, trackName: track.name })
+    w = assignTask(w, 'g5', { type: 'moveTo', point: { lat: 31.05, lon: -7.92 } }) // refused: low battery
+    if (track) w = { ...w, tracks: classify(w.tracks, track.id, 'hostile', w.time) }
+  }
+  if (t === 100) w = stopTask(w, 'g3')
+  if (t === 120) w = assignTask(w, 'g6', { type: 'hold' }) // refused: link down
+  if (t === 130 && w.alerts[0]) w = { ...w, alerts: acknowledge(w.alerts, w.alerts[0].id) }
+  for (const task of w.tasks) seen.add(`${task.spec.type}:${task.status}`)
+  if (t % 30 === 0) check(w)
+}
+console.log('compared', compared, 'objects,', bytes, 'bytes encoded')
+console.log('task type:status seen', [...seen].sort().join(' '))
+if (diffs.length) throw new Error(`Round trip lost data:\n${diffs.slice(0, 30).join('\n')}`)
+console.log('Round trip: no differences')
+
+// Every status, including the three that unfold into DONE_NOT_OK with an error code.
+const statuses = ['created', 'sent', 'wilco', 'executing', 'complete', 'failed', 'rejected', 'cancelled', 'replaced'] as const
+let statusDiffs = 0
+for (const status of statuses) {
+  const error = status === 'failed' || status === 'rejected' || status === 'cancelled' ? { code: status, message: `why ${status}` } : undefined
+  const task = { id: 'x', name: 'TASK-X', assetId: 'a1', spec: { type: 'hold' as const }, status, remainingM: null, ...(error ? { error } : {}) }
+  const back = C.protoToTask(fromBinary(TaskSchema, toBinary(TaskSchema, C.taskToProto(task as never))) as never)
+  if (JSON.stringify(back) !== JSON.stringify(task)) {
+    statusDiffs++
+    console.log('status mismatch', status, JSON.stringify(back))
+  }
+}
+if (statusDiffs) throw new Error(`${statusDiffs} task statuses did not round-trip`)
+console.log(`All ${statuses.length} task statuses round-trip`)

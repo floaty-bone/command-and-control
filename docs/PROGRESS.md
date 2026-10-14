@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 1, schemas ([SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md)). Steps 1–5 done; next: step 6, round trip and the breaking check.
+**Now:** Node core phase 1 (schemas) is done. Next: phase 2, the node core on one node — plan to write.
 
 ---
 
@@ -26,9 +26,10 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
-## Node core, phase 1 — Schemas 🔨
+## Node core, phase 1 — Schemas ✅
 
-The data model as Protobuf in `proto/`, checked by Buf. See [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) and
+The data model as Protobuf in `proto/`, checked by Buf. `npm run lint` and `npm run breaking` in `proto/`;
+`npm run generate` rewrites `frontend/src/gen/`; `npm run check:schema` in `frontend/` runs the round trip. See [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) and
 [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this).
 
 | Step | What | Status | Commit |
@@ -37,8 +38,8 @@ The data model as Protobuf in `proto/`, checked by Buf. See [SCHEMA_PLAN.md](./p
 | 2 | Entities: assets and tracks | ✅ | `47eb167` |
 | 3 | Zones and alerts | ✅ | `de7e751` |
 | 4 | Tasks | ✅ | `5058831` |
-| 5 | TypeScript generation | ✅ | — |
-| 6 | Round trip and the breaking check | | |
+| 5 | TypeScript generation | ✅ | `e192148` |
+| 6 | Round trip and the breaking check | ✅ | — |
 
 ## Item 4 — Asset health ✅
 

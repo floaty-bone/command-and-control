@@ -1,0 +1,411 @@
+import { create, type MessageInitShape } from '@bufbuild/protobuf'
+import { timestampFromMs, timestampMs, type Timestamp } from '@bufbuild/protobuf/wkt'
+import { AlertLevel as PbAlertLevel, AlertSchema, type Alert as PbAlert } from '../gen/c2/v1alpha/alert_pb'
+import { HlcSchema, type Hlc } from '../gen/c2/v1alpha/common_pb'
+import {
+  ConnectionStatus,
+  Disposition as PbDisposition,
+  EntitySchema,
+  Environment,
+  HealthStatus,
+  OperationalState,
+  PlatformType,
+  SensorType,
+  Template,
+  ZoneKind as PbZoneKind,
+  type Entity,
+} from '../gen/c2/v1alpha/entity_pb'
+import {
+  TaskErrorCode,
+  TaskSchema,
+  TaskSpecSchema,
+  TaskStatus as PbTaskStatus,
+  TaskType as PbTaskType,
+  type Task as PbTask,
+  type TaskSpec as PbTaskSpec,
+} from '../gen/c2/v1alpha/task_pb'
+import type { Alert, AlertLevel } from '../data/alerts'
+import { runtimeS, type Asset, type AssetKind } from '../data/assets'
+import type { Platform } from '../data/contacts'
+import type { Disposition } from '../data/disposition'
+import { KNOT_MS } from '../data/geo'
+import { componentsOf, healthOf, type Health } from '../data/health'
+import { sensorOf, type SensorState } from '../data/sensors'
+import { catalogFor, type Task, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
+import type { Track } from '../data/tracks'
+import type { Zone, ZoneKind } from '../data/zones'
+
+/**
+ * The app's types to schema messages and back: the edge where the simulation meets the wire.
+ *
+ * Units change here (knots to metres per second) and simulation time becomes wall time: second 0
+ * of the demo is `SIM_EPOCH_MS`. What the simulator alone needs — a contact's ground truth, an
+ * aircraft's idle anchor, a search's route — stays behind; `fromEntity` and friends fill those with
+ * neutral values.
+ */
+
+/** Wall time of simulation second 0. Any fixed instant would do; this one reads clearly in a log. */
+export const SIM_EPOCH_MS = Date.UTC(2026, 0, 1)
+
+/** The node the simulation publishes as, until there are real nodes (phase 2). */
+export const SIM_NODE = 'sim'
+
+/** How long a published asset or track lives without a republish: Lattice's heartbeat pattern. */
+const EXPIRY_S = 5 * 60
+
+const toTime = (s: number): Timestamp => timestampFromMs(SIM_EPOCH_MS + s * 1000)
+const fromTime = (t: Timestamp | undefined) => (t ? (timestampMs(t) - SIM_EPOCH_MS) / 1000 : 0)
+const toHlc = (s: number, nodeId = SIM_NODE): Hlc =>
+  create(HlcSchema, { physicalMs: BigInt(Math.round(SIM_EPOCH_MS + s * 1000)), logical: 0, nodeId })
+const fromHlc = (h: Hlc | undefined) => (h ? (Number(h.physicalMs) - SIM_EPOCH_MS) / 1000 : 0)
+
+/** A two-way table between one of our string unions and a schema enum. */
+function table<K extends string, V extends number>(pairs: Record<K, V>) {
+  const back = new Map<number, K>(Object.entries(pairs).map(([k, v]) => [v as number, k as K]))
+  return {
+    to: (k: K): V => pairs[k],
+    from: (v: number, fallback: K): K => back.get(v) ?? fallback,
+  }
+}
+
+const DISPOSITION = table<Disposition, PbDisposition>({
+  unknown: PbDisposition.UNKNOWN,
+  friendly: PbDisposition.FRIENDLY,
+  hostile: PbDisposition.HOSTILE,
+  suspicious: PbDisposition.SUSPICIOUS,
+  assumedFriendly: PbDisposition.ASSUMED_FRIENDLY,
+  neutral: PbDisposition.NEUTRAL,
+  pending: PbDisposition.PENDING,
+})
+/** An asset's kind is its domain. */
+const ENVIRONMENT = table<AssetKind, Environment>({ air: Environment.AIR, sea: Environment.SURFACE, ground: Environment.LAND })
+const ASSET_PLATFORM: Record<AssetKind, PlatformType> = {
+  air: PlatformType.UAV,
+  sea: PlatformType.SURFACE_VESSEL,
+  ground: PlatformType.VEHICLE,
+}
+const PLATFORM = table<Platform, PlatformType>({
+  person: PlatformType.PERSON,
+  animal: PlatformType.ANIMAL,
+  car: PlatformType.CAR,
+  vehicle: PlatformType.VEHICLE,
+  uav: PlatformType.UAV,
+})
+const HEALTH = table<Health, HealthStatus>({
+  healthy: HealthStatus.HEALTHY,
+  warn: HealthStatus.WARN,
+  fail: HealthStatus.FAIL,
+  offline: HealthStatus.OFFLINE,
+})
+const SENSOR_STATE = table<SensorState, OperationalState>({
+  operational: OperationalState.OPERATIONAL,
+  degraded: OperationalState.DEGRADED,
+  off: OperationalState.OFF,
+})
+const ZONE_KIND = table<ZoneKind, PbZoneKind>({
+  keepIn: PbZoneKind.KEEP_IN,
+  keepOut: PbZoneKind.KEEP_OUT,
+  watch: PbZoneKind.WATCH,
+  loiter: PbZoneKind.LOITER,
+})
+const TASK_TYPE = table<TaskType, PbTaskType>({
+  moveTo: PbTaskType.MOVE_TO,
+  hold: PbTaskType.HOLD,
+  orbit: PbTaskType.ORBIT,
+  investigate: PbTaskType.INVESTIGATE,
+  engage: PbTaskType.ENGAGE,
+  search: PbTaskType.SEARCH,
+  returnToBase: PbTaskType.RETURN_TO_BASE,
+})
+const ALERT_LEVEL = table<AlertLevel, PbAlertLevel>({
+  advisory: PbAlertLevel.ADVISORY,
+  caution: PbAlertLevel.CAUTION,
+  warning: PbAlertLevel.WARNING,
+})
+
+/** The field an operator's classification overrides. */
+const DISPOSITION_PATH = 'mil_view.disposition'
+
+// --- Assets ------------------------------------------------------------------------------------
+
+export function assetToEntity(a: Asset): Entity {
+  const sensor = sensorOf(a)
+  return create(EntitySchema, {
+    entityId: a.id,
+    isLive: true,
+    expiryTime: toTime(a.lastHeard + EXPIRY_S),
+    // An asset's figures are as of its last report, so that is when the entity last changed.
+    provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(a.lastHeard) },
+    ontology: { template: Template.ASSET, platformType: ASSET_PLATFORM[a.kind] },
+    aliases: { name: a.callsign },
+    milView: { disposition: DISPOSITION.to(a.disposition), environment: ENVIRONMENT.to(a.kind) },
+    location: {
+      position: { latDeg: a.lat, lonDeg: a.lon, altHaeM: a.alt },
+      headingDeg: a.heading,
+      speedMps: a.speed * KNOT_MS,
+    },
+    health: {
+      connectionStatus: a.link === 'offline' ? ConnectionStatus.OFFLINE : ConnectionStatus.ONLINE,
+      status: HEALTH.to(healthOf(a)),
+      components: componentsOf(a).map((c) => ({ id: c.id, name: c.name, health: HEALTH.to(c.health), message: c.message })),
+    },
+    powerState: { percentRemaining: a.battery, runtimeS: runtimeS(a) },
+    sensors: {
+      sensors: [
+        {
+          sensorId: sensor.id,
+          name: sensor.name,
+          type: a.kind === 'sea' ? SensorType.RADAR : SensorType.CAMERA,
+          operationalState: SENSOR_STATE.to(sensor.state),
+          fieldOfView: { rangeM: sensor.rangeM, maxRangeM: a.sensorRange, halfAngleDeg: sensor.halfAngleDeg, headingDeg: sensor.heading },
+        },
+      ],
+    },
+    taskCatalog: { taskTypes: catalogFor(a).map(TASK_TYPE.to) },
+  })
+}
+
+export function entityToAsset(e: Entity): Asset {
+  const kind = ENVIRONMENT.from(e.milView?.environment ?? 0, 'ground')
+  const p = e.location?.position
+  const speed = (e.location?.speedMps ?? 0) / KNOT_MS
+  return {
+    id: e.entityId,
+    callsign: e.aliases?.name ?? '',
+    kind,
+    disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'friendly'),
+    // Simulator state: what it was doing is the planner's business, not the wire's.
+    status: speed === 0 ? 'idle' : 'active',
+    lat: p?.latDeg ?? 0,
+    lon: p?.lonDeg ?? 0,
+    alt: p?.altHaeM ?? 0,
+    heading: e.location?.headingDeg ?? 0,
+    speed,
+    battery: e.powerState?.percentRemaining ?? 0,
+    sensorRange: e.sensors?.sensors[0]?.fieldOfView?.maxRangeM ?? 0,
+    lastHeard: fromHlc(e.provenance?.sourceUpdateTime),
+    link: e.health?.connectionStatus === ConnectionStatus.OFFLINE ? 'offline' : 'online',
+  }
+}
+
+// --- Tracks ------------------------------------------------------------------------------------
+
+export function trackToEntity(t: Track): Entity {
+  return create(EntitySchema, {
+    entityId: t.id,
+    isLive: true,
+    expiryTime: toTime(t.lastSeen + EXPIRY_S),
+    provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(t.lastSeen) },
+    createdTime: toTime(t.firstSeen),
+    ontology: { template: Template.TRACK, platformType: PLATFORM.to(t.platform) },
+    aliases: { name: t.name },
+    milView: { disposition: DISPOSITION.to(t.disposition) },
+    location: {
+      position: { latDeg: t.lat, lonDeg: t.lon, altHaeM: t.alt },
+      headingDeg: t.heading,
+      speedMps: t.speed * KNOT_MS,
+    },
+    tracked: {
+      quality: t.quality,
+      sensorHits: t.hits,
+      firstSeenTime: toTime(t.firstSeen),
+      lastMeasurementTime: toTime(t.lastSeen),
+      trackedBy: t.trackedBy,
+    },
+    overrides:
+      t.classifiedAt === null
+        ? undefined
+        : {
+            overrides: [
+              { fieldPath: DISPOSITION_PATH, provenance: { sourceNodeId: 'operator', sourceUpdateTime: toHlc(t.classifiedAt, 'operator') } },
+            ],
+          },
+  })
+}
+
+export function entityToTrack(e: Entity): Track {
+  const p = e.location?.position
+  const classified = e.overrides?.overrides.find((o) => o.fieldPath === DISPOSITION_PATH)
+  return {
+    id: e.entityId,
+    name: e.aliases?.name ?? '',
+    // Ground truth: which real contact a track is of is something only the simulator knows.
+    contactId: '',
+    platform: PLATFORM.from(e.ontology?.platformType ?? 0, 'vehicle'),
+    disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'unknown'),
+    classifiedAt: classified ? fromHlc(classified.provenance?.sourceUpdateTime) : null,
+    lat: p?.latDeg ?? 0,
+    lon: p?.lonDeg ?? 0,
+    alt: p?.altHaeM ?? 0,
+    heading: e.location?.headingDeg ?? 0,
+    speed: (e.location?.speedMps ?? 0) / KNOT_MS,
+    firstSeen: fromTime(e.tracked?.firstSeenTime),
+    lastSeen: fromTime(e.tracked?.lastMeasurementTime),
+    hits: e.tracked?.sensorHits ?? 0,
+    quality: e.tracked?.quality ?? 0,
+    trackedBy: [...(e.tracked?.trackedBy ?? [])],
+  }
+}
+
+// --- Zones -------------------------------------------------------------------------------------
+
+export function zoneToEntity(z: Zone): Entity {
+  const ll = (p: { lat: number; lon: number }) => ({ latDeg: p.lat, lonDeg: p.lon })
+  return create(EntitySchema, {
+    entityId: z.id,
+    isLive: true,
+    noExpiry: true,
+    ontology: { template: Template.GEO },
+    aliases: { name: z.name },
+    geoShape: {
+      shape:
+        'polygon' in z.shape
+          ? { case: 'polygon', value: { points: z.shape.polygon.map(ll) } }
+          : { case: 'circle', value: { center: ll(z.shape.circle.center), radiusM: z.shape.circle.radiusM } },
+    },
+    geoDetails: { zoneKind: ZONE_KIND.to(z.kind) },
+  })
+}
+
+export function entityToZone(e: Entity): Zone {
+  const ll = (p: { latDeg: number; lonDeg: number } | undefined) => ({ lat: p?.latDeg ?? 0, lon: p?.lonDeg ?? 0 })
+  const shape = e.geoShape?.shape
+  return {
+    id: e.entityId,
+    name: e.aliases?.name ?? '',
+    kind: ZONE_KIND.from(e.geoDetails?.zoneKind ?? 0, 'watch'),
+    shape:
+      shape?.case === 'circle'
+        ? { circle: { center: ll(shape.value.center), radiusM: shape.value.radiusM } }
+        : { polygon: (shape?.case === 'polygon' ? shape.value.points : []).map(ll) },
+  }
+}
+
+// --- Tasks -------------------------------------------------------------------------------------
+
+/** Our statuses fold Lattice's DONE_NOT_OK and its error code into one word; here they unfold. */
+type NotOk = 'failed' | 'rejected' | 'cancelled'
+const DONE_NOT_OK: Partial<Record<TaskStatus, TaskErrorCode>> = {
+  failed: TaskErrorCode.FAILED,
+  rejected: TaskErrorCode.REJECTED,
+  cancelled: TaskErrorCode.CANCELLED,
+}
+const STATUS = table<Exclude<TaskStatus, NotOk>, PbTaskStatus>({
+  created: PbTaskStatus.CREATED,
+  sent: PbTaskStatus.SENT,
+  wilco: PbTaskStatus.WILCO,
+  executing: PbTaskStatus.EXECUTING,
+  complete: PbTaskStatus.DONE_OK,
+  replaced: PbTaskStatus.REPLACED,
+})
+const ERROR_CODE = table<NotOk, TaskErrorCode>({
+  failed: TaskErrorCode.FAILED,
+  rejected: TaskErrorCode.REJECTED,
+  cancelled: TaskErrorCode.CANCELLED,
+})
+
+function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSchema>['spec'] {
+  const ll = (p: { lat: number; lon: number }) => ({ latDeg: p.lat, lonDeg: p.lon })
+  switch (spec.type) {
+    case 'moveTo':
+      return { case: 'moveTo', value: { point: ll(spec.point) } }
+    case 'hold':
+      return { case: 'hold', value: {} }
+    case 'returnToBase':
+      return { case: 'returnToBase', value: {} }
+    case 'orbit':
+      return { case: 'orbit', value: { center: ll(spec.center), radiusM: spec.radiusM } }
+    case 'investigate':
+      return { case: 'investigate', value: { trackId: spec.trackId, trackName: spec.trackName } }
+    case 'engage':
+      return { case: 'engage', value: { trackId: spec.trackId, trackName: spec.trackName } }
+    case 'search':
+      return { case: 'search', value: { zoneId: spec.zoneId, zoneName: spec.zoneName } }
+  }
+}
+
+function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
+  const ll = (p: { latDeg: number; lonDeg: number } | undefined) => ({ lat: p?.latDeg ?? 0, lon: p?.lonDeg ?? 0 })
+  switch (spec?.case) {
+    case 'moveTo':
+      return { type: 'moveTo', point: ll(spec.value.point) }
+    case 'orbit':
+      return { type: 'orbit', center: ll(spec.value.center), radiusM: spec.value.radiusM }
+    case 'investigate':
+      return { type: 'investigate', trackId: spec.value.trackId, trackName: spec.value.trackName }
+    case 'engage':
+      return { type: 'engage', trackId: spec.value.trackId, trackName: spec.value.trackName }
+    case 'search':
+      return { type: 'search', zoneId: spec.value.zoneId, zoneName: spec.value.zoneName }
+    case 'returnToBase':
+      return { type: 'returnToBase' }
+    default:
+      return { type: 'hold' }
+  }
+}
+
+export function taskToProto(t: Task): PbTask {
+  const code = DONE_NOT_OK[t.status]
+  return create(TaskSchema, {
+    taskId: t.id,
+    name: t.name,
+    assigneeId: t.assetId,
+    spec: { spec: specToProto(t.spec) },
+    status: code === undefined ? STATUS.to(t.status as Exclude<TaskStatus, NotOk>) : PbTaskStatus.DONE_NOT_OK,
+    error: t.error ? { code: ERROR_CODE.to(t.error.code), message: t.error.message } : undefined,
+    cancelRequested: t.cancelRequested ?? false,
+    note: t.note ?? '',
+    progress: { remainingM: t.remainingM ?? undefined, fraction: t.progress },
+  })
+}
+
+export function protoToTask(p: PbTask): Task {
+  const error = p.error ? { code: ERROR_CODE.from(p.error.code, 'failed'), message: p.error.message } : undefined
+  const status: TaskStatus = p.status === PbTaskStatus.DONE_NOT_OK ? (error?.code ?? 'failed') : STATUS.from(p.status, 'created')
+  const task: Task = {
+    id: p.taskId,
+    name: p.name,
+    assetId: p.assigneeId,
+    spec: specFromProto(p.spec?.spec),
+    status,
+    remainingM: p.progress?.remainingM ?? null,
+  }
+  // Optional fields stay absent rather than present-and-empty, as the simulator leaves them.
+  if (error) task.error = error
+  if (p.cancelRequested) task.cancelRequested = true
+  if (p.note) task.note = p.note
+  if (p.progress?.fraction !== undefined) task.progress = p.progress.fraction
+  return task
+}
+
+// --- Alerts ------------------------------------------------------------------------------------
+
+export function alertToProto(a: Alert): PbAlert {
+  return create(AlertSchema, {
+    alertId: a.id,
+    level: ALERT_LEVEL.to(a.level),
+    zoneId: a.zoneId ?? '',
+    subjectId: a.subjectId,
+    subjectName: a.subject,
+    rule: a.rule,
+    detail: a.detail,
+    raisedTime: toTime(a.raisedAt),
+    clearedTime: a.clearedAt === null ? undefined : toTime(a.clearedAt),
+    acknowledged: a.acknowledged,
+  })
+}
+
+export function protoToAlert(p: PbAlert): Alert {
+  return {
+    id: p.alertId,
+    level: ALERT_LEVEL.from(p.level, 'advisory'),
+    zoneId: p.zoneId || null,
+    subjectId: p.subjectId,
+    subject: p.subjectName,
+    rule: p.rule,
+    detail: p.detail,
+    raisedAt: fromTime(p.raisedTime),
+    clearedAt: p.clearedTime ? fromTime(p.clearedTime) : null,
+    acknowledged: p.acknowledged,
+  }
+}

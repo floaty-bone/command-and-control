@@ -92,7 +92,7 @@ the well-known types (`Timestamp`) are built into Buf.
 
 *As built:* `npm run generate` in `proto/` writes `frontend/src/gen/c2/v1alpha/*_pb.js` with `.d.ts` declarations, not `.ts`: protobuf-es generates TypeScript `enum`s, which the frontend's `erasableSyntaxOnly` setting rejects in implementation files but allows in declarations. `@bufbuild/protobuf` 2.16 is a frontend dependency.
 
-### Step 6 — Round trip and the breaking check
+### Step 6 — Round trip and the breaking check ✅
 
 - `frontend/src/proto/convert.ts`: the app's types to schema messages and back.
 - A headless check: run the simulation for ten minutes, convert every asset, track, zone, task and alert to its
@@ -101,6 +101,10 @@ the well-known types (`Timestamp`) are built into Buf.
 
 *Done when:* the round trip loses nothing the operator sees, and the breaking check fails on a deliberately broken
 change and passes on the real schema.
+
+*As built:* `frontend/src/proto/convert.ts` converts each app type to its message and back; knots become metres per second and simulation seconds become wall time from `SIM_EPOCH_MS`. `npm run check:schema` in `frontend/` (`src/proto/roundtrip.check.ts`) runs ten simulated minutes with all seven order types, a classification, an acknowledgement and a link dropout, and round-trips 631 objects (83 kB) through bytes with no differences, plus all nine task statuses. `npm run breaking` in `proto/` compares the working tree against the last commit on master.
+
+*Verified:* rounding the battery in the converter failed the round trip ("ALPHA-1.battery: 81.44 != 81"); renumbering `Location.speed_mps` failed the breaking check with exit code 100. Both pass on the real schema.
 
 ---
 

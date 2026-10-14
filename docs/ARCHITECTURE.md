@@ -399,7 +399,7 @@ Today, `frontend/src/data` *is* the node: the `World` tick simulates assets, con
 browser. We grow out of it without a rewrite:
 
 1. **Schemas.** Write the Protobuf for the entities, components and tasks we already have. Generate TypeScript types and
-   check that they match `data/*.ts`.
+   check that they match `data/*.ts`. ✅ Done: `proto/`, see [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md).
 2. **Node core, single node.** A Rust process with the entity store, task manager and the stream API. The simulator moves
    behind it as a workload that publishes assets and tracks. The UI switches from the in-browser tick to the WebSocket
    stream and looks the same.
