@@ -1,0 +1,208 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "c2/v1alpha/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// Anything in the world that matters to an operator: an asset we control, a track we've sensed, or
+// a zone someone drew. Lattice's model: one message with optional components, and which components
+// are present is what the entity is. Adding a capability is adding a component, never a subclass.
+message Entity {
+  // Unique and stable. Publishing an existing id updates that entity.
+  string entity_id = 1;
+  // False deletes the entity everywhere.
+  bool is_live = 2;
+  // When it deletes itself unless republished. Publishers republish as their liveness signal.
+  google.protobuf.Timestamp expiry_time = 3;
+  // Lives until deleted, for things like zones that nobody republishes.
+  bool no_expiry = 4;
+  // Who owns it and when it last changed. Only the source node writes the entity's components.
+  Provenance provenance = 5;
+  // When the source first knew of it. Never changes.
+  google.protobuf.Timestamp created_time = 6;
+
+  // Components. Numbered from 10 so the header above has room to grow.
+  Ontology ontology = 10;
+  Aliases aliases = 11;
+  MilView mil_view = 12;
+  Location location = 13;
+  Health health = 14;
+  PowerState power_state = 15;
+  Sensors sensors = 16;
+  Tracked tracked = 17;
+  // Operator corrections layered over what the source publishes (see Override).
+  Overrides overrides = 18;
+}
+
+// What kind of thing it is.
+message Ontology {
+  Template template = 1;
+  PlatformType platform_type = 2;
+  // The exact model, free text.
+  string specific_type = 3;
+}
+
+// The minimum set of components an entity has, by role.
+enum Template {
+  TEMPLATE_UNSPECIFIED = 0;
+  // Under our control; may accept tasks.
+  TEMPLATE_ASSET = 1;
+  // Detected by a sensor; not under our control.
+  TEMPLATE_TRACK = 2;
+  // A shape on the map that means something.
+  TEMPLATE_GEO = 3;
+}
+
+// What the thing physically is. Drives the icon.
+enum PlatformType {
+  PLATFORM_TYPE_UNSPECIFIED = 0;
+  PLATFORM_TYPE_PERSON = 1;
+  PLATFORM_TYPE_ANIMAL = 2;
+  PLATFORM_TYPE_CAR = 3;
+  PLATFORM_TYPE_VEHICLE = 4;
+  PLATFORM_TYPE_UAV = 5;
+  PLATFORM_TYPE_SURFACE_VESSEL = 6;
+}
+
+// What people call it.
+message Aliases {
+  // The display name: a callsign for an asset, TRK-001 for a track, a zone's name.
+  string name = 1;
+}
+
+// Allegiance and domain.
+message MilView {
+  Disposition disposition = 1;
+  Environment environment = 2;
+}
+
+enum Disposition {
+  DISPOSITION_UNSPECIFIED = 0;
+  DISPOSITION_UNKNOWN = 1;
+  DISPOSITION_FRIENDLY = 2;
+  DISPOSITION_HOSTILE = 3;
+  DISPOSITION_SUSPICIOUS = 4;
+  DISPOSITION_ASSUMED_FRIENDLY = 5;
+  DISPOSITION_NEUTRAL = 6;
+  DISPOSITION_PENDING = 7;
+}
+
+enum Environment {
+  ENVIRONMENT_UNSPECIFIED = 0;
+  ENVIRONMENT_AIR = 1;
+  ENVIRONMENT_SURFACE = 2;
+  ENVIRONMENT_SUB_SURFACE = 3;
+  ENVIRONMENT_LAND = 4;
+}
+
+// Where it is and how it's moving, as of the provenance's source_update_time.
+message Location {
+  Position position = 1;
+  // Degrees clockwise from true north.
+  double heading_deg = 2;
+  double speed_mps = 3;
+}
+
+// An asset's health: whether we're hearing it, its roll-up, and each subsystem.
+message Health {
+  ConnectionStatus connection_status = 1;
+  // The worst of the components, or OFFLINE when the link is down.
+  HealthStatus status = 2;
+  repeated ComponentHealth components = 3;
+}
+
+// Set by the receiving node, not the asset: online on each update, offline after a timeout.
+enum ConnectionStatus {
+  CONNECTION_STATUS_UNSPECIFIED = 0;
+  CONNECTION_STATUS_ONLINE = 1;
+  CONNECTION_STATUS_OFFLINE = 2;
+}
+
+enum HealthStatus {
+  HEALTH_STATUS_UNSPECIFIED = 0;
+  HEALTH_STATUS_HEALTHY = 1;
+  HEALTH_STATUS_WARN = 2;
+  HEALTH_STATUS_FAIL = 3;
+  // Not known to be broken: we just aren't hearing it.
+  HEALTH_STATUS_OFFLINE = 4;
+}
+
+// One subsystem, such as the battery or the datalink.
+message ComponentHealth {
+  string id = 1;
+  string name = 2;
+  HealthStatus health = 3;
+  // Why it isn't healthy, short enough for a row. Empty when it is.
+  string message = 4;
+}
+
+message PowerState {
+  // 0 to 100.
+  double percent_remaining = 1;
+  // At the rate it's using power now.
+  double runtime_s = 2;
+}
+
+message Sensors {
+  repeated Sensor sensors = 1;
+}
+
+message Sensor {
+  string sensor_id = 1;
+  string name = 2;
+  SensorType type = 3;
+  OperationalState operational_state = 4;
+  FieldOfView field_of_view = 5;
+}
+
+enum SensorType {
+  SENSOR_TYPE_UNSPECIFIED = 0;
+  SENSOR_TYPE_CAMERA = 1;
+  SENSOR_TYPE_RADAR = 2;
+}
+
+enum OperationalState {
+  OPERATIONAL_STATE_UNSPECIFIED = 0;
+  OPERATIONAL_STATE_OPERATIONAL = 1;
+  // Working at reduced range.
+  OPERATIONAL_STATE_DEGRADED = 2;
+  // Producing nothing.
+  OPERATIONAL_STATE_OFF = 3;
+}
+
+// The ground a sensor covers: a wedge range_m out, half_angle_deg either side of heading_deg.
+message FieldOfView {
+  // How far it sees in its current state; 0 when off.
+  double range_m = 1;
+  // How far it sees when fully working.
+  double max_range_m = 2;
+  // 180 is all the way round.
+  double half_angle_deg = 3;
+  double heading_deg = 4;
+}
+
+// What sensing knows about a track.
+message Tracked {
+  // Confidence, 0 to 15.
+  uint32 quality = 1;
+  // Updates on which at least one sensor saw it.
+  uint32 sensor_hits = 2;
+  google.protobuf.Timestamp first_seen_time = 3;
+  google.protobuf.Timestamp last_measurement_time = 4;
+  // Entity ids of the assets whose sensors hold it now. Empty when lost.
+  repeated string tracked_by = 5;
+}
+
+message Overrides {
+  repeated Override overrides = 1;
+}
+
+// An operator's correction to a field the source owns, such as a track's disposition. It survives
+// the source's next publish, which is what keeps a classification from being stamped back out.
+message Override {
+  // The corrected field, as a path from the entity: "mil_view.disposition".
+  string field_path = 1;
+  // Who made the correction and when.
+  Provenance provenance = 2;
+}

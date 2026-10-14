@@ -53,13 +53,15 @@ Nothing visible changes in the app. What ships is the contract that phase 2 (the
 *As built:* Buf 1.73 from npm. `npm run lint` runs lint and the format check together. No remote dependencies:
 the well-known types (`Timestamp`) are built into Buf.
 
-### Step 2 — Entities: assets and tracks
+### Step 2 — Entities: assets and tracks ✅
 
 - `entity.proto`: `Entity` and the components an asset and a track use: `Ontology`, `Aliases`, `MilView`,
   `Location`, `Health` (connection, roll-up, components), `PowerState`, `Sensors`, `Tracked`, `Overrides`,
   `TaskCatalog`.
 
 *Done when:* every field on `Asset` and `Track` that an operator can see has a home, and lint passes.
+
+*As built:* `entity.proto`: `Entity` with a header (id, liveness, expiry, provenance) and components numbered from 10. An asset's kind travels as `mil_view.environment` (air, surface, land); a track's platform as `ontology.platform_type`. A sensor's field of view carries both its current and its full range, so a degraded sensor still says what it would reach. `lastHeard` is the provenance's `source_update_time`, not a field of its own. Simulation state (`status`, `anchor`) stays out.
 
 ### Step 3 — Zones and alerts
 
