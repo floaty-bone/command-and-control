@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 1 (schemas) is done. Next: phase 2, the node core on one node — plan to write.
+**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Step 1 done; next: step 2, entity store.
 
 ---
 
@@ -26,6 +26,20 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
+## Node core, phase 2 — One node 🔨
+
+The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Crate, schema and the API envelope | ✅ | — |
+| 2 | Entity store | | |
+| 3 | Task manager | | |
+| 4 | The WebSocket API | | |
+| 5 | Persistence | | |
+| 6 | The simulator as a workload | | |
+| 7 | The browser on the stream | | |
+
 ## Node core, phase 1 — Schemas ✅
 
 The data model as Protobuf in `proto/`, checked by Buf. `npm run lint` and `npm run breaking` in `proto/`;
@@ -39,7 +53,7 @@ The data model as Protobuf in `proto/`, checked by Buf. `npm run lint` and `npm 
 | 3 | Zones and alerts | ✅ | `de7e751` |
 | 4 | Tasks | ✅ | `5058831` |
 | 5 | TypeScript generation | ✅ | `e192148` |
-| 6 | Round trip and the breaking check | ✅ | — |
+| 6 | Round trip and the breaking check | ✅ | `a7475a7` |
 
 ## Item 4 — Asset health ✅
 

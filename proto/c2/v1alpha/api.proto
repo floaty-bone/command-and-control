@@ -1,0 +1,156 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "c2/v1alpha/alert.proto";
+import "c2/v1alpha/common.proto";
+import "c2/v1alpha/entity.proto";
+import "c2/v1alpha/task.proto";
+
+// The node's client API: one WebSocket per client, a ClientMessage per binary frame up and a
+// ServerMessage per frame down. The browser and workloads such as the simulator use the same API;
+// what a client may do depends on the role it says hello with.
+
+message ClientMessage {
+  // Echoed in the Accepted or Rejected reply, so a client can match answers to requests.
+  string request_id = 1;
+  oneof body {
+    Hello hello = 2;
+    Subscribe subscribe = 3;
+    PublishEntity publish_entity = 4;
+    DeleteEntity delete_entity = 5;
+    OverrideEntity override_entity = 6;
+    CreateTask create_task = 7;
+    CancelTask cancel_task = 8;
+    UpdateTask update_task = 9;
+    PublishAlert publish_alert = 10;
+    AcknowledgeAlert acknowledge_alert = 11;
+  }
+}
+
+message ServerMessage {
+  oneof body {
+    Welcome welcome = 1;
+    EntityEvent entity_event = 2;
+    TaskEvent task_event = 3;
+    AlertEvent alert_event = 4;
+    Heartbeat heartbeat = 5;
+    Accepted accepted = 6;
+    Rejected rejected = 7;
+  }
+}
+
+// The first message on a connection.
+message Hello {
+  ClientRole role = 1;
+  // For logs: "browser", "sim".
+  string name = 2;
+}
+
+enum ClientRole {
+  CLIENT_ROLE_UNSPECIFIED = 0;
+  // A person: draws zones, classifies tracks, gives and stops orders, acknowledges alerts.
+  CLIENT_ROLE_OPERATOR = 1;
+  // A process on the node: publishes entities and alerts, and carries out tasks as the agent.
+  CLIENT_ROLE_WORKLOAD = 2;
+}
+
+// What the client wants to receive. Sending another replaces the last. Everything that matches
+// arrives first as PREEXISTING, then as it changes.
+message Subscribe {
+  // Entities with these templates; empty for all.
+  repeated Template templates = 1;
+  // Only these components on each entity, by field name ("location", "health"); empty for all.
+  repeated string components = 2;
+  // At most one update per entity in this many milliseconds; 0 for every update.
+  uint32 rate_limit_ms = 3;
+  bool tasks = 4;
+  bool alerts = 5;
+}
+
+// Create or update an entity this client owns.
+message PublishEntity {
+  Entity entity = 1;
+}
+
+message DeleteEntity {
+  string entity_id = 1;
+}
+
+// An operator's correction to a field another client owns. `value` carries the field at
+// `field_path`, such as an entity whose mil_view.disposition is the new classification.
+message OverrideEntity {
+  string entity_id = 1;
+  string field_path = 2;
+  Entity value = 3;
+}
+
+message CreateTask {
+  string assignee_id = 1;
+  TaskSpec spec = 2;
+}
+
+// Ask the assignee to stop. It may accept or refuse, and answers through UpdateTask.
+message CancelTask {
+  string task_id = 1;
+}
+
+// The agent's report of where a task has got to. Refused if its status_version isn't newer than
+// the node's, or the task already ended.
+message UpdateTask {
+  Task task = 1;
+}
+
+message PublishAlert {
+  Alert alert = 1;
+}
+
+message AcknowledgeAlert {
+  string alert_id = 1;
+}
+
+message Welcome {
+  string node_id = 1;
+  Hlc time = 2;
+}
+
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  // Already there when the subscription started.
+  EVENT_TYPE_PREEXISTING = 1;
+  EVENT_TYPE_CREATED = 2;
+  EVENT_TYPE_UPDATE = 3;
+  // Gone, or no longer matches the subscription: the client just drops it.
+  EVENT_TYPE_DELETED = 4;
+}
+
+message EntityEvent {
+  EventType type = 1;
+  Entity entity = 2;
+}
+
+message TaskEvent {
+  EventType type = 1;
+  Task task = 2;
+}
+
+message AlertEvent {
+  EventType type = 1;
+  Alert alert = 2;
+}
+
+// Every 5 seconds. A client that misses two treats the link as dead and reconnects.
+message Heartbeat {
+  Hlc time = 1;
+}
+
+message Accepted {
+  string request_id = 1;
+  // The id of what was created, such as a new task's.
+  string id = 2;
+}
+
+message Rejected {
+  string request_id = 1;
+  string reason = 2;
+}

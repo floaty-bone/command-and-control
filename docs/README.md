@@ -19,6 +19,7 @@ One per roadmap item, with step-by-step detail. Status lives in [PROGRESS.md](./
 | 3. Tasking vocabulary | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) |
 | 4. Asset health | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) |
 | Node core 1. Schemas | [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) |
+| Node core 2. One node | [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md) |
 
 ## Reference
 
