@@ -1,7 +1,7 @@
 import type { Asset } from './assets'
 import type { Contact, Platform } from './contacts'
 import type { Disposition } from './disposition'
-import { metresBetween } from './geo'
+import { covers } from './sensors'
 
 /**
  * Something the fleet has sensed — Lattice's `TEMPLATE_TRACK`. A track is not under our control
@@ -70,8 +70,10 @@ export const classify = (tracks: Track[], id: string, disposition: Disposition, 
  * Tracks of contacts nobody can see keep their last known position, with `trackedBy` emptied and
  * quality draining, until they go unseen for `DROP_S` and are dropped.
  *
- * Range is horizontal distance only. The sensors are notional discs (`Asset.sensorRange`), and
- * every contact here is within a few hundred metres of the ground, so slant range adds nothing.
+ * Each asset sees what its sensor's field of view covers (`covers`): a disc under an aircraft, a
+ * wedge ahead of a vehicle, shorter when degraded and nothing when off. Range is horizontal
+ * distance only: every contact here is within a few hundred metres of the ground, so slant range
+ * adds nothing.
  */
 export function sense(
   tracks: Track[],
@@ -86,7 +88,7 @@ export function sense(
 
   for (const c of contacts) {
     const trackedBy = assets
-      .filter((a) => metresBetween(a.lat, a.lon, c.lat, c.lon) <= a.sensorRange)
+      .filter((a) => covers(a, c.lat, c.lon))
       .map((a) => a.id)
     const existing = byContact.get(c.id)
     if (!trackedBy.length) {

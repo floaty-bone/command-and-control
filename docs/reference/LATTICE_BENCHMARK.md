@@ -458,13 +458,13 @@ These are the operator-facing behaviours the guides show or imply:
 | E7 | Geo-entities: point, line, polygon, ellipse, ellipsoid | `TEMPLATE_GEO`, `geoShape` | 🟡 polygon + circle, drawn by the operator |
 | E8 | Control areas: keep-in, keep-out, loiter, ditch; hazard/engagement/bullseye/landing zone | `geoDetails` | 🟡 keep-in, keep-out, loiter + watch, with breach alerts |
 | E9 | Entity expiry / staleness and delete handling | `expiryTime`, `isLive`, events | ✅ tracks stale at 5 s, drop at 30 s |
-| E10 | Online/offline connection status (1 min timeout) | `health.connectionStatus` | ❌ |
-| E11 | Health roll-up plus per-component health | `health.healthStatus`, `components` | 🟡 active/idle/alert only |
-| E12 | Active alerts (advisory / caution / warning) | `health.activeAlerts` | 🟡 three-level zone alerts with acknowledge; no asset-health alerts yet |
-| E13 | Power: percentage, runtime-to-empty, voltage | `powerState` | 🟡 battery % only |
+| E10 | Online/offline connection status (1 min timeout) | `health.connectionStatus` | ✅ 60 s timeout, last heard, orders refused |
+| E11 | Health roll-up plus per-component health | `health.healthStatus`, `components` | ✅ battery, datalink, sensor, mobility |
+| E12 | Active alerts (advisory / caution / warning) | `health.activeAlerts` | ✅ zone and asset-health alerts, three levels, acknowledge |
+| E13 | Power: percentage, runtime-to-empty, voltage | `powerState` | 🟡 battery % and runtime; no voltage |
 | E14 | Fuel and munitions | `supplies` | ❌ |
-| E15 | Sensor list with type and operational state | `sensors` | ❌ |
-| E16 | Sensor field-of-view frustums (search/track modes) | `sensors[].fieldsOfView` | 🟡 `sensorRange` value only |
+| E15 | Sensor list with type and operational state | `sensors` | ✅ one sensor per asset: operational / degraded / off |
+| E16 | Sensor field-of-view frustums (search/track modes) | `sensors[].fieldsOfView` | 🟡 ground disc or wedge that drives sensing; no modes |
 | E17 | Range rings | `visualDetails.rangeRings` | ❌ |
 | E18 | Location uncertainty ellipses | `locationUncertainty` | ❌ |
 | E19 | Velocity / attitude vectors | `velocityEnu`, `attitudeEnu` | 🟡 heading only |
@@ -521,11 +521,11 @@ These are the operator-facing behaviours the guides show or imply:
 | O2 | File attachments on entities (manifests, plans) | Objects + `media` | ❌ |
 | O3 | Object explorer | Object Explorer | ❌ |
 | P1 | Real-time push updates (stream with heartbeat, reconnect) | StreamEntities / StreamTasks | 🟡 local simulation tick |
-| P2 | Connection / data-link health indicator | Heartbeats | 🟡 static "Live" badge |
+| P2 | Connection / data-link health indicator | Heartbeats | ✅ top bar counts links down |
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | ❌ |
 | P4 | Auth, TLS, retries, schema registry | §6 | — |
 
-**Tally:** ✅ 13 · 🟡 20 · ❌ 31 of 64 operator-relevant features (✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
+**Tally:** ✅ 18 · 🟡 17 · ❌ 29 of 64 operator-relevant features (✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 
@@ -538,7 +538,7 @@ Grouped so each step builds on the last, and ordered by how much each makes the 
 2. ✅ **Zones** (E7, E8) — done, see [ZONES_PLAN.md](../plans/ZONES_PLAN.md). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
 3. ✅ **Real tasking vocabulary** (T3, T4, T5, T6, T7, T9). A per-asset catalog with Investigate track, Orbit, Grid
    search and Return to base; cancel with accept/reject; failure reasons. Done, see [TASKING_PLAN.md](../plans/TASKING_PLAN.md).
-4. **Asset health done properly** (E10–E13, E15, E16, P2). Online/offline, component health, three-level alerts,
+4. ✅ **Asset health done properly** (E10–E13, E15, E16, P2) — done, see [HEALTH_PLAN.md](../plans/HEALTH_PLAN.md). Online/offline, component health, three-level alerts,
    power runtime, and real sensor FOV cones on the map.
 5. **Operator decisions on tracks** (E24, E34, E21, E36, E37). Mark as threat or re-classify, merge/split tracks,
    search and filter the picture.

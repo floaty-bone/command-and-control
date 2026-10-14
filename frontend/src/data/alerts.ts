@@ -1,4 +1,4 @@
-import { LINK_TIMEOUT_S, type Asset } from './assets'
+import { LINK_TIMEOUT_S, LOW_BATTERY, type Asset } from './assets'
 import { BATTERY_FAIL, BATTERY_WARN } from './health'
 import { DISPOSITION_LABEL, type Disposition } from './disposition'
 import type { Track } from './tracks'
@@ -83,9 +83,6 @@ const WATCH_LEVEL: Partial<Record<Disposition, AlertLevel>> = {
 /** The key an alert is matched on from one tick to the next: its zone (or health) and its subject. */
 const keyOf = (zoneId: string | null, subjectId: string) => `${zoneId ?? 'health'}|${subjectId}`
 
-/** Below this the asset accepts only an order to come home (the refusal rule in tasking). */
-const REFUSES_BELOW = 25
-
 /** Every rule being broken right now, keyed by zone and subject. */
 function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
   const found = new Map<string, Pick<Alert, 'level' | 'zoneId' | 'subjectId' | 'subject' | 'rule' | 'detail'>>()
@@ -125,7 +122,7 @@ function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
     // operator has to deal with is that nobody is talking to it.
     if (a.link === 'offline') health('caution', 'Link down', `no contact for over ${LINK_TIMEOUT_S} s`)
     else if (a.battery < BATTERY_FAIL) health('warning', 'Battery critical', `battery below ${BATTERY_FAIL}%: failed`)
-    else if (a.battery < REFUSES_BELOW) health('caution', 'Battery low', `battery below ${REFUSES_BELOW}%: return to base only`)
+    else if (a.battery < LOW_BATTERY) health('caution', 'Battery low', `battery below ${LOW_BATTERY}%: return to base only, sensor degraded`)
     else if (a.battery < BATTERY_WARN) health('advisory', 'Battery running down', `battery below ${BATTERY_WARN}%`)
   }
   return found

@@ -1,4 +1,5 @@
 import type { Asset } from './assets'
+import { sensorOf } from './sensors'
 
 /**
  * Lattice's `healthStatus`, without NOT_READY: fine, degraded, not usable, or not in contact.
@@ -30,9 +31,9 @@ export const BATTERY_FAIL = 15
 const RANK: Record<Health, number> = { healthy: 0, warn: 1, fail: 2, offline: 3 }
 
 /**
- * The asset's components, worked out from its state. Sensor and Mobility have nothing that can go
- * wrong yet (sensors arrive in step 5), so they read healthy; they're listed anyway so the panel
- * already has the shape it will keep.
+ * The asset's components, worked out from its state. The sensor warns when it has been degraded to
+ * save power; Mobility has nothing that can go wrong yet, and is listed so the panel already has
+ * the shape it will keep.
  *
  * While the link is down the Datalink component carries it; the rest keep reporting the last thing
  * they said, which is all anyone has.
@@ -50,9 +51,16 @@ export function componentsOf(asset: Asset): Component[] {
     asset.link === 'offline'
       ? { id: 'datalink', name: 'Datalink', health: 'offline', message: 'No contact' }
       : { id: 'datalink', name: 'Datalink', health: 'healthy', message: '' },
-    { id: 'sensor', name: 'Sensor', health: 'healthy', message: '' },
+    sensorComponent(asset),
     { id: 'mobility', name: 'Mobility', health: 'healthy', message: '' },
   ]
+}
+
+function sensorComponent(asset: Asset): Component {
+  const { state } = sensorOf(asset)
+  if (state === 'off') return { id: 'sensor', name: 'Sensor', health: 'offline', message: 'No data' }
+  if (state === 'degraded') return { id: 'sensor', name: 'Sensor', health: 'warn', message: 'Degraded: low power' }
+  return { id: 'sensor', name: 'Sensor', health: 'healthy', message: '' }
 }
 
 /** The roll-up: offline if the link is down, otherwise the worst of the components. */

@@ -49,6 +49,12 @@ export const INITIAL_ASSETS: Asset[] = [
 export const KIND_LABEL: Record<AssetKind, string> = { air: 'Air', sea: 'Sea', ground: 'Ground' }
 export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idle: 'Idle', alert: 'Alert' }
 
+/**
+ * Below this battery an asset keeps what's left for getting home: it accepts only Return to base,
+ * and sheds its sensor to reduced range. One line, so the refusal, the alert and the sensor agree.
+ */
+export const LOW_BATTERY = 25
+
 /** Speed to get a standing asset moving when it is given somewhere to be. */
 export const CRUISE_KNOTS: Record<AssetKind, number> = { air: 100, sea: 20, ground: 25 }
 
@@ -80,6 +86,13 @@ export function formatRuntime(seconds: number): string {
  * link is down, only that nothing has arrived for a while.
  */
 export const LINK_TIMEOUT_S = 60
+
+/**
+ * Silence this long and the asset is quiet: its figures are shown as last-known and its sensor
+ * coverage is no longer drawn, well before the formal timeout above. Two seconds is a couple of
+ * missed updates, past any jitter in a link that is still up.
+ */
+export const QUIET_S = 2
 
 /**
  * Scripted radio silence in the demo: FOXTROT-6 goes quiet 90 seconds in, for two minutes — long

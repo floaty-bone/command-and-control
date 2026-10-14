@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { formatRuntime, KIND_LABEL, runtimeS, type Asset } from '../data/assets'
+import { formatRuntime, KIND_LABEL, QUIET_S, runtimeS, type Asset } from '../data/assets'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
 import { componentsOf, HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
+import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
 import { ago } from '../data/tracks'
 import TaskGlyph from './TaskGlyph'
 import './DetailPanel.css'
@@ -46,7 +47,7 @@ export default function DetailPanel({ asset, time, task, failure, picking, onOrd
   ]
   // The moment it stops reporting, everything above is last-known, and how old it is is the thing
   // to read first — a minute before the link formally times out, which is when it matters most.
-  if (time - asset.lastHeard >= 2) rows.unshift(['Last heard', ago(time, asset.lastHeard), offline ? 'warn' : undefined])
+  if (time - asset.lastHeard >= QUIET_S) rows.unshift(['Last heard', ago(time, asset.lastHeard), offline ? 'warn' : undefined])
   if (task) {
     rows.push(['Order', TASK_DEFS[task.spec.type].label])
     const target = targetLabel(task.spec)
@@ -90,6 +91,19 @@ export default function DetailPanel({ asset, time, task, failure, picking, onOrd
             <dt>{c.name}</dt>
             <dd className={`mono${c.health === 'healthy' ? '' : ' inspector__value--warn'}`}>
               {c.health === 'healthy' ? HEALTH_LABEL.healthy : c.message}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <dl className="inspector__rows">
+        <div className="inspector__row">
+          <dt className="section-label">Sensors</dt>
+        </div>
+        {[sensorOf(asset)].map((s) => (
+          <div key={s.id} className="inspector__row">
+            <dt>{s.name}</dt>
+            <dd className={`mono${s.state === 'operational' ? '' : ' inspector__value--warn'}`}>
+              {s.state === 'off' ? SENSOR_STATE_LABEL.off : `${SENSOR_STATE_LABEL[s.state]} · ${(s.rangeM / 1000).toFixed(1)} km`}
             </dd>
           </div>
         ))}

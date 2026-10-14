@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Roadmap item 4, asset health. Steps 1–4 done; next: step 5, sensors and field of view.
+**Now:** Roadmap item 4, asset health, is done. Next: the node core (ARCHITECTURE.md §14, phases 1–2), then roadmap item 5.
 
 ---
 
@@ -17,25 +17,25 @@ The target architecture — nodes, the mesh, the data model and how we diverge f
 | 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./plans/ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
 | 2 | Zones and breach alerts | [ZONES_PLAN.md](./plans/ZONES_PLAN.md) | ✅ Done (6/6) |
 | 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) | ✅ Done (6/6) |
-| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) | 🔨 In progress (3/6) |
+| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) | ✅ Done (6/6) |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
 | 6 | Media (thumbnails, live video) | — | Not started |
 | 7 | Connect to Lattice Sandboxes | — | Not started |
 
-Benchmark scorecard: **✅ 13 · 🟡 20 · ❌ 31** of 64 (as of roadmap item 3).
+Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4).
 
 ---
 
-## Item 4 — Asset health 🔨
+## Item 4 — Asset health ✅
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Battery that drains, with runtime | ✅ | `2ab20b8` |
 | 2 | Components and the health roll-up | ✅ | `12f3d15` |
 | 3 | Health alerts | ✅ | `ba0fb4b` |
-| 4 | Online and offline | ✅ | — |
-| 5 | Sensors and field of view | | |
-| 6 | Persistence, polish, scorecard | | |
+| 4 | Online and offline | ✅ | `da3603c` |
+| 5 | Sensors and field of view | ✅ | — |
+| 6 | Persistence, polish, scorecard | ✅ | — |
 
 ## Item 3 — Tasking ✅
 
@@ -77,7 +77,7 @@ scorecard update (`603e265`).
 
 ## Known issues and notes
 
-- **`npm run build` fails** on three pre-existing type errors: `disableDepthTestDistance` on polylines in
+- **`npm run build` fails** on six pre-existing type errors: `disableDepthTestDistance` on polylines in
   `MapView.tsx`, which the Cesium typings don't declare. Runtime is fine and lint is clean; the dev server works.
 - **Fixed (item 3 step 1): untasked assets drove off forever**, leaving keep-in Cautions that never cleared. Now
   vehicles stop and aircraft circle when they run out of orders.
@@ -179,6 +179,15 @@ scorecard update (`603e265`).
   "Last heard" from the first quiet tick and stops quoting a battery runtime it can no longer project. The map draws
   it in the secondary grey rather than a disposition colour, orders are refused with "Link down", and the top bar's
   Live badge becomes "1 link down". See docs/plans/HEALTH_PLAN.md.
+- **Sensors and field of view (item 4 steps 5–6).** Each asset has one sensor (`data/sensors.ts`): an EO/IR turret
+  that sees the disc of ground under an aircraft, a forward camera that sees a 90° wedge ahead of a vehicle. Below
+  25% battery it is Degraded (60% range), and Off once the link times out. Sensing uses the same shape the map
+  draws, so a track is only ever held by a sensor that covers it. The selected asset's field of view is drawn on the
+  ground under it, flattened by the camera's pitch, fainter when degraded, and gone once the asset is quiet. The
+  asset panel lists the sensor with its state and range. The 25% line is one constant (`LOW_BATTERY`) shared by
+  tasking, alerts and the sensor.
+- **Health restarts with the demo.** Battery, links and sensors are simulation state, so a reload starts them
+  over; only zones are saved.
 - **Right-click menus and compact side panels.** Every row in the Assets, Tracks, Zones, Alerts and Tasks
   tabs, and every marker or zone on the map, opens a context menu (`ContextMenu.tsx`, built per target in
   `lib/menus.ts`): an asset's catalog and Stop, a track's classification and the nearest capable assets to

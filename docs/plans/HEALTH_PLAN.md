@@ -132,7 +132,7 @@ Datalink "No contact", the battery without a runtime, "1 link down" in the top b
 report, and the link coming back on its own. Two things are headless-only so far: the refused order's reason as it
 reads in the panel, and the grey asset symbol on the map.
 
-### Step 5 — Sensors and field of view
+### Step 5 — Sensors and field of view ✅
 
 - Each asset lists its sensors with type and state (Operational, Degraded, Off) in the asset panel.
 - On the map, an aircraft's sensor is a cone of ground under it instead of a bare disc, and a ground vehicle's is a
@@ -142,13 +142,37 @@ reads in the panel, and the grey asset symbol on the map.
 *Done when:* the sensor shape matches what is actually sensed, and taking a link down visibly empties its cone's
 tracks.
 
-### Step 6 — Persistence, polish, scorecard
+*As built:* `data/sensors.ts`. `sensorOf` works out each asset's one sensor from its state: an **EO/IR turret** on
+aircraft that sees the disc of ground under it, a **forward camera** on vehicles that sees a 90° wedge ahead, a
+**surface radar** on vessels that sees all round. It is Degraded below 25% battery (60% of its range) and Off once
+the link times out. `covers` is the one test of what a sensor sees, and `sense` now uses it, so the map and the
+track picture can't disagree. The 25% line is one constant, `LOW_BATTERY` in `data/assets.ts`, shared by the
+tasking refusal, the Caution alert and the sensor. The asset panel gets a Sensors section ("EO/IR turret ·
+Operational · 2.0 km", warn-tinted when degraded or off) and the Health section's Sensor row reads "Degraded: low
+power" or "No data". On the map the selected asset's field of view is laid on the ground: an aircraft's disc sits
+under it rather than at its altitude, and every shape is flattened by the camera's pitch so it lies on the terrain.
+A degraded sensor is drawn fainter, and a quiet asset (`QUIET_S`, 2 s without an update, the same threshold as the
+panel's "Last heard") draws no coverage at all, so its shape goes the moment its tracks start ageing.
+
+*Verified:* headless over 400 s — no track was ever held by an asset whose field of view didn't cover it, 821
+contact-ticks fell inside a vehicle's range but outside its wedge and were correctly not sensed, ECHO-5 (23%) read
+Degraded at 360 m from the first tick, and FOXTROT-6 let go of TRK-002 the tick it went quiet, read Off at the
+timeout and picked the track up again after it came back. In the browser: ALPHA-1's disc on the ground under it,
+CHARLIE-3's and FOXTROT-6's wedges pointing along their routes, ECHO-5's shorter and fainter wedge with a track just
+outside it unheld, the Sensors row in the panel, and FOXTROT-6's wedge gone once it went quiet.
+
+### Step 6 — Persistence, polish, scorecard ✅
 
 - Decide what a reload keeps. Zones are saved already; health is simulation state and restarts with the demo, which
   is noted in PROGRESS.md.
 - A pass over wording and colours so health, zones and tasks read as one system, and the scorecard updated.
 
 *Done when:* the scorecard reads true and nothing in the three alert sources looks different from the others.
+
+*As built:* health stays simulation state and restarts with the demo; only zones are saved (noted in PROGRESS.md).
+The three 25% rules now read off one constant, and the battery Caution says what the line means in full: "battery
+below 25%: return to base only, sensor degraded". Sensor states take their tint from the same warn colour as
+components and alerts. Scorecard: E10, E11, E12, E15 and P2 to ✅; E13 and E16 stay 🟡 with what's missing named.
 
 ---
 

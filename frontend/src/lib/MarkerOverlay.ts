@@ -64,15 +64,29 @@ export interface ProjectedMarker {
   heading: number
   color: number
   selected: boolean
-  /** Sensor pickup radius, in screen pixels at this marker's position; only drawn when selected. */
+  /** Where the sensor's field of view is centred on screen: the ground under the asset. */
+  fovX: number
+  fovY: number
+  /** Sensor range in screen pixels at that point, 0 for no coverage; only drawn when selected. */
   rangePx: number
+  /** Field of view either side of the heading, in degrees; 180 is all the way round. */
+  halfAngleDeg: number
+  /** A degraded sensor, drawn fainter than a working one. */
+  dim: boolean
+  /** How much shorter than wide a circle on the ground looks from the camera's pitch. */
+  squash: number
 }
 
 interface MarkerObjects {
   group: THREE.Group
-  /** The cone's outline: the two edges and the arc between them. */
+  /** The field of view, laid on the ground: scaled to range and flattened by the camera's pitch. */
+  fov: THREE.Group
+  /** Turns the shape to the heading, inside the flattening, so it turns as the ground would. */
+  spin: THREE.Group
+  /** The outline: the two edges and the arc between them, or just the rim when it sees all round. */
   edge: THREE.LineLoop
   cone: THREE.Mesh
+  halfAngleDeg: number | null
   dot: THREE.Mesh
   cage: THREE.Mesh
 }
@@ -81,7 +95,7 @@ interface MarkerObjects {
  * Transparent Three.js layer drawn on top of the Cesium globe. Markers are
  * positioned in screen space from Cesium's projection each frame. The aircraft
  * body itself is a real 3D Cesium entity (see MapView); this layer only draws
- * the ground-plane sensor footprint, a click target dot, and the selection cage.
+ * the ground-plane sensor field of view, a click target dot, and the selection cage.
  */
 export class MarkerOverlay {
   private renderer: THREE.WebGLRenderer
@@ -92,24 +106,37 @@ export class MarkerOverlay {
   private height = 1
 
   private dotGeo = new THREE.CircleGeometry(4, 24)
-  // Unit-radius sensor cone (60° field of view, nose-forward), scaled per-marker by the sensor's
-  // pixel radius at render time: a faint fill, and its outline as a line, not a mesh band: a
-  // band is a fixed fraction of the radius, so zoomed in it swelled into a thick soft stripe.
+  // Unit-radius field-of-view shapes (nose-forward), one per half angle, scaled per marker by the
+  // sensor's pixel radius at render time: a faint fill, and its outline as a line, not a mesh band:
+  // a band is a fixed fraction of the radius, so zoomed in it swelled into a thick soft stripe.
   // A line stays one pixel at any size.
-  private coneGeo = (() => {
+  private fovGeo = new Map<number, { cone: THREE.ShapeGeometry; edge: THREE.BufferGeometry }>()
+  private fovShape(halfAngleDeg: number) {
+    const cached = this.fovGeo.get(halfAngleDeg)
+    if (cached) return cached
+    const round = halfAngleDeg >= 180
+    const half = THREE.MathUtils.degToRad(Math.min(halfAngleDeg, 180))
+    const from = Math.PI / 2 - half
     const s = new THREE.Shape()
-    s.moveTo(0, 0)
-    s.absarc(0, 0, 1, Math.PI / 2 - Math.PI / 6, Math.PI / 2 + Math.PI / 6, false)
-    s.closePath()
-    return new THREE.ShapeGeometry(s)
-  })()
-  private edgeGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(0, 0, 0),
-    ...Array.from({ length: 25 }, (_, i) => {
-      const a = Math.PI / 2 - Math.PI / 6 + (i / 24) * (Math.PI / 3)
+    if (round) s.absarc(0, 0, 1, 0, Math.PI * 2, false)
+    else {
+      s.moveTo(0, 0)
+      s.absarc(0, 0, 1, from, Math.PI / 2 + half, false)
+      s.closePath()
+    }
+    const steps = round ? 96 : Math.max(8, Math.round((halfAngleDeg / 180) * 96))
+    const arc = Array.from({ length: steps + (round ? 0 : 1) }, (_, i) => {
+      const a = from + (i / steps) * 2 * half
       return new THREE.Vector3(Math.cos(a), Math.sin(a), 0)
-    }),
-  ])
+    })
+    const geo = {
+      cone: new THREE.ShapeGeometry(s, round ? 48 : 12),
+      // A wedge's outline runs out from the centre and back; a full circle is just its rim.
+      edge: new THREE.BufferGeometry().setFromPoints(round ? arc : [new THREE.Vector3(0, 0, 0), ...arc]),
+    }
+    this.fovGeo.set(halfAngleDeg, geo)
+    return geo
+  }
   private cageGeo = new THREE.OctahedronGeometry(14)
 
   private tracks = new Map<string, TrackObjects>()
@@ -140,20 +167,22 @@ export class MarkerOverlay {
 
   private create(): MarkerObjects {
     const group = new THREE.Group()
-    const edge = new THREE.LineLoop(this.edgeGeo, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 }))
-    const cone = new THREE.Mesh(
-      this.coneGeo,
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.12 }),
-    )
+    const fov = new THREE.Group()
+    const spin = new THREE.Group()
+    const edge = new THREE.LineLoop(undefined, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 }))
+    const cone = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.12 }))
     const dot = new THREE.Mesh(this.dotGeo, new THREE.MeshBasicMaterial())
     const cage = new THREE.Mesh(
       this.cageGeo,
       new THREE.MeshBasicMaterial({ color: COLORS.accent, wireframe: true }),
     )
-    // Render order: sensor cone under the click-target dot, selection cage on top.
-    group.add(edge, cone, dot, cage)
-    this.scene.add(group)
-    return { group, edge, cone, dot, cage }
+    // Render order: field of view under the click-target dot, selection cage on top. The field of
+    // view is its own group, since it sits on the ground rather than at the asset.
+    spin.add(edge, cone)
+    fov.add(spin)
+    group.add(dot, cage)
+    this.scene.add(fov, group)
+    return { group, fov, spin, edge, cone, dot, cage, halfAngleDeg: null }
   }
 
   update(items: ProjectedMarker[], time: number) {
@@ -169,17 +198,25 @@ export class MarkerOverlay {
       ;(o.dot.material as THREE.MeshBasicMaterial).color.setHex(m.color)
       ;(o.edge.material as THREE.LineBasicMaterial).color.setHex(m.color)
       ;(o.cone.material as THREE.MeshBasicMaterial).color.setHex(m.color)
-      o.cone.rotation.z = -THREE.MathUtils.degToRad(m.heading)
-      // The sensor cone is shown for the selected asset only: a fleet's worth of them is clutter,
+      // The field of view is shown for the selected asset only: a fleet's worth of them is clutter,
       // and the one the operator is looking at is the one whose coverage they want. Zoomed in, the
       // range is thousands of pixels: a translucent wash over the whole screen, which is pure
       // fill-rate and tells the operator nothing, so past a couple of screens' width it is skipped.
       const showRange = m.selected && m.rangePx > 0 && m.rangePx < 2 * Math.hypot(this.width, this.height)
-      o.edge.visible = showRange
-      o.cone.visible = showRange
-      o.edge.scale.setScalar(showRange ? m.rangePx : 0)
-      o.cone.scale.setScalar(showRange ? m.rangePx : 0)
-      o.edge.rotation.z = o.cone.rotation.z
+      o.fov.visible = showRange
+      if (showRange) {
+        if (o.halfAngleDeg !== m.halfAngleDeg) {
+          const geo = this.fovShape(m.halfAngleDeg)
+          o.cone.geometry = geo.cone
+          o.edge.geometry = geo.edge
+          o.halfAngleDeg = m.halfAngleDeg
+        }
+        o.fov.position.set(m.fovX, this.height - m.fovY, 0)
+        o.fov.scale.set(m.rangePx, m.rangePx * m.squash, 1)
+        o.spin.rotation.z = -THREE.MathUtils.degToRad(m.heading)
+        ;(o.cone.material as THREE.MeshBasicMaterial).opacity = m.dim ? 0.05 : 0.12
+        ;(o.edge.material as THREE.LineBasicMaterial).opacity = m.dim ? 0.3 : 0.7
+      }
       o.cage.visible = m.selected
       o.cage.rotation.x = time * 0.8
       o.cage.rotation.y = time * 1.1
@@ -188,7 +225,9 @@ export class MarkerOverlay {
       o.group.visible = true
     }
     for (const [id, o] of this.markers) {
-      if (!seen.has(id)) o.group.visible = false
+      if (seen.has(id)) continue
+      o.group.visible = false
+      o.fov.visible = false
     }
   }
 
@@ -250,8 +289,10 @@ export class MarkerOverlay {
 
   dispose() {
     this.dotGeo.dispose()
-    this.coneGeo.dispose()
-    this.edgeGeo.dispose()
+    for (const g of this.fovGeo.values()) {
+      g.cone.dispose()
+      g.edge.dispose()
+    }
     this.cageGeo.dispose()
     this.tickGeo.dispose()
     for (const g of [...Object.values(this.frameGeo), ...Object.values(this.fillGeo)]) g.dispose()

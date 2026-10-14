@@ -1,5 +1,5 @@
 import { evaluate, type Alert } from './alerts'
-import { CRUISE_KNOTS, INITIAL_ASSETS, isSilent, stepAssets, type Asset, type AssetKind } from './assets'
+import { CRUISE_KNOTS, INITIAL_ASSETS, isSilent, LOW_BATTERY, stepAssets, type Asset, type AssetKind } from './assets'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { isAirborne } from './contacts'
@@ -107,9 +107,6 @@ export const canTarget = (type: TaskType, asset: Asset, track: Track) =>
 
 /** How close a ground vehicle closes on a track it investigates, inside its sensor range so it keeps it. */
 const STANDOFF_M = 250
-
-/** Below this a battery can carry only an order to come home. */
-export const LOW_BATTERY = 25
 
 /** Why an asset won't take this order, or null if it will. Judged by the asset, not the planner. */
 export function refusal(asset: Asset, spec: TaskSpec): string | null {

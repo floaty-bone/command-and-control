@@ -57,7 +57,8 @@ import {
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
-import type { Asset } from '../data/assets'
+import { QUIET_S, type Asset } from '../data/assets'
+import { sensorOf } from '../data/sensors'
 import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
 import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
@@ -585,30 +586,48 @@ export default function MapView({
       occluder.cameraPosition = camera.positionWC
       const items: ProjectedMarker[] = []
       projected = []
+      // The ground plane seen from this pitch: a circle on it shows as an ellipse this much
+      // shorter than it is wide.
+      const squash = Math.max(0.15, Math.abs(Math.sin(camera.pitch)))
       for (const a of assets) {
         const pos = Cartesian3.fromDegrees(a.lon, a.lat, heightOf(a), Ellipsoid.WGS84, scratch)
         if (!occluder.isPointVisible(pos)) continue
         const win = SceneTransforms.worldToWindowCoordinates(scene, pos, winScratch)
         if (!win) continue
-        boundsScratch.center = pos
+        const x = win.x
+        const y = win.y
+        // The field of view is ground the sensor covers, so it's drawn on the ground: under an
+        // aircraft rather than at its altitude, where it would float off its footprint.
+        const sensor = sensorOf(a)
+        const groundPos = Cartesian3.fromDegrees(a.lon, a.lat, grounds.get(a.id) ?? heightOf(a), Ellipsoid.WGS84, scratch)
+        const groundWin = SceneTransforms.worldToWindowCoordinates(scene, groundPos, winScratch)
+        boundsScratch.center = groundPos
         boundsScratch.radius = 0
         const metersPerPixel = camera.getPixelSize(
           boundsScratch,
           scene.drawingBufferWidth,
           scene.drawingBufferHeight,
         )
+        // A sensor we've stopped hearing from covers nothing we can see, from the first quiet
+        // tick: the tracks it held start ageing at once, and the shape goes with them.
+        const quiet = live.current.time - a.lastHeard >= QUIET_S
         items.push({
           id: a.id,
-          x: win.x,
-          y: win.y,
+          x,
+          y,
           // Relative to the screen, not to north: the cone points where the asset is facing
           // however the camera is turned.
           heading: a.heading - CesiumMath.toDegrees(camera.heading),
           color: assetColor(a),
           selected: a.id === selectedId,
-          rangePx: metersPerPixel > 0 ? a.sensorRange / metersPerPixel : 0,
+          fovX: groundWin?.x ?? x,
+          fovY: groundWin?.y ?? y,
+          rangePx: metersPerPixel > 0 && !quiet ? sensor.rangeM / metersPerPixel : 0,
+          halfAngleDeg: sensor.halfAngleDeg,
+          dim: sensor.state === 'degraded',
+          squash,
         })
-        projected.push({ id: a.id, x: win.x, y: win.y })
+        projected.push({ id: a.id, x, y })
       }
       const trackItems: ProjectedTrack[] = []
       for (const t of live.current.tracks) {
