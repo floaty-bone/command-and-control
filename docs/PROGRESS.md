@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Steps 1–5 done; next: step 6, the simulator as a workload (planned in detail, with three fixes to make first).
+**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Steps 1–5 done and reviewed; next: step 6, the simulator as a workload (planned in detail as parts 6a–6e).
 
 ---
 
@@ -36,7 +36,7 @@ The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./pl
 | 2 | Entity store | ✅ | `3b002fd` |
 | 3 | Task manager | ✅ | `c3f1847` |
 | 4 | The WebSocket API | ✅ | `78b7bd3` |
-| 5 | Persistence | ✅ | — |
+| 5 | Persistence | ✅ | `bb7540c` |
 | 6 | The simulator as a workload | | |
 | 7 | The browser on the stream | | |
 

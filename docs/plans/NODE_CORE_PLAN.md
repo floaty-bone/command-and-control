@@ -193,7 +193,7 @@ disconnects.
 *Reviewed:* 31 tests pass (22 unit, 8 API, 1 schema), clippy and fmt clean, matches the plan. One `select!` loop per
 connection rather than a separate writer task, which is fine: a slow client only holds up its own loop. The
 review found three problems in how the sim's data will meet the node. They are fixes in `convert.ts` and one node
-feature, listed at the top of step 6.
+feature, now parts 6a and 6b of step 6.
 
 ### Step 5 — Persistence ✅
 
@@ -293,88 +293,159 @@ publish a zone, stop the node with Ctrl-C, start it again, and the zone is in th
 
 *As built:* `src/db.rs` (schema as above, `Db::open`, `load`, `batch` giving a `Writer` for one transaction, `within`, `bounds`). `Node::open` restores the store, tasks, alerts and clock and logs the counts; `Node::new` is `open(":memory:")`. `Store::restore`, `published` and `corrections_of`, `Tasks::restore` and `issued`, `Alerts::restore`, and `Clock::restore` as specified. `apply` now runs `State::handle`, then `State::persist` (one transaction), then sends the events. The alert history keeps every active alert and the 500 most recently cleared, and the dropped rows are deleted from the table. `load` clears the R*Tree and rebuilds it for the restored zones only, so it never holds a box for a track the node lacks. 27 unit tests, 8 API tests, 3 in `tests/persistence.rs`. Checked by hand that the binary starts, creates the database and logs the restore counts; the zone-survives-a-restart case is the `tests/persistence.rs` one, which drives `Node::apply` directly rather than a socket.
 
+*Reviewed:* 39 tests pass (27 unit, 8 API, 3 persistence, 1 schema), clippy and fmt clean, matches the plan. Two
+things to know, neither a problem yet: SQLite is written from inside the async lock on a runtime thread, which
+is fine at one sim's dozen writes a second but wants a writer thread or `spawn_blocking` at gateway volumes; and
+every moving asset and track rewrites its R*Tree row on each publish, though only zones are kept. Restarting
+with step 5 in place is what exposed the id collisions that step 6 now handles (6a part 2, and run ids in 6d).
+
 ### Step 6 — The simulator as a workload
 
-**Fixes found reviewing step 4. Do these first in step 6, or the picture won't survive contact with the node:**
+The simulation leaves the browser and runs as its own process, talking to the node over the same API the browser
+will use in step 7. It publishes assets, tracks and alerts, carries out the tasks the node routes to it, and reads
+zones, classifications, stops and acknowledgements back from the node.
 
-1. **Every sim entity would be deleted within a second.** `convert.ts` turns simulation seconds into wall time from
-   `SIM_EPOCH_MS = 2026-01-01`, so an asset's `expiry_time` (last heard + 5 min) is in January, and the node's
-   expiry sweep, which runs on the real clock, removes it at once. Make the epoch a setting: replace the
-   constant with `let epochMs = Date.UTC(2026, 0, 1)` plus `export function setEpoch(ms: number)`. The sim calls
-   `setEpoch(Date.now())` before its first tick, so its times are real wall times. The round-trip check keeps the
-   default. (The browser side is in step 7.)
-2. **Updates to a track nobody can see would be refused as stale.** `trackToEntity` stamps
-   `provenance.source_update_time` with `lastSeen`, which stops moving once no sensor holds the track. Its
-   quality draining and `trackedBy` emptying then arrive with the same stamp, and the store drops them. Stamp the
-   provenance with the publish time instead: `trackToEntity(t, now)` with `now = world.time`. `lastSeen` already
-   travels in `tracked.last_measurement_time`, and `entityToTrack` reads it from there, so the round trip doesn't
-   change.
-3. **Offline would never show.** A silent asset republished with the same `lastHeard` stamp is refused as stale,
-   so `link: 'offline'` never reaches the browser. It's also the wrong model: the schema says
-   `ConnectionStatus` is "set by the receiving node, not the asset". So:
-   - The sim **doesn't publish an asset while `isSilent(asset.id, world.time)`**. It is sending nothing.
-   - The node gains `spawn_link_watch` in `node.rs`, beside `spawn_expiry`: every second, any `TEMPLATE_ASSET`
-     entity whose `provenance.source_update_time.physical_ms` is more than 60 s behind the wall clock gets
-     `health.connection_status = OFFLINE` and `health.status = OFFLINE`, as an `Updated` event. Add
-     `Store::set_connection(id, ConnectionStatus) -> Option<Change>`: a node-side write that skips the
-     ownership check and **leaves the provenance stamp alone**, so the owner's next publish (link back) isn't
-     refused as stale and flips it back to online itself. The browser needs nothing more: `entityToAsset` reads
-     `connection_status`, and the app derives offline health and the sensor from `link`.
-   - Unit test in `store.rs` for `set_connection`, and an API test that an asset unpublished for 60 s (use a
-     small timeout constant in the test) goes offline and comes back on its next publish.
+Do the parts in order. Each ends with something that can be tested on its own.
 
-**Where.** `frontend/sim/` with `main.ts` and `client.ts`, reusing `frontend/src/data/*` and
-`frontend/src/proto/convert.ts` unchanged where possible. Node.js 24 runs it after bundling with rolldown, the same
-way `npm run check:schema` does: add `"sim": "rolldown sim/main.ts --format esm --platform node --file node_modules/.cache/sim.mjs --log-level warn && node node_modules/.cache/sim.mjs"`.
-Node 24 has a global `WebSocket`, so no extra package. Configure the node's URL with `C2_NODE_URL` (default
-`ws://localhost:7070/api`).
+#### 6a — Node changes (Rust)
 
-**`client.ts`.** A small typed client shared by the sim and, in step 7, the browser:
-- `connect(url, hello)`: opens the socket (`binaryType = 'arraybuffer'`), sends `Hello`, resolves on `Welcome`.
-- `request(body) -> Promise<Accepted>`: sets a fresh `request_id`, rejects on `Rejected`.
-- `subscribe(sub)`, and `onEntity`, `onTask`, `onAlert` callbacks.
-- Reconnect with backoff (1 s doubling to 10 s) when the socket closes or two heartbeats (10 s) are missed; on
-  reconnect, send hello and the last subscription again.
-- Lives in `frontend/src/lib/nodeClient.ts` so both builds import it.
+1. **Connection status is the node's call.** The schema says `ConnectionStatus` is "set by the receiving node,
+   not the asset", and a silent asset republished with an unchanged stamp is refused as stale, so offline could
+   never show the other way.
+   - `Store::set_connection(&mut self, id, ConnectionStatus) -> Option<Change>`: a node-side write that skips the
+     ownership check, sets `health.connection_status` and, when offline, `health.status = OFFLINE`, and **leaves
+     `provenance` alone**, so the owner's next publish isn't refused as stale and puts it back online itself.
+     Returns `None` if nothing changed or the entity isn't an asset.
+   - `spawn_link_watch(node)` in `node.rs`, beside `spawn_expiry`, every second: any `TEMPLATE_ASSET` whose
+     `provenance.source_update_time.physical_ms` is more than `LINK_TIMEOUT` (60 s, a `pub const`) behind the
+     wall clock goes offline, announced as an `Updated` event. Nothing is persisted (assets aren't). Make the
+     timeout a parameter of the watch so the test can use 200 ms. Start it in `main.rs`.
+   - Tests: a `store.rs` unit test (offline set, provenance unchanged, a newer publish brings it back), and an
+     API test with a short timeout: publish an asset, wait, see an `UPDATE` with `CONNECTION_STATUS_OFFLINE`,
+     republish, see it online.
+2. **The node names every task, including the ones an agent brings.** Today `Tasks::update` takes an unknown id
+   from a workload as-is. When the sim restarts it would register its opening orders as `task-1` to `task-6`
+   again, colliding with tasks the node restored from its database (step 5). Instead:
+   - `UpdateTask` for an unknown id from a workload **registers** it: the node gives it the next id and name
+     (`task-13`, `TASK-013`) and replaces the assignee's live task, exactly as `create` does. The `Accepted`
+     reply's `id` carries the new id. Split this out as `Tasks::register(task) -> Vec<TaskChange>`, called by
+     `update` for unknown ids; drop the "keep numbering past the agent's id" rule, which is no longer needed.
+   - Update the step 3 unit test `an_agent_can_register_an_order_it_already_had` to the new behaviour, and add
+     one that registering replaces the assignee's live task.
 
-**The loop** (`sim/main.ts`), once a second:
-1. `world = stepWorld(world, 1)`, exactly as `App.tsx` does today.
-2. Publish every asset (`assetToEntity`) and every track (`trackToEntity`). A track that disappeared from
-   `world.tracks` is published with `is_live = false` (or `DeleteEntity`).
-3. Publish every alert that changed since the last tick (`alertToProto`).
-4. Publish every task that changed (`taskToProto` + `UpdateTask`) with a `status_version` one higher than the last
-   one sent for that task. Keep `Map<taskId, version>` in the sim. `Task` in `data/tasks.ts` doesn't carry a
-   version and doesn't need to.
+*Done when:* `cargo test`, clippy and fmt pass.
 
-**Inputs from the node.** The sim subscribes to `TEMPLATE_GEO` entities, tracks' overrides, tasks and alerts:
-- **Zones:** each geo entity → `entityToZone`; on any change, `world = withZones(world, zones)`. The sim never
-  publishes zones. The operator owns them.
-- **Classifications:** an override on a track's `mil_view.disposition` → `classify(world.tracks, id, disposition,
-  world.time)`. Keep publishing the sensed disposition (`unknown`): the node's override layer is what makes the
-  classification stand, as Lattice does it.
-- **Orders:** a task event with status `CREATED` and an assignee the sim simulates → adopt it into the world.
-  This needs one new function in `data/tasks.ts`, `adoptTask(world, task)`: like `assignTask`, but it takes the id
-  and name the node gave the task instead of numbering its own. Refusals (low battery, link down, wrong catalog)
-  still come out of `refusal` as `rejected` and are reported through `UpdateTask` like any other step.
-  `assignTask` stays for the opening orders and becomes a thin wrapper.
-- **Stop:** a task event with `cancel_requested = true` → `stopTask(world, assetId)`. The accept or refuse that
-  follows flows back through the normal task publishing.
-- **Acknowledgements:** an alert event with `acknowledged = true` → `acknowledge(world.alerts, id)`, so the sim's
-  next publish agrees with the node.
+#### 6b — Converter fixes (`frontend/src/proto/convert.ts`)
 
-**Opening orders.** `initialWorld` still issues them. The sim registers them through `UpdateTask` (the task
-manager accepts an unknown id from a workload as a new task, already tested in step 3), so the node's numbering
-continues after TASK-006.
+1. **Real time, not a 2026-01-01 epoch.** Simulation seconds become wall time from `SIM_EPOCH_MS = 2026-01-01`,
+   so an asset's `expiry_time` (last heard + 5 min) is in January and the node's expiry sweep, on the real clock,
+   would delete every sim entity within a second. Replace the constant with `let epochMs = Date.UTC(2026, 0, 1)`
+   and `export function setEpoch(ms: number)`; export `epoch()` for readers. The sim calls `setEpoch(Date.now())`
+   before its first tick. The round-trip check keeps the default.
+2. **Stamp tracks with the publish time.** `trackToEntity` stamps `provenance.source_update_time` with `lastSeen`,
+   which stops moving once no sensor holds the track, so its quality draining and `trackedBy` emptying would be
+   refused as stale. Make it `trackToEntity(t, now)` and stamp with `now` (`world.time`). `lastSeen` already
+   travels in `tracked.last_measurement_time`, which is where `entityToTrack` reads it. Update the call in
+   `roundtrip.check.ts`.
 
-**Ids.** Task ids are the node's from now on (`task-7`, named `TASK-007`). Track and alert ids stay the sim's
-(`trk-3`, `alert-12`). The sim owns those entities.
+*Done when:* `npx tsc -b` (six known errors only), `npx oxlint src` and `npm run check:schema` pass.
 
-**Test.** A script (`sim/smoke.ts`, run like `check:schema`) starts nothing itself; with `c2-node` and the sim
-running, it connects as an operator, waits for six assets and at least one track, issues a Hold to DELTA-4 and
-checks it walks created → sent → wilco → executing, classifies a track hostile and checks the next update still
-says hostile, and acknowledges an alert and checks it stays acknowledged.
+#### 6c — The client (`frontend/src/lib/nodeClient.ts`)
 
-*Done when:* the smoke script passes against a running node and sim.
+One small typed client, used by the sim now and the browser in step 7. No React in it.
+- `class NodeClient` with `constructor(url, hello: { role, name })`. Uses the global `WebSocket` (Node 24 has
+  one, browsers too), `binaryType = 'arraybuffer'`, frames encoded with `toBinary(ClientMessageSchema, ...)` and
+  decoded with `fromBinary(ServerMessageSchema, ...)`.
+- `connect(): Promise<Welcome>`: opens, sends `Hello`, resolves on `Welcome`.
+- `request(body): Promise<string>`: sets `requestId` to an increasing counter, resolves with `Accepted.id`,
+  rejects with `Rejected.reason`. Pending requests are rejected if the socket closes.
+- `subscribe(sub): Promise<void>`: resolves on its `Accepted`. **The server sends the whole snapshot before
+  that `Accepted`,** so when it resolves every `PREEXISTING` event has already been delivered. The sim relies on
+  this to have the zones before its first tick.
+- Callbacks: `onEntity(type, entity)`, `onTask(type, task)`, `onAlert(type, alert)`, `onStatus(up: boolean)`.
+- Reconnect: when the socket closes or no frame arrives for 12 s (heartbeats come every 5 s), close it and retry
+  with backoff (1 s doubling to 10 s); on reconnect send hello and the last subscription again, then
+  `onStatus(true)`.
+
+#### 6d — The simulator (`frontend/sim/main.ts`)
+
+**Running it.** Add to `frontend/package.json`:
+`"sim": "rolldown sim/main.ts --format esm --platform node --file node_modules/.cache/sim.mjs --log-level warn && node node_modules/.cache/sim.mjs"`.
+The node URL comes from `C2_NODE_URL` (default `ws://localhost:7070/api`). Hello as `{ role: WORKLOAD, name: 'sim' }`.
+`name` is the owner key, so it must stay `sim` across restarts.
+
+**Ids that survive restarts.** Track and alert ids restart at `trk-1` and `alert-1` every time the sim starts,
+and the node keeps corrections and alerts across its own restarts (step 5). A new `trk-1`, a different contact,
+would inherit the last run's classification, and a new `alert-1` the last run's acknowledgement. Give each run
+an id, `run = Date.now().toString(36)`, and publish tracks and alerts as `${run}-${id}` (`lc3x9-trk-1`). Display
+names (`TRK-001`) don't change. Strip the prefix when reading the node's events back. Keep it in two small
+helpers in `main.ts`, not in `data/`.
+
+**Startup.**
+1. `setEpoch(Date.now())`; `world = initialWorld([])`. Zones come from the node, not localStorage.
+2. Connect, then `subscribe({ templates: [GEO, TRACK], tasks: true, alerts: true })` and wait for it. Tracks are
+   in the subscription only to read operator overrides back. The sim ignores everything else in its own echoes.
+3. Apply the snapshot's zones (see *Inputs*).
+4. **Register the opening orders:** for each task in `world.tasks`, `UpdateTask` with `taskToProto(task)` and
+   `status_version: 1`. Await the `Accepted` and rename the task in the world to the node's id and name with a
+   new `renameTask(world, oldId, newId, newName)` in `data/tasks.ts`. Do this before the first tick, so every
+   later update uses the node's id.
+5. Start the tick.
+
+**The tick**, once a second (`setInterval`, as `App.tsx` does today):
+1. `world = stepWorld(world, 1)`.
+2. **Assets:** publish `assetToEntity(a)` for every asset **except those silent right now**
+   (`isSilent(a.id, world.time)`). A silent asset sends nothing; the node marks it offline after 60 s (6a).
+3. **Tracks:** publish `trackToEntity(t, world.time)` for every track. A track gone from `world.tracks` since the
+   last tick gets `DeleteEntity` (keep the previous tick's id set).
+4. **Alerts:** publish `alertToProto(a)` for each alert whose encoded bytes differ from what was last sent (keep a
+   `Map<id, string>` of the last `JSON.stringify`, or compare fields). Unchanged alerts aren't resent.
+5. **Tasks:** for each task that changed since last tick (same comparison), send `UpdateTask` with
+   `status_version` one higher than the last sent for it (`Map<taskId, number>` in the sim).
+6. Requests aren't awaited one by one inside the tick; collect the promises and log any rejection except
+   `older than what the node holds`, which is expected noise after a reconnect.
+
+**Inputs from the node** (from the `onEntity`, `onTask` and `onAlert` callbacks; each applies only if it changes
+the world, which keeps the sim's own echoes from looping):
+- **Zones:** keep a `Map<id, Zone>` of every `TEMPLATE_GEO` entity (`entityToZone`); on create, update or delete,
+  `world = withZones(world, [...map.values()])`. The sim never publishes zones: the operator owns them.
+- **Classifications:** on a `TEMPLATE_TRACK` event whose `overrides` include `mil_view.disposition`, read the
+  disposition from the event's `mil_view`. If the world's track (prefix stripped) has a different disposition,
+  `classify(world.tracks, id, disposition, world.time)`. Keep publishing the sensed `unknown`: the node's
+  override layer is what makes the classification stand, as in Lattice.
+- **New orders:** a task event of type `CREATED` with status `TASK_STATUS_CREATED`, for an assignee in
+  `world.assets`, and not already in the world → `world = adoptTask(world, protoToTask(task))`. `adoptTask` is new
+  in `data/tasks.ts`: what `assignTask` does (refusal check, replacing the live order, starting the handshake),
+  but keeping the given id and name instead of numbering its own. Make `assignTask` number a task and call
+  `adoptTask`, so the logic exists once. Set the sim's version map entry to the node's `status_version`.
+- **Stops:** a task event with `cancel_requested` true for a task the world has and that isn't already
+  cancel-requested → `world = stopTask(world, task.assigneeId)`. The asset's accept or refusal goes back through
+  step 5 of the tick.
+- **Acknowledgements:** an alert event with `acknowledged` true for an alert the world has unacknowledged →
+  `world = { ...world, alerts: acknowledge(world.alerts, id) }`.
+
+**Reconnects and restarts.**
+- The node restarts: the client reconnects and resubscribes. The sim keeps ticking and publishing; tasks
+  continue because the node restored them with their versions.
+- The sim restarts: new run id, so its tracks and alerts are new. Its old assets are overwritten by the new
+  publishes (same ids, owner `sim`, newer stamps). Its opening orders are registered again and replace the old
+  run's live orders (6a, part 2).
+
+#### 6e — Smoke test (`frontend/sim/smoke.ts`)
+
+Run like the sim (`"sim:smoke"` script). It starts nothing: with `c2-node` and the sim running, it connects as an
+operator named `smoke` and checks, failing with a clear message on a 20 s timeout for each:
+1. Six assets arrive, and at least one track within a minute.
+2. Publishing `INITIAL_ZONES` (as the browser will in step 7) is accepted, and the sim starts raising zone alerts
+   for CHARLIE-3 crossing NO-GO.
+3. A Hold for DELTA-4 walks created → sent → wilco → executing.
+4. Classifying a track hostile: the next update of that track still says hostile.
+5. Acknowledging an alert: it stays acknowledged over the next three ticks.
+6. FOXTROT-6 goes `CONNECTION_STATUS_OFFLINE` about 60 s after it goes quiet (90 s into the sim), then online
+   again. This one takes up to four minutes, so put it last behind a `--long` flag.
+
+*Done when:* 6a's Rust tests pass; 6b's checks pass; `npm run sim:smoke` passes against a running `c2-node` and
+`npm run sim` (and `--long` once). Then mark the step done and record the commands in `docs/PROGRESS.md`.
 
 ### Step 7 — The browser on the stream
 
@@ -385,7 +456,7 @@ says hostile, and acknowledges an alert and checks it stays acknowledged.
 - Keep maps by id, converted back with `entityToAsset`, `entityToTrack`, `entityToZone`, `protoToTask`,
   `protoToAlert`, routed by `ontology.template`.
 - **Time.** The browser calls `setEpoch(0)`, so every time it converts is plain wall-clock seconds, the same
-  scale the sim publishes on (step 6, fix 1). Only differences are ever shown ("Last heard 3 s ago", stale
+  scale the sim publishes on (step 6, part 6b). Only differences are ever shown ("Last heard 3 s ago", stale
   tracks), so the scale doesn't matter. But first `grep` the components for any place that shows `time` or
   a stored time as an absolute number, and make it relative or a wall-clock time.
 - `time` itself: heartbeats come every 5 s, too coarse for a clock the UI counts in seconds. Take the offset
