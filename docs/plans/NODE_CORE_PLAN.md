@@ -454,6 +454,14 @@ operator named `smoke` and checks, failing with a clear message on a 20 s timeou
 - **6d:** `sim/main.ts`, `npm run sim`. `adoptTask` and `renameTask` in `data/tasks.ts`; `assignTask` calls `adoptTask`. `sim/` is in `tsconfig.app.json`, so `tsc -b` checks it.
 - **6e:** `sim/smoke.ts`, `npm run sim:smoke [-- --long]`. Passed against a running node and sim, including `--long` and after a sim restart.
 
+*Reviewed:* 44 Rust tests pass, clippy and fmt clean; frontend type check, lint and `check:schema` clean. Run for real
+against a node on a scratch database: `npm run sim:smoke -- --long` passed all six checks (assets and tracks, zone
+alerts, the Hold handshake, classification standing, acknowledgement sticking, FOXTROT-6 offline and back), with
+no refusals in the sim's log. The node was then killed and restarted on the same database: it restored 3 zones,
+1 correction, 7 tasks and 4 alerts, the sim reconnected by itself, and the smoke test passed again. Two follow-ups
+found, both now part 7a: updates in flight when the link drops are never resent, and alerts from a sim that died
+stay active forever.
+
 *Differences and things found:*
 - **Opening orders are registered under a run-prefixed id**, not `task-1`…`task-6`: that is the node's own namespace, so a restarted sim hit "the task has already ended" on the ids a previous run had left behind.
 - **Track ids in orders are prefixed too.** An investigate or engage order carries the run-prefixed track id on the wire; the sim strips it on adopting.
@@ -463,55 +471,119 @@ operator named `smoke` and checks, failing with a clear message on a 20 s timeou
 
 ### Step 7 — The browser on the stream
 
-**`App.tsx`.** Replace the `useState<World>` + `setInterval(stepWorld)` pair with a `useNodePicture()` hook
-(`src/lib/useNodePicture.ts`) that returns the same shape (`time`, `assets`, `tasks`, `tracks`, `zones`,
-`alerts`), so `MapView`, the panels and the hover card don't change:
-- Connect as an operator named `browser` and subscribe to everything with `rate_limit_ms: 250`.
-- Keep maps by id, converted back with `entityToAsset`, `entityToTrack`, `entityToZone`, `protoToTask`,
-  `protoToAlert`, routed by `ontology.template`.
-- **Time.** The browser calls `setEpoch(0)`, so every time it converts is plain wall-clock seconds, the same
-  scale the sim publishes on (step 6, part 6b). Only differences are ever shown ("Last heard 3 s ago", stale
-  tracks), so the scale doesn't matter. But first `grep` the components for any place that shows `time` or
-  a stored time as an absolute number, and make it relative or a wall-clock time.
-- `time` itself: heartbeats come every 5 s, too coarse for a clock the UI counts in seconds. Take the offset
-  `node_ms - Date.now()` from `Welcome.time` and each heartbeat, and tick `time = (Date.now() + offset) / 1000`
-  locally once a second.
-- Batch React updates: apply incoming events to a ref and flush to state at most every 100 ms
-  (`requestAnimationFrame` or a timer). One `setState` per message would re-render the map hundreds of times a
-  second.
+The browser stops running the simulation and draws what the node streams to it. Every operator action becomes a
+request to the node. Nothing on screen should look different.
 
-**Operator actions become requests.** Every `setWorld(...)` call in `App.tsx` (lines that call `assignTask`,
-`stopTask`, `classify`, `acknowledge`, `acknowledgeAll`, `withZones`) maps to one request:
+Do the parts in order; each leaves the app working.
 
-| Today | Becomes |
+#### 7a — Two sim follow-ups found reviewing step 6
+
+1. **Updates in flight when the link drops are lost.** The tick marks a task or alert as sent (`sentTasks`,
+   `sentAlerts`) before the node answers. If the socket closes first, the request is rejected with "connection
+   closed" and the change is never resent, so a task can sit at EXECUTING on the node after the sim finished it.
+   Fix: in `client.onStatus`, when the link comes back up, clear `sentTasks` and `sentAlerts` so the next tick
+   resends everything current. Keep `versions` (resending at a higher version is always accepted).
+2. **Alerts from a sim that died stay active forever.** The node persists alerts (step 5), and nothing clears
+   one whose run is gone. A new run doesn't own the old ids, but alerts carry no owner check. Fix: after the
+   startup subscribe, for every `PREEXISTING` alert that is active (no `clearedTime`) and not from this run,
+   publish it again with `clearedTime = now` and `detail` suffixed " (simulation restarted)". Tracks from old
+   runs need nothing: they expire 5 minutes after they were last seen.
+
+*Done when:* `npm run sim:smoke` still passes, and by hand: stop the node for 15 s while a task is executing,
+start it again, and the task reaches the same state the sim has. Restart the sim while an alert is active and the
+old alert shows as cleared.
+
+#### 7b — The picture comes from the node (read-only)
+
+New `src/lib/useNodePicture.ts`, a hook returning `{ time, assets, tasks, tracks, zones, alerts, linkUp, client }`:
+- One `NodeClient` for the page (create it in the hook with `useRef`, close it on unmount). URL from
+  `import.meta.env.VITE_C2_NODE_URL`, default `` `ws://${location.hostname}:7070/api` ``. Hello as
+  `{ role: OPERATOR, name: 'browser' }`. `name` is the owner of the zones this browser draws.
+- Subscribe to everything: `{ templates: [], tasks: true, alerts: true, rate_limit_ms: 250 }`.
+- **Convert at the edge and keep plain maps** in a ref: `Map<id, Asset>`, `Map<id, Track>`, `Map<id, Zone>`,
+  `Map<id, Task>`, `Map<id, Alert>`. Route entities by `ontology.template` (`ASSET` → `entityToAsset`, `TRACK` →
+  `entityToTrack`, `GEO` → `entityToZone`); `DELETED` removes. Tasks with `protoToTask`, alerts with
+  `protoToAlert`. **Use the ids exactly as the node has them** (the sim's run prefix included): the browser never
+  strips them, and task specs already refer to tracks by those same ids.
+- **Time:** call `setEpoch(0)` once, so every converted time is wall-clock seconds, the scale the sim publishes on
+  (6b). Every time the UI shows is relative (`ago(time, …)` in `AlertPanel`, `TrackDetail`, `DetailPanel`;
+  `isStale`), so the scale doesn't show. `time` itself ticks locally: keep `offsetMs = node_ms - Date.now()` from
+  `Welcome.time` and each heartbeat (heartbeats only come every 5 s), and a 1 s interval sets
+  `time = (Date.now() + offsetMs) / 1000`.
+  - `NodeClient` doesn't expose heartbeats yet: add an `onHeartbeat(hlc)` callback (and call it for `Welcome` too).
+- **Batch renders:** events update the ref maps; a 100 ms interval copies them into React state only if
+  something changed (a dirty flag), producing arrays ordered as today: assets by id as the sim lists them, tracks
+  by `firstSeen`, tasks and alerts in arrival order.
+- `linkUp` from `client.onStatus`.
+
+In `App.tsx`, replace `useState<World>(() => initialWorld(loadZones()))` and the `setInterval(stepWorld)` effect with
+the hook. Leave every `setWorld(...)` call in place for now but make them do nothing (a temporary
+`const setWorld = (_: unknown) => {}`), so this part can be checked on its own.
+
+*Done when:* with `c2-node` and the sim running, the app shows the live picture exactly as it did: assets moving,
+tracks appearing and going stale, alerts, tasks and their handshake, FOXTROT-6 going offline (grey, "Last heard"),
+with the type check and lint clean.
+
+#### 7c — Operator actions become requests
+
+Replace each `setWorld(...)` in `App.tsx` with a request through `client` (from the hook). One small helper,
+`act(body, onAccepted?)`, sends it and shows a refusal.
+
+| Today in `App.tsx` | Request |
 | --- | --- |
-| `assignTask(w, assetId, spec)` | `CreateTask { assignee_id, spec }` |
-| `stopTask(w, assetId)` | `CancelTask` on that asset's live task |
-| `classify(tracks, id, d, time)` | `OverrideEntity { field_path: "mil_view.disposition" }` |
-| `acknowledge(alerts, id)` / `acknowledgeAll` | `AcknowledgeAlert` per id |
-| add, rename, re-kind a zone (`withZones(...)`) | `PublishEntity(zoneToEntity(zone))` with a newer stamp |
-| remove a zone | `DeleteEntity` |
+| `assignTask(w, assetId, spec)`: move to, orbit, hold, return to base, investigate, engage, search | `createTask { assigneeId, spec: taskToProto-style spec }`. Add `specToProto` as an export of `convert.ts` (it exists privately) |
+| `stopTask(w, assetId)` | `cancelTask { taskId }` for `taskFor(tasks, assetId)` |
+| `classify(tracks, id, disposition, time)` (two places: detail panel and context menu) | `overrideEntity { entityId, fieldPath: 'mil_view.disposition', value: { milView: { disposition } } }`; map the disposition with the table in `convert.ts` (export a `dispositionToProto`) |
+| `acknowledge(alerts, id)` | `acknowledgeAlert { alertId }` |
+| `acknowledgeAll(alerts)` | one `acknowledgeAlert` per alert where `needsAttention` |
 
-Show a refusal (`Rejected`) the way failures show today, in the detail panel's warn tint.
+- **Refusals happen in the sim now.** An order an asset won't take (low battery, link down) comes back as a task
+  ending `rejected` with its reason, which the detail panel already shows. A `Rejected` reply from the node
+  itself (role, validation) is rarer: show it as a one-line message in the inspector's warn tint that clears on the
+  next selection.
+- **Where the app selected the task it just created** (the code near line 59 that reveals "the acknowledgement
+  handshake they just set off"), use the id from the `Accepted` reply.
 
-**Zones move to the node.** `lib/zoneStore.ts` (localStorage) is no longer the source of truth. On first
-connection, if the node has no zones and localStorage does, publish the saved ones once, so nobody loses zones they
-drew. Then `zoneStore.ts` is deleted. With no saved zones, the browser publishes `INITIAL_ZONES` once.
+*Done when:* every order type, stop (accepted and refused), classify from both places, acknowledge and acknowledge
+all work as before.
 
-**Link status.** The top bar's Live badge also reflects the node link: "Node offline" in amber when the socket is
-down or heartbeats stop, alongside the existing links-down count.
+#### 7d — Zones live in the node
 
-**One command.** `npm run dev` starts all three with `concurrently` (add as a dev dependency):
-`cargo run --manifest-path ../node/Cargo.toml -j 2`, `npm run sim`, and `vite`. Document the three separate
-commands in `docs/PROGRESS.md` too.
+- Drawing, renaming, re-kinding and deleting a zone become requests: the zone functions in `data/zones.ts`
+  (`addZone`, `renameZone`, `setZoneKind`, `removeZone`) still compute the new zone; then
+  `publishEntity(zoneToEntity(zone))`, or `deleteEntity { entityId }` for a delete. Leave `provenance` unset:
+  the node stamps every publish, so each edit is newer than the last.
+- **Rename publishes on commit** (blur or Enter), not on every keystroke. Check what `ZonePanel`/`ZoneDetail` do
+  today and keep the text field's local state while typing.
+- A drawn zone is selected right away by its id (`z-<uuid>`, already generated in `App.tsx`); it appears as soon
+  as the node echoes it back, a few milliseconds later.
+- `withZones` no longer runs in the browser: the sim re-evaluates alerts when the zone event reaches it.
+- **One-time migration:** after the first snapshot, if the node has no zones: publish the zones saved in
+  localStorage (`loadZones()`), or `INITIAL_ZONES` if there are none. Then delete `lib/zoneStore.ts` and its
+  `saveZones` effect.
 
-**Remove the in-browser simulation path** once this works: `App.tsx` no longer imports `stepWorld` or
-`initialWorld`. The sim workload is now the only thing running them.
+*Done when:* zones drawn, renamed, re-kinded and deleted show in a second browser tab at once, and survive a
+node restart; a keep-out drawn across a vehicle's path raises its alert.
 
-*Done when:* the app looks and behaves as before phase 2 (check the whole UI by hand: orders and the handshake,
-stop and refusal, classify, zone draw/rename/delete, alerts and acknowledge, FOXTROT-6's dropout); `npm run
-check:schema` still passes; closing the browser and reopening it shows the same picture, because it lives in the
-node; and restarting the node keeps zones, classifications and task history.
+#### 7e — One command, link status, clean-up
+
+- **Link status:** the top bar's Live badge shows **"Node offline"** in amber while `linkUp` is false, ahead of the
+  links-down count. The map keeps the last picture rather than emptying.
+- **One command:** add `concurrently` as a dev dependency. `package.json`: rename today's `dev` to `dev:web`
+  (keep the `predev` Cesium copy on it as `predev:web`), and make
+  `"dev": "concurrently -k -n node,sim,web -c blue,green,magenta \"cargo run -q -j 2 --manifest-path ../node/Cargo.toml -- --db ../node/c2-node.db\" \"npm run sim\" \"npm run dev:web\""`.
+  The sim and the browser both reconnect, so start order doesn't matter.
+- **Remove the in-browser simulation:** `App.tsx` no longer imports `stepWorld`, `initialWorld`, `assignTask`,
+  `stopTask`, `classify`, `acknowledge*` or `withZones`. They stay in `data/` for the sim. Delete the temporary
+  `setWorld`.
+- **Docs:** `docs/PROGRESS.md` gets a short "Running it" section (the one command, and the three separate ones),
+  phase 2 marked done, and the **Now** line pointing at phase 3. `ARCHITECTURE.md` §14 marks phase 2 done.
+
+*Done when*, checked by hand in the browser: orders and the handshake for every type; stop, both accepted and
+refused; classify; zone draw, rename, re-kind and delete; alerts, acknowledge, acknowledge all; FOXTROT-6's dropout
+and return; the hover card and right-click menus. Then: closing and reopening the browser shows the same picture;
+restarting the node keeps zones, classifications and task history; stopping the node shows "Node offline" and the
+app recovers by itself when it's back. `npm run check:schema`, `npm run sim:smoke`, the type check and lint pass.
 
 ---
 
