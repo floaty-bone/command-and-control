@@ -190,41 +190,136 @@ disconnects.
 
 *As built:* `src/alerts.rs` (sticky acknowledgement), `src/node.rs` (`State`, `Node`, the `Event` bus, `Node::apply` for every request and its role check, `spawn_expiry`) and `src/server.rs` (`/api`, `serve`, `serve_until` for graceful shutdown). One `select!` loop per connection handles requests, live events, the 5 s heartbeat and the 100 ms rate-limit flush, instead of a separate writer task. A new `Subscribe` replaces the old one and sends `DELETED` for entities the old one had sent that the new one doesn't match; each `Subscribe` is answered `Accepted`. 8 API tests in `tests/api.rs`, 3 alert unit tests.
 
+*Reviewed:* 31 tests pass (22 unit, 8 API, 1 schema), clippy and fmt clean, matches the plan. One `select!` loop per
+connection rather than a separate writer task, which is fine: a slow client only holds up its own loop. The
+review found three problems in how the sim's data will meet the node. They are fixes in `convert.ts` and one node
+feature, listed at the top of step 6.
+
 ### Step 5 — Persistence
 
-**Crate.** `cargo add rusqlite --features bundled`. The bundled SQLite is compiled with the C++ Build Tools and
-includes the R*Tree module. Add `--db <path>` to `main.rs` (default `c2-node.db` next to the binary; `:memory:` in
-tests). Add `*.db` to `node/.gitignore`.
+The node keeps what people made (zones, classifications, orders, alerts and their acknowledgements) across a
+restart. What sensors and assets publish is not kept: the publishers republish within seconds, which is Lattice's
+rule too.
 
-**`src/db.rs`.**
-- Schema, created on open (`PRAGMA journal_mode=WAL`):
-  - `entities(id TEXT PRIMARY KEY, owner TEXT, bytes BLOB)`: only entities worth keeping: `no_expiry` ones
-    (zones).
-  - `corrections(entity_id TEXT, field_path TEXT, value BLOB, provenance BLOB, PRIMARY KEY(entity_id, field_path))`.
-  - `tasks(id TEXT PRIMARY KEY, seq INTEGER, bytes BLOB)`: `seq` keeps creation order.
-  - `alerts(id TEXT PRIMARY KEY, seq INTEGER, bytes BLOB)`.
-  - `meta(key TEXT PRIMARY KEY, value)`: the task counter `issued`, and the clock's last stamp so the HLC never
-    goes back after a restart.
-  - `CREATE VIRTUAL TABLE entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon)` plus
-    `entity_rowid(id TEXT PRIMARY KEY, rowid INTEGER)`: the bounding box of every stored entity with a position
-    or a shape.
-- Messages are stored as prost-encoded bytes, so the schema stays the only definition of a record.
-- `Store`, `Tasks` and `Alerts` stay I/O free. They gain `restore_*` constructors and expose what changed;
-  `node.rs` writes each accepted change to the database inside the same lock, in one transaction per request.
-- **Assets and tracks are not restored.** Their publishers republish them within seconds, which is Lattice's
-  rule too. Their corrections are restored, so a classification still applies when the track comes back.
-- `within(min_lat, min_lon, max_lat, max_lon) -> Vec<String>`: entity ids from the R*Tree. Kept up to date for
-  every entity with a location or shape, restored or not. Not yet used by the API; the filter tree's `WITHIN`
-  will use it later.
+**Crates** (in `node/c2-node`): `cargo add rusqlite --features bundled` and `cargo add --dev tempfile`. The bundled
+SQLite is C compiled by the Build Tools' `cl.exe` and includes the R*Tree module. The first build takes a few
+minutes; keep `-j 2`.
 
-**Tests.** Open a temporary file, publish a zone, override a track, create and update a task, publish and
-acknowledge an alert; drop the node; reopen; everything but the track is back, and the track's correction applies
-when it is republished. `within` returns the zone for a box around it and nothing for a box elsewhere. New task
-numbers continue after a restart.
+**What is stored.**
 
-*Done when:* stopping and starting `c2-node` keeps zones, classifications, task history, alerts and task numbering.
+| Kept | Where it comes from in the code | Restored as |
+| --- | --- | --- |
+| Entities with `no_expiry` (zones) | `Store::published` | `Store` entries, with their owner |
+| Corrections (overrides) | `Store::corrections` | the corrections table, even for entities that aren't there yet |
+| Tasks, in creation order | `Tasks::by_id` + `order`, and `issued` | `Tasks`, so TASK numbers continue |
+| Alerts, in order | `Alerts::by_id` + `order` | `Alerts`, with `acknowledged` intact |
+| The clock's last stamp | `Clock` | `Clock`, so stamps never go backwards after a restart |
+| A bounding box per entity with a position or shape | any entity change | the R*Tree, rebuilt as entities are republished |
+
+**`src/db.rs`** — the only file that touches SQLite.
+- `pub struct Db(rusqlite::Connection)`. `Db::open(path: &str) -> rusqlite::Result<Db>` accepts a file path or
+  `":memory:"`. On open: `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;` and create the tables if missing:
+  ```sql
+  CREATE TABLE IF NOT EXISTS entities   (id TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes BLOB NOT NULL);
+  CREATE TABLE IF NOT EXISTS corrections(entity_id TEXT, field_path TEXT, value BLOB NOT NULL,
+                                         provenance BLOB NOT NULL, PRIMARY KEY (entity_id, field_path));
+  CREATE TABLE IF NOT EXISTS tasks      (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
+  CREATE TABLE IF NOT EXISTS alerts     (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
+  CREATE TABLE IF NOT EXISTS meta       (key TEXT PRIMARY KEY, value BLOB NOT NULL);
+  CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon);
+  CREATE TABLE IF NOT EXISTS entity_area_id (id TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
+  ```
+  Messages are stored as prost bytes (`encode_to_vec`), so the `.proto` files stay the only record format.
+  `meta` holds `issued` (u64, little-endian bytes) and `clock` (an encoded `Hlc`).
+- Load: `load_entities() -> Vec<(String, Entity)>`, `load_corrections() -> Vec<(String, String, Entity, Provenance)>`,
+  `load_tasks() -> Vec<Task>` and `load_alerts() -> Vec<Alert>` (both `ORDER BY seq`), `load_issued() -> u64`,
+  `load_clock() -> Option<Hlc>`.
+- Write, all on a `rusqlite::Transaction`: `put_entity`, `delete_entity`, `put_correction`, `put_task`,
+  `put_alert`, `put_meta`, `put_area(id, bbox)`, `delete_area(id)`. `seq` for a new task or alert is
+  `COALESCE(MAX(seq), 0) + 1`; an update keeps its `seq` (`INSERT ... ON CONFLICT(id) DO UPDATE SET bytes = ...`).
+- `within(min_lat, min_lon, max_lat, max_lon) -> Vec<String>`: ids whose box overlaps, by joining `entity_area` to
+  `entity_area_id`. Nothing calls it from the API yet; the filter tree's `WITHIN` will.
+- `fn bbox(e: &Entity) -> Option<[f64; 4]>`: a point box from `location.position`; the min and max of a polygon's
+  points; a circle's centre ± radius, converted with 111 320 m per degree of latitude and
+  `111 320 · cos(lat)` per degree of longitude (the same flat-earth factor as `frontend/src/data/geo.ts`).
+
+**Changes to the existing pieces** (they stay free of I/O; `db.rs` and `node.rs` do the writing):
+- `store.rs`: `pub fn published(&self, id) -> Option<(&str, &Entity)>` (owner and the entity as published, without
+  corrections, which is what gets stored); `pub fn corrections_of(&self, id) -> Vec<(String, Entity, Provenance)>`;
+  `pub fn restore(entities, corrections) -> Store`, which inserts without the ownership and age checks.
+- `tasks.rs`: `pub fn issued(&self) -> u64`; `pub fn restore(tasks: Vec<Task>, issued: u64) -> Tasks`.
+- `alerts.rs`: `pub fn restore(alerts: Vec<Alert>) -> Alerts`. Also bound the history: keep every active alert
+  and at most the 500 most recently cleared, dropping older cleared ones (from memory and, via `node.rs`, from
+  the table), so a long run doesn't grow without end. Add a unit test.
+- `hlc.rs`: `pub fn restore(&mut self, last: &Hlc)`, which is `observe` without the +1. A unit test that a
+  restored clock stamps after the stored stamp, even with the wall clock behind it.
+
+**`node.rs`.**
+- `State` gains `db: Db`. `Node::new(node_id)` becomes `Node::open(node_id, db_path) -> rusqlite::Result<Arc<Node>>`,
+  which loads everything above and builds `Store::restore`, `Tasks::restore`, `Alerts::restore` and a restored
+  `Clock`. Keep `Node::new(node_id)` as `open(node_id, ":memory:")` so the step 4 tests don't change.
+- **Write-through in `apply`:** after a mutation succeeds and before its events are sent, write what it changed in
+  one transaction:
+  - Entity created or updated: if the entity is `no_expiry`, `put_entity` with the published entity and owner.
+    For every entity, `put_area` if `bbox` returns one.
+  - Entity deleted: `delete_entity` and `delete_area`.
+  - Override: `put_correction`.
+  - Task change(s): `put_task` for each, and `put_meta("issued")`.
+  - Alert published or acknowledged: `put_alert`, and delete any rows the history bound dropped.
+  - Every transaction also writes `put_meta("clock")` with the clock's latest stamp.
+- The expiry sweep in `spawn_expiry` deletes the areas of what it removed, in one transaction per sweep.
+- **If a write fails**, log it with `tracing::error!` and carry on: memory stays the source of truth while the
+  node runs, and a failed write only costs what a restart would have kept. Don't reject the client's request.
+- Don't write on heartbeats. A heartbeat stamp that isn't stored is harmless, because a restored clock also
+  takes the wall clock into account.
+
+**`main.rs`.** Add `--db <path>` (default `c2-node.db` in the working directory). Log the path and how many
+zones, corrections, tasks and alerts were restored. Add `*.db`, `*.db-wal` and `*.db-shm` to `node/.gitignore`.
+
+**Tests.**
+- `db.rs` unit tests: tables are created on a fresh `:memory:` database and opening twice is harmless; `bbox` for
+  a point, a polygon and a circle; `within` finds a zone for a box around it and nothing for a box elsewhere.
+- `tests/persistence.rs`, driving `Node::apply` directly (no socket), on a `tempfile::tempdir()` path:
+  1. As an operator: publish a zone, classify a track (after a workload published it), create a task. As a
+     workload: advance the task to EXECUTING, publish an alert. As an operator: acknowledge it.
+  2. Drop the node, `Node::open` the same path.
+  3. The zone is there with its owner; the track is **not**; the task is EXECUTING with the same version; the
+     alert is acknowledged; the next task created is `TASK-002`; a fresh stamp orders after every stored stamp.
+  4. The workload republishes the track as unknown: it comes back **hostile**, because the correction was kept.
+  5. The operator (owner `browser`) can still rename and delete the restored zone; a workload can't.
+
+*Done when:* the tests pass, clippy and fmt are clean, and by hand: run `cargo run -- --db test.db`, connect,
+publish a zone, stop the node with Ctrl-C, start it again, and the zone is in the first snapshot.
 
 ### Step 6 — The simulator as a workload
+
+**Fixes found reviewing step 4. Do these first in step 6, or the picture won't survive contact with the node:**
+
+1. **Every sim entity would be deleted within a second.** `convert.ts` turns simulation seconds into wall time from
+   `SIM_EPOCH_MS = 2026-01-01`, so an asset's `expiry_time` (last heard + 5 min) is in January, and the node's
+   expiry sweep, which runs on the real clock, removes it at once. Make the epoch a setting: replace the
+   constant with `let epochMs = Date.UTC(2026, 0, 1)` plus `export function setEpoch(ms: number)`. The sim calls
+   `setEpoch(Date.now())` before its first tick, so its times are real wall times. The round-trip check keeps the
+   default. (The browser side is in step 7.)
+2. **Updates to a track nobody can see would be refused as stale.** `trackToEntity` stamps
+   `provenance.source_update_time` with `lastSeen`, which stops moving once no sensor holds the track. Its
+   quality draining and `trackedBy` emptying then arrive with the same stamp, and the store drops them. Stamp the
+   provenance with the publish time instead: `trackToEntity(t, now)` with `now = world.time`. `lastSeen` already
+   travels in `tracked.last_measurement_time`, and `entityToTrack` reads it from there, so the round trip doesn't
+   change.
+3. **Offline would never show.** A silent asset republished with the same `lastHeard` stamp is refused as stale,
+   so `link: 'offline'` never reaches the browser. It's also the wrong model: the schema says
+   `ConnectionStatus` is "set by the receiving node, not the asset". So:
+   - The sim **doesn't publish an asset while `isSilent(asset.id, world.time)`**. It is sending nothing.
+   - The node gains `spawn_link_watch` in `node.rs`, beside `spawn_expiry`: every second, any `TEMPLATE_ASSET`
+     entity whose `provenance.source_update_time.physical_ms` is more than 60 s behind the wall clock gets
+     `health.connection_status = OFFLINE` and `health.status = OFFLINE`, as an `Updated` event. Add
+     `Store::set_connection(id, ConnectionStatus) -> Option<Change>`: a node-side write that skips the
+     ownership check and **leaves the provenance stamp alone**, so the owner's next publish (link back) isn't
+     refused as stale and flips it back to online itself. The browser needs nothing more: `entityToAsset` reads
+     `connection_status`, and the app derives offline health and the sensor from `link`.
+   - Unit test in `store.rs` for `set_connection`, and an API test that an asset unpublished for 60 s (use a
+     small timeout constant in the test) goes offline and comes back on its next publish.
 
 **Where.** `frontend/sim/` with `main.ts` and `client.ts`, reusing `frontend/src/data/*` and
 `frontend/src/proto/convert.ts` unchanged where possible. Node.js 24 runs it after bundling with rolldown, the same
@@ -287,8 +382,13 @@ says hostile, and acknowledges an alert and checks it stays acknowledged.
 - Connect as an operator named `browser` and subscribe to everything with `rate_limit_ms: 250`.
 - Keep maps by id, converted back with `entityToAsset`, `entityToTrack`, `entityToZone`, `protoToTask`,
   `protoToAlert`, routed by `ontology.template`.
-- `time` comes from the latest heartbeat or entity stamp: `(physical_ms - SIM_EPOCH_MS) / 1000`. "Last heard",
-  "3 s ago" and staleness keep working because the sim stamps with the same epoch.
+- **Time.** The browser calls `setEpoch(0)`, so every time it converts is plain wall-clock seconds, the same
+  scale the sim publishes on (step 6, fix 1). Only differences are ever shown ("Last heard 3 s ago", stale
+  tracks), so the scale doesn't matter. But first `grep` the components for any place that shows `time` or
+  a stored time as an absolute number, and make it relative or a wall-clock time.
+- `time` itself: heartbeats come every 5 s, too coarse for a clock the UI counts in seconds. Take the offset
+  `node_ms - Date.now()` from `Welcome.time` and each heartbeat, and tick `time = (Date.now() + offset) / 1000`
+  locally once a second.
 - Batch React updates: apply incoming events to a ref and flush to state at most every 100 ms
   (`requestAnimationFrame` or a timer). One `setState` per message would re-render the map hundreds of times a
   second.
