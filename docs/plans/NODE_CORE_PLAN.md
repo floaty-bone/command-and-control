@@ -102,7 +102,7 @@ logs its node id.
 
 *As built:* `src/tasks.rs`: create (numbered TASK-001 on, replacing the asset's live order), cancel (an unsent order ends at once; a sent one is flagged for the agent, which may refuse), and agent updates (`status_version` must rise, ended orders never change, the assignee can't change). An agent may register an order it was already carrying out, and numbering continues past its id. 7 unit tests.
 
-### Step 4 — The WebSocket API
+### Step 4 — The WebSocket API ✅
 
 **Crates.** `cargo add axum --features ws`, `cargo add futures-util`, `cargo add --dev tokio-tungstenite`
 (in `node/c2-node`).
@@ -187,6 +187,8 @@ disconnects.
 - Component trimming: subscribing with `["location"]` delivers no `health`.
 
 *Done when:* the tests above pass, `cargo clippy --all-targets` is clean, and `cargo run` serves `/api`.
+
+*As built:* `src/alerts.rs` (sticky acknowledgement), `src/node.rs` (`State`, `Node`, the `Event` bus, `Node::apply` for every request and its role check, `spawn_expiry`) and `src/server.rs` (`/api`, `serve`, `serve_until` for graceful shutdown). One `select!` loop per connection handles requests, live events, the 5 s heartbeat and the 100 ms rate-limit flush, instead of a separate writer task. A new `Subscribe` replaces the old one and sends `DELETED` for entities the old one had sent that the new one doesn't match; each `Subscribe` is answered `Accepted`. 8 API tests in `tests/api.rs`, 3 alert unit tests.
 
 ### Step 5 — Persistence
 

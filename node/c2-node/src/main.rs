@@ -1,3 +1,5 @@
+use c2_node::node::{self, Node};
+use c2_node::server;
 use clap::Parser;
 
 /// The C2 node core.
@@ -14,8 +16,18 @@ struct Args {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
     tracing::info!(node_id = %args.node_id, port = args.port, "c2-node starting");
+
+    let node = Node::new(args.node_id);
+    node::spawn_expiry(node.clone());
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", args.port)).await?;
+    tracing::info!("serving ws://0.0.0.0:{}/api", args.port);
+    server::serve_until(listener, node, async {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("shutting down");
+    })
+    .await
 }

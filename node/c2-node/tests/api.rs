@@ -1,0 +1,356 @@
+//! The WebSocket API end to end: real clients against `serve` on a free port.
+
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use c2_node::node::Node;
+use c2_node::pb::{
+    AcknowledgeAlert, Alert, Aliases, ClientMessage, ClientRole, CreateTask, EventType, Health,
+    Hello, Hold, Location, Ontology, PublishAlert, PublishEntity, ServerMessage, Subscribe, Task,
+    TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, server_message::Body as Down,
+    task_spec,
+};
+use c2_node::pb::{Entity, Provenance};
+use futures_util::{SinkExt, StreamExt};
+use prost::Message as _;
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+
+async fn start() -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(c2_node::server::serve(listener, Node::new("test")));
+    addr
+}
+
+struct Client {
+    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    backlog: VecDeque<Down>,
+    next: u32,
+}
+
+impl Client {
+    async fn connect(addr: SocketAddr, role: ClientRole, name: &str) -> Client {
+        let (ws, _) = connect_async(format!("ws://{addr}/api")).await.unwrap();
+        let mut c = Client {
+            ws,
+            backlog: VecDeque::new(),
+            next: 0,
+        };
+        c.send(
+            "",
+            Body::Hello(Hello {
+                role: role as i32,
+                name: name.into(),
+            }),
+        )
+        .await;
+        assert!(matches!(c.recv().await, Some(Down::Welcome(_))));
+        c
+    }
+
+    async fn send(&mut self, request_id: &str, body: Body) {
+        let m = ClientMessage {
+            request_id: request_id.into(),
+            body: Some(body),
+        };
+        self.ws
+            .send(Message::Binary(m.encode_to_vec().into()))
+            .await
+            .unwrap();
+    }
+
+    async fn read_wire(&mut self) -> Option<Down> {
+        loop {
+            match self.ws.next().await? {
+                Ok(Message::Binary(b)) => {
+                    let body = ServerMessage::decode(&b[..]).unwrap().body.unwrap();
+                    if !matches!(body, Down::Heartbeat(_)) {
+                        return Some(body);
+                    }
+                }
+                Ok(Message::Close(_)) | Err(_) => return None,
+                Ok(_) => {}
+            }
+        }
+    }
+
+    async fn recv(&mut self) -> Option<Down> {
+        if let Some(m) = self.backlog.pop_front() {
+            return Some(m);
+        }
+        self.read_wire().await
+    }
+
+    /// The next message, or None if nothing arrives within `ms`.
+    async fn recv_within(&mut self, ms: u64) -> Option<Down> {
+        tokio::time::timeout(Duration::from_millis(ms), self.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Sends a request and returns Ok(id) or Err(reason); events that arrive first are kept.
+    async fn request(&mut self, body: Body) -> Result<String, String> {
+        self.next += 1;
+        let id = format!("r{}", self.next);
+        self.send(&id, body).await;
+        loop {
+            match self.read_wire().await.expect("connection closed") {
+                Down::Accepted(a) if a.request_id == id => return Ok(a.id),
+                Down::Rejected(r) if r.request_id == id => return Err(r.reason),
+                other => self.backlog.push_back(other),
+            }
+        }
+    }
+
+    async fn subscribe(&mut self, s: Subscribe) {
+        self.request(Body::Subscribe(s)).await.unwrap();
+    }
+
+    async fn entity_event(&mut self) -> (EventType, Entity) {
+        loop {
+            if let Some(Down::EntityEvent(e)) = self.recv_within(2000).await {
+                return (e.r#type(), e.entity.unwrap());
+            }
+        }
+    }
+}
+
+fn entity(id: &str, template: Template, name: &str) -> Entity {
+    Entity {
+        entity_id: id.into(),
+        is_live: true,
+        ontology: Some(Ontology {
+            template: template as i32,
+            ..Default::default()
+        }),
+        aliases: Some(Aliases { name: name.into() }),
+        location: Some(Location::default()),
+        health: Some(Health::default()),
+        ..Default::default()
+    }
+}
+
+fn publish(e: Entity) -> Body {
+    Body::PublishEntity(PublishEntity { entity: Some(e) })
+}
+
+fn all() -> Subscribe {
+    Subscribe::default()
+}
+
+#[tokio::test]
+async fn a_late_subscriber_gets_preexisting_then_updates() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    sim.request(publish(entity("a1", Template::Asset, "ALPHA-1")))
+        .await
+        .unwrap();
+
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(all()).await;
+    let (kind, e) = op.entity_event().await;
+    assert_eq!((kind, e.entity_id.as_str()), (EventType::Preexisting, "a1"));
+
+    sim.request(publish(entity("a1", Template::Asset, "ALPHA-1b")))
+        .await
+        .unwrap();
+    let (kind, e) = op.entity_event().await;
+    assert_eq!(kind, EventType::Update);
+    assert_eq!(e.aliases.unwrap().name, "ALPHA-1b");
+}
+
+#[tokio::test]
+async fn a_subscriber_leaving_does_not_stop_the_others() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let mut a = Client::connect(addr, ClientRole::Operator, "a").await;
+    let mut b = Client::connect(addr, ClientRole::Operator, "b").await;
+    a.subscribe(all()).await;
+    b.subscribe(all()).await;
+
+    sim.request(publish(entity("t1", Template::Track, "one")))
+        .await
+        .unwrap();
+    assert_eq!(a.entity_event().await.0, EventType::Created);
+    assert_eq!(b.entity_event().await.0, EventType::Created);
+
+    drop(a);
+    sim.request(publish(entity("t2", Template::Track, "two")))
+        .await
+        .unwrap();
+    let (kind, e) = b.entity_event().await;
+    assert_eq!((kind, e.entity_id.as_str()), (EventType::Created, "t2"));
+}
+
+fn hold_spec() -> TaskSpec {
+    TaskSpec {
+        spec: Some(task_spec::Spec::Hold(Hold {})),
+    }
+}
+
+#[tokio::test]
+async fn orders_reach_the_agent_and_stale_updates_are_refused() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    sim.subscribe(Subscribe {
+        tasks: true,
+        ..all()
+    })
+    .await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+
+    let id = op
+        .request(Body::CreateTask(CreateTask {
+            assignee_id: "a1".into(),
+            spec: Some(hold_spec()),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(id, "task-1");
+
+    let task = loop {
+        if let Some(Down::TaskEvent(t)) = sim.recv_within(2000).await {
+            assert_eq!(t.r#type(), EventType::Created);
+            break t.task.unwrap();
+        }
+    };
+    assert_eq!(task.status_version, 1);
+
+    // The same version again is stale.
+    let stale = sim
+        .request(Body::UpdateTask(UpdateTask {
+            task: Some(task.clone()),
+        }))
+        .await;
+    assert!(stale.unwrap_err().contains("not newer"));
+
+    let next = Task {
+        status: TaskStatus::Sent as i32,
+        status_version: 2,
+        ..task
+    };
+    sim.request(Body::UpdateTask(UpdateTask { task: Some(next) }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn operators_may_only_publish_zones() {
+    let addr = start().await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    let asset = op
+        .request(publish(entity("a1", Template::Asset, "ALPHA-1")))
+        .await;
+    assert_eq!(asset.unwrap_err(), "not allowed for this role");
+    let zone = op
+        .request(publish(entity("z1", Template::Geo, "Zone")))
+        .await;
+    assert_eq!(zone.unwrap(), "z1");
+}
+
+#[tokio::test]
+async fn workloads_cannot_give_orders_or_acknowledge() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let order = sim
+        .request(Body::CreateTask(CreateTask {
+            assignee_id: "a1".into(),
+            spec: Some(hold_spec()),
+        }))
+        .await;
+    assert!(order.is_err());
+    let ack = sim
+        .request(Body::AcknowledgeAlert(AcknowledgeAlert {
+            alert_id: "x".into(),
+        }))
+        .await;
+    assert!(ack.is_err());
+}
+
+#[tokio::test]
+async fn the_rate_limit_delays_but_the_latest_state_arrives() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(Subscribe {
+        rate_limit_ms: 500,
+        ..all()
+    })
+    .await;
+
+    for i in 1..=10 {
+        sim.request(publish(entity("a1", Template::Asset, &format!("n{i}"))))
+            .await
+            .unwrap();
+    }
+    let mut seen = Vec::new();
+    while let Some(m) = op.recv_within(1200).await {
+        if let Down::EntityEvent(e) = m {
+            seen.push(e.entity.unwrap().aliases.unwrap().name);
+        }
+    }
+    assert!(seen.len() <= 2, "got {seen:?}");
+    assert_eq!(seen.last().unwrap(), "n10");
+}
+
+#[tokio::test]
+async fn components_not_asked_for_are_trimmed() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(Subscribe {
+        components: vec!["location".into()],
+        ..all()
+    })
+    .await;
+    let mut e = entity("a1", Template::Asset, "ALPHA-1");
+    e.provenance = Some(Provenance::default());
+    sim.request(publish(e)).await.unwrap();
+
+    let (_, got) = op.entity_event().await;
+    assert!(got.location.is_some());
+    assert!(got.health.is_none());
+    assert!(got.aliases.is_none());
+    assert_eq!(got.entity_id, "a1");
+}
+
+#[tokio::test]
+async fn alerts_flow_and_acknowledgement_sticks() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(Subscribe {
+        alerts: true,
+        ..all()
+    })
+    .await;
+    let alert = Alert {
+        alert_id: "alert-1".into(),
+        ..Default::default()
+    };
+    sim.request(Body::PublishAlert(PublishAlert {
+        alert: Some(alert.clone()),
+    }))
+    .await
+    .unwrap();
+    op.request(Body::AcknowledgeAlert(AcknowledgeAlert {
+        alert_id: "alert-1".into(),
+    }))
+    .await
+    .unwrap();
+    sim.request(Body::PublishAlert(PublishAlert { alert: Some(alert) }))
+        .await
+        .unwrap();
+
+    let mut last = None;
+    while let Some(m) = op.recv_within(300).await {
+        if let Down::AlertEvent(a) = m {
+            last = a.alert;
+        }
+    }
+    assert!(last.unwrap().acknowledged);
+}

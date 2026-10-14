@@ -1,0 +1,345 @@
+//! The axum app: one route, `/api`, upgrading to the client WebSocket.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::response::Response;
+use axum::routing::get;
+use prost::Message as _;
+use tokio::net::TcpListener;
+use tokio::sync::broadcast::{self, error::RecvError};
+
+use crate::node::{Event, Node};
+use crate::pb::{
+    Accepted, AlertEvent, ClientMessage, ClientRole, Entity, EntityEvent, EventType, Heartbeat,
+    Rejected, ServerMessage, Subscribe, TaskEvent, Welcome, client_message::Body, server_message,
+};
+use crate::store::ChangeKind;
+
+const HEARTBEAT: Duration = Duration::from_secs(5);
+const FLUSH: Duration = Duration::from_millis(100);
+
+pub fn router(node: Arc<Node>) -> Router {
+    Router::new().route("/api", get(upgrade)).with_state(node)
+}
+
+pub async fn serve(listener: TcpListener, node: Arc<Node>) -> std::io::Result<()> {
+    serve_until(listener, node, std::future::pending()).await
+}
+
+pub async fn serve_until(
+    listener: TcpListener,
+    node: Arc<Node>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    axum::serve(listener, router(node))
+        .with_graceful_shutdown(shutdown)
+        .await
+}
+
+async fn upgrade(ws: WebSocketUpgrade, State(node): State<Arc<Node>>) -> Response {
+    ws.on_upgrade(move |socket| connection(socket, node))
+}
+
+fn encode(body: server_message::Body) -> Message {
+    Message::Binary(ServerMessage { body: Some(body) }.encode_to_vec().into())
+}
+
+/// The next client message; `None` when the socket is closed or broken.
+async fn read(socket: &mut WebSocket) -> Option<ClientMessage> {
+    loop {
+        match socket.recv().await? {
+            Ok(Message::Binary(b)) => return ClientMessage::decode(&b[..]).ok(),
+            Ok(Message::Close(_)) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+}
+
+type Out = Vec<server_message::Body>;
+
+fn entity_event(kind: EventType, entity: Entity) -> server_message::Body {
+    server_message::Body::EntityEvent(EntityEvent {
+        r#type: kind as i32,
+        entity: Some(entity),
+    })
+}
+
+fn kind_of(created: bool) -> EventType {
+    if created {
+        EventType::Created
+    } else {
+        EventType::Update
+    }
+}
+
+/// What one connection has asked to receive, and what it has been sent.
+struct Sub {
+    templates: Vec<i32>,
+    components: Vec<String>,
+    rate: Duration,
+    tasks: bool,
+    alerts: bool,
+    /// Entities this connection has been told about.
+    sent: HashSet<String>,
+    /// Per entity: when it was last sent, and the newest update held back by the rate limit.
+    limited: HashMap<String, (Instant, Option<Entity>)>,
+}
+
+impl Sub {
+    fn new(s: &Subscribe) -> Sub {
+        Sub {
+            templates: s.templates.clone(),
+            components: s.components.clone(),
+            rate: Duration::from_millis(u64::from(s.rate_limit_ms)),
+            tasks: s.tasks,
+            alerts: s.alerts,
+            sent: HashSet::new(),
+            limited: HashMap::new(),
+        }
+    }
+
+    fn matches(&self, e: &Entity) -> bool {
+        let template = e.ontology.as_ref().map(|o| o.template).unwrap_or_default();
+        self.templates.is_empty() || self.templates.contains(&template)
+    }
+
+    fn trimmed(&self, mut e: Entity) -> Entity {
+        if !self.components.is_empty() {
+            trim(&mut e, &self.components);
+        }
+        e
+    }
+
+    /// Everything that matches now as PREEXISTING, and a delete for whatever the old subscription
+    /// had sent that this one doesn't want.
+    fn snapshot(&mut self, st: &crate::node::State, old: Option<&Sub>) -> Out {
+        let mut out = Out::new();
+        for e in st.store.snapshot() {
+            if self.matches(&e) {
+                self.sent.insert(e.entity_id.clone());
+                out.push(entity_event(EventType::Preexisting, self.trimmed(e)));
+            }
+        }
+        if let Some(old) = old {
+            for id in old.sent.difference(&self.sent) {
+                let gone = Entity {
+                    entity_id: id.clone(),
+                    ..Default::default()
+                };
+                out.push(entity_event(EventType::Deleted, gone));
+            }
+        }
+        if self.tasks {
+            for task in st.tasks.all() {
+                out.push(server_message::Body::TaskEvent(TaskEvent {
+                    r#type: EventType::Preexisting as i32,
+                    task: Some(task),
+                }));
+            }
+        }
+        if self.alerts {
+            for alert in st.alerts.all() {
+                out.push(server_message::Body::AlertEvent(AlertEvent {
+                    r#type: EventType::Preexisting as i32,
+                    alert: Some(alert),
+                }));
+            }
+        }
+        out
+    }
+
+    fn on_event(&mut self, event: &Event) -> Out {
+        let mut out = Out::new();
+        match event {
+            Event::Entity(change) => {
+                let e = &change.entity;
+                if change.kind == ChangeKind::Deleted {
+                    self.limited.remove(&e.entity_id);
+                    if self.sent.remove(&e.entity_id) {
+                        out.push(entity_event(EventType::Deleted, self.trimmed(e.clone())));
+                    }
+                    return out;
+                }
+                if !self.matches(e) {
+                    return out;
+                }
+                let created =
+                    change.kind == ChangeKind::Created || !self.sent.contains(&e.entity_id);
+                let entity = self.trimmed(e.clone());
+                if !created
+                    && !self.rate.is_zero()
+                    && let Some((last, pending)) = self.limited.get_mut(&entity.entity_id)
+                    && last.elapsed() < self.rate
+                {
+                    *pending = Some(entity);
+                    return out;
+                }
+                self.sent.insert(entity.entity_id.clone());
+                self.limited
+                    .insert(entity.entity_id.clone(), (Instant::now(), None));
+                out.push(entity_event(kind_of(created), entity));
+            }
+            Event::Task(change) if self.tasks => {
+                out.push(server_message::Body::TaskEvent(TaskEvent {
+                    r#type: kind_of(change.created) as i32,
+                    task: Some(change.task.clone()),
+                }));
+            }
+            Event::Alert { alert, created } if self.alerts => {
+                out.push(server_message::Body::AlertEvent(AlertEvent {
+                    r#type: kind_of(*created) as i32,
+                    alert: Some(alert.clone()),
+                }));
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Sends the held-back updates whose window has passed, so the latest state always arrives.
+    fn flush(&mut self) -> Out {
+        let mut out = Out::new();
+        for (last, pending) in self.limited.values_mut() {
+            if last.elapsed() >= self.rate
+                && let Some(entity) = pending.take()
+            {
+                *last = Instant::now();
+                out.push(entity_event(EventType::Update, entity));
+            }
+        }
+        out
+    }
+}
+
+/// Clears every component not named. The header fields are never trimmed.
+fn trim(e: &mut Entity, keep: &[String]) {
+    let wanted = |name: &str| keep.iter().any(|k| k == name);
+    macro_rules! clear {
+        ($($field:ident),*) => {
+            $(if !wanted(stringify!($field)) { e.$field = None; })*
+        };
+    }
+    clear!(
+        ontology,
+        aliases,
+        mil_view,
+        location,
+        health,
+        power_state,
+        sensors,
+        tracked,
+        overrides,
+        geo_shape,
+        geo_details,
+        task_catalog
+    );
+}
+
+async fn recv_event(
+    rx: &mut Option<broadcast::Receiver<Arc<Event>>>,
+) -> Result<Arc<Event>, RecvError> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn send_all(socket: &mut WebSocket, out: Out) -> bool {
+    for body in out {
+        if socket.send(encode(body)).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+fn reject(request_id: &str, reason: &str) -> server_message::Body {
+    server_message::Body::Rejected(Rejected {
+        request_id: request_id.to_string(),
+        reason: reason.to_string(),
+    })
+}
+
+fn accept(request_id: String, id: String) -> server_message::Body {
+    server_message::Body::Accepted(Accepted { request_id, id })
+}
+
+async fn connection(mut socket: WebSocket, node: Arc<Node>) {
+    let Some(ClientMessage {
+        body: Some(Body::Hello(hello)),
+        ..
+    }) = read(&mut socket).await
+    else {
+        return;
+    };
+    let role = hello.role();
+    if role == ClientRole::Unspecified {
+        return;
+    }
+    let owner = hello.name;
+    tracing::info!(name = %owner, ?role, "client connected");
+    let time = node.state.lock().await.clock.now();
+    let welcome = Welcome {
+        node_id: node.node_id.clone(),
+        time: Some(time),
+    };
+    if socket
+        .send(encode(server_message::Body::Welcome(welcome)))
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    let mut sub: Option<Sub> = None;
+    let mut rx: Option<broadcast::Receiver<Arc<Event>>> = None;
+    let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    let mut flush = tokio::time::interval(FLUSH);
+
+    loop {
+        let out: Out = tokio::select! {
+            msg = read(&mut socket) => {
+                let Some(msg) = msg else { break };
+                let Some(body) = msg.body else { continue };
+                match body {
+                    Body::Hello(_) => vec![reject(&msg.request_id, "already said hello")],
+                    Body::Subscribe(s) => {
+                        let mut new = Sub::new(&s);
+                        let (mut out, new_rx) = {
+                            let st = node.state.lock().await;
+                            let new_rx = node.events.subscribe();
+                            (new.snapshot(&st, sub.as_ref()), new_rx)
+                        };
+                        sub = Some(new);
+                        rx = Some(new_rx);
+                        out.push(accept(msg.request_id, String::new()));
+                        out
+                    }
+                    body => match node.apply(role, &owner, body).await {
+                        Ok(id) => vec![accept(msg.request_id, id)],
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
+                }
+            }
+            event = recv_event(&mut rx) => match event {
+                Ok(event) => sub.as_mut().map(|s| s.on_event(&event)).unwrap_or_default(),
+                // Fell too far behind: the client reconnects and gets a fresh snapshot.
+                Err(_) => break,
+            },
+            _ = beat.tick() => {
+                let time = node.state.lock().await.clock.now();
+                vec![server_message::Body::Heartbeat(Heartbeat { time: Some(time) })]
+            }
+            _ = flush.tick() => sub.as_mut().map(Sub::flush).unwrap_or_default(),
+        };
+        if !send_all(&mut socket, out).await {
+            break;
+        }
+    }
+    tracing::info!(name = %owner, "client disconnected");
+}
