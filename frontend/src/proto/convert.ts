@@ -39,13 +39,21 @@ import type { Zone, ZoneKind } from '../data/zones'
  * The app's types to schema messages and back: the edge where the simulation meets the wire.
  *
  * Units change here (knots to metres per second) and simulation time becomes wall time: second 0
- * of the demo is `SIM_EPOCH_MS`. What the simulator alone needs — a contact's ground truth, an
+ * of the demo is `epoch()`. What the simulator alone needs — a contact's ground truth, an
  * aircraft's idle anchor, a search's route — stays behind; `fromEntity` and friends fill those with
  * neutral values.
  */
 
-/** Wall time of simulation second 0. Any fixed instant would do; this one reads clearly in a log. */
-export const SIM_EPOCH_MS = Date.UTC(2026, 0, 1)
+/**
+ * Wall time of simulation second 0. A fixed date by default, which keeps the round-trip check
+ * reproducible; the simulator process sets it to now, so what it publishes is in real time and the
+ * node's expiry (on the real clock) doesn't sweep it away.
+ */
+let epochMs = Date.UTC(2026, 0, 1)
+export function setEpoch(ms: number) {
+  epochMs = ms
+}
+export const epoch = () => epochMs
 
 /** The node the simulation publishes as, until there are real nodes (phase 2). */
 export const SIM_NODE = 'sim'
@@ -53,11 +61,11 @@ export const SIM_NODE = 'sim'
 /** How long a published asset or track lives without a republish: Lattice's heartbeat pattern. */
 const EXPIRY_S = 5 * 60
 
-const toTime = (s: number): Timestamp => timestampFromMs(SIM_EPOCH_MS + s * 1000)
-const fromTime = (t: Timestamp | undefined) => (t ? (timestampMs(t) - SIM_EPOCH_MS) / 1000 : 0)
+const toTime = (s: number): Timestamp => timestampFromMs(epochMs + s * 1000)
+const fromTime = (t: Timestamp | undefined) => (t ? (timestampMs(t) - epochMs) / 1000 : 0)
 const toHlc = (s: number, nodeId = SIM_NODE): Hlc =>
-  create(HlcSchema, { physicalMs: BigInt(Math.round(SIM_EPOCH_MS + s * 1000)), logical: 0, nodeId })
-const fromHlc = (h: Hlc | undefined) => (h ? (Number(h.physicalMs) - SIM_EPOCH_MS) / 1000 : 0)
+  create(HlcSchema, { physicalMs: BigInt(Math.round(epochMs + s * 1000)), logical: 0, nodeId })
+const fromHlc = (h: Hlc | undefined) => (h ? (Number(h.physicalMs) - epochMs) / 1000 : 0)
 
 /** A two-way table between one of our string unions and a schema enum. */
 function table<K extends string, V extends number>(pairs: Record<K, V>) {
@@ -190,12 +198,17 @@ export function entityToAsset(e: Entity): Asset {
 
 // --- Tracks ------------------------------------------------------------------------------------
 
-export function trackToEntity(t: Track): Entity {
+/**
+ * `now` is the simulation time of this publish. It stamps the entity: a track nobody senses has a
+ * `lastSeen` that stands still, and updates carrying the same stamp would be refused as stale.
+ * `lastSeen` itself travels in `tracked.last_measurement_time`.
+ */
+export function trackToEntity(t: Track, now: number): Entity {
   return create(EntitySchema, {
     entityId: t.id,
     isLive: true,
     expiryTime: toTime(t.lastSeen + EXPIRY_S),
-    provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(t.lastSeen) },
+    provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(now) },
     createdTime: toTime(t.firstSeen),
     ontology: { template: Template.TRACK, platformType: PLATFORM.to(t.platform) },
     aliases: { name: t.name },

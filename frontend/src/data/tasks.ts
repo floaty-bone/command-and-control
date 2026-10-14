@@ -226,14 +226,28 @@ const IDLE_ORBIT_M = 500
  */
 export function assignTask(world: World, assetId: string, spec: TaskSpec): World {
   const issued = world.issued + 1
-  const asset = world.assets.find((a) => a.id === assetId)
-  const to = destination(spec, world.tracks)
   const task: Task = {
     id: `task-${issued}`,
     name: `TASK-${String(issued).padStart(3, '0')}`,
     assetId,
     spec,
     status: 'created',
+    remainingM: null,
+  }
+  return { ...adoptTask(world, task), issued }
+}
+
+/**
+ * Takes an order that has already been named, such as one the node routed to this simulation, and
+ * does what assigning does: refuses it if the asset can't, replaces the asset's live order, and
+ * starts the handshake. `assignTask` numbers a task itself and comes through here.
+ */
+export function adoptTask(world: World, given: Task): World {
+  const { assetId, spec } = given
+  const asset = world.assets.find((a) => a.id === assetId)
+  const to = destination(spec, world.tracks)
+  const task: Task = {
+    ...given,
     // Known from the moment the order is given, so the distance never reads as zero while the
     // handshake runs and the asset has not started moving.
     remainingM: asset && to ? metresBetween(asset.lat, asset.lon, to.lat, to.lon) : null,
@@ -253,14 +267,19 @@ export function assignTask(world: World, assetId: string, spec: TaskSpec): World
     return {
       ...world,
       tasks: [...world.tasks, { ...task, status: 'rejected', remainingM: null, error: { code: 'rejected', message: why } }],
-      issued,
     }
   }
   // The order it supersedes stays in history as replaced, so the operator can see it was overruled
   // rather than finding it gone.
   const tasks = world.tasks.map((t): Task => (t.assetId === assetId && isActive(t) ? { ...t, status: 'replaced' } : t))
-  return { ...world, tasks: [...tasks, task], issued }
+  return { ...world, tasks: [...tasks, task] }
 }
+
+/** Gives a task another id and name, as when the node names an order the simulation brought. */
+export const renameTask = (world: World, oldId: string, newId: string, newName: string): World => ({
+  ...world,
+  tasks: world.tasks.map((t) => (t.id === oldId ? { ...t, id: newId, name: newName } : t)),
+})
 
 /**
  * The operator stops whatever `assetId` is doing. A continuous order has no end of its own, so

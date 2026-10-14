@@ -1,0 +1,247 @@
+import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
+import { Template } from '../src/gen/c2/v1alpha/entity_pb'
+import { TaskStatus as PbTaskStatus } from '../src/gen/c2/v1alpha/task_pb'
+import { acknowledge } from '../src/data/alerts'
+import { isSilent } from '../src/data/assets'
+import { classify } from '../src/data/tracks'
+import {
+  adoptTask,
+  initialWorld,
+  isActive,
+  renameTask,
+  stepWorld,
+  stopTask,
+  withZones,
+  type Task,
+  type World,
+} from '../src/data/tasks'
+import type { Zone } from '../src/data/zones'
+import { NodeClient } from '../src/lib/nodeClient'
+import {
+  alertToProto,
+  assetToEntity,
+  entityToTrack,
+  entityToZone,
+  protoToTask,
+  setEpoch,
+  taskToProto,
+  trackToEntity,
+} from '../src/proto/convert'
+
+/**
+ * The simulation as a workload on a node: it publishes assets, tracks and alerts, carries out the
+ * tasks the node routes to it, and reads zones, classifications, stops and acknowledgements back.
+ * The browser never runs it; it only draws what the node holds.
+ */
+
+declare const process: { env: Record<string, string | undefined> }
+
+const URL = process.env.C2_NODE_URL ?? 'ws://localhost:7070/api'
+/** What the owner key must stay across restarts: the node keys ownership on it. */
+const NAME = 'sim'
+
+// --- Ids that survive restarts ------------------------------------------------------------------
+// Track and alert ids restart at trk-1 and alert-1 every run, and the node keeps corrections and
+// alerts across its own restarts. A new trk-1 is a different contact and mustn't inherit the last
+// run's classification, so each run publishes its own: `lc3x9-trk-1`. Display names don't change.
+
+const run = Date.now().toString(36)
+const wire = (id: string) => `${run}-${id}`
+/** The simulation's id for a wire id, or null if it belongs to another run. */
+const unwire = (id: string) => (id.startsWith(`${run}-`) ? id.slice(run.length + 1) : null)
+
+/** The node numbers tasks `task-N` and names them `TASK-NNN`; this mirrors it for a registered one. */
+const nodeName = (taskId: string) => `TASK-${taskId.replace(/^task-/, '').padStart(3, '0')}`
+
+// --- State --------------------------------------------------------------------------------------
+
+setEpoch(Date.now())
+let world: World = initialWorld([])
+const zones = new Map<string, Zone>()
+/** The status version of each task as the node last had it. */
+const versions = new Map<string, number>()
+/** JSON of each task, alert as last sent (or as the node last told us), so only changes go out. */
+const sentTasks = new Map<string, string>()
+const sentAlerts = new Map<string, string>()
+let publishedTracks = new Set<string>()
+
+const client = new NodeClient(URL, { role: ClientRole.WORKLOAD, name: NAME })
+
+const fail = (what: string) => (e: unknown) => {
+  const m = e instanceof Error ? e.message : String(e)
+  // Expected after a reconnect: the node already holds something newer.
+  if (m.includes('older than what the node holds')) return
+  console.warn(`sim: ${what} refused: ${m}`)
+}
+
+/** A task as the node sees it: track ids carry the run prefix. */
+function onWire(t: Task): Task {
+  const s = t.spec
+  if (s.type === 'investigate' || s.type === 'engage') return { ...t, spec: { ...s, trackId: wire(s.trackId) } }
+  return t
+}
+
+function fromWire(t: Task): Task {
+  const s = t.spec
+  if (s.type === 'investigate' || s.type === 'engage') {
+    return { ...t, spec: { ...s, trackId: unwire(s.trackId) ?? s.trackId } }
+  }
+  return t
+}
+
+// --- Inputs from the node -----------------------------------------------------------------------
+
+client.onEntity = (type, e) => {
+  const template = e.ontology?.template
+  if (template === Template.GEO) {
+    if (type === EventType.DELETED) zones.delete(e.entityId)
+    else zones.set(e.entityId, entityToZone(e))
+    world = withZones(world, [...zones.values()])
+    return
+  }
+  if (template === Template.TRACK && type !== EventType.DELETED) {
+    const id = unwire(e.entityId)
+    if (id === null) return
+    // An operator's classification is the node's override layer. The sim keeps publishing what it
+    // senses (unknown) and takes the operator's word for its own picture.
+    if (!e.overrides?.overrides.some((o) => o.fieldPath === 'mil_view.disposition')) return
+    const disposition = entityToTrack(e).disposition
+    const held = world.tracks.find((t) => t.id === id)
+    if (held && held.disposition !== disposition) world = { ...world, tracks: classify(world.tracks, id, disposition, world.time) }
+  }
+}
+
+client.onTask = (type, pb) => {
+  if (type === EventType.PREEXISTING) return
+  const t = fromWire(protoToTask(pb))
+  const held = world.tasks.find((x) => x.id === t.id)
+
+  if (!held) {
+    // A new order for one of ours.
+    const ours = world.assets.some((a) => a.id === t.assetId)
+    if (type === EventType.CREATED && pb.status === PbTaskStatus.CREATED && ours) {
+      world = adoptTask(world, t)
+      versions.set(t.id, Number(pb.statusVersion))
+      // The node's view of it is "created"; if the asset refused, that differs and goes out.
+      const adopted = world.tasks.find((x) => x.id === t.id)
+      if (adopted) sentTasks.set(t.id, JSON.stringify({ ...adopted, status: 'created', error: undefined, remainingM: adopted.remainingM }))
+    }
+    return
+  }
+
+  versions.set(t.id, Math.max(versions.get(t.id) ?? 0, Number(pb.statusVersion)))
+  if (!isActive(held)) return
+  if (!isActive(t)) {
+    // Ended on the node's side: replaced by a newer order, or cancelled before it was sent.
+    const ended: Task = { ...held, status: t.status, error: t.error, remainingM: null, cancelRequested: false }
+    world = { ...world, tasks: world.tasks.map((x) => (x.id === t.id ? ended : x)) }
+    sentTasks.set(t.id, JSON.stringify(ended))
+    return
+  }
+  if (pb.cancelRequested && !held.cancelRequested) world = stopTask(world, held.assetId)
+}
+
+client.onAlert = (type, pb) => {
+  if (type === EventType.PREEXISTING || !pb.acknowledged) return
+  const id = unwire(pb.alertId)
+  if (id === null) return
+  const held = world.alerts.find((a) => a.id === id)
+  if (held && !held.acknowledged) world = { ...world, alerts: acknowledge(world.alerts, id) }
+}
+
+client.onStatus = (up) => console.log(up ? 'sim: node link up' : 'sim: node link down')
+
+// --- Startup ------------------------------------------------------------------------------------
+
+async function start() {
+  await client.connect()
+  console.log(`sim: connected to ${URL} as "${NAME}" (run ${run})`)
+  // Tracks are subscribed to only to read operators' overrides back.
+  await client.subscribe({ templates: [Template.GEO, Template.TRACK], tasks: true, alerts: true })
+  console.log(`sim: ${zones.size} zones from the node`)
+
+  // The opening orders were already under way. Registering them lets the node name them and keeps
+  // its numbering continuous across restarts; they replace the last run's live orders.
+  for (const task of [...world.tasks]) {
+    const pb = taskToProto(onWire(task))
+    // Under an id of this run's own: `task-1` is the node's namespace, and it may already hold one.
+    pb.taskId = wire(task.id)
+    pb.statusVersion = 1n
+    const id = await client.request({ case: 'updateTask', value: { task: pb } })
+    world = renameTask(world, task.id, id, nodeName(id))
+    versions.set(id, 1)
+    const renamed = world.tasks.find((t) => t.id === id)
+    if (renamed) sentTasks.set(id, JSON.stringify(renamed))
+  }
+  setInterval(tick, 1000)
+}
+
+// --- The tick -----------------------------------------------------------------------------------
+
+function tick() {
+  world = stepWorld(world, 1)
+  if (!client.connected) return
+  const sends: Promise<unknown>[] = []
+  const publish = (what: string, body: Parameters<NodeClient['request']>[0]) => {
+    sends.push(client.request(body).catch(fail(what)))
+  }
+
+  // Assets. One that is silent sends nothing: the node marks it offline once it has gone quiet.
+  for (const a of world.assets) {
+    if (isSilent(a.id, world.time)) continue
+    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity(a) } })
+  }
+
+  // Tracks. What is published is what the sensors saw: a classification lives in the node's
+  // override layer, not in what the sim sends.
+  const now = new Set<string>()
+  for (const t of world.tracks) {
+    now.add(t.id)
+    const entity = trackToEntity({ ...t, disposition: 'unknown', classifiedAt: null }, world.time)
+    entity.entityId = wire(t.id)
+    publish(`track ${t.name}`, { case: 'publishEntity', value: { entity } })
+  }
+  for (const id of publishedTracks) {
+    if (!now.has(id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: wire(id) } })
+  }
+  publishedTracks = now
+
+  // Alerts, when they have changed.
+  for (const a of world.alerts) {
+    const json = JSON.stringify(a)
+    if (sentAlerts.get(a.id) === json) continue
+    sentAlerts.set(a.id, json)
+    const pb = alertToProto(a)
+    pb.alertId = wire(a.id)
+    if (world.tracks.some((t) => t.id === a.subjectId)) pb.subjectId = wire(a.subjectId)
+    publish(`alert ${a.id}`, { case: 'publishAlert', value: { alert: pb } })
+  }
+
+  // Tasks, when they have changed, each with a status version one higher than the last.
+  for (const t of world.tasks) {
+    const json = JSON.stringify(t)
+    if (sentTasks.get(t.id) === json) continue
+    const version = (versions.get(t.id) ?? 0) + 1
+    const pb = taskToProto(onWire(t))
+    pb.statusVersion = BigInt(version)
+    versions.set(t.id, version)
+    sentTasks.set(t.id, json)
+    sends.push(
+      client.request({ case: 'updateTask', value: { task: pb } }).catch((e) => {
+        // The node holds a newer version than we thought: take its number and send again next tick.
+        const held = /not newer than (\d+)/.exec(e instanceof Error ? e.message : '')
+        if (held) {
+          versions.set(t.id, Number(held[1]))
+          sentTasks.delete(t.id)
+          return
+        }
+        fail(`task ${t.name}`)(e)
+      }),
+    )
+  }
+  void Promise.allSettled(sends)
+}
+
+start().catch((e) => {
+  console.error('sim: could not start:', e)
+})

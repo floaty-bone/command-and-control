@@ -299,7 +299,7 @@ is fine at one sim's dozen writes a second but wants a writer thread or `spawn_b
 every moving asset and track rewrites its R*Tree row on each publish, though only zones are kept. Restarting
 with step 5 in place is what exposed the id collisions that step 6 now handles (6a part 2, and run ids in 6d).
 
-### Step 6 — The simulator as a workload
+### Step 6 — The simulator as a workload ✅
 
 The simulation leaves the browser and runs as its own process, talking to the node over the same API the browser
 will use in step 7. It publishes assets, tracks and alerts, carries out the tasks the node routes to it, and reads
@@ -446,6 +446,20 @@ operator named `smoke` and checks, failing with a clear message on a 20 s timeou
 
 *Done when:* 6a's Rust tests pass; 6b's checks pass; `npm run sim:smoke` passes against a running `c2-node` and
 `npm run sim` (and `--long` once). Then mark the step done and record the commands in `docs/PROGRESS.md`.
+
+*As built:*
+- **6a** (`742e378`): `Store::set_connection` and `silent_assets`; `node::spawn_link_watch` with `LINK_TIMEOUT`, started in `main.rs`; `Tasks::register`, called by `update` for an unknown id, and `update` now returns the changes it caused (the new task last). 44 tests.
+- **6b:** `setEpoch`/`epoch` replace `SIM_EPOCH_MS`; `trackToEntity(t, now)`.
+- **6c:** `src/lib/nodeClient.ts`, `NodeClient`, as specified. Heartbeats arm a 12 s watchdog; the first `connect()` keeps retrying until the node is up.
+- **6d:** `sim/main.ts`, `npm run sim`. `adoptTask` and `renameTask` in `data/tasks.ts`; `assignTask` calls `adoptTask`. `sim/` is in `tsconfig.app.json`, so `tsc -b` checks it.
+- **6e:** `sim/smoke.ts`, `npm run sim:smoke [-- --long]`. Passed against a running node and sim, including `--long` and after a sim restart.
+
+*Differences and things found:*
+- **Opening orders are registered under a run-prefixed id**, not `task-1`…`task-6`: that is the node's own namespace, so a restarted sim hit "the task has already ended" on the ids a previous run had left behind.
+- **Track ids in orders are prefixed too.** An investigate or engage order carries the run-prefixed track id on the wire; the sim strips it on adopting.
+- **The sim learns the node's side of a task** (replaced, or cancelled before it was sent) from the task event, and marks its own copy to match rather than publishing an update the node would refuse.
+- **Leftovers from an earlier run stay visible** until they expire: its tracks for up to 5 minutes, and its alerts for good (an active alert nobody clears). Fixing it belongs with the alert lifecycle in step 7 or later.
+- **Escalation can't un-acknowledge.** The alert engine un-acknowledges an alert whose subject turns hostile, but the node's acknowledgement is sticky by design (step 4), so it stays acknowledged. Worth deciding in step 7 whether the node or the sim owns that.
 
 ### Step 7 — The browser on the stream
 

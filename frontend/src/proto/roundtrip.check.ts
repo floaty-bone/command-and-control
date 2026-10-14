@@ -66,7 +66,7 @@ function check(w: World) {
     }
   }
   round('asset', w.assets, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
-  round('track', w.tracks, C.trackToEntity, EntitySchema as never, C.entityToTrack, (t) => t.name)
+  round('track', w.tracks, (t) => C.trackToEntity(t, w.time), EntitySchema as never, C.entityToTrack, (t) => t.name)
   round('zone', w.zones, C.zoneToEntity, EntitySchema as never, C.entityToZone, (z) => z.name)
   round('task', w.tasks, C.taskToProto, TaskSchema as never, C.protoToTask, (t) => t.name)
   round('alert', w.alerts, C.alertToProto, AlertSchema as never, C.protoToAlert, (a) => a.id)
