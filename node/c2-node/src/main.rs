@@ -28,6 +28,7 @@ async fn main() -> std::io::Result<()> {
     let node = Node::open(args.node_id, &args.db).map_err(std::io::Error::other)?;
     tracing::info!(db = %args.db.display(), "database open");
     node::spawn_expiry(node.clone());
+    node::spawn_link_watch(node.clone(), node::LINK_TIMEOUT);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", args.port)).await?;
     tracing::info!("serving ws://0.0.0.0:{}/api", args.port);
     server::serve_until(listener, node, async {

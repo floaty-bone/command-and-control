@@ -109,20 +109,8 @@ impl Tasks {
         if spec.spec.is_none() {
             return Err(TaskRejection::NoSpec);
         }
-        let mut changes = Vec::new();
-        if let Some(live) = self.live_for(assignee_id).map(|t| t.task_id.clone()) {
-            let task = self.by_id.get_mut(&live).expect("live task exists");
-            task.status = TaskStatus::Replaced as i32;
-            task.status_version += 1;
-            changes.push(TaskChange {
-                created: false,
-                task: task.clone(),
-            });
-        }
-        self.issued += 1;
+        let mut changes: Vec<TaskChange> = self.replace_live(assignee_id).into_iter().collect();
         let task = Task {
-            task_id: format!("task-{}", self.issued),
-            name: format!("TASK-{:03}", self.issued),
             assignee_id: assignee_id.to_string(),
             spec: Some(spec),
             status: TaskStatus::Created as i32,
@@ -130,8 +118,44 @@ impl Tasks {
             provenance: Some(by),
             ..Default::default()
         };
-        changes.push(self.insert(task, true));
+        changes.push(self.number_and_insert(task));
         Ok(changes)
+    }
+
+    /// An order an agent brings with it, such as the sim's opening orders. The node names it
+    /// like any other and it replaces the assignee's live order, exactly as `create` does, so
+    /// ids never collide with tasks restored from before a restart.
+    pub fn register(&mut self, task: Task) -> Result<Vec<TaskChange>, TaskRejection> {
+        if task.spec.as_ref().and_then(|s| s.spec.as_ref()).is_none() {
+            return Err(TaskRejection::NoSpec);
+        }
+        let mut changes = Vec::new();
+        if !is_terminal(task.status()) {
+            changes.extend(self.replace_live(&task.assignee_id));
+        }
+        let mut task = task;
+        task.status_version = task.status_version.max(1);
+        changes.push(self.number_and_insert(task));
+        Ok(changes)
+    }
+
+    /// Ends the assignee's live order, if any, as replaced.
+    fn replace_live(&mut self, assignee_id: &str) -> Option<TaskChange> {
+        let live = self.live_for(assignee_id).map(|t| t.task_id.clone())?;
+        let task = self.by_id.get_mut(&live).expect("live task exists");
+        task.status = TaskStatus::Replaced as i32;
+        task.status_version += 1;
+        Some(TaskChange {
+            created: false,
+            task: task.clone(),
+        })
+    }
+
+    fn number_and_insert(&mut self, mut task: Task) -> TaskChange {
+        self.issued += 1;
+        task.task_id = format!("task-{}", self.issued);
+        task.name = format!("TASK-{:03}", self.issued);
+        self.insert(task, true)
     }
 
     /// Asks the assignee to stop. An order not yet sent is cancelled on the spot; one the asset
@@ -159,20 +183,11 @@ impl Tasks {
 
     /// The agent's report. Also how an agent registers an order it was already carrying out when
     /// it connected: an unknown id is taken as new.
-    pub fn update(&mut self, task: Task) -> Result<TaskChange, TaskRejection> {
+    /// An agent's report. An id the node doesn't know is an order the agent brought: it is
+    /// registered (see `register`), so this returns the changes it caused, the new task last.
+    pub fn update(&mut self, task: Task) -> Result<Vec<TaskChange>, TaskRejection> {
         let Some(held) = self.by_id.get(&task.task_id) else {
-            if task.spec.as_ref().and_then(|s| s.spec.as_ref()).is_none() {
-                return Err(TaskRejection::NoSpec);
-            }
-            // Keep numbering clear of ids the agent brought with it.
-            if let Some(n) = task
-                .task_id
-                .strip_prefix("task-")
-                .and_then(|n| n.parse::<u64>().ok())
-            {
-                self.issued = self.issued.max(n);
-            }
-            return Ok(self.insert(task, true));
+            return self.register(task);
         };
         if is_terminal(held.status()) {
             return Err(TaskRejection::Ended);
@@ -185,7 +200,7 @@ impl Tasks {
         if task.assignee_id != held.assignee_id {
             return Err(TaskRejection::NotAssignee);
         }
-        Ok(self.insert(task, false))
+        Ok(vec![self.insert(task, false)])
     }
 
     fn insert(&mut self, task: Task, created: bool) -> TaskChange {
@@ -327,12 +342,42 @@ mod tests {
             status_version: 3,
             ..Default::default()
         };
-        assert!(t.update(brought).unwrap().created);
-        // New orders number on from there rather than colliding.
+        // The node names it itself, so it can't collide with what it already holds.
+        let changes = t.update(brought).unwrap();
+        let named = &changes.last().unwrap().task;
+        assert!(changes.last().unwrap().created);
+        assert_eq!(
+            (named.task_id.as_str(), named.name.as_str()),
+            ("task-1", "TASK-001")
+        );
+        assert_eq!(named.status(), TaskStatus::Executing);
+        assert_eq!(named.status_version, 3);
         assert_eq!(
             t.create("a1", hold(), by()).unwrap()[0].task.name,
-            "TASK-008"
+            "TASK-002"
         );
+    }
+
+    #[test]
+    fn registering_replaces_the_assignees_live_order() {
+        let mut t = Tasks::new();
+        let first = t.create("g4", hold(), by()).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        let brought = Task {
+            task_id: "sim-opening-1".into(),
+            assignee_id: "g4".into(),
+            spec: Some(rtb()),
+            status: TaskStatus::Created as i32,
+            ..Default::default()
+        };
+        let changes = t.register(brought).unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(t.get(&first).unwrap().status(), TaskStatus::Replaced);
+        assert_eq!(changes[1].task.task_id, "task-2");
+        assert_eq!(changes[1].task.status_version, 1);
+        assert_eq!(t.live_for("g4").unwrap().name, "TASK-002");
     }
 
     #[test]

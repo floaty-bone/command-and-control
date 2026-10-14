@@ -13,7 +13,10 @@ use tokio::sync::{Mutex, broadcast};
 use crate::alerts::Alerts;
 use crate::db::Db;
 use crate::hlc::Clock;
-use crate::pb::{Alert, ClientRole, Entity, Provenance, Template, client_message::Body as Request};
+use crate::pb::{
+    Alert, ClientRole, ConnectionStatus, Entity, Provenance, Template,
+    client_message::Body as Request,
+};
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
 
@@ -214,9 +217,16 @@ impl State {
                     return Err(denied());
                 }
                 let task = u.task.ok_or("no task")?;
-                let change = self.tasks.update(task).map_err(|e| e.to_string())?;
-                let id = change.task.task_id.clone();
-                Ok(Outcome::new(id, vec![Event::Task(change)]))
+                let changes = self.tasks.update(task).map_err(|e| e.to_string())?;
+                // The task the agent reported on, or the one the node named for it, is last.
+                let id = changes
+                    .last()
+                    .map(|c| c.task.task_id.clone())
+                    .unwrap_or_default();
+                Ok(Outcome::new(
+                    id,
+                    changes.into_iter().map(Event::Task).collect(),
+                ))
             }
             Request::PublishAlert(p) => {
                 if operator {
@@ -322,6 +332,28 @@ pub fn spawn_expiry(node: Arc<Node>) {
             st.persist(&events, None, &[]);
             for event in events {
                 let _ = node.events.send(Arc::new(event));
+            }
+        }
+    });
+}
+
+/// How long an asset may go without a publish before the node calls its link offline.
+pub const LINK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Marks assets offline when they have been silent for `timeout`. The schema says the connection
+/// status is the receiving node's to set, not the asset's; the owner's next publish puts it back.
+pub fn spawn_link_watch(node: Arc<Node>, timeout: Duration) {
+    tokio::spawn(async move {
+        let every = (timeout / 2).clamp(Duration::from_millis(50), Duration::from_secs(1));
+        let mut tick = tokio::time::interval(every);
+        loop {
+            tick.tick().await;
+            let cutoff = (Node::now_ms() - timeout.as_millis() as i64).max(0) as u64;
+            let mut st = node.state.lock().await;
+            for id in st.store.silent_assets(cutoff) {
+                if let Some(change) = st.store.set_connection(&id, ConnectionStatus::Offline) {
+                    let _ = node.events.send(Arc::new(Event::Entity(change)));
+                }
             }
         }
     });

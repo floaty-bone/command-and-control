@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use prost_types::Timestamp;
 
 use crate::hlc;
-use crate::pb::{Entity, Hlc, Override, Overrides, Provenance};
+use crate::pb::{
+    ConnectionStatus, Entity, Health, HealthStatus, Hlc, Override, Overrides, Provenance, Template,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeKind {
@@ -125,6 +127,49 @@ impl Store {
             });
         }
         store
+    }
+
+    /// The node's own write of an asset's link state, which skips the ownership check and
+    /// leaves the provenance stamp alone: the owner's next publish isn't refused as stale and
+    /// puts the asset back online itself. `None` if it isn't an asset or nothing changes.
+    pub fn set_connection(&mut self, id: &str, status: ConnectionStatus) -> Option<Change> {
+        let (_, held) = self.published.get_mut(id)?;
+        if held.ontology.as_ref().map(|o| o.template()) != Some(Template::Asset) {
+            return None;
+        }
+        let health = held.health.get_or_insert_with(Health::default);
+        let offline = status == ConnectionStatus::Offline;
+        if health.connection_status() == status
+            && (!offline || health.status() == HealthStatus::Offline)
+        {
+            return None;
+        }
+        health.set_connection_status(status);
+        if offline {
+            health.set_status(HealthStatus::Offline);
+        }
+        let held = held.clone();
+        Some(Change {
+            kind: ChangeKind::Updated,
+            entity: self.view(&held),
+        })
+    }
+
+    /// Ids of assets whose last stamp is older than `cutoff_ms` and that aren't marked offline yet.
+    pub fn silent_assets(&self, cutoff_ms: u64) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .published
+            .iter()
+            .filter(|(_, (_, e))| {
+                e.ontology.as_ref().map(|o| o.template()) == Some(Template::Asset)
+                    && e.health.as_ref().map(|h| h.connection_status())
+                        != Some(ConnectionStatus::Offline)
+                    && source_time(e).is_some_and(|t| t.physical_ms < cutoff_ms)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
     }
 
     /// The owner and the entity as published, before corrections: what gets stored.
@@ -502,6 +547,57 @@ mod tests {
             (ChangeKind::Deleted, "t1")
         );
         assert!(s.get("z1").is_some());
+    }
+
+    #[test]
+    fn a_node_side_offline_keeps_the_stamp_and_a_newer_publish_brings_it_back() {
+        let asset = |ms| {
+            let mut e = track("a1", ms, Disposition::Unknown);
+            e.ontology = Some(crate::pb::Ontology {
+                template: Template::Asset as i32,
+                ..Default::default()
+            });
+            e.health = Some(Health {
+                connection_status: ConnectionStatus::Online as i32,
+                status: HealthStatus::Healthy as i32,
+                ..Default::default()
+            });
+            e
+        };
+        let mut s = Store::new();
+        s.publish("sim", asset(5), at(5)).unwrap();
+        assert_eq!(s.silent_assets(10), ["a1"]);
+        assert!(s.silent_assets(5).is_empty());
+
+        let change = s.set_connection("a1", ConnectionStatus::Offline).unwrap();
+        let health = change.entity.health.unwrap();
+        assert_eq!(health.connection_status(), ConnectionStatus::Offline);
+        assert_eq!(health.status(), HealthStatus::Offline);
+        assert_eq!(
+            source_time(&s.get("a1").unwrap()).unwrap().physical_ms,
+            5,
+            "stamp untouched"
+        );
+        assert!(s.set_connection("a1", ConnectionStatus::Offline).is_none());
+        assert!(s.silent_assets(10).is_empty(), "already offline");
+
+        // The owner's next publish, newer than the stamp, is accepted and online again.
+        s.publish("sim", asset(6), at(6)).unwrap();
+        let back = s.get("a1").unwrap().health.unwrap();
+        assert_eq!(back.connection_status(), ConnectionStatus::Online);
+        assert_eq!(back.status(), HealthStatus::Healthy);
+    }
+
+    #[test]
+    fn only_assets_have_a_connection() {
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        assert!(s.set_connection("t1", ConnectionStatus::Offline).is_none());
+        assert!(
+            s.set_connection("nope", ConnectionStatus::Offline)
+                .is_none()
+        );
     }
 
     #[test]

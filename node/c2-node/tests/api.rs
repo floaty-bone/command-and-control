@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use c2_node::node::Node;
 use c2_node::pb::{
-    AcknowledgeAlert, Alert, Aliases, ClientMessage, ClientRole, CreateTask, EventType, Health,
-    Hello, Hold, Location, Ontology, PublishAlert, PublishEntity, ServerMessage, Subscribe, Task,
-    TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, server_message::Body as Down,
-    task_spec,
+    AcknowledgeAlert, Alert, Aliases, ClientMessage, ClientRole, ConnectionStatus, CreateTask,
+    EventType, Health, Hello, Hold, Location, Ontology, PublishAlert, PublishEntity, ServerMessage,
+    Subscribe, Task, TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body,
+    server_message::Body as Down, task_spec,
 };
 use c2_node::pb::{Entity, Provenance};
 use futures_util::{SinkExt, StreamExt};
@@ -353,4 +353,76 @@ async fn alerts_flow_and_acknowledgement_sticks() {
         }
     }
     assert!(last.unwrap().acknowledged);
+}
+
+#[tokio::test]
+async fn a_silent_asset_goes_offline_and_comes_back_when_it_publishes() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let node = Node::new("test");
+    c2_node::node::spawn_link_watch(node.clone(), Duration::from_millis(200));
+    tokio::spawn(c2_node::server::serve(listener, node));
+
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(all()).await;
+
+    let online = || {
+        let mut e = entity("a1", Template::Asset, "ALPHA-1");
+        e.health = Some(Health {
+            connection_status: ConnectionStatus::Online as i32,
+            ..Default::default()
+        });
+        e
+    };
+    let link = |e: &Entity| e.health.as_ref().unwrap().connection_status();
+
+    sim.request(publish(online())).await.unwrap();
+    let (kind, e) = op.entity_event().await;
+    assert_eq!(
+        (kind, link(&e)),
+        (EventType::Created, ConnectionStatus::Online)
+    );
+
+    let (kind, e) = op.entity_event().await;
+    assert_eq!(
+        (kind, link(&e)),
+        (EventType::Update, ConnectionStatus::Offline)
+    );
+
+    sim.request(publish(online())).await.unwrap();
+    let (kind, e) = op.entity_event().await;
+    assert_eq!(
+        (kind, link(&e)),
+        (EventType::Update, ConnectionStatus::Online)
+    );
+}
+
+#[tokio::test]
+async fn an_order_the_agent_brings_is_named_by_the_node() {
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let brought = |id: &str| Task {
+        task_id: id.into(),
+        assignee_id: "g4".into(),
+        spec: Some(hold_spec()),
+        status: TaskStatus::Created as i32,
+        status_version: 1,
+        ..Default::default()
+    };
+    let first = sim
+        .request(Body::UpdateTask(UpdateTask {
+            task: Some(brought("opening-1")),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(first, "task-1");
+    // The sim restarting registers its opening order again; it doesn't collide.
+    let second = sim
+        .request(Body::UpdateTask(UpdateTask {
+            task: Some(brought("opening-1")),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(second, "task-2");
 }
