@@ -53,13 +53,15 @@ logs its node id.
 
 *As built:* `node/` is a Cargo workspace with one crate, `c2-node` (Rust 1.99, edition 2024). `build.rs` compiles `proto/` with prost 0.14 and protox 0.10. `api.proto` adds `ClientMessage` and `ServerMessage` with the requests and events in the table above; lint and the breaking check pass. `tests/schema.rs` decodes ALPHA-1 as encoded by the frontend's converter (`tests/fixtures/alpha-1.entity.bin`) and re-encodes it to identical bytes. Building on Windows needs the Visual Studio C++ Build Tools for the linker.
 
-### Step 2 — Entity store
+### Step 2 — Entity store ✅
 
 - In memory: publish (only the owner may update; an older `source_update_time` is dropped), delete, expiry sweep,
   the override layer (survives the owner's next publish), and a broadcast of entity events.
 - HLC: every accepted write is stamped by the node's clock.
 
 *Done when:* unit tests cover ownership, ordering, expiry and overrides surviving a republish.
+
+*As built:* `src/hlc.rs`: a hybrid logical clock (stamps always increase, observing a remote stamp moves past it, node id breaks ties). `src/store.rs`: the entity store as plain data, no I/O. The publishing client is the owner; only it may update or delete. An update whose `source_update_time` isn't newer is dropped, the same update arriving twice included. Unstamped publishes are stamped by the node. Overrides live in a separate table, so a classification survives the owner's next publish and the entity expiring and returning; only listed fields (`mil_view.disposition`, `aliases.name`) can be overridden. Expiry skips `no_expiry` entities. 12 unit tests.
 
 ### Step 3 — Task manager
 

@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Step 1 done; next: step 2, entity store.
+**Now:** Node core phase 2, one node ([NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md)). Steps 1–2 done; next: step 3, task manager.
 
 ---
 
@@ -32,8 +32,8 @@ The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./pl
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | Crate, schema and the API envelope | ✅ | — |
-| 2 | Entity store | | |
+| 1 | Crate, schema and the API envelope | ✅ | `8abe5a3` |
+| 2 | Entity store | ✅ | — |
 | 3 | Task manager | | |
 | 4 | The WebSocket API | | |
 | 5 | Persistence | | |

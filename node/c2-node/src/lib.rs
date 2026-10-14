@@ -7,3 +7,6 @@
 pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/c2.v1alpha.rs"));
 }
+
+pub mod hlc;
+pub mod store;

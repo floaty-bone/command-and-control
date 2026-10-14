@@ -1,0 +1,479 @@
+//! The entity store: the picture on this node (ARCHITECTURE.md §4).
+//!
+//! Plain data with no I/O, so every rule is a unit test: one writer per entity, older updates
+//! dropped, expiry, and operator overrides layered over what the owner publishes. Each change is
+//! returned to the caller, which turns it into events for subscribers.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+use prost_types::Timestamp;
+
+use crate::hlc;
+use crate::pb::{Entity, Hlc, Override, Overrides, Provenance};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Created,
+    Updated,
+    Deleted,
+}
+
+/// Something that changed in the picture, as subscribers should now see it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub kind: ChangeKind,
+    pub entity: Entity,
+}
+
+/// Why a write was refused. Sent back to the client that tried it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rejection {
+    NotOwner { owner: String },
+    Stale,
+    UnknownEntity,
+    UnsupportedOverride(String),
+    Invalid(&'static str),
+}
+
+impl std::fmt::Display for Rejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Rejection::NotOwner { owner } => write!(f, "owned by {owner}"),
+            Rejection::Stale => write!(f, "older than what the node holds"),
+            Rejection::UnknownEntity => write!(f, "no such entity"),
+            Rejection::UnsupportedOverride(path) => write!(f, "{path} can't be overridden"),
+            Rejection::Invalid(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+/// One operator correction: the field it sets, the entity carrying the value, and who set it when.
+#[derive(Debug, Clone, PartialEq)]
+struct Correction {
+    field_path: String,
+    value: Entity,
+    provenance: Provenance,
+}
+
+/// Copies one field from an override's value onto the entity being viewed.
+type CopyField = fn(&mut Entity, &Entity);
+
+/// The fields an operator may override, and how each is copied from the override's value.
+const OVERRIDABLE: &[(&str, CopyField)] = &[
+    ("mil_view.disposition", |to, from| {
+        let disposition = from
+            .mil_view
+            .as_ref()
+            .map(|m| m.disposition)
+            .unwrap_or_default();
+        to.mil_view.get_or_insert_with(Default::default).disposition = disposition;
+    }),
+    ("aliases.name", |to, from| {
+        let name = from
+            .aliases
+            .as_ref()
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        to.aliases.get_or_insert_with(Default::default).name = name;
+    }),
+];
+
+#[derive(Default)]
+pub struct Store {
+    /// What each owner last published, by entity id.
+    published: HashMap<String, (String, Entity)>,
+    /// Operator corrections by entity id. Kept apart from `published`, so they survive the owner's
+    /// next publish and the entity expiring and coming back.
+    corrections: HashMap<String, Vec<Correction>>,
+}
+
+fn source_time(e: &Entity) -> Option<&Hlc> {
+    e.provenance
+        .as_ref()
+        .and_then(|p| p.source_update_time.as_ref())
+}
+
+fn ms(t: &Timestamp) -> i64 {
+    t.seconds * 1_000 + i64::from(t.nanos) / 1_000_000
+}
+
+impl Store {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.published.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.published.is_empty()
+    }
+
+    /// The entity as subscribers see it: what the owner published with corrections on top.
+    pub fn get(&self, id: &str) -> Option<Entity> {
+        self.published.get(id).map(|(_, e)| self.view(e))
+    }
+
+    /// Every live entity, as subscribers see it.
+    pub fn snapshot(&self) -> Vec<Entity> {
+        let mut all: Vec<Entity> = self.published.values().map(|(_, e)| self.view(e)).collect();
+        all.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
+        all
+    }
+
+    /// Creates or updates an entity on behalf of `owner`. `now` stamps it if the publisher didn't.
+    pub fn publish(
+        &mut self,
+        owner: &str,
+        mut entity: Entity,
+        now: Hlc,
+    ) -> Result<Change, Rejection> {
+        if entity.entity_id.is_empty() {
+            return Err(Rejection::Invalid("entity_id is empty"));
+        }
+        if !entity.is_live {
+            return self.delete(owner, &entity.entity_id);
+        }
+        let provenance = entity.provenance.get_or_insert_with(Default::default);
+        provenance.integration_name = owner.to_string();
+        if provenance.source_node_id.is_empty() {
+            provenance.source_node_id = now.node_id.clone();
+        }
+        if provenance.source_update_time.is_none() {
+            provenance.source_update_time = Some(now);
+        }
+        let kind = match self.published.get(&entity.entity_id) {
+            Some((holder, _)) if holder != owner => {
+                return Err(Rejection::NotOwner {
+                    owner: holder.clone(),
+                });
+            }
+            Some((_, held)) => {
+                // Equal counts as stale too: it's the same update arriving twice.
+                if let (Some(new), Some(old)) = (source_time(&entity), source_time(held))
+                    && hlc::compare(new, old) != Ordering::Greater
+                {
+                    return Err(Rejection::Stale);
+                }
+                ChangeKind::Updated
+            }
+            None => ChangeKind::Created,
+        };
+        let view = self.view(&entity);
+        self.published
+            .insert(entity.entity_id.clone(), (owner.to_string(), entity));
+        Ok(Change { kind, entity: view })
+    }
+
+    /// Removes an entity. Only its owner may.
+    pub fn delete(&mut self, by: &str, id: &str) -> Result<Change, Rejection> {
+        match self.published.get(id) {
+            None => Err(Rejection::UnknownEntity),
+            Some((owner, _)) if owner != by => Err(Rejection::NotOwner {
+                owner: owner.clone(),
+            }),
+            Some(_) => {
+                let (_, e) = self.published.remove(id).expect("checked above");
+                Ok(Change {
+                    kind: ChangeKind::Deleted,
+                    entity: self.view(&e),
+                })
+            }
+        }
+    }
+
+    /// Sets one field of someone else's entity, as an operator's correction.
+    pub fn override_field(
+        &mut self,
+        id: &str,
+        field_path: &str,
+        value: Entity,
+        by: Provenance,
+    ) -> Result<Change, Rejection> {
+        if !OVERRIDABLE.iter().any(|(path, _)| *path == field_path) {
+            return Err(Rejection::UnsupportedOverride(field_path.to_string()));
+        }
+        let Some((_, held)) = self.published.get(id) else {
+            return Err(Rejection::UnknownEntity);
+        };
+        let held = held.clone();
+        let list = self.corrections.entry(id.to_string()).or_default();
+        list.retain(|c| c.field_path != field_path);
+        list.push(Correction {
+            field_path: field_path.to_string(),
+            value,
+            provenance: by,
+        });
+        Ok(Change {
+            kind: ChangeKind::Updated,
+            entity: self.view(&held),
+        })
+    }
+
+    /// Deletes every entity whose expiry has passed. Entities marked `no_expiry` never do.
+    pub fn expire(&mut self, now_ms: i64) -> Vec<Change> {
+        let gone: Vec<String> = self
+            .published
+            .iter()
+            .filter(|(_, (_, e))| {
+                !e.no_expiry && e.expiry_time.as_ref().is_some_and(|t| ms(t) <= now_ms)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let removed: Vec<Entity> = gone
+            .iter()
+            .filter_map(|id| self.published.remove(id))
+            .map(|(_, e)| e)
+            .collect();
+        removed
+            .iter()
+            .map(|e| Change {
+                kind: ChangeKind::Deleted,
+                entity: self.view(e),
+            })
+            .collect()
+    }
+
+    fn view(&self, published: &Entity) -> Entity {
+        let mut e = published.clone();
+        let Some(list) = self.corrections.get(&e.entity_id) else {
+            return e;
+        };
+        for c in list {
+            if let Some((_, apply)) = OVERRIDABLE.iter().find(|(path, _)| *path == c.field_path) {
+                apply(&mut e, &c.value);
+            }
+        }
+        e.overrides = Some(Overrides {
+            overrides: list
+                .iter()
+                .map(|c| Override {
+                    field_path: c.field_path.clone(),
+                    provenance: Some(c.provenance.clone()),
+                })
+                .collect(),
+        });
+        e
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pb::{Aliases, Disposition, MilView};
+
+    fn at(ms: u64) -> Hlc {
+        Hlc {
+            physical_ms: ms,
+            logical: 0,
+            node_id: "n1".into(),
+        }
+    }
+
+    fn track(id: &str, update_ms: u64, disposition: Disposition) -> Entity {
+        Entity {
+            entity_id: id.into(),
+            is_live: true,
+            provenance: Some(Provenance {
+                source_update_time: Some(at(update_ms)),
+                ..Default::default()
+            }),
+            mil_view: Some(MilView {
+                disposition: disposition as i32,
+                ..Default::default()
+            }),
+            aliases: Some(Aliases {
+                name: "TRK-001".into(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn classified_as(d: Disposition) -> Entity {
+        Entity {
+            mil_view: Some(MilView {
+                disposition: d as i32,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn operator() -> Provenance {
+        Provenance {
+            source_node_id: "n1".into(),
+            integration_name: "browser".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn first_publish_creates_and_later_ones_update() {
+        let mut s = Store::new();
+        assert_eq!(
+            s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+                .unwrap()
+                .kind,
+            ChangeKind::Created
+        );
+        assert_eq!(
+            s.publish("sim", track("t1", 2, Disposition::Unknown), at(2))
+                .unwrap()
+                .kind,
+            ChangeKind::Updated
+        );
+        assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn only_the_owner_may_write() {
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        assert_eq!(
+            s.publish("other", track("t1", 2, Disposition::Hostile), at(2)),
+            Err(Rejection::NotOwner {
+                owner: "sim".into()
+            })
+        );
+        assert_eq!(
+            s.delete("other", "t1"),
+            Err(Rejection::NotOwner {
+                owner: "sim".into()
+            })
+        );
+    }
+
+    #[test]
+    fn an_older_or_repeated_update_is_dropped() {
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 5, Disposition::Unknown), at(5))
+            .unwrap();
+        assert_eq!(
+            s.publish("sim", track("t1", 4, Disposition::Unknown), at(6)),
+            Err(Rejection::Stale)
+        );
+        assert_eq!(
+            s.publish("sim", track("t1", 5, Disposition::Unknown), at(6)),
+            Err(Rejection::Stale)
+        );
+    }
+
+    #[test]
+    fn an_unstamped_publish_is_stamped_by_the_node() {
+        let mut s = Store::new();
+        let mut e = track("t1", 0, Disposition::Unknown);
+        e.provenance = None;
+        let change = s.publish("sim", e, at(42)).unwrap();
+        let p = change.entity.provenance.unwrap();
+        assert_eq!(p.source_update_time.unwrap().physical_ms, 42);
+        assert_eq!(
+            (p.source_node_id.as_str(), p.integration_name.as_str()),
+            ("n1", "sim")
+        );
+    }
+
+    #[test]
+    fn an_override_survives_the_owners_next_publish() {
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        let change = s
+            .override_field(
+                "t1",
+                "mil_view.disposition",
+                classified_as(Disposition::Hostile),
+                operator(),
+            )
+            .unwrap();
+        assert_eq!(
+            change.entity.mil_view.unwrap().disposition(),
+            Disposition::Hostile
+        );
+
+        // The sensor still thinks it's unknown, and says so every tick: the classification stands.
+        s.publish("sim", track("t1", 2, Disposition::Unknown), at(2))
+            .unwrap();
+        let seen = s.get("t1").unwrap();
+        assert_eq!(seen.mil_view.unwrap().disposition(), Disposition::Hostile);
+        assert_eq!(
+            seen.overrides.unwrap().overrides[0].field_path,
+            "mil_view.disposition"
+        );
+    }
+
+    #[test]
+    fn an_override_outlives_the_entity_and_returns_with_it() {
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        s.override_field(
+            "t1",
+            "mil_view.disposition",
+            classified_as(Disposition::Hostile),
+            operator(),
+        )
+        .unwrap();
+        s.delete("sim", "t1").unwrap();
+        s.publish("sim", track("t1", 3, Disposition::Unknown), at(3))
+            .unwrap();
+        assert_eq!(
+            s.get("t1").unwrap().mil_view.unwrap().disposition(),
+            Disposition::Hostile
+        );
+    }
+
+    #[test]
+    fn only_listed_fields_can_be_overridden() {
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        assert_eq!(
+            s.override_field("t1", "location.position", Entity::default(), operator()),
+            Err(Rejection::UnsupportedOverride("location.position".into()))
+        );
+    }
+
+    #[test]
+    fn expiry_deletes_all_but_no_expiry_entities() {
+        let mut s = Store::new();
+        let mut old = track("t1", 1, Disposition::Unknown);
+        old.expiry_time = Some(Timestamp {
+            seconds: 10,
+            nanos: 0,
+        });
+        let mut zone = track("z1", 1, Disposition::Unknown);
+        zone.expiry_time = Some(Timestamp {
+            seconds: 10,
+            nanos: 0,
+        });
+        zone.no_expiry = true;
+        s.publish("sim", old, at(1)).unwrap();
+        s.publish("browser", zone, at(1)).unwrap();
+
+        assert!(s.expire(9_999).is_empty());
+        let gone = s.expire(10_000);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(
+            (gone[0].kind, gone[0].entity.entity_id.as_str()),
+            (ChangeKind::Deleted, "t1")
+        );
+        assert!(s.get("z1").is_some());
+    }
+
+    #[test]
+    fn publishing_not_live_deletes() {
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        let mut dead = track("t1", 2, Disposition::Unknown);
+        dead.is_live = false;
+        assert_eq!(
+            s.publish("sim", dead, at(2)).unwrap().kind,
+            ChangeKind::Deleted
+        );
+        assert!(s.is_empty());
+    }
+}
