@@ -5,7 +5,6 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n node,sim,web -c blue,green,magenta \"cargo run -q -j 2 --manifest-path ../node/Cargo.toml -- --db ../node/c2-node.db\" \"npm run sim\" \"npm run dev:web\"",
-    "core": "cargo run -j 2 --manifest-path ../node/Cargo.toml -- --db ../node/c2-node.db",
     "dev:web": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
