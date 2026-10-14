@@ -1,6 +1,6 @@
 # Adversary picture: tracks + disposition
 
-Roadmap item 1 from [LATTICE_BENCHMARK.md](./LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
+Roadmap item 1 from [LATTICE_BENCHMARK.md](../reference/LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
 **E3** (disposition), **E4** (tracks), **E20** (track quality / sensor hits) and **E9** (expiry / staleness).
 
 **Goal:** the map shows not only our own fleet but what the fleet *sees*. Contacts the assets' sensors pick up become

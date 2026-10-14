@@ -3,6 +3,7 @@ import type { Asset } from '../data/assets'
 import type { Task } from '../data/tasks'
 import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
+import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
 import AlertPanel from './AlertPanel'
 import AssetPanel from './AssetPanel'
@@ -29,6 +30,8 @@ interface Props {
   onCancelDraw: () => void
   /** Stop an asset's live order. */
   onStop: (assetId: string) => void
+  /** Right-click on a row. */
+  onMenu: (e: React.MouseEvent, target: MenuTarget) => void
 }
 
 const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks' }
@@ -50,6 +53,7 @@ export default function Sidebar({
   onNewZone,
   onCancelDraw,
   onStop,
+  onMenu,
 }: Props) {
   // Alerts count what's going on now; cleared ones below are history, not a number to act on.
   const count = {
@@ -73,8 +77,8 @@ export default function Sidebar({
           <span className="mono sidebar__count">{count}</span>
         )}
       </div>
-      {tab === 'assets' && <AssetPanel assets={assets} selectedId={selectedId} onSelect={onSelect} />}
-      {tab === 'tracks' && <TrackPanel tracks={tracks} time={time} selectedId={selectedId} onSelect={onSelect} />}
+      {tab === 'assets' && <AssetPanel assets={assets} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
+      {tab === 'tracks' && <TrackPanel tracks={tracks} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
       {tab === 'zones' && (
         <ZonePanel
           zones={zones}
@@ -86,12 +90,13 @@ export default function Sidebar({
           drawing={drawing}
           onNewZone={onNewZone}
           onCancelDraw={onCancelDraw}
+          onMenu={onMenu}
         />
       )}
       {tab === 'alerts' && (
-        <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} />
+        <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
       )}
-      {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} />}
+      {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
     </aside>
   )
 }

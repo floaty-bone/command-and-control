@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { ALERT_LEVEL_LABEL, byUrgency, isActive, type Alert } from '../data/alerts'
 import { ago } from '../data/tracks'
+import type { MenuTarget } from '../lib/menus'
 import { ALERT_VAR } from '../lib/tokens'
 import './AlertPanel.css'
 
@@ -12,13 +13,15 @@ interface Props {
   /** Selects the alert's subject: "what's wrong" is one click from "where". */
   onSelect: (subjectId: string) => void
   onAcknowledge: (alertId: string) => void
+  /** Right-click on a row: App decides what that row's menu holds. */
+  onMenu: (e: React.MouseEvent, target: MenuTarget) => void
 }
 
 /**
  * Most urgent first. An active alert shows a level-coloured dot, filled until acknowledged and a
  * ring after; a cleared one recedes, and is kept only as recent history.
  */
-export default function AlertPanel({ alerts, time, selectedId, onSelect, onAcknowledge }: Props) {
+export default function AlertPanel({ alerts, time, selectedId, onSelect, onAcknowledge, onMenu }: Props) {
   if (!alerts.length) {
     return <p className="sidebar__empty">No alerts. Zone breaches and asset health will show here.</p>
   }
@@ -34,7 +37,11 @@ export default function AlertPanel({ alerts, time, selectedId, onSelect, onAckno
           a.acknowledged && 'alert-row--acknowledged',
         ]
         return (
-          <div key={a.id} className={classes.filter(Boolean).join(' ')}>
+          <div
+            key={a.id}
+            className={classes.filter(Boolean).join(' ')}
+            onContextMenu={(e) => onMenu(e, { type: 'alert', id: a.id })}
+          >
             <button
               className="alert-row__select"
               title={`${ALERT_LEVEL_LABEL[a.level]}: ${a.subject} ${a.detail}`}

@@ -1,6 +1,6 @@
 # Zones: control areas and breach alerts
 
-Roadmap item 2 from [LATTICE_BENCHMARK.md](./LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
+Roadmap item 2 from [LATTICE_BENCHMARK.md](../reference/LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
 **E7** (geo-entities), **E8** (control areas), and the alert half of **E12** (advisory / caution / warning).
 
 **Goal:** the operator can draw areas on the map that mean something — where our assets may and may not go, and what

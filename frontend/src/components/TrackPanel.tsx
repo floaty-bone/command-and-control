@@ -1,6 +1,7 @@
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL } from '../data/disposition'
 import { ago, isStale, type Track } from '../data/tracks'
+import type { MenuTarget } from '../lib/menus'
 import { DISPOSITION_VAR } from '../lib/tokens'
 
 interface Props {
@@ -9,9 +10,11 @@ interface Props {
   time: number
   selectedId: string | null
   onSelect: (id: string) => void
+  /** Right-click on a row: App decides what that row's menu holds. */
+  onMenu: (e: React.MouseEvent, target: MenuTarget) => void
 }
 
-export default function TrackPanel({ tracks, time, selectedId, onSelect }: Props) {
+export default function TrackPanel({ tracks, time, selectedId, onSelect, onMenu }: Props) {
   if (!tracks.length) {
     return <p className="sidebar__empty">Nothing sensed yet.</p>
   }
@@ -24,6 +27,7 @@ export default function TrackPanel({ tracks, time, selectedId, onSelect }: Props
           key={t.id}
           className={`row${t.id === selectedId ? ' row--selected' : ''}${isStale(t, time) ? ' row--stale' : ''}`}
           onClick={() => onSelect(t.id)}
+          onContextMenu={(e) => onMenu(e, { type: 'track', id: t.id })}
         >
           <span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />
           <span className="row__main">

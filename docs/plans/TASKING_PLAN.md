@@ -1,6 +1,6 @@
 # Tasking: a real vocabulary of orders
 
-Roadmap item 3 from [LATTICE_BENCHMARK.md](./LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
+Roadmap item 3 from [LATTICE_BENCHMARK.md](../reference/LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
 **T3** (per-asset catalog), **T4** (task types), **T5** (entity-targeted tasks), **T6** (task form), **T7** (cancel
 with accept/reject), **T9** (failure with a reason), and on the way **T8** (operator-requested completion) and **T11**
 (replaced tasks).

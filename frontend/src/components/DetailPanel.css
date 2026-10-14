@@ -20,7 +20,7 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
-  height: 38px;
+  height: 30px;
   padding: 0 var(--s3);
   border-bottom: 1px solid var(--separator);
 }
@@ -59,7 +59,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--s3);
-  padding: 5px 0;
+  padding: 3px 0;
 }
 .inspector__row dt {
   color: var(--text-secondary);
@@ -82,7 +82,7 @@
 }
 .inspector__actions .btn {
   flex: 1;
-  height: 30px;
+  height: 28px;
 }
 /* A labelled control rather than a lone button: label above, control full width below. */
 .inspector__actions--stacked {
@@ -128,17 +128,6 @@
 }
 .inspector__section .section-label:not(:first-child) {
   margin-top: var(--s1);
-}
-
-/* Options too long for one row in a narrow panel: two per row, sharing the width. Doubled class
-   for the same load-order reason as .segmented--fill. */
-.segmented.segmented--grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-}
-.segmented.segmented--grid .btn {
-  min-width: 0;
-  padding: 0 6px;
 }
 
 /* A row whose value is a list of things to jump to: wraps instead of truncating. */
@@ -198,7 +187,7 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
-  height: 30px;
+  height: 26px;
   padding: 0 var(--s2);
   border: 0;
   border-radius: var(--r-sm);

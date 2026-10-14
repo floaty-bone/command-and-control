@@ -533,11 +533,11 @@ These are the operator-facing behaviours the guides show or imply:
 
 Grouped so each step builds on the last, and ordered by how much each makes the app read as a real C2 picture.
 
-1. ✅ **The adversary picture: tracks + disposition** (E3, E4, E20, E9) — done, see [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md). Assets' sensors create tracks when something
+1. ✅ **The adversary picture: tracks + disposition** (E3, E4, E20, E9) — done, see [ADVERSARY_PICTURE_PLAN.md](../plans/ADVERSARY_PICTURE_PLAN.md). Assets' sensors create tracks when something
    enters range; colour everything by disposition; tracks age out when no longer sensed.
-2. ✅ **Zones** (E7, E8) — done, see [ZONES_PLAN.md](./ZONES_PLAN.md). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
+2. ✅ **Zones** (E7, E8) — done, see [ZONES_PLAN.md](../plans/ZONES_PLAN.md). Draw keep-in, keep-out and loiter zones; show breaches as alerts.
 3. ✅ **Real tasking vocabulary** (T3, T4, T5, T6, T7, T9). A per-asset catalog with Investigate track, Orbit, Grid
-   search and Return to base; cancel with accept/reject; failure reasons. Done, see [TASKING_PLAN.md](./TASKING_PLAN.md).
+   search and Return to base; cancel with accept/reject; failure reasons. Done, see [TASKING_PLAN.md](../plans/TASKING_PLAN.md).
 4. **Asset health done properly** (E10–E13, E15, E16, P2). Online/offline, component health, three-level alerts,
    power runtime, and real sensor FOV cones on the map.
 5. **Operator decisions on tracks** (E24, E34, E21, E36, E37). Mark as threat or re-classify, merge/split tracks,

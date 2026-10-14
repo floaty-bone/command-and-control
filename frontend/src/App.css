@@ -61,7 +61,7 @@
   visibility: hidden;
 }
 
-/* Floating control cluster, Apple-style: one rounded card, translucent, resting over
+/* Floating control cluster: one slim card in the same chrome as the bars, resting over
    the map rather than welded to the chrome. */
 .app__map-controls {
   position: absolute;
@@ -71,15 +71,34 @@
   display: flex;
   align-items: center;
   gap: var(--s1);
-  padding: var(--s1);
-  border-radius: var(--r-lg);
-  background: rgba(40, 40, 41, 0.72);
-  backdrop-filter: saturate(180%) blur(20px);
-  box-shadow: var(--shadow-float);
+  padding: 2px;
+  border-radius: var(--r-md);
+  /* Same solid chrome and hairline as the top bar and side panels, not frosted glass. */
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+}
+.app__map-controls .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.app__map-controls .btn--icon {
+  width: 22px;
+  padding: 0;
+  font-size: 14px;
 }
 .app__map-controls-divider {
   width: 1px;
-  height: 16px;
-  margin: 0 var(--s1);
+  height: 14px;
+  margin: 0 2px;
   background: var(--separator);
+}
+/* The style picker sits flat in the cluster (no second recessed track), so every
+   control is the same 22px and the card stays slim. */
+.app__map-controls .segmented {
+  padding: 0;
+  background: transparent;
+}
+.app__map-controls .segmented .btn {
+  padding: 0 8px;
 }

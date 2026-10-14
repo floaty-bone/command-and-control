@@ -1,0 +1,74 @@
+import { useEffect, useRef, useState } from 'react'
+
+interface Props<T extends string> {
+  id?: string
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (value: T) => void
+}
+
+/** A dropdown drawn by us rather than the OS, so the menu matches the rest of the interface. */
+export default function Select<T extends string>({ id, value, options, onChange }: Props<T>) {
+  const button = useRef<HTMLButtonElement>(null)
+  const [rect, setRect] = useState<DOMRect | null>(null)
+  const open = rect !== null
+
+  useEffect(() => {
+    if (!open) return
+    const close = () => setRect(null)
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('.select__menu') && e.target !== button.current) close()
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('resize', close)
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('blur', close)
+    }
+  }, [open])
+
+  const pick = (v: T) => {
+    setRect(null)
+    if (v !== value) onChange(v)
+    button.current?.focus()
+  }
+
+  return (
+    <>
+      <button
+        ref={button}
+        id={id}
+        type="button"
+        className="field select"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setRect(open ? null : button.current!.getBoundingClientRect())}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setRect(null)
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            const i = options.findIndex((o) => o.value === value)
+            const next = options[Math.min(options.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))]
+            if (next) onChange(next.value)
+          }
+        }}
+      >
+        <span>{options.find((o) => o.value === value)?.label}</span>
+        <svg className="select__chevron" width="10" height="6" viewBox="0 0 10 6" aria-hidden>
+          <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {rect && (
+        <ul className="select__menu" role="listbox" style={{ left: rect.left, top: rect.bottom + 4, width: rect.width }}>
+          {options.map((o) => (
+            <li key={o.value} role="option" aria-selected={o.value === value} className="select__option" onClick={() => pick(o.value)}>
+              {o.label}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}

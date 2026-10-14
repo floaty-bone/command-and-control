@@ -3,12 +3,12 @@ import type { ZoneKind } from '../data/zones'
 import { ALERT_VAR } from '../lib/tokens'
 
 // The map's zone line styles in miniature (MapView's zoneStyle): keep-in solid, keep-out dashed,
-// watch dotted, loiter long-dashed. White like the map, or the alert's colour while it's alerting.
+// watch dotted, loiter dash-dot. White like the map, or the alert's colour while it's alerting.
 const DASH: Record<ZoneKind, string | undefined> = {
   keepIn: undefined,
   keepOut: '3 2',
   watch: '1 1.6',
-  loiter: '5 1.5',
+  loiter: '4 1.5 1 1.5',
 }
 
 export default function ZoneGlyph({ kind, level }: { kind: ZoneKind; level: AlertLevel | null }) {

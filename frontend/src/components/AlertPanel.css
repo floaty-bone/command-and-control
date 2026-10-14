@@ -33,9 +33,9 @@
 
 .alert-row__ack {
   flex: none;
-  height: 22px;
-  padding: 0 9px;
-  font-size: 11px;
+  height: 20px;
+  padding: 0 8px;
+  font-size: 10.5px;
 }
 .row--selected .alert-row__ack {
   background: rgba(255, 255, 255, 0.2);

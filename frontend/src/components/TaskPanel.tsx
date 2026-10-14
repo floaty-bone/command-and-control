@@ -1,5 +1,6 @@
 import type { Asset } from '../data/assets'
 import { isActive, statusLabel, TASK_DEFS, type Task, type TaskStatus } from '../data/tasks'
+import type { MenuTarget } from '../lib/menus'
 import './TaskPanel.css'
 
 /** Status dot: amber through the handshake and for refusals and failures, green once running, grey once over. */
@@ -24,9 +25,11 @@ interface Props {
   selectedId: string | null
   onSelect: (id: string) => void
   onStop: (assetId: string) => void
+  /** Right-click on a row: App decides what that row's menu holds. */
+  onMenu: (e: React.MouseEvent, target: MenuTarget) => void
 }
 
-export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop }: Props) {
+export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop, onMenu }: Props) {
   if (!tasks.length) {
     return <p className="sidebar__empty">Select an asset, then New Task.</p>
   }
@@ -45,7 +48,11 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop 
         // A row can't be one button with another inside it, so the select area is its own button
         // (styled in AlertPanel.css, shared with the alert rows) and Stop sits beside it.
         return (
-          <div key={t.id} className={`row${t.assetId === selectedId ? ' row--selected' : ''}`}>
+          <div
+            key={t.id}
+            className={`row${t.assetId === selectedId ? ' row--selected' : ''}`}
+            onContextMenu={(e) => onMenu(e, { type: 'task', id: t.id })}
+          >
             <button className="alert-row__select" title={t.error?.message} onClick={() => onSelect(t.assetId)}>
               <span className={`dot dot--${DOT[t.status]}`} />
               <span className="row__main">

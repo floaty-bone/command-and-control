@@ -1,7 +1,10 @@
 # Progress
 
-The running log of what's been built against the [Lattice benchmark](./LATTICE_BENCHMARK.md). Updated with every
+The running log of what's been built against the [Lattice benchmark](./reference/LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
+
+The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
+[ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
 **Now:** Roadmap item 4, asset health. Steps 1–4 done; next: step 5, sensors and field of view.
 
@@ -11,10 +14,10 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 
 | # | Item | Plan | Status |
 | - | ---- | ---- | ------ |
-| 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
-| 2 | Zones and breach alerts | [ZONES_PLAN.md](./ZONES_PLAN.md) | ✅ Done (6/6) |
-| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./TASKING_PLAN.md) | ✅ Done (6/6) |
-| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./HEALTH_PLAN.md) | 🔨 In progress (3/6) |
+| 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./plans/ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
+| 2 | Zones and breach alerts | [ZONES_PLAN.md](./plans/ZONES_PLAN.md) | ✅ Done (6/6) |
+| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) | ✅ Done (6/6) |
+| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) | 🔨 In progress (3/6) |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
 | 6 | Media (thumbnails, live video) | — | Not started |
 | 7 | Connect to Lattice Sandboxes | — | Not started |
@@ -161,7 +164,7 @@ scorecard update (`603e265`).
   5-decimal lat/lon, numbered to match the map, with add/remove, live area, perimeter and the
   selected node's leg bearing and length; circles take a typed radius in metres. Typed edits go
   through the same crossing check as clicks, so the panel can't make a shape the map would refuse.
-  See docs/ZONE_DRAFT_PLAN.md.
+  See docs/plans/ZONE_DRAFT_PLAN.md.
 - **Slimmer chrome.** The top bar is 36 px (was 44) and the icon rail 36 px wide with 28 px buttons
   and 18 px glyphs; the rail's width is now `--rail-w`, which the left panel and its resize handle
   read instead of repeating 44 px. The logo artwork was replaced, so the grayscale/brightness filter
@@ -175,4 +178,20 @@ scorecard update (`603e265`).
   Offline is its own health, taken ahead of every component, with Datalink reading "No contact"; the panel shows
   "Last heard" from the first quiet tick and stops quoting a battery runtime it can no longer project. The map draws
   it in the secondary grey rather than a disposition colour, orders are refused with "Link down", and the top bar's
-  Live badge becomes "1 link down". See docs/HEALTH_PLAN.md.
+  Live badge becomes "1 link down". See docs/plans/HEALTH_PLAN.md.
+- **Right-click menus and compact side panels.** Every row in the Assets, Tracks, Zones, Alerts and Tasks
+  tabs, and every marker or zone on the map, opens a context menu (`ContextMenu.tsx`, built per target in
+  `lib/menus.ts`): an asset's catalog and Stop, a track's classification and the nearest capable assets to
+  investigate or engage it, a zone's rename, kind and delete, an alert's acknowledge and show, a task's stop.
+  Menu picks act on the row's own id, not the selection; rename and delete hand an `intent` to the zone
+  panel, which focuses the name or opens its confirmation. The browser's own menu is suppressed outside text
+  fields. The side panels follow the rail's scale: 30 px headers, 30 px rows at 12 / 10.5 px text, 6 px dots,
+  tighter inspector rows. The zone Kind control is a custom dropdown (`Select.tsx`) rather than four buttons.
+- **Hover card and a short track menu.** Pointing at an asset or track on the map shows a small card at the
+  pointer (`HoverCard.tsx`): name, kind or platform and activity or disposition, then speed and battery or
+  last seen. No click, no panel; it fades in after 180 ms, follows the pointer without re-rendering, and is
+  hidden while the camera moves, a zone is drawn, a menu is open or a button is pressed. MapView reports
+  only changes of the marker under the pointer (`onHover`), a loop over the projected markers, not a terrain
+  pick. A track's right-click menu is now three rows however many assets can reach it: Classify (current
+  value shown), Investigate and Engage, each opening a nearest-first flyout (`submenu` items in
+  `ContextMenu.tsx`); a lone capable asset makes the row itself the order.

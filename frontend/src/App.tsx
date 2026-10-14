@@ -1,17 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import ContextMenu, { type MenuItem } from './components/ContextMenu'
 import DetailPanel from './components/DetailPanel'
+import HoverCard from './components/HoverCard'
 import IconRail, { type RailTab } from './components/IconRail'
 import type { MapHandle } from './components/MapView'
 import MapStylePicker from './components/MapStylePicker'
 import ResizeHandle from './components/ResizeHandle'
 import Sidebar from './components/Sidebar'
-import StatusBar from './components/StatusBar'
 import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
 import { acknowledge, acknowledgeAll, needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
 import { addZone, contains, removeZone, renameZone, setZoneKind, zoneCenter, type ZoneKind, type ZoneShape } from './data/zones'
+import { alertMenu, assetMenu, taskMenu, trackMenu, zoneMenu, type MenuActions, type MenuTarget } from './lib/menus'
 import { loadZones, saveZones } from './lib/zoneStore'
 import type { DrawShape } from './map/ZoneDrawer'
 import { assignTask, canTarget, initialWorld, isActive, lastFailure, ORBIT_RADIUS_M, stepWorld, stopTask, TASK_DEFS, taskFor, withZones, type TaskType, type World } from './data/tasks'
@@ -35,6 +37,11 @@ export default function App() {
   // takes one kind of click at a time, so this and `tasking` are never both set.
   const [drawing, setDrawing] = useState<DrawShape | null>(null)
   const [railTab, setRailTab] = useState<RailTab>('assets')
+  // The open right-click menu, and the last rename or delete it asked of a zone panel.
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  // The asset or track under the pointer, for the hover card.
+  const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [zoneIntent, setZoneIntent] = useState<{ id: string; type: 'rename' | 'delete'; n: number } | null>(null)
   const map = useRef<MapHandle>(null)
   const [mapStyle, setMapStyle] = useMapStyle()
   const left = usePanelWidth('panel-left', 240, 180, 520)
@@ -150,19 +157,22 @@ export default function App() {
     [tasking],
   )
 
-  // Choosing from the New Task menu: an order that needs nothing goes at once, one that needs a
+  // Choosing from a New Task menu: an order that needs nothing goes at once, one that needs a
   // point waits for the map click.
+  const startOrderFor = useCallback((assetId: string, type: TaskType) => {
+    setSelectedId(assetId)
+    if (TASK_DEFS[type].target === null) {
+      if (type === 'hold' || type === 'returnToBase') setWorld((w) => assignTask(w, assetId, { type }))
+      return
+    }
+    setDrawing(null)
+    setTasking({ assetId, type })
+  }, [])
   const startOrder = useCallback(
     (type: TaskType) => {
-      if (!selectedId) return
-      if (TASK_DEFS[type].target === null) {
-        if (type === 'hold' || type === 'returnToBase') setWorld((w) => assignTask(w, selectedId, { type }))
-        return
-      }
-      setDrawing(null)
-      setTasking({ assetId: selectedId, type })
+      if (selectedId) startOrderFor(selectedId, type)
     },
-    [selectedId],
+    [selectedId, startOrderFor],
   )
 
   const stopAsset = useCallback((assetId: string) => setWorld((w) => stopTask(w, assetId)), [])
@@ -192,6 +202,78 @@ export default function App() {
     setSelectedId(null)
   }, [selectedId])
 
+  // Right-click menus. Each names the same calls the panels use, aimed at an id rather than at
+  // whatever happens to be selected.
+  const askZone = (id: string, type: 'rename' | 'delete') => {
+    setSelectedId(id)
+    if (right.width === 0) right.toggle()
+    setZoneIntent({ id, type, n: Date.now() })
+  }
+  const menuActions: MenuActions = {
+    show: (id) => {
+      setTasking(null)
+      setSelectedId(id)
+    },
+    order: startOrderFor,
+    stop: stopAsset,
+    classify: (trackId, disposition) =>
+      setWorld((w) => ({ ...w, tracks: classify(w.tracks, trackId, disposition, w.time) })),
+    orderOnTrack: (type, assetId, trackId) =>
+      setWorld((w) => {
+        const track = w.tracks.find((t) => t.id === trackId)
+        return track ? assignTask(w, assetId, { type, trackId: track.id, trackName: track.name }) : w
+      }),
+    renameZone: (id) => askZone(id, 'rename'),
+    setZoneKind: (id, kind) => setWorld((w) => withZones(w, setZoneKind(w.zones, id, kind))),
+    deleteZone: (id) => askZone(id, 'delete'),
+    acknowledge: acknowledgeAlert,
+  }
+  const showMenu = (target: MenuTarget, x: number, y: number) => {
+    let items: MenuItem[] = []
+    let subjectId: string | null = null
+    if (target.type === 'asset') {
+      const asset = assets.find((a) => a.id === target.id)
+      if (asset) items = assetMenu(asset, taskFor(tasks, asset.id), menuActions)
+      subjectId = target.id
+    } else if (target.type === 'track') {
+      const track = tracks.find((t) => t.id === target.id)
+      if (track) items = trackMenu(track, assets, menuActions)
+      subjectId = target.id
+    } else if (target.type === 'zone') {
+      const zone = zones.find((z) => z.id === target.id)
+      if (zone) items = zoneMenu(zone, menuActions)
+      subjectId = target.id
+    } else if (target.type === 'alert') {
+      const alert = alerts.find((a) => a.id === target.id)
+      if (alert) items = alertMenu(alert, menuActions)
+    } else {
+      const task = tasks.find((t) => t.id === target.id)
+      if (task) items = taskMenu(task, assets, menuActions)
+      subjectId = task?.assetId ?? null
+    }
+    if (!items.length) return
+    // The thing pointed at is what the panel beside the menu should show.
+    if (subjectId && subjectId !== selectedId) {
+      setTasking(null)
+      setSelectedId(subjectId)
+    }
+    setMenu({ x, y, items })
+  }
+  const openRowMenu = (e: React.MouseEvent, target: MenuTarget) => {
+    e.preventDefault()
+    showMenu(target, e.clientX, e.clientY)
+  }
+  const openMapMenu = (id: string | null, x: number, y: number) => {
+    const type = assets.some((a) => a.id === id) ? 'asset' : tracks.some((t) => t.id === id) ? 'track' : 'zone'
+    if (id) showMenu({ type, id }, x, y)
+    else setMenu(null)
+  }
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const onHover = useCallback(
+    (id: string | null, x: number, y: number) => setHover(id ? { id, x, y } : null),
+    [],
+  )
+
   const attention = alerts.filter(needsAttention)
   const attentionLevel = worstLevel(attention)
 
@@ -201,9 +283,17 @@ export default function App() {
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
+  const hoverAsset = hover ? assets.find((a) => a.id === hover.id) ?? null : null
+  const hoverTrack = hover ? tracks.find((t) => t.id === hover.id) ?? null : null
 
   return (
-    <div className="app">
+    <div
+      className="app"
+      onContextMenu={(e) => {
+        // The browser menu has nothing to offer here, except in a text field.
+        if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault()
+      }}
+    >
       <TopBar
         tasks={tasks.filter(isActive).length}
         alerts={attention.length}
@@ -227,6 +317,8 @@ export default function App() {
             time={time}
             selectedId={selectedId}
             onSelect={select}
+            onContextMenu={openMapMenu}
+            onHover={onHover}
             // A ground click only while the order needs a point; an Investigate waits on a track marker.
             picking={tasking !== null && TASK_DEFS[tasking.type].target === 'point'}
             pickPrompt={
@@ -280,12 +372,13 @@ export default function App() {
             onNewZone={startDrawing}
             onCancelDraw={cancelDrawing}
             onStop={stopAsset}
+            onMenu={openRowMenu}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
           {selectedZone ? (
             <ZoneDetail
-              key={selectedZone.id}
+              key={`${selectedZone.id}:${zoneIntent?.id === selectedZone.id ? zoneIntent.n : 0}`}
               zone={selectedZone}
               assets={assets}
               tracks={tracks}
@@ -294,6 +387,7 @@ export default function App() {
               onRename={renameSelectedZone}
               onSetKind={setSelectedZoneKind}
               onDelete={deleteSelectedZone}
+              intent={zoneIntent?.id === selectedZone.id ? zoneIntent : null}
             />
           ) : selectedTrack ? (
             <TrackDetail
@@ -320,7 +414,13 @@ export default function App() {
         <ResizeHandle side="left" width={left.width} onChange={left.setWidth} onToggle={left.toggle} />
         <ResizeHandle side="right" width={right.width} onChange={right.setWidth} onToggle={right.toggle} />
       </main>
-      <StatusBar />
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
+      {hover && !menu && hoverAsset && (
+        <HoverCard asset={hoverAsset} task={taskFor(tasks, hoverAsset.id)} track={null} time={time} x={hover.x} y={hover.y} />
+      )}
+      {hover && !menu && hoverTrack && (
+        <HoverCard asset={null} task={null} track={hoverTrack} time={time} x={hover.x} y={hover.y} />
+      )}
     </div>
   )
 }

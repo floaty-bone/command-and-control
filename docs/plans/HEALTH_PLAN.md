@@ -1,6 +1,6 @@
 # Asset health: power, components, links and sensors
 
-Roadmap item 4 from [LATTICE_BENCHMARK.md](./LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
+Roadmap item 4 from [LATTICE_BENCHMARK.md](../reference/LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
 **E10** (online/offline), **E11** (component health), **E12** (asset-health alerts), **E13** (power and runtime),
 **E15** (sensor list), **E16** (sensor field of view) and **P2** (data-link indicator).
 

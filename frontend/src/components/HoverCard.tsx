@@ -1,0 +1,94 @@
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { KIND_LABEL, type Asset } from '../data/assets'
+import { PLATFORM_LABEL } from '../data/contacts'
+import { DISPOSITION_LABEL } from '../data/disposition'
+import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
+import { activity, type Task } from '../data/tasks'
+import { ago, isStale, type Track } from '../data/tracks'
+import { DISPOSITION_VAR } from '../lib/tokens'
+import './HoverCard.css'
+
+interface Props {
+  /** The asset or track under the pointer, already looked up so the card reads the live values. */
+  asset: Asset | null
+  task: Task | null
+  track: Track | null
+  time: number
+  /** Where the pointer was when the card opened, in window pixels. */
+  x: number
+  y: number
+}
+
+const OFFSET = 12
+
+/** The few facts worth a glance, beside the pointer: no click, no panel. Never takes the pointer. */
+export default function HoverCard({ asset, task, track, time, x, y }: Props) {
+  const ref = useRef<HTMLDivElement>(null)
+  const at = useRef({ x, y })
+
+  // Follows the pointer directly, not through React: the card re-renders on the clock, not the mouse.
+  const place = () => {
+    const el = ref.current
+    if (!el) return
+    const { width, height } = el.getBoundingClientRect()
+    const { x: px, y: py } = at.current
+    const left = px + OFFSET + width > window.innerWidth - 4 ? px - OFFSET - width : px + OFFSET
+    const top = py + OFFSET + height > window.innerHeight - 4 ? py - OFFSET - height : py + OFFSET
+    el.style.transform = `translate(${Math.max(4, left)}px, ${Math.max(4, top)}px)`
+  }
+
+  useLayoutEffect(() => {
+    at.current = { x, y }
+    place()
+  }, [x, y, asset?.id, track?.id])
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      at.current = { x: e.clientX, y: e.clientY }
+      place()
+    }
+    window.addEventListener('pointermove', onMove)
+    return () => window.removeEventListener('pointermove', onMove)
+  }, [])
+
+  if (asset) {
+    const health = healthOf(asset)
+    const offline = health === 'offline'
+    return (
+      <div ref={ref} className="hover-card" role="tooltip">
+        <div className="hover-card__title">
+          <span className={`dot dot--${HEALTH_DOT[health]}`} />
+          {asset.callsign}
+        </div>
+        <div className="hover-card__meta">
+          {KIND_LABEL[asset.kind]} · {offline ? HEALTH_LABEL[health] : activity(asset, task)}
+        </div>
+        {/* A speed we aren't being told is worse than none, so an offline asset shows no figures. */}
+        {!offline && (
+          <div className="mono hover-card__values">
+            {Math.round(asset.speed)} kn · {Math.round(asset.battery)}%
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (track) {
+    return (
+      <div ref={ref} className={`hover-card${isStale(track, time) ? ' hover-card--stale' : ''}`} role="tooltip">
+        <div className="hover-card__title">
+          <span className="dot" style={{ background: DISPOSITION_VAR[track.disposition] }} />
+          {track.name}
+        </div>
+        <div className="hover-card__meta">
+          {PLATFORM_LABEL[track.platform]} · {DISPOSITION_LABEL[track.disposition]}
+        </div>
+        <div className="mono hover-card__values">
+          {Math.round(track.speed)} kn · {ago(time, track.lastSeen)}
+        </div>
+      </div>
+    )
+  }
+
+  return null
+}

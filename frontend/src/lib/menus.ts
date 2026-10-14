@@ -1,0 +1,113 @@
+import { createElement } from 'react'
+import type { MenuItem } from '../components/ContextMenu'
+import FrameIcon from '../components/FrameIcon'
+import TaskGlyph from '../components/TaskGlyph'
+import { isActive as alertActive, type Alert } from '../data/alerts'
+import type { Asset } from '../data/assets'
+import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
+import { metresBetween } from '../data/geo'
+import { canEngage, canInvestigate, catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
+import type { Track } from '../data/tracks'
+import { ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
+
+/** What a right-click can set going. App owns the state; the menus only name the call. */
+export interface MenuActions {
+  show: (id: string) => void
+  order: (assetId: string, type: TaskType) => void
+  stop: (assetId: string) => void
+  classify: (trackId: string, disposition: Disposition) => void
+  orderOnTrack: (type: 'investigate' | 'engage', assetId: string, trackId: string) => void
+  renameZone: (zoneId: string) => void
+  setZoneKind: (zoneId: string, kind: ZoneKind) => void
+  deleteZone: (zoneId: string) => void
+  acknowledge: (alertId: string) => void
+}
+
+export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task'; id: string }
+
+const ZONE_KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
+
+export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): MenuItem[] {
+  const items: MenuItem[] = [
+    { heading: task ? 'Retask' : 'New Task' },
+    ...catalogFor(asset).map<MenuItem>((type) => ({
+      label: TASK_DEFS[type].label,
+      icon: createElement(TaskGlyph, { type }),
+      destructive: type === 'engage',
+      onSelect: () => a.order(asset.id, type),
+    })),
+  ]
+  if (task && !task.cancelRequested) {
+    items.push({ separator: true }, { label: `Stop ${TASK_DEFS[task.spec.type].label}`, onSelect: () => a.stop(asset.id) })
+  }
+  return items
+}
+
+export function trackMenu(track: Track, assets: Asset[], a: MenuActions): MenuItem[] {
+  // Three rows however big the fleet: what it is, then who could go and look, then who could engage.
+  const items: MenuItem[] = [
+    {
+      label: 'Classify',
+      meta: DISPOSITION_LABEL[track.disposition],
+      submenu: CLASSIFY_OPTIONS.map((d) => ({
+        label: DISPOSITION_LABEL[d],
+        icon: createElement(FrameIcon, { disposition: d }),
+        checked: track.disposition === d,
+        onSelect: () => a.classify(track.id, d),
+      })),
+    },
+  ]
+  // The assets that could go, nearest first. Nothing is offered against a track believed ours.
+  const sections = [
+    { type: 'investigate' as const, label: 'Investigate', can: canInvestigate },
+    { type: 'engage' as const, label: 'Engage', can: canEngage },
+  ]
+  for (const s of sections) {
+    const capable = assets
+      .filter((x) => s.can(x, track))
+      .map((x) => ({ x, m: metresBetween(x.lat, x.lon, track.lat, track.lon) }))
+      .sort((p, q) => p.m - q.m)
+    if (!capable.length) continue
+    const choices = capable.map(({ x, m }) => ({
+      label: x.callsign,
+      meta: `${(m / 1000).toFixed(1)} km`,
+      onSelect: () => a.orderOnTrack(s.type, x.id, track.id),
+    }))
+    // Only one could go: no list to choose from, so the row is the order.
+    const destructive = s.type === 'engage'
+    if (choices.length === 1) items.push({ ...choices[0], label: `${s.label} · ${choices[0].label}`, destructive })
+    else items.push({ label: s.label, meta: `${choices.length} assets`, destructive, submenu: choices })
+  }
+  return items
+}
+
+export function zoneMenu(zone: Zone, a: MenuActions): MenuItem[] {
+  return [
+    { label: 'Rename…', onSelect: () => a.renameZone(zone.id) },
+    { separator: true },
+    { heading: 'Kind' },
+    ...ZONE_KINDS.map<MenuItem>((k) => ({
+      label: ZONE_KIND_LABEL[k],
+      checked: zone.kind === k,
+      onSelect: () => a.setZoneKind(zone.id, k),
+    })),
+    { separator: true },
+    { label: 'Delete Zone…', destructive: true, onSelect: () => a.deleteZone(zone.id) },
+  ]
+}
+
+export function alertMenu(alert: Alert, a: MenuActions): MenuItem[] {
+  const items: MenuItem[] = []
+  if (alertActive(alert) && !alert.acknowledged) items.push({ label: 'Acknowledge', onSelect: () => a.acknowledge(alert.id) })
+  items.push({ label: `Show ${alert.subject}`, onSelect: () => a.show(alert.subjectId) })
+  if (alert.zoneId) items.push({ label: 'Show Zone', onSelect: () => a.show(alert.zoneId!) })
+  return items
+}
+
+export function taskMenu(task: Task, assets: Asset[], a: MenuActions): MenuItem[] {
+  const assignee = assets.find((x) => x.id === task.assetId)
+  const items: MenuItem[] = []
+  if (isActive(task) && !task.cancelRequested) items.push({ label: 'Stop', onSelect: () => a.stop(task.assetId) })
+  if (assignee) items.push({ label: `Show ${assignee.callsign}`, onSelect: () => a.show(assignee.id) })
+  return items
+}

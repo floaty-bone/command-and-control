@@ -2,6 +2,7 @@ import { isActive, worstLevel, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Track } from '../data/tracks'
 import { contains, ZONE_KIND_LABEL, type Zone } from '../data/zones'
+import type { MenuTarget } from '../lib/menus'
 import ZoneGlyph from './ZoneGlyph'
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
   alerts: Alert[]
   selectedId: string | null
   onSelect: (id: string) => void
+  /** Right-click on a row: App decides what that row's menu holds. */
+  onMenu: (e: React.MouseEvent, target: MenuTarget) => void
   /** Whether a zone is being drawn on the map right now. */
   drawing: boolean
   onNewZone: () => void
@@ -40,7 +43,7 @@ export default function ZonePanel(props: Props) {
   )
 }
 
-function ZoneList({ zones, assets, tracks, alerts, selectedId, onSelect }: Props) {
+function ZoneList({ zones, assets, tracks, alerts, selectedId, onSelect, onMenu }: Props) {
   return (
     <div className="sidebar__list">
       {zones.map((z) => {
@@ -52,6 +55,7 @@ function ZoneList({ zones, assets, tracks, alerts, selectedId, onSelect }: Props
             key={z.id}
             className={`row${z.id === selectedId ? ' row--selected' : ''}`}
             onClick={() => onSelect(z.id)}
+            onContextMenu={(e) => onMenu(e, { type: 'zone', id: z.id })}
           >
             <ZoneGlyph kind={z.kind} level={level} />
             <span className="row__main">

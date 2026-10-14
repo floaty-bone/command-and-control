@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ALERT_LEVEL_LABEL, isActive, worstLevel, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Track } from '../data/tracks'
@@ -11,6 +11,7 @@ import {
   type Zone,
   type ZoneKind,
 } from '../data/zones'
+import Select from './Select'
 import ZoneGlyph from './ZoneGlyph'
 import './DetailPanel.css'
 
@@ -26,15 +27,23 @@ interface Props {
   onRename: (name: string) => void
   onSetKind: (kind: ZoneKind) => void
   onDelete: () => void
+  /** Set by a context-menu pick: focus the name, or open the delete confirmation. */
+  intent: { type: 'rename' | 'delete'; n: number } | null
 }
 
 /**
- * The right panel for a selected zone. Mounted per zone (App keys it by id), so the name draft and
+ * The right panel for a selected zone. Mounted per zone and per menu request (App keys it by both), so the name draft and
  * the delete confirmation never carry over from one zone to the next.
  */
-export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onDelete }: Props) {
+export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onDelete, intent }: Props) {
   const [name, setName] = useState(zone.name)
-  const [confirming, setConfirming] = useState(false)
+  const [confirming, setConfirming] = useState(intent?.type === 'delete')
+  const nameField = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (intent?.type !== 'rename') return
+    nameField.current?.focus()
+    nameField.current?.select()
+  }, [intent])
   const active = alerts.filter((a) => a.zoneId === zone.id && isActive(a))
   const inside = [
     ...assets.filter((a) => contains(zone, a.lat, a.lon)).map((a) => ({ id: a.id, name: a.callsign })),
@@ -64,6 +73,7 @@ export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onR
         </label>
         <input
           id="zone-name"
+          ref={nameField}
           className="field"
           value={name}
           maxLength={ZONE_NAME_MAX}
@@ -78,14 +88,15 @@ export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onR
             }
           }}
         />
-        <span className="section-label">Kind</span>
-        <div className="segmented segmented--grid" role="group" aria-label="Zone kind">
-          {KINDS.map((k) => (
-            <button key={k} className="btn" aria-pressed={zone.kind === k} onClick={() => onSetKind(k)}>
-              {ZONE_KIND_LABEL[k]}
-            </button>
-          ))}
-        </div>
+        <label className="section-label" htmlFor="zone-kind">
+          Kind
+        </label>
+        <Select
+          id="zone-kind"
+          value={zone.kind}
+          options={KINDS.map((k) => ({ value: k, label: ZONE_KIND_LABEL[k] }))}
+          onChange={onSetKind}
+        />
       </div>
 
       <dl className="inspector__rows">

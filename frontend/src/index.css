@@ -11,8 +11,8 @@
   --bg-control: rgba(255, 255, 255, 0.07);
   --bg-control-hover: rgba(255, 255, 255, 0.12);
   --bg-control-active: rgba(255, 255, 255, 0.17);
-  /* One hairline weight everywhere: a single faint line, never a dark groove. */
-  --separator: rgba(255, 255, 255, 0.08);
+  /* One hairline weight everywhere, drawn solid so it stays crisp over any surface. */
+  --separator: #38383a;
 
   /* Text */
   --text: #f5f5f7;

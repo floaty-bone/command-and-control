@@ -28,9 +28,12 @@
   /* Sits just above the map credits, which occupy the very corner. */
   bottom: 28px;
   z-index: 5;
-  color: var(--text);
-  opacity: 0.6;
+  /* Solid colour, no opacity: translucent text is composited over the canvas and softens. */
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
   pointer-events: none;
 }
 

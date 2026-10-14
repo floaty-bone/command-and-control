@@ -84,6 +84,7 @@ import {
 import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
+import { ZoneLineMaterialProperty } from '../map/zoneLine'
 import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
 import { ALERT_COLOR, DISPOSITION_COLOR, OFFLINE_COLOR } from '../lib/tokens'
@@ -106,6 +107,10 @@ interface Props {
   time: number
   selectedId: string | null
   onSelect: (id: string | null) => void
+  /** Right-click: the id under the pointer (or null) and where it was, in window pixels. */
+  onContextMenu?: (id: string | null, x: number, y: number) => void
+  /** The asset or track under the pointer changed (null when it left), with where, in window pixels. */
+  onHover?: (id: string | null, x: number, y: number) => void
   /** While true a click picks an objective on the ground instead of selecting an asset. */
   picking: boolean
   /** The hint shown while picking, naming the order and the asset ("Click where ALPHA-1 should go"). */
@@ -209,6 +214,8 @@ export default function MapView({
   time,
   selectedId,
   onSelect,
+  onContextMenu,
+  onHover,
   picking,
   pickPrompt,
   onPickObjective,
@@ -234,7 +241,7 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective, drawing, onDrawn })
+  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -243,7 +250,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, picking, onPickObjective, drawing, onDrawn }
+    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId) return
     synced.current = { assets, tasks, tracks, zones, selectedId }
@@ -937,7 +944,7 @@ export default function MapView({
 
     // --- Zones ---------------------------------------------------------------
     // Zones are context, not subject, so they're drawn in quiet white and told apart by line style
-    // alone (see docs/ZONES_PLAN.md): every strong colour on this map already means a disposition.
+    // alone (see docs/plans/ZONES_PLAN.md): every strong colour on this map already means a disposition.
     //
     // The outline is an ordinary polyline sampled every ~40 m and lifted just off the terrain, with
     // depth testing off like the trajectory and task legs, so it reads through ridges rather than
@@ -946,7 +953,7 @@ export default function MapView({
     // the terrain is something this file already does for every asset. The fill is a ground-clamped
     // polygon, which does work, but only once Cesium's terrain-height table has loaded: entities
     // added before then were never picked up again.
-    const ZONE_LINE = Color.fromCssColorString('#f5f5f7').withAlpha(0.9)
+    const ZONE_LINE = Color.fromCssColorString('#f5f5f7')
     const ZONE_LIFT_M = 8 // true metres above the sampled ground, clear of z-fighting with it
     const zoneStyle: Record<ZoneKind, { fill: number; dashLength?: number; dashPattern?: number }> = {
       // No fill on keep-in: it's usually the whole area of operations, and filling it would grey
@@ -954,7 +961,8 @@ export default function MapView({
       keepIn: { fill: 0 },
       keepOut: { fill: 0.1, dashLength: 16 },
       watch: { fill: 0.06, dashLength: 8, dashPattern: 0b0011001100110011 },
-      loiter: { fill: 0.06, dashLength: 32, dashPattern: 0b0000111111111111 },
+      // Dash-dot, so it can't be mistaken for keep-out's plain dashes: a long dash, a gap, a dot.
+      loiter: { fill: 0.06, dashLength: 24, dashPattern: 0b0011001111111111 },
     }
     let groundReady = false
     // Terrain refines as it streams (and again after every zoom), so an outline sampled early can
@@ -1062,15 +1070,12 @@ export default function MapView({
         const lineEntity = viewer.entities.add({
           polyline: {
             positions: ring,
-            width: (level ? 1.75 : 1) + (selected ? 1 : 0),
+            // Cesium draws a line this many pixels plus half a pixel. A one pixel line on a screen
+            // with a fractional pixel ratio lands between device pixels and beats along its length;
+            // about two device pixels stays even.
+            width: (level ? 1.5 : 1) + (selected ? 0.5 : 0),
             arcType: ArcType.NONE,
-            material: style.dashLength
-              ? new PolylineDashMaterialProperty({
-                  color: line,
-                  dashLength: style.dashLength,
-                  ...(style.dashPattern !== undefined && { dashPattern: style.dashPattern }),
-                })
-              : new ColorMaterialProperty(line),
+            material: new ZoneLineMaterialProperty(line, style.dashLength ?? 0, style.dashPattern ?? 0b11111111).asProperty(),
             disableDepthTestDistance: Number.POSITIVE_INFINITY,
           },
         })
@@ -1589,6 +1594,37 @@ export default function MapView({
     })
 
     // --- Interaction ------------------------------------------------------
+    // The marker nearest a screen point, else the smallest zone under it, else nothing.
+    const markerAt = (position: Cartesian2): string | null => {
+      let best: string | null = null
+      let bestD = 22
+      for (const p of projected) {
+        const d = Math.hypot(p.x - position.x, p.y - position.y)
+        if (d < bestD) {
+          best = p.id
+          bestD = d
+        }
+      }
+      return best
+    }
+    const pickAt = (position: Cartesian2): string | null => {
+      let best = markerAt(position)
+      // Nothing close enough on the marker layer: a click inside a zone selects the zone. The
+      // smallest wins, so a zone drawn inside AO can still be picked rather than AO every time.
+      if (!best) {
+        const ray = camera.getPickRay(position)
+        const hit = ray && groundPick(scene, ray, groundAt)
+        if (hit) {
+          const c = Cartographic.fromCartesian(hit)
+          const lat = CesiumMath.toDegrees(c.latitude)
+          const lon = CesiumMath.toDegrees(c.longitude)
+          const under = live.current.zones.filter((z) => contains(z, lat, lon))
+          under.sort((a, b) => areaKm2(a) - areaKm2(b))
+          best = under[0]?.id ?? null
+        }
+      }
+      return best
+    }
     const handler = new ScreenSpaceEventHandler(scene.canvas)
     handler.setInputAction((e: ScreenSpaceEventHandler.PositionedEvent) => {
       // Drawing a zone: every click is a corner (or the centre, or the radius) on the ground.
@@ -1607,37 +1643,34 @@ export default function MapView({
         live.current.onPickObjective(CesiumMath.toDegrees(c.latitude), CesiumMath.toDegrees(c.longitude))
         return
       }
-      let best: string | null = null
-      let bestD = 22
-      for (const p of projected) {
-        const d = Math.hypot(p.x - e.position.x, p.y - e.position.y)
-        if (d < bestD) {
-          best = p.id
-          bestD = d
-        }
-      }
-      // Nothing close enough on the marker layer: a click inside a zone selects the zone. The
-      // smallest wins, so a zone drawn inside AO can still be picked rather than AO every time.
-      if (!best) {
-        const ray = camera.getPickRay(e.position)
-        const hit = ray && groundPick(scene, ray, groundAt)
-        if (hit) {
-          const c = Cartographic.fromCartesian(hit)
-          const lat = CesiumMath.toDegrees(c.latitude)
-          const lon = CesiumMath.toDegrees(c.longitude)
-          const under = live.current.zones.filter((z) => contains(z, lat, lon))
-          under.sort((a, b) => areaKm2(a) - areaKm2(b))
-          best = under[0]?.id ?? null
-        }
-      }
-      live.current.onSelect(best)
+      live.current.onSelect(pickAt(e.position))
     }, ScreenSpaceEventType.LEFT_CLICK)
+    // Right-click names the same thing a left click would, but opens its menu instead of selecting.
+    handler.setInputAction((e: ScreenSpaceEventHandler.PositionedEvent) => {
+      if (live.current.drawing || live.current.picking) return
+      const box = scene.canvas.getBoundingClientRect()
+      live.current.onContextMenu?.(pickAt(e.position), box.left + e.position.x, box.top + e.position.y)
+    }, ScreenSpaceEventType.RIGHT_CLICK)
     // Picking tests terrain triangles on the main thread; skip it while the camera moves
     // (a drag keeps the same ground point under the cursor anyway).
     let lastPick = 0
     let lastReadout = 0
+    // The asset or track the card is showing for. Markers are already projected, so this costs a
+    // loop over a handful of points, not a terrain pick, and runs on every move; the callback
+    // fires only when the answer changes. Not while the camera moves or a zone is being drawn.
+    let hovered: string | null = null
+    const setHovered = (id: string | null, e?: { x: number; y: number }) => {
+      if (id === hovered) return
+      hovered = id
+      const box = scene.canvas.getBoundingClientRect()
+      live.current.onHover?.(id, box.left + (e?.x ?? 0), box.top + (e?.y ?? 0))
+    }
+    const hoverCanvasLeave = () => setHovered(null)
+    scene.canvas.addEventListener('pointerleave', hoverCanvasLeave)
+    scene.canvas.addEventListener('pointerdown', hoverCanvasLeave)
     handler.setInputAction((e: ScreenSpaceEventHandler.MotionEvent) => {
       const now = performance.now()
+      setHovered(moving || live.current.drawing ? null : markerAt(e.endPosition), e.endPosition)
       const drawing = live.current.drawing !== null
       // Hovering is picked at most every 60 ms. While drawing, the rubber band has to keep up with
       // the cursor, so it picks on every mouse event (the browser delivers one per frame).
@@ -1667,6 +1700,8 @@ export default function MapView({
       clearTimeout(drapeTimer)
       camera.moveEnd.removeEventListener(updateDetail)
       handler.destroy()
+      scene.canvas.removeEventListener('pointerleave', hoverCanvasLeave)
+      scene.canvas.removeEventListener('pointerdown', hoverCanvasLeave)
       removePostRender()
       scene.globe.tileLoadProgressEvent.removeEventListener(onTiles)
       scene.globe.tileLoadProgressEvent.removeEventListener(refreshWatchers)
