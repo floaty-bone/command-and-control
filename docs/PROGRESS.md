@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Roadmap item 4, asset health, is done. Next: the node core (ARCHITECTURE.md §14, phases 1–2), then roadmap item 5.
+**Now:** Node core phase 1, schemas ([SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md)). Step 1 done; next: step 2, entities.
 
 ---
 
@@ -26,6 +26,20 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
+## Node core, phase 1 — Schemas 🔨
+
+The data model as Protobuf in `proto/`, checked by Buf. See [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) and
+[ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Buf workspace and common types | ✅ | — |
+| 2 | Entities: assets and tracks | | |
+| 3 | Zones and alerts | | |
+| 4 | Tasks | | |
+| 5 | TypeScript generation | | |
+| 6 | Round trip and the breaking check | | |
+
 ## Item 4 — Asset health ✅
 
 | Step | What | Status | Commit |
@@ -34,8 +48,8 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 | 2 | Components and the health roll-up | ✅ | `12f3d15` |
 | 3 | Health alerts | ✅ | `ba0fb4b` |
 | 4 | Online and offline | ✅ | `da3603c` |
-| 5 | Sensors and field of view | ✅ | — |
-| 6 | Persistence, polish, scorecard | ✅ | — |
+| 5 | Sensors and field of view | ✅ | `c2762e6` |
+| 6 | Persistence, polish, scorecard | ✅ | `c2762e6` |
 
 ## Item 3 — Tasking ✅
 

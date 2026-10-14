@@ -1,0 +1,11 @@
+version: v2
+inputs:
+  - directory: .
+plugins:
+  # TypeScript for the browser, with protobuf-es v2. Rust compiles these same files from its own
+  # build script (prost + protox) in the node core, so it isn't generated here.
+  - local: protoc-gen-es
+    out: ../frontend/src/gen
+    opt:
+      - target=ts
+      - import_extension=none

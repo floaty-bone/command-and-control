@@ -1,0 +1,15 @@
+{
+  "name": "c2-proto",
+  "private": true,
+  "description": "The C2 data model as Protobuf: entities, tasks and alerts",
+  "scripts": {
+    "lint": "buf lint && buf format -d --exit-code",
+    "format": "buf format -w",
+    "breaking": "buf breaking --against \"../.git#branch=master,subdir=proto\"",
+    "generate": "buf generate"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "^1.73.0",
+    "@bufbuild/protoc-gen-es": "^2.16.0"
+  }
+}

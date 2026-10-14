@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+// Types every other file uses: time, place and where a piece of data came from.
+
+// A hybrid logical clock stamp. Orders updates across nodes whose wall clocks drift: compare
+// physical_ms, then logical, then node_id. Stays close to real time while any node has GPS.
+message Hlc {
+  // Milliseconds since the Unix epoch, as the stamping node last knew it.
+  fixed64 physical_ms = 1;
+  // Breaks ties between stamps with the same physical_ms, and keeps order when a clock steps back.
+  uint32 logical = 2;
+  // The node that made the stamp. Last tie-break, so no two stamps are ever equal.
+  string node_id = 3;
+}
+
+// A point on the WGS84 ellipsoid, without height. Used for shapes and task targets.
+message LatLon {
+  double lat_deg = 1;
+  double lon_deg = 2;
+}
+
+// A point in space. Heights are above the ellipsoid (HAE), as Lattice's are: convert from mean sea
+// level before publishing.
+message Position {
+  double lat_deg = 1;
+  double lon_deg = 2;
+  double alt_hae_m = 3;
+}
+
+// Where a piece of data came from. Every entity and report carries one, which is what lets fusion
+// skip an observation it has already used when it arrives a second way round the mesh.
+message Provenance {
+  // The node that owns and publishes the data. Only this node may write it.
+  string source_node_id = 1;
+  // The integration or service on that node that produced it, such as "sim" or "eo-detector".
+  string integration_name = 2;
+  // When the source last changed it. An update older than what a node already holds is dropped.
+  Hlc source_update_time = 3;
+  // Ids of the observations this was derived from, for fusion's double-counting check.
+  repeated string derived_from = 4;
+}
