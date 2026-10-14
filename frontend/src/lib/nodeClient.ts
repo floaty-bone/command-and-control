@@ -25,6 +25,8 @@ export type Request = NonNullable<MessageInitShape<typeof ClientMessageSchema>['
 
 /** The node sends a heartbeat every 5 s; this long without any frame means the link is dead. */
 const SILENCE_MS = 12_000
+/** A timer this much later than asked means the page itself was stalled. */
+const STALL_MS = 2_000
 const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 10_000]
 
 export class NodeClient {
@@ -169,7 +171,17 @@ export class NodeClient {
   /** Restarts the silence timer: any frame is proof the link is alive. */
   private arm() {
     if (this.watchdog) clearTimeout(this.watchdog)
-    this.watchdog = setTimeout(() => this.ws?.close(), SILENCE_MS)
+    const armedAt = Date.now()
+    this.watchdog = setTimeout(() => {
+      // A page whose main thread was blocked (a heavy frame) runs this timer before the frames
+      // that queued up meanwhile. A timer that fired much later than asked says it was us that
+      // stalled, not the link: look again once the queued frames have been handled.
+      if (Date.now() - armedAt > SILENCE_MS + STALL_MS) {
+        this.arm()
+        return
+      }
+      this.ws?.close()
+    }, SILENCE_MS)
   }
 
   private down(ws: WebSocket) {

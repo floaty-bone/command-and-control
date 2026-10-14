@@ -38,7 +38,7 @@ const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:7070/
 const FLUSH_MS = 100
 
 /** How long the link is down before the app says so. */
-const OFFLINE_GRACE_MS = 1500
+const OFFLINE_GRACE_MS = 4000
 
 // Times from the node are wall-clock; with the epoch at zero they come out as plain Unix seconds,
 // the scale the simulator publishes on.
