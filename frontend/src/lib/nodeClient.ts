@@ -27,6 +27,8 @@ export type Request = NonNullable<MessageInitShape<typeof ClientMessageSchema>['
 const SILENCE_MS = 12_000
 /** A timer this much later than asked means the page itself was stalled. */
 const STALL_MS = 2_000
+/** How long a request waits for the link to come back before it fails. */
+const RECONNECT_WAIT_MS = 8_000
 const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 10_000]
 
 export class NodeClient {
@@ -73,7 +75,17 @@ export class NodeClient {
 
   /** Resolves with `Accepted.id`; rejects with `Rejected.reason`, or if the socket closes first. */
   request(body: Request): Promise<string> {
-    return this.requestRaw(body)
+    if (this.connected) return this.requestRaw(body)
+    // The link is between connections: give a reconnect a moment rather than lose the action.
+    return new Promise((resolve, reject) => {
+      const giveUp = Date.now() + RECONNECT_WAIT_MS
+      const tryAgain = () => {
+        if (this.connected) this.requestRaw(body).then(resolve, reject)
+        else if (Date.now() > giveUp || this.closedByUser) reject(new Error('Not connected to the node'))
+        else setTimeout(tryAgain, 200)
+      }
+      tryAgain()
+    })
   }
 
   /**
