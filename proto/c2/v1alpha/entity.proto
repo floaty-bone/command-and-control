@@ -33,6 +33,8 @@ message Entity {
   Tracked tracked = 17;
   // Operator corrections layered over what the source publishes (see Override).
   Overrides overrides = 18;
+  GeoShape geo_shape = 19;
+  GeoDetails geo_details = 20;
 }
 
 // What kind of thing it is.
@@ -205,4 +207,41 @@ message Override {
   string field_path = 1;
   // Who made the correction and when.
   Provenance provenance = 2;
+}
+
+// The area a geo entity covers.
+message GeoShape {
+  oneof shape {
+    Polygon polygon = 1;
+    Circle circle = 2;
+  }
+}
+
+// A single outer ring, listed open: the closing point is implied (unlike Lattice's, which repeats
+// the first point). No holes.
+message Polygon {
+  repeated LatLon points = 1;
+}
+
+message Circle {
+  LatLon center = 1;
+  double radius_m = 2;
+}
+
+// What an area means.
+message GeoDetails {
+  ZoneKind zone_kind = 1;
+}
+
+// Lattice's control-area types, plus a watch area standing in for its engagement and hazard zones.
+enum ZoneKind {
+  ZONE_KIND_UNSPECIFIED = 0;
+  // Our assets must stay inside.
+  ZONE_KIND_KEEP_IN = 1;
+  // Our assets must stay out.
+  ZONE_KIND_KEEP_OUT = 2;
+  // Ground we're watching. No constraint on our assets.
+  ZONE_KIND_WATCH = 3;
+  // Somewhere to hold. A place, not a rule.
+  ZONE_KIND_LOITER = 4;
 }

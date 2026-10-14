@@ -63,12 +63,14 @@ the well-known types (`Timestamp`) are built into Buf.
 
 *As built:* `entity.proto`: `Entity` with a header (id, liveness, expiry, provenance) and components numbered from 10. An asset's kind travels as `mil_view.environment` (air, surface, land); a track's platform as `ontology.platform_type`. A sensor's field of view carries both its current and its full range, so a degraded sensor still says what it would reach. `lastHeard` is the provenance's `source_update_time`, not a field of its own. Simulation state (`status`, `anchor`) stays out.
 
-### Step 3 — Zones and alerts
+### Step 3 — Zones and alerts ✅
 
 - `GeoShape` (polygon, circle) and `GeoDetails` (zone kind) on `Entity`.
 - `alert.proto`: `Alert` with level, subject, zone, rule, raised and cleared times, and acknowledgement.
 
 *Done when:* `Zone` and `Alert` map field for field, and lint passes.
+
+*As built:* `GeoShape` (an open polygon ring or a circle) and `GeoDetails` (zone kind) on `Entity`; a zone is a `TEMPLATE_GEO` entity with `no_expiry`. `alert.proto`: `Alert`, with an empty `zone_id` for health alerts and an unset `cleared_time` while active.
 
 ### Step 4 — Tasks
 

@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "google/protobuf/timestamp.proto";
+
+// A rule being broken by one asset or track: a zone's, or an asset's own health. Active while
+// cleared_time is unset; it clears itself when the condition stops.
+message Alert {
+  string alert_id = 1;
+  AlertLevel level = 2;
+  // The zone whose rule it is. Empty for an asset's health, which has no zone.
+  string zone_id = 3;
+  // The asset or track breaking the rule.
+  string subject_id = 4;
+  // Its name as of the last evaluation, so the alert reads on its own.
+  string subject_name = 5;
+  // Short enough for a list row: "Inside NO-GO", "Battery low".
+  string rule = 6;
+  // The same in full: "inside keep-out NO-GO".
+  string detail = 7;
+  google.protobuf.Timestamp raised_time = 8;
+  google.protobuf.Timestamp cleared_time = 9;
+  // An operator has seen it. It stops demanding attention but stays listed until it clears.
+  bool acknowledged = 10;
+}
+
+// In aviation CAS order: a warning demands action, an advisory is just to know.
+enum AlertLevel {
+  ALERT_LEVEL_UNSPECIFIED = 0;
+  ALERT_LEVEL_ADVISORY = 1;
+  ALERT_LEVEL_CAUTION = 2;
+  ALERT_LEVEL_WARNING = 3;
+}
