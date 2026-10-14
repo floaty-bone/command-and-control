@@ -115,7 +115,10 @@ export class NodeClient {
       if (!(ev.data instanceof ArrayBuffer)) return
       this.handle(fromBinary(ServerMessageSchema, new Uint8Array(ev.data)))
     }
-    ws.onclose = () => this.down(ws)
+    ws.onclose = (ev) => {
+      console.warn('[node] socket closed', ev.code, ev.reason || '(no reason)')
+      this.down(ws)
+    }
     ws.onerror = () => {}
   }
 
@@ -177,9 +180,11 @@ export class NodeClient {
       // that queued up meanwhile. A timer that fired much later than asked says it was us that
       // stalled, not the link: look again once the queued frames have been handled.
       if (Date.now() - armedAt > SILENCE_MS + STALL_MS) {
+        console.info('[node] page stalled for', Date.now() - armedAt, 'ms; link kept')
         this.arm()
         return
       }
+      console.warn('[node] no frame for', SILENCE_MS, 'ms; reconnecting')
       this.ws?.close()
     }, SILENCE_MS)
   }
