@@ -37,7 +37,8 @@ function describe(link: Link): string {
 interface Props {
   peers: Peer[]
   link: Link
-  onSet: (impairment: Impairment) => void
+  /** Sets the whole mesh's link, or one node's when `node` is given. */
+  onSet: (impairment: Impairment, node?: string) => void
   onClose: () => void
 }
 
@@ -63,13 +64,22 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
   return (
     <div className="link-popover" ref={ref} role="dialog" aria-label="Link">
       <ul className="link-popover__peers">
-        {peers.map((p) => (
-          <li key={p.id}>
-            <span className={`dot ${p.up ? 'dot--active' : 'dot--pending'}`} />
-            <span>{p.id}</span>
-            <span className="link-popover__muted">{!p.up ? 'Unreachable' : p.via ? `Via ${p.via}` : 'Reachable'}</span>
-          </li>
-        ))}
+        {peers.map((p) => {
+          const cut = link.cutNodes.includes(p.id)
+          return (
+            <li key={p.id}>
+              <span className={`dot ${p.up ? 'dot--active' : 'dot--pending'}`} />
+              <span>{p.id}</span>
+              <span className="link-popover__muted link-popover__status">
+                {cut ? 'Cut off' : !p.up ? 'Unreachable' : p.via ? `Via ${p.via}` : 'Reachable'}
+              </span>
+              {/* Cut one node off on its own, to split the mesh, and put it back. */}
+              <button className="link-popover__action" onClick={() => onSet(cut ? PRESETS[0].value : PRESETS[3].value, p.id)}>
+                {cut ? 'Reconnect' : 'Cut'}
+              </button>
+            </li>
+          )
+        })}
       </ul>
       <div className="segmented segmented--fill" role="group" aria-label="Link quality">
         {PRESETS.map((p) => (

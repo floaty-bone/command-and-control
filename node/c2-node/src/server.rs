@@ -149,7 +149,8 @@ impl Sub {
             out.push(peer_event(node_id, info));
         }
         out.push(server_message::Body::LinkStatus(LinkStatus {
-            impairment: Some(st.link),
+            impairment: Some(st.link_for(st.clock.node_id())),
+            cut_nodes: st.cut_nodes(),
             scope_km: st.scope.map(|s| s.km).unwrap_or(0.0),
             ..Default::default()
         }));
@@ -216,7 +217,7 @@ impl Sub {
                 }));
             }
             Event::Peer { node_id, info } => out.push(peer_event(node_id, info)),
-            Event::Link(status) => out.push(server_message::Body::LinkStatus(*status)),
+            Event::Link(status) => out.push(server_message::Body::LinkStatus(status.clone())),
             _ => {}
         }
         out

@@ -99,6 +99,14 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: ZoneDoc;
     case: "zone";
+  } | {
+    /**
+     * The harness's setting for one node. Not itself impaired.
+     *
+     * @generated from field: c2.v1alpha.NodeLink node_link = 14;
+     */
+    value: NodeLink;
+    case: "nodeLink";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -354,6 +362,29 @@ export declare type Want = Message<"c2.v1alpha.Want"> & {
  * Use `create(WantSchema)` to create a new message.
  */
 export declare const WantSchema: GenMessage<Want>;
+
+/**
+ * A link setting for one node, overriding the group's.
+ *
+ * @generated from message c2.v1alpha.NodeLink
+ */
+export declare type NodeLink = Message<"c2.v1alpha.NodeLink"> & {
+  /**
+   * @generated from field: string node = 1;
+   */
+  node: string;
+
+  /**
+   * @generated from field: c2.v1alpha.LinkImpairment impairment = 2;
+   */
+  impairment?: LinkImpairment | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.NodeLink.
+ * Use `create(NodeLinkSchema)` to create a new message.
+ */
+export declare const NodeLinkSchema: GenMessage<NodeLink>;
 
 /**
  * A kind of durable record, as anti-entropy exchanges them.

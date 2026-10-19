@@ -355,7 +355,7 @@ export default function App() {
         nodeOffline={nodeOffline}
         peers={peers}
         link={link}
-        onSetLink={(impairment) => act({ case: 'setLinkImpairment', value: { impairment } })}
+        onSetLink={(impairment, node) => act({ case: 'setLinkImpairment', value: { impairment, node } })}
         onOpenAlerts={() => selectRailTab('alerts')}
       />
       <main

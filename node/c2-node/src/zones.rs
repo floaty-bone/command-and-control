@@ -37,11 +37,20 @@ pub fn last_edit(d: &ZoneDoc) -> Option<&Hlc> {
     ])
 }
 
-/// How new a doc is, for digests: its newest edit or delete.
+/// A doc's digest stamp: its newest edit or delete, with a hash of the whole doc as the logical
+/// part. Two copies can share the newest stamp yet hold different edits to other fields, so peers
+/// compare zones on the whole stamp and merge on any difference.
 pub fn stamp(d: &ZoneDoc) -> Hlc {
-    latest([last_edit(d), d.deleted.as_ref()])
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    prost::Message::encode_to_vec(d).hash(&mut hasher);
+    let newest = latest([last_edit(d), d.deleted.as_ref()])
         .cloned()
-        .unwrap_or_default()
+        .unwrap_or_default();
+    Hlc {
+        logical: hasher.finish() as u32,
+        ..newest
+    }
 }
 
 /// Whether the zone stands: never deleted, or edited since.

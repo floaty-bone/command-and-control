@@ -20,7 +20,7 @@ interface Props {
   /** Other nodes in the mesh. */
   peers: Peer[]
   link: Link
-  onSetLink: (impairment: Impairment) => void
+  onSetLink: (impairment: Impairment, node?: string) => void
   onOpenAlerts: () => void
 }
 

@@ -173,6 +173,9 @@ message PeerEvent {
 // what it sends. Operators only.
 message SetLinkImpairment {
   LinkImpairment impairment = 1;
+  // One node only: its sends follow this setting, and when cut it hears nothing either.
+  // Empty for every node.
+  string node = 2;
 }
 
 message LinkImpairment {
@@ -201,4 +204,6 @@ message LinkStatus {
   uint32 oldest_queued_ms = 5;
   // This node keeps positions only within this distance of its area of interest; 0 for all.
   double scope_km = 6;
+  // Nodes cut off on their own (SetLinkImpairment with a node).
+  repeated string cut_nodes = 7;
 }

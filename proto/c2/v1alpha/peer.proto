@@ -29,6 +29,8 @@ message PeerMessage {
     Digest digest = 10;
     Want want = 11;
     ZoneDoc zone = 13;
+    // The harness's setting for one node. Not itself impaired.
+    NodeLink node_link = 14;
   }
   // The node that owns the record carried, which is not the sender when a record is passed on.
   // Empty means the sender.
@@ -109,4 +111,10 @@ message Want {
   string to_node = 1;
   RecordKind kind = 2;
   repeated string ids = 3;
+}
+
+// A link setting for one node, overriding the group's.
+message NodeLink {
+  string node = 1;
+  LinkImpairment impairment = 2;
 }

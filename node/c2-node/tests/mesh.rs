@@ -323,6 +323,14 @@ async fn what_operators_make_reaches_a_node_that_was_away() {
 fn set_link(link: LinkImpairment) -> Body {
     Body::SetLinkImpairment(SetLinkImpairment {
         impairment: Some(link),
+        node: String::new(),
+    })
+}
+
+fn set_node_link(node: &str, link: LinkImpairment) -> Body {
+    Body::SetLinkImpairment(SetLinkImpairment {
+        impairment: Some(link),
+        node: node.into(),
     })
 }
 
@@ -568,4 +576,116 @@ async fn a_node_keeps_only_what_is_in_its_scope() {
         .await
         .unwrap();
     assert!(eventually(5, async || get(&b, "trk-near").await.is_none()).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_node_cut_off_in_a_mesh_of_three_rejoins_and_all_agree() {
+    let (a, _ma) = node("asset-1", "asset", 17547, &[]).await;
+    let (o1, _m1) = node("ops-1", "operator", 17548, &[17547]).await;
+    let (o2, _m2) = node("ops-2", "operator", 17549, &[17548]).await;
+    for (n, peer) in [(&o2, "asset-1"), (&a, "ops-2"), (&o1, "ops-2")] {
+        assert!(eventually(10, async || peer_up(n, peer).await).await);
+    }
+    a.apply(Workload, "asset-1/sim", publish(track("trk-1")))
+        .await
+        .unwrap();
+    o1.apply(Operator, "ops-1/browser", publish(zone("z-1", "NO-GO")))
+        .await
+        .unwrap();
+    for n in [&a, &o2] {
+        assert!(eventually(5, async || get(n, "z-1").await.is_some()).await);
+    }
+    assert!(eventually(5, async || get(&o2, "trk-1").await.is_some()).await);
+
+    // ops-1 cuts ops-2 off. Both other nodes lose it; it loses both.
+    let cut = LinkImpairment {
+        cut: true,
+        ..Default::default()
+    };
+    o1.apply(Operator, "ops-1/browser", set_node_link("ops-2", cut))
+        .await
+        .unwrap();
+    for (n, peer) in [
+        (&o1, "ops-2"),
+        (&a, "ops-2"),
+        (&o2, "ops-1"),
+        (&o2, "asset-1"),
+    ] {
+        assert!(
+            eventually(10, async || !peer_up(n, peer).await).await,
+            "{} still sees {peer}",
+            n.node_id
+        );
+    }
+    // The asset node itself is still reachable from ops-1.
+    assert!(peer_up(&o1, "asset-1").await);
+
+    // Both sides edit the same zone and classify the same track.
+    o1.apply(
+        Operator,
+        "ops-1/browser",
+        publish(zone("z-1", "NO-GO NORTH")),
+    )
+    .await
+    .unwrap();
+    let mut rekinded = zone("z-1", "NO-GO");
+    rekinded.geo_details = Some(GeoDetails {
+        zone_kind: ZoneKind::Watch as i32,
+    });
+    o2.apply(Operator, "ops-2/browser", publish(rekinded))
+        .await
+        .unwrap();
+    let classify = |d: Disposition| {
+        Body::OverrideEntity(OverrideEntity {
+            entity_id: "trk-1".into(),
+            field_path: "mil_view.disposition".into(),
+            value: Some(Entity {
+                mil_view: Some(MilView {
+                    disposition: d as i32,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        })
+    };
+    o1.apply(Operator, "ops-1/browser", classify(Disposition::Suspicious))
+        .await
+        .unwrap();
+    o2.apply(Operator, "ops-2/browser", classify(Disposition::Hostile))
+        .await
+        .unwrap();
+    // Nothing crossed.
+    let on_a = get(&a, "z-1").await.unwrap().1;
+    assert_eq!(kind_of(&on_a), 0);
+
+    // Heal: all three agree, both zone edits kept, the later classification standing.
+    o1.apply(
+        Operator,
+        "ops-1/browser",
+        set_node_link("ops-2", LinkImpairment::default()),
+    )
+    .await
+    .unwrap();
+    for n in [&a, &o1, &o2] {
+        let agreed = async || {
+            let zone_ok = get(n, "z-1").await.is_some_and(|(_, e)| {
+                e.aliases.as_ref().unwrap().name == "NO-GO NORTH"
+                    && kind_of(&e) == ZoneKind::Watch as i32
+            });
+            let view = n.state.lock().await.store.get("trk-1");
+            zone_ok && disposition(view) == Disposition::Hostile as i32
+        };
+        if !eventually(15, agreed).await {
+            let z = get(n, "z-1")
+                .await
+                .map(|(_, e)| (kind_of(&e), e.aliases.unwrap().name));
+            let d = disposition(n.state.lock().await.store.get("trk-1"));
+            let st = n.state.lock().await;
+            let peers: Vec<_> = st.peers.iter().map(|(k, p)| (k.clone(), p.up)).collect();
+            panic!(
+                "{} did not converge: zone {z:?}, disposition {d}, peers {peers:?}, links {:?}",
+                n.node_id, st.node_links
+            );
+        }
+    }
 }

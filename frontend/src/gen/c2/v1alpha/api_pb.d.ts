@@ -591,6 +591,14 @@ export declare type SetLinkImpairment = Message<"c2.v1alpha.SetLinkImpairment"> 
    * @generated from field: c2.v1alpha.LinkImpairment impairment = 1;
    */
   impairment?: LinkImpairment | undefined;
+
+  /**
+   * One node only: its sends follow this setting, and when cut it hears nothing either.
+   * Empty for every node.
+   *
+   * @generated from field: string node = 2;
+   */
+  node: string;
 };
 
 /**
@@ -684,6 +692,13 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
    * @generated from field: double scope_km = 6;
    */
   scopeKm: number;
+
+  /**
+   * Nodes cut off on their own (SetLinkImpairment with a node).
+   *
+   * @generated from field: repeated string cut_nodes = 7;
+   */
+  cutNodes: string[];
 };
 
 /**

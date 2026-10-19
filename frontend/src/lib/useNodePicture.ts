@@ -55,9 +55,11 @@ export interface Link {
   positionIntervalMs: number
   /** Positions are kept only within this many km of the node's area of interest; 0 for all. */
   scopeKm: number
+  /** Nodes the harness has cut off on their own. */
+  cutNodes: string[]
 }
 
-const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0, scopeKm: 0 }
+const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0, scopeKm: 0, cutNodes: [] }
 
 // `?node=7072` picks another node on this host, so a second tab can be a second operator.
 const NODE_PORT = new URLSearchParams(location.search).get('node') ?? '7070'
@@ -176,6 +178,7 @@ export function useNodePicture(): NodePicture {
         syncing: l.syncing,
         positionIntervalMs: l.positionIntervalMs,
         scopeKm: l.scopeKm,
+        cutNodes: l.cutNodes,
       }
       dirty = true
     }

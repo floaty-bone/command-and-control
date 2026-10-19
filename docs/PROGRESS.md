@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 4, data classes and replication: [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md), step 6 next. Phase 3, two nodes, is done: an operator node and an asset node share the picture over Zenoh, and the link can be degraded and cut from the app.
+**Now:** Node core phase 5, security (not yet planned; see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this)). Phase 4, data classes and replication, is done: three nodes, digest-based catch-up, zones any operator can edit, relays, the bandwidth scheduler and areas of interest.
 
 ### Running it
 
@@ -24,6 +24,8 @@ The four separately, in four terminals; start order doesn't matter, each reconne
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 
+`npm run sim:partition -- --three` cuts ops-2 off, edits the same zone from both operators, reconnects, and checks all
+three nodes agree (`C2_OPS2_URL` points it at ops-2).
 `npm run sim:partition` cuts the mesh link for 60 s (`-- --seconds N`), edits on the operator side, heals, and checks
 both nodes agree. `C2_ASSET_URL` points it at the asset node.
 `npm run sim:smoke` (add `-- --long` for the 4-minute offline check) tests a running node and simulator from outside.
@@ -46,6 +48,19 @@ both nodes agree. `C2_ASSET_URL` points it at the asset node.
 Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4).
 
 ---
+
+## Node core, phase 4 — Data classes and replication ✅
+
+Three nodes, each kind of data moving by its class's rule. See [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Digests instead of a full resend | ✅ | `be5aa96` |
+| 2 | A third node, through a relay | ✅ | `40517b1` |
+| 3 | Zones anyone can edit | ✅ | `c30794c` |
+| 4 | The bandwidth scheduler | ✅ | `0c1aaa7` |
+| 5 | Need-to-know, as each node's area of interest | ✅ | `e9eb1a0` |
+| 6 | Three-node partition | ✅ | — |
 
 ## Node core, phase 3 — Two nodes ✅
 

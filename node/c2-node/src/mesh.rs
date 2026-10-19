@@ -79,6 +79,8 @@ pub struct Mesh {
     wake: Notify,
     /// The Zenoh ids this node has a direct session with, as of the last announcement.
     direct: Mutex<HashSet<String>>,
+    /// Nodes the harness has cut off on their own: nothing from them is taken.
+    cut_nodes: Mutex<HashSet<String>>,
     /// Records asked of peers and not yet arrived, by kind and id, with when they were asked.
     wanted: Mutex<HashMap<(i32, String), Instant>>,
     /// Records sent because a peer asked for them: what anti-entropy actually cost.
@@ -119,6 +121,7 @@ impl Mesh {
             outbox: Outbox::new(),
             wake: Notify::new(),
             direct: Mutex::new(HashSet::new()),
+            cut_nodes: Mutex::new(HashSet::new()),
             wanted: Mutex::new(HashMap::new()),
             sent_on_request: AtomicU64::new(0),
         });
@@ -232,7 +235,7 @@ impl Mesh {
             return;
         }
         let tier = match &body {
-            PeerBody::Impairment(_) => None,
+            PeerBody::Impairment(_) | PeerBody::NodeLink(_) => None,
             PeerBody::Presence(_) | PeerBody::Task(_) => Some(Tier::Command),
             PeerBody::Alert(_) => Some(Tier::Alert),
             PeerBody::Zone(_) => Some(Tier::Durable),
@@ -308,7 +311,8 @@ impl Mesh {
             peers.get(home).is_none_or(|p| !p.up)
         };
         let link = self.outbox.impairment();
-        if known_down || link.cut || self.closed.load(Ordering::Relaxed) {
+        let home_cut = self.cut_nodes.lock().await.contains(home);
+        if known_down || link.cut || home_cut || self.closed.load(Ordering::Relaxed) {
             return Err(unreachable());
         }
         // There and back. Commands are never dropped, only delayed.
@@ -386,8 +390,8 @@ impl Mesh {
             PeerBody::Correction(c) => format!("dur/correction/{}", c.entity_id),
             PeerBody::Task(t) => format!("dur/task/{}", t.task_id),
             PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
-            PeerBody::Impairment(link) => {
-                self.set_link(*link).await;
+            PeerBody::Impairment(_) | PeerBody::NodeLink(_) => {
+                self.refresh_link().await;
                 "link".to_string()
             }
             PeerBody::Zone(z) => format!("crdt/{}", z.id),
@@ -398,13 +402,19 @@ impl Mesh {
         self.send(&rest, body, record_owner).await;
     }
 
-    /// Applies the harness's link setting. A cut that heals starts anti-entropy at once: it may
+    /// Takes up the harness's link settings as the node now holds them: this node's own for what
+    /// it sends, and which nodes are cut off. A cut that heals starts anti-entropy at once: it may
     /// have been too short for the peers to see each other go down.
-    async fn set_link(&self, link: crate::pb::LinkImpairment) {
-        let healed = self.outbox.impairment().cut && !link.cut;
-        self.outbox.set_impairment(link);
+    async fn refresh_link(&self) {
+        let (mine, cut) = {
+            let st = self.node.state.lock().await;
+            (st.link_for(&self.node.node_id), st.cut_nodes())
+        };
+        let healed = self.outbox.impairment().cut && !mine.cut;
+        self.outbox.set_impairment(mine);
+        *self.cut_nodes.lock().await = cut.into_iter().collect();
         if healed {
-            // Boxed: digests go out through `share`, which sets the link.
+            // Boxed: digests go out through `share`, which takes up link settings.
             Box::pin(self.sync_with_all()).await;
         }
     }
@@ -547,9 +557,15 @@ impl Mesh {
         if origin == self.node.node_id {
             return;
         }
-        if let Some(PeerBody::Impairment(link)) = &msg.body {
-            self.set_link(*link).await;
-        } else if self.outbox.impairment().cut {
+        // Link settings always get through, or a cut could never be healed. Nothing else does
+        // while this node, or the sender, is cut off.
+        let setting = matches!(
+            msg.body,
+            Some(PeerBody::Impairment(_) | PeerBody::NodeLink(_))
+        );
+        if !setting
+            && (self.outbox.impairment().cut || self.cut_nodes.lock().await.contains(&origin))
+        {
             return;
         }
         if let Some(t) = &msg.time {
@@ -570,6 +586,9 @@ impl Mesh {
                     owner => owner,
                 };
                 self.node.apply_peer(home, body).await;
+                if setting {
+                    self.refresh_link().await;
+                }
             }
             None => {}
         }

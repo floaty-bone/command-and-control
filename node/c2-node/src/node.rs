@@ -18,8 +18,8 @@ use crate::db::Db;
 use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
-    Alert, ClientRole, ConnectionStatus, Entity, Hlc, LinkImpairment, LinkStatus, PeerCorrection,
-    PeerDelete, PeerEntity, Provenance, RecordKind, Template, ZoneDoc,
+    Alert, ClientRole, ConnectionStatus, Entity, Hlc, LinkImpairment, LinkStatus, NodeLink,
+    PeerCorrection, PeerDelete, PeerEntity, Provenance, RecordKind, Template, ZoneDoc,
     client_message::Body as Request, peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
@@ -59,8 +59,10 @@ pub struct State {
     outbound: Vec<PeerBody>,
     /// The node each task or alert received from a peer came from: where requests about it go.
     homes: HashMap<String, String>,
-    /// The test harness's setting for the mesh link.
+    /// The test harness's setting for the mesh link, for every node.
     pub link: LinkImpairment,
+    /// Settings for single nodes, overriding `link` for them.
+    pub node_links: BTreeMap<String, LinkImpairment>,
     /// Every zone, as a doc any operator may edit. The store holds each standing one as an entity.
     pub zones: Zones,
     /// What this node needs to know about; `None` for everything.
@@ -159,6 +161,7 @@ impl Node {
             outbound: Vec::new(),
             homes: HashMap::new(),
             link: LinkImpairment::default(),
+            node_links: BTreeMap::new(),
             zones: Zones::restore(kept.zones),
             scope: None,
         };
@@ -219,9 +222,7 @@ impl Node {
         st.persist(&done);
         for mut event in done.events {
             if let Event::Link(status) = &mut event {
-                let impairment = status.impairment;
                 *status = self.link_status(&st);
-                status.impairment = impairment;
             }
             // No receivers is fine.
             let _ = self.events.send(Arc::new(event));
@@ -248,7 +249,10 @@ impl Node {
             }
         };
         st.persist(&done);
-        for event in done.events {
+        for mut event in done.events {
+            if let Event::Link(status) = &mut event {
+                *status = self.link_status(&st);
+            }
             let _ = self.events.send(Arc::new(event));
         }
     }
@@ -344,7 +348,8 @@ impl Node {
     /// The link as subscribers see it.
     pub fn link_status(&self, st: &State) -> LinkStatus {
         LinkStatus {
-            impairment: Some(st.link),
+            impairment: Some(st.link_for(&self.node_id)),
+            cut_nodes: st.cut_nodes(),
             queued: self.queued.load(Ordering::Relaxed),
             syncing: self.syncing.load(Ordering::Relaxed),
             position_interval_ms: self.position_interval_ms.load(Ordering::Relaxed),
@@ -539,13 +544,17 @@ impl State {
                     return Err(denied());
                 }
                 let link = s.impairment.unwrap_or_default();
-                self.link = link;
-                self.outbound.push(PeerBody::Impairment(link));
-                let status = LinkStatus {
-                    impairment: Some(link),
-                    ..Default::default()
-                };
-                Ok(Outcome::new("", vec![Event::Link(status)]))
+                if s.node.is_empty() {
+                    self.link = link;
+                    self.outbound.push(PeerBody::Impairment(link));
+                } else {
+                    self.set_node_link(&s.node, link);
+                    self.outbound.push(PeerBody::NodeLink(NodeLink {
+                        node: s.node,
+                        impairment: Some(link),
+                    }));
+                }
+                Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
             }
             Request::Hello(_) | Request::Subscribe(_) => Err("not a request".into()),
         }
@@ -587,6 +596,28 @@ impl State {
         let mut done = Outcome::new(id, change.into_iter().map(Event::Entity).collect());
         done.zone = Some(merged);
         done
+    }
+
+    /// The link setting a node works under: its own if it has one, else the group's.
+    pub fn link_for(&self, node: &str) -> LinkImpairment {
+        self.node_links.get(node).copied().unwrap_or(self.link)
+    }
+
+    /// The nodes cut off on their own.
+    pub fn cut_nodes(&self) -> Vec<String> {
+        self.node_links
+            .iter()
+            .filter(|(_, l)| l.cut)
+            .map(|(n, _)| n.clone())
+            .collect()
+    }
+
+    fn set_node_link(&mut self, node: &str, link: LinkImpairment) {
+        if link == LinkImpairment::default() {
+            self.node_links.remove(node);
+        } else {
+            self.node_links.insert(node.to_string(), link);
+        }
     }
 
     /// Whether this node needs an entity: everything without a position does; a positioned one
@@ -744,11 +775,11 @@ impl State {
             PeerBody::Zone(doc) => Ok(self.apply_zone(doc, false)),
             PeerBody::Impairment(link) => {
                 self.link = link;
-                let status = LinkStatus {
-                    impairment: Some(link),
-                    ..Default::default()
-                };
-                Ok(Outcome::new("", vec![Event::Link(status)]))
+                Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
+            }
+            PeerBody::NodeLink(l) => {
+                self.set_node_link(&l.node, l.impairment.unwrap_or_default());
+                Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
             }
             PeerBody::Presence(_) | PeerBody::Digest(_) | PeerBody::Want(_) => Err("not a record"),
         }

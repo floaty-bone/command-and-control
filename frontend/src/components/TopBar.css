@@ -73,8 +73,23 @@
   gap: 6px;
   height: 22px;
 }
-.link-popover__peers li > :last-child {
+.link-popover__status {
   margin-left: auto;
+}
+
+/* Cut or Reconnect, in each peer row: quiet until pointed at. */
+.link-popover__action {
+  border: 0;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  transition: background 0.14s ease;
+}
+.link-popover__action:hover {
+  background: var(--bg-control-hover);
 }
 
 .link-popover__muted {

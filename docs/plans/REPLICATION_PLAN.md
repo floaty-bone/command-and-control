@@ -150,7 +150,7 @@ so a shorter list doesn't look like a fault. Checked in Chrome: ops-2 listed 3 o
 on ops-1 still passed. Test: `a_node_keeps_only_what_is_in_its_scope` (near kept, far refused, a zone kept, and a
 track that moves away dropped).
 
-### Step 6 — Three-node partition test
+### Step 6 — Three-node partition test ✅
 
 - `sim/partition.ts` gains `--three`: cut ops-1 from ops-2 only (impairment per peer link, not group-wide), edit the
   same zone on both sides (name on one, kind on the other), classify a track on each side, heal, and check all three
@@ -159,6 +159,21 @@ track that moves away dropped).
 
 *Visible:* the popover offers the presets per peer. Then: update ARCHITECTURE.md §14 (phase 4 done) and
 PROGRESS.md's **Now** line to phase 5.
+
+*As built:* **A cut targets one node, not a link between two.** Zenoh delivers a publish to every
+subscriber, and routers relay it. Dropping traffic between ops-1 and ops-2 alone would still let ops-2's edits
+reach asset-1 and come back to ops-1 through anti-entropy, a partition that leaks. `SetLinkImpairment.node`
+gives one node its own setting (`NodeLink` on the mesh, `State::node_links`). That node sends under it and, when
+cut, takes nothing from anyone. Every other node takes nothing from it. For ops-2, whose only link is to ops-1,
+that is the same as cutting the link. The popover's peer rows have a quiet Cut / Reconnect control, and
+`LinkStatus.cut_nodes` lists who is cut off. **Found and fixed:** a zone's digest stamp was its newest field stamp.
+Two copies holding different edits to other fields could show the same stamp and never merge. The stamp now
+carries a hash of the whole doc in its logical part. `sim:partition -- --three` connects to all three nodes,
+cuts ops-2 off, renames a shared zone on ops-1, makes it a keep-out on ops-2, and classifies the same track on
+both. After the reconnect it checks that all three agree, with both zone edits and the later classification.
+Passed live with a 30 s cut. The two-node `sim:partition` still passes. Checked in Chrome: Cut on the ops-2
+row turned the badge into "Operator node unreachable" and the row into "Cut off · Reconnect"; Reconnect brought
+back "Live · 3 nodes". Test: `one_node_cut_off_in_a_mesh_of_three_rejoins_and_all_agree`.
 
 ---
 
