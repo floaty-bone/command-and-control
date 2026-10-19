@@ -4,6 +4,7 @@
 //! lock. A subscriber takes the lock, reads the snapshot and subscribes to the bus before
 //! releasing it, so between its snapshot and the live events there is no gap and no duplicate.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -27,7 +28,16 @@ pub const EVENT_CAPACITY: usize = 4096;
 pub enum Event {
     Entity(store::Change),
     Task(tasks::TaskChange),
-    Alert { alert: Alert, created: bool },
+    Alert {
+        alert: Alert,
+        created: bool,
+    },
+    /// Another node in the mesh came up or went down.
+    Peer {
+        node_id: String,
+        role: String,
+        up: bool,
+    },
 }
 
 pub struct State {
@@ -37,6 +47,8 @@ pub struct State {
     pub alerts: Alerts,
     /// Where accepted changes are kept. `:memory:` for a node that forgets on restart.
     pub db: Db,
+    /// Other nodes in the mesh by id: their role and whether they are up.
+    pub peers: BTreeMap<String, (String, bool)>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -92,12 +104,22 @@ impl Node {
             alerts = kept.alerts.len(),
             "restored from the database"
         );
+        // Before the mesh, owners were the client's name alone; they are "<node>/<client>" now.
+        let entities = kept
+            .entities
+            .into_iter()
+            .map(|(owner, e)| match owner.contains('/') {
+                true => (owner, e),
+                false => (format!("{node_id}/{owner}"), e),
+            })
+            .collect();
         let state = State {
             clock,
-            store: Store::restore(kept.entities, kept.corrections),
+            store: Store::restore(entities, kept.corrections),
             tasks: Tasks::restore(kept.tasks, kept.issued),
             alerts: Alerts::restore(kept.alerts),
             db,
+            peers: BTreeMap::new(),
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -128,6 +150,17 @@ impl Node {
             let _ = self.events.send(Arc::new(event));
         }
         Ok(done.id)
+    }
+
+    /// Records a peer coming up or going down and tells subscribers.
+    pub async fn peer_changed(&self, node_id: &str, role: &str, up: bool) {
+        let mut st = self.state.lock().await;
+        st.peers.insert(node_id.to_string(), (role.to_string(), up));
+        let _ = self.events.send(Arc::new(Event::Peer {
+            node_id: node_id.to_string(),
+            role: role.to_string(),
+            up,
+        }));
     }
 
     /// Wall time in milliseconds, for expiry.
@@ -285,6 +318,7 @@ impl State {
                     }
                     Event::Task(c) => w.put_task(&c.task)?,
                     Event::Alert { alert, .. } => w.put_alert(alert)?,
+                    Event::Peer { .. } => {}
                 }
             }
             for id in dropped_alerts {

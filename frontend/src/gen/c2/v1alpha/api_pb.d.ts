@@ -146,6 +146,12 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: Rejected;
     case: "rejected";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.PeerEvent peer_event = 8;
+     */
+    value: PeerEvent;
+    case: "peerEvent";
   } | { case: undefined; value?: undefined };
 };
 
@@ -523,6 +529,37 @@ export declare type Rejected = Message<"c2.v1alpha.Rejected"> & {
  * Use `create(RejectedSchema)` to create a new message.
  */
 export declare const RejectedSchema: GenMessage<Rejected>;
+
+/**
+ * Another node in the mesh, as this node sees it: sent for every known peer when a client
+ * subscribes, then whenever one comes up or goes down.
+ *
+ * @generated from message c2.v1alpha.PeerEvent
+ */
+export declare type PeerEvent = Message<"c2.v1alpha.PeerEvent"> & {
+  /**
+   * @generated from field: string node_id = 1;
+   */
+  nodeId: string;
+
+  /**
+   * "asset" or "operator".
+   *
+   * @generated from field: string role = 2;
+   */
+  role: string;
+
+  /**
+   * @generated from field: bool up = 3;
+   */
+  up: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.PeerEvent.
+ * Use `create(PeerEventSchema)` to create a new message.
+ */
+export declare const PeerEventSchema: GenMessage<PeerEvent>;
 
 /**
  * @generated from enum c2.v1alpha.ClientRole

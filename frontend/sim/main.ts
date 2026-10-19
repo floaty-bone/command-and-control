@@ -38,7 +38,7 @@ import {
 
 declare const process: { env: Record<string, string | undefined> }
 
-const URL = process.env.C2_NODE_URL ?? 'ws://localhost:7070/api'
+const URL = process.env.C2_NODE_URL ?? 'ws://localhost:7071/api'
 /** What the owner key must stay across restarts: the node keys ownership on it. */
 const NAME = 'sim'
 

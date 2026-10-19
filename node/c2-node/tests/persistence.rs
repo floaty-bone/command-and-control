@@ -97,15 +97,15 @@ async fn a_restart_keeps_what_it_should() {
 
     {
         let node = Node::open("n1", &path).unwrap();
-        node.apply(Operator, "browser", publish(zone()))
+        node.apply(Operator, "n1/browser", publish(zone()))
             .await
             .unwrap();
-        node.apply(Workload, "sim", publish(track(1)))
+        node.apply(Workload, "n1/sim", publish(track(1)))
             .await
             .unwrap();
         node.apply(
             Operator,
-            "browser",
+            "n1/browser",
             Body::OverrideEntity(OverrideEntity {
                 entity_id: "trk-1".into(),
                 field_path: "mil_view.disposition".into(),
@@ -115,7 +115,7 @@ async fn a_restart_keeps_what_it_should() {
         .await
         .unwrap();
 
-        let id = node.apply(Operator, "browser", order()).await.unwrap();
+        let id = node.apply(Operator, "n1/browser", order()).await.unwrap();
         assert_eq!(id, "task-1");
         let sent = Task {
             task_id: "task-1".into(),
@@ -127,7 +127,7 @@ async fn a_restart_keeps_what_it_should() {
         };
         node.apply(
             Workload,
-            "sim",
+            "n1/sim",
             Body::UpdateTask(UpdateTask { task: Some(sent) }),
         )
         .await
@@ -135,7 +135,7 @@ async fn a_restart_keeps_what_it_should() {
 
         node.apply(
             Workload,
-            "sim",
+            "n1/sim",
             Body::PublishAlert(PublishAlert {
                 alert: Some(Alert {
                     alert_id: "alert-1".into(),
@@ -147,7 +147,7 @@ async fn a_restart_keeps_what_it_should() {
         .unwrap();
         node.apply(
             Operator,
-            "browser",
+            "n1/browser",
             Body::AcknowledgeAlert(AcknowledgeAlert {
                 alert_id: "alert-1".into(),
             }),
@@ -168,7 +168,7 @@ async fn a_restart_keeps_what_it_should() {
     }
 
     // The correction applies when the track is republished.
-    node.apply(Workload, "sim", publish(track(2)))
+    node.apply(Workload, "n1/sim", publish(track(2)))
         .await
         .unwrap();
     {
@@ -178,7 +178,7 @@ async fn a_restart_keeps_what_it_should() {
     }
 
     // Numbering continues past the restored tasks.
-    let next = node.apply(Operator, "browser", order()).await.unwrap();
+    let next = node.apply(Operator, "n1/browser", order()).await.unwrap();
     assert_eq!(next, "task-2");
 
     // The restored zone is still the operator's: a workload can't touch it, the operator can
@@ -186,19 +186,19 @@ async fn a_restart_keeps_what_it_should() {
     let del = Body::DeleteEntity(DeleteEntity {
         entity_id: "zone-1".into(),
     });
-    assert!(node.apply(Workload, "sim", del).await.is_err());
+    assert!(node.apply(Workload, "n1/sim", del).await.is_err());
     let mut renamed = zone();
     renamed.aliases = Some(c2_node::pb::Aliases {
         name: "Renamed".into(),
     });
-    node.apply(Operator, "browser", publish(renamed))
+    node.apply(Operator, "n1/browser", publish(renamed))
         .await
         .unwrap();
 
     // A deleted zone stays deleted after another restart.
     node.apply(
         Operator,
-        "browser",
+        "n1/browser",
         Body::DeleteEntity(DeleteEntity {
             entity_id: "zone-1".into(),
         }),
@@ -222,7 +222,9 @@ async fn the_clock_never_goes_back_across_a_restart() {
             source_update_time: Some(stamp(u64::MAX / 4)),
             ..Default::default()
         });
-        node.apply(Operator, "browser", publish(e)).await.unwrap();
+        node.apply(Operator, "n1/browser", publish(e))
+            .await
+            .unwrap();
         node.state.lock().await.clock.last()
     };
     let node = Node::open("n1", &path).unwrap();
@@ -239,10 +241,10 @@ async fn within_finds_what_is_in_the_box() {
     let path = dir.path().join("c2.db");
     {
         let node = Node::open("n1", &path).unwrap();
-        node.apply(Operator, "browser", publish(zone()))
+        node.apply(Operator, "n1/browser", publish(zone()))
             .await
             .unwrap();
-        node.apply(Workload, "sim", publish(track(1)))
+        node.apply(Workload, "n1/sim", publish(track(1)))
             .await
             .unwrap();
         let st = node.state.lock().await;

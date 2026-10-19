@@ -16,7 +16,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use crate::node::{Event, Node};
 use crate::pb::{
     Accepted, AlertEvent, ClientMessage, ClientRole, Entity, EntityEvent, EventType, Heartbeat,
-    Rejected, ServerMessage, Subscribe, TaskEvent, Welcome, client_message::Body, server_message,
+    PeerEvent, Rejected, ServerMessage, Subscribe, TaskEvent, Welcome, client_message::Body,
+    server_message,
 };
 use crate::store::ChangeKind;
 
@@ -66,6 +67,14 @@ fn entity_event(kind: EventType, entity: Entity) -> server_message::Body {
     server_message::Body::EntityEvent(EntityEvent {
         r#type: kind as i32,
         entity: Some(entity),
+    })
+}
+
+fn peer_event(node_id: &str, role: &str, up: bool) -> server_message::Body {
+    server_message::Body::PeerEvent(PeerEvent {
+        node_id: node_id.to_string(),
+        role: role.to_string(),
+        up,
     })
 }
 
@@ -134,6 +143,9 @@ impl Sub {
                 out.push(entity_event(EventType::Deleted, gone));
             }
         }
+        for (node_id, (role, up)) in &st.peers {
+            out.push(peer_event(node_id, role, *up));
+        }
         if self.tasks {
             for task in st.tasks.all() {
                 out.push(server_message::Body::TaskEvent(TaskEvent {
@@ -196,6 +208,7 @@ impl Sub {
                     alert: Some(alert.clone()),
                 }));
             }
+            Event::Peer { node_id, role, up } => out.push(peer_event(node_id, role, *up)),
             _ => {}
         }
         out
@@ -281,7 +294,8 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
     if role == ClientRole::Unspecified {
         return;
     }
-    let owner = hello.name;
+    // The owner key for everything this client publishes, unique across the mesh.
+    let owner = format!("{}/{}", node.node_id, hello.name);
     tracing::info!(name = %owner, ?role, "client connected");
     let time = node.state.lock().await.clock.now();
     let welcome = Welcome {

@@ -37,6 +37,7 @@ message ServerMessage {
     Heartbeat heartbeat = 5;
     Accepted accepted = 6;
     Rejected rejected = 7;
+    PeerEvent peer_event = 8;
   }
 }
 
@@ -153,4 +154,13 @@ message Accepted {
 message Rejected {
   string request_id = 1;
   string reason = 2;
+}
+
+// Another node in the mesh, as this node sees it: sent for every known peer when a client
+// subscribes, then whenever one comes up or goes down.
+message PeerEvent {
+  string node_id = 1;
+  // "asset" or "operator".
+  string role = 2;
+  bool up = 3;
 }

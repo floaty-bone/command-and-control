@@ -6,18 +6,20 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 3, two nodes: [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md), step 1 next. Phase 2, one node, is done: the app is a client of a Rust node, and the simulation runs beside it as a workload.
+**Now:** Node core phase 3, two nodes: [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md), step 2 next. Phase 2, one node, is done: the app is a client of a Rust node, and the simulation runs beside it as a workload.
 
 ### Running it
 
-One command, from `frontend/`: `npm run dev` starts the node, the simulator and the web app together (`concurrently`).
-It needs `cargo` on the PATH. The node's database is `node/c2-node.db`.
+One command, from `frontend/`: `npm run dev` starts two nodes, the simulator and the web app together (`concurrently`):
+`asset-1` (port 7071, where the simulator publishes) and `ops-1` (port 7070, the browser's), joined by Zenoh on
+localhost ports 7447 and 7448. It needs `cargo` on the PATH. Each node's database is `node/<node-id>.db`.
 
-The three separately, in three terminals; start order doesn't matter, each reconnects:
+The four separately, in four terminals; start order doesn't matter, each reconnects:
 
 | Where | Command | What |
 | ----- | ------- | ---- |
-| `node/` | `cargo run -j 2 -- --db c2-node.db` | The node: store, tasks, alerts, WebSocket API on port 7070 |
+| `node/` | `cargo run -j 2 -- --node-id asset-1 --role asset --port 7071 --db asset-1.db --listen tcp/127.0.0.1:7447` | The asset node, which the simulator talks to |
+| `node/` | `cargo run -j 2 -- --node-id ops-1 --port 7070 --db ops-1.db --listen tcp/127.0.0.1:7448 --connect tcp/127.0.0.1:7447` | The operator node, which the browser talks to |
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 

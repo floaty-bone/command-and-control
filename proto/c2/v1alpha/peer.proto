@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "c2/v1alpha/alert.proto";
+import "c2/v1alpha/api.proto";
+import "c2/v1alpha/common.proto";
+import "c2/v1alpha/entity.proto";
+import "c2/v1alpha/task.proto";
+
+// What nodes send each other over the mesh (ARCHITECTURE.md §5). One PeerMessage per Zenoh
+// sample. Each node publishes only what it owns; a receiver checks that the origin owns it.
+
+message PeerMessage {
+  // The node that sent it, which must own what it carries.
+  string origin_node = 1;
+  // The sender's clock when it sent this; receivers observe it.
+  Hlc time = 2;
+  oneof body {
+    NodePresence presence = 3;
+    PeerEntity entity = 4;
+    PeerDelete delete = 5;
+    PeerCorrection correction = 6;
+    Task task = 7;
+    Alert alert = 8;
+  }
+}
+
+// Every 2 seconds. A peer not heard from for 6 seconds is down.
+message NodePresence {
+  // "asset" or "operator".
+  string role = 1;
+  uint32 entity_count = 2;
+}
+
+// An entity as its owner published it, before corrections. `owner` is "<node>/<client>".
+message PeerEntity {
+  string owner = 1;
+  Entity entity = 2;
+}
+
+message PeerDelete {
+  string owner = 1;
+  string entity_id = 2;
+}
+
+// An operator's correction. The newest by provenance.source_update_time wins.
+message PeerCorrection {
+  string entity_id = 1;
+  string field_path = 2;
+  Entity value = 3;
+  Provenance provenance = 4;
+}
+
+// A request routed to the node that owns what it acts on: an order for an asset on another node,
+// a stop, an acknowledgement. Answered with a ServerMessage carrying Accepted or Rejected.
+message PeerCommand {
+  // Who asked, "<node>/<client>".
+  string owner = 1;
+  ClientMessage request = 2;
+}

@@ -7,6 +7,7 @@ import {
   type ClientMessage,
   type ServerMessage,
   type ClientRole,
+  type PeerEvent,
   type EventType,
   type Subscribe,
   type Welcome,
@@ -38,6 +39,8 @@ export class NodeClient {
   onStatus: (up: boolean) => void = () => {}
   /** The node's clock, on Welcome and on each heartbeat (every 5 s). */
   onHeartbeat: (time: Hlc) => void = () => {}
+  /** Another node in the mesh came up or went down, as the node this client talks to sees it. */
+  onPeer: (peer: PeerEvent) => void = () => {}
 
   private ws: WebSocket | null = null
   private welcome: Welcome | null = null
@@ -175,6 +178,9 @@ export class NodeClient {
         p?.reject(new Error(b.value.reason))
         break
       }
+      case 'peerEvent':
+        this.onPeer(b.value)
+        break
       case 'heartbeat':
         if (b.value.time) this.onHeartbeat(b.value.time)
         break

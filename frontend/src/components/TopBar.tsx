@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import logo from '../assets/image.svg'
 import type { AlertLevel } from '../data/alerts'
 import { ALERT_VAR } from '../lib/tokens'
+import type { Peer } from '../lib/useNodePicture'
 import './TopBar.css'
 
 interface Props {
@@ -14,10 +15,15 @@ interface Props {
   linksDown: number
   /** The link to the node is down: what is shown is the last picture received. */
   nodeOffline: boolean
+  /** Other nodes in the mesh. */
+  peers: Peer[]
   onOpenAlerts: () => void
 }
 
-export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, onOpenAlerts }: Props) {
+export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, onOpenAlerts }: Props) {
+  const unreachable = peers.filter((p) => !p.up)
+  // This node and the peers it can reach.
+  const nodes = 1 + peers.filter((p) => p.up).length
   return (
     <header className="topbar">
       <div className="topbar__left">
@@ -45,16 +51,25 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
           <span className="badge">
             <span className="dot dot--pending" /> Node offline
           </span>
+        ) : unreachable.length > 0 ? (
+          <span className="badge">
+            <span className="dot dot--pending" />{' '}
+            {unreachable.length === 1 ? `${capitalise(unreachable[0].role)} node unreachable` : `${unreachable.length} nodes unreachable`}
+          </span>
         ) : linksDown > 0 ? (
           <span className="badge">
             <span className="dot dot--pending" /> {linksDown} {linksDown === 1 ? 'link' : 'links'} down
           </span>
         ) : (
           <span className="badge">
-            <span className="dot dot--active" /> Live
+            <span className="dot dot--active" /> Live{peers.length > 0 && ` · ${nodes} nodes`}
           </span>
         )}
       </div>
     </header>
   )
+}
+
+function capitalise(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }

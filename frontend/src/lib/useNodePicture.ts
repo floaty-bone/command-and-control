@@ -26,10 +26,19 @@ export interface NodePicture {
   alerts: Alert[]
   /** The socket is down or its heartbeats have stopped, and has been for a moment. The last picture stays. */
   nodeOffline: boolean
+  /** Other nodes in the mesh, as the node the browser talks to sees them. */
+  peers: Peer[]
   /** The first snapshot has arrived, so what the node holds is known. */
   ready: boolean
   /** For requests; null until the page has made one. */
   client: NodeClient | null
+}
+
+export interface Peer {
+  id: string
+  /** "asset" or "operator". */
+  role: string
+  up: boolean
 }
 
 const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:7070/api`
@@ -52,6 +61,7 @@ const EMPTY: NodePicture = {
   zones: [],
   alerts: [],
   nodeOffline: false,
+  peers: [],
   ready: false,
   client: null,
 }
@@ -66,6 +76,7 @@ export function useNodePicture(): NodePicture {
     const zones = new Map<string, Zone>()
     const tasks = new Map<string, Task>()
     const alerts = new Map<string, Alert>()
+    const peers = new Map<string, Peer>()
     let dirty = true
     // Which collections changed since the last flush. An array whose contents haven't changed keeps
     // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
@@ -87,6 +98,7 @@ export function useNodePicture(): NodePicture {
         tasks: c.tasks ? [...tasks.values()] : p.tasks,
         alerts: c.alerts ? [...alerts.values()] : p.alerts,
         nodeOffline,
+        peers: [...peers.values()],
         ready,
         client,
       }))
@@ -131,6 +143,10 @@ export function useNodePicture(): NodePicture {
       if (type === EventType.DELETED) alerts.delete(a.alertId)
       else alerts.set(a.alertId, protoToAlert(a))
       changed.alerts = true
+      dirty = true
+    }
+    client.onPeer = (p) => {
+      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up })
       dirty = true
     }
     client.onStatus = (up) => {

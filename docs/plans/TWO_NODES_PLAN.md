@@ -36,7 +36,7 @@ version in `Cargo.toml`.
 
 ## Steps
 
-### Step 1 — Two nodes see each other
+### Step 1 — Two nodes see each other ✅
 
 - `cargo add zenoh`. New `src/mesh.rs`: opens a Zenoh session from `--listen tcp/127.0.0.1:<p>` and repeated
   `--connect tcp/...`; `--group` (default `demo`); `--role asset|operator` (only a label for now).
@@ -49,6 +49,13 @@ version in `Cargo.toml`.
 
 *Visible:* the top bar shows **"2 nodes"**; killing the asset node turns it to **"Asset node unreachable"** in amber
 within 6 s and back when it returns.
+
+*As built:* `src/mesh.rs` (`Mesh::start`, presence every 2 s, peer table, `close`), zenoh 1.10 with only the TCP
+transport. `--group`, `--role`, `--listen`, `--connect` in `main.rs`. `peer.proto` holds every peer message for the
+later steps too; `api.proto` gained `PeerEvent`. Owner keys are now `<node>/<client>` (set in `server.rs`); owners
+restored from a phase 2 database are prefixed with the node id on open. The badge reads "Live · 2 nodes", or
+"Asset node unreachable". `scripts/ensure-node.mjs` builds once and starts both nodes; the sim now defaults to port
+7071. `tests/mesh.rs`: two nodes in one process see each other, and one closing is noticed.
 
 ### Step 2 — The picture crosses the link (ephemeral)
 
