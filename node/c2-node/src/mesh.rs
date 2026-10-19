@@ -200,14 +200,15 @@ impl Mesh {
     /// Sends what is queued, highest priority first, through the link's impairment.
     async fn drain(self: Arc<Self>) {
         while !self.closed.load(Ordering::Relaxed) {
-            let Some((key, bytes)) = self.outbox.pop() else {
+            let Some((position, (key, bytes))) = self.outbox.pop() else {
                 self.wake.notified().await;
                 continue;
             };
             let link = self.outbox.impairment();
             let airtime = self.outbox.airtime(bytes.len());
-            if link.cut || self.outbox.lost() {
-                // Lost in the air: it still took its airtime.
+            if link.cut || (position && self.outbox.lost()) {
+                // Lost in the air: it still took its airtime. Whatever else a cut drops is
+                // sent again when it heals.
             } else if link.latency_ms > 0 {
                 let m = self.clone();
                 let delay = Duration::from_millis(u64::from(link.latency_ms));
@@ -306,12 +307,23 @@ impl Mesh {
             PeerBody::Task(t) => format!("dur/task/{}", t.task_id),
             PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
             PeerBody::Impairment(link) => {
-                self.outbox.set_impairment(*link);
+                self.set_link(*link).await;
                 "link".to_string()
             }
             PeerBody::Presence(_) => return,
         };
         self.send(&rest, body).await;
+    }
+
+    /// Applies the harness's link setting. A cut that heals sends everything again: it may have
+    /// been too short for the peers to see each other go down.
+    async fn set_link(&self, link: crate::pb::LinkImpairment) {
+        let healed = self.outbox.impairment().cut && !link.cut;
+        self.outbox.set_impairment(link);
+        if healed {
+            // Boxed: resending passes through `share`, which sets the link.
+            Box::pin(self.resync()).await;
+        }
     }
 
     /// Sends everything this node owns, for a peer that has just come up.
@@ -339,7 +351,7 @@ impl Mesh {
             return;
         }
         if let Some(PeerBody::Impairment(link)) = &msg.body {
-            self.outbox.set_impairment(*link);
+            self.set_link(*link).await;
         } else if self.outbox.impairment().cut {
             return;
         }

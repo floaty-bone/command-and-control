@@ -151,7 +151,7 @@ sim: Radio shows its description, Cut turns the badge into "Asset node unreachab
 back. Tests: `impair.rs` (priority order, latest-only, loss rate, airtime) and
 `a_cut_link_heals_and_a_slow_one_still_carries_orders`.
 
-### Step 6 — Partition and heal
+### Step 6 — Partition and heal ✅
 
 - Both sides keep working when cut: the sim keeps tasking from its node's tasks, the operator can still draw
   zones and classify (they queue as durable deltas). Orders to the far side fail visibly (step 3).
@@ -163,6 +163,19 @@ back. Tests: `impair.rs` (priority order, latest-only, loss rate, airtime) and
 
 *Visible:* cut, edit, heal: the picture settles to one truth without a reload. Then update ARCHITECTURE.md §14
 (phase 3 done) and PROGRESS.md's **Now** line to phase 4.
+
+*As built:* Most of this came free from steps 2 to 5: each side keeps working on what it has, an order
+across the cut is refused, and the heal resends what each node owns. Two gaps were fixed. (1) A cut shorter than
+the 6 s peer timeout lost whatever it dropped, because nothing marked a peer down and back up. Now any heal from a
+cut resends everything owned (`Mesh::set_link`). (2) Loss dropped durable records too. Now only positions can be
+lost; everything else is delivered reliably, the way Zenoh's reliable channel would. `sim/partition.ts`
+(`npm run sim:partition [-- --seconds N]`) connects to both nodes. It cuts the link and waits for the asset node to
+go unreachable. Then it draws a zone and classifies a track on the operator side, checks that an order across the
+cut is refused, holds the cut, heals, and waits for both nodes' digests (zones, classifications, task versions,
+alert states) to match. Passed live with a 60 s cut: both nodes agreed on 4 zones, 1 classification, 14 tasks and
+10 alerts. `sim:smoke -- --long` also passed across the two nodes with a fresh sim, all six checks including
+FOXTROT-6's dropout. **Not done:** queuing orders across a cut until a `deliver_before` deadline (step 3's note).
+They are refused at once instead.
 
 ---
 

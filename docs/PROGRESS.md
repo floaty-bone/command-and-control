@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 3, two nodes: [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md), step 6 next. Phase 2, one node, is done: the app is a client of a Rust node, and the simulation runs beside it as a workload.
+**Now:** Node core phase 4, data classes and replication (not yet planned; see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this)). Phase 3, two nodes, is done: an operator node and an asset node share the picture over Zenoh, and the link can be degraded and cut from the app.
 
 ### Running it
 
@@ -23,6 +23,8 @@ The four separately, in four terminals; start order doesn't matter, each reconne
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 
+`npm run sim:partition` cuts the mesh link for 60 s (`-- --seconds N`), edits on the operator side, heals, and checks
+both nodes agree. `C2_ASSET_URL` points it at the asset node.
 `npm run sim:smoke` (add `-- --long` for the 4-minute offline check) tests a running node and simulator from outside.
 `C2_NODE_URL` points the simulator and smoke test at another node; `VITE_C2_NODE_URL` does the same for the browser.
 
@@ -43,6 +45,20 @@ The four separately, in four terminals; start order doesn't matter, each reconne
 Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4).
 
 ---
+
+## Node core, phase 3 — Two nodes ✅
+
+An operator node and an asset node over Zenoh (`node/c2-node/src/mesh.rs`, `impair.rs`). See
+[TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Two nodes see each other | ✅ | `7a45471` |
+| 2 | The picture crosses the link | ✅ | `6f7837d` |
+| 3 | Orders cross the link | ✅ | `3656203` |
+| 4 | Durable data and catch-up | ✅ | `5a33c23` |
+| 5 | Link impairment and priority sending | ✅ | `a31ce0d` |
+| 6 | Partition and heal | ✅ | — |
 
 ## Node core, phase 2 — One node ✅
 

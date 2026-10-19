@@ -68,17 +68,18 @@ impl Outbox {
         }
     }
 
-    /// The next message to send, highest tier first.
-    pub fn pop(&self) -> Option<Outgoing> {
+    /// The next message to send, highest tier first, and whether it is a position (which the
+    /// impairment may lose; everything else is delivered reliably, as Zenoh's reliable channel).
+    pub fn pop(&self) -> Option<(bool, Outgoing)> {
         let mut q = self.queue.lock().expect("queue lock");
         for tier in 0..3 {
             if let Some(m) = q.ordered[tier].pop_front() {
-                return Some(m);
+                return Some((false, m));
             }
         }
         let key = q.keys.pop_front()?;
         let bytes = q.latest.remove(&key)?;
-        Some((key, bytes))
+        Some((true, (key, bytes)))
     }
 
     pub fn len(&self) -> usize {
@@ -130,7 +131,7 @@ mod tests {
 
     fn out(o: &Outbox) -> Vec<String> {
         std::iter::from_fn(|| o.pop())
-            .map(|(k, b)| format!("{k}:{}", b[0]))
+            .map(|(_, (k, b))| format!("{k}:{}", b[0]))
             .collect()
     }
 

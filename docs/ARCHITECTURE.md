@@ -405,7 +405,7 @@ browser. We grow out of it without a rewrite:
    stream and looks the same. ✅ Done: `node/` and `frontend/sim`, see [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md).
 3. **Two nodes.** An operator node and a simulated asset node over Zenoh on localhost. Ownership, HLCs, overrides and
    the task handshake now cross a real link. Add link impairment (loss, latency, bandwidth caps) to test budgets.
-   Planned: [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md).
+   ✅ Done: `node/c2-node/src/mesh.rs`, see [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md).
 4. **Data classes and replication.** Anti-entropy for durable data, CRDT zones, the bandwidth scheduler.
 5. **Security.** Node certificates, mTLS, ACLs, signed commands, revocation.
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
