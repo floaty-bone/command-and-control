@@ -19,11 +19,12 @@ use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, Entity, Hlc, LinkImpairment, LinkStatus, PeerCorrection,
-    PeerDelete, PeerEntity, Provenance, RecordKind, Template, client_message::Body as Request,
-    peer_message::Body as PeerBody,
+    PeerDelete, PeerEntity, Provenance, RecordKind, Template, ZoneDoc,
+    client_message::Body as Request, peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
+use crate::zones::{self, Zones};
 
 /// How far a client may fall behind before it is cut off and must resubscribe.
 pub const EVENT_CAPACITY: usize = 4096;
@@ -60,6 +61,8 @@ pub struct State {
     homes: HashMap<String, String>,
     /// The test harness's setting for the mesh link.
     pub link: LinkImpairment,
+    /// Every zone, as a doc any operator may edit. The store holds each standing one as an entity.
+    pub zones: Zones,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -72,6 +75,8 @@ struct Outcome {
     correction: Option<Correction>,
     /// Cleared alerts the history bound dropped, to delete from the database too.
     dropped_alerts: Vec<String>,
+    /// A zone that changed, to store.
+    zone: Option<ZoneDoc>,
 }
 
 impl Outcome {
@@ -81,6 +86,7 @@ impl Outcome {
             events,
             correction: None,
             dropped_alerts: Vec::new(),
+            zone: None,
         }
     }
 }
@@ -117,14 +123,14 @@ impl Node {
             clock.restore(last);
         }
         tracing::info!(
-            zones = kept.entities.len(),
+            zones = kept.zones.len(),
             corrections = kept.corrections.len(),
             tasks = kept.tasks.len(),
             alerts = kept.alerts.len(),
             "restored from the database"
         );
         // Before the mesh, owners were the client's name alone; they are "<node>/<client>" now.
-        let entities = kept
+        let mut entities: Vec<(String, Entity)> = kept
             .entities
             .into_iter()
             .map(|(owner, e)| match owner.contains('/') {
@@ -132,6 +138,12 @@ impl Node {
                 false => (format!("{node_id}/{owner}"), e),
             })
             .collect();
+        entities.extend(
+            kept.zones
+                .iter()
+                .filter(|z| zones::is_live(z))
+                .map(|z| (ZONE_OWNER.to_string(), zones::entity(z))),
+        );
         let state = State {
             clock,
             store: Store::restore(entities, kept.corrections),
@@ -142,6 +154,7 @@ impl Node {
             outbound: Vec::new(),
             homes: HashMap::new(),
             link: LinkImpairment::default(),
+            zones: Zones::restore(kept.zones),
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -195,7 +208,7 @@ impl Node {
     ) -> Result<String, String> {
         let mut st = self.state.lock().await;
         let done = st.handle(role, owner, body)?;
-        st.persist(&done.events, done.correction.as_ref(), &done.dropped_alerts);
+        st.persist(&done);
         for mut event in done.events {
             if let Event::Link(status) = &mut event {
                 status.queued = self.queued.load(Ordering::Relaxed);
@@ -225,7 +238,7 @@ impl Node {
                 return;
             }
         };
-        st.persist(&done.events, done.correction.as_ref(), &done.dropped_alerts);
+        st.persist(&done);
         for event in done.events {
             let _ = self.events.send(Arc::new(event));
         }
@@ -242,7 +255,7 @@ impl Node {
         };
         let mut out = Vec::new();
         for (owner, entity) in st.store.all_published() {
-            if !entity.no_expiry {
+            if !entity.no_expiry || owner == ZONE_OWNER {
                 continue;
             }
             let owner = owner_key(me, owner);
@@ -281,6 +294,16 @@ impl Node {
                 },
                 home: st.task_home(me, &task).unwrap_or_else(|| me.to_string()),
                 body: PeerBody::Task(task),
+            });
+        }
+        for doc in st.zones.all() {
+            out.push(Record {
+                kind: RecordKind::Zone,
+                id: doc.id.clone(),
+                stamp: zones::stamp(doc),
+                // Anyone's to edit.
+                home: String::new(),
+                body: PeerBody::Zone(doc.clone()),
             });
         }
         for alert in st.alerts.all() {
@@ -357,6 +380,15 @@ impl State {
             Request::PublishEntity(p) => {
                 let entity = p.entity.ok_or("no entity")?;
                 let template = entity.ontology.as_ref().map(|o| o.template());
+                if template == Some(Template::Geo) {
+                    if entity.entity_id.is_empty() {
+                        return Err("entity_id is empty".into());
+                    }
+                    let now = self.clock.now();
+                    let by = owner_key(self.clock.node_id(), owner);
+                    let doc = zones::edit(self.zones.get(&entity.entity_id), &entity, &by, now);
+                    return Ok(self.apply_zone(doc, true));
+                }
                 if operator && template != Some(Template::Geo) {
                     return Err(denied());
                 }
@@ -375,6 +407,14 @@ impl State {
                     .map_err(|e| e.to_string())?;
                 self.share_entity(owner, &change);
                 Ok(Outcome::new(id, vec![Event::Entity(change)]))
+            }
+            Request::DeleteEntity(d) if self.zones.get(&d.entity_id).is_some() => {
+                if !operator {
+                    return Err(denied());
+                }
+                let mut doc = self.zones.get(&d.entity_id).cloned().expect("checked");
+                doc.deleted = Some(self.clock.now());
+                Ok(self.apply_zone(doc, true))
             }
             Request::DeleteEntity(d) => {
                 let change = self
@@ -508,6 +548,26 @@ impl State {
         self.outbound.push(body);
     }
 
+    /// Merges a zone doc in, and shows the result to clients: created, updated, or deleted.
+    /// `local` docs are this node's operators' edits, which the mesh is owed.
+    fn apply_zone(&mut self, doc: ZoneDoc, local: bool) -> Outcome {
+        let id = doc.id.clone();
+        let Some(merged) = self.zones.merge(doc) else {
+            return Outcome::new(id, Vec::new());
+        };
+        let change = if zones::is_live(&merged) {
+            Some(self.store.set_derived(ZONE_OWNER, zones::entity(&merged)))
+        } else {
+            self.store.remove_derived(&id)
+        };
+        if local {
+            self.outbound.push(PeerBody::Zone(merged.clone()));
+        }
+        let mut done = Outcome::new(id, change.into_iter().map(Event::Entity).collect());
+        done.zone = Some(merged);
+        done
+    }
+
     fn share_tasks<'a>(&mut self, tasks: impl IntoIterator<Item = &'a crate::pb::Task>) {
         self.outbound
             .extend(tasks.into_iter().map(|t| PeerBody::Task(t.clone())));
@@ -611,6 +671,7 @@ impl State {
                 done.dropped_alerts = self.alerts.drain_dropped();
                 Ok(done)
             }
+            PeerBody::Zone(doc) => Ok(self.apply_zone(doc, false)),
             PeerBody::Impairment(link) => {
                 self.link = link;
                 let status = LinkStatus {
@@ -625,11 +686,21 @@ impl State {
 
     /// Writes what `events` changed, in one transaction. A write that fails is logged, not
     /// fatal: the live picture matters more than one lost row.
-    fn persist(
+    fn persist(&mut self, done: &Outcome) {
+        self.write(
+            &done.events,
+            done.correction.as_ref(),
+            &done.dropped_alerts,
+            done.zone.as_ref(),
+        );
+    }
+
+    fn write(
         &mut self,
         events: &[Event],
         correction: Option<&Correction>,
         dropped_alerts: &[String],
+        zone: Option<&ZoneDoc>,
     ) {
         let State {
             clock,
@@ -648,6 +719,7 @@ impl State {
                         w.index_area(&c.entity)?;
                         if let Some((owner, raw)) = store.published(&c.entity.entity_id)
                             && raw.no_expiry
+                            && owner != ZONE_OWNER
                         {
                             w.put_entity(owner, raw)?;
                         }
@@ -659,6 +731,9 @@ impl State {
             }
             for id in dropped_alerts {
                 w.delete_alert(id)?;
+            }
+            if let Some(z) = zone {
+                w.put_zone(z)?;
             }
             if let Some((id, path, value, by)) = correction {
                 w.put_correction(id, path, value, by)?;
@@ -673,6 +748,9 @@ impl State {
         }
     }
 }
+
+/// The owner the store files zones under: they are derived from docs anyone may edit.
+pub const ZONE_OWNER: &str = "*/zones";
 
 /// Whether `owner` is a client of this node. Owners without a node prefix predate the mesh and
 /// are local too.
@@ -757,7 +835,7 @@ pub fn spawn_expiry(node: Arc<Node>) {
             if events.is_empty() {
                 continue;
             }
-            st.persist(&events, None, &[]);
+            st.write(&events, None, &[], None);
             for event in events {
                 let _ = node.events.send(Arc::new(event));
             }

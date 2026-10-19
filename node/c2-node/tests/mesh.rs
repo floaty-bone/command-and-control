@@ -11,7 +11,7 @@ use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
-use c2_node::pb::{LinkImpairment, SetLinkImpairment};
+use c2_node::pb::{GeoDetails, LinkImpairment, SetLinkImpairment, ZoneKind};
 
 use c2_node::mesh::{Mesh, MeshConfig};
 use c2_node::node::{Event, Node};
@@ -313,8 +313,9 @@ async fn what_operators_make_reaches_a_node_that_was_away() {
         .unwrap();
     let (a2, _ma2) = node("asset-1", "asset", 17489, &[17488]).await;
     assert!(eventually(10, async || get(&a2, "z-1").await.is_some()).await);
-    let (owner, _) = get(&a2, "z-1").await.unwrap();
-    assert_eq!(owner, "ops-1/browser");
+    // Zones are anyone's to edit; who drew it travels in its provenance.
+    let (_, z) = get(&a2, "z-1").await.unwrap();
+    assert_eq!(z.provenance.unwrap().integration_name, "ops-1/browser");
     let kept = a2.state.lock().await.store.all_corrections();
     assert_eq!(kept.len(), 1);
 }
@@ -452,4 +453,73 @@ async fn a_node_reaches_another_through_a_relay() {
     assert!(eventually(5, async || get(&c, "alpha-1").await.is_some()).await);
     let id = c.apply(Operator, "ops-2/browser", hold()).await.unwrap();
     assert!(task(&a, &id).await.is_some());
+}
+
+fn kind_of(e: &Entity) -> i32 {
+    e.geo_details
+        .as_ref()
+        .map(|g| g.zone_kind)
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_operators_edit_one_zone_across_a_cut_and_keep_both_edits() {
+    let (a, _ma) = node("ops-1", "operator", 17527, &[]).await;
+    let (b, _mb) = node("ops-2", "operator", 17528, &[17527]).await;
+    assert!(eventually(6, async || peer_up(&b, "ops-1").await).await);
+    a.apply(Operator, "ops-1/browser", publish(zone("z-1", "NO-GO")))
+        .await
+        .unwrap();
+    assert!(eventually(5, async || get(&b, "z-1").await.is_some()).await);
+
+    let cut = LinkImpairment {
+        cut: true,
+        ..Default::default()
+    };
+    a.apply(Operator, "ops-1/browser", set_link(cut))
+        .await
+        .unwrap();
+    assert!(eventually(3, async || b.state.lock().await.link.cut).await);
+
+    // ops-1 renames it; ops-2, unaware, changes its kind (publishing the old name with it).
+    a.apply(
+        Operator,
+        "ops-1/browser",
+        publish(zone("z-1", "NO-GO NORTH")),
+    )
+    .await
+    .unwrap();
+    let mut rekinded = zone("z-1", "NO-GO");
+    rekinded.geo_details = Some(GeoDetails {
+        zone_kind: ZoneKind::Watch as i32,
+    });
+    b.apply(Operator, "ops-2/browser", publish(rekinded))
+        .await
+        .unwrap();
+
+    b.apply(
+        Operator,
+        "ops-2/browser",
+        set_link(LinkImpairment::default()),
+    )
+    .await
+    .unwrap();
+    for n in [&a, &b] {
+        let both = async || {
+            get(n, "z-1").await.is_some_and(|(_, e)| {
+                e.aliases.as_ref().unwrap().name == "NO-GO NORTH"
+                    && kind_of(&e) == ZoneKind::Watch as i32
+            })
+        };
+        assert!(eventually(10, both).await, "{} lacks an edit", n.node_id);
+    }
+
+    // A delete on one side reaches the other, and anti-entropy doesn't bring it back.
+    let delete = Body::DeleteEntity(DeleteEntity {
+        entity_id: "z-1".into(),
+    });
+    b.apply(Operator, "ops-2/browser", delete).await.unwrap();
+    assert!(eventually(5, async || get(&a, "z-1").await.is_none()).await);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(get(&a, "z-1").await.is_none() && get(&b, "z-1").await.is_none());
 }

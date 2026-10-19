@@ -214,6 +214,7 @@ impl Mesh {
             PeerBody::Impairment(_) => None,
             PeerBody::Presence(_) | PeerBody::Task(_) => Some(Tier::Command),
             PeerBody::Alert(_) => Some(Tier::Alert),
+            PeerBody::Zone(_) => Some(Tier::Durable),
             PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
                 Some(Tier::Ephemeral)
             }
@@ -360,6 +361,7 @@ impl Mesh {
                 self.set_link(*link).await;
                 "link".to_string()
             }
+            PeerBody::Zone(z) => format!("crdt/{}", z.id),
             PeerBody::Digest(d) => format!("sync/{}", d.to_node),
             PeerBody::Want(w) => format!("sync/{}", w.to_node),
             PeerBody::Presence(_) => return,
@@ -401,6 +403,7 @@ impl Mesh {
             RecordKind::Correction,
             RecordKind::Task,
             RecordKind::Alert,
+            RecordKind::Zone,
         ] {
             let entries = records
                 .iter()
@@ -432,15 +435,20 @@ impl Mesh {
             .map(|r| (r.id, r.stamp))
             .collect();
         let me = self.node.node_id.as_str();
+        // A zone is anyone's to edit: two copies may each hold an edit the other lacks, so any
+        // difference is worth a merge, not only a newer stamp.
+        let collaborative = digest.kind == RecordKind::Zone as i32;
         let ids: Vec<String> = digest
             .entries
             .into_iter()
             .filter(|e| e.owner_node != me)
             .filter(|e| match (mine.get(&e.id), &e.stamp) {
                 (None, _) => true,
-                (Some(held), Some(theirs)) => {
-                    crate::hlc::compare(theirs, held) == std::cmp::Ordering::Greater
-                }
+                (Some(held), Some(theirs)) => match crate::hlc::compare(theirs, held) {
+                    std::cmp::Ordering::Greater => true,
+                    std::cmp::Ordering::Less => collaborative,
+                    std::cmp::Ordering::Equal => false,
+                },
                 (Some(_), None) => false,
             })
             .map(|e| e.id)
@@ -629,6 +637,7 @@ fn record_key(body: &PeerBody) -> Option<(i32, String)> {
         ),
         PeerBody::Task(t) => (RecordKind::Task, t.task_id.clone()),
         PeerBody::Alert(a) => (RecordKind::Alert, a.alert_id.clone()),
+        PeerBody::Zone(z) => (RecordKind::Zone, z.id.clone()),
         _ => return None,
     };
     Some((key.0 as i32, key.1))

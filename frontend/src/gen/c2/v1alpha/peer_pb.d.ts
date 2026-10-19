@@ -8,6 +8,7 @@ import type { Hlc, Provenance } from "./common_pb";
 import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
 import type { ClientMessage, LinkImpairment } from "./api_pb";
+import type { ZoneDoc } from "./zone_pb";
 import type { Entity } from "./entity_pb";
 
 /**
@@ -92,6 +93,12 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: Want;
     case: "want";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.ZoneDoc zone = 13;
+     */
+    value: ZoneDoc;
+    case: "zone";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -373,6 +380,13 @@ export enum RecordKind {
    * @generated from enum value: RECORD_KIND_ALERT = 4;
    */
   ALERT = 4,
+
+  /**
+   * Zones, which any operator may edit: peers exchange them whenever their stamps differ, and merge.
+   *
+   * @generated from enum value: RECORD_KIND_ZONE = 5;
+   */
+  ZONE = 5,
 }
 
 /**

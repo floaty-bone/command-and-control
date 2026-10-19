@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "c2/v1alpha/common.proto";
+import "c2/v1alpha/entity.proto";
+
+// A zone as nodes replicate it (ARCHITECTURE.md §4.2, the collaborative class). Any operator may
+// edit any zone. Each field keeps the newest value written to it, by its HLC stamp, so two copies
+// merge to the same zone in any order and an edit to one field never loses an edit to another.
+// Clients still see a zone as a TEMPLATE_GEO entity.
+message ZoneDoc {
+  string id = 1;
+  ZoneName name = 2;
+  ZoneKindField kind = 3;
+  ZoneShape shape = 4;
+  // When it was deleted; unset while it stands. An edit stamped after this brings it back.
+  Hlc deleted = 5;
+  // The operator who drew it, "<node>/<client>".
+  string created_by = 6;
+}
+
+message ZoneName {
+  string value = 1;
+  Hlc stamp = 2;
+}
+
+message ZoneKindField {
+  ZoneKind value = 1;
+  Hlc stamp = 2;
+}
+
+message ZoneShape {
+  GeoShape value = 1;
+  Hlc stamp = 2;
+}

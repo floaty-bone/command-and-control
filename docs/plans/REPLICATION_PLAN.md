@@ -74,7 +74,7 @@ points a tab at another node on the same host. Checked live: `sim:smoke` passes 
 sim. The popover on ops-2 shows asset-1 via ops-1, and stopping ops-1 turns the badge into "2 nodes unreachable".
 Test: `a_node_reaches_another_through_a_relay` (route, picture and an order across two hops).
 
-### Step 3 — Zones anyone can edit (collaborative class)
+### Step 3 — Zones anyone can edit (collaborative class) ✅
 
 - `zone.proto`: `ZoneDoc { id, name: Lww<string>, kind: Lww<ZoneKind>, shape: Lww<GeoShape>, deleted: Hlc }`.
   The node keeps zones as `ZoneDoc`s, merges any two by newest field, and still shows each zone to clients as a
@@ -86,6 +86,22 @@ Test: `a_node_reaches_another_through_a_relay` (route, picture and an order acro
 
 *Visible:* cut the link; on ops-1 rename a zone, on ops-2 change its kind; heal. Both edits are there on every
 node. Test: merge is commutative and idempotent; a later delete wins, a later edit undeletes.
+
+*As built:* `zone.proto`'s `ZoneDoc` holds name, kind and shape, each as a value with an HLC stamp,
+plus a delete stamp and who drew the zone. `src/zones.rs` has the merge rules as plain data: newest stamp per
+field, commutative and idempotent. A delete stands unless an edit is stamped after it. `entity` derives the
+`TEMPLATE_GEO` entity clients see. `edit` turns a publish into stamps on only the fields that differ, so a client
+that sends the whole zone with one field changed doesn't overwrite another operator's edit to a different field.
+The node keeps the docs in `State::zones`. It shows each standing zone through `Store::set_derived` under the owner
+`*/zones`, so subscriptions, the area index and the sim are unchanged. Any client may draw or edit a zone; only
+operators may delete one. Docs travel on `crdt/<id>` and in digests as `RECORD_KIND_ZONE`. For zones a peer asks
+whenever the stamps differ, not only when the peer's is newer, because each copy may hold an edit the other lacks.
+They are stored in a new `zones` table. Zones kept as entity rows by phase 2 and 3 databases become docs on load,
+and the old rows are deleted. Tests: three in `zones.rs` (both fields survive in either order, the same field keeps
+the newest, a later delete wins and a later edit revives), `zones_kept_as_entities_become_docs_once` in `db.rs`, and
+`two_operators_edit_one_zone_across_a_cut_and_keep_both_edits` (rename on ops-1 and re-kind on ops-2 during a cut,
+both kept after the heal, then a delete that stays deleted). Live, on phase 3 databases: the sim got its 3 zones
+from the converted rows, and `sim:smoke` (from ops-2) and `sim:partition` passed.
 
 ### Step 4 — The bandwidth scheduler
 

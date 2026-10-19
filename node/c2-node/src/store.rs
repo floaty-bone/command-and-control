@@ -177,6 +177,28 @@ impl Store {
         self.published.get(id).map(|(o, e)| (o.as_str(), e))
     }
 
+    /// Sets an entity the node derives itself, such as a zone from its doc, without the
+    /// ownership and age checks.
+    pub fn set_derived(&mut self, owner: &str, entity: Entity) -> Change {
+        let kind = match self.published.contains_key(&entity.entity_id) {
+            true => ChangeKind::Updated,
+            false => ChangeKind::Created,
+        };
+        let view = self.view(&entity);
+        self.published
+            .insert(entity.entity_id.clone(), (owner.to_string(), entity));
+        Change { kind, entity: view }
+    }
+
+    /// Removes a derived entity, if held.
+    pub fn remove_derived(&mut self, id: &str) -> Option<Change> {
+        let (_, e) = self.published.remove(id)?;
+        Some(Change {
+            kind: ChangeKind::Deleted,
+            entity: self.view(&e),
+        })
+    }
+
     /// Every entity as published, with its owner.
     pub fn all_published(&self) -> impl Iterator<Item = (&str, &Entity)> {
         self.published.values().map(|(o, e)| (o.as_str(), e))

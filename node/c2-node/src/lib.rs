@@ -11,3 +11,4 @@ pub mod node;
 pub mod server;
 pub mod store;
 pub mod tasks;
+pub mod zones;

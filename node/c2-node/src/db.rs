@@ -13,7 +13,8 @@ use std::path::Path;
 use prost::Message;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use crate::pb::{Alert, Entity, Hlc, Provenance, Task, geo_shape};
+use crate::pb::{Alert, Entity, Hlc, Provenance, Task, Template, ZoneDoc, geo_shape};
+use crate::zones;
 
 pub type Result<T> = rusqlite::Result<T>;
 
@@ -32,6 +33,8 @@ pub struct Restored {
     pub issued: u64,
     pub alerts: Vec<Alert>,
     pub clock: Option<Hlc>,
+    /// Every zone, deleted ones included.
+    pub zones: Vec<ZoneDoc>,
 }
 
 const SCHEMA: &str = "
@@ -42,6 +45,7 @@ CREATE TABLE IF NOT EXISTS corrections(
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS zones(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon);
 CREATE TABLE IF NOT EXISTS entity_area_id(id TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
 ";
@@ -110,10 +114,39 @@ impl Db {
             .map(|b| decode::<Hlc>(&b))
             .transpose()?;
 
+        {
+            let mut q = self.conn.prepare("SELECT bytes FROM zones ORDER BY id")?;
+            let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+            for bytes in rows {
+                r.zones.push(decode(&bytes?)?);
+            }
+        }
+        // Zones kept as plain entities, from before zones were collaborative, become docs.
+        let (legacy, entities): (Vec<_>, Vec<_>) = std::mem::take(&mut r.entities)
+            .into_iter()
+            .partition(|(_, e)| {
+                e.ontology.as_ref().map(|o| o.template) == Some(Template::Geo as i32)
+            });
+        r.entities = entities;
+        for (owner, e) in &legacy {
+            if !r.zones.iter().any(|z| z.id == e.entity_id) {
+                r.zones.push(zones::from_entity(e, owner));
+            }
+        }
+
         self.batch(|w| {
+            for (_, e) in &legacy {
+                w.0.execute("DELETE FROM entities WHERE id = ?1", params![e.entity_id])?;
+            }
+            for z in &r.zones {
+                w.put_zone(z)?;
+            }
             w.0.execute_batch("DELETE FROM entity_area; DELETE FROM entity_area_id;")?;
             for (_, e) in &r.entities {
                 w.index_area(e)?;
+            }
+            for z in r.zones.iter().filter(|z| zones::is_live(z)) {
+                w.index_area(&zones::entity(z))?;
             }
             Ok(())
         })?;
@@ -170,6 +203,14 @@ impl Writer<'_> {
             "INSERT INTO entities(id, owner, bytes) VALUES(?1, ?2, ?3)
              ON CONFLICT(id) DO UPDATE SET owner = ?2, bytes = ?3",
             params![e.entity_id, owner, e.encode_to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn put_zone(&self, z: &ZoneDoc) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO zones(id, bytes) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET bytes = ?2",
+            params![z.id, z.encode_to_vec()],
         )?;
         Ok(())
     }
@@ -336,6 +377,35 @@ fn bounds(e: &Entity) -> Option<(f64, f64, f64, f64)> {
 mod tests {
     use super::*;
     use crate::pb::{Circle, GeoShape, LatLon, Location, Polygon, Position};
+
+    #[test]
+    fn zones_kept_as_entities_become_docs_once() {
+        let mut db = Db::open(":memory:").unwrap();
+        let zone = Entity {
+            entity_id: "z-1".into(),
+            no_expiry: true,
+            ontology: Some(crate::pb::Ontology {
+                template: Template::Geo as i32,
+                ..Default::default()
+            }),
+            aliases: Some(crate::pb::Aliases {
+                name: "NO-GO".into(),
+            }),
+            ..Default::default()
+        };
+        db.batch(|w| w.put_entity("n1/browser", &zone)).unwrap();
+
+        let first = db.load().unwrap();
+        assert!(first.entities.is_empty());
+        assert_eq!(first.zones.len(), 1);
+        assert_eq!(first.zones[0].created_by, "n1/browser");
+        assert_eq!(first.zones[0].name.as_ref().unwrap().value, "NO-GO");
+
+        // The old row is gone, so a later delete of the doc can't be undone by it.
+        let second = db.load().unwrap();
+        assert!(second.entities.is_empty());
+        assert_eq!(second.zones, first.zones);
+    }
 
     fn at(lat: f64, lon: f64) -> Entity {
         Entity {

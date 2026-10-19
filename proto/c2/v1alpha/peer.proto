@@ -7,6 +7,7 @@ import "c2/v1alpha/api.proto";
 import "c2/v1alpha/common.proto";
 import "c2/v1alpha/entity.proto";
 import "c2/v1alpha/task.proto";
+import "c2/v1alpha/zone.proto";
 
 // What nodes send each other over the mesh (ARCHITECTURE.md §5). One PeerMessage per Zenoh
 // sample. Each node publishes only what it owns; a receiver checks that the origin owns it.
@@ -27,6 +28,7 @@ message PeerMessage {
     LinkImpairment impairment = 9;
     Digest digest = 10;
     Want want = 11;
+    ZoneDoc zone = 13;
   }
   // The node that owns the record carried, which is not the sender when a record is passed on.
   // Empty means the sender.
@@ -79,6 +81,8 @@ enum RecordKind {
   RECORD_KIND_CORRECTION = 2;
   RECORD_KIND_TASK = 3;
   RECORD_KIND_ALERT = 4;
+  // Zones, which any operator may edit: peers exchange them whenever their stamps differ, and merge.
+  RECORD_KIND_ZONE = 5;
 }
 
 // What one node holds of one kind: the receiver asks for whatever it lacks or holds older.
