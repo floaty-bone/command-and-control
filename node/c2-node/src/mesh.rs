@@ -14,10 +14,16 @@ use tokio::sync::Mutex;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::node::Node;
-use crate::pb::{NodePresence, PeerMessage, peer_message::Body as PeerBody};
+use crate::pb::client_message::Body as Request;
+use crate::pb::{
+    Accepted, ClientMessage, ClientRole, NodePresence, PeerCommand, PeerMessage, Rejected,
+    ServerMessage, peer_message::Body as PeerBody, server_message,
+};
 
 /// How often a node announces itself.
 pub const PRESENCE_EVERY: Duration = Duration::from_secs(2);
+/// How long a command waits for the owning node's answer.
+pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a peer may be silent before it is down.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -64,6 +70,9 @@ impl Mesh {
         let sub = session
             .declare_subscriber(format!("c2/{}/**", config.group))
             .await?;
+        let commands = session
+            .declare_queryable(format!("c2/{}/cmd/{}", config.group, node.node_id))
+            .await?;
         let mesh = Arc::new(Mesh {
             node,
             session,
@@ -80,6 +89,21 @@ impl Mesh {
                     Ok(msg) => m.receive(msg).await,
                     Err(e) => tracing::warn!(error = %e, "undecodable peer message"),
                 }
+            }
+        });
+        let _ = mesh.node.mesh.set(mesh.clone());
+        let m = mesh.clone();
+        tokio::spawn(async move {
+            while let Ok(query) = commands.recv_async().await {
+                let m = m.clone();
+                tokio::spawn(async move {
+                    let bytes = query.payload().map(|p| p.to_bytes().to_vec());
+                    let reply = m.carry_out(bytes.as_deref().unwrap_or_default()).await;
+                    let key = query.key_expr().clone();
+                    if let Err(e) = query.reply(key, reply.encode_to_vec()).await {
+                        tracing::warn!(error = %e, "could not answer a command");
+                    }
+                });
             }
         });
         let m = mesh.clone();
@@ -133,6 +157,73 @@ impl Mesh {
         if let Err(e) = self.session.put(self.key(rest), msg.encode_to_vec()).await {
             tracing::warn!(error = %e, "could not send to the mesh");
         }
+    }
+
+    /// Sends a request to the node that owns what it acts on, and waits for its answer.
+    pub async fn command(&self, home: &str, owner: &str, body: Request) -> Result<String, String> {
+        let unreachable = || format!("{home} is unreachable");
+        let known_down = {
+            let peers = self.peers.lock().await;
+            peers.get(home).is_none_or(|p| !p.up)
+        };
+        if known_down || self.closed.load(Ordering::Relaxed) {
+            return Err(unreachable());
+        }
+        let cmd = PeerCommand {
+            owner: owner.to_string(),
+            request: Some(ClientMessage {
+                request_id: String::new(),
+                body: Some(body),
+            }),
+        };
+        let replies = self
+            .session
+            .get(self.key(&format!("cmd/{home}")))
+            .payload(cmd.encode_to_vec())
+            .timeout(COMMAND_TIMEOUT)
+            .await
+            .map_err(|_| unreachable())?;
+        let Ok(reply) = replies.recv_async().await else {
+            return Err(unreachable());
+        };
+        let sample = reply.result().map_err(|_| unreachable())?;
+        let answer = ServerMessage::decode(&sample.payload().to_bytes()[..])
+            .map_err(|_| "garbled answer".to_string())?;
+        match answer.body {
+            Some(server_message::Body::Accepted(a)) => Ok(a.id),
+            Some(server_message::Body::Rejected(r)) => Err(r.reason),
+            _ => Err("garbled answer".into()),
+        }
+    }
+
+    /// Carries out a command a peer routed here, as its operator's request.
+    async fn carry_out(&self, bytes: &[u8]) -> ServerMessage {
+        let result = match PeerCommand::decode(bytes) {
+            Ok(PeerCommand {
+                owner,
+                request:
+                    Some(ClientMessage {
+                        body: Some(body), ..
+                    }),
+            }) => {
+                tracing::info!(by = %owner, "command from a peer");
+                self.node
+                    .apply_here(ClientRole::Operator, &owner, body)
+                    .await
+            }
+            _ => Err("garbled command".to_string()),
+        };
+        let body = match result {
+            Ok(id) => server_message::Body::Accepted(Accepted {
+                request_id: String::new(),
+                id,
+            }),
+            Err(reason) => server_message::Body::Rejected(Rejected {
+                request_id: String::new(),
+                reason,
+            }),
+        };
+        ServerMessage { body: Some(body) }
     }
 
     /// Sends one of this node's own records on the key for its kind.

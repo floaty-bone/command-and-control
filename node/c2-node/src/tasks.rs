@@ -203,6 +203,17 @@ impl Tasks {
         Ok(vec![self.insert(task, false)])
     }
 
+    /// A task as the node that owns it reports it. Taken if it is new or its version is
+    /// higher than the copy held; `None` otherwise.
+    pub fn mirror(&mut self, task: Task) -> Option<TaskChange> {
+        let created = match self.by_id.get(&task.task_id) {
+            Some(held) if task.status_version <= held.status_version => return None,
+            Some(_) => false,
+            None => true,
+        };
+        Some(self.insert(task, created))
+    }
+
     fn insert(&mut self, task: Task, created: bool) -> TaskChange {
         if !self.by_id.contains_key(&task.task_id) {
             self.order.push(task.task_id.clone());

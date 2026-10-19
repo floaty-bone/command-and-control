@@ -78,7 +78,7 @@ replicate channel lagging. **Not done here:** an outgoing per-entity rate limit,
 sim publishes once a second, so nothing needs it yet). Checked live: `sim:smoke` against `ops-1` sees 6 assets and 5
 tracks published on `asset-1`. 3 tests in `tests/mesh.rs`.
 
-### Step 3 — Orders cross the link (commands)
+### Step 3 — Orders cross the link (commands) ✅
 
 - `CreateTask` and `CancelTask` on the operator node are sent to the assignee's node on
   `cmd/<agentNode>/<taskId>` (the node owning the asset entity). That node runs `Tasks::create`/`cancel` and is
@@ -90,6 +90,17 @@ tracks published on `asset-1`. 3 tests in `tests/mesh.rs`.
 
 *Visible:* every order type and stop works from the browser, with the full handshake, while the sim only talks
 to the asset node. An order to an asset whose node is down shows a clear refusal instead of hanging.
+
+*As built:* `Node::apply` first asks `State::home_of` where an operator's request belongs: an order goes
+to the node whose client owns the assignee, and a stop goes to the node the task came from. A request for another
+node goes out as a Zenoh query on `cmd/<node>` (`Mesh::command`), and that node's queryable runs it through
+`Node::apply_here` as the operator's request. Its `Accepted` or `Rejected` is the browser's answer. The owning node
+publishes every task change on `dur/task/<id>`. Other nodes keep a mirror (`Tasks::mirror`, newer `status_version`
+wins) and remember where it came from. An order for a peer that is down is refused at once with "asset-1 is
+unreachable". The 5 s query timeout gives the same answer when the peer looks up but doesn't reply. **Not done:**
+`deliver_before` and retrying until it passes. A command either reaches the owning node now or fails visibly,
+which covers the operator-facing half; queued delivery belongs with partitions in step 6. Test:
+`orders_go_to_the_assets_node_and_come_back_as_mirrors` (create, agent progress, stop, refusal when down).
 
 ### Step 4 — Durable data and catch-up
 

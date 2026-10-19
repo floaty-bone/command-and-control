@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use c2_node::hlc;
-use c2_node::pb::ClientRole::Workload;
+use c2_node::pb::ClientRole::{Operator, Workload};
 use c2_node::pb::{
-    Aliases, DeleteEntity, Entity, Ontology, PublishEntity, Template, client_message::Body,
+    Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
+    TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
 
 use c2_node::mesh::{Mesh, MeshConfig};
@@ -149,4 +150,61 @@ async fn a_peer_that_comes_up_late_is_sent_what_exists() {
 
     let (b, _mb) = node("ops-1", "operator", 17468, &[17467]).await;
     assert!(eventually(8, async || get(&b, "z-1").await.is_some()).await);
+}
+
+fn hold() -> Body {
+    Body::CreateTask(CreateTask {
+        assignee_id: "alpha-1".into(),
+        spec: Some(TaskSpec {
+            spec: Some(task_spec::Spec::Hold(Hold {})),
+        }),
+    })
+}
+
+async fn task(node: &Node, id: &str) -> Option<Task> {
+    node.state.lock().await.tasks.get(id).cloned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn orders_go_to_the_assets_node_and_come_back_as_mirrors() {
+    let (a, ma) = node("asset-1", "asset", 17477, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17478, &[17477]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&b, "alpha-1").await.is_some()).await);
+
+    // The order is created on A, which owns the asset, and mirrored to B.
+    let id = b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
+    assert_eq!(task(&a, &id).await.unwrap().status(), TaskStatus::Created);
+    assert!(eventually(5, async || task(&b, &id).await.is_some()).await);
+
+    // The agent's progress on A reaches B.
+    let mut sent = task(&a, &id).await.unwrap();
+    sent.status = TaskStatus::Sent as i32;
+    sent.status_version = 2;
+    let update = Body::UpdateTask(UpdateTask { task: Some(sent) });
+    a.apply(Workload, "asset-1/sim", update).await.unwrap();
+    let sent_on_b = async || task(&b, &id).await.unwrap().status() == TaskStatus::Sent;
+    assert!(eventually(5, sent_on_b).await);
+
+    // A stop from B is A's to carry out.
+    let cancel = Body::CancelTask(CancelTask {
+        task_id: id.clone(),
+    });
+    b.apply(Operator, "ops-1/browser", cancel).await.unwrap();
+    assert!(task(&a, &id).await.unwrap().cancel_requested);
+    let flagged = async || task(&b, &id).await.unwrap().cancel_requested;
+    assert!(eventually(5, flagged).await);
+
+    // With A gone, an order is refused at once rather than left hanging.
+    ma.close().await;
+    assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
+    let refused = b.apply(Operator, "ops-1/browser", hold()).await;
+    assert_eq!(refused.unwrap_err(), "asset-1 is unreachable");
 }

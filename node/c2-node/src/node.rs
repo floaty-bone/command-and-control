@@ -5,8 +5,9 @@
 //! releasing it, so between its snapshot and the live events there is no gap and no duplicate.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, broadcast};
@@ -14,6 +15,7 @@ use tokio::sync::{Mutex, broadcast};
 use crate::alerts::Alerts;
 use crate::db::Db;
 use crate::hlc::Clock;
+use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, Entity, PeerDelete, PeerEntity, Provenance, Template,
     client_message::Body as Request, peer_message::Body as PeerBody,
@@ -51,6 +53,8 @@ pub struct State {
     pub peers: BTreeMap<String, (String, bool)>,
     /// What this node's own writes owe the mesh, drained after each one.
     outbound: Vec<PeerBody>,
+    /// The node each task or alert received from a peer came from: where requests about it go.
+    homes: HashMap<String, String>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -82,6 +86,8 @@ pub struct Node {
     pub events: broadcast::Sender<Arc<Event>>,
     /// This node's own writes, for the mesh to send to its peers. Never what peers sent it.
     pub replicate: broadcast::Sender<Arc<PeerBody>>,
+    /// Set once the mesh is up; requests about what other nodes own go through it.
+    pub mesh: OnceLock<Arc<Mesh>>,
 }
 
 impl Node {
@@ -125,6 +131,7 @@ impl Node {
             db,
             peers: BTreeMap::new(),
             outbound: Vec::new(),
+            homes: HashMap::new(),
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -137,13 +144,38 @@ impl Node {
             state: Mutex::new(state),
             events,
             replicate,
+            mesh: OnceLock::new(),
         })
     }
 
     /// Applies one request from a client. Returns the id of what it touched, or the reason it
     /// was refused. An accepted request is written to the database, then announced, all under
     /// the lock.
+    ///
+    /// An operator's request about something another node owns (an order for its asset, a stop,
+    /// an acknowledgement of its alert) is sent to that node, and answered with its reply.
     pub async fn apply(
+        &self,
+        role: ClientRole,
+        owner: &str,
+        body: Request,
+    ) -> Result<String, String> {
+        if role == ClientRole::Operator {
+            let home = self.state.lock().await.home_of(&self.node_id, &body);
+            if let Some(home) = home {
+                let Some(mesh) = self.mesh.get() else {
+                    return Err(format!("{home} is unreachable"));
+                };
+                let owner = owner_key(&self.node_id, owner);
+                return mesh.command(&home, &owner, body).await;
+            }
+        }
+        self.apply_here(role, owner, body).await
+    }
+
+    /// Applies a request on this node, without routing it: for this node's clients, and for
+    /// commands a peer routed here.
+    pub async fn apply_here(
         &self,
         role: ClientRole,
         owner: &str,
@@ -189,6 +221,11 @@ impl Node {
                     owner: owner_key(&self.node_id, owner),
                     entity: Some(entity.clone()),
                 }));
+            }
+        }
+        for task in st.tasks.all() {
+            if st.task_home(&self.node_id, &task).is_none() {
+                out.push(PeerBody::Task(task));
             }
         }
         out
@@ -273,6 +310,7 @@ impl State {
                     .tasks
                     .create(&c.assignee_id, spec, by)
                     .map_err(|e| e.to_string())?;
+                self.share_tasks(changes.iter().map(|c| &c.task));
                 let id = changes
                     .last()
                     .map(|c| c.task.task_id.clone())
@@ -287,6 +325,7 @@ impl State {
                     return Err(denied());
                 }
                 let change = self.tasks.cancel(&c.task_id).map_err(|e| e.to_string())?;
+                self.share_tasks([&change.task]);
                 Ok(Outcome::new(c.task_id, vec![Event::Task(change)]))
             }
             Request::UpdateTask(u) => {
@@ -295,6 +334,7 @@ impl State {
                 }
                 let task = u.task.ok_or("no task")?;
                 let changes = self.tasks.update(task).map_err(|e| e.to_string())?;
+                self.share_tasks(changes.iter().map(|c| &c.task));
                 // The task the agent reported on, or the one the node named for it, is last.
                 let id = changes
                     .last()
@@ -349,6 +389,42 @@ impl State {
         self.outbound.push(body);
     }
 
+    fn share_tasks<'a>(&mut self, tasks: impl IntoIterator<Item = &'a crate::pb::Task>) {
+        self.outbound
+            .extend(tasks.into_iter().map(|t| PeerBody::Task(t.clone())));
+    }
+
+    /// The node an entity's owner is a client of, if it isn't this one.
+    fn entity_home(&self, node_id: &str, entity_id: &str) -> Option<String> {
+        let (owner, _) = self.store.published(entity_id)?;
+        if is_local(node_id, owner) {
+            return None;
+        }
+        owner.split('/').next().map(str::to_string)
+    }
+
+    /// The node that owns a task, if it isn't this one: where it came from, or else the node
+    /// whose client owns its assignee.
+    fn task_home(&self, node_id: &str, task: &crate::pb::Task) -> Option<String> {
+        if let Some(home) = self.homes.get(&task.task_id) {
+            return Some(home.clone());
+        }
+        self.entity_home(node_id, &task.assignee_id)
+    }
+
+    /// Where a request must be carried out, if not on this node.
+    fn home_of(&self, node_id: &str, body: &Request) -> Option<String> {
+        match body {
+            Request::CreateTask(c) => self.entity_home(node_id, &c.assignee_id),
+            Request::CancelTask(c) => {
+                let task = self.tasks.get(&c.task_id)?;
+                self.task_home(node_id, task)
+            }
+            Request::AcknowledgeAlert(a) => self.homes.get(&a.alert_id).cloned(),
+            _ => None,
+        }
+    }
+
     fn handle_peer(&mut self, origin: &str, body: PeerBody) -> Result<Outcome, &'static str> {
         let owns = |owner: &str| {
             owner
@@ -385,6 +461,12 @@ impl State {
                     .delete(&d.owner, &d.entity_id)
                     .map_err(|_| "refused by the store")?;
                 Ok(Outcome::new(d.entity_id, vec![Event::Entity(change)]))
+            }
+            PeerBody::Task(task) => {
+                let id = task.task_id.clone();
+                let change = self.tasks.mirror(task).ok_or("not newer")?;
+                self.homes.insert(id.clone(), origin.to_string());
+                Ok(Outcome::new(id, vec![Event::Task(change)]))
             }
             _ => Err("not handled yet"),
         }
