@@ -677,6 +677,13 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
    * @generated from field: uint32 oldest_queued_ms = 5;
    */
   oldestQueuedMs: number;
+
+  /**
+   * This node keeps positions only within this distance of its area of interest; 0 for all.
+   *
+   * @generated from field: double scope_km = 6;
+   */
+  scopeKm: number;
 };
 
 /**

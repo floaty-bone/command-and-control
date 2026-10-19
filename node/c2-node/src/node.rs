@@ -63,6 +63,8 @@ pub struct State {
     pub link: LinkImpairment,
     /// Every zone, as a doc any operator may edit. The store holds each standing one as an entity.
     pub zones: Zones,
+    /// What this node needs to know about; `None` for everything.
+    pub scope: Option<Scope>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -158,6 +160,7 @@ impl Node {
             homes: HashMap::new(),
             link: LinkImpairment::default(),
             zones: Zones::restore(kept.zones),
+            scope: None,
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -346,6 +349,7 @@ impl Node {
             syncing: self.syncing.load(Ordering::Relaxed),
             position_interval_ms: self.position_interval_ms.load(Ordering::Relaxed),
             oldest_queued_ms: self.oldest_queued_ms.load(Ordering::Relaxed),
+            scope_km: st.scope.map(|s| s.km).unwrap_or(0.0),
         }
     }
 
@@ -585,6 +589,49 @@ impl State {
         done
     }
 
+    /// Whether this node needs an entity: everything without a position does; a positioned one
+    /// must be within the scope's distance of its centre or of one of this node's own assets.
+    fn in_scope(&self, e: &Entity) -> bool {
+        let Some(scope) = &self.scope else {
+            return true;
+        };
+        let Some(p) = e.location.as_ref().and_then(|l| l.position.as_ref()) else {
+            return true;
+        };
+        let near =
+            |lat: f64, lon: f64| distance_m(p.lat_deg, p.lon_deg, lat, lon) <= scope.km * 1000.0;
+        if scope.center.is_some_and(|(lat, lon)| near(lat, lon)) {
+            return true;
+        }
+        let me = self.clock.node_id();
+        self.store.all_published().any(|(owner, a)| {
+            is_local(me, owner)
+                && a.ontology.as_ref().map(|o| o.template) == Some(Template::Asset as i32)
+                && a.location
+                    .as_ref()
+                    .and_then(|l| l.position.as_ref())
+                    .is_some_and(|q| near(q.lat_deg, q.lon_deg))
+        })
+    }
+
+    /// Forgets the entities from elsewhere that have left the scope, as this node's assets move.
+    fn sweep_scope(&mut self) -> Vec<Event> {
+        if self.scope.is_none() {
+            return Vec::new();
+        }
+        let me = self.clock.node_id().to_string();
+        let gone: Vec<String> = self
+            .store
+            .all_published()
+            .filter(|(owner, e)| !is_local(&me, owner) && *owner != ZONE_OWNER && !self.in_scope(e))
+            .map(|(_, e)| e.entity_id.clone())
+            .collect();
+        gone.iter()
+            .filter_map(|id| self.store.remove_derived(id))
+            .map(Event::Entity)
+            .collect()
+    }
+
     fn share_tasks<'a>(&mut self, tasks: impl IntoIterator<Item = &'a crate::pb::Task>) {
         self.outbound
             .extend(tasks.into_iter().map(|t| PeerBody::Task(t.clone())));
@@ -628,6 +675,12 @@ impl State {
                 let entity = p.entity.ok_or("no entity")?;
                 if !owns(&p.owner) {
                     return Err("not the owner");
+                }
+                if !self.in_scope(&entity) {
+                    // Out of what this node needs: forget it if it was held.
+                    let id = entity.entity_id.clone();
+                    let gone = self.store.remove_derived(&id).ok_or("out of scope")?;
+                    return Ok(Outcome::new(id, vec![Event::Entity(gone)]));
                 }
                 if let Some(t) = entity
                     .provenance
@@ -766,6 +819,21 @@ impl State {
     }
 }
 
+/// What a node needs to know about: positioned entities within `km` of `center` or of any of
+/// the node's own assets (ARCHITECTURE.md §3). Everything without a position is always in scope.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scope {
+    pub km: f64,
+    pub center: Option<(f64, f64)>,
+}
+
+/// Ground distance in metres, on the flat-earth approximation the map uses at these ranges.
+fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let north = (lat2 - lat1) * 111_320.0;
+    let east = (lon2 - lon1) * 111_320.0 * ((lat1 + lat2) / 2.0).to_radians().cos();
+    north.hypot(east)
+}
+
 /// The owner the store files zones under: they are derived from docs anyone may edit.
 pub const ZONE_OWNER: &str = "*/zones";
 
@@ -836,19 +904,25 @@ fn provenance(clock: &mut Clock, owner: &str) -> Provenance {
     }
 }
 
-/// Removes expired entities once a second and announces each as deleted.
+/// Removes expired entities once a second, and those that left the scope every five, and
+/// announces each as deleted.
 pub fn spawn_expiry(node: Arc<Node>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
+        let mut n: u64 = 0;
         loop {
             tick.tick().await;
+            n += 1;
             let mut st = node.state.lock().await;
-            let events: Vec<Event> = st
+            let mut events: Vec<Event> = st
                 .store
                 .expire(Node::now_ms())
                 .into_iter()
                 .map(Event::Entity)
                 .collect();
+            if n.is_multiple_of(5) {
+                events.extend(st.sweep_scope());
+            }
             if events.is_empty() {
                 continue;
             }

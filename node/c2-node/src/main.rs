@@ -34,6 +34,21 @@ struct Args {
     /// A peer's Zenoh endpoint to connect to. Repeatable.
     #[arg(long)]
     connect: Vec<String>,
+
+    /// Keep positions from other nodes only within this many km of this node's own assets (or of
+    /// --scope-center). Unset: keep everything.
+    #[arg(long)]
+    scope_km: Option<f64>,
+
+    /// The centre of this node's area of interest, as "lat,lon". Needs --scope-km.
+    #[arg(long, value_parser = parse_lat_lon)]
+    scope_center: Option<(f64, f64)>,
+}
+
+fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
+    let (lat, lon) = s.split_once(',').ok_or("expected lat,lon")?;
+    let num = |v: &str| v.trim().parse::<f64>().map_err(|e| e.to_string());
+    Ok((num(lat)?, num(lon)?))
 }
 
 #[tokio::main]
@@ -44,6 +59,13 @@ async fn main() -> std::io::Result<()> {
 
     let node = Node::open(args.node_id, &args.db).map_err(std::io::Error::other)?;
     tracing::info!(db = %args.db.display(), "database open");
+    if let Some(km) = args.scope_km {
+        node.state.lock().await.scope = Some(node::Scope {
+            km,
+            center: args.scope_center,
+        });
+        tracing::info!(km, center = ?args.scope_center, "keeping only what is in scope");
+    }
     node::spawn_expiry(node.clone());
     node::spawn_link_watch(node.clone(), node::LINK_TIMEOUT);
     let mesh = MeshConfig {

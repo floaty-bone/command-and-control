@@ -11,10 +11,10 @@ use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
-use c2_node::pb::{GeoDetails, LinkImpairment, SetLinkImpairment, ZoneKind};
+use c2_node::pb::{GeoDetails, LinkImpairment, Location, Position, SetLinkImpairment, ZoneKind};
 
 use c2_node::mesh::{Mesh, MeshConfig};
-use c2_node::node::{Event, Node};
+use c2_node::node::{Event, Node, Scope};
 
 /// A mesh for an existing node, so a test can take a node off the mesh and bring it back with
 /// its store intact.
@@ -522,4 +522,50 @@ async fn two_operators_edit_one_zone_across_a_cut_and_keep_both_edits() {
     assert!(eventually(5, async || get(&a, "z-1").await.is_none()).await);
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(get(&a, "z-1").await.is_none() && get(&b, "z-1").await.is_none());
+}
+
+fn at(e: Entity, lat: f64, lon: f64) -> Entity {
+    Entity {
+        location: Some(Location {
+            position: Some(Position {
+                lat_deg: lat,
+                lon_deg: lon,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..e
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_keeps_only_what_is_in_its_scope() {
+    let (a, _ma) = node("asset-1", "asset", 17537, &[]).await;
+    let (b, _mb) = node("ops-2", "operator", 17538, &[17537]).await;
+    b.state.lock().await.scope = Some(Scope {
+        km: 1.0,
+        center: Some((31.05, -7.91)),
+    });
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+
+    // One track 500 m from the centre, one 5 km away; and a zone, which has no position.
+    let near = at(track("trk-near"), 31.0545, -7.91);
+    let far = at(track("trk-far"), 31.095, -7.91);
+    for e in [near, far, zone("z-1", "NO-GO")] {
+        a.apply(Workload, "asset-1/sim", publish(e)).await.unwrap();
+    }
+    assert!(eventually(5, async || get(&b, "trk-near").await.is_some()).await);
+    assert!(eventually(5, async || get(&b, "z-1").await.is_some()).await);
+    assert!(get(&b, "trk-far").await.is_none());
+
+    // The near track moves away: B lets it go.
+    let mut moved = at(track("trk-near"), 31.095, -7.91);
+    moved.provenance = Some(c2_node::pb::Provenance {
+        source_update_time: Some(a.state.lock().await.clock.now()),
+        ..Default::default()
+    });
+    a.apply(Workload, "asset-1/sim", publish(moved))
+        .await
+        .unwrap();
+    assert!(eventually(5, async || get(&b, "trk-near").await.is_none()).await);
 }

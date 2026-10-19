@@ -125,7 +125,7 @@ only as fresh as their slowest sender makes them. `oldest_queued_ms` reports the
 against three nodes and the sim: Radio settled at every 4 s, `sim:smoke` passed on that link (Hold handshake
 included), and Good went back to "Full speed". Test: `a_backed_up_link_spaces_positions_out_and_recovers`.
 
-### Step 5 — Need-to-know on the asset node
+### Step 5 — Need-to-know on the asset node ✅
 
 - `--scope-km` on an asset node. It subscribes to `eph/` only for entities its own assets can use: its assets,
   tracks within the scope of any of them, and every zone. Tasks and alerts it receives are filtered to those about
@@ -134,6 +134,21 @@ included), and Good went back to "Full speed". Test: `a_backed_up_link_spaces_po
 
 *Visible:* the asset node's entity count in the popover is smaller than the operator's when a track is far from
 every asset, and the sim still raises the same alerts (zones are always in scope).
+
+*As built:* **Generalised from asset nodes to any node's area of interest.** In the demo, every position
+comes from the one sim on asset-1, so an asset-only rule would have nothing to filter and nothing to show.
+`--scope-km` (with an optional `--scope-center lat,lon`) makes a node keep positions from other nodes only if they
+are within that distance of the centre or of one of its own assets. The second half is the plan's asset rule. Zones
+and everything without a position are always kept. Out-of-scope positions are refused on arrival
+(`State::in_scope`). One that moves out is dropped at once, and a sweep every 5 s drops what has fallen out as the
+node's own assets move (`sweep_scope`). **Not done:** filtering on Zenoh key expressions. Positions are keyed by
+entity, not by place, so the filter runs on arrival and the bytes still cross the link. A geographic key space
+(`eph/<cell>/<id>`) would move the filter to the subscription and is left for when a real link budget needs it.
+Tasks and alerts aren't scoped either: they are small and few. In the demo, ops-2 runs with a 1 km scope over the
+western valley. `LinkStatus.scope_km` makes the popover say "Showing positions within 1 km of this node's area",
+so a shorter list doesn't look like a fault. Checked in Chrome: ops-2 listed 3 of the 6 assets, and `sim:smoke`
+on ops-1 still passed. Test: `a_node_keeps_only_what_is_in_its_scope` (near kept, far refused, a zone kept, and a
+track that moves away dropped).
 
 ### Step 6 — Three-node partition test
 

@@ -53,9 +53,11 @@ export interface Link {
   syncing: number
   /** The least time between two sends of one position; 0 when every update goes out. */
   positionIntervalMs: number
+  /** Positions are kept only within this many km of the node's area of interest; 0 for all. */
+  scopeKm: number
 }
 
-const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0 }
+const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0, scopeKm: 0 }
 
 // `?node=7072` picks another node on this host, so a second tab can be a second operator.
 const NODE_PORT = new URLSearchParams(location.search).get('node') ?? '7070'
@@ -173,6 +175,7 @@ export function useNodePicture(): NodePicture {
         queued: l.queued,
         syncing: l.syncing,
         positionIntervalMs: l.positionIntervalMs,
+        scopeKm: l.scopeKm,
       }
       dirty = true
     }

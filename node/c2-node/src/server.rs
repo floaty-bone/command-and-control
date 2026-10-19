@@ -150,6 +150,7 @@ impl Sub {
         }
         out.push(server_message::Body::LinkStatus(LinkStatus {
             impairment: Some(st.link),
+            scope_km: st.scope.map(|s| s.km).unwrap_or(0.0),
             ..Default::default()
         }));
         if self.tasks {

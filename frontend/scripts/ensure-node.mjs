@@ -9,7 +9,8 @@ import { spawn, spawnSync } from 'node:child_process'
 const NODES = [
   { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [] },
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447] },
-  { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448] },
+  // A squad leader's view: positions within 1 km of the western valley only.
+  { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
 ]
 
 const listening = (port) =>
@@ -37,6 +38,7 @@ for (const n of toStart) {
   const args = ['--node-id', n.id, '--role', n.role, '--port', n.port, '--db', `../node/${n.id}.db`]
   args.push('--listen', `tcp/127.0.0.1:${n.zenoh}`)
   for (const p of n.connect) args.push('--connect', `tcp/127.0.0.1:${p}`)
+  if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])
   const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit' })
   child.on('exit', (code) => process.exit(code ?? 1))
 }

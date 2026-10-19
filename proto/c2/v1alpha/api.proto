@@ -199,4 +199,6 @@ message LinkStatus {
   uint32 position_interval_ms = 4;
   // How long the oldest position waiting to be sent has waited.
   uint32 oldest_queued_ms = 5;
+  // This node keeps positions only within this distance of its area of interest; 0 for all.
+  double scope_km = 6;
 }

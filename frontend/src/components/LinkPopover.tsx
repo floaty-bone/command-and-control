@@ -79,6 +79,9 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
         ))}
       </div>
       <div className="link-popover__muted">{describe(link)}</div>
+      {link.scopeKm > 0 && (
+        <div className="link-popover__muted">Showing positions within {link.scopeKm} km of this node's area</div>
+      )}
     </div>
   )
 }
