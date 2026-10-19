@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 4, data classes and replication (not yet planned; see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this)). Phase 3, two nodes, is done: an operator node and an asset node share the picture over Zenoh, and the link can be degraded and cut from the app.
+**Now:** Node core phase 4, data classes and replication: [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md), step 1 next. Phase 3, two nodes, is done: an operator node and an asset node share the picture over Zenoh, and the link can be degraded and cut from the app.
 
 ### Running it
 

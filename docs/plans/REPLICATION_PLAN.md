@@ -1,0 +1,99 @@
+# Node core: data classes and replication
+
+Phase 4 of [ARCHITECTURE.md §14](../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the two nodes from
+[TWO_NODES_PLAN.md](./TWO_NODES_PLAN.md).
+
+**Goal:** a mesh of three nodes, where each kind of data moves by the rule its class needs (§4.2). Two operators edit
+the same zone without losing either edit. A node that can only reach another through a third still gets the
+picture. Catch-up sends only what is missing. An asset node holds only what it needs to know.
+
+---
+
+## Decisions
+
+| Topic | Choice | Why |
+| --- | --- | --- |
+| Third node | `ops-2`, a second operator node that connects **only to `ops-1`** | One topology tests co-editing (two operators) and multi-hop (asset → ops-1 → ops-2) |
+| Anti-entropy | Per-kind digests (`id → HLC`) exchanged on peer up and every 30 s; a peer sends what the other lacks or holds older. **Every** durable record a node holds is offered, not only its own | §4.2 durable class. Offering everything is what makes store-and-forward work across a partition |
+| Collaborative zones | A zone is a map of last-writer-wins registers (`name`, `kind`, `shape`), each with its own HLC, plus a delete stamp. Any operator may edit any zone; merging two copies keeps the newest value per field | No edit to a *different* field is lost, and a shape is one atomic value anyway. Automerge or Loro would add a large dependency for no gain on three fields; revisit for routes and plans |
+| Multi-hop | Operator nodes run Zenoh in **router** mode (`--relay`); asset nodes stay peers. Positions and commands are routed by Zenoh; durable data also travels by anti-entropy, hop by hop | §5.2: relays are just nodes. Zenoh already routes; anti-entropy covers what routing missed |
+| Bandwidth scheduler | Per-entity minimum interval for positions, widened automatically while the queue is backing up and narrowed again as it drains | §5.3 tier 4: down-sample per entity instead of letting the queue grow |
+| Need-to-know | An asset node subscribes only to: its own tasks, zones, corrections, alerts, and tracks within `--scope-km` of its assets | §3: assets hold a need-to-know subset. Done with Zenoh key expressions and a filter on what is offered in anti-entropy |
+
+**Workflow:** one commit per step, with the step marked ✅ here and an *As built* note, and `docs/PROGRESS.md`
+updated.
+
+---
+
+## Steps
+
+### Step 1 — Digests instead of a full resend
+
+- `PeerMessage` gains `Digest { kind, entries: [(id, Hlc)] }` and `Want { kind, ids }`. On peer up and every 30 s,
+  each node sends a digest per durable kind (zones and other no-expiry entities, corrections, tasks, alerts). The
+  receiver answers with `Want` for what it lacks or holds older, and pushes what the sender lacks.
+- Records are offered whoever owns them, so a node passes on what it learned from a third (store and forward).
+  The receiving rules don't change: ownership and ordering are still checked on arrival.
+- Replaces step 4 of phase 3's full resend. Positions still aren't digested: the owner republishes them.
+
+*Visible:* the link popover shows **"In sync"**, or **"Syncing 12"** while records are moving. Test: two nodes with
+divergent stores converge, and only the differing records are sent.
+
+### Step 2 — A third node, through a relay
+
+- `--relay` puts a node's Zenoh session in router mode. `npm run dev` starts `ops-2` (port 7072, Zenoh 7449),
+  connected only to `ops-1`, and `ops-1` runs with `--relay`.
+- Presence lists the node's direct peers, so the popover can show who is reached through whom.
+- A command from `ops-2` to `asset-1` is routed through `ops-1` by Zenoh.
+
+*Visible:* a browser on `ops-2` (`VITE_C2_NODE_URL=ws://localhost:7072/api`) shows the live picture and can give
+orders. The popover lists asset-1 as "via ops-1". Stopping ops-1 makes both other nodes unreachable from ops-2.
+
+### Step 3 — Zones anyone can edit (collaborative class)
+
+- `zone.proto`: `ZoneDoc { id, name: Lww<string>, kind: Lww<ZoneKind>, shape: Lww<GeoShape>, deleted: Hlc }`.
+  The node keeps zones as `ZoneDoc`s, merges any two by newest field, and still shows each zone to clients as a
+  `TEMPLATE_GEO` entity, so the browser and sim don't change.
+- An operator's `PublishEntity` of a zone becomes a field-level edit: only the fields that differ from the held
+  copy get a new stamp. A delete sets `deleted`; an edit stamped after the delete brings the zone back.
+- Zones replicate on `crdt/<id>` and in digests by the newest stamp in the doc.
+- Phase 2 and 3 databases: a stored zone entity is converted to a `ZoneDoc` on load.
+
+*Visible:* cut the link; on ops-1 rename a zone, on ops-2 change its kind; heal. Both edits are there on every
+node. Test: merge is commutative and idempotent; a later delete wins, a later edit undeletes.
+
+### Step 4 — The bandwidth scheduler
+
+- Each position has a minimum send interval, starting at the publisher's rate. While the outbox's ephemeral tier
+  holds more than one second of airtime, the interval doubles (up to 30 s); once it drains, it halves back.
+- `LinkStatus` reports the current interval, and how old the oldest queued position is.
+
+*Visible:* on the Radio preset the popover reads "positions every 4 s", markers still move (less often), and the
+queue stays short instead of growing. Back on Good it returns to "every 1 s".
+
+### Step 5 — Need-to-know on the asset node
+
+- `--scope-km` on an asset node. It subscribes to `eph/` only for entities its own assets can use: its assets,
+  tracks within the scope of any of them, and every zone. Tasks and alerts it receives are filtered to those about
+  its assets. Anti-entropy offers it only records in its scope.
+- The scope moves with the assets: recomputed every 5 s from their positions.
+
+*Visible:* the asset node's entity count in the popover is smaller than the operator's when a track is far from
+every asset, and the sim still raises the same alerts (zones are always in scope).
+
+### Step 6 — Three-node partition test
+
+- `sim/partition.ts` gains `--three`: cut ops-1 from ops-2 only (impairment per peer link, not group-wide), edit the
+  same zone on both sides (name on one, kind on the other), classify a track on each side, heal, and check all three
+  nodes agree, with both zone edits kept and the later classification winning.
+- Per-peer impairment: `SetLinkImpairment` gains an optional `peer`; empty keeps the group-wide setting.
+
+*Visible:* the popover offers the presets per peer. Then: update ARCHITECTURE.md §14 (phase 4 done) and
+PROGRESS.md's **Now** line to phase 5.
+
+---
+
+## Out of scope
+
+Security (certificates, mTLS, signed commands: phase 5), the gateway and its long history (phase 6), merging or
+splitting tracks across nodes (fusion, §7), and CRDTs for anything but zones.

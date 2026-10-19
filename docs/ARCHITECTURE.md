@@ -407,6 +407,7 @@ browser. We grow out of it without a rewrite:
    the task handshake now cross a real link. Add link impairment (loss, latency, bandwidth caps) to test budgets.
    ✅ Done: `node/c2-node/src/mesh.rs`, see [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md).
 4. **Data classes and replication.** Anti-entropy for durable data, CRDT zones, the bandwidth scheduler.
+   Planned: [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md).
 5. **Security.** Node certificates, mTLS, ACLs, signed commands, revocation.
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
 7. **Hardware.** The setpoint and heartbeat contract with a real MCU running our MPC, with contingency tested by killing the
