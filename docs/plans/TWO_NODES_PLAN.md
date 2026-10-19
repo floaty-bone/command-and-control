@@ -57,7 +57,7 @@ restored from a phase 2 database are prefixed with the node id on open. The badg
 "Asset node unreachable". `scripts/ensure-node.mjs` builds once and starts both nodes; the sim now defaults to port
 7071. `tests/mesh.rs`: two nodes in one process see each other, and one closing is noticed.
 
-### Step 2 — The picture crosses the link (ephemeral)
+### Step 2 — The picture crosses the link (ephemeral) ✅
 
 - Every accepted entity change on a node is published on `eph/<entityId>` if the entity is owned locally.
   Remote samples go through `Store::publish` with the owner `origin_node/client`; the store refuses remote
@@ -69,6 +69,14 @@ restored from a phase 2 database are prefixed with the node id on open. The badg
 *Visible:* assets move and tracks appear in the browser exactly as before, though no workload is attached to
 the browser's node. Tests: two nodes in one test process over Zenoh; an asset published on A arrives on B with
 A's owner; B can't overwrite it; stamps order across nodes.
+
+*As built:* `Node::apply` queues each local entity write (`State::share_entity`: the entity as published, before
+corrections, or a delete) on `Node::replicate`, and the mesh sends it on `eph/<id>`. `Node::apply_peer` takes a peer's
+record only when its owner is `<origin>/…`, through the same `Store::publish`, so ordering and ownership are the
+store's existing rules. When a peer comes up, each side sends everything it owns (`Node::owned`); the same covers the
+replicate channel lagging. **Not done here:** an outgoing per-entity rate limit, which moves to step 5's scheduler (the
+sim publishes once a second, so nothing needs it yet). Checked live: `sim:smoke` against `ops-1` sees 6 assets and 5
+tracks published on `asset-1`. 3 tests in `tests/mesh.rs`.
 
 ### Step 3 — Orders cross the link (commands)
 

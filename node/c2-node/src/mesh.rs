@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use prost::Message as _;
 use tokio::sync::Mutex;
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::node::Node;
 use crate::pb::{NodePresence, PeerMessage, peer_message::Body as PeerBody};
@@ -82,6 +83,18 @@ impl Mesh {
             }
         });
         let m = mesh.clone();
+        let mut own = m.node.replicate.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match own.recv().await {
+                    Ok(body) => m.share((*body).clone()).await,
+                    // Fell behind: send everything current instead.
+                    Err(RecvError::Lagged(_)) => m.resync().await,
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+        let m = mesh.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(PRESENCE_EVERY);
             while !m.closed.load(Ordering::Relaxed) {
@@ -122,6 +135,31 @@ impl Mesh {
         }
     }
 
+    /// Sends one of this node's own records on the key for its kind.
+    async fn share(&self, body: PeerBody) {
+        let rest = match &body {
+            PeerBody::Entity(e) => {
+                let id = e.entity.as_ref().map(|e| e.entity_id.as_str());
+                format!("eph/{}", id.unwrap_or_default())
+            }
+            PeerBody::Delete(d) => format!("eph/{}", d.entity_id),
+            PeerBody::Correction(c) => format!("dur/correction/{}", c.entity_id),
+            PeerBody::Task(t) => format!("dur/task/{}", t.task_id),
+            PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
+            PeerBody::Presence(_) => return,
+        };
+        self.send(&rest, body).await;
+    }
+
+    /// Sends everything this node owns, for a peer that has just come up.
+    async fn resync(&self) {
+        let all = self.node.owned().await;
+        tracing::info!(records = all.len(), "sending what this node owns");
+        for body in all {
+            self.share(body).await;
+        }
+    }
+
     async fn announce(&self) {
         let entity_count = self.node.state.lock().await.store.len() as u32;
         let presence = NodePresence {
@@ -140,8 +178,10 @@ impl Mesh {
         if let Some(t) = &msg.time {
             self.node.state.lock().await.clock.observe(t);
         }
-        if let Some(PeerBody::Presence(p)) = msg.body {
-            self.heard(&origin, &p.role).await;
+        match msg.body {
+            Some(PeerBody::Presence(p)) => self.heard(&origin, &p.role).await,
+            Some(body) => self.node.apply_peer(&origin, body).await,
+            None => {}
         }
     }
 
@@ -158,7 +198,9 @@ impl Mesh {
         if !peer.up {
             peer.up = true;
             tracing::info!(peer = %origin, role, "peer up");
+            drop(peers);
             self.node.peer_changed(origin, role, true).await;
+            self.resync().await;
         }
     }
 

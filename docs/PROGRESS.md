@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 3, two nodes: [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md), step 2 next. Phase 2, one node, is done: the app is a client of a Rust node, and the simulation runs beside it as a workload.
+**Now:** Node core phase 3, two nodes: [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md), step 3 next. Phase 2, one node, is done: the app is a client of a Rust node, and the simulation runs beside it as a workload.
 
 ### Running it
 

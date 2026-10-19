@@ -15,8 +15,8 @@ use crate::alerts::Alerts;
 use crate::db::Db;
 use crate::hlc::Clock;
 use crate::pb::{
-    Alert, ClientRole, ConnectionStatus, Entity, Provenance, Template,
-    client_message::Body as Request,
+    Alert, ClientRole, ConnectionStatus, Entity, PeerDelete, PeerEntity, Provenance, Template,
+    client_message::Body as Request, peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
@@ -49,6 +49,8 @@ pub struct State {
     pub db: Db,
     /// Other nodes in the mesh by id: their role and whether they are up.
     pub peers: BTreeMap<String, (String, bool)>,
+    /// What this node's own writes owe the mesh, drained after each one.
+    outbound: Vec<PeerBody>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -78,6 +80,8 @@ pub struct Node {
     pub node_id: String,
     pub state: Mutex<State>,
     pub events: broadcast::Sender<Arc<Event>>,
+    /// This node's own writes, for the mesh to send to its peers. Never what peers sent it.
+    pub replicate: broadcast::Sender<Arc<PeerBody>>,
 }
 
 impl Node {
@@ -120,16 +124,19 @@ impl Node {
             alerts: Alerts::restore(kept.alerts),
             db,
             peers: BTreeMap::new(),
+            outbound: Vec::new(),
         };
         Ok(Node::with_state(node_id, state))
     }
 
     fn with_state(node_id: String, state: State) -> Arc<Node> {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        let (replicate, _) = broadcast::channel(EVENT_CAPACITY);
         Arc::new(Node {
             node_id,
             state: Mutex::new(state),
             events,
+            replicate,
         })
     }
 
@@ -149,7 +156,42 @@ impl Node {
             // No receivers is fine.
             let _ = self.events.send(Arc::new(event));
         }
+        for body in std::mem::take(&mut st.outbound) {
+            let _ = self.replicate.send(Arc::new(body));
+        }
         Ok(done.id)
+    }
+
+    /// Applies what a peer sent: something it owns. Refused quietly if it doesn't own it or it
+    /// is older than what this node holds; peers resend everything current when they reconnect.
+    pub async fn apply_peer(&self, origin: &str, body: PeerBody) {
+        let mut st = self.state.lock().await;
+        let done = match st.handle_peer(origin, body) {
+            Ok(done) => done,
+            Err(why) => {
+                tracing::debug!(peer = %origin, why, "peer update refused");
+                return;
+            }
+        };
+        st.persist(&done.events, done.correction.as_ref(), &done.dropped_alerts);
+        for event in done.events {
+            let _ = self.events.send(Arc::new(event));
+        }
+    }
+
+    /// Everything this node owns, as it would send it: what a peer that just came up is sent.
+    pub async fn owned(&self) -> Vec<PeerBody> {
+        let st = self.state.lock().await;
+        let mut out = Vec::new();
+        for (owner, entity) in st.store.all_published() {
+            if is_local(&self.node_id, owner) {
+                out.push(PeerBody::Entity(PeerEntity {
+                    owner: owner_key(&self.node_id, owner),
+                    entity: Some(entity.clone()),
+                }));
+            }
+        }
+        out
     }
 
     /// Records a peer coming up or going down and tells subscribers.
@@ -196,6 +238,7 @@ impl State {
                     .store
                     .publish(owner, entity, now)
                     .map_err(|e| e.to_string())?;
+                self.share_entity(owner, &change);
                 Ok(Outcome::new(id, vec![Event::Entity(change)]))
             }
             Request::DeleteEntity(d) => {
@@ -203,6 +246,7 @@ impl State {
                     .store
                     .delete(owner, &d.entity_id)
                     .map_err(|e| e.to_string())?;
+                self.share_entity(owner, &change);
                 Ok(Outcome::new(d.entity_id, vec![Event::Entity(change)]))
             }
             Request::OverrideEntity(o) => {
@@ -287,6 +331,65 @@ impl State {
         }
     }
 
+    /// Queues an entity change made by a client of this node for the mesh: the entity as
+    /// published, without corrections, or a delete.
+    fn share_entity(&mut self, owner: &str, change: &store::Change) {
+        let id = &change.entity.entity_id;
+        let owner = owner_key(self.clock.node_id(), owner);
+        let body = match self.store.published(id) {
+            Some((_, raw)) if change.kind != ChangeKind::Deleted => PeerBody::Entity(PeerEntity {
+                owner,
+                entity: Some(raw.clone()),
+            }),
+            _ => PeerBody::Delete(PeerDelete {
+                owner,
+                entity_id: id.clone(),
+            }),
+        };
+        self.outbound.push(body);
+    }
+
+    fn handle_peer(&mut self, origin: &str, body: PeerBody) -> Result<Outcome, &'static str> {
+        let owns = |owner: &str| {
+            owner
+                .strip_prefix(origin)
+                .is_some_and(|r| r.starts_with('/'))
+        };
+        match body {
+            PeerBody::Entity(p) => {
+                let entity = p.entity.ok_or("no entity")?;
+                if !owns(&p.owner) {
+                    return Err("not the owner");
+                }
+                if let Some(t) = entity
+                    .provenance
+                    .as_ref()
+                    .and_then(|p| p.source_update_time.as_ref())
+                {
+                    self.clock.observe(t);
+                }
+                let id = entity.entity_id.clone();
+                let now = self.clock.now();
+                let change = self
+                    .store
+                    .publish(&p.owner, entity, now)
+                    .map_err(|_| "refused by the store")?;
+                Ok(Outcome::new(id, vec![Event::Entity(change)]))
+            }
+            PeerBody::Delete(d) => {
+                if !owns(&d.owner) {
+                    return Err("not the owner");
+                }
+                let change = self
+                    .store
+                    .delete(&d.owner, &d.entity_id)
+                    .map_err(|_| "refused by the store")?;
+                Ok(Outcome::new(d.entity_id, vec![Event::Entity(change)]))
+            }
+            _ => Err("not handled yet"),
+        }
+    }
+
     /// Writes what `events` changed, in one transaction. A write that fails is logged, not
     /// fatal: the live picture matters more than one lost row.
     fn persist(
@@ -335,6 +438,23 @@ impl State {
         if let Err(e) = result {
             tracing::error!(error = %e, "could not write to the database");
         }
+    }
+}
+
+/// Whether `owner` is a client of this node. Owners without a node prefix predate the mesh and
+/// are local too.
+pub fn is_local(node_id: &str, owner: &str) -> bool {
+    !owner.contains('/')
+        || owner
+            .strip_prefix(node_id)
+            .is_some_and(|r| r.starts_with('/'))
+}
+
+/// The owner as the mesh knows it: "<node>/<client>".
+fn owner_key(node_id: &str, owner: &str) -> String {
+    match owner.contains('/') {
+        true => owner.to_string(),
+        false => format!("{node_id}/{owner}"),
     }
 }
 

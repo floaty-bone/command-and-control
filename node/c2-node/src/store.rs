@@ -178,6 +178,11 @@ impl Store {
     }
 
     /// The corrections held for an entity: field path, value, and who made it.
+    /// Every entity as published, with its owner.
+    pub fn all_published(&self) -> impl Iterator<Item = (&str, &Entity)> {
+        self.published.values().map(|(o, e)| (o.as_str(), e))
+    }
+
     pub fn corrections_of(&self, id: &str) -> Vec<(String, Entity, Provenance)> {
         self.corrections
             .get(id)
