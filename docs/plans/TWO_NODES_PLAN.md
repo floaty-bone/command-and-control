@@ -124,7 +124,7 @@ Checked live, with the sim on `asset-1` and `sim:smoke` on `ops-1`: all five che
 and restarted on its database (3 zones, 1 correction, 7 tasks and 3 alerts restored), ops-1 sent it its 4 records,
 the sim reconnected, and the smoke test passed again. Test: `what_operators_make_reaches_a_node_that_was_away`.
 
-### Step 5 — Link impairment and budgets
+### Step 5 — Link impairment and budgets ✅
 
 - `src/impair.rs`: a shim on the outgoing peer path with loss, added latency (plus jitter), a byte-rate cap and a
   hard cut. Set from `--impair` or at runtime by a new operator request, `SetLinkImpairment`.
@@ -136,6 +136,20 @@ the sim reconnected, and the smoke test passed again. Test: `what_operators_make
 
 *Visible:* on the 9.6 kbps preset, markers update less often and their "last heard" grows, but an order still
 goes through in about a second. On Cut, the asset node shows unreachable and the picture freezes in place.
+
+*As built:* `src/impair.rs`'s `Outbox` holds everything a node sends in four tiers: presence and task
+records first, then alerts, then durable records (zones, corrections, deletes), then positions. Positions keep only
+the latest per entity. One sender task in `mesh.rs` drains it through the impairment: a cut or a lost message is
+dropped, latency delays the put, and a byte-rate cap sleeps for each message's airtime. `SetLinkImpairment` is
+operator-only. It is passed to every node in the group (`PeerBody::Impairment`), and that message skips the queue
+and the impairment, or a cut link could never be healed. Commands are never dropped: a cut refuses them, and
+latency delays them by the round trip. `LinkStatus` (setting and queue depth) goes to clients on subscribe, on
+change, and when the queue depth changes. **UI:** with peers present, the node badge is a button ("Live · 2 nodes",
+"Asset node unreachable", "Link cut") that opens `LinkPopover`. It lists each peer as reachable or not, offers Good,
+Lossy, Radio and Cut, and describes the link ("9.6 kbps · 150 ms"). Checked in Chrome against two live nodes and the
+sim: Radio shows its description, Cut turns the badge into "Asset node unreachable" within 6 s, and Good brings it
+back. Tests: `impair.rs` (priority order, latest-only, loss rate, airtime) and
+`a_cut_link_heals_and_a_slow_one_still_carries_orders`.
 
 ### Step 6 — Partition and heal
 

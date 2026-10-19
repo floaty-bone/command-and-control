@@ -88,6 +88,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: AcknowledgeAlert;
     case: "acknowledgeAlert";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.SetLinkImpairment set_link_impairment = 12;
+     */
+    value: SetLinkImpairment;
+    case: "setLinkImpairment";
   } | { case: undefined; value?: undefined };
 };
 
@@ -152,6 +158,12 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: PeerEvent;
     case: "peerEvent";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.LinkStatus link_status = 9;
+     */
+    value: LinkStatus;
+    case: "linkStatus";
   } | { case: undefined; value?: undefined };
 };
 
@@ -560,6 +572,89 @@ export declare type PeerEvent = Message<"c2.v1alpha.PeerEvent"> & {
  * Use `create(PeerEventSchema)` to create a new message.
  */
 export declare const PeerEventSchema: GenMessage<PeerEvent>;
+
+/**
+ * Test harness: degrade the mesh link, as a radio would. Applied by every node in the group to
+ * what it sends. Operators only.
+ *
+ * @generated from message c2.v1alpha.SetLinkImpairment
+ */
+export declare type SetLinkImpairment = Message<"c2.v1alpha.SetLinkImpairment"> & {
+  /**
+   * @generated from field: c2.v1alpha.LinkImpairment impairment = 1;
+   */
+  impairment?: LinkImpairment | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.SetLinkImpairment.
+ * Use `create(SetLinkImpairmentSchema)` to create a new message.
+ */
+export declare const SetLinkImpairmentSchema: GenMessage<SetLinkImpairment>;
+
+/**
+ * @generated from message c2.v1alpha.LinkImpairment
+ */
+export declare type LinkImpairment = Message<"c2.v1alpha.LinkImpairment"> & {
+  /**
+   * Fraction of peer messages dropped, 0 to 1. Commands are never dropped, only delayed.
+   *
+   * @generated from field: float loss = 1;
+   */
+  loss: number;
+
+  /**
+   * Added one-way delay.
+   *
+   * @generated from field: uint32 latency_ms = 2;
+   */
+  latencyMs: number;
+
+  /**
+   * Bytes per second each node may send; 0 for no cap. Under a cap, commands go first and
+   * positions last, latest per entity only.
+   *
+   * @generated from field: uint32 rate_bytes_per_s = 3;
+   */
+  rateBytesPerS: number;
+
+  /**
+   * Nothing crosses the link.
+   *
+   * @generated from field: bool cut = 4;
+   */
+  cut: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.LinkImpairment.
+ * Use `create(LinkImpairmentSchema)` to create a new message.
+ */
+export declare const LinkImpairmentSchema: GenMessage<LinkImpairment>;
+
+/**
+ * The link as this node has it set, and how much is waiting to be sent. On subscribe, when it
+ * changes, and every second while anything is queued.
+ *
+ * @generated from message c2.v1alpha.LinkStatus
+ */
+export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
+  /**
+   * @generated from field: c2.v1alpha.LinkImpairment impairment = 1;
+   */
+  impairment?: LinkImpairment | undefined;
+
+  /**
+   * @generated from field: uint32 queued = 2;
+   */
+  queued: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.LinkStatus.
+ * Use `create(LinkStatusSchema)` to create a new message.
+ */
+export declare const LinkStatusSchema: GenMessage<LinkStatus>;
 
 /**
  * @generated from enum c2.v1alpha.ClientRole

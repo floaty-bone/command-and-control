@@ -5,6 +5,7 @@ pub mod pb {
 pub mod alerts;
 pub mod db;
 pub mod hlc;
+pub mod impair;
 pub mod mesh;
 pub mod node;
 pub mod server;

@@ -2,7 +2,9 @@ import type { CSSProperties } from 'react'
 import logo from '../assets/image.svg'
 import type { AlertLevel } from '../data/alerts'
 import { ALERT_VAR } from '../lib/tokens'
-import type { Peer } from '../lib/useNodePicture'
+import { useState } from 'react'
+import type { Link, Peer } from '../lib/useNodePicture'
+import LinkPopover, { type Impairment } from './LinkPopover'
 import './TopBar.css'
 
 interface Props {
@@ -17,10 +19,13 @@ interface Props {
   nodeOffline: boolean
   /** Other nodes in the mesh. */
   peers: Peer[]
+  link: Link
+  onSetLink: (impairment: Impairment) => void
   onOpenAlerts: () => void
 }
 
-export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, onOpenAlerts }: Props) {
+export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, link, onSetLink, onOpenAlerts }: Props) {
+  const [linkOpen, setLinkOpen] = useState(false)
   const unreachable = peers.filter((p) => !p.up)
   // This node and the peers it can reach.
   const nodes = 1 + peers.filter((p) => p.up).length
@@ -47,14 +52,34 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
         )}
         {/* One badge for the fleet's links: green and silent while everything is reporting, amber
             and counting while anything has gone quiet. */}
-        {nodeOffline ? (
+        {/* With other nodes in the mesh, the badge opens the link: who is reachable, and how the link is set. */}
+        {!nodeOffline && peers.length > 0 ? (
+          <span className="topbar__link">
+            <button className="badge badge--button" aria-expanded={linkOpen} onClick={() => setLinkOpen((o) => !o)}>
+              {unreachable.length > 0 || link.impairment.cut ? (
+                <>
+                  <span className="dot dot--pending" />{' '}
+                  {unreachable.length === 1
+                    ? `${capitalise(unreachable[0].role)} node unreachable`
+                    : unreachable.length > 1
+                      ? `${unreachable.length} nodes unreachable`
+                      : 'Link cut'}
+                </>
+              ) : linksDown > 0 ? (
+                <>
+                  <span className="dot dot--pending" /> {linksDown} {linksDown === 1 ? 'link' : 'links'} down
+                </>
+              ) : (
+                <>
+                  <span className="dot dot--active" /> Live · {nodes} nodes
+                </>
+              )}
+            </button>
+            {linkOpen && <LinkPopover peers={peers} link={link} onSet={onSetLink} onClose={() => setLinkOpen(false)} />}
+          </span>
+        ) : nodeOffline ? (
           <span className="badge">
             <span className="dot dot--pending" /> Node offline
-          </span>
-        ) : unreachable.length > 0 ? (
-          <span className="badge">
-            <span className="dot dot--pending" />{' '}
-            {unreachable.length === 1 ? `${capitalise(unreachable[0].role)} node unreachable` : `${unreachable.length} nodes unreachable`}
           </span>
         ) : linksDown > 0 ? (
           <span className="badge">
@@ -62,7 +87,7 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
           </span>
         ) : (
           <span className="badge">
-            <span className="dot dot--active" /> Live{peers.length > 0 && ` · ${nodes} nodes`}
+            <span className="dot dot--active" /> Live
           </span>
         )}
       </div>

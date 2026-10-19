@@ -23,6 +23,8 @@ message PeerMessage {
     PeerCorrection correction = 6;
     Task task = 7;
     Alert alert = 8;
+    // The harness's link setting, passed to every node. Not itself impaired.
+    LinkImpairment impairment = 9;
   }
 }
 

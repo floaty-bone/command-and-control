@@ -7,8 +7,8 @@ import type { Message } from "@bufbuild/protobuf";
 import type { Hlc, Provenance } from "./common_pb";
 import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
+import type { ClientMessage, LinkImpairment } from "./api_pb";
 import type { Entity } from "./entity_pb";
-import type { ClientMessage } from "./api_pb";
 
 /**
  * Describes the file c2/v1alpha/peer.proto.
@@ -72,6 +72,14 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: Alert;
     case: "alert";
+  } | {
+    /**
+     * The harness's link setting, passed to every node. Not itself impaired.
+     *
+     * @generated from field: c2.v1alpha.LinkImpairment impairment = 9;
+     */
+    value: LinkImpairment;
+    case: "impairment";
   } | { case: undefined; value?: undefined };
 };
 

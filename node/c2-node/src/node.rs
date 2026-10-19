@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,8 +18,9 @@ use crate::db::Db;
 use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
-    Alert, ClientRole, ConnectionStatus, Entity, PeerCorrection, PeerDelete, PeerEntity,
-    Provenance, Template, client_message::Body as Request, peer_message::Body as PeerBody,
+    Alert, ClientRole, ConnectionStatus, Entity, LinkImpairment, LinkStatus, PeerCorrection,
+    PeerDelete, PeerEntity, Provenance, Template, client_message::Body as Request,
+    peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
@@ -40,6 +42,8 @@ pub enum Event {
         role: String,
         up: bool,
     },
+    /// The link's impairment or queue changed.
+    Link(LinkStatus),
 }
 
 pub struct State {
@@ -55,6 +59,8 @@ pub struct State {
     outbound: Vec<PeerBody>,
     /// The node each task or alert received from a peer came from: where requests about it go.
     homes: HashMap<String, String>,
+    /// The test harness's setting for the mesh link.
+    pub link: LinkImpairment,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -88,6 +94,8 @@ pub struct Node {
     pub replicate: broadcast::Sender<Arc<PeerBody>>,
     /// Set once the mesh is up; requests about what other nodes own go through it.
     pub mesh: OnceLock<Arc<Mesh>>,
+    /// Messages waiting to go out to the mesh, as the mesh last reported.
+    pub queued: AtomicU32,
 }
 
 impl Node {
@@ -132,6 +140,7 @@ impl Node {
             peers: BTreeMap::new(),
             outbound: Vec::new(),
             homes: HashMap::new(),
+            link: LinkImpairment::default(),
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -145,6 +154,7 @@ impl Node {
             events,
             replicate,
             mesh: OnceLock::new(),
+            queued: AtomicU32::new(0),
         })
     }
 
@@ -184,7 +194,10 @@ impl Node {
         let mut st = self.state.lock().await;
         let done = st.handle(role, owner, body)?;
         st.persist(&done.events, done.correction.as_ref(), &done.dropped_alerts);
-        for event in done.events {
+        for mut event in done.events {
+            if let Event::Link(status) = &mut event {
+                status.queued = self.queued.load(Ordering::Relaxed);
+            }
             // No receivers is fine.
             let _ = self.events.send(Arc::new(event));
         }
@@ -255,6 +268,25 @@ impl Node {
             role: role.to_string(),
             up,
         }));
+    }
+
+    /// The link as subscribers see it.
+    pub fn link_status(&self, st: &State) -> LinkStatus {
+        LinkStatus {
+            impairment: Some(st.link),
+            queued: self.queued.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Notes how much is waiting to go out, telling subscribers if it changed.
+    pub async fn set_queued(&self, n: u32) {
+        if self.queued.swap(n, Ordering::Relaxed) == n {
+            return;
+        }
+        let st = self.state.lock().await;
+        let _ = self
+            .events
+            .send(Arc::new(Event::Link(self.link_status(&st))));
     }
 
     /// Wall time in milliseconds, for expiry.
@@ -390,6 +422,19 @@ impl State {
                 };
                 Ok(Outcome::new(a.alert_id, vec![event]))
             }
+            Request::SetLinkImpairment(s) => {
+                if !operator {
+                    return Err(denied());
+                }
+                let link = s.impairment.unwrap_or_default();
+                self.link = link;
+                self.outbound.push(PeerBody::Impairment(link));
+                let status = LinkStatus {
+                    impairment: Some(link),
+                    queued: 0,
+                };
+                Ok(Outcome::new("", vec![Event::Link(status)]))
+            }
             Request::Hello(_) | Request::Subscribe(_) => Err("not a request".into()),
         }
     }
@@ -519,6 +564,14 @@ impl State {
                 done.dropped_alerts = self.alerts.drain_dropped();
                 Ok(done)
             }
+            PeerBody::Impairment(link) => {
+                self.link = link;
+                let status = LinkStatus {
+                    impairment: Some(link),
+                    queued: 0,
+                };
+                Ok(Outcome::new("", vec![Event::Link(status)]))
+            }
             PeerBody::Presence(_) => Err("not a record"),
         }
     }
@@ -554,7 +607,7 @@ impl State {
                     }
                     Event::Task(c) => w.put_task(&c.task)?,
                     Event::Alert { alert, .. } => w.put_alert(alert)?,
-                    Event::Peer { .. } => {}
+                    Event::Peer { .. } | Event::Link(_) => {}
                 }
             }
             for id in dropped_alerts {

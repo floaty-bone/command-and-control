@@ -25,6 +25,7 @@ message ClientMessage {
     UpdateTask update_task = 9;
     PublishAlert publish_alert = 10;
     AcknowledgeAlert acknowledge_alert = 11;
+    SetLinkImpairment set_link_impairment = 12;
   }
 }
 
@@ -38,6 +39,7 @@ message ServerMessage {
     Accepted accepted = 6;
     Rejected rejected = 7;
     PeerEvent peer_event = 8;
+    LinkStatus link_status = 9;
   }
 }
 
@@ -163,4 +165,29 @@ message PeerEvent {
   // "asset" or "operator".
   string role = 2;
   bool up = 3;
+}
+
+// Test harness: degrade the mesh link, as a radio would. Applied by every node in the group to
+// what it sends. Operators only.
+message SetLinkImpairment {
+  LinkImpairment impairment = 1;
+}
+
+message LinkImpairment {
+  // Fraction of peer messages dropped, 0 to 1. Commands are never dropped, only delayed.
+  float loss = 1;
+  // Added one-way delay.
+  uint32 latency_ms = 2;
+  // Bytes per second each node may send; 0 for no cap. Under a cap, commands go first and
+  // positions last, latest per entity only.
+  uint32 rate_bytes_per_s = 3;
+  // Nothing crosses the link.
+  bool cut = 4;
+}
+
+// The link as this node has it set, and how much is waiting to be sent. On subscribe, when it
+// changes, and every second while anything is queued.
+message LinkStatus {
+  LinkImpairment impairment = 1;
+  uint32 queued = 2;
 }

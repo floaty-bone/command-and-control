@@ -28,6 +28,8 @@ export interface NodePicture {
   nodeOffline: boolean
   /** Other nodes in the mesh, as the node the browser talks to sees them. */
   peers: Peer[]
+  /** The mesh link as the node has it set. */
+  link: Link
   /** The first snapshot has arrived, so what the node holds is known. */
   ready: boolean
   /** For requests; null until the page has made one. */
@@ -40,6 +42,14 @@ export interface Peer {
   role: string
   up: boolean
 }
+
+/** The mesh link: the harness's setting and how much is waiting to be sent. */
+export interface Link {
+  impairment: { loss: number; latencyMs: number; rateBytesPerS: number; cut: boolean }
+  queued: number
+}
+
+const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0 }
 
 const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:7070/api`
 
@@ -62,6 +72,7 @@ const EMPTY: NodePicture = {
   alerts: [],
   nodeOffline: false,
   peers: [],
+  link: NO_LINK,
   ready: false,
   client: null,
 }
@@ -77,6 +88,7 @@ export function useNodePicture(): NodePicture {
     const tasks = new Map<string, Task>()
     const alerts = new Map<string, Alert>()
     const peers = new Map<string, Peer>()
+    let link = NO_LINK
     let dirty = true
     // Which collections changed since the last flush. An array whose contents haven't changed keeps
     // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
@@ -99,6 +111,7 @@ export function useNodePicture(): NodePicture {
         alerts: c.alerts ? [...alerts.values()] : p.alerts,
         nodeOffline,
         peers: [...peers.values()],
+        link,
         ready,
         client,
       }))
@@ -143,6 +156,14 @@ export function useNodePicture(): NodePicture {
       if (type === EventType.DELETED) alerts.delete(a.alertId)
       else alerts.set(a.alertId, protoToAlert(a))
       changed.alerts = true
+      dirty = true
+    }
+    client.onLink = (l) => {
+      const i = l.impairment
+      link = {
+        impairment: { loss: i?.loss ?? 0, latencyMs: i?.latencyMs ?? 0, rateBytesPerS: i?.rateBytesPerS ?? 0, cut: i?.cut ?? false },
+        queued: l.queued,
+      }
       dirty = true
     }
     client.onPeer = (p) => {

@@ -33,7 +33,7 @@ const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks, zones, alerts, nodeOffline, peers, client } = useNodePicture()
+  const { time, assets, tasks, tracks, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
   // The node's own refusal of a request (role, validation), until the next selection.
   const [notice, setNotice] = useState<string | null>(null)
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
@@ -354,6 +354,8 @@ export default function App() {
         linksDown={linksDown(assets)}
         nodeOffline={nodeOffline}
         peers={peers}
+        link={link}
+        onSetLink={(impairment) => act({ case: 'setLinkImpairment', value: { impairment } })}
         onOpenAlerts={() => selectRailTab('alerts')}
       />
       <main

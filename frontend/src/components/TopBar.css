@@ -38,3 +38,54 @@
   flex: none;
   display: block;
 }
+
+/* The node badge and the link popover hanging from it. */
+.topbar__link {
+  position: relative;
+  display: inline-flex;
+}
+
+.link-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 100;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
+  font-size: 12px;
+  animation: link-popover-in 0.14s ease-out;
+}
+
+.link-popover__peers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.link-popover__peers li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+}
+.link-popover__peers li > :last-child {
+  margin-left: auto;
+}
+
+.link-popover__muted {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes link-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}

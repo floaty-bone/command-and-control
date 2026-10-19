@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::node::{Event, Node};
+use crate::pb::LinkStatus;
 use crate::pb::{
     Accepted, AlertEvent, ClientMessage, ClientRole, Entity, EntityEvent, EventType, Heartbeat,
     PeerEvent, Rejected, ServerMessage, Subscribe, TaskEvent, Welcome, client_message::Body,
@@ -146,6 +147,10 @@ impl Sub {
         for (node_id, (role, up)) in &st.peers {
             out.push(peer_event(node_id, role, *up));
         }
+        out.push(server_message::Body::LinkStatus(LinkStatus {
+            impairment: Some(st.link),
+            queued: 0,
+        }));
         if self.tasks {
             for task in st.tasks.all() {
                 out.push(server_message::Body::TaskEvent(TaskEvent {
@@ -209,6 +214,7 @@ impl Sub {
                 }));
             }
             Event::Peer { node_id, role, up } => out.push(peer_event(node_id, role, *up)),
+            Event::Link(status) => out.push(server_message::Body::LinkStatus(*status)),
             _ => {}
         }
         out

@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use prost::Message as _;
-use tokio::sync::Mutex;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Mutex, Notify};
 
+use crate::impair::{Outbox, Tier};
 use crate::node::Node;
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
@@ -51,6 +52,10 @@ pub struct Mesh {
     config: MeshConfig,
     peers: Mutex<HashMap<String, Peer>>,
     closed: AtomicBool,
+    /// What waits to be sent, and the link's impairment.
+    outbox: Outbox,
+    /// Wakes the sender when something is queued.
+    wake: Notify,
 }
 
 fn json_list(items: &[String]) -> String {
@@ -79,6 +84,8 @@ impl Mesh {
             config,
             peers: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            outbox: Outbox::new(),
+            wake: Notify::new(),
         });
 
         let m = mesh.clone();
@@ -119,6 +126,16 @@ impl Mesh {
             }
         });
         let m = mesh.clone();
+        tokio::spawn(async move { m.drain().await });
+        let m = mesh.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            while !m.closed.load(Ordering::Relaxed) {
+                tick.tick().await;
+                m.node.set_queued(m.outbox.len() as u32).await;
+            }
+        });
+        let m = mesh.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(PRESENCE_EVERY);
             while !m.closed.load(Ordering::Relaxed) {
@@ -143,19 +160,67 @@ impl Mesh {
         format!("c2/{}/{rest}", self.config.group)
     }
 
-    /// Wraps `body` with this node's id and clock and puts it on `key`.
+    /// Wraps `body` with this node's id and clock and queues it for `key`. The harness's link
+    /// setting skips the queue and the impairment, or a cut link could never be healed.
     async fn send(&self, rest: &str, body: PeerBody) {
         if self.closed.load(Ordering::Relaxed) {
             return;
         }
+        let tier = match &body {
+            PeerBody::Impairment(_) => None,
+            PeerBody::Presence(_) | PeerBody::Task(_) => Some(Tier::Command),
+            PeerBody::Alert(_) => Some(Tier::Alert),
+            PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
+                Some(Tier::Ephemeral)
+            }
+            _ => Some(Tier::Durable),
+        };
         let time = self.node.state.lock().await.clock.now();
         let msg = PeerMessage {
             origin_node: self.node.node_id.clone(),
             time: Some(time),
             body: Some(body),
         };
-        if let Err(e) = self.session.put(self.key(rest), msg.encode_to_vec()).await {
+        let (key, bytes) = (self.key(rest), msg.encode_to_vec());
+        match tier {
+            Some(tier) => {
+                self.outbox.push(tier, key, bytes);
+                self.wake.notify_one();
+            }
+            None => self.put(key, bytes).await,
+        }
+    }
+
+    async fn put(&self, key: String, bytes: Vec<u8>) {
+        if let Err(e) = self.session.put(key, bytes).await {
             tracing::warn!(error = %e, "could not send to the mesh");
+        }
+    }
+
+    /// Sends what is queued, highest priority first, through the link's impairment.
+    async fn drain(self: Arc<Self>) {
+        while !self.closed.load(Ordering::Relaxed) {
+            let Some((key, bytes)) = self.outbox.pop() else {
+                self.wake.notified().await;
+                continue;
+            };
+            let link = self.outbox.impairment();
+            let airtime = self.outbox.airtime(bytes.len());
+            if link.cut || self.outbox.lost() {
+                // Lost in the air: it still took its airtime.
+            } else if link.latency_ms > 0 {
+                let m = self.clone();
+                let delay = Duration::from_millis(u64::from(link.latency_ms));
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    m.put(key, bytes).await;
+                });
+            } else {
+                self.put(key, bytes).await;
+            }
+            if !airtime.is_zero() {
+                tokio::time::sleep(airtime).await;
+            }
         }
     }
 
@@ -166,9 +231,12 @@ impl Mesh {
             let peers = self.peers.lock().await;
             peers.get(home).is_none_or(|p| !p.up)
         };
-        if known_down || self.closed.load(Ordering::Relaxed) {
+        let link = self.outbox.impairment();
+        if known_down || link.cut || self.closed.load(Ordering::Relaxed) {
             return Err(unreachable());
         }
+        // There and back. Commands are never dropped, only delayed.
+        tokio::time::sleep(Duration::from_millis(2 * u64::from(link.latency_ms))).await;
         let cmd = PeerCommand {
             owner: owner.to_string(),
             request: Some(ClientMessage {
@@ -237,6 +305,10 @@ impl Mesh {
             PeerBody::Correction(c) => format!("dur/correction/{}", c.entity_id),
             PeerBody::Task(t) => format!("dur/task/{}", t.task_id),
             PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
+            PeerBody::Impairment(link) => {
+                self.outbox.set_impairment(*link);
+                "link".to_string()
+            }
             PeerBody::Presence(_) => return,
         };
         self.send(&rest, body).await;
@@ -264,6 +336,11 @@ impl Mesh {
     async fn receive(&self, msg: PeerMessage) {
         let origin = msg.origin_node;
         if origin == self.node.node_id {
+            return;
+        }
+        if let Some(PeerBody::Impairment(link)) = &msg.body {
+            self.outbox.set_impairment(*link);
+        } else if self.outbox.impairment().cut {
             return;
         }
         if let Some(t) = &msg.time {

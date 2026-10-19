@@ -11,6 +11,7 @@ use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
+use c2_node::pb::{LinkImpairment, SetLinkImpairment};
 
 use c2_node::mesh::{Mesh, MeshConfig};
 use c2_node::node::{Event, Node};
@@ -298,4 +299,52 @@ async fn what_operators_make_reaches_a_node_that_was_away() {
     assert_eq!(owner, "ops-1/browser");
     let kept = a2.state.lock().await.store.all_corrections();
     assert_eq!(kept.len(), 1);
+}
+
+fn set_link(link: LinkImpairment) -> Body {
+    Body::SetLinkImpairment(SetLinkImpairment {
+        impairment: Some(link),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_link_heals_and_a_slow_one_still_carries_orders() {
+    let (a, _ma) = node("asset-1", "asset", 17497, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17498, &[17497]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&b, "alpha-1").await.is_some()).await);
+
+    // The setting reaches the other node, and with it cut, each sees the other go down.
+    let cut = LinkImpairment {
+        cut: true,
+        ..Default::default()
+    };
+    b.apply(Operator, "ops-1/browser", set_link(cut))
+        .await
+        .unwrap();
+    assert!(eventually(3, async || a.state.lock().await.link.cut).await);
+    assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
+    let refused = b.apply(Operator, "ops-1/browser", hold()).await;
+    assert_eq!(refused.unwrap_err(), "asset-1 is unreachable");
+
+    // Healed onto a 9.6 kbps radio: back up, and an order still goes through at once.
+    let radio = LinkImpairment {
+        rate_bytes_per_s: 1200,
+        latency_ms: 150,
+        ..Default::default()
+    };
+    b.apply(Operator, "ops-1/browser", set_link(radio))
+        .await
+        .unwrap();
+    assert!(eventually(10, async || peer_up(&b, "asset-1").await).await);
+    let started = tokio::time::Instant::now();
+    b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
