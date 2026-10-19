@@ -28,7 +28,9 @@ function describe(link: Link): string {
   if (i.latencyMs > 0) parts.push(`${i.latencyMs} ms`)
   if (i.loss > 0) parts.push(`${Math.round(i.loss * 100)}% loss`)
   if (link.queued > 0) parts.push(`${link.queued} queued`)
-  return parts.length > 0 ? parts.join(' · ') : 'Full speed'
+  if (parts.length === 0) parts.push('Full speed')
+  parts.push(link.syncing > 0 ? `Syncing ${link.syncing}` : 'In sync')
+  return parts.join(' · ')
 }
 
 interface Props {

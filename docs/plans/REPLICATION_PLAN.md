@@ -27,7 +27,7 @@ updated.
 
 ## Steps
 
-### Step 1 — Digests instead of a full resend
+### Step 1 — Digests instead of a full resend ✅
 
 - `PeerMessage` gains `Digest { kind, entries: [(id, Hlc)] }` and `Want { kind, ids }`. On peer up and every 30 s,
   each node sends a digest per durable kind (zones and other no-expiry entities, corrections, tasks, alerts). The
@@ -38,6 +38,20 @@ updated.
 
 *Visible:* the link popover shows **"In sync"**, or **"Syncing 12"** while records are moving. Test: two nodes with
 divergent stores converge, and only the differing records are sent.
+
+*As built:* `Node::records` lists every durable record a node holds, whoever owns it: no-expiry
+entities, corrections, tasks (stamped by `status_version`) and alerts (stamped by raised or cleared time, with the
+acknowledgement as the logical part). Each record carries its owning node. On peer up, on a healed cut, after a
+lag on the replicate channel, and every 30 s, `Mesh::sync_with` sends each peer one `Digest` per kind on
+`sync/<peer>`. The peer answers with a `Want` for whatever it lacks or holds older, skipping records it owns
+itself, and the sender pushes those records. A record passed on for another node carries `record_owner`. The
+receiver now checks ownership against that, not the sender, so store-and-forward works and still keeps a single
+writer. Phase 3's full resend (`Node::owned`, `Mesh::resync`) is gone. `LinkStatus.syncing` counts records asked
+for and not yet arrived (dropped after 15 s), and the popover ends its line with "In sync" or "Syncing N".
+**Known gap:** a deleted zone can come back from a peer that still holds it, because there are no tombstones yet.
+Step 3's zone delete stamps fix it. Test: `digests_send_only_what_differs` takes a node off the mesh with its
+store, changes 2 of 11 zones, and checks that exactly 2 records are sent when it rejoins. `two_nodes_see_each_other…`
+now skips link events before the first peer event. Live: `sim:smoke` and `sim:partition --seconds 20` pass.
 
 ### Step 2 — A third node, through a relay
 

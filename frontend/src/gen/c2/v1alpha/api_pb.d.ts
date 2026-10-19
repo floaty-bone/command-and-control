@@ -648,6 +648,13 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
    * @generated from field: uint32 queued = 2;
    */
   queued: number;
+
+  /**
+   * Records asked of peers by anti-entropy and not yet arrived.
+   *
+   * @generated from field: uint32 syncing = 3;
+   */
+  syncing: number;
 };
 
 /**

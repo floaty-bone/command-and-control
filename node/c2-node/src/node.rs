@@ -18,8 +18,8 @@ use crate::db::Db;
 use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
-    Alert, ClientRole, ConnectionStatus, Entity, LinkImpairment, LinkStatus, PeerCorrection,
-    PeerDelete, PeerEntity, Provenance, Template, client_message::Body as Request,
+    Alert, ClientRole, ConnectionStatus, Entity, Hlc, LinkImpairment, LinkStatus, PeerCorrection,
+    PeerDelete, PeerEntity, Provenance, RecordKind, Template, client_message::Body as Request,
     peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
@@ -96,6 +96,8 @@ pub struct Node {
     pub mesh: OnceLock<Arc<Mesh>>,
     /// Messages waiting to go out to the mesh, as the mesh last reported.
     pub queued: AtomicU32,
+    /// Records asked of peers and not yet arrived.
+    pub syncing: AtomicU32,
 }
 
 impl Node {
@@ -155,6 +157,7 @@ impl Node {
             replicate,
             mesh: OnceLock::new(),
             queued: AtomicU32::new(0),
+            syncing: AtomicU32::new(0),
         })
     }
 
@@ -197,6 +200,7 @@ impl Node {
         for mut event in done.events {
             if let Event::Link(status) = &mut event {
                 status.queued = self.queued.load(Ordering::Relaxed);
+                status.syncing = self.syncing.load(Ordering::Relaxed);
             }
             // No receivers is fine.
             let _ = self.events.send(Arc::new(event));
@@ -207,14 +211,18 @@ impl Node {
         Ok(done.id)
     }
 
-    /// Applies what a peer sent: something it owns. Refused quietly if it doesn't own it or it
-    /// is older than what this node holds; peers resend everything current when they reconnect.
-    pub async fn apply_peer(&self, origin: &str, body: PeerBody) {
+    /// Applies a record from the mesh, owned by `home` (the sender, or the node it was passed on
+    /// from). Refused quietly if it isn't `home`'s to write, is this node's own, or is older than
+    /// what this node holds; anti-entropy brings whatever is missed.
+    pub async fn apply_peer(&self, home: &str, body: PeerBody) {
+        if home == self.node_id {
+            return;
+        }
         let mut st = self.state.lock().await;
-        let done = match st.handle_peer(origin, body) {
+        let done = match st.handle_peer(home, body) {
             Ok(done) => done,
             Err(why) => {
-                tracing::debug!(peer = %origin, why, "peer update refused");
+                tracing::debug!(home, why, "peer record refused");
                 return;
             }
         };
@@ -224,37 +232,70 @@ impl Node {
         }
     }
 
-    /// Everything this node owns, as it would send it: what a peer that just came up is sent.
-    pub async fn owned(&self) -> Vec<PeerBody> {
+    /// Every durable record this node holds, whoever owns it: what anti-entropy compares.
+    /// Positions aren't here; their owners republish them.
+    pub async fn records(&self) -> Vec<Record> {
         let st = self.state.lock().await;
+        let me = self.node_id.as_str();
+        let stamp_of = |p: Option<&Provenance>| {
+            p.and_then(|p| p.source_update_time.clone())
+                .unwrap_or_default()
+        };
         let mut out = Vec::new();
         for (owner, entity) in st.store.all_published() {
-            if is_local(&self.node_id, owner) {
-                out.push(PeerBody::Entity(PeerEntity {
-                    owner: owner_key(&self.node_id, owner),
+            if !entity.no_expiry {
+                continue;
+            }
+            let owner = owner_key(me, owner);
+            out.push(Record {
+                kind: RecordKind::Entity,
+                id: entity.entity_id.clone(),
+                stamp: stamp_of(entity.provenance.as_ref()),
+                home: node_of(&owner).to_string(),
+                body: PeerBody::Entity(PeerEntity {
+                    owner,
                     entity: Some(entity.clone()),
-                }));
-            }
-        }
-        for task in st.tasks.all() {
-            if st.task_home(&self.node_id, &task).is_none() {
-                out.push(PeerBody::Task(task));
-            }
+                }),
+            });
         }
         for (entity_id, field_path, value, by) in st.store.all_corrections() {
-            if by.source_node_id == self.node_id {
-                out.push(PeerBody::Correction(PeerCorrection {
+            out.push(Record {
+                kind: RecordKind::Correction,
+                id: format!("{entity_id}|{field_path}"),
+                stamp: stamp_of(Some(&by)),
+                home: by.source_node_id.clone(),
+                body: PeerBody::Correction(PeerCorrection {
                     entity_id,
                     field_path,
                     value: Some(value),
                     provenance: Some(by),
-                }));
-            }
+                }),
+            });
+        }
+        for task in st.tasks.all() {
+            out.push(Record {
+                kind: RecordKind::Task,
+                id: task.task_id.clone(),
+                stamp: Hlc {
+                    physical_ms: task.status_version,
+                    ..Default::default()
+                },
+                home: st.task_home(me, &task).unwrap_or_else(|| me.to_string()),
+                body: PeerBody::Task(task),
+            });
         }
         for alert in st.alerts.all() {
-            if !st.homes.contains_key(&alert.alert_id) {
-                out.push(PeerBody::Alert(alert));
-            }
+            out.push(Record {
+                kind: RecordKind::Alert,
+                id: alert.alert_id.clone(),
+                stamp: alert_stamp(&alert),
+                home: st
+                    .homes
+                    .get(&alert.alert_id)
+                    .cloned()
+                    .unwrap_or_else(|| me.to_string()),
+                body: PeerBody::Alert(alert),
+            });
         }
         out
     }
@@ -275,7 +316,19 @@ impl Node {
         LinkStatus {
             impairment: Some(st.link),
             queued: self.queued.load(Ordering::Relaxed),
+            syncing: self.syncing.load(Ordering::Relaxed),
         }
+    }
+
+    /// Notes how many records anti-entropy is waiting for, telling subscribers if it changed.
+    pub async fn set_syncing(&self, n: u32) {
+        if self.syncing.swap(n, Ordering::Relaxed) == n {
+            return;
+        }
+        let st = self.state.lock().await;
+        let _ = self
+            .events
+            .send(Arc::new(Event::Link(self.link_status(&st))));
     }
 
     /// Notes how much is waiting to go out, telling subscribers if it changed.
@@ -431,7 +484,7 @@ impl State {
                 self.outbound.push(PeerBody::Impairment(link));
                 let status = LinkStatus {
                     impairment: Some(link),
-                    queued: 0,
+                    ..Default::default()
                 };
                 Ok(Outcome::new("", vec![Event::Link(status)]))
             }
@@ -493,12 +546,8 @@ impl State {
         }
     }
 
-    fn handle_peer(&mut self, origin: &str, body: PeerBody) -> Result<Outcome, &'static str> {
-        let owns = |owner: &str| {
-            owner
-                .strip_prefix(origin)
-                .is_some_and(|r| r.starts_with('/'))
-        };
+    fn handle_peer(&mut self, home: &str, body: PeerBody) -> Result<Outcome, &'static str> {
+        let owns = |owner: &str| node_of(owner) == home;
         match body {
             PeerBody::Entity(p) => {
                 let entity = p.entity.ok_or("no entity")?;
@@ -533,14 +582,14 @@ impl State {
             PeerBody::Task(task) => {
                 let id = task.task_id.clone();
                 let change = self.tasks.mirror(task).ok_or("not newer")?;
-                self.homes.insert(id.clone(), origin.to_string());
+                self.homes.insert(id.clone(), home.to_string());
                 Ok(Outcome::new(id, vec![Event::Task(change)]))
             }
             PeerBody::Correction(c) => {
                 let value = c.value.ok_or("no value")?;
                 let by = c.provenance.ok_or("no provenance")?;
-                if by.source_node_id != origin {
-                    return Err("not the origin's correction");
+                if by.source_node_id != home {
+                    return Err("not the home node's correction");
                 }
                 if let Some(t) = &by.source_update_time {
                     self.clock.observe(t);
@@ -558,7 +607,7 @@ impl State {
             }
             PeerBody::Alert(alert) => {
                 let id = alert.alert_id.clone();
-                self.homes.insert(id.clone(), origin.to_string());
+                self.homes.insert(id.clone(), home.to_string());
                 let (alert, created) = self.alerts.publish(alert);
                 let mut done = Outcome::new(id, vec![Event::Alert { alert, created }]);
                 done.dropped_alerts = self.alerts.drain_dropped();
@@ -568,11 +617,11 @@ impl State {
                 self.link = link;
                 let status = LinkStatus {
                     impairment: Some(link),
-                    queued: 0,
+                    ..Default::default()
                 };
                 Ok(Outcome::new("", vec![Event::Link(status)]))
             }
-            PeerBody::Presence(_) => Err("not a record"),
+            PeerBody::Presence(_) | PeerBody::Digest(_) | PeerBody::Want(_) => Err("not a record"),
         }
     }
 
@@ -634,6 +683,37 @@ pub fn is_local(node_id: &str, owner: &str) -> bool {
         || owner
             .strip_prefix(node_id)
             .is_some_and(|r| r.starts_with('/'))
+}
+
+/// A durable record as anti-entropy sees it: what it is, how new, whose, and the record itself.
+#[derive(Debug, Clone)]
+pub struct Record {
+    pub kind: RecordKind,
+    pub id: String,
+    pub stamp: Hlc,
+    /// The node that owns it.
+    pub home: String,
+    pub body: PeerBody,
+}
+
+/// How far an alert has got: raised, then cleared, and acknowledged on top. Alerts carry no
+/// version, and only move forward through these.
+fn alert_stamp(a: &Alert) -> Hlc {
+    let ms = |t: &Option<prost_types::Timestamp>| {
+        t.as_ref()
+            .map(|t| (t.seconds * 1000 + i64::from(t.nanos) / 1_000_000).max(0) as u64)
+            .unwrap_or(0)
+    };
+    Hlc {
+        physical_ms: ms(&a.cleared_time).max(ms(&a.raised_time)),
+        logical: u32::from(a.acknowledged),
+        ..Default::default()
+    }
+}
+
+/// The node an owner key belongs to: "asset-1" for "asset-1/sim".
+pub fn node_of(owner: &str) -> &str {
+    owner.split('/').next().unwrap_or(owner)
 }
 
 /// The owner as the mesh knows it: "<node>/<client>".

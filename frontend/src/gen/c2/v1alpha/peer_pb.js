@@ -2,7 +2,7 @@
 // @generated from file c2/v1alpha/peer.proto (package c2.v1alpha, syntax proto3)
 /* eslint-disable */
 
-import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, tsEnum } from "@bufbuild/protobuf/codegenv2";
 import { file_c2_v1alpha_alert } from "./alert_pb";
 import { file_c2_v1alpha_api } from "./api_pb";
 import { file_c2_v1alpha_common } from "./common_pb";
@@ -13,7 +13,7 @@ import { file_c2_v1alpha_task } from "./task_pb";
  * Describes the file c2/v1alpha/peer.proto.
  */
 export const file_c2_v1alpha_peer = /*@__PURE__*/
-  fileDesc("ChVjMi92MWFscGhhL3BlZXIucHJvdG8SCmMyLnYxYWxwaGEi9QIKC1BlZXJNZXNzYWdlEhMKC29yaWdpbl9ub2RlGAEgASgJEh0KBHRpbWUYAiABKAsyDy5jMi52MWFscGhhLkhsYxIsCghwcmVzZW5jZRgDIAEoCzIYLmMyLnYxYWxwaGEuTm9kZVByZXNlbmNlSAASKAoGZW50aXR5GAQgASgLMhYuYzIudjFhbHBoYS5QZWVyRW50aXR5SAASKAoGZGVsZXRlGAUgASgLMhYuYzIudjFhbHBoYS5QZWVyRGVsZXRlSAASMAoKY29ycmVjdGlvbhgGIAEoCzIaLmMyLnYxYWxwaGEuUGVlckNvcnJlY3Rpb25IABIgCgR0YXNrGAcgASgLMhAuYzIudjFhbHBoYS5UYXNrSAASIgoFYWxlcnQYCCABKAsyES5jMi52MWFscGhhLkFsZXJ0SAASMAoKaW1wYWlybWVudBgJIAEoCzIaLmMyLnYxYWxwaGEuTGlua0ltcGFpcm1lbnRIAEIGCgRib2R5IjIKDE5vZGVQcmVzZW5jZRIMCgRyb2xlGAEgASgJEhQKDGVudGl0eV9jb3VudBgCIAEoDSI/CgpQZWVyRW50aXR5Eg0KBW93bmVyGAEgASgJEiIKBmVudGl0eRgCIAEoCzISLmMyLnYxYWxwaGEuRW50aXR5Ii4KClBlZXJEZWxldGUSDQoFb3duZXIYASABKAkSEQoJZW50aXR5X2lkGAIgASgJIoYBCg5QZWVyQ29ycmVjdGlvbhIRCgllbnRpdHlfaWQYASABKAkSEgoKZmllbGRfcGF0aBgCIAEoCRIhCgV2YWx1ZRgDIAEoCzISLmMyLnYxYWxwaGEuRW50aXR5EioKCnByb3ZlbmFuY2UYBCABKAsyFi5jMi52MWFscGhhLlByb3ZlbmFuY2UiSAoLUGVlckNvbW1hbmQSDQoFb3duZXIYASABKAkSKgoHcmVxdWVzdBgCIAEoCzIZLmMyLnYxYWxwaGEuQ2xpZW50TWVzc2FnZWIGcHJvdG8z", [file_c2_v1alpha_alert, file_c2_v1alpha_api, file_c2_v1alpha_common, file_c2_v1alpha_entity, file_c2_v1alpha_task]);
+  fileDesc("ChVjMi92MWFscGhhL3BlZXIucHJvdG8SCmMyLnYxYWxwaGEi0wMKC1BlZXJNZXNzYWdlEhMKC29yaWdpbl9ub2RlGAEgASgJEh0KBHRpbWUYAiABKAsyDy5jMi52MWFscGhhLkhsYxIsCghwcmVzZW5jZRgDIAEoCzIYLmMyLnYxYWxwaGEuTm9kZVByZXNlbmNlSAASKAoGZW50aXR5GAQgASgLMhYuYzIudjFhbHBoYS5QZWVyRW50aXR5SAASKAoGZGVsZXRlGAUgASgLMhYuYzIudjFhbHBoYS5QZWVyRGVsZXRlSAASMAoKY29ycmVjdGlvbhgGIAEoCzIaLmMyLnYxYWxwaGEuUGVlckNvcnJlY3Rpb25IABIgCgR0YXNrGAcgASgLMhAuYzIudjFhbHBoYS5UYXNrSAASIgoFYWxlcnQYCCABKAsyES5jMi52MWFscGhhLkFsZXJ0SAASMAoKaW1wYWlybWVudBgJIAEoCzIaLmMyLnYxYWxwaGEuTGlua0ltcGFpcm1lbnRIABIkCgZkaWdlc3QYCiABKAsyEi5jMi52MWFscGhhLkRpZ2VzdEgAEiAKBHdhbnQYCyABKAsyEC5jMi52MWFscGhhLldhbnRIABIUCgxyZWNvcmRfb3duZXIYDCABKAlCBgoEYm9keSIyCgxOb2RlUHJlc2VuY2USDAoEcm9sZRgBIAEoCRIUCgxlbnRpdHlfY291bnQYAiABKA0iPwoKUGVlckVudGl0eRINCgVvd25lchgBIAEoCRIiCgZlbnRpdHkYAiABKAsyEi5jMi52MWFscGhhLkVudGl0eSIuCgpQZWVyRGVsZXRlEg0KBW93bmVyGAEgASgJEhEKCWVudGl0eV9pZBgCIAEoCSKGAQoOUGVlckNvcnJlY3Rpb24SEQoJZW50aXR5X2lkGAEgASgJEhIKCmZpZWxkX3BhdGgYAiABKAkSIQoFdmFsdWUYAyABKAsyEi5jMi52MWFscGhhLkVudGl0eRIqCgpwcm92ZW5hbmNlGAQgASgLMhYuYzIudjFhbHBoYS5Qcm92ZW5hbmNlIkgKC1BlZXJDb21tYW5kEg0KBW93bmVyGAEgASgJEioKB3JlcXVlc3QYAiABKAsyGS5jMi52MWFscGhhLkNsaWVudE1lc3NhZ2UiaQoGRGlnZXN0Eg8KB3RvX25vZGUYASABKAkSJAoEa2luZBgCIAEoDjIWLmMyLnYxYWxwaGEuUmVjb3JkS2luZBIoCgdlbnRyaWVzGAMgAygLMhcuYzIudjFhbHBoYS5EaWdlc3RFbnRyeSJNCgtEaWdlc3RFbnRyeRIKCgJpZBgBIAEoCRIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjEhIKCm93bmVyX25vZGUYAyABKAkiSgoEV2FudBIPCgd0b19ub2RlGAEgASgJEiQKBGtpbmQYAiABKA4yFi5jMi52MWFscGhhLlJlY29yZEtpbmQSCwoDaWRzGAMgAygJKooBCgpSZWNvcmRLaW5kEhsKF1JFQ09SRF9LSU5EX1VOU1BFQ0lGSUVEEAASFgoSUkVDT1JEX0tJTkRfRU5USVRZEAESGgoWUkVDT1JEX0tJTkRfQ09SUkVDVElPThACEhQKEFJFQ09SRF9LSU5EX1RBU0sQAxIVChFSRUNPUkRfS0lORF9BTEVSVBAEYgZwcm90bzM", [file_c2_v1alpha_alert, file_c2_v1alpha_api, file_c2_v1alpha_common, file_c2_v1alpha_entity, file_c2_v1alpha_task]);
 
 /**
  * Describes the message c2.v1alpha.PeerMessage.
@@ -56,4 +56,39 @@ export const PeerCorrectionSchema = /*@__PURE__*/
  */
 export const PeerCommandSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_peer, 5);
+
+/**
+ * Describes the message c2.v1alpha.Digest.
+ * Use `create(DigestSchema)` to create a new message.
+ */
+export const DigestSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_peer, 6);
+
+/**
+ * Describes the message c2.v1alpha.DigestEntry.
+ * Use `create(DigestEntrySchema)` to create a new message.
+ */
+export const DigestEntrySchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_peer, 7);
+
+/**
+ * Describes the message c2.v1alpha.Want.
+ * Use `create(WantSchema)` to create a new message.
+ */
+export const WantSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_peer, 8);
+
+/**
+ * Describes the enum c2.v1alpha.RecordKind.
+ */
+export const RecordKindSchema = /*@__PURE__*/
+  enumDesc(file_c2_v1alpha_peer, 0);
+
+/**
+ * A kind of durable record, as anti-entropy exchanges them.
+ *
+ * @generated from enum c2.v1alpha.RecordKind
+ */
+export const RecordKind = /*@__PURE__*/
+  tsEnum(RecordKindSchema);
 

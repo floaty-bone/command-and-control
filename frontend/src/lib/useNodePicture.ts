@@ -47,9 +47,11 @@ export interface Peer {
 export interface Link {
   impairment: { loss: number; latencyMs: number; rateBytesPerS: number; cut: boolean }
   queued: number
+  /** Records asked of peers by anti-entropy and not yet arrived. */
+  syncing: number
 }
 
-const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0 }
+const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0 }
 
 const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:7070/api`
 
@@ -163,6 +165,7 @@ export function useNodePicture(): NodePicture {
       link = {
         impairment: { loss: i?.loss ?? 0, latencyMs: i?.latencyMs ?? 0, rateBytesPerS: i?.rateBytesPerS ?? 0, cut: i?.cut ?? false },
         queued: l.queued,
+        syncing: l.syncing,
       }
       dirty = true
     }

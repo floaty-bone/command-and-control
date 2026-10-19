@@ -25,7 +25,12 @@ message PeerMessage {
     Alert alert = 8;
     // The harness's link setting, passed to every node. Not itself impaired.
     LinkImpairment impairment = 9;
+    Digest digest = 10;
+    Want want = 11;
   }
+  // The node that owns the record carried, which is not the sender when a record is passed on.
+  // Empty means the sender.
+  string record_owner = 12;
 }
 
 // Every 2 seconds. A peer not heard from for 6 seconds is down.
@@ -60,4 +65,38 @@ message PeerCommand {
   // Who asked, "<node>/<client>".
   string owner = 1;
   ClientMessage request = 2;
+}
+
+// A kind of durable record, as anti-entropy exchanges them.
+enum RecordKind {
+  RECORD_KIND_UNSPECIFIED = 0;
+  // Entities that don't expire, such as zones.
+  RECORD_KIND_ENTITY = 1;
+  RECORD_KIND_CORRECTION = 2;
+  RECORD_KIND_TASK = 3;
+  RECORD_KIND_ALERT = 4;
+}
+
+// What one node holds of one kind: the receiver asks for whatever it lacks or holds older.
+message Digest {
+  // The peer this is for; others ignore it.
+  string to_node = 1;
+  RecordKind kind = 2;
+  repeated DigestEntry entries = 3;
+}
+
+message DigestEntry {
+  // A correction's id is "<entity id>|<field path>".
+  string id = 1;
+  // How new the record is: its provenance stamp, or for a task its status version.
+  Hlc stamp = 2;
+  // The node that owns the record. A node never asks for its own records back.
+  string owner_node = 3;
+}
+
+// The records a node asks a peer for, after reading its digest.
+message Want {
+  string to_node = 1;
+  RecordKind kind = 2;
+  repeated string ids = 3;
 }

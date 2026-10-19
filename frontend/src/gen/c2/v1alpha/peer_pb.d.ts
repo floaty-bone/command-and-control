@@ -2,7 +2,7 @@
 // @generated from file c2/v1alpha/peer.proto (package c2.v1alpha, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { Hlc, Provenance } from "./common_pb";
 import type { Task } from "./task_pb";
@@ -80,7 +80,27 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: LinkImpairment;
     case: "impairment";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.Digest digest = 10;
+     */
+    value: Digest;
+    case: "digest";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.Want want = 11;
+     */
+    value: Want;
+    case: "want";
   } | { case: undefined; value?: undefined };
+
+  /**
+   * The node that owns the record carried, which is not the sender when a record is passed on.
+   * Empty means the sender.
+   *
+   * @generated from field: string record_owner = 12;
+   */
+  recordOwner: string;
 };
 
 /**
@@ -216,4 +236,133 @@ export declare type PeerCommand = Message<"c2.v1alpha.PeerCommand"> & {
  * Use `create(PeerCommandSchema)` to create a new message.
  */
 export declare const PeerCommandSchema: GenMessage<PeerCommand>;
+
+/**
+ * What one node holds of one kind: the receiver asks for whatever it lacks or holds older.
+ *
+ * @generated from message c2.v1alpha.Digest
+ */
+export declare type Digest = Message<"c2.v1alpha.Digest"> & {
+  /**
+   * The peer this is for; others ignore it.
+   *
+   * @generated from field: string to_node = 1;
+   */
+  toNode: string;
+
+  /**
+   * @generated from field: c2.v1alpha.RecordKind kind = 2;
+   */
+  kind: RecordKind;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.DigestEntry entries = 3;
+   */
+  entries: DigestEntry[];
+};
+
+/**
+ * Describes the message c2.v1alpha.Digest.
+ * Use `create(DigestSchema)` to create a new message.
+ */
+export declare const DigestSchema: GenMessage<Digest>;
+
+/**
+ * @generated from message c2.v1alpha.DigestEntry
+ */
+export declare type DigestEntry = Message<"c2.v1alpha.DigestEntry"> & {
+  /**
+   * A correction's id is "<entity id>|<field path>".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * How new the record is: its provenance stamp, or for a task its status version.
+   *
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+
+  /**
+   * The node that owns the record. A node never asks for its own records back.
+   *
+   * @generated from field: string owner_node = 3;
+   */
+  ownerNode: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.DigestEntry.
+ * Use `create(DigestEntrySchema)` to create a new message.
+ */
+export declare const DigestEntrySchema: GenMessage<DigestEntry>;
+
+/**
+ * The records a node asks a peer for, after reading its digest.
+ *
+ * @generated from message c2.v1alpha.Want
+ */
+export declare type Want = Message<"c2.v1alpha.Want"> & {
+  /**
+   * @generated from field: string to_node = 1;
+   */
+  toNode: string;
+
+  /**
+   * @generated from field: c2.v1alpha.RecordKind kind = 2;
+   */
+  kind: RecordKind;
+
+  /**
+   * @generated from field: repeated string ids = 3;
+   */
+  ids: string[];
+};
+
+/**
+ * Describes the message c2.v1alpha.Want.
+ * Use `create(WantSchema)` to create a new message.
+ */
+export declare const WantSchema: GenMessage<Want>;
+
+/**
+ * A kind of durable record, as anti-entropy exchanges them.
+ *
+ * @generated from enum c2.v1alpha.RecordKind
+ */
+export enum RecordKind {
+  /**
+   * @generated from enum value: RECORD_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Entities that don't expire, such as zones.
+   *
+   * @generated from enum value: RECORD_KIND_ENTITY = 1;
+   */
+  ENTITY = 1,
+
+  /**
+   * @generated from enum value: RECORD_KIND_CORRECTION = 2;
+   */
+  CORRECTION = 2,
+
+  /**
+   * @generated from enum value: RECORD_KIND_TASK = 3;
+   */
+  TASK = 3,
+
+  /**
+   * @generated from enum value: RECORD_KIND_ALERT = 4;
+   */
+  ALERT = 4,
+}
+
+/**
+ * Describes the enum c2.v1alpha.RecordKind.
+ */
+export declare const RecordKindSchema: GenEnum<RecordKind>;
 

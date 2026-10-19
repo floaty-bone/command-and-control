@@ -149,7 +149,7 @@ impl Sub {
         }
         out.push(server_message::Body::LinkStatus(LinkStatus {
             impairment: Some(st.link),
-            queued: 0,
+            ..Default::default()
         }));
         if self.tasks {
             for task in st.tasks.all() {

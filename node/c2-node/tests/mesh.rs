@@ -16,6 +16,21 @@ use c2_node::pb::{LinkImpairment, SetLinkImpairment};
 use c2_node::mesh::{Mesh, MeshConfig};
 use c2_node::node::{Event, Node};
 
+/// A mesh for an existing node, so a test can take a node off the mesh and bring it back with
+/// its store intact.
+async fn mesh_for(node: &Arc<Node>, role: &str, port: u16, connect: &[u16]) -> Arc<Mesh> {
+    let config = MeshConfig {
+        group: "test".into(),
+        role: role.into(),
+        listen: vec![format!("tcp/127.0.0.1:{port}")],
+        connect: connect
+            .iter()
+            .map(|p| format!("tcp/127.0.0.1:{p}"))
+            .collect(),
+    };
+    Mesh::start(node.clone(), config).await.unwrap()
+}
+
 /// A node with a mesh. `port` is its Zenoh listen port; `connect` the ports it dials.
 async fn node(id: &str, role: &str, port: u16, connect: &[u16]) -> (Arc<Node>, Arc<Mesh>) {
     let node = Node::new(id);
@@ -57,10 +72,13 @@ async fn two_nodes_see_each_other_and_notice_one_going() {
 
     assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
     assert!(eventually(6, async || peer_up(&a, "ops-1").await).await);
-    let Event::Peer { role, up, .. } = &*events.recv().await.unwrap() else {
-        panic!("expected a peer event");
+    // The first peer event; link status events may come before it.
+    let first = loop {
+        if let Event::Peer { role, up, .. } = &*events.recv().await.unwrap() {
+            break (role.clone(), *up);
+        }
     };
-    assert_eq!((role.as_str(), *up), ("asset", true));
+    assert_eq!((first.0.as_str(), first.1), ("asset", true));
 
     mesh_a.close().await;
     assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
@@ -347,4 +365,51 @@ async fn a_cut_link_heals_and_a_slow_one_still_carries_orders() {
     let started = tokio::time::Instant::now();
     b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+fn zone(id: &str, name: &str) -> Entity {
+    Entity {
+        no_expiry: true,
+        ontology: Some(Ontology {
+            template: Template::Geo as i32,
+            ..Default::default()
+        }),
+        ..asset(id, name)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn digests_send_only_what_differs() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (a, ma) = node("ops-1", "operator", 17507, &[]).await;
+    for i in 0..10 {
+        let z = zone(&format!("z-{i}"), "SHARED");
+        a.apply(Operator, "ops-1/browser", publish(z))
+            .await
+            .unwrap();
+    }
+    let b = Node::new("asset-1");
+    let mb = mesh_for(&b, "asset", 17508, &[17507]).await;
+    assert!(eventually(10, async || b.state.lock().await.store.len() == 10).await);
+    assert_eq!(ma.sent_on_request.load(Relaxed), 10);
+
+    // B drops off, keeping its store; A renames one zone and adds one. B rejoins and is sent
+    // just those two.
+    mb.close().await;
+    assert!(eventually(10, async || !peer_up(&a, "asset-1").await).await);
+    a.apply(Operator, "ops-1/browser", publish(zone("z-3", "RENAMED")))
+        .await
+        .unwrap();
+    a.apply(Operator, "ops-1/browser", publish(zone("z-new", "NEW")))
+        .await
+        .unwrap();
+    let _mb2 = mesh_for(&b, "asset", 17509, &[17507]).await;
+    assert!(eventually(10, async || b.state.lock().await.store.len() == 11).await);
+    let renamed = async || {
+        get(&b, "z-3")
+            .await
+            .is_some_and(|(_, e)| e.aliases.unwrap().name == "RENAMED")
+    };
+    assert!(eventually(5, renamed).await);
+    assert_eq!(ma.sent_on_request.load(Relaxed), 12);
 }

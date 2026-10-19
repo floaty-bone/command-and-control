@@ -190,4 +190,6 @@ message LinkImpairment {
 message LinkStatus {
   LinkImpairment impairment = 1;
   uint32 queued = 2;
+  // Records asked of peers by anti-entropy and not yet arrived.
+  uint32 syncing = 3;
 }

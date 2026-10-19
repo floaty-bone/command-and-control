@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use prost::Message as _;
@@ -17,14 +17,19 @@ use crate::impair::{Outbox, Tier};
 use crate::node::Node;
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
-    Accepted, ClientMessage, ClientRole, NodePresence, PeerCommand, PeerMessage, Rejected,
-    ServerMessage, peer_message::Body as PeerBody, server_message,
+    Accepted, ClientMessage, ClientRole, Digest, DigestEntry, NodePresence, PeerCommand,
+    PeerMessage, RecordKind, Rejected, ServerMessage, Want, peer_message::Body as PeerBody,
+    server_message,
 };
 
 /// How often a node announces itself.
 pub const PRESENCE_EVERY: Duration = Duration::from_secs(2);
 /// How long a command waits for the owning node's answer.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often each node offers its peers a digest of what it holds.
+pub const SYNC_EVERY: Duration = Duration::from_secs(30);
+/// How long a record asked for may take to arrive before it stops counting as syncing.
+const WANT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a peer may be silent before it is down.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -56,6 +61,10 @@ pub struct Mesh {
     outbox: Outbox,
     /// Wakes the sender when something is queued.
     wake: Notify,
+    /// Records asked of peers and not yet arrived, by kind and id, with when they were asked.
+    wanted: Mutex<HashMap<(i32, String), Instant>>,
+    /// Records sent because a peer asked for them: what anti-entropy actually cost.
+    pub sent_on_request: AtomicU64,
 }
 
 fn json_list(items: &[String]) -> String {
@@ -86,6 +95,8 @@ impl Mesh {
             closed: AtomicBool::new(false),
             outbox: Outbox::new(),
             wake: Notify::new(),
+            wanted: Mutex::new(HashMap::new()),
+            sent_on_request: AtomicU64::new(0),
         });
 
         let m = mesh.clone();
@@ -119,8 +130,8 @@ impl Mesh {
             loop {
                 match own.recv().await {
                     Ok(body) => m.share((*body).clone()).await,
-                    // Fell behind: send everything current instead.
-                    Err(RecvError::Lagged(_)) => m.resync().await,
+                    // Fell behind: peers will ask for what they missed.
+                    Err(RecvError::Lagged(_)) => m.sync_with_all().await,
                     Err(RecvError::Closed) => break,
                 }
             }
@@ -133,15 +144,26 @@ impl Mesh {
             while !m.closed.load(Ordering::Relaxed) {
                 tick.tick().await;
                 m.node.set_queued(m.outbox.len() as u32).await;
+                let waiting = {
+                    let mut wanted = m.wanted.lock().await;
+                    wanted.retain(|_, asked| asked.elapsed() < WANT_TIMEOUT);
+                    wanted.len() as u32
+                };
+                m.node.set_syncing(waiting).await;
             }
         });
         let m = mesh.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(PRESENCE_EVERY);
+            let mut last_sync = Instant::now();
             while !m.closed.load(Ordering::Relaxed) {
                 tick.tick().await;
                 m.announce().await;
                 m.check_peers().await;
+                if last_sync.elapsed() >= SYNC_EVERY {
+                    last_sync = Instant::now();
+                    m.sync_with_all().await;
+                }
             }
         });
         tracing::info!(group = %mesh.config.group, role = %mesh.config.role, "mesh up");
@@ -162,7 +184,7 @@ impl Mesh {
 
     /// Wraps `body` with this node's id and clock and queues it for `key`. The harness's link
     /// setting skips the queue and the impairment, or a cut link could never be healed.
-    async fn send(&self, rest: &str, body: PeerBody) {
+    async fn send(&self, rest: &str, body: PeerBody, record_owner: &str) {
         if self.closed.load(Ordering::Relaxed) {
             return;
         }
@@ -180,6 +202,7 @@ impl Mesh {
             origin_node: self.node.node_id.clone(),
             time: Some(time),
             body: Some(body),
+            record_owner: record_owner.to_string(),
         };
         let (key, bytes) = (self.key(rest), msg.encode_to_vec());
         match tier {
@@ -297,6 +320,11 @@ impl Mesh {
 
     /// Sends one of this node's own records on the key for its kind.
     async fn share(&self, body: PeerBody) {
+        self.share_as(body, "").await;
+    }
+
+    /// Sends a record owned by `record_owner` (empty for this node) on the key for its kind.
+    async fn share_as(&self, body: PeerBody, record_owner: &str) {
         let rest = match &body {
             PeerBody::Entity(e) => {
                 let id = e.entity.as_ref().map(|e| e.entity_id.as_str());
@@ -310,28 +338,123 @@ impl Mesh {
                 self.set_link(*link).await;
                 "link".to_string()
             }
+            PeerBody::Digest(d) => format!("sync/{}", d.to_node),
+            PeerBody::Want(w) => format!("sync/{}", w.to_node),
             PeerBody::Presence(_) => return,
         };
-        self.send(&rest, body).await;
+        self.send(&rest, body, record_owner).await;
     }
 
-    /// Applies the harness's link setting. A cut that heals sends everything again: it may have
-    /// been too short for the peers to see each other go down.
+    /// Applies the harness's link setting. A cut that heals starts anti-entropy at once: it may
+    /// have been too short for the peers to see each other go down.
     async fn set_link(&self, link: crate::pb::LinkImpairment) {
         let healed = self.outbox.impairment().cut && !link.cut;
         self.outbox.set_impairment(link);
         if healed {
-            // Boxed: resending passes through `share`, which sets the link.
-            Box::pin(self.resync()).await;
+            // Boxed: digests go out through `share`, which sets the link.
+            Box::pin(self.sync_with_all()).await;
         }
     }
 
-    /// Sends everything this node owns, for a peer that has just come up.
-    async fn resync(&self) {
-        let all = self.node.owned().await;
-        tracing::info!(records = all.len(), "sending what this node owns");
-        for body in all {
-            self.share(body).await;
+    /// Offers every peer that is up a digest of what this node holds.
+    async fn sync_with_all(&self) {
+        let up: Vec<String> = {
+            let peers = self.peers.lock().await;
+            peers
+                .iter()
+                .filter(|(_, p)| p.up)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for peer in up {
+            self.sync_with(&peer).await;
+        }
+    }
+
+    /// Offers one peer a digest per kind of durable record. It asks for what it lacks.
+    async fn sync_with(&self, peer: &str) {
+        let records = self.node.records().await;
+        for kind in [
+            RecordKind::Entity,
+            RecordKind::Correction,
+            RecordKind::Task,
+            RecordKind::Alert,
+        ] {
+            let entries = records
+                .iter()
+                .filter(|r| r.kind == kind)
+                .map(|r| DigestEntry {
+                    id: r.id.clone(),
+                    stamp: Some(r.stamp.clone()),
+                    owner_node: r.home.clone(),
+                })
+                .collect();
+            let digest = Digest {
+                to_node: peer.to_string(),
+                kind: kind as i32,
+                entries,
+            };
+            self.share(PeerBody::Digest(digest)).await;
+        }
+    }
+
+    /// A peer's digest: ask it for whatever this node lacks or holds older, except this node's
+    /// own records, which only this node writes.
+    async fn on_digest(&self, from: &str, digest: Digest) {
+        let mine: HashMap<String, crate::pb::Hlc> = self
+            .node
+            .records()
+            .await
+            .into_iter()
+            .filter(|r| r.kind as i32 == digest.kind)
+            .map(|r| (r.id, r.stamp))
+            .collect();
+        let me = self.node.node_id.as_str();
+        let ids: Vec<String> = digest
+            .entries
+            .into_iter()
+            .filter(|e| e.owner_node != me)
+            .filter(|e| match (mine.get(&e.id), &e.stamp) {
+                (None, _) => true,
+                (Some(held), Some(theirs)) => {
+                    crate::hlc::compare(theirs, held) == std::cmp::Ordering::Greater
+                }
+                (Some(_), None) => false,
+            })
+            .map(|e| e.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        tracing::info!(peer = %from, kind = digest.kind, records = ids.len(), "asking for what is missing");
+        {
+            let mut wanted = self.wanted.lock().await;
+            for id in &ids {
+                wanted.insert((digest.kind, id.clone()), Instant::now());
+            }
+        }
+        let want = Want {
+            to_node: from.to_string(),
+            kind: digest.kind,
+            ids,
+        };
+        self.share(PeerBody::Want(want)).await;
+    }
+
+    /// A peer asked for records: send each, as its owner's.
+    async fn on_want(&self, want: Want) {
+        let ids: std::collections::HashSet<String> = want.ids.into_iter().collect();
+        let records = self.node.records().await;
+        for r in records {
+            if r.kind as i32 == want.kind && ids.contains(&r.id) {
+                self.sent_on_request.fetch_add(1, Ordering::Relaxed);
+                let home = if r.home == self.node.node_id {
+                    String::new()
+                } else {
+                    r.home
+                };
+                self.share_as(r.body, &home).await;
+            }
         }
     }
 
@@ -342,7 +465,7 @@ impl Mesh {
             entity_count,
         };
         let rest = format!("node/{}", self.node.node_id);
-        self.send(&rest, PeerBody::Presence(presence)).await;
+        self.send(&rest, PeerBody::Presence(presence), "").await;
     }
 
     async fn receive(&self, msg: PeerMessage) {
@@ -358,9 +481,22 @@ impl Mesh {
         if let Some(t) = &msg.time {
             self.node.state.lock().await.clock.observe(t);
         }
+        let me = self.node.node_id.as_str();
         match msg.body {
             Some(PeerBody::Presence(p)) => self.heard(&origin, &p.role).await,
-            Some(body) => self.node.apply_peer(&origin, body).await,
+            Some(PeerBody::Digest(d)) if d.to_node == me => self.on_digest(&origin, d).await,
+            Some(PeerBody::Want(w)) if w.to_node == me => self.on_want(w).await,
+            Some(PeerBody::Digest(_) | PeerBody::Want(_)) => {}
+            Some(body) => {
+                if let Some(key) = record_key(&body) {
+                    self.wanted.lock().await.remove(&key);
+                }
+                let home = match msg.record_owner.as_str() {
+                    "" => origin.as_str(),
+                    owner => owner,
+                };
+                self.node.apply_peer(home, body).await;
+            }
             None => {}
         }
     }
@@ -380,7 +516,7 @@ impl Mesh {
             tracing::info!(peer = %origin, role, "peer up");
             drop(peers);
             self.node.peer_changed(origin, role, true).await;
-            self.resync().await;
+            self.sync_with(origin).await;
         }
     }
 
@@ -394,4 +530,19 @@ impl Mesh {
             }
         }
     }
+}
+
+/// The kind and id anti-entropy knows a record by.
+fn record_key(body: &PeerBody) -> Option<(i32, String)> {
+    let key = match body {
+        PeerBody::Entity(e) => (RecordKind::Entity, e.entity.as_ref()?.entity_id.clone()),
+        PeerBody::Correction(c) => (
+            RecordKind::Correction,
+            format!("{}|{}", c.entity_id, c.field_path),
+        ),
+        PeerBody::Task(t) => (RecordKind::Task, t.task_id.clone()),
+        PeerBody::Alert(a) => (RecordKind::Alert, a.alert_id.clone()),
+        _ => return None,
+    };
+    Some((key.0 as i32, key.1))
 }
