@@ -565,6 +565,13 @@ export declare type PeerEvent = Message<"c2.v1alpha.PeerEvent"> & {
    * @generated from field: bool up = 3;
    */
   up: boolean;
+
+  /**
+   * The node it is reached through, when there is no direct link; empty when direct.
+   *
+   * @generated from field: string via = 4;
+   */
+  via: string;
 };
 
 /**

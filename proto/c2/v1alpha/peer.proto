@@ -38,6 +38,10 @@ message NodePresence {
   // "asset" or "operator".
   string role = 1;
   uint32 entity_count = 2;
+  // This node's Zenoh id, so peers can tell which nodes are linked directly.
+  string zid = 3;
+  // The nodes this one has a direct link to.
+  repeated string links = 4;
 }
 
 // An entity as its owner published it, before corrections. `owner` is "<node>/<client>".

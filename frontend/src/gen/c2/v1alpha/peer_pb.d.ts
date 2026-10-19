@@ -126,6 +126,20 @@ export declare type NodePresence = Message<"c2.v1alpha.NodePresence"> & {
    * @generated from field: uint32 entity_count = 2;
    */
   entityCount: number;
+
+  /**
+   * This node's Zenoh id, so peers can tell which nodes are linked directly.
+   *
+   * @generated from field: string zid = 3;
+   */
+  zid: string;
+
+  /**
+   * The nodes this one has a direct link to.
+   *
+   * @generated from field: repeated string links = 4;
+   */
+  links: string[];
 };
 
 /**

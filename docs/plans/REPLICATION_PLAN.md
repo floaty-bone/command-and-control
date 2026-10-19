@@ -53,7 +53,7 @@ Step 3's zone delete stamps fix it. Test: `digests_send_only_what_differs` takes
 store, changes 2 of 11 zones, and checks that exactly 2 records are sent when it rejoins. `two_nodes_see_each_other…`
 now skips link events before the first peer event. Live: `sim:smoke` and `sim:partition --seconds 20` pass.
 
-### Step 2 — A third node, through a relay
+### Step 2 — A third node, through a relay ✅
 
 - `--relay` puts a node's Zenoh session in router mode. `npm run dev` starts `ops-2` (port 7072, Zenoh 7449),
   connected only to `ops-1`, and `ops-1` runs with `--relay`.
@@ -62,6 +62,17 @@ now skips link events before the first peer event. Live: `sim:smoke` and `sim:pa
 
 *Visible:* a browser on `ops-2` (`VITE_C2_NODE_URL=ws://localhost:7072/api`) shows the live picture and can give
 orders. The popover lists asset-1 as "via ops-1". Stopping ops-1 makes both other nodes unreachable from ops-2.
+
+*As built:* **Every node is a Zenoh router, and there is no `--relay` flag.** Zenoh 1.10 dropped
+link-state routing for peers (`routing.peer.mode` is deprecated and has no effect). With gossip off, so that links
+stay as configured, peers can only reach each other directly. Routers run link-state routing among themselves, so
+making every node a router lets any node relay, as ARCHITECTURE.md §5.2 says, and leaves one less option to set.
+Presence now carries the node's Zenoh id and the nodes it has a direct session with (`links`). Each node works out
+which peers it reaches through another (`Mesh::route`), and `PeerEvent.via` reports it. The popover reads "Via
+ops-1". `npm run dev` starts `ops-2` (port 7072, Zenoh 7449), linked only to `ops-1`. `?node=7072` in the page URL
+points a tab at another node on the same host. Checked live: `sim:smoke` passes against ops-2, two hops from the
+sim. The popover on ops-2 shows asset-1 via ops-1, and stopping ops-1 turns the badge into "2 nodes unreachable".
+Test: `a_node_reaches_another_through_a_relay` (route, picture and an order across two hops).
 
 ### Step 3 — Zones anyone can edit (collaborative class)
 

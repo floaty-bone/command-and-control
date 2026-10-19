@@ -1,6 +1,7 @@
-// Start the two demo nodes, each unless one is already listening on its port:
-//   asset-1 on 7071, where the simulator publishes, and ops-1 on 7070, which the browser uses.
-// They find each other over Zenoh on localhost (7447 and 7448).
+// Start the three demo nodes, each unless one is already listening on its port:
+//   asset-1 on 7071, where the simulator publishes; ops-1 on 7070, which the browser uses; ops-2
+//   on 7072, a second operator linked only to ops-1, which relays for it.
+// They find each other over Zenoh on localhost (7447, 7448, 7449).
 // Stays alive either way so `concurrently -k` doesn't tear down sim/web.
 import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
@@ -8,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process'
 const NODES = [
   { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [] },
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447] },
+  { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448] },
 ]
 
 const listening = (port) =>

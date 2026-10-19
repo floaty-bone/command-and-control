@@ -61,7 +61,7 @@ async fn eventually<F: AsyncFn() -> bool>(secs: u64, check: F) -> bool {
 
 async fn peer_up(node: &Node, id: &str) -> bool {
     let st = node.state.lock().await;
-    st.peers.get(id).is_some_and(|(_, up)| *up)
+    st.peers.get(id).is_some_and(|p| p.up)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -74,8 +74,8 @@ async fn two_nodes_see_each_other_and_notice_one_going() {
     assert!(eventually(6, async || peer_up(&a, "ops-1").await).await);
     // The first peer event; link status events may come before it.
     let first = loop {
-        if let Event::Peer { role, up, .. } = &*events.recv().await.unwrap() {
-            break (role.clone(), *up);
+        if let Event::Peer { info, .. } = &*events.recv().await.unwrap() {
+            break (info.role.clone(), info.up);
         }
     };
     assert_eq!((first.0.as_str(), first.1), ("asset", true));
@@ -412,4 +412,44 @@ async fn digests_send_only_what_differs() {
     };
     assert!(eventually(5, renamed).await);
     assert_eq!(ma.sent_on_request.load(Relaxed), 12);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_reaches_another_through_a_relay() {
+    let (a, _ma) = node("asset-1", "asset", 17517, &[]).await;
+    let relay = Node::new("ops-1");
+    let config = MeshConfig {
+        group: "test".into(),
+        role: "operator".into(),
+        listen: vec!["tcp/127.0.0.1:17518".into()],
+        connect: vec!["tcp/127.0.0.1:17517".into()],
+    };
+    let _mr = Mesh::start(relay.clone(), config).await.unwrap();
+    let (c, _mc) = node("ops-2", "operator", 17519, &[17518]).await;
+
+    assert!(eventually(10, async || peer_up(&c, "asset-1").await).await);
+    let via = async || {
+        let st = c.state.lock().await;
+        st.peers.get("asset-1").is_some_and(|p| p.via == "ops-1")
+    };
+    assert!(eventually(10, via).await);
+    let direct = async || {
+        let st = c.state.lock().await;
+        st.peers
+            .get("ops-1")
+            .is_some_and(|p| p.up && p.via.is_empty())
+    };
+    assert!(eventually(5, direct).await);
+
+    // The picture and orders cross two hops.
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&c, "alpha-1").await.is_some()).await);
+    let id = c.apply(Operator, "ops-2/browser", hold()).await.unwrap();
+    assert!(task(&a, &id).await.is_some());
 }

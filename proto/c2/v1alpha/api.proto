@@ -165,6 +165,8 @@ message PeerEvent {
   // "asset" or "operator".
   string role = 2;
   bool up = 3;
+  // The node it is reached through, when there is no direct link; empty when direct.
+  string via = 4;
 }
 
 // Test harness: degrade the mesh link, as a radio would. Applied by every node in the group to

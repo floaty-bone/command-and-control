@@ -39,8 +39,7 @@ pub enum Event {
     /// Another node in the mesh came up or went down.
     Peer {
         node_id: String,
-        role: String,
-        up: bool,
+        info: PeerInfo,
     },
     /// The link's impairment or queue changed.
     Link(LinkStatus),
@@ -53,8 +52,8 @@ pub struct State {
     pub alerts: Alerts,
     /// Where accepted changes are kept. `:memory:` for a node that forgets on restart.
     pub db: Db,
-    /// Other nodes in the mesh by id: their role and whether they are up.
-    pub peers: BTreeMap<String, (String, bool)>,
+    /// Other nodes in the mesh by id.
+    pub peers: BTreeMap<String, PeerInfo>,
     /// What this node's own writes owe the mesh, drained after each one.
     outbound: Vec<PeerBody>,
     /// The node each task or alert received from a peer came from: where requests about it go.
@@ -301,13 +300,12 @@ impl Node {
     }
 
     /// Records a peer coming up or going down and tells subscribers.
-    pub async fn peer_changed(&self, node_id: &str, role: &str, up: bool) {
+    pub async fn peer_changed(&self, node_id: &str, info: PeerInfo) {
         let mut st = self.state.lock().await;
-        st.peers.insert(node_id.to_string(), (role.to_string(), up));
+        st.peers.insert(node_id.to_string(), info.clone());
         let _ = self.events.send(Arc::new(Event::Peer {
             node_id: node_id.to_string(),
-            role: role.to_string(),
-            up,
+            info,
         }));
     }
 
@@ -683,6 +681,16 @@ pub fn is_local(node_id: &str, owner: &str) -> bool {
         || owner
             .strip_prefix(node_id)
             .is_some_and(|r| r.starts_with('/'))
+}
+
+/// Another node in the mesh, as this one sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerInfo {
+    /// "asset" or "operator".
+    pub role: String,
+    pub up: bool,
+    /// The node it is reached through when there is no direct link; empty when direct.
+    pub via: String,
 }
 
 /// A durable record as anti-entropy sees it: what it is, how new, whose, and the record itself.

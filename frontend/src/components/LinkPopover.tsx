@@ -66,7 +66,7 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
           <li key={p.id}>
             <span className={`dot ${p.up ? 'dot--active' : 'dot--pending'}`} />
             <span>{p.id}</span>
-            <span className="link-popover__muted">{p.up ? 'Reachable' : 'Unreachable'}</span>
+            <span className="link-popover__muted">{!p.up ? 'Unreachable' : p.via ? `Via ${p.via}` : 'Reachable'}</span>
           </li>
         ))}
       </ul>

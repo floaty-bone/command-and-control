@@ -6,13 +6,14 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 4, data classes and replication: [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md), step 2 next. Phase 3, two nodes, is done: an operator node and an asset node share the picture over Zenoh, and the link can be degraded and cut from the app.
+**Now:** Node core phase 4, data classes and replication: [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md), step 3 next. Phase 3, two nodes, is done: an operator node and an asset node share the picture over Zenoh, and the link can be degraded and cut from the app.
 
 ### Running it
 
-One command, from `frontend/`: `npm run dev` starts two nodes, the simulator and the web app together (`concurrently`):
-`asset-1` (port 7071, where the simulator publishes) and `ops-1` (port 7070, the browser's), joined by Zenoh on
-localhost ports 7447 and 7448. It needs `cargo` on the PATH. Each node's database is `node/<node-id>.db`.
+One command, from `frontend/`: `npm run dev` starts three nodes, the simulator and the web app together
+(`concurrently`): `asset-1` (port 7071, where the simulator publishes), `ops-1` (port 7070, the browser's) and
+`ops-2` (port 7072, a second operator linked only to ops-1), joined by Zenoh on localhost ports 7447 to 7449.
+Open the app with `?node=7072` to be the second operator. It needs `cargo` on the PATH. Each node's database is `node/<node-id>.db`.
 
 The four separately, in four terminals; start order doesn't matter, each reconnects:
 

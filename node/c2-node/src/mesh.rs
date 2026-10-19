@@ -4,7 +4,7 @@
 //! keeps a table of the peers it hears; one silent for six seconds is down. Everything a node sends
 //! is a `PeerMessage` stamped with its id and clock.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, Notify};
 
 use crate::impair::{Outbox, Tier};
-use crate::node::Node;
+use crate::node::{Node, PeerInfo};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
     Accepted, ClientMessage, ClientRole, Digest, DigestEntry, NodePresence, PeerCommand,
@@ -49,6 +49,20 @@ struct Peer {
     role: String,
     last_heard: Instant,
     up: bool,
+    /// Its Zenoh id and the nodes it links to directly, from its presence.
+    zid: String,
+    links: Vec<String>,
+    via: String,
+}
+
+impl Peer {
+    fn info(&self) -> PeerInfo {
+        PeerInfo {
+            role: self.role.clone(),
+            up: self.up,
+            via: self.via.clone(),
+        }
+    }
 }
 
 pub struct Mesh {
@@ -61,6 +75,8 @@ pub struct Mesh {
     outbox: Outbox,
     /// Wakes the sender when something is queued.
     wake: Notify,
+    /// The Zenoh ids this node has a direct session with, as of the last announcement.
+    direct: Mutex<HashSet<String>>,
     /// Records asked of peers and not yet arrived, by kind and id, with when they were asked.
     wanted: Mutex<HashMap<(i32, String), Instant>>,
     /// Records sent because a peer asked for them: what anti-entropy actually cost.
@@ -76,10 +92,15 @@ impl Mesh {
     /// Opens the session, declares the subscriber and starts announcing.
     pub async fn start(node: Arc<Node>, config: MeshConfig) -> zenoh::Result<Arc<Mesh>> {
         let mut z = zenoh::Config::default();
-        z.insert_json5("mode", "\"peer\"")?;
+        // Every node is a Zenoh router: routers run link-state routing among themselves, so data
+        // and commands find a path over several hops, and any node relays for the rest.
+        z.insert_json5("mode", "\"router\"")?;
         z.insert_json5("listen/endpoints", &json_list(&config.listen))?;
         z.insert_json5("connect/endpoints", &json_list(&config.connect))?;
         z.insert_json5("scouting/multicast/enabled", "false")?;
+        // No gossip either: a node links only to the nodes it is configured with, as over radio,
+        // and reaches the rest through them.
+        z.insert_json5("scouting/gossip/enabled", "false")?;
         let session = zenoh::open(z).await?;
         let sub = session
             .declare_subscriber(format!("c2/{}/**", config.group))
@@ -95,6 +116,7 @@ impl Mesh {
             closed: AtomicBool::new(false),
             outbox: Outbox::new(),
             wake: Notify::new(),
+            direct: Mutex::new(HashSet::new()),
             wanted: Mutex::new(HashMap::new()),
             sent_on_request: AtomicU64::new(0),
         });
@@ -459,10 +481,24 @@ impl Mesh {
     }
 
     async fn announce(&self) {
+        let info = self.session.info();
+        let mut direct: HashSet<String> = info.peers_zid().await.map(|z| z.to_string()).collect();
+        direct.extend(info.routers_zid().await.map(|z| z.to_string()));
+        let links = {
+            let peers = self.peers.lock().await;
+            peers
+                .iter()
+                .filter(|(_, p)| direct.contains(&p.zid))
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        *self.direct.lock().await = direct;
         let entity_count = self.node.state.lock().await.store.len() as u32;
         let presence = NodePresence {
             role: self.config.role.clone(),
             entity_count,
+            zid: self.session.zid().to_string(),
+            links,
         };
         let rest = format!("node/{}", self.node.node_id);
         self.send(&rest, PeerBody::Presence(presence), "").await;
@@ -483,7 +519,7 @@ impl Mesh {
         }
         let me = self.node.node_id.as_str();
         match msg.body {
-            Some(PeerBody::Presence(p)) => self.heard(&origin, &p.role).await,
+            Some(PeerBody::Presence(p)) => self.heard(&origin, p).await,
             Some(PeerBody::Digest(d)) if d.to_node == me => self.on_digest(&origin, d).await,
             Some(PeerBody::Want(w)) if w.to_node == me => self.on_want(w).await,
             Some(PeerBody::Digest(_) | PeerBody::Want(_)) => {}
@@ -502,22 +538,73 @@ impl Mesh {
     }
 
     /// Notes a peer as heard now; one that was unknown or down comes up.
-    async fn heard(&self, origin: &str, role: &str) {
-        let mut peers = self.peers.lock().await;
-        let peer = peers.entry(origin.to_string()).or_insert_with(|| Peer {
-            role: role.to_string(),
-            last_heard: Instant::now(),
-            up: false,
-        });
-        peer.last_heard = Instant::now();
-        peer.role = role.to_string();
-        if !peer.up {
+    async fn heard(&self, origin: &str, presence: NodePresence) {
+        let came_up = {
+            let mut peers = self.peers.lock().await;
+            let peer = peers.entry(origin.to_string()).or_insert_with(|| Peer {
+                role: presence.role.clone(),
+                last_heard: Instant::now(),
+                up: false,
+                zid: String::new(),
+                links: Vec::new(),
+                via: String::new(),
+            });
+            peer.last_heard = Instant::now();
+            peer.role = presence.role;
+            peer.zid = presence.zid;
+            peer.links = presence.links;
+            let came_up = !peer.up;
             peer.up = true;
-            tracing::info!(peer = %origin, role, "peer up");
-            drop(peers);
-            self.node.peer_changed(origin, role, true).await;
+            if came_up {
+                tracing::info!(peer = %origin, role = %peer.role, "peer up");
+            }
+            came_up
+        };
+        let changed = self.route().await;
+        if came_up {
+            let info = self.peers.lock().await[origin].info();
+            self.node.peer_changed(origin, info).await;
+        }
+        for (id, info) in changed {
+            if !(came_up && id == origin) {
+                self.node.peer_changed(&id, info).await;
+            }
+        }
+        if came_up {
             self.sync_with(origin).await;
         }
+    }
+
+    /// Works out which peers are reached through another, from the direct sessions and each
+    /// peer's announced links. Returns the up peers whose route changed.
+    async fn route(&self) -> Vec<(String, PeerInfo)> {
+        let direct = self.direct.lock().await.clone();
+        let mut peers = self.peers.lock().await;
+        let relays: Vec<(String, Vec<String>)> = peers
+            .iter()
+            .filter(|(_, p)| p.up && direct.contains(&p.zid))
+            .map(|(id, p)| (id.clone(), p.links.clone()))
+            .collect();
+        let mut changed = Vec::new();
+        for (id, peer) in peers.iter_mut() {
+            // Until the first announcement has listed sessions, count everyone as direct.
+            let via = if direct.is_empty() || direct.contains(&peer.zid) {
+                String::new()
+            } else {
+                relays
+                    .iter()
+                    .find(|(_, links)| links.contains(id))
+                    .map(|(relay, _)| relay.clone())
+                    .unwrap_or_default()
+            };
+            if via != peer.via {
+                peer.via = via;
+                if peer.up {
+                    changed.push((id.clone(), peer.info()));
+                }
+            }
+        }
+        changed
     }
 
     async fn check_peers(&self) {
@@ -526,7 +613,7 @@ impl Mesh {
             if peer.up && peer.last_heard.elapsed() > PEER_TIMEOUT {
                 peer.up = false;
                 tracing::warn!(peer = %id, "peer down");
-                self.node.peer_changed(id, &peer.role, false).await;
+                self.node.peer_changed(id, peer.info()).await;
             }
         }
     }

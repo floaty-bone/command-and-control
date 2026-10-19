@@ -41,6 +41,8 @@ export interface Peer {
   /** "asset" or "operator". */
   role: string
   up: boolean
+  /** The node it is reached through when there is no direct link. */
+  via: string
 }
 
 /** The mesh link: the harness's setting and how much is waiting to be sent. */
@@ -53,7 +55,9 @@ export interface Link {
 
 const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0 }
 
-const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:7070/api`
+// `?node=7072` picks another node on this host, so a second tab can be a second operator.
+const NODE_PORT = new URLSearchParams(location.search).get('node') ?? '7070'
+const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:${NODE_PORT}/api`
 
 /** How often what arrived is copied into React state: many events a second would render the map each time. */
 const FLUSH_MS = 100
@@ -170,7 +174,7 @@ export function useNodePicture(): NodePicture {
       dirty = true
     }
     client.onPeer = (p) => {
-      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up })
+      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up, via: p.via })
       dirty = true
     }
     client.onStatus = (up) => {
