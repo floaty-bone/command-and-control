@@ -405,6 +405,7 @@ browser. We grow out of it without a rewrite:
    stream and looks the same. ✅ Done: `node/` and `frontend/sim`, see [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md).
 3. **Two nodes.** An operator node and a simulated asset node over Zenoh on localhost. Ownership, HLCs, overrides and
    the task handshake now cross a real link. Add link impairment (loss, latency, bandwidth caps) to test budgets.
+   Planned: [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md).
 4. **Data classes and replication.** Anti-entropy for durable data, CRDT zones, the bandwidth scheduler.
 5. **Security.** Node certificates, mTLS, ACLs, signed commands, revocation.
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
@@ -422,3 +423,35 @@ Each of these becomes its own plan in `docs/plans/` when it starts.
 - Automerge or Loro for collaborative objects. Decide on payload size over a narrow link.
 - HLC drift bound to accept from a peer before treating its timestamps as suspect.
 - Gateway federation: do gateways replicate everything to each other, or only what crosses group boundaries?
+
+---
+
+## 16. Draft: telemetry store-and-forward over a p2p mesh
+
+> **Status: first sketch, not a design.** This came out of one conversation and has not been thought through. Treat
+> every point below as a hypothesis to challenge before building on it.
+
+**The scenario.** Drones stream telemetry (e.g. battery temperature), some of it lost. An operator's machine keeps what it
+receives while offline. Later it syncs with other operators and a central system. Two operators may hold different
+fractions of the same drone's data (one has 100%, another joined late and has 20%) and must converge.
+
+**Core idea.** Model telemetry as immutable facts, not state. A sample is *source, metric, seq, ts, value*. Facts never
+conflict, so the set of samples is grow-only and converges by union, in any order, with duplicates harmless.
+
+- **Storage:** an append-only table separate from the entity store (own table, probably own file), keyed
+  `(source_id, seq)`. Entities stay latest-state blobs; history does not belong in them.
+- **Ordering:** the drone's own timestamp and per-source sequence number. Peer clocks only say when data was received.
+- **Finding what's missing:** each peer summarises what it holds as ranges per source ("X: 1-400, 650-700"), peers
+  exchange summaries and transfer only the missing ranges. Set reconciliation (Merkle / range-based) is the fallback
+  when sequence numbers aren't available.
+- **Upload:** mark a sample synced only after the receiver acknowledges it; resend is safe because inserts are idempotent.
+- **Central:** just another peer that retains everything.
+
+**Not thought through yet**
+- Authenticity: signed batches so a peer's copy can't be altered in the mesh. Who holds the signing key on a drone?
+- Access control: which peers may see which sources, and how replication is scoped to that.
+- Retention and priority: per-peer disk and link limits, recent-first fetching, downsampling old data.
+- Sequence numbers across a drone reboot or a replaced drone.
+- How a lost-forever gap is shown versus a not-yet-synced one.
+- Relationship to the existing HLC sync, which is state replication. Telemetry needs a separate delivery path.
+- Whether the volume ever exceeds what SQLite handles comfortably, and what replaces it then.

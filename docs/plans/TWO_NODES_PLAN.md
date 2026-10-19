@@ -1,0 +1,122 @@
+# Node core: two nodes
+
+Phase 3 of [ARCHITECTURE.md §14](../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the single node from
+[NODE_CORE_PLAN.md](./NODE_CORE_PLAN.md).
+
+**Goal:** the same app, but split across two `c2-node` processes joined by Zenoh on localhost. An **asset node**
+hosts the simulator; an **operator node** serves the browser. Everything the operator sees and does crosses a
+real link: ownership, HLC stamps, overrides and the task handshake. A link-impairment layer (loss, latency,
+bandwidth caps, cut) lets us watch the picture degrade the way §5.3 says it should, and heal by itself.
+
+---
+
+## Decisions
+
+| Topic | Choice | Why |
+| --- | --- | --- |
+| Transport | `zenoh` crate, peer mode, TCP on localhost, scouting off, peers from `--connect` | ARCHITECTURE.md §5.1–5.2. Explicit peers is the tactical-radio case and keeps tests deterministic |
+| Key expressions | `c2/<group>/eph/<entityId>`, `c2/<group>/dur/<kind>/<id>`, `c2/<group>/cmd/<agentNode>/<taskId>`, `c2/<group>/node/<nodeId>` | §5.1. Routing and QoS by prefix. One group (`demo`) for now |
+| Wire format | The same Protobuf messages, wrapped in a new `PeerMessage` (`peer.proto`) carrying the origin node id and HLC | One record format; additive schema change |
+| Ownership across nodes | The owner key becomes `node_id/client` (`asset-1/sim`). A node accepts a remote write only for entities owned by the sending node | §4.3 single owner, now enforced between nodes |
+| Who owns a task | The **assignee's node** (where its agent runs) owns the task record and its `status_version`. Other nodes send requests to it on `cmd/` and mirror the record | §6. One writer per task, as one writer per entity |
+| Zones, overrides, alert acks | Still single-owner records, replicated as durable data with last-writer-wins on HLC. CRDT zones wait for phase 4 | Two operators co-editing is phase 4's problem; one operator node has nothing to merge |
+| Durable catch-up | On (re)connect, peers exchange a digest (`id → HLC`) per durable kind and send what the other lacks or holds older | §4.2 anti-entropy, simplest form. Merkle ranges only if digests get too big |
+| Impairment | A small in-process shim on the outgoing peer path (`--impair loss=0.2,latency=300ms,rate=8kbps`), plus a runtime toggle over the API | Repeatable from tests and from the UI without OS tooling (no `tc` on Windows) |
+
+## For whoever implements this
+
+Same environment and commands as phase 2 (see NODE_CORE_PLAN.md: Windows, `-j 2`, watch disk space). Zenoh is a
+large dependency: check free space before the first build and expect it to take several minutes. Pin the zenoh
+version in `Cargo.toml`.
+
+**Workflow:** one commit per step; in it, mark the step ✅ here with an *As built* note and update
+`docs/PROGRESS.md`.
+
+---
+
+## Steps
+
+### Step 1 — Two nodes see each other
+
+- `cargo add zenoh`. New `src/mesh.rs`: opens a Zenoh session from `--listen tcp/127.0.0.1:<p>` and repeated
+  `--connect tcp/...`; `--group` (default `demo`); `--role asset|operator` (only a label for now).
+- Each node publishes a presence record on `c2/<group>/node/<nodeId>` every 2 s (node id, role, HLC, entity
+  count) and keeps a peer table with last-heard time; a peer is down after 6 s of silence.
+- `peer.proto`: `PeerMessage { origin_node, hlc, oneof body }` and `NodePresence`. Lint, breaking check, regenerate.
+- The client API gains `PeerEvent` (node up / down) in `ServerMessage`, so the browser can show peers.
+- `npm run dev` starts two nodes (`asset-1` on 7071 for the sim, `ops-1` on 7070 for the browser) with
+  separate databases.
+
+*Visible:* the top bar shows **"2 nodes"**; killing the asset node turns it to **"Asset node unreachable"** in amber
+within 6 s and back when it returns.
+
+### Step 2 — The picture crosses the link (ephemeral)
+
+- Every accepted entity change on a node is published on `eph/<entityId>` if the entity is owned locally.
+  Remote samples go through `Store::publish` with the owner `origin_node/client`; the store refuses remote
+  writes for entities the sending node doesn't own, and `clock.observe` runs on every received stamp.
+- Remote entities are never re-published (no echo loops); deletes travel as a tombstone on the same key.
+- Rate-limit per entity on the outgoing side (§5.3 tier 4), reusing the step 4 subscription limiter.
+- The sim connects to `asset-1`; the browser connects to `ops-1`.
+
+*Visible:* assets move and tracks appear in the browser exactly as before, though no workload is attached to
+the browser's node. Tests: two nodes in one test process over Zenoh; an asset published on A arrives on B with
+A's owner; B can't overwrite it; stamps order across nodes.
+
+### Step 3 — Orders cross the link (commands)
+
+- `CreateTask` and `CancelTask` on the operator node are sent to the assignee's node on
+  `cmd/<agentNode>/<taskId>` (the node owning the asset entity). That node runs `Tasks::create`/`cancel` and is
+  the only writer of the task; every task change is published on `dur/task/<id>` and mirrored on all nodes.
+- The requesting node answers the browser `Accepted` only once the owning node accepts; a refusal comes back
+  with its reason; no answer in 5 s is `Rejected { "asset node unreachable" }`.
+- Commands are retried until delivered or until a `deliver_before` deadline (new task field, 30 s default),
+  then fail visibly (§4.2 command class).
+
+*Visible:* every order type and stop works from the browser, with the full handshake, while the sim only talks
+to the asset node. An order to an asset whose node is down shows a clear refusal instead of hanging.
+
+### Step 4 — Durable data and catch-up
+
+- Zones, overrides, task records and alerts are published on `dur/<kind>/<id>` with their HLC; receivers keep
+  the newer by HLC. Each node persists what it receives (step 5 of phase 2), so either side survives a restart.
+- On peer up: exchange `Digest { kind, entries: [(id, hlc)] }`, then send each other what's missing or older.
+- Alert acknowledgement stays sticky across nodes (an OR, not LWW).
+
+*Visible:* draw a zone, stop the asset node, rename and re-kind the zone, start it again: the sim's alerts follow
+the new zone within seconds. Restart the operator node: classifications and task history are still there.
+
+### Step 5 — Link impairment and budgets
+
+- `src/impair.rs`: a shim on the outgoing peer path with loss, added latency (plus jitter), a byte-rate cap and a
+  hard cut. Set from `--impair` or at runtime by a new operator request, `SetLinkImpairment`.
+- Under a byte-rate cap, a priority queue drains in §5.3 order: commands, health and alerts, durable deltas,
+  ephemeral (latest value per entity only, older ones dropped), so a slow link loses position freshness, never
+  an order.
+- A small **Link** popover from the top bar's node badge: current rate, loss, latency, queue depth, and four
+  presets (Good, Lossy, 9.6 kbps radio, Cut). It lives behind the badge, not on the main screen.
+
+*Visible:* on the 9.6 kbps preset, markers update less often and their "last heard" grows, but an order still
+goes through in about a second. On Cut, the asset node shows unreachable and the picture freezes in place.
+
+### Step 6 — Partition and heal
+
+- Both sides keep working when cut: the sim keeps tasking from its node's tasks, the operator can still draw
+  zones and classify (they queue as durable deltas). Orders to the far side fail visibly (step 3).
+- On heal, digests reconcile, queued durable data flows in priority order, and HLC ordering decides every
+  conflict without a vote.
+- `frontend/sim/partition.ts` (`npm run sim:partition`): drives the impairment request to cut the link for 60 s,
+  edits a zone and classifies a track on the operator side meanwhile, heals, and checks both nodes converge to
+  identical digests within 20 s.
+
+*Visible:* cut, edit, heal: the picture settles to one truth without a reload. Then update ARCHITECTURE.md §14
+(phase 3 done) and PROGRESS.md's **Now** line to phase 4.
+
+---
+
+## Out of scope
+
+More than one operator node co-editing (CRDT zones, phase 4), the bandwidth scheduler beyond one link,
+anti-entropy over Merkle ranges, multi-hop relays and need-to-know scoping (phase 4), certificates, mTLS and
+signed commands (phase 5), and the telemetry store-and-forward in ARCHITECTURE.md §16, which should get its own
+plan after phase 4.
