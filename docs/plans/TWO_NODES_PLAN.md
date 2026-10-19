@@ -102,7 +102,7 @@ unreachable". The 5 s query timeout gives the same answer when the peer looks up
 which covers the operator-facing half; queued delivery belongs with partitions in step 6. Test:
 `orders_go_to_the_assets_node_and_come_back_as_mirrors` (create, agent progress, stop, refusal when down).
 
-### Step 4 — Durable data and catch-up
+### Step 4 — Durable data and catch-up ✅
 
 - Zones, overrides, task records and alerts are published on `dur/<kind>/<id>` with their HLC; receivers keep
   the newer by HLC. Each node persists what it receives (step 5 of phase 2), so either side survives a restart.
@@ -111,6 +111,18 @@ which covers the operator-facing half; queued delivery belongs with partitions i
 
 *Visible:* draw a zone, stop the asset node, rename and re-kind the zone, start it again: the sim's alerts follow
 the new zone within seconds. Restart the operator node: classifications and task history are still there.
+
+*As built:* Corrections are sent on `dur/correction/<id>` and alerts on `dur/alert/<id>`. Zones travel as
+entities (step 2), and each node persists what it receives through the existing write-through. A correction is
+taken only from the node that made it (`provenance.source_node_id`), and the newest stamp wins
+(`Store::merge_correction`). It is kept even when the entity isn't there yet. A peer's alert merges through
+`Alerts::publish`, so an acknowledgement stays sticky, and its origin is remembered so that an acknowledgement
+from another node is routed to it (step 3's command path). **Catch-up is a full resend, not digests:** when a peer
+comes up, each node sends every record it owns, and the receiver drops whatever isn't newer. That is the same
+result for a few hundred records. Digest exchange waits for phase 4's anti-entropy, where volumes make it pay.
+Checked live, with the sim on `asset-1` and `sim:smoke` on `ops-1`: all five checks pass. Asset-1 was then killed
+and restarted on its database (3 zones, 1 correction, 7 tasks and 3 alerts restored), ops-1 sent it its 4 records,
+the sim reconnected, and the smoke test passed again. Test: `what_operators_make_reaches_a_node_that_was_away`.
 
 ### Step 5 — Link impairment and budgets
 

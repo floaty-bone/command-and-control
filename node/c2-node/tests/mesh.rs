@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use c2_node::hlc;
 use c2_node::pb::ClientRole::{Operator, Workload};
+use c2_node::pb::{AcknowledgeAlert, Alert, Disposition, MilView, OverrideEntity, PublishAlert};
 use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
@@ -207,4 +208,94 @@ async fn orders_go_to_the_assets_node_and_come_back_as_mirrors() {
     assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
     let refused = b.apply(Operator, "ops-1/browser", hold()).await;
     assert_eq!(refused.unwrap_err(), "asset-1 is unreachable");
+}
+
+fn track(id: &str) -> Entity {
+    Entity {
+        ontology: Some(Ontology {
+            template: Template::Track as i32,
+            ..Default::default()
+        }),
+        ..asset(id, "TRK-001")
+    }
+}
+
+fn disposition(node_view: Option<Entity>) -> i32 {
+    node_view
+        .and_then(|e| e.mil_view)
+        .map(|m| m.disposition)
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_operators_make_reaches_a_node_that_was_away() {
+    let (b, _mb) = node("ops-1", "operator", 17488, &[]).await;
+    let (a, ma) = node("asset-1", "asset", 17487, &[17488]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+
+    // A classification made on B stands on A, where the sim reads it.
+    a.apply(Workload, "asset-1/sim", publish(track("trk-1")))
+        .await
+        .unwrap();
+    assert!(eventually(5, async || get(&b, "trk-1").await.is_some()).await);
+    let hostile = Entity {
+        mil_view: Some(MilView {
+            disposition: Disposition::Hostile as i32,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let classify = Body::OverrideEntity(OverrideEntity {
+        entity_id: "trk-1".into(),
+        field_path: "mil_view.disposition".into(),
+        value: Some(hostile),
+    });
+    b.apply(Operator, "ops-1/browser", classify).await.unwrap();
+    let on_a = async || {
+        let view = a.state.lock().await.store.get("trk-1");
+        disposition(view) == Disposition::Hostile as i32
+    };
+    assert!(eventually(5, on_a).await);
+
+    // An alert raised on A is acknowledged from B, through A.
+    let alert = Alert {
+        alert_id: "run-alert-1".into(),
+        detail: "CHARLIE-3 in NO-GO".into(),
+        ..Default::default()
+    };
+    let raise = Body::PublishAlert(PublishAlert { alert: Some(alert) });
+    a.apply(Workload, "asset-1/sim", raise).await.unwrap();
+    let alert_on_b = async || b.state.lock().await.alerts.all().len() == 1;
+    assert!(eventually(5, alert_on_b).await);
+    let ack = Body::AcknowledgeAlert(AcknowledgeAlert {
+        alert_id: "run-alert-1".into(),
+    });
+    b.apply(Operator, "ops-1/browser", ack).await.unwrap();
+    assert!(a.state.lock().await.alerts.all()[0].acknowledged);
+    let acked_on_b = async || b.state.lock().await.alerts.all()[0].acknowledged;
+    assert!(eventually(5, acked_on_b).await);
+
+    // A goes away; a zone is drawn on B meanwhile; a fresh A is sent it, and the correction.
+    ma.close().await;
+    assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
+    let zone = Entity {
+        no_expiry: true,
+        ..asset("z-1", "NO-GO")
+    };
+    let zone = Entity {
+        ontology: Some(Ontology {
+            template: Template::Geo as i32,
+            ..Default::default()
+        }),
+        ..zone
+    };
+    b.apply(Operator, "ops-1/browser", publish(zone))
+        .await
+        .unwrap();
+    let (a2, _ma2) = node("asset-1", "asset", 17489, &[17488]).await;
+    assert!(eventually(10, async || get(&a2, "z-1").await.is_some()).await);
+    let (owner, _) = get(&a2, "z-1").await.unwrap();
+    assert_eq!(owner, "ops-1/browser");
+    let kept = a2.state.lock().await.store.all_corrections();
+    assert_eq!(kept.len(), 1);
 }

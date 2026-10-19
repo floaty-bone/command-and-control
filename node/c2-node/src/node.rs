@@ -17,8 +17,8 @@ use crate::db::Db;
 use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
-    Alert, ClientRole, ConnectionStatus, Entity, PeerDelete, PeerEntity, Provenance, Template,
-    client_message::Body as Request, peer_message::Body as PeerBody,
+    Alert, ClientRole, ConnectionStatus, Entity, PeerCorrection, PeerDelete, PeerEntity,
+    Provenance, Template, client_message::Body as Request, peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
@@ -228,6 +228,21 @@ impl Node {
                 out.push(PeerBody::Task(task));
             }
         }
+        for (entity_id, field_path, value, by) in st.store.all_corrections() {
+            if by.source_node_id == self.node_id {
+                out.push(PeerBody::Correction(PeerCorrection {
+                    entity_id,
+                    field_path,
+                    value: Some(value),
+                    provenance: Some(by),
+                }));
+            }
+        }
+        for alert in st.alerts.all() {
+            if !st.homes.contains_key(&alert.alert_id) {
+                out.push(PeerBody::Alert(alert));
+            }
+        }
         out
     }
 
@@ -297,6 +312,12 @@ impl State {
                     .override_field(&o.entity_id, &o.field_path, value.clone(), by.clone())
                     .map_err(|e| e.to_string())?;
                 let mut done = Outcome::new(o.entity_id.clone(), vec![Event::Entity(change)]);
+                self.outbound.push(PeerBody::Correction(PeerCorrection {
+                    entity_id: o.entity_id.clone(),
+                    field_path: o.field_path.clone(),
+                    value: Some(value.clone()),
+                    provenance: Some(by.clone()),
+                }));
                 done.correction = Some((o.entity_id, o.field_path, value, by));
                 Ok(done)
             }
@@ -352,6 +373,7 @@ impl State {
                 let alert = p.alert.ok_or("no alert")?;
                 let (alert, created) = self.alerts.publish(alert);
                 let id = alert.alert_id.clone();
+                self.outbound.push(PeerBody::Alert(alert.clone()));
                 let mut done = Outcome::new(id, vec![Event::Alert { alert, created }]);
                 done.dropped_alerts = self.alerts.drain_dropped();
                 Ok(done)
@@ -361,6 +383,7 @@ impl State {
                     return Err(denied());
                 }
                 let alert = self.alerts.acknowledge(&a.alert_id)?;
+                self.outbound.push(PeerBody::Alert(alert.clone()));
                 let event = Event::Alert {
                     alert,
                     created: false,
@@ -468,7 +491,35 @@ impl State {
                 self.homes.insert(id.clone(), origin.to_string());
                 Ok(Outcome::new(id, vec![Event::Task(change)]))
             }
-            _ => Err("not handled yet"),
+            PeerBody::Correction(c) => {
+                let value = c.value.ok_or("no value")?;
+                let by = c.provenance.ok_or("no provenance")?;
+                if by.source_node_id != origin {
+                    return Err("not the origin's correction");
+                }
+                if let Some(t) = &by.source_update_time {
+                    self.clock.observe(t);
+                }
+                let change = self
+                    .store
+                    .merge_correction(&c.entity_id, &c.field_path, value.clone(), by.clone())
+                    .map_err(|_| "refused by the store")?;
+                let mut done = Outcome::new(
+                    c.entity_id.clone(),
+                    change.into_iter().map(Event::Entity).collect(),
+                );
+                done.correction = Some((c.entity_id, c.field_path, value, by));
+                Ok(done)
+            }
+            PeerBody::Alert(alert) => {
+                let id = alert.alert_id.clone();
+                self.homes.insert(id.clone(), origin.to_string());
+                let (alert, created) = self.alerts.publish(alert);
+                let mut done = Outcome::new(id, vec![Event::Alert { alert, created }]);
+                done.dropped_alerts = self.alerts.drain_dropped();
+                Ok(done)
+            }
+            PeerBody::Presence(_) => Err("not a record"),
         }
     }
 

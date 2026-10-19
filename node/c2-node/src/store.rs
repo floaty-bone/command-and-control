@@ -177,12 +177,56 @@ impl Store {
         self.published.get(id).map(|(o, e)| (o.as_str(), e))
     }
 
-    /// The corrections held for an entity: field path, value, and who made it.
     /// Every entity as published, with its owner.
     pub fn all_published(&self) -> impl Iterator<Item = (&str, &Entity)> {
         self.published.values().map(|(o, e)| (o.as_str(), e))
     }
 
+    /// Every correction: entity id, field path, value, and who made it.
+    pub fn all_corrections(&self) -> Vec<(String, String, Entity, Provenance)> {
+        let mut all = Vec::new();
+        for (id, list) in &self.corrections {
+            for c in list {
+                let (path, value, by) =
+                    (c.field_path.clone(), c.value.clone(), c.provenance.clone());
+                all.push((id.clone(), path, value, by));
+            }
+        }
+        all
+    }
+
+    /// A correction made on another node. The newest by its provenance stamp wins, and it is
+    /// kept even if the entity isn't here yet. Returns the entity as it now looks, if held.
+    pub fn merge_correction(
+        &mut self,
+        id: &str,
+        field_path: &str,
+        value: Entity,
+        by: Provenance,
+    ) -> Result<Option<Change>, Rejection> {
+        if !OVERRIDABLE.iter().any(|(path, _)| *path == field_path) {
+            return Err(Rejection::UnsupportedOverride(field_path.to_string()));
+        }
+        let stamp = |p: &Provenance| p.source_update_time.clone().unwrap_or_default();
+        let list = self.corrections.entry(id.to_string()).or_default();
+        if let Some(held) = list.iter().find(|c| c.field_path == field_path)
+            && hlc::compare(&stamp(&by), &stamp(&held.provenance)) != Ordering::Greater
+        {
+            return Err(Rejection::Stale);
+        }
+        list.retain(|c| c.field_path != field_path);
+        list.push(Correction {
+            field_path: field_path.to_string(),
+            value,
+            provenance: by,
+        });
+        Ok(self.published.get(id).map(|(_, held)| Change {
+            kind: ChangeKind::Updated,
+            entity: self.view(held),
+        }))
+    }
+
+    /// The corrections held for an entity: field path, value, and who made it.
     pub fn corrections_of(&self, id: &str) -> Vec<(String, Entity, Provenance)> {
         self.corrections
             .get(id)
