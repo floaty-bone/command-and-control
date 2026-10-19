@@ -103,7 +103,7 @@ the newest, a later delete wins and a later edit revives), `zones_kept_as_entiti
 both kept after the heal, then a delete that stays deleted). Live, on phase 3 databases: the sim got its 3 zones
 from the converted rows, and `sim:smoke` (from ops-2) and `sim:partition` passed.
 
-### Step 4 — The bandwidth scheduler
+### Step 4 — The bandwidth scheduler ✅
 
 - Each position has a minimum send interval, starting at the publisher's rate. While the outbox's ephemeral tier
   holds more than one second of airtime, the interval doubles (up to 30 s); once it drains, it halves back.
@@ -111,6 +111,19 @@ from the converted rows, and `sim:smoke` (from ops-2) and `sim:partition` passed
 
 *Visible:* on the Radio preset the popover reads "positions every 4 s", markers still move (less often), and the
 queue stays short instead of growing. Back on Good it returns to "every 1 s".
+
+*As built:* The `Outbox` keeps, per entity, when its position last went out, and a position whose
+entity was sent within the current interval waits. Newer positions overwrite it while it waits, which is the
+down-sampling. `Outbox::adapt` runs once a second. The interval doubles (1 s up to 30 s) while a waiting position
+is more than 1 s past the interval, and halves back to "every update" while the node sent under half its byte
+budget. **Changed from the plan:** the plan's trigger, more than a second of airtime queued, is always true. The sim
+republishes every entity each second, so a full round of positions always sits in the queue, and the interval ran
+straight to 30 s. Measuring lateness and link use instead settles at 4 s on the Radio preset. Each node's presence
+carries its interval, and `LinkStatus.position_interval_ms` reports the widest in the mesh, because positions are
+only as fresh as their slowest sender makes them. `oldest_queued_ms` reports the oldest wait. The popover reads
+"9.6 kbps · 150 ms · positions every 4 s · In sync", and is 30 px wider so that line fits. Checked in Chrome
+against three nodes and the sim: Radio settled at every 4 s, `sim:smoke` passed on that link (Hold handshake
+included), and Good went back to "Full speed". Test: `a_backed_up_link_spaces_positions_out_and_recovers`.
 
 ### Step 5 — Need-to-know on the asset node
 

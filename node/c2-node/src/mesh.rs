@@ -53,6 +53,8 @@ struct Peer {
     zid: String,
     links: Vec<String>,
     via: String,
+    /// How far apart it is spacing positions out.
+    interval_ms: u32,
 }
 
 impl Peer {
@@ -165,7 +167,26 @@ impl Mesh {
             let mut tick = tokio::time::interval(Duration::from_secs(1));
             while !m.closed.load(Ordering::Relaxed) {
                 tick.tick().await;
-                m.node.set_queued(m.outbox.len() as u32).await;
+                m.outbox.adapt();
+                // Positions are only as fresh as the slowest sender makes them: show the widest
+                // spacing anywhere in the mesh.
+                let widest = {
+                    let peers = m.peers.lock().await;
+                    peers
+                        .values()
+                        .filter(|p| p.up)
+                        .map(|p| p.interval_ms)
+                        .max()
+                        .unwrap_or(0)
+                };
+                let interval = (m.outbox.interval().as_millis() as u32).max(widest);
+                m.node
+                    .set_queue(
+                        m.outbox.len() as u32,
+                        interval,
+                        m.outbox.oldest().as_millis() as u32,
+                    )
+                    .await;
                 let waiting = {
                     let mut wanted = m.wanted.lock().await;
                     wanted.retain(|_, asked| asked.elapsed() < WANT_TIMEOUT);
@@ -247,7 +268,15 @@ impl Mesh {
     async fn drain(self: Arc<Self>) {
         while !self.closed.load(Ordering::Relaxed) {
             let Some((position, (key, bytes))) = self.outbox.pop() else {
-                self.wake.notified().await;
+                if self.outbox.is_empty() {
+                    self.wake.notified().await;
+                } else {
+                    // Only positions waiting out their interval: look again shortly.
+                    tokio::select! {
+                        _ = self.wake.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+                    }
+                }
                 continue;
             };
             let link = self.outbox.impairment();
@@ -507,6 +536,7 @@ impl Mesh {
             entity_count,
             zid: self.session.zid().to_string(),
             links,
+            position_interval_ms: self.outbox.interval().as_millis() as u32,
         };
         let rest = format!("node/{}", self.node.node_id);
         self.send(&rest, PeerBody::Presence(presence), "").await;
@@ -556,11 +586,13 @@ impl Mesh {
                 zid: String::new(),
                 links: Vec::new(),
                 via: String::new(),
+                interval_ms: 0,
             });
             peer.last_heard = Instant::now();
             peer.role = presence.role;
             peer.zid = presence.zid;
             peer.links = presence.links;
+            peer.interval_ms = presence.position_interval_ms;
             let came_up = !peer.up;
             peer.up = true;
             if came_up {

@@ -147,6 +147,13 @@ export declare type NodePresence = Message<"c2.v1alpha.NodePresence"> & {
    * @generated from field: repeated string links = 4;
    */
   links: string[];
+
+  /**
+   * How far apart this node is spacing positions out, as LinkStatus.position_interval_ms.
+   *
+   * @generated from field: uint32 position_interval_ms = 5;
+   */
+  positionIntervalMs: number;
 };
 
 /**

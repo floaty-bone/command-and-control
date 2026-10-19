@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::pb::LinkImpairment;
 
@@ -25,6 +25,11 @@ pub enum Tier {
     Ephemeral = 3,
 }
 
+/// The widest the position interval gets: an entity's position goes out at least this often.
+pub const MAX_INTERVAL: Duration = Duration::from_secs(30);
+/// A position waiting this much longer than the interval means the link is falling behind.
+const LATE: Duration = Duration::from_secs(1);
+
 /// One message waiting: its key expression and encoded bytes.
 pub type Outgoing = (String, Vec<u8>);
 
@@ -34,6 +39,14 @@ struct Queue {
     /// Ephemeral messages by key, latest only, in the order the keys first queued.
     latest: HashMap<String, Vec<u8>>,
     keys: VecDeque<String>,
+    /// When each waiting position was first queued.
+    since: HashMap<String, Instant>,
+    /// When each entity's position last went out.
+    sent: HashMap<String, Instant>,
+    /// The least time between two sends of one entity's position; zero for every update.
+    interval: Duration,
+    /// Bytes sent since the last `adapt`, to tell how busy the link is.
+    sent_bytes: usize,
 }
 
 #[derive(Default)]
@@ -61,6 +74,7 @@ impl Outbox {
         match tier {
             Tier::Ephemeral => {
                 if q.latest.insert(key.clone(), bytes).is_none() {
+                    q.since.insert(key.clone(), Instant::now());
                     q.keys.push_back(key);
                 }
             }
@@ -74,12 +88,69 @@ impl Outbox {
         let mut q = self.queue.lock().expect("queue lock");
         for tier in 0..3 {
             if let Some(m) = q.ordered[tier].pop_front() {
+                q.sent_bytes += m.1.len();
                 return Some((false, m));
             }
         }
-        let key = q.keys.pop_front()?;
+        // The first position whose entity hasn't been sent within the interval. The others wait,
+        // and are overwritten by newer positions meanwhile: that is the down-sampling.
+        let interval = q.interval;
+        let ready = q
+            .keys
+            .iter()
+            .position(|k| q.sent.get(k).is_none_or(|last| last.elapsed() >= interval))?;
+        let key = q.keys.remove(ready)?;
         let bytes = q.latest.remove(&key)?;
+        q.since.remove(&key);
+        q.sent_bytes += bytes.len();
+        q.sent.insert(key.clone(), Instant::now());
         Some((true, (key, bytes)))
+    }
+
+    /// Widens the position interval while positions wait longer than it allows (the link can't
+    /// carry them that often), and narrows it again while the link is less than half used.
+    /// Called once a second.
+    pub fn adapt(&self) {
+        let rate = self.impairment().rate_bytes_per_s;
+        let mut q = self.queue.lock().expect("queue lock");
+        let oldest = q
+            .since
+            .values()
+            .map(Instant::elapsed)
+            .max()
+            .unwrap_or_default();
+        let late = oldest.saturating_sub(q.interval) > LATE;
+        let busy = rate > 0 && q.sent_bytes * 2 > rate as usize;
+        q.sent_bytes = 0;
+        q.interval = if rate == 0 {
+            Duration::ZERO
+        } else if late {
+            (q.interval * 2).clamp(Duration::from_secs(1), MAX_INTERVAL)
+        } else if !busy {
+            match q.interval / 2 {
+                half if half < Duration::from_secs(1) => Duration::ZERO,
+                half => half,
+            }
+        } else {
+            q.interval
+        };
+        // Forget entities not sent for a long while, so the table doesn't grow without end.
+        q.sent.retain(|_, last| last.elapsed() < MAX_INTERVAL * 2);
+    }
+
+    /// The position interval now.
+    pub fn interval(&self) -> Duration {
+        self.queue.lock().expect("queue lock").interval
+    }
+
+    /// How long the oldest waiting position has waited.
+    pub fn oldest(&self) -> Duration {
+        let q = self.queue.lock().expect("queue lock");
+        q.since
+            .values()
+            .map(Instant::elapsed)
+            .max()
+            .unwrap_or_default()
     }
 
     pub fn len(&self) -> usize {
@@ -150,6 +221,49 @@ mod tests {
             ["dur/task:1", "dur/alert:1", "dur/z:1", "eph/a:2", "eph/b:1"]
         );
         assert!(o.is_empty());
+    }
+
+    /// Backdates when a position was queued, as if it had been waiting `by`.
+    fn waited(o: &Outbox, key: &str, by: Duration) {
+        let mut q = o.queue.lock().unwrap();
+        q.since.insert(key.into(), Instant::now() - by);
+    }
+
+    #[test]
+    fn a_backed_up_link_spaces_positions_out_and_recovers() {
+        let o = Outbox::new();
+        o.set_impairment(LinkImpairment {
+            rate_bytes_per_s: 100,
+            ..Default::default()
+        });
+        // A position that has waited 2 s past the interval: the link is behind, so the interval
+        // widens, doubling each time it stays behind.
+        o.push(Tier::Ephemeral, "eph/a".into(), vec![0; 80]);
+        waited(&o, "eph/a", Duration::from_secs(2));
+        o.adapt();
+        assert_eq!(o.interval(), Duration::from_secs(1));
+        waited(&o, "eph/a", Duration::from_millis(3500));
+        o.adapt();
+        assert_eq!(o.interval(), Duration::from_secs(2));
+
+        // A position just sent waits out the interval; another entity's goes first.
+        assert!(o.pop().is_some());
+        o.push(Tier::Ephemeral, "eph/a".into(), vec![1]);
+        o.push(Tier::Ephemeral, "eph/b".into(), vec![1]);
+        assert_eq!(o.pop().unwrap().1.0, "eph/b");
+        assert!(o.pop().is_none());
+        assert_eq!(o.len(), 1);
+
+        // Busy (81 of 100 bytes sent) and on time: it holds.
+        o.adapt();
+        assert_eq!(o.interval(), Duration::from_secs(2));
+
+        // Idle: it narrows back to every update.
+        o.adapt();
+        assert_eq!(o.interval(), Duration::from_secs(1));
+        o.adapt();
+        assert_eq!(o.interval(), Duration::ZERO);
+        assert!(o.pop().is_some());
     }
 
     #[test]

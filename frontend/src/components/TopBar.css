@@ -50,7 +50,7 @@
   top: calc(100% + 6px);
   right: 0;
   z-index: 100;
-  width: 260px;
+  width: 290px;
   display: flex;
   flex-direction: column;
   gap: var(--s2);

@@ -99,8 +99,11 @@ pub struct Node {
     pub replicate: broadcast::Sender<Arc<PeerBody>>,
     /// Set once the mesh is up; requests about what other nodes own go through it.
     pub mesh: OnceLock<Arc<Mesh>>,
-    /// Messages waiting to go out to the mesh, as the mesh last reported.
+    /// Messages waiting to go out to the mesh, the position interval and the oldest position's
+    /// wait, as the mesh last reported.
     pub queued: AtomicU32,
+    pub position_interval_ms: AtomicU32,
+    pub oldest_queued_ms: AtomicU32,
     /// Records asked of peers and not yet arrived.
     pub syncing: AtomicU32,
 }
@@ -169,6 +172,8 @@ impl Node {
             replicate,
             mesh: OnceLock::new(),
             queued: AtomicU32::new(0),
+            position_interval_ms: AtomicU32::new(0),
+            oldest_queued_ms: AtomicU32::new(0),
             syncing: AtomicU32::new(0),
         })
     }
@@ -211,8 +216,9 @@ impl Node {
         st.persist(&done);
         for mut event in done.events {
             if let Event::Link(status) = &mut event {
-                status.queued = self.queued.load(Ordering::Relaxed);
-                status.syncing = self.syncing.load(Ordering::Relaxed);
+                let impairment = status.impairment;
+                *status = self.link_status(&st);
+                status.impairment = impairment;
             }
             // No receivers is fine.
             let _ = self.events.send(Arc::new(event));
@@ -338,6 +344,8 @@ impl Node {
             impairment: Some(st.link),
             queued: self.queued.load(Ordering::Relaxed),
             syncing: self.syncing.load(Ordering::Relaxed),
+            position_interval_ms: self.position_interval_ms.load(Ordering::Relaxed),
+            oldest_queued_ms: self.oldest_queued_ms.load(Ordering::Relaxed),
         }
     }
 
@@ -352,9 +360,18 @@ impl Node {
             .send(Arc::new(Event::Link(self.link_status(&st))));
     }
 
-    /// Notes how much is waiting to go out, telling subscribers if it changed.
-    pub async fn set_queued(&self, n: u32) {
-        if self.queued.swap(n, Ordering::Relaxed) == n {
+    /// Notes how much is waiting to go out and how positions are being spaced, telling
+    /// subscribers if any of it changed. The oldest wait counts in whole seconds, or it would
+    /// change on every tick.
+    pub async fn set_queue(&self, queued: u32, interval_ms: u32, oldest_ms: u32) {
+        let oldest_ms = oldest_ms / 1000 * 1000;
+        let changed = (self.queued.swap(queued, Ordering::Relaxed) != queued)
+            | (self
+                .position_interval_ms
+                .swap(interval_ms, Ordering::Relaxed)
+                != interval_ms)
+            | (self.oldest_queued_ms.swap(oldest_ms, Ordering::Relaxed) != oldest_ms);
+        if !changed {
             return;
         }
         let st = self.state.lock().await;

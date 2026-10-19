@@ -44,6 +44,8 @@ message NodePresence {
   string zid = 3;
   // The nodes this one has a direct link to.
   repeated string links = 4;
+  // How far apart this node is spacing positions out, as LinkStatus.position_interval_ms.
+  uint32 position_interval_ms = 5;
 }
 
 // An entity as its owner published it, before corrections. `owner` is "<node>/<client>".

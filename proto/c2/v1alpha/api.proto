@@ -194,4 +194,9 @@ message LinkStatus {
   uint32 queued = 2;
   // Records asked of peers by anti-entropy and not yet arrived.
   uint32 syncing = 3;
+  // The least time between two sends of one entity's position; 0 when every update goes out.
+  // Widens while the link can't keep up, narrows again as it recovers.
+  uint32 position_interval_ms = 4;
+  // How long the oldest position waiting to be sent has waited.
+  uint32 oldest_queued_ms = 5;
 }

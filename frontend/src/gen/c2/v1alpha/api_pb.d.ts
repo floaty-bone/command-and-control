@@ -662,6 +662,21 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
    * @generated from field: uint32 syncing = 3;
    */
   syncing: number;
+
+  /**
+   * The least time between two sends of one entity's position; 0 when every update goes out.
+   * Widens while the link can't keep up, narrows again as it recovers.
+   *
+   * @generated from field: uint32 position_interval_ms = 4;
+   */
+  positionIntervalMs: number;
+
+  /**
+   * How long the oldest position waiting to be sent has waited.
+   *
+   * @generated from field: uint32 oldest_queued_ms = 5;
+   */
+  oldestQueuedMs: number;
 };
 
 /**

@@ -51,9 +51,11 @@ export interface Link {
   queued: number
   /** Records asked of peers by anti-entropy and not yet arrived. */
   syncing: number
+  /** The least time between two sends of one position; 0 when every update goes out. */
+  positionIntervalMs: number
 }
 
-const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0 }
+const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0 }
 
 // `?node=7072` picks another node on this host, so a second tab can be a second operator.
 const NODE_PORT = new URLSearchParams(location.search).get('node') ?? '7070'
@@ -170,6 +172,7 @@ export function useNodePicture(): NodePicture {
         impairment: { loss: i?.loss ?? 0, latencyMs: i?.latencyMs ?? 0, rateBytesPerS: i?.rateBytesPerS ?? 0, cut: i?.cut ?? false },
         queued: l.queued,
         syncing: l.syncing,
+        positionIntervalMs: l.positionIntervalMs,
       }
       dirty = true
     }
