@@ -31,6 +31,7 @@ function describe(link: Link): string {
   else if (link.queued > 0) parts.push(`${link.queued} queued`)
   if (parts.length === 0) parts.push('Full speed')
   parts.push(link.syncing > 0 ? `Syncing ${link.syncing}` : 'In sync')
+  if (link.rejected > 0) parts.push(`${link.rejected} rejected`)
   return parts.join(' · ')
 }
 

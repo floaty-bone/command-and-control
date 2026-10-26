@@ -699,6 +699,14 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
    * @generated from field: repeated string cut_nodes = 7;
    */
   cutNodes: string[];
+
+  /**
+   * Peer messages dropped since start because they were malformed, oversized, or not signed by the
+   * node they claim to come from.
+   *
+   * @generated from field: uint32 rejected = 8;
+   */
+  rejected: number;
 };
 
 /**

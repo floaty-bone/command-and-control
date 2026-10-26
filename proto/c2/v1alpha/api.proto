@@ -206,4 +206,7 @@ message LinkStatus {
   double scope_km = 6;
   // Nodes cut off on their own (SetLinkImpairment with a node).
   repeated string cut_nodes = 7;
+  // Peer messages dropped since start because they were malformed, oversized, or not signed by the
+  // node they claim to come from.
+  uint32 rejected = 8;
 }

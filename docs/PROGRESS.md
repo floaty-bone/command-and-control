@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 2: every message signed. Step 1 is done: each node has a key and a certificate from the group's CA, and peers check it before counting a node as up.
+**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 3: signed commands and roles. Done so far: each node has a key and a certificate from the group's CA, and every peer message is signed by its sender and checked by every receiver.
 
 ### Running it
 
@@ -31,6 +31,8 @@ three nodes agree (`C2_OPS2_URL` points it at ops-2).
 `npm run sim:partition` cuts the mesh link for 60 s (`-- --seconds N`), edits on the operator side, heals, and checks
 both nodes agree. `C2_ASSET_URL` points it at the asset node.
 `npm run sim:smoke` (add `-- --long` for the 4-minute offline check) tests a running node and simulator from outside.
+`cargo run --example rogue -- --connect tcp/127.0.0.1:7448` (in `node/`) sends forged and oversized messages to ops-1.
+The popover should count each one as rejected.
 `C2_NODE_URL` points the simulator and smoke test at another node; `VITE_C2_NODE_URL` does the same for the browser.
 
 ---
@@ -58,8 +60,8 @@ Assume an asset will be captured: certificates, signed messages and commands, re
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | Node identities | ✅ | — |
-| 2 | Every message signed | | |
+| 1 | Node identities | ✅ | `624ded9` |
+| 2 | Every message signed | ✅ | — |
 | 3 | Signed commands and roles | | |
 | 4 | Forwarded records keep their owner's signature | | |
 | 5 | Revocation | | |

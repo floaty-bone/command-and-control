@@ -128,7 +128,9 @@ impl Sub {
 
     /// Everything that matches now as PREEXISTING, and a delete for whatever the old subscription
     /// had sent that this one doesn't want.
-    fn snapshot(&mut self, st: &crate::node::State, old: Option<&Sub>) -> Out {
+    /// What a new subscription starts from: everything it matches, the peers, and `link`, the
+    /// node's link status as it is now.
+    fn snapshot(&mut self, st: &crate::node::State, old: Option<&Sub>, link: LinkStatus) -> Out {
         let mut out = Out::new();
         for e in st.store.snapshot() {
             if self.matches(&e) {
@@ -148,12 +150,7 @@ impl Sub {
         for (node_id, info) in &st.peers {
             out.push(peer_event(node_id, info));
         }
-        out.push(server_message::Body::LinkStatus(LinkStatus {
-            impairment: Some(st.link_for(st.clock.node_id())),
-            cut_nodes: st.cut_nodes(),
-            scope_km: st.scope.map(|s| s.km).unwrap_or(0.0),
-            ..Default::default()
-        }));
+        out.push(server_message::Body::LinkStatus(link));
         if self.tasks {
             for task in st.tasks.all() {
                 out.push(server_message::Body::TaskEvent(TaskEvent {
@@ -336,7 +333,8 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         let (mut out, new_rx) = {
                             let st = node.state.lock().await;
                             let new_rx = node.events.subscribe();
-                            (new.snapshot(&st, sub.as_ref()), new_rx)
+                            let link = node.link_status(&st);
+                            (new.snapshot(&st, sub.as_ref(), link), new_rx)
                         };
                         sub = Some(new);
                         rx = Some(new_rx);

@@ -8,7 +8,7 @@ import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
  * Describes the file c2/v1alpha/security.proto.
  */
 export const file_c2_v1alpha_security = /*@__PURE__*/
-  fileDesc("ChljMi92MWFscGhhL3NlY3VyaXR5LnByb3RvEgpjMi52MWFscGhhIooBCg9Ob2RlQ2VydGlmaWNhdGUSDwoHbm9kZV9pZBgBIAEoCRIMCgRyb2xlGAIgASgJEg0KBWdyb3VwGAMgASgJEhIKCnB1YmxpY19rZXkYBCABKAwSEQoJaXNzdWVkX21zGAUgASgDEhIKCmV4cGlyZXNfbXMYBiABKAMSDgoGc2VyaWFsGAcgASgEIjsKEVNpZ25lZENlcnRpZmljYXRlEhMKC2NlcnRpZmljYXRlGAEgASgMEhEKCXNpZ25hdHVyZRgCIAEoDGIGcHJvdG8z");
+  fileDesc("ChljMi92MWFscGhhL3NlY3VyaXR5LnByb3RvEgpjMi52MWFscGhhIooBCg9Ob2RlQ2VydGlmaWNhdGUSDwoHbm9kZV9pZBgBIAEoCRIMCgRyb2xlGAIgASgJEg0KBWdyb3VwGAMgASgJEhIKCnB1YmxpY19rZXkYBCABKAwSEQoJaXNzdWVkX21zGAUgASgDEhIKCmV4cGlyZXNfbXMYBiABKAMSDgoGc2VyaWFsGAcgASgEIjsKEVNpZ25lZENlcnRpZmljYXRlEhMKC2NlcnRpZmljYXRlGAEgASgMEhEKCXNpZ25hdHVyZRgCIAEoDCJgCgZTZWFsZWQSDwoHbWVzc2FnZRgBIAEoDBIRCglzaWduYXR1cmUYAiABKAwSMgoLY2VydGlmaWNhdGUYAyABKAsyHS5jMi52MWFscGhhLlNpZ25lZENlcnRpZmljYXRlYgZwcm90bzM");
 
 /**
  * Describes the message c2.v1alpha.NodeCertificate.
@@ -23,4 +23,11 @@ export const NodeCertificateSchema = /*@__PURE__*/
  */
 export const SignedCertificateSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_security, 1);
+
+/**
+ * Describes the message c2.v1alpha.Sealed.
+ * Use `create(SealedSchema)` to create a new message.
+ */
+export const SealedSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_security, 2);
 

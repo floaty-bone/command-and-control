@@ -110,6 +110,8 @@ pub struct Node {
     pub oldest_queued_ms: AtomicU32,
     /// Records asked of peers and not yet arrived.
     pub syncing: AtomicU32,
+    /// Peer messages the mesh has dropped as malformed, oversized or forged.
+    pub rejected: AtomicU32,
 }
 
 impl Node {
@@ -181,6 +183,7 @@ impl Node {
             position_interval_ms: AtomicU32::new(0),
             oldest_queued_ms: AtomicU32::new(0),
             syncing: AtomicU32::new(0),
+            rejected: AtomicU32::new(0),
         })
     }
 
@@ -355,6 +358,7 @@ impl Node {
             position_interval_ms: self.position_interval_ms.load(Ordering::Relaxed),
             oldest_queued_ms: self.oldest_queued_ms.load(Ordering::Relaxed),
             scope_km: st.scope.map(|s| s.km).unwrap_or(0.0),
+            rejected: self.rejected.load(Ordering::Relaxed),
         }
     }
 
@@ -372,6 +376,16 @@ impl Node {
     /// Notes how much is waiting to go out and how positions are being spaced, telling
     /// subscribers if any of it changed. The oldest wait counts in whole seconds, or it would
     /// change on every tick.
+    pub async fn set_rejected(&self, n: u32) {
+        if self.rejected.swap(n, Ordering::Relaxed) == n {
+            return;
+        }
+        let st = self.state.lock().await;
+        let _ = self
+            .events
+            .send(Arc::new(Event::Link(self.link_status(&st))));
+    }
+
     pub async fn set_queue(&self, queued: u32, interval_ms: u32, oldest_ms: u32) {
         let oldest_ms = oldest_ms / 1000 * 1000;
         let changed = (self.queued.swap(queued, Ordering::Relaxed) != queued)

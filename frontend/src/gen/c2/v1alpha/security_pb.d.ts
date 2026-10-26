@@ -90,3 +90,37 @@ export declare type SignedCertificate = Message<"c2.v1alpha.SignedCertificate"> 
  */
 export declare const SignedCertificateSchema: GenMessage<SignedCertificate>;
 
+/**
+ * Every PeerMessage on the wire: its encoding and the sender's Ed25519 signature over exactly those
+ * bytes. A receiver checks the signature against the certificate of the node the message names as
+ * its origin, so a relay or an impostor can't speak for another node.
+ *
+ * @generated from message c2.v1alpha.Sealed
+ */
+export declare type Sealed = Message<"c2.v1alpha.Sealed"> & {
+  /**
+   * @generated from field: bytes message = 1;
+   */
+  message: Uint8Array;
+
+  /**
+   * @generated from field: bytes signature = 2;
+   */
+  signature: Uint8Array;
+
+  /**
+   * The sender's certificate, on everything but positions, so a receiver that hasn't heard the
+   * sender's presence yet can still check it. Positions are dropped until then: the next one
+   * replaces them.
+   *
+   * @generated from field: c2.v1alpha.SignedCertificate certificate = 3;
+   */
+  certificate?: SignedCertificate | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.Sealed.
+ * Use `create(SealedSchema)` to create a new message.
+ */
+export declare const SealedSchema: GenMessage<Sealed>;
+

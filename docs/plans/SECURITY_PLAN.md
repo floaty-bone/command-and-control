@@ -53,7 +53,7 @@ nothing. `npm run dev` runs `c2-node pki` after the build; `node/pki/` is git-ig
 and `a_node_whose_certificate_does_not_check_out_never_comes_up`; the mesh tests take certificates from a fixed test
 CA. Live, on spare ports: three nodes came up with their certificate roles, and `sim:smoke` passed from ops-2.
 
-### Step 2 — Every message signed
+### Step 2 — Every message signed ✅
 
 - On the wire, a `PeerMessage` is wrapped in `Sealed { message (bytes), signature }`. The receiver looks up the
   sender's certificate (learned from presence, or carried in the first message), checks the signature and that
@@ -63,6 +63,23 @@ CA. Live, on spare ports: three nodes came up with their certificate roles, and 
 
 *Visible:* a test node with its own key, using a real node's id, can't move that node's assets. The popover reads
 "3 rejected". Test: forged, altered and oversized messages are all dropped; the honest mesh is unaffected.
+
+*As built:* Every `PeerMessage` goes out inside a `Sealed` (`security.proto`) with the sender's Ed25519 signature
+over its exact bytes. A receiver checks it against the key of the node the message names as its origin, so it holds
+across relays: a forgery sent to ops-1 was rejected by ops-2 too. Payloads over 1 MiB are dropped unread.
+**Changed from the plan:** the plan had keys learned only from presence. Then every digest, record or link setting
+that beat the sender's first presence was lost, and six mesh tests failed. Now every message except positions also
+carries the sender's certificate (about 150 bytes), so it can be checked at once. Positions go without it, because
+they are most of the traffic and the next one replaces a dropped one. A message from an unknown node with no
+certificate is dropped without counting it. A node whose certificate fails is logged once, not counted every two
+seconds. `LinkStatus.rejected` counts what was dropped, and the popover adds "· 4 rejected" to its status line
+when it isn't zero. **Found and fixed:** the link status a client gets when it subscribes was half-built, with
+`queued`, `syncing` and the interval always 0. It is now the node's own `link_status`. `examples/rogue.rs` is a
+Zenoh client with no certificate. It sends three messages claiming to be asset-1, signed with the wrong key, and one
+oversized message. Test: `forged_altered_and_oversized_messages_are_dropped` covers a wrong key, bytes changed after
+signing, and an oversized payload. The same message signed with the right key then gets through. Live, on spare
+ports: ops-1 and ops-2 each reported `rejected=4` after the rogue ran, and `sim:smoke` passed from ops-2. Not
+checked in Chrome: the extension wasn't connected.
 
 ### Step 3 — Signed commands and roles
 

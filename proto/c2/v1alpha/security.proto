@@ -26,3 +26,15 @@ message SignedCertificate {
   bytes certificate = 1;
   bytes signature = 2;
 }
+
+// Every PeerMessage on the wire: its encoding and the sender's Ed25519 signature over exactly those
+// bytes. A receiver checks the signature against the certificate of the node the message names as
+// its origin, so a relay or an impostor can't speak for another node.
+message Sealed {
+  bytes message = 1;
+  bytes signature = 2;
+  // The sender's certificate, on everything but positions, so a receiver that hasn't heard the
+  // sender's presence yet can still check it. Positions are dropped until then: the next one
+  // replaces them.
+  SignedCertificate certificate = 3;
+}

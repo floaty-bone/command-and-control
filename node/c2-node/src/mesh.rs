@@ -9,19 +9,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use ed25519_dalek::{Signature, Signer, VerifyingKey};
 use prost::Message as _;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, Notify};
 
 use crate::impair::{Outbox, Tier};
 use crate::node::{Node, PeerInfo};
-use crate::pki::{self, Identity};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
     Accepted, ClientMessage, ClientRole, Digest, DigestEntry, NodePresence, PeerCommand,
-    PeerMessage, RecordKind, Rejected, ServerMessage, Want, peer_message::Body as PeerBody,
-    server_message,
+    PeerMessage, RecordKind, Rejected, Sealed, ServerMessage, SignedCertificate, Want,
+    peer_message::Body as PeerBody, server_message,
 };
+use crate::pki::{self, Identity};
 
 /// How often a node announces itself.
 pub const PRESENCE_EVERY: Duration = Duration::from_secs(2);
@@ -33,6 +34,8 @@ pub const SYNC_EVERY: Duration = Duration::from_secs(30);
 const WANT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a peer may be silent before it is down.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(6);
+/// The largest peer message a node will look at. Anything bigger is dropped unread (§10).
+pub const MAX_MESSAGE: usize = 1 << 20;
 
 #[derive(Clone)]
 pub struct MeshConfig {
@@ -57,6 +60,8 @@ struct Peer {
     via: String,
     /// How far apart it is spacing positions out.
     interval_ms: u32,
+    /// The key its certificate vouches for; every message from it must be signed by this.
+    key: VerifyingKey,
 }
 
 impl Peer {
@@ -89,6 +94,8 @@ pub struct Mesh {
     pub sent_on_request: AtomicU64,
     /// Nodes whose certificate didn't check out, so each is logged once.
     refused: Mutex<HashSet<String>>,
+    /// Messages dropped because they were malformed, oversized or not signed by their origin.
+    pub rejected: AtomicU64,
 }
 
 fn json_list(items: &[String]) -> String {
@@ -129,15 +136,19 @@ impl Mesh {
             wanted: Mutex::new(HashMap::new()),
             sent_on_request: AtomicU64::new(0),
             refused: Mutex::new(HashSet::new()),
+            rejected: AtomicU64::new(0),
         });
 
         let m = mesh.clone();
         tokio::spawn(async move {
             while let Ok(sample) = sub.recv_async().await {
+                if sample.payload().len() > MAX_MESSAGE {
+                    m.reject("oversized");
+                    continue;
+                }
                 let bytes = sample.payload().to_bytes();
-                match PeerMessage::decode(&bytes[..]) {
-                    Ok(msg) => m.receive(msg).await,
-                    Err(e) => tracing::warn!(error = %e, "undecodable peer message"),
+                if let Some(msg) = m.unseal(&bytes).await {
+                    m.receive(msg).await;
                 }
             }
         });
@@ -201,6 +212,9 @@ impl Mesh {
                     wanted.len() as u32
                 };
                 m.node.set_syncing(waiting).await;
+                m.node
+                    .set_rejected(m.rejected.load(Ordering::Relaxed) as u32)
+                    .await;
             }
         });
         let m = mesh.clone();
@@ -256,7 +270,10 @@ impl Mesh {
             body: Some(body),
             record_owner: record_owner.to_string(),
         };
-        let (key, bytes) = (self.key(rest), msg.encode_to_vec());
+        // Positions go without the certificate: they are most of the traffic, and a receiver
+        // that can't check one yet just waits for the next.
+        let certified = tier != Some(Tier::Ephemeral);
+        let (key, bytes) = (self.key(rest), self.seal(&msg, certified));
         match tier {
             Some(tier) => {
                 self.outbox.push(tier, key, bytes);
@@ -264,6 +281,85 @@ impl Mesh {
             }
             None => self.put(key, bytes).await,
         }
+    }
+
+    /// Encodes `msg` and signs it with this node's key, with its certificate if `certified`.
+    fn seal(&self, msg: &PeerMessage, certified: bool) -> Vec<u8> {
+        let message = msg.encode_to_vec();
+        let signature = self.config.identity.key.sign(&message).to_bytes().to_vec();
+        let certificate = certified.then(|| self.config.identity.certificate.clone());
+        Sealed {
+            message,
+            signature,
+            certificate,
+        }
+        .encode_to_vec()
+    }
+
+    /// Opens a sealed message, if the node it names as its origin signed it: checked against the
+    /// key of a peer already heard, or else against the certificate the message carries. A
+    /// position from a node not yet heard has none and is dropped quietly; the next replaces it.
+    async fn unseal(&self, bytes: &[u8]) -> Option<PeerMessage> {
+        let Ok(sealed) = Sealed::decode(bytes) else {
+            self.reject("malformed");
+            return None;
+        };
+        let Ok(msg) = PeerMessage::decode(&sealed.message[..]) else {
+            self.reject("malformed");
+            return None;
+        };
+        let origin = msg.origin_node.as_str();
+        if origin == self.node.node_id {
+            return None;
+        }
+        let heard = self.peers.lock().await.get(origin).map(|p| p.key);
+        let key = match (&msg.body, heard, &sealed.certificate) {
+            // A presence may bring a renewed certificate: always check the one it carries.
+            (Some(PeerBody::Presence(p)), _, _) => {
+                self.certified(origin, p.certificate.as_ref()).await?.1
+            }
+            (_, Some(key), _) => key,
+            (_, None, Some(c)) => self.certified(origin, Some(c)).await?.1,
+            (_, None, None) => return None,
+        };
+        let signed = Signature::from_slice(&sealed.signature)
+            .is_ok_and(|s| key.verify_strict(&sealed.message, &s).is_ok());
+        if !signed {
+            self.reject("not signed by its origin");
+            return None;
+        }
+        Some(msg)
+    }
+
+    /// The role and key a presence's certificate vouches for, if it checks out. A node whose
+    /// certificate doesn't is logged once rather than counted as rejected every two seconds.
+    async fn certified(
+        &self,
+        origin: &str,
+        certificate: Option<&SignedCertificate>,
+    ) -> Option<(String, VerifyingKey)> {
+        let checked = match certificate {
+            Some(c) => pki::verify(&self.config.identity.ca, c, origin, &self.config.group)
+                .and_then(|cert| Ok((cert.role.clone(), pki::public_key(&cert)?))),
+            None => Err("no certificate".to_string()),
+        };
+        match checked {
+            Ok(certified) => {
+                self.refused.lock().await.remove(origin);
+                Some(certified)
+            }
+            Err(why) => {
+                if self.refused.lock().await.insert(origin.to_string()) {
+                    tracing::warn!(peer = %origin, why, "ignoring a node whose certificate doesn't check out");
+                }
+                None
+            }
+        }
+    }
+
+    fn reject(&self, why: &str) {
+        self.rejected.fetch_add(1, Ordering::Relaxed);
+        tracing::debug!(why, "peer message rejected");
     }
 
     async fn put(&self, key: String, bytes: Vec<u8>) {
@@ -602,36 +698,25 @@ impl Mesh {
 
     /// Notes a peer as heard now; one that was unknown or down comes up. A peer counts only once
     /// its certificate checks out, and its role is the one the certificate gives it.
-    async fn heard(&self, origin: &str, mut presence: NodePresence) {
-        let checked = match &presence.certificate {
-            Some(c) => pki::verify(&self.config.identity.ca, c, origin, &self.config.group),
-            None => Err("no certificate".to_string()),
+    async fn heard(&self, origin: &str, presence: NodePresence) {
+        let Some((role, key)) = self.certified(origin, presence.certificate.as_ref()).await else {
+            return;
         };
-        match checked {
-            Ok(cert) => {
-                presence.role = cert.role;
-                self.refused.lock().await.remove(origin);
-            }
-            Err(why) => {
-                if self.refused.lock().await.insert(origin.to_string()) {
-                    tracing::warn!(peer = %origin, why, "ignoring a node whose certificate doesn't check out");
-                }
-                return;
-            }
-        }
         let came_up = {
             let mut peers = self.peers.lock().await;
             let peer = peers.entry(origin.to_string()).or_insert_with(|| Peer {
-                role: presence.role.clone(),
+                role: role.clone(),
                 last_heard: Instant::now(),
                 up: false,
                 zid: String::new(),
                 links: Vec::new(),
                 via: String::new(),
                 interval_ms: 0,
+                key,
             });
             peer.last_heard = Instant::now();
-            peer.role = presence.role;
+            peer.role = role;
+            peer.key = key;
             peer.zid = presence.zid;
             peer.links = presence.links;
             peer.interval_ms = presence.position_interval_ms;

@@ -57,9 +57,11 @@ export interface Link {
   scopeKm: number
   /** Nodes the harness has cut off on their own. */
   cutNodes: string[]
+  /** Peer messages this node has dropped as forged, malformed or oversized. */
+  rejected: number
 }
 
-const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0, scopeKm: 0, cutNodes: [] }
+const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0, scopeKm: 0, cutNodes: [], rejected: 0 }
 
 // `?node=7072` picks another node on this host, so a second tab can be a second operator.
 const NODE_PORT = new URLSearchParams(location.search).get('node') ?? '7070'
@@ -179,6 +181,7 @@ export function useNodePicture(): NodePicture {
         positionIntervalMs: l.positionIntervalMs,
         scopeKm: l.scopeKm,
         cutNodes: l.cutNodes,
+        rejected: l.rejected,
       }
       dirty = true
     }

@@ -153,7 +153,9 @@ impl Identity {
 }
 
 fn bytes32(bytes: &[u8]) -> Result<[u8; 32], String> {
-    bytes.try_into().map_err(|_| "a key file is malformed".into())
+    bytes
+        .try_into()
+        .map_err(|_| "a key file is malformed".into())
 }
 
 /// Makes what is missing in `dir`: the CA, then a key and certificate for each `(node, role)`.
@@ -271,7 +273,10 @@ mod tests {
         let nodes = vec![("ops-1".to_string(), "asset".to_string())];
         assert_eq!(ensure(dir.path(), "demo", &nodes).unwrap(), ["ops-1.cert"]);
         assert_eq!(
-            Identity::load(dir.path(), "ops-1", "demo").unwrap().key.to_bytes(),
+            Identity::load(dir.path(), "ops-1", "demo")
+                .unwrap()
+                .key
+                .to_bytes(),
             id.key.to_bytes()
         );
     }

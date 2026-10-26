@@ -12,11 +12,13 @@ use c2_node::pb::{
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
 use c2_node::pb::{GeoDetails, LinkImpairment, Location, Position, SetLinkImpairment, ZoneKind};
+use c2_node::pb::{Hlc, PeerEntity, PeerMessage, Provenance, Sealed, peer_message};
 
 use c2_node::mesh::{Mesh, MeshConfig};
-use c2_node::pki::Ca;
-use ed25519_dalek::SigningKey;
 use c2_node::node::{Event, Node, Scope};
+use c2_node::pki::Ca;
+use ed25519_dalek::{Signer, SigningKey};
+use prost::Message as _;
 
 /// The CA every test node's certificate comes from.
 fn test_ca() -> Ca {
@@ -92,7 +94,8 @@ async fn a_node_whose_certificate_does_not_check_out_never_comes_up() {
     let (ops, _m) = node("ops-1", "operator", 17531, &[]).await;
     // Signed by another CA, for a real node's id.
     let mut forged = config("asset-1", "operator", 17532, &[17531]);
-    forged.identity = Ca::new(SigningKey::from_bytes(&[9; 32])).identity("asset-1", "operator", "test");
+    forged.identity =
+        Ca::new(SigningKey::from_bytes(&[9; 32])).identity("asset-1", "operator", "test");
     let rogue = Node::new("asset-1");
     let _mr = Mesh::start(rogue.clone(), forged).await.unwrap();
     // An honest node with an asset certificate, claiming nothing: comes up as an asset.
@@ -175,6 +178,108 @@ async fn the_picture_crosses_the_link_and_only_its_owner_writes_it() {
     });
     a.apply(Workload, "asset-1/sim", delete).await.unwrap();
     assert!(eventually(5, async || get(&b, "alpha-1").await.is_none()).await);
+}
+
+/// A message from `origin` renaming `id`, stamped ahead of anything the owner has sent, and sealed
+/// with `key`, which may or may not be the origin's.
+fn sealed_rename(origin: &str, id: &str, name: &str, key: &SigningKey) -> Vec<u8> {
+    let stamp = Hlc {
+        physical_ms: Node::now_ms() as u64 + 60_000,
+        logical: 0,
+        node_id: origin.into(),
+    };
+    let mut entity = asset(id, name);
+    entity.provenance = Some(Provenance {
+        source_node_id: origin.into(),
+        integration_name: "sim".into(),
+        source_update_time: Some(stamp.clone()),
+        ..Default::default()
+    });
+    let msg = PeerMessage {
+        origin_node: origin.into(),
+        time: Some(stamp),
+        body: Some(peer_message::Body::Entity(PeerEntity {
+            owner: format!("{origin}/sim"),
+            entity: Some(entity),
+        })),
+        record_owner: String::new(),
+    };
+    let message = msg.encode_to_vec();
+    let signature = key.sign(&message).to_bytes().to_vec();
+    Sealed {
+        message,
+        signature,
+        certificate: None,
+    }
+    .encode_to_vec()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forged_altered_and_oversized_messages_are_dropped() {
+    let config_a = config("asset-1", "asset", 17541, &[]);
+    let key_a = config_a.identity.key.clone();
+    let a = Node::new("asset-1");
+    let _ma = Mesh::start(a.clone(), config_a).await.unwrap();
+    let (b, mesh_b) = node("ops-1", "operator", 17542, &[17541]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&b, "alpha-1").await.is_some()).await);
+
+    // Anyone who can reach the mesh, holding no certificate.
+    let mut z = zenoh::Config::default();
+    z.insert_json5("connect/endpoints", "[\"tcp/127.0.0.1:17542\"]")
+        .unwrap();
+    z.insert_json5("scouting/multicast/enabled", "false")
+        .unwrap();
+    let rogue = zenoh::open(z).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let key = "c2/test/eph/alpha-1";
+
+    // Claiming to be asset-1, signed with another key.
+    let forged = sealed_rename(
+        "asset-1",
+        "alpha-1",
+        "FORGED",
+        &SigningKey::from_bytes(&[3; 32]),
+    );
+    rogue.put(key, forged).await.unwrap();
+    // asset-1's own signature, on bytes changed after signing.
+    let mut altered =
+        Sealed::decode(&sealed_rename("asset-1", "alpha-1", "ALTERE", &key_a)[..]).unwrap();
+    let at = altered
+        .message
+        .windows(6)
+        .position(|w| w == b"ALTERE")
+        .unwrap();
+    altered.message[at] = b'X';
+    rogue.put(key, altered.encode_to_vec()).await.unwrap();
+    // Too big to look at.
+    rogue.put(key, vec![0u8; 2 << 20]).await.unwrap();
+
+    let rejected = async || mesh_b.rejected.load(std::sync::atomic::Ordering::Relaxed) == 3;
+    assert!(eventually(5, rejected).await);
+    assert_eq!(
+        get(&b, "alpha-1").await.unwrap().1.aliases.unwrap().name,
+        "ALPHA-1"
+    );
+
+    // The same message, signed by asset-1's key, gets through: only the signature was wrong.
+    let honest = sealed_rename("asset-1", "alpha-1", "SIGNED", &key_a);
+    rogue.put(key, honest).await.unwrap();
+    let signed = async || {
+        get(&b, "alpha-1")
+            .await
+            .is_some_and(|(_, e)| e.aliases.unwrap().name == "SIGNED")
+    };
+    assert!(eventually(5, signed).await);
+    let reported = async || b.link_status(&*b.state.lock().await).rejected == 3;
+    assert!(eventually(3, reported).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

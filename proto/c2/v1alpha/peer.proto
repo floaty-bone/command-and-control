@@ -11,7 +11,7 @@ import "c2/v1alpha/task.proto";
 import "c2/v1alpha/zone.proto";
 
 // What nodes send each other over the mesh (ARCHITECTURE.md §5). One PeerMessage per Zenoh
-// sample. Each node publishes only what it owns; a receiver checks that the origin owns it.
+// sample, inside a Sealed signed by its origin. Each node publishes only what it owns; a receiver checks that the origin owns it.
 
 message PeerMessage {
   // The node that sent it, which must own what it carries.
