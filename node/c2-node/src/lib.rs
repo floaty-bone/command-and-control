@@ -8,6 +8,7 @@ pub mod hlc;
 pub mod impair;
 pub mod mesh;
 pub mod node;
+pub mod pki;
 pub mod server;
 pub mod store;
 pub mod tasks;

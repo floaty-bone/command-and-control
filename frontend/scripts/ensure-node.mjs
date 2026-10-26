@@ -1,7 +1,8 @@
 // Start the three demo nodes, each unless one is already listening on its port:
 //   asset-1 on 7071, where the simulator publishes; ops-1 on 7070, which the browser uses; ops-2
 //   on 7072, a second operator linked only to ops-1, which relays for it.
-// They find each other over Zenoh on localhost (7447, 7448, 7449).
+// They find each other over Zenoh on localhost (7447, 7448, 7449). Each needs a key and a
+// certificate from the group's CA: `c2-node pki` makes what is missing in node/pki first.
 // Stays alive either way so `concurrently -k` doesn't tear down sim/web.
 import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
@@ -32,10 +33,13 @@ if (toStart.length > 0) {
     shell: true,
   })
   if (build.status !== 0) process.exit(build.status ?? 1)
+  const pki = ['pki', '--dir', '../node/pki', ...NODES.flatMap((n) => ['--node', `${n.id}:${n.role}`])]
+  const keys = spawnSync('../node/target/debug/c2-node', pki, { stdio: 'inherit' })
+  if (keys.status !== 0) process.exit(keys.status ?? 1)
 }
 
 for (const n of toStart) {
-  const args = ['--node-id', n.id, '--role', n.role, '--port', n.port, '--db', `../node/${n.id}.db`]
+  const args = ['--node-id', n.id, '--pki', '../node/pki', '--port', n.port, '--db', `../node/${n.id}.db`]
   args.push('--listen', `tcp/127.0.0.1:${n.zenoh}`)
   for (const p of n.connect) args.push('--connect', `tcp/127.0.0.1:${p}`)
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])

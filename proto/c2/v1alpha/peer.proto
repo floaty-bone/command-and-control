@@ -6,6 +6,7 @@ import "c2/v1alpha/alert.proto";
 import "c2/v1alpha/api.proto";
 import "c2/v1alpha/common.proto";
 import "c2/v1alpha/entity.proto";
+import "c2/v1alpha/security.proto";
 import "c2/v1alpha/task.proto";
 import "c2/v1alpha/zone.proto";
 
@@ -39,7 +40,7 @@ message PeerMessage {
 
 // Every 2 seconds. A peer not heard from for 6 seconds is down.
 message NodePresence {
-  // "asset" or "operator".
+  // "asset" or "operator", as the node says; peers take the role from its certificate.
   string role = 1;
   uint32 entity_count = 2;
   // This node's Zenoh id, so peers can tell which nodes are linked directly.
@@ -48,6 +49,8 @@ message NodePresence {
   repeated string links = 4;
   // How far apart this node is spacing positions out, as LinkStatus.position_interval_ms.
   uint32 position_interval_ms = 5;
+  // This node's certificate. Peers ignore a node whose certificate doesn't check out.
+  SignedCertificate certificate = 6;
 }
 
 // An entity as its owner published it, before corrections. `owner` is "<node>/<client>".

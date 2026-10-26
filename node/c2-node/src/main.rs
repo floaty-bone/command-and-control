@@ -1,12 +1,20 @@
 use c2_node::mesh::{Mesh, MeshConfig};
 use c2_node::node::{self, Node};
+use c2_node::pki::{self, Identity};
 use c2_node::server;
 use clap::Parser;
 
 /// The C2 node core.
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version, about, args_conflicts_with_subcommands = true)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
+
+    /// The directory holding this node's key and certificate and the CA's public key.
+    #[arg(long, default_value = "pki")]
+    pki: std::path::PathBuf,
+
     /// This node's id, stamped on everything it writes. Unique in the mesh.
     #[arg(long, default_value = "node-1")]
     node_id: String,
@@ -22,10 +30,6 @@ struct Args {
     /// The mesh group this node belongs to. Nodes only hear their own group.
     #[arg(long, default_value = "demo")]
     group: String,
-
-    /// "asset" or "operator".
-    #[arg(long, default_value = "operator")]
-    role: String,
 
     /// Zenoh endpoint to listen on for peers, such as tcp/127.0.0.1:7447. Repeatable.
     #[arg(long)]
@@ -45,6 +49,29 @@ struct Args {
     scope_center: Option<(f64, f64)>,
 }
 
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Makes what is missing in a key directory: the group's CA, then a key and certificate for
+    /// each node. Keeps existing keys, and renews certificates close to expiry.
+    Pki {
+        #[arg(long, default_value = "pki")]
+        dir: std::path::PathBuf,
+        #[arg(long, default_value = "demo")]
+        group: String,
+        /// A node to issue for, as "<node-id>:<role>" (role "asset" or "operator"). Repeatable.
+        #[arg(long = "node", value_parser = parse_node)]
+        nodes: Vec<(String, String)>,
+    },
+}
+
+fn parse_node(s: &str) -> Result<(String, String), String> {
+    let (id, role) = s.split_once(':').ok_or("expected <node-id>:<role>")?;
+    if !matches!(role, "asset" | "operator") {
+        return Err(format!("unknown role {role}"));
+    }
+    Ok((id.to_string(), role.to_string()))
+}
+
 fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
     let (lat, lon) = s.split_once(',').ok_or("expected lat,lon")?;
     let num = |v: &str| v.trim().parse::<f64>().map_err(|e| e.to_string());
@@ -55,6 +82,14 @@ fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
+    if let Some(Command::Pki { dir, group, nodes }) = args.command {
+        for file in pki::ensure(&dir, &group, &nodes).map_err(std::io::Error::other)? {
+            tracing::info!(file, "wrote");
+        }
+        return Ok(());
+    }
+    let identity =
+        Identity::load(&args.pki, &args.node_id, &args.group).map_err(std::io::Error::other)?;
     tracing::info!(node_id = %args.node_id, port = args.port, "c2-node starting");
 
     let node = Node::open(args.node_id, &args.db).map_err(std::io::Error::other)?;
@@ -70,7 +105,7 @@ async fn main() -> std::io::Result<()> {
     node::spawn_link_watch(node.clone(), node::LINK_TIMEOUT);
     let mesh = MeshConfig {
         group: args.group,
-        role: args.role,
+        identity,
         listen: args.listen,
         connect: args.connect,
     };

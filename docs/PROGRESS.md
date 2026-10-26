@@ -6,21 +6,23 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 5, security (not yet planned; see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this)). Phase 4, data classes and replication, is done: three nodes, digest-based catch-up, zones any operator can edit, relays, the bandwidth scheduler and areas of interest.
+**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 2: every message signed. Step 1 is done: each node has a key and a certificate from the group's CA, and peers check it before counting a node as up.
 
 ### Running it
 
 One command, from `frontend/`: `npm run dev` starts three nodes, the simulator and the web app together
 (`concurrently`): `asset-1` (port 7071, where the simulator publishes), `ops-1` (port 7070, the browser's) and
 `ops-2` (port 7072, a second operator linked only to ops-1), joined by Zenoh on localhost ports 7447 to 7449.
-Open the app with `?node=7072` to be the second operator. It needs `cargo` on the PATH. Each node's database is `node/<node-id>.db`.
+Open the app with `?node=7072` to be the second operator. It needs `cargo` on the PATH. Each node's database is `node/<node-id>.db`,
+and its key and certificate are in `node/pki/`, made on first run by `c2-node pki` (git-ignored; delete the folder for a new CA).
 
 The four separately, in four terminals; start order doesn't matter, each reconnects:
 
 | Where | Command | What |
 | ----- | ------- | ---- |
-| `node/` | `cargo run -j 2 -- --node-id asset-1 --role asset --port 7071 --db asset-1.db --listen tcp/127.0.0.1:7447` | The asset node, which the simulator talks to |
-| `node/` | `cargo run -j 2 -- --node-id ops-1 --port 7070 --db ops-1.db --listen tcp/127.0.0.1:7448 --connect tcp/127.0.0.1:7447` | The operator node, which the browser talks to |
+| `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator` | Keys and certificates, once |
+| `node/` | `cargo run -j 2 -- --node-id asset-1 --pki pki --port 7071 --db asset-1.db --listen tcp/127.0.0.1:7447` | The asset node, which the simulator talks to |
+| `node/` | `cargo run -j 2 -- --node-id ops-1 --pki pki --port 7070 --db ops-1.db --listen tcp/127.0.0.1:7448 --connect tcp/127.0.0.1:7447` | The operator node, which the browser talks to |
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 
@@ -49,6 +51,20 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
+## Node core, phase 5 — Security
+
+Assume an asset will be captured: certificates, signed messages and commands, revocation, mTLS. See
+[SECURITY_PLAN.md](./plans/SECURITY_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Node identities | ✅ | — |
+| 2 | Every message signed | | |
+| 3 | Signed commands and roles | | |
+| 4 | Forwarded records keep their owner's signature | | |
+| 5 | Revocation | | |
+| 6 | mTLS on the links | | |
+
 ## Node core, phase 4 — Data classes and replication ✅
 
 Three nodes, each kind of data moving by its class's rule. See [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md).
@@ -60,7 +76,7 @@ Three nodes, each kind of data moving by its class's rule. See [REPLICATION_PLAN
 | 3 | Zones anyone can edit | ✅ | `c30794c` |
 | 4 | The bandwidth scheduler | ✅ | `0c1aaa7` |
 | 5 | Need-to-know, as each node's area of interest | ✅ | `e9eb1a0` |
-| 6 | Three-node partition | ✅ | — |
+| 6 | Three-node partition | ✅ | `cbadfa2` |
 
 ## Node core, phase 3 — Two nodes ✅
 

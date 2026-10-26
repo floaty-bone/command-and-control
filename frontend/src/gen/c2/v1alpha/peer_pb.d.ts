@@ -9,6 +9,7 @@ import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
 import type { ClientMessage, LinkImpairment } from "./api_pb";
 import type { ZoneDoc } from "./zone_pb";
+import type { SignedCertificate } from "./security_pb";
 import type { Entity } from "./entity_pb";
 
 /**
@@ -131,7 +132,7 @@ export declare const PeerMessageSchema: GenMessage<PeerMessage>;
  */
 export declare type NodePresence = Message<"c2.v1alpha.NodePresence"> & {
   /**
-   * "asset" or "operator".
+   * "asset" or "operator", as the node says; peers take the role from its certificate.
    *
    * @generated from field: string role = 1;
    */
@@ -162,6 +163,13 @@ export declare type NodePresence = Message<"c2.v1alpha.NodePresence"> & {
    * @generated from field: uint32 position_interval_ms = 5;
    */
   positionIntervalMs: number;
+
+  /**
+   * This node's certificate. Peers ignore a node whose certificate doesn't check out.
+   *
+   * @generated from field: c2.v1alpha.SignedCertificate certificate = 6;
+   */
+  certificate?: SignedCertificate | undefined;
 };
 
 /**

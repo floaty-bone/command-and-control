@@ -14,36 +14,39 @@ use c2_node::pb::{
 use c2_node::pb::{GeoDetails, LinkImpairment, Location, Position, SetLinkImpairment, ZoneKind};
 
 use c2_node::mesh::{Mesh, MeshConfig};
+use c2_node::pki::Ca;
+use ed25519_dalek::SigningKey;
 use c2_node::node::{Event, Node, Scope};
 
-/// A mesh for an existing node, so a test can take a node off the mesh and bring it back with
-/// its store intact.
-async fn mesh_for(node: &Arc<Node>, role: &str, port: u16, connect: &[u16]) -> Arc<Mesh> {
-    let config = MeshConfig {
+/// The CA every test node's certificate comes from.
+fn test_ca() -> Ca {
+    Ca::new(SigningKey::from_bytes(&[7; 32]))
+}
+
+/// What a node needs to join the test mesh, with a certificate from the test CA.
+fn config(id: &str, role: &str, port: u16, connect: &[u16]) -> MeshConfig {
+    MeshConfig {
         group: "test".into(),
-        role: role.into(),
+        identity: test_ca().identity(id, role, "test"),
         listen: vec![format!("tcp/127.0.0.1:{port}")],
         connect: connect
             .iter()
             .map(|p| format!("tcp/127.0.0.1:{p}"))
             .collect(),
-    };
+    }
+}
+
+/// A mesh for an existing node, so a test can take a node off the mesh and bring it back with
+/// its store intact.
+async fn mesh_for(node: &Arc<Node>, role: &str, port: u16, connect: &[u16]) -> Arc<Mesh> {
+    let config = config(&node.node_id, role, port, connect);
     Mesh::start(node.clone(), config).await.unwrap()
 }
 
 /// A node with a mesh. `port` is its Zenoh listen port; `connect` the ports it dials.
 async fn node(id: &str, role: &str, port: u16, connect: &[u16]) -> (Arc<Node>, Arc<Mesh>) {
     let node = Node::new(id);
-    let config = MeshConfig {
-        group: "test".into(),
-        role: role.into(),
-        listen: vec![format!("tcp/127.0.0.1:{port}")],
-        connect: connect
-            .iter()
-            .map(|p| format!("tcp/127.0.0.1:{p}"))
-            .collect(),
-    };
-    let mesh = Mesh::start(node.clone(), config).await.unwrap();
+    let mesh = mesh_for(&node, role, port, connect).await;
     (node, mesh)
 }
 
@@ -82,6 +85,23 @@ async fn two_nodes_see_each_other_and_notice_one_going() {
 
     mesh_a.close().await;
     assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_whose_certificate_does_not_check_out_never_comes_up() {
+    let (ops, _m) = node("ops-1", "operator", 17531, &[]).await;
+    // Signed by another CA, for a real node's id.
+    let mut forged = config("asset-1", "operator", 17532, &[17531]);
+    forged.identity = Ca::new(SigningKey::from_bytes(&[9; 32])).identity("asset-1", "operator", "test");
+    let rogue = Node::new("asset-1");
+    let _mr = Mesh::start(rogue.clone(), forged).await.unwrap();
+    // An honest node with an asset certificate, claiming nothing: comes up as an asset.
+    let (_a, _ma) = node("asset-2", "asset", 17533, &[17531]).await;
+
+    assert!(eventually(6, async || peer_up(&ops, "asset-2").await).await);
+    let st = ops.state.lock().await;
+    assert_eq!(st.peers["asset-2"].role, "asset");
+    assert!(!st.peers.contains_key("asset-1"));
 }
 
 fn asset(id: &str, name: &str) -> Entity {
@@ -427,13 +447,7 @@ async fn digests_send_only_what_differs() {
 async fn a_node_reaches_another_through_a_relay() {
     let (a, _ma) = node("asset-1", "asset", 17517, &[]).await;
     let relay = Node::new("ops-1");
-    let config = MeshConfig {
-        group: "test".into(),
-        role: "operator".into(),
-        listen: vec!["tcp/127.0.0.1:17518".into()],
-        connect: vec!["tcp/127.0.0.1:17517".into()],
-    };
-    let _mr = Mesh::start(relay.clone(), config).await.unwrap();
+    let _mr = mesh_for(&relay, "operator", 17518, &[17517]).await;
     let (c, _mc) = node("ops-2", "operator", 17519, &[17518]).await;
 
     assert!(eventually(10, async || peer_up(&c, "asset-1").await).await);

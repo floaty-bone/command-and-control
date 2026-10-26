@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::impair::{Outbox, Tier};
 use crate::node::{Node, PeerInfo};
+use crate::pki::{self, Identity};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
     Accepted, ClientMessage, ClientRole, Digest, DigestEntry, NodePresence, PeerCommand,
@@ -33,12 +34,13 @@ const WANT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a peer may be silent before it is down.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(6);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct MeshConfig {
     /// One mesh may carry several groups; a node only hears its own.
     pub group: String,
-    /// "asset" or "operator". Only a label for now.
-    pub role: String,
+    /// This node's key and certificate, and the CA whose certificates it accepts. Its role comes
+    /// from the certificate.
+    pub identity: Identity,
     /// Zenoh endpoints to listen on, such as `tcp/127.0.0.1:7447`.
     pub listen: Vec<String>,
     /// Peers to connect to. Scouting is off: links are configured, as on a tactical radio.
@@ -85,6 +87,8 @@ pub struct Mesh {
     wanted: Mutex<HashMap<(i32, String), Instant>>,
     /// Records sent because a peer asked for them: what anti-entropy actually cost.
     pub sent_on_request: AtomicU64,
+    /// Nodes whose certificate didn't check out, so each is logged once.
+    refused: Mutex<HashSet<String>>,
 }
 
 fn json_list(items: &[String]) -> String {
@@ -124,6 +128,7 @@ impl Mesh {
             cut_nodes: Mutex::new(HashSet::new()),
             wanted: Mutex::new(HashMap::new()),
             sent_on_request: AtomicU64::new(0),
+            refused: Mutex::new(HashSet::new()),
         });
 
         let m = mesh.clone();
@@ -212,7 +217,7 @@ impl Mesh {
                 }
             }
         });
-        tracing::info!(group = %mesh.config.group, role = %mesh.config.role, "mesh up");
+        tracing::info!(group = %mesh.config.group, role = %mesh.config.identity.role(), "mesh up");
         Ok(mesh)
     }
 
@@ -542,7 +547,8 @@ impl Mesh {
         *self.direct.lock().await = direct;
         let entity_count = self.node.state.lock().await.store.len() as u32;
         let presence = NodePresence {
-            role: self.config.role.clone(),
+            role: self.config.identity.role(),
+            certificate: Some(self.config.identity.certificate.clone()),
             entity_count,
             zid: self.session.zid().to_string(),
             links,
@@ -594,8 +600,25 @@ impl Mesh {
         }
     }
 
-    /// Notes a peer as heard now; one that was unknown or down comes up.
-    async fn heard(&self, origin: &str, presence: NodePresence) {
+    /// Notes a peer as heard now; one that was unknown or down comes up. A peer counts only once
+    /// its certificate checks out, and its role is the one the certificate gives it.
+    async fn heard(&self, origin: &str, mut presence: NodePresence) {
+        let checked = match &presence.certificate {
+            Some(c) => pki::verify(&self.config.identity.ca, c, origin, &self.config.group),
+            None => Err("no certificate".to_string()),
+        };
+        match checked {
+            Ok(cert) => {
+                presence.role = cert.role;
+                self.refused.lock().await.remove(origin);
+            }
+            Err(why) => {
+                if self.refused.lock().await.insert(origin.to_string()) {
+                    tracing::warn!(peer = %origin, why, "ignoring a node whose certificate doesn't check out");
+                }
+                return;
+            }
+        }
         let came_up = {
             let mut peers = self.peers.lock().await;
             let peer = peers.entry(origin.to_string()).or_insert_with(|| Peer {

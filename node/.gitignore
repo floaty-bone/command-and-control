@@ -2,3 +2,5 @@ target/
 *.db
 *.db-wal
 *.db-shm
+# Node keys and the CA: made by `c2-node pki`, never committed.
+pki/

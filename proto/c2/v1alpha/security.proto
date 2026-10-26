@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+// Node identity (ARCHITECTURE.md §10). Each node holds an Ed25519 key pair and a certificate for its
+// public key, signed by its group's CA. Peers check the certificate before they count a node as up.
+
+// What the CA vouches for.
+message NodeCertificate {
+  string node_id = 1;
+  // "asset" or "operator". What the node may do is decided by this, not by what it claims.
+  string role = 2;
+  // The mesh group the node belongs to.
+  string group = 3;
+  // The node's Ed25519 public key, 32 bytes.
+  bytes public_key = 4;
+  int64 issued_ms = 5;
+  // Not valid after this; nodes are re-issued while a CA is reachable.
+  int64 expires_ms = 6;
+  uint64 serial = 7;
+}
+
+// A certificate as the CA signed it: the encoded NodeCertificate and the CA's Ed25519 signature
+// over exactly those bytes.
+message SignedCertificate {
+  bytes certificate = 1;
+  bytes signature = 2;
+}

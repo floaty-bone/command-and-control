@@ -1,0 +1,114 @@
+# Node core: security
+
+Phase 5 of [ARCHITECTURE.md §14](../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the three-node mesh from
+[REPLICATION_PLAN.md](./REPLICATION_PLAN.md). The threat model is §10's: **assume an asset will be captured.**
+
+**Goal:** a node can't be impersonated. A captured or rogue node can't speak for another, can't issue orders it
+isn't entitled to, and is shut out of the mesh once revoked. A relay can't tamper with what it passes on. All of
+it is visible in the link popover, and the three-node demo still runs with one command.
+
+---
+
+## Decisions
+
+| Topic | Choice | Why |
+| --- | --- | --- |
+| Identity | Each node has an **Ed25519** key pair and a certificate signed by the group's CA: `{node_id, role, public key, issued, expires, serial}`, as Protobuf | Small (≈150 bytes, fits a narrow link), fast to verify, pure Rust (`ed25519-dalek`, no C toolchain on Windows). X.509 only where TLS demands it (step 6) |
+| Where trust is checked | **Every message is signed by its sender** and checked against its certificate, end to end, not only per hop | Messages cross relays (§5.2). mTLS alone proves who the *next hop* is, not who *wrote* the message. A relay could otherwise forge anything |
+| Role | Taken from the certificate, never from the node's own presence or `--role` claim | A captured asset can say it's an operator; its certificate can't |
+| Forwarded records | A record passed on by store-and-forward travels inside its **owner's original signed message** | A relay can withhold a record but not change it. Zones are the exception: any operator may edit them, so a zone is accepted from any operator |
+| Commands | Signed by the issuing node, with an expiry (`deliver_before`) and a nonce; the owner checks the issuer's role per request type before it acts | §6: authenticated, late orders rejected, replays refused |
+| Revocation | A list signed by the CA, spread as a durable record (newest serial wins) | §10: reaches every node without a gateway. Revoked nodes' messages are dropped everywhere |
+| Dev keys | `c2-node pki` makes a CA and the three demo nodes' keys in `node/pki/` (git-ignored); `npm run dev` runs it first, and it does nothing if they exist | The demo keeps working with one command |
+| Unsigned mode | None. A node without keys doesn't join the mesh | Two modes would mean testing both, and the insecure one is what ends up deployed |
+
+**Workflow:** one commit per step, with the step marked ✅ here and an *As built* note, and `docs/PROGRESS.md`
+updated.
+
+---
+
+## Steps
+
+### Step 1 — Node identities ✅
+
+- `security.proto`: `NodeCertificate` and `SignedCertificate { certificate (bytes), signature }`.
+- `src/pki.rs`: make a CA, issue a certificate, verify one against the CA key (signature, node id, expiry).
+- `c2-node pki --dir node/pki --node asset-1:asset --node ops-1:operator …` writes `ca.key`, `ca.pub`,
+  `<node>.key`, `<node>.cert`, skipping any that exist. Nodes take `--pki node/pki` and refuse to start without
+  their key and certificate.
+- Presence carries the node's certificate. A peer whose certificate doesn't check out is never counted as up.
+
+*Visible:* a node started with another CA's keys never appears in the popover, and the node logs why once. Test:
+issue/verify round trip; a wrong CA, a wrong node id and an expired certificate are refused.
+
+*As built:* `security.proto` holds `NodeCertificate` (node id, role, group, public key, issued, expires, serial)
+and `SignedCertificate`. `src/pki.rs` signs and checks them with `ed25519-dalek`. A certificate checks out only if
+the group's CA signed it and it names the sender's node id and group and hasn't expired. Certificates are valid for
+30 days. `c2-node pki --dir node/pki --node asset-1:asset …` makes the CA and each node's key and certificate,
+keeps keys that exist, and re-issues a certificate that is missing, for another role, or within a day of expiry.
+Nodes load theirs with `--pki` and won't start without them. **`--role` is gone:** the role is the certificate's.
+Presence carries the certificate, and a peer comes up only once it checks out, with the certificate's role. The
+popover is unchanged, because every peer it lists is now verified, and a "Verified" mark on every row would say
+nothing. `npm run dev` runs `c2-node pki` after the build; `node/pki/` is git-ignored. Tests: three in `pki.rs`
+and `a_node_whose_certificate_does_not_check_out_never_comes_up`; the mesh tests take certificates from a fixed test
+CA. Live, on spare ports: three nodes came up with their certificate roles, and `sim:smoke` passed from ops-2.
+
+### Step 2 — Every message signed
+
+- On the wire, a `PeerMessage` is wrapped in `Sealed { message (bytes), signature }`. The receiver looks up the
+  sender's certificate (learned from presence, or carried in the first message), checks the signature and that
+  `origin_node` matches the certificate, then decodes. Anything else is dropped and counted.
+- Size limit: a sealed message over 1 MiB is dropped before decoding (§10 untrusted input).
+- `LinkStatus.rejected` counts dropped messages; the popover shows it when non-zero.
+
+*Visible:* a test node with its own key, using a real node's id, can't move that node's assets. The popover reads
+"3 rejected". Test: forged, altered and oversized messages are all dropped; the honest mesh is unaffected.
+
+### Step 3 — Signed commands and roles
+
+- `PeerCommand` gains `deliver_before` and `nonce`; it is sealed like any message. The owning node refuses a
+  command that is late, already seen, or from a node whose role may not make it.
+- Roles (from the certificate): operators may issue tasks, stops, classifications, zone deletes and link settings;
+  an asset node may publish only its own entities and alerts, and answer for its own tasks.
+- The role check moves from the client role to the certificate role for everything that comes from a peer.
+
+*Visible:* a node with an asset certificate that sends a task gets "Not permitted: asset nodes can't issue
+orders". Test: replayed, late and wrong-role commands are refused with a reason.
+
+### Step 4 — Forwarded records keep their owner's signature
+
+- A node keeps, beside each record it holds for another owner, the owner's sealed message that brought it (a
+  `seals` table). Anti-entropy forwards that sealed message instead of re-signing the record as its own.
+- A record arriving with `record_owner` set must be inside a seal from that owner. Zones are accepted from any
+  operator.
+
+*Visible:* nothing changes on a healthy mesh. Test: a relay that alters a record it forwards (a track's position,
+a task's status) is caught; the three-node partition test still passes.
+
+### Step 5 — Revocation
+
+- `RevocationList { serial, revoked: [node_id], issued }`, signed by the CA. `c2-node pki revoke <node>` writes a
+  new list; an operator node loads it with `PublishRevocations` from a client, or from `--pki` on start.
+- It spreads as a durable record (anti-entropy, newest serial wins). On receipt, every node drops the revoked
+  node's peer entry and its future messages and commands, and stores the list.
+
+*Visible:* revoke `ops-2`: within a sync round every node's popover shows it as "Revoked", and its orders and zone
+edits stop arriving. Test: revocation reaches a node two hops away and survives a restart.
+
+### Step 6 — mTLS on the links
+
+- Zenoh's TLS transport (`tls/…` endpoints) with mutual authentication. Each node gets an X.509 certificate for its
+  key from the same CA (`rcgen`), and `npm run dev` switches to `tls/` endpoints.
+- If Zenoh's TLS build needs a C toolchain this machine lacks, record that and stop at the signature layer, which
+  already gives end-to-end authenticity; TLS then only adds link confidentiality.
+
+*Visible:* a plain `tcp/` connection to a node's port is refused. Then: `sim:smoke`, `sim:partition` and
+`sim:partition -- --three` pass; update ARCHITECTURE.md §14 (phase 5 done) and PROGRESS.md's **Now** line.
+
+---
+
+## Out of scope
+
+Encryption at rest (SQLCipher needs OpenSSL here; revisit with the gateway), key renewal through a gateway,
+authenticating browser and workload clients on the local WebSocket API (they run on the node's own host), and
+per-key-expression ACLs inside Zenoh (the role checks run in the node, which sees every message anyway).

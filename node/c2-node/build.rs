@@ -9,6 +9,7 @@ const FILES: &[&str] = &[
     "c2/v1alpha/alert.proto",
     "c2/v1alpha/api.proto",
     "c2/v1alpha/zone.proto",
+    "c2/v1alpha/security.proto",
     "c2/v1alpha/peer.proto",
 ];
 
