@@ -563,6 +563,90 @@ async fn a_revocation_reaches_every_node_and_shuts_the_revoked_one_out() {
     );
 }
 
+/// Whether a Zenoh client set up by `setup` gets a session with the node at `endpoint`.
+async fn admitted(endpoint: &str, setup: impl FnOnce(&mut zenoh::Config)) -> bool {
+    let mut z = zenoh::Config::default();
+    z.insert_json5("mode", "\"client\"").unwrap();
+    z.insert_json5("connect/endpoints", &format!("[\"{endpoint}\"]"))
+        .unwrap();
+    z.insert_json5("scouting/multicast/enabled", "false")
+        .unwrap();
+    setup(&mut z);
+    let opened = tokio::time::timeout(Duration::from_secs(5), zenoh::open(z)).await;
+    let Ok(Ok(session)) = opened else {
+        return false;
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    session.info().routers_zid().await.count() > 0
+}
+
+/// Sets a client's TLS from `tls`, with or without its certificate.
+fn client_tls(z: &mut zenoh::Config, tls: &c2_node::pki::Tls, with_cert: bool) {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let b64 = |pem: &str| format!("\"{}\"", BASE64_STANDARD.encode(pem));
+    let set = |key: &str| format!("transport/link/tls/{key}");
+    z.insert_json5(&set("root_ca_certificate_base64"), &b64(&tls.ca))
+        .unwrap();
+    z.insert_json5(&set("verify_name_on_connect"), "false")
+        .unwrap();
+    if with_cert {
+        // A client presents its certificate only with mTLS on its side too.
+        z.insert_json5(&set("enable_mtls"), "true").unwrap();
+        z.insert_json5(&set("connect_certificate_base64"), &b64(&tls.cert))
+            .unwrap();
+        z.insert_json5(&set("connect_private_key_base64"), &b64(&tls.key))
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_run_mutual_tls_and_turn_away_anyone_without_the_groups_certificate() {
+    let ca = Ca::with_tls(SigningKey::from_bytes(&[7; 32]), "test").unwrap();
+    let tls_config = |id: &str, role: &str, port: u16, connect: &[u16]| MeshConfig {
+        group: "test".into(),
+        identity: ca.identity(id, role, "test"),
+        listen: vec![format!("tls/127.0.0.1:{port}")],
+        connect: connect
+            .iter()
+            .map(|p| format!("tls/127.0.0.1:{p}"))
+            .collect(),
+    };
+    let a = Node::new("asset-1");
+    let _ma = Mesh::start(a.clone(), tls_config("asset-1", "asset", 17581, &[]))
+        .await
+        .unwrap();
+    let b = Node::new("ops-1");
+    let _mb = Mesh::start(b.clone(), tls_config("ops-1", "operator", 17582, &[17581]))
+        .await
+        .unwrap();
+    assert!(eventually(10, async || peer_up(&b, "asset-1").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&b, "alpha-1").await.is_some()).await);
+
+    // A client with the group's link certificate is let in: the check below means something.
+    let member = ca.identity("ops-9", "operator", "test").tls.unwrap();
+    assert!(admitted("tls/127.0.0.1:17582", |z| client_tls(z, &member, true)).await);
+    // Plain TCP to a TLS port, TLS without a certificate, and a certificate from another CA are
+    // all turned away.
+    assert!(!admitted("tcp/127.0.0.1:17582", |_| {}).await);
+    assert!(!admitted("tls/127.0.0.1:17582", |z| client_tls(z, &member, false)).await);
+    let stranger = Ca::with_tls(SigningKey::from_bytes(&[7; 32]), "test")
+        .unwrap()
+        .identity("ops-9", "operator", "test")
+        .tls
+        .unwrap();
+    let mut posing = stranger.clone();
+    // It even trusts the group's link CA; it just can't show a certificate from it.
+    posing.ca = member.ca.clone();
+    assert!(!admitted("tls/127.0.0.1:17582", |z| client_tls(z, &posing, true)).await);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn zones_from_an_asset_node_are_not_taken() {
     let (a, _ma) = node("asset-1", "asset", 17553, &[]).await;

@@ -409,6 +409,7 @@ browser. We grow out of it without a rewrite:
 4. **Data classes and replication.** Anti-entropy for durable data, CRDT zones, the bandwidth scheduler.
    ✅ Done: see [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md).
 5. **Security.** Node certificates, mTLS, ACLs, signed commands, revocation.
+   ✅ Done: `node/c2-node/src/pki.rs`, see [SECURITY_PLAN.md](./plans/SECURITY_PLAN.md).
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
 7. **Hardware.** The setpoint and heartbeat contract with a real MCU running our MPC, with contingency tested by killing the
    companion computer mid-mission.

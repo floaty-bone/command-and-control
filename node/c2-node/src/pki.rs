@@ -4,6 +4,11 @@
 //! peer counts it only once the certificate checks out against the CA's public key. Keys live in
 //! one directory (`--pki`): `ca.pub` on every node, `ca.key` only where certificates are issued,
 //! and `<node>.key` / `<node>.cert` for each node.
+//!
+//! Links also run TLS with mutual authentication, which needs X.509: a second CA for the group
+//! (`tls-ca.pem`, `tls-ca.key.pem`) and a certificate per node (`<node>.tls.pem`,
+//! `<node>.tls.key.pem`), issued alongside the node's own. The Ed25519 certificate stays what a
+//! node is judged by, end to end; TLS keeps strangers off the links and the traffic private.
 
 use std::path::Path;
 
@@ -31,11 +36,21 @@ pub fn generate() -> SigningKey {
 /// The group's certificate authority.
 pub struct Ca {
     key: SigningKey,
+    /// The X.509 CA for links, when identities it issues should run TLS.
+    tls: Option<TlsCa>,
 }
 
 impl Ca {
     pub fn new(key: SigningKey) -> Ca {
-        Ca { key }
+        Ca { key, tls: None }
+    }
+
+    /// A CA whose identities carry TLS certificates too, from a new X.509 CA.
+    pub fn with_tls(key: SigningKey, group: &str) -> Result<Ca, String> {
+        Ok(Ca {
+            key,
+            tls: Some(TlsCa::generate(group)?),
+        })
     }
 
     pub fn public(&self) -> VerifyingKey {
@@ -85,11 +100,84 @@ impl Ca {
     pub fn identity(&self, node_id: &str, role: &str, group: &str) -> Identity {
         let key = generate();
         let certificate = self.issue(node_id, role, group, &key.verifying_key());
+        let tls = self
+            .tls
+            .as_ref()
+            .map(|t| t.issue(node_id).expect("issue a TLS certificate"));
         Identity {
             key,
             certificate,
             ca: self.public(),
+            tls,
         }
+    }
+}
+
+/// A node's X.509 identity for TLS on its links, as PEM text: the group's link CA, the node's
+/// certificate and its private key.
+#[derive(Clone)]
+pub struct Tls {
+    pub ca: String,
+    pub cert: String,
+    pub key: String,
+}
+
+/// The group's X.509 CA for links, as PEM text.
+pub struct TlsCa {
+    cert: String,
+    key: String,
+}
+
+impl TlsCa {
+    pub fn generate(group: &str) -> Result<TlsCa, String> {
+        let key = rcgen::KeyPair::generate().map_err(|e| e.to_string())?;
+        let mut params =
+            rcgen::CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, format!("c2 {group} link CA"));
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params.key_usages = vec![
+            rcgen::KeyUsagePurpose::KeyCertSign,
+            rcgen::KeyUsagePurpose::DigitalSignature,
+        ];
+        let cert = params.self_signed(&key).map_err(|e| e.to_string())?;
+        Ok(TlsCa {
+            cert: cert.pem(),
+            key: key.serialize_pem(),
+        })
+    }
+
+    /// A certificate for `node_id`, named by it, for either end of a link, valid as long as the
+    /// node's own. Names aren't checked on connect: who a node is, is settled by its Ed25519
+    /// certificate, and a radio address says nothing about it.
+    pub fn issue(&self, node_id: &str) -> Result<Tls, String> {
+        let err = |e: rcgen::Error| e.to_string();
+        let ca_key = rcgen::KeyPair::from_pem(&self.key).map_err(err)?;
+        let issuer = rcgen::Issuer::from_ca_cert_pem(&self.cert, ca_key).map_err(err)?;
+        let key = rcgen::KeyPair::generate().map_err(err)?;
+        let mut params = rcgen::CertificateParams::new(vec![
+            node_id.to_string(),
+            "localhost".into(),
+            "127.0.0.1".into(),
+        ])
+        .map_err(err)?;
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, node_id);
+        params.extended_key_usages = vec![
+            rcgen::ExtendedKeyUsagePurpose::ServerAuth,
+            rcgen::ExtendedKeyUsagePurpose::ClientAuth,
+        ];
+        let now = time::OffsetDateTime::now_utc();
+        params.not_before = now - time::Duration::hours(1);
+        params.not_after = now + time::Duration::milliseconds(VALIDITY_MS);
+        let cert = params.signed_by(&key, &issuer).map_err(err)?;
+        Ok(Tls {
+            ca: self.cert.clone(),
+            cert: cert.pem(),
+            key: key.serialize_pem(),
+        })
     }
 }
 
@@ -179,10 +267,13 @@ pub struct Identity {
     pub key: SigningKey,
     pub certificate: SignedCertificate,
     pub ca: VerifyingKey,
+    /// The node's TLS identity for its links; `None` runs them in the clear.
+    pub tls: Option<Tls>,
 }
 
 impl Identity {
     /// Reads `<node>.key`, `<node>.cert` and `ca.pub` from `dir`, and checks the certificate.
+    /// Takes the TLS files too, when all three are there.
     pub fn load(dir: &Path, node_id: &str, group: &str) -> Result<Identity, String> {
         let read = |name: String| {
             std::fs::read(dir.join(&name)).map_err(|e| format!("{}: {e}", dir.join(name).display()))
@@ -197,10 +288,20 @@ impl Identity {
         if cert.public_key != key.verifying_key().to_bytes() {
             return Err(format!("{node_id}.cert is for another key"));
         }
+        let text = |name: String| std::fs::read_to_string(dir.join(name)).ok();
+        let tls = match (
+            text("tls-ca.pem".into()),
+            text(format!("{node_id}.tls.pem")),
+            text(format!("{node_id}.tls.key.pem")),
+        ) {
+            (Some(ca), Some(cert), Some(key)) => Some(Tls { ca, cert, key }),
+            _ => None,
+        };
         Ok(Identity {
             key,
             certificate,
             ca,
+            tls,
         })
     }
 
@@ -237,6 +338,19 @@ pub fn ensure(dir: &Path, group: &str, nodes: &[(String, String)]) -> Result<Vec
         ca
     };
     std::fs::write(dir.join("ca.pub"), ca.public().to_bytes()).map_err(io)?;
+    let tls_ca = match (
+        std::fs::read_to_string(dir.join("tls-ca.pem")),
+        std::fs::read_to_string(dir.join("tls-ca.key.pem")),
+    ) {
+        (Ok(cert), Ok(key)) => TlsCa { cert, key },
+        _ => {
+            let made = TlsCa::generate(group)?;
+            std::fs::write(dir.join("tls-ca.pem"), &made.cert).map_err(io)?;
+            std::fs::write(dir.join("tls-ca.key.pem"), &made.key).map_err(io)?;
+            wrote.push("tls-ca.pem".into());
+            made
+        }
+    };
     for (node, role) in nodes {
         let key_file = dir.join(format!("{node}.key"));
         let key = if key_file.exists() {
@@ -261,6 +375,14 @@ pub fn ensure(dir: &Path, group: &str, nodes: &[(String, String)]) -> Result<Vec
             let cert = ca.issue(node, role, group, &key.verifying_key());
             std::fs::write(&cert_file, cert.encode_to_vec()).map_err(io)?;
             wrote.push(format!("{node}.cert"));
+        }
+        // The link certificate is renewed with the node's own.
+        let tls_file = dir.join(format!("{node}.tls.pem"));
+        if !current || !tls_file.exists() {
+            let tls = tls_ca.issue(node)?;
+            std::fs::write(&tls_file, tls.cert).map_err(io)?;
+            std::fs::write(dir.join(format!("{node}.tls.key.pem")), tls.key).map_err(io)?;
+            wrote.push(format!("{node}.tls.pem"));
         }
     }
     Ok(wrote)
@@ -341,15 +463,20 @@ mod tests {
             ("ops-1".to_string(), "operator".to_string()),
         ];
         let wrote = ensure(dir.path(), "demo", &nodes).unwrap();
-        assert_eq!(wrote.len(), 5);
+        // The CA, its link CA, and a key and two certificates per node.
+        assert_eq!(wrote.len(), 8);
         assert!(ensure(dir.path(), "demo", &nodes).unwrap().is_empty());
         let id = Identity::load(dir.path(), "ops-1", "demo").unwrap();
         assert_eq!(id.role(), "operator");
+        assert!(id.tls.is_some());
         assert!(Identity::load(dir.path(), "ops-1", "other").is_err());
 
         // A new role means a new certificate for the same key.
         let nodes = vec![("ops-1".to_string(), "asset".to_string())];
-        assert_eq!(ensure(dir.path(), "demo", &nodes).unwrap(), ["ops-1.cert"]);
+        assert_eq!(
+            ensure(dir.path(), "demo", &nodes).unwrap(),
+            ["ops-1.cert", "ops-1.tls.pem"]
+        );
         assert_eq!(
             Identity::load(dir.path(), "ops-1", "demo")
                 .unwrap()

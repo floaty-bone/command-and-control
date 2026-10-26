@@ -3,7 +3,10 @@
 //! popover's count of rejected messages should go up by as many. Last, it gives asset-1 an order
 //! in ops-1's name and prints the refusal.
 //!
-//! `cargo run --example rogue -- --connect tcp/127.0.0.1:7448 --as asset-1`
+//! The demo's links run mutual TLS, so there it can't even open a session. To watch the signature
+//! checks, give a node a plain listener too (`--listen tcp/127.0.0.1:7450`) and point it there:
+//!
+//! `cargo run --example rogue -- --connect tcp/127.0.0.1:7450 --as asset-1`
 
 use std::time::Duration;
 
@@ -20,7 +23,7 @@ use prost::Message as _;
 #[derive(Parser)]
 struct Args {
     /// The node's Zenoh endpoint to connect to.
-    #[arg(long, default_value = "tcp/127.0.0.1:7448")]
+    #[arg(long, default_value = "tcp/127.0.0.1:7450")]
     connect: String,
     /// The node to pretend to be.
     #[arg(long = "as", default_value = "asset-1")]

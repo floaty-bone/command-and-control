@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use ed25519_dalek::{Signature, Signer, VerifyingKey};
 use prost::Message as _;
 use tokio::sync::broadcast::error::RecvError;
@@ -128,6 +129,21 @@ impl Mesh {
         // No gossip either: a node links only to the nodes it is configured with, as over radio,
         // and reaches the rest through them.
         z.insert_json5("scouting/gossip/enabled", "false")?;
+        if let Some(tls) = &config.identity.tls {
+            // Mutual TLS on every tls/ link: both ends show a certificate from the group's link
+            // CA, so a stranger can't open a session, and nothing crosses in the clear.
+            let b64 = |pem: &str| format!("\"{}\"", BASE64_STANDARD.encode(pem));
+            let set = |key: &str| format!("transport/link/tls/{key}");
+            z.insert_json5(&set("root_ca_certificate_base64"), &b64(&tls.ca))?;
+            z.insert_json5(&set("listen_certificate_base64"), &b64(&tls.cert))?;
+            z.insert_json5(&set("listen_private_key_base64"), &b64(&tls.key))?;
+            z.insert_json5(&set("connect_certificate_base64"), &b64(&tls.cert))?;
+            z.insert_json5(&set("connect_private_key_base64"), &b64(&tls.key))?;
+            z.insert_json5(&set("enable_mtls"), "true")?;
+            // Who a node is, is settled by its Ed25519 certificate; a radio address says nothing.
+            z.insert_json5(&set("verify_name_on_connect"), "false")?;
+            z.insert_json5(&set("close_link_on_expiration"), "true")?;
+        }
         let session = zenoh::open(z).await?;
         let sub = session
             .declare_subscriber(format!("c2/{}/**", config.group))

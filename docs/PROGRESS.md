@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 6: mTLS on the links. Done so far: each node has a key and a certificate from the group's CA. Every peer message is signed and checked, and a record passed on keeps its owner's signature. Orders are signed, expire, run once, and come only from operator nodes. The CA can revoke a node, and every node then drops what it sends.
+**Now:** Node core phase 6, gateway and bridges (not yet planned; see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
 
 ### Running it
 
@@ -21,8 +21,8 @@ The four separately, in four terminals; start order doesn't matter, each reconne
 | Where | Command | What |
 | ----- | ------- | ---- |
 | `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator` | Keys and certificates, once |
-| `node/` | `cargo run -j 2 -- --node-id asset-1 --pki pki --port 7071 --db asset-1.db --listen tcp/127.0.0.1:7447` | The asset node, which the simulator talks to |
-| `node/` | `cargo run -j 2 -- --node-id ops-1 --pki pki --port 7070 --db ops-1.db --listen tcp/127.0.0.1:7448 --connect tcp/127.0.0.1:7447` | The operator node, which the browser talks to |
+| `node/` | `cargo run -j 2 -- --node-id asset-1 --pki pki --port 7071 --db asset-1.db --listen tls/127.0.0.1:7447` | The asset node, which the simulator talks to |
+| `node/` | `cargo run -j 2 -- --node-id ops-1 --pki pki --port 7070 --db ops-1.db --listen tls/127.0.0.1:7448 --connect tls/127.0.0.1:7447` | The operator node, which the browser talks to |
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 
@@ -31,8 +31,9 @@ three nodes agree (`C2_OPS2_URL` points it at ops-2).
 `npm run sim:partition` cuts the mesh link for 60 s (`-- --seconds N`), edits on the operator side, heals, and checks
 both nodes agree. `C2_ASSET_URL` points it at the asset node.
 `npm run sim:smoke` (add `-- --long` for the 4-minute offline check) tests a running node and simulator from outside.
-`cargo run --example rogue -- --connect tcp/127.0.0.1:7448` (in `node/`) sends forged and oversized messages to ops-1.
-The popover should count each one as rejected. It also orders asset-1 about in ops-1's name and prints the refusal.
+`cargo run --example rogue -- --connect tcp/127.0.0.1:7450` (in `node/`) sends forged and oversized messages. Against
+the demo's TLS links it can't open a session at all; give ops-1 an extra `--listen tcp/127.0.0.1:7450` to watch the
+signature checks, and the popover count each one as rejected. It also orders asset-1 about in ops-1's name and prints the refusal.
 `npm run revoke -- ops-2` (in `frontend/`) revokes a node for good: the CA's list goes to ops-1 and spreads. To undo
 it, delete `node/pki` and the nodes' databases.
 `C2_NODE_URL` points the simulator and smoke test at another node; `VITE_C2_NODE_URL` does the same for the browser.
@@ -55,7 +56,7 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
-## Node core, phase 5 — Security
+## Node core, phase 5 — Security ✅
 
 Assume an asset will be captured: certificates, signed messages and commands, revocation, mTLS. See
 [SECURITY_PLAN.md](./plans/SECURITY_PLAN.md).
@@ -66,8 +67,8 @@ Assume an asset will be captured: certificates, signed messages and commands, re
 | 2 | Every message signed | ✅ | `81f3ad5` |
 | 3 | Signed commands and roles | ✅ | `d414fff` |
 | 4 | Forwarded records keep their owner's signature | ✅ | `d92066e` |
-| 5 | Revocation | ✅ | — |
-| 6 | mTLS on the links | | |
+| 5 | Revocation | ✅ | `0b682dd` |
+| 6 | mTLS on the links | ✅ | — |
 
 ## Node core, phase 4 — Data classes and replication ✅
 

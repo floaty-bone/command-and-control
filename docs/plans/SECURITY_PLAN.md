@@ -170,7 +170,7 @@ the group. Live, with a copy of the demo keys: `npm run revoke -- ops-2` against
 ops-1 and asset-1 within 3 s. The smoke test from ops-2 then failed at its order with "ops-2 is revoked", and
 `node/pki` was left untouched.
 
-### Step 6 — mTLS on the links
+### Step 6 — mTLS on the links ✅
 
 - Zenoh's TLS transport (`tls/…` endpoints) with mutual authentication. Each node gets an X.509 certificate for its
   key from the same CA (`rcgen`), and `npm run dev` switches to `tls/` endpoints.
@@ -180,10 +180,29 @@ ops-1 and asset-1 within 3 s. The smoke test from ops-2 then failed at its order
 *Visible:* a plain `tcp/` connection to a node's port is refused. Then: `sim:smoke`, `sim:partition` and
 `sim:partition -- --three` pass; update ARCHITECTURE.md §14 (phase 5 done) and PROGRESS.md's **Now** line.
 
+*As built:* The C-toolchain worry was unfounded. Zenoh's TLS uses `ring`, which builds with the MSVC compiler the
+SQLite build already needs. The X.509 side is **a second CA beside the Ed25519 one**, made by `rcgen` (ECDSA
+P-256), not the same key. Turning an Ed25519 key into the PKCS#8 that rcgen and ring take would have bought
+nothing: the Ed25519 certificate is still what a node is judged by, end to end, and TLS only decides who may open
+a link. `c2-node pki` writes `tls-ca.pem` / `tls-ca.key.pem` and `<node>.tls.pem` / `<node>.tls.key.pem`. It issues
+a node's link certificate with its own, with the same 30 days, and adds the missing files to an older folder.
+`Identity` carries the PEM text (`Tls`). `Mesh::start` hands it to Zenoh inline (`*_base64`). It sets
+`enable_mtls` so both ends must show a certificate from the group's link CA, and `close_link_on_expiration`.
+`verify_name_on_connect` is off: a radio address says nothing about who is at it, and the Ed25519 layer settles
+that. `npm run dev` now links over `tls/`. Test: `links_run_mutual_tls_and_turn_away_anyone_without_the_groups_certificate`.
+Two nodes link over TLS and the picture crosses. A client with the group's link certificate gets a session, which
+shows the next three checks mean something. Plain TCP, TLS with no certificate, and a certificate from another CA
+are all turned away. Live, on fresh keys: `sim:smoke`, `sim:partition` and `sim:partition -- --three` passed over
+TLS, and the rogue can no longer open a session at all. **Still open:** a revoked node keeps its TLS certificate
+until it expires (up to 30 days), so it can still link and *listen*. Its words are ignored everywhere (step 5).
+Closing it needs Zenoh's access control by certificate name, which is fixed when a session opens: a node would
+reopen its session when a list arrives. That is the first thing to pick up if it matters before the gateway.
+
 ---
 
 ## Out of scope
 
-Encryption at rest (SQLCipher needs OpenSSL here; revisit with the gateway), key renewal through a gateway,
+Keeping a revoked node from *listening* (see step 6), encryption at rest (SQLCipher needs OpenSSL here; revisit
+with the gateway), key renewal through a gateway,
 authenticating browser and workload clients on the local WebSocket API (they run on the node's own host), and
 per-key-expression ACLs inside Zenoh (the role checks run in the node, which sees every message anyway).
