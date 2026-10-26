@@ -11,6 +11,7 @@ use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
+use c2_node::pb::{ClientMessage, PeerCommand, ServerMessage, server_message};
 use c2_node::pb::{GeoDetails, LinkImpairment, Location, Position, SetLinkImpairment, ZoneKind};
 use c2_node::pb::{Hlc, PeerEntity, PeerMessage, Provenance, Sealed, peer_message};
 
@@ -308,6 +309,120 @@ fn hold() -> Body {
 
 async fn task(node: &Node, id: &str) -> Option<Task> {
     node.state.lock().await.tasks.get(id).cloned()
+}
+
+/// A Hold for alpha-1 from `identity`'s node, due by `deliver_before_ms`, sealed by it.
+fn sealed_hold(identity: &c2_node::pki::Identity, deliver_before_ms: i64, nonce: u64) -> Vec<u8> {
+    let cmd = PeerCommand {
+        owner: "ops-9/browser".into(),
+        request: Some(ClientMessage {
+            request_id: String::new(),
+            body: Some(hold()),
+        }),
+        deliver_before_ms,
+        nonce,
+    };
+    let message = cmd.encode_to_vec();
+    let signature = identity.key.sign(&message).to_bytes().to_vec();
+    Sealed {
+        message,
+        signature,
+        certificate: Some(identity.certificate.clone()),
+    }
+    .encode_to_vec()
+}
+
+/// Sends a raw command to `node` and returns its answer: the new id, or the reason refused.
+async fn ask(z: &zenoh::Session, node: &str, payload: Vec<u8>) -> Result<String, String> {
+    let replies = z
+        .get(format!("c2/test/cmd/{node}"))
+        .payload(payload)
+        .await
+        .unwrap();
+    let reply = replies.recv_async().await.unwrap();
+    let bytes = reply.result().unwrap().payload().to_bytes();
+    match ServerMessage::decode(&bytes[..]).unwrap().body {
+        Some(server_message::Body::Accepted(a)) => Ok(a.id),
+        Some(server_message::Body::Rejected(r)) => Err(r.reason),
+        other => panic!("unexpected answer {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_operators_give_orders_and_each_is_carried_out_once_and_in_time() {
+    let (a, _ma) = node("asset-1", "asset", 17551, &[]).await;
+    let (other, mesh_other) = node("asset-2", "asset", 17552, &[17551]).await;
+    assert!(eventually(6, async || peer_up(&other, "asset-1").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+
+    // An asset node, even with a good certificate, can't order another node's asset about.
+    let refused = mesh_other.command("asset-1", "asset-2/x", hold()).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "Not permitted: asset nodes can't give orders"
+    );
+
+    // An operator's signed order is carried out once; a copy of it is refused.
+    let mut z = zenoh::Config::default();
+    z.insert_json5("mode", "\"client\"").unwrap();
+    z.insert_json5("connect/endpoints", "[\"tcp/127.0.0.1:17551\"]")
+        .unwrap();
+    z.insert_json5("scouting/multicast/enabled", "false")
+        .unwrap();
+    let z = zenoh::open(z).await.unwrap();
+    let ops = test_ca().identity("ops-9", "operator", "test");
+    let order = sealed_hold(&ops, Node::now_ms() + 5_000, 1);
+    let id = ask(&z, "asset-1", order.clone()).await.unwrap();
+    assert!(task(&a, &id).await.is_some());
+    assert_eq!(
+        ask(&z, "asset-1", order).await.unwrap_err(),
+        "Already carried out"
+    );
+
+    // One past its deadline is refused, however well signed.
+    let late = sealed_hold(&ops, Node::now_ms() - 60_000, 2);
+    assert_eq!(
+        ask(&z, "asset-1", late).await.unwrap_err(),
+        "Arrived too late"
+    );
+    // As is one signed by a key its certificate isn't for.
+    let mut forged = Sealed::decode(&sealed_hold(&ops, Node::now_ms() + 5_000, 3)[..]).unwrap();
+    forged.signature = SigningKey::from_bytes(&[3; 32])
+        .sign(&forged.message)
+        .to_bytes()
+        .to_vec();
+    let err = ask(&z, "asset-1", forged.encode_to_vec())
+        .await
+        .unwrap_err();
+    assert_eq!(err, "not signed by ops-9");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zones_from_an_asset_node_are_not_taken() {
+    let (a, _ma) = node("asset-1", "asset", 17553, &[]).await;
+    let (b, mesh_b) = node("ops-1", "operator", 17554, &[17553]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    a.apply(Workload, "asset-1/sim", publish(zone("z-1", "NO-GO")))
+        .await
+        .unwrap();
+    // A plain durable entity from the same node still crosses.
+    let note = Entity {
+        no_expiry: true,
+        ..asset("n-1", "NOTE")
+    };
+    a.apply(Workload, "asset-1/sim", publish(note))
+        .await
+        .unwrap();
+    assert!(eventually(5, async || get(&b, "n-1").await.is_some()).await);
+    let refused = async || mesh_b.rejected.load(std::sync::atomic::Ordering::Relaxed) > 0;
+    assert!(eventually(5, refused).await);
+    assert!(get(&b, "z-1").await.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -675,14 +790,18 @@ async fn a_node_keeps_only_what_is_in_its_scope() {
     });
     assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
 
-    // One track 500 m from the centre, one 5 km away; and a zone, which has no position.
+    // One track 500 m from the centre, one 5 km away; and a durable entity with no position.
     let near = at(track("trk-near"), 31.0545, -7.91);
     let far = at(track("trk-far"), 31.095, -7.91);
-    for e in [near, far, zone("z-1", "NO-GO")] {
+    let note = Entity {
+        no_expiry: true,
+        ..asset("n-1", "NOTE")
+    };
+    for e in [near, far, note] {
         a.apply(Workload, "asset-1/sim", publish(e)).await.unwrap();
     }
     assert!(eventually(5, async || get(&b, "trk-near").await.is_some()).await);
-    assert!(eventually(5, async || get(&b, "z-1").await.is_some()).await);
+    assert!(eventually(5, async || get(&b, "n-1").await.is_some()).await);
     assert!(get(&b, "trk-far").await.is_none());
 
     // The near track moves away: B lets it go.

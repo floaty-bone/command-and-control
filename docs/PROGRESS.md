@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 3: signed commands and roles. Done so far: each node has a key and a certificate from the group's CA, and every peer message is signed by its sender and checked by every receiver.
+**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 4: forwarded records keep their owner's signature. Done so far: each node has a key and a certificate from the group's CA, every peer message is signed and checked, and orders are signed, expire, run once and come only from operator nodes.
 
 ### Running it
 
@@ -32,7 +32,7 @@ three nodes agree (`C2_OPS2_URL` points it at ops-2).
 both nodes agree. `C2_ASSET_URL` points it at the asset node.
 `npm run sim:smoke` (add `-- --long` for the 4-minute offline check) tests a running node and simulator from outside.
 `cargo run --example rogue -- --connect tcp/127.0.0.1:7448` (in `node/`) sends forged and oversized messages to ops-1.
-The popover should count each one as rejected.
+The popover should count each one as rejected. It also orders asset-1 about in ops-1's name and prints the refusal.
 `C2_NODE_URL` points the simulator and smoke test at another node; `VITE_C2_NODE_URL` does the same for the browser.
 
 ---
@@ -61,8 +61,8 @@ Assume an asset will be captured: certificates, signed messages and commands, re
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Node identities | ✅ | `624ded9` |
-| 2 | Every message signed | ✅ | — |
-| 3 | Signed commands and roles | | |
+| 2 | Every message signed | ✅ | `81f3ad5` |
+| 3 | Signed commands and roles | ✅ | — |
 | 4 | Forwarded records keep their owner's signature | | |
 | 5 | Revocation | | |
 | 6 | mTLS on the links | | |

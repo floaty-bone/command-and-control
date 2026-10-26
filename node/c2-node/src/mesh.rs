@@ -36,6 +36,10 @@ const WANT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(6);
 /// The largest peer message a node will look at. Anything bigger is dropped unread (§10).
 pub const MAX_MESSAGE: usize = 1 << 20;
+/// How long a command may take to arrive before it is refused. Covers the wait for an answer.
+pub const DELIVER_WITHIN: Duration = Duration::from_secs(10);
+/// How far apart two nodes' clocks may be for a command's deadline to still be read fairly.
+const CLOCK_SKEW_MS: i64 = 30_000;
 
 #[derive(Clone)]
 pub struct MeshConfig {
@@ -94,8 +98,11 @@ pub struct Mesh {
     pub sent_on_request: AtomicU64,
     /// Nodes whose certificate didn't check out, so each is logged once.
     refused: Mutex<HashSet<String>>,
-    /// Messages dropped because they were malformed, oversized or not signed by their origin.
+    /// Messages dropped because they were malformed, oversized, not signed by their origin, or
+    /// from a node whose role doesn't allow them.
     pub rejected: AtomicU64,
+    /// Commands carried out, by nonce, kept until their deadline has passed for every clock.
+    seen: Mutex<HashMap<u64, i64>>,
 }
 
 fn json_list(items: &[String]) -> String {
@@ -137,6 +144,7 @@ impl Mesh {
             sent_on_request: AtomicU64::new(0),
             refused: Mutex::new(HashSet::new()),
             rejected: AtomicU64::new(0),
+            seen: Mutex::new(HashMap::new()),
         });
 
         let m = mesh.clone();
@@ -147,8 +155,8 @@ impl Mesh {
                     continue;
                 }
                 let bytes = sample.payload().to_bytes();
-                if let Some(msg) = m.unseal(&bytes).await {
-                    m.receive(msg).await;
+                if let Some((msg, role)) = m.unseal(&bytes).await {
+                    m.receive(msg, &role).await;
                 }
             }
         });
@@ -299,7 +307,8 @@ impl Mesh {
     /// Opens a sealed message, if the node it names as its origin signed it: checked against the
     /// key of a peer already heard, or else against the certificate the message carries. A
     /// position from a node not yet heard has none and is dropped quietly; the next replaces it.
-    async fn unseal(&self, bytes: &[u8]) -> Option<PeerMessage> {
+    /// Returns the message with its origin's role, as its certificate gives it.
+    async fn unseal(&self, bytes: &[u8]) -> Option<(PeerMessage, String)> {
         let Ok(sealed) = Sealed::decode(bytes) else {
             self.reject("malformed");
             return None;
@@ -312,23 +321,16 @@ impl Mesh {
         if origin == self.node.node_id {
             return None;
         }
-        let heard = self.peers.lock().await.get(origin).map(|p| p.key);
-        let key = match (&msg.body, heard, &sealed.certificate) {
+        let (role, key) = match &msg.body {
             // A presence may bring a renewed certificate: always check the one it carries.
-            (Some(PeerBody::Presence(p)), _, _) => {
-                self.certified(origin, p.certificate.as_ref()).await?.1
-            }
-            (_, Some(key), _) => key,
-            (_, None, Some(c)) => self.certified(origin, Some(c)).await?.1,
-            (_, None, None) => return None,
+            Some(PeerBody::Presence(p)) => self.certified(origin, p.certificate.as_ref()).await?,
+            _ => self.identify(origin, sealed.certificate.as_ref()).await?,
         };
-        let signed = Signature::from_slice(&sealed.signature)
-            .is_ok_and(|s| key.verify_strict(&sealed.message, &s).is_ok());
-        if !signed {
+        if !signed_by(&key, &sealed) {
             self.reject("not signed by its origin");
             return None;
         }
-        Some(msg)
+        Some((msg, role))
     }
 
     /// The role and key a presence's certificate vouches for, if it checks out. A node whose
@@ -418,17 +420,28 @@ impl Mesh {
         }
         // There and back. Commands are never dropped, only delayed.
         tokio::time::sleep(Duration::from_millis(2 * u64::from(link.latency_ms))).await;
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).map_err(|_| "no random source".to_string())?;
         let cmd = PeerCommand {
             owner: owner.to_string(),
             request: Some(ClientMessage {
                 request_id: String::new(),
                 body: Some(body),
             }),
+            deliver_before_ms: Node::now_ms() + DELIVER_WITHIN.as_millis() as i64,
+            nonce: u64::from_le_bytes(nonce),
+        };
+        let message = cmd.encode_to_vec();
+        let signature = self.config.identity.key.sign(&message).to_bytes().to_vec();
+        let sealed = Sealed {
+            message,
+            signature,
+            certificate: Some(self.config.identity.certificate.clone()),
         };
         let replies = self
             .session
             .get(self.key(&format!("cmd/{home}")))
-            .payload(cmd.encode_to_vec())
+            .payload(sealed.encode_to_vec())
             .timeout(COMMAND_TIMEOUT)
             .await
             .map_err(|_| unreachable())?;
@@ -445,22 +458,20 @@ impl Mesh {
         }
     }
 
-    /// Carries out a command a peer routed here, as its operator's request.
+    /// Carries out a command a peer routed here, as its operator's request: if an operator node
+    /// signed it, it arrived in time, and it hasn't been carried out already.
     async fn carry_out(&self, bytes: &[u8]) -> ServerMessage {
-        let result = match PeerCommand::decode(bytes) {
-            Ok(PeerCommand {
-                owner,
-                request:
-                    Some(ClientMessage {
-                        body: Some(body), ..
-                    }),
-            }) => {
+        let result = match self.open_command(bytes).await {
+            Ok((owner, body)) => {
                 tracing::info!(by = %owner, "command from a peer");
                 self.node
                     .apply_here(ClientRole::Operator, &owner, body)
                     .await
             }
-            _ => Err("garbled command".to_string()),
+            Err(why) => {
+                self.reject(&why);
+                Err(why)
+            }
         };
         let body = match result {
             Ok(id) => server_message::Body::Accepted(Accepted {
@@ -473,6 +484,78 @@ impl Mesh {
             }),
         };
         ServerMessage { body: Some(body) }
+    }
+
+    /// Checks a sealed command and returns who asked and what.
+    async fn open_command(&self, bytes: &[u8]) -> Result<(String, Request), String> {
+        let garbled = || "garbled command".to_string();
+        if bytes.len() > MAX_MESSAGE {
+            return Err(garbled());
+        }
+        let sealed = Sealed::decode(bytes).map_err(|_| garbled())?;
+        let cmd = PeerCommand::decode(&sealed.message[..]).map_err(|_| garbled())?;
+        let issuer = crate::node::node_of(&cmd.owner);
+        let (role, key) = self
+            .identify(issuer, sealed.certificate.as_ref())
+            .await
+            .ok_or_else(|| format!("{issuer} is not a known node"))?;
+        if !signed_by(&key, &sealed) {
+            return Err(format!("not signed by {issuer}"));
+        }
+        if role != "operator" {
+            return Err(format!("Not permitted: {role} nodes can't give orders"));
+        }
+        let now = Node::now_ms();
+        if cmd.deliver_before_ms + CLOCK_SKEW_MS < now {
+            return Err("Arrived too late".into());
+        }
+        if cmd.deliver_before_ms > now + DELIVER_WITHIN.as_millis() as i64 + CLOCK_SKEW_MS {
+            return Err("Deadline too far ahead".into());
+        }
+        {
+            let mut seen = self.seen.lock().await;
+            seen.retain(|_, until| *until >= now);
+            if seen
+                .insert(cmd.nonce, cmd.deliver_before_ms + CLOCK_SKEW_MS)
+                .is_some()
+            {
+                return Err("Already carried out".into());
+            }
+        }
+        let body = cmd.request.and_then(|r| r.body).ok_or_else(garbled)?;
+        Ok((cmd.owner, body))
+    }
+
+    /// The role and key of `node`: a peer already heard, or else the certificate given.
+    async fn identify(
+        &self,
+        node: &str,
+        certificate: Option<&SignedCertificate>,
+    ) -> Option<(String, VerifyingKey)> {
+        if let Some(p) = self.peers.lock().await.get(node) {
+            return Some((p.role.clone(), p.key));
+        }
+        self.certified(node, Some(certificate?)).await
+    }
+
+    /// The role of a node this one has heard, from its certificate.
+    async fn role_of(&self, node: &str) -> Option<String> {
+        self.peers.lock().await.get(node).map(|p| p.role.clone())
+    }
+
+    /// Whether a record may come from `origin`, whose role is `role`, on behalf of `home`.
+    /// Corrections and the link settings are operators' to make. Zones are any operator's to
+    /// edit, so a zone is taken only from an operator, whoever relays it. Who owns an entity, task
+    /// or alert is checked when it is applied.
+    async fn permitted(&self, origin: &str, role: &str, home: &str, body: &PeerBody) -> bool {
+        match body {
+            PeerBody::Correction(_) if home == origin => role == "operator",
+            PeerBody::Correction(_) => self.role_of(home).await.as_deref() == Some("operator"),
+            PeerBody::Zone(_) | PeerBody::Impairment(_) | PeerBody::NodeLink(_) => {
+                role == "operator"
+            }
+            _ => true,
+        }
     }
 
     /// Sends one of this node's own records on the key for its kind.
@@ -565,7 +648,7 @@ impl Mesh {
 
     /// A peer's digest: ask it for whatever this node lacks or holds older, except this node's
     /// own records, which only this node writes.
-    async fn on_digest(&self, from: &str, digest: Digest) {
+    async fn on_digest(&self, from: &str, role: &str, digest: Digest) {
         let mine: HashMap<String, crate::pb::Hlc> = self
             .node
             .records()
@@ -576,8 +659,12 @@ impl Mesh {
             .collect();
         let me = self.node.node_id.as_str();
         // A zone is anyone's to edit: two copies may each hold an edit the other lacks, so any
-        // difference is worth a merge, not only a newer stamp.
+        // difference is worth a merge, not only a newer stamp. Zones are only taken from
+        // operators, so there's no asking anyone else for them.
         let collaborative = digest.kind == RecordKind::Zone as i32;
+        if collaborative && role != "operator" {
+            return;
+        }
         let ids: Vec<String> = digest
             .entries
             .into_iter()
@@ -654,7 +741,8 @@ impl Mesh {
         self.send(&rest, PeerBody::Presence(presence), "").await;
     }
 
-    async fn receive(&self, msg: PeerMessage) {
+    /// Takes in a message from a peer whose role is `role`.
+    async fn receive(&self, msg: PeerMessage, role: &str) {
         let origin = msg.origin_node;
         if origin == self.node.node_id {
             return;
@@ -676,7 +764,7 @@ impl Mesh {
         let me = self.node.node_id.as_str();
         match msg.body {
             Some(PeerBody::Presence(p)) => self.heard(&origin, p).await,
-            Some(PeerBody::Digest(d)) if d.to_node == me => self.on_digest(&origin, d).await,
+            Some(PeerBody::Digest(d)) if d.to_node == me => self.on_digest(&origin, role, d).await,
             Some(PeerBody::Want(w)) if w.to_node == me => self.on_want(w).await,
             Some(PeerBody::Digest(_) | PeerBody::Want(_)) => {}
             Some(body) => {
@@ -687,6 +775,10 @@ impl Mesh {
                     "" => origin.as_str(),
                     owner => owner,
                 };
+                if !self.permitted(&origin, role, home, &body).await {
+                    self.reject("not permitted for its role");
+                    return;
+                }
                 self.node.apply_peer(home, body).await;
                 if setting {
                     self.refresh_link().await;
@@ -784,6 +876,12 @@ impl Mesh {
             }
         }
     }
+}
+
+/// Whether `sealed` carries `key`'s signature over its message.
+fn signed_by(key: &VerifyingKey, sealed: &Sealed) -> bool {
+    Signature::from_slice(&sealed.signature)
+        .is_ok_and(|s| key.verify_strict(&sealed.message, &s).is_ok())
 }
 
 /// The kind and id anti-entropy knows a record by.

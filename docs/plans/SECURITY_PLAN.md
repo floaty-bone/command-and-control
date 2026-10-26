@@ -81,7 +81,7 @@ signing, and an oversized payload. The same message signed with the right key th
 ports: ops-1 and ops-2 each reported `rejected=4` after the rogue ran, and `sim:smoke` passed from ops-2. Not
 checked in Chrome: the extension wasn't connected.
 
-### Step 3 — Signed commands and roles
+### Step 3 — Signed commands and roles ✅
 
 - `PeerCommand` gains `deliver_before` and `nonce`; it is sealed like any message. The owning node refuses a
   command that is late, already seen, or from a node whose role may not make it.
@@ -91,6 +91,28 @@ checked in Chrome: the extension wasn't connected.
 
 *Visible:* a node with an asset certificate that sends a task gets "Not permitted: asset nodes can't issue
 orders". Test: replayed, late and wrong-role commands are refused with a reason.
+
+*As built:* A routed command (`PeerCommand`) now carries `deliver_before_ms` (10 s ahead on the asking node's
+clock) and a random `nonce`. It travels sealed and signed, always with the asker's certificate. Before any of it
+reaches the task manager, the owning node checks four things, and a refusal comes back as the reason:
+- it is signed by the node named in `owner` ("not signed by ops-1");
+- that node's certificate says operator ("Not permitted: asset nodes can't give orders");
+- it isn't past its deadline, allowing 30 s of clock skew ("Arrived too late"), nor implausibly far ahead;
+- its nonce hasn't been carried out before ("Already carried out"). Nonces are kept until their deadline passes.
+
+Before this, `carry_out` ran every routed command as an operator's, whoever sent it. Records from peers are
+checked against the role in the sender's certificate. Corrections must come from an operator. Zones and link
+settings are taken only from an operator, whoever relays them, and digests of zones from other nodes aren't asked
+of. A task update must come from the node that owns its assignee, and before this any node could rewrite any task.
+Refusals count in `LinkStatus.rejected`. The role comes from the certificate the message carried, not only from the
+peer table. As in step 2, records arrive before the sender's presence, and four mesh tests caught it.
+**Consequence:** a zone drawn by a workload on an asset node stays on that node. Zones are an operator's to draw.
+`a_node_keeps_only_what_is_in_its_scope` now uses a durable entity with no position, not a zone. The rogue example
+also orders asset-1 about in ops-1's name and prints the refusal. Tests:
+`only_operators_give_orders_and_each_is_carried_out_once_and_in_time` (an asset node's order, a replay, a late
+order, a wrong key) and `zones_from_an_asset_node_are_not_taken`. Live, on spare ports: the rogue's order came back
+"refused: not signed by ops-1", and `sim:smoke` (from ops-2), `sim:partition` and `sim:partition -- --three`
+passed.
 
 ### Step 4 — Forwarded records keep their owner's signature
 

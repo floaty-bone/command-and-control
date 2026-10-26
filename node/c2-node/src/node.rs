@@ -754,6 +754,15 @@ impl State {
             }
             PeerBody::Task(task) => {
                 let id = task.task_id.clone();
+                // Only the node that owns the assignee writes its tasks.
+                let me = self.clock.node_id().to_string();
+                let writer = match self.store.published(&task.assignee_id) {
+                    Some((owner, _)) => Some(node_of(&owner_key(&me, owner)).to_string()),
+                    None => self.homes.get(&id).cloned(),
+                };
+                if writer.is_some_and(|w| w != home) {
+                    return Err("not the task's node");
+                }
                 let change = self.tasks.mirror(task).ok_or("not newer")?;
                 self.homes.insert(id.clone(), home.to_string());
                 Ok(Outcome::new(id, vec![Event::Task(change)]))

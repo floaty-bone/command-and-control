@@ -257,7 +257,8 @@ export declare const PeerCorrectionSchema: GenMessage<PeerCorrection>;
 
 /**
  * A request routed to the node that owns what it acts on: an order for an asset on another node,
- * a stop, an acknowledgement. Answered with a ServerMessage carrying Accepted or Rejected.
+ * a stop, an acknowledgement. Answered with a ServerMessage carrying Accepted or Rejected. Sent
+ * inside a Sealed signed by the asking node, with its certificate; only operator nodes may ask.
  *
  * @generated from message c2.v1alpha.PeerCommand
  */
@@ -273,6 +274,20 @@ export declare type PeerCommand = Message<"c2.v1alpha.PeerCommand"> & {
    * @generated from field: c2.v1alpha.ClientMessage request = 2;
    */
   request?: ClientMessage | undefined;
+
+  /**
+   * On the asking node's clock: a command that arrives later is refused, not carried out.
+   *
+   * @generated from field: int64 deliver_before_ms = 3;
+   */
+  deliverBeforeMs: bigint;
+
+  /**
+   * Random, once per command: the same command arriving twice is carried out once.
+   *
+   * @generated from field: uint64 nonce = 4;
+   */
+  nonce: bigint;
 };
 
 /**
