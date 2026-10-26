@@ -111,8 +111,8 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
   } | { case: undefined; value?: undefined };
 
   /**
-   * The node that owns the record carried, which is not the sender when a record is passed on.
-   * Empty means the sender.
+   * No longer used: a record passed on travels in its owner's own Sealed message, so the sender
+   * is always the owner. A message with this set is refused.
    *
    * @generated from field: string record_owner = 12;
    */

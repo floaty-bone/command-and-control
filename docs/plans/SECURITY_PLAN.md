@@ -114,7 +114,7 @@ order, a wrong key) and `zones_from_an_asset_node_are_not_taken`. Live, on spare
 "refused: not signed by ops-1", and `sim:smoke` (from ops-2), `sim:partition` and `sim:partition -- --three`
 passed.
 
-### Step 4 — Forwarded records keep their owner's signature
+### Step 4 — Forwarded records keep their owner's signature ✅
 
 - A node keeps, beside each record it holds for another owner, the owner's sealed message that brought it (a
   `seals` table). Anti-entropy forwards that sealed message instead of re-signing the record as its own.
@@ -123,6 +123,23 @@ passed.
 
 *Visible:* nothing changes on a healthy mesh. Test: a relay that alters a record it forwards (a track's position,
 a task's status) is caught; the three-node partition test still passes.
+
+*As built:* **Simpler than the plan.** A relay doesn't wrap the record with a signature of its own. It sends the
+owner's original `Sealed` bytes as they arrived. The receiver checks them like any message, against the owner's
+signature and the certificate inside, so it can't tell, and doesn't need to know, that they came the long way.
+A node keeps, for each record it holds for another node, the sealed message that brought it, in `State::seals` and
+a new `seals` table. It does so only when the record was accepted, so the seal is always the version held.
+`Mesh::offered` lists what a node can pass on: its own records, every zone, and other nodes' records it holds a
+seal for. Digests offer only those, and `on_want` sends the seal for another node's record. `record_owner` is
+retired: a message that sets it is refused, which shuts the hole. Before this, any node with a good certificate
+could say "this is ops-1's correction" and be believed. Zones are still signed by whoever passes them on, since
+anyone may edit them, and are taken only from operators (step 3). **Known gap:** a record held from a database
+older than this step has no seal, so it isn't passed on until its owner sends it again. Test:
+`a_record_passed_on_keeps_its_owners_seal_and_a_relay_cant_write_for_another`. asset-1 leaves; ops-2 joins through
+ops-1 and gets the record in asset-1's seal, which survives a restart. An operator node with a good certificate then
+sends a changed copy "for asset-1" and is refused. The existing store-and-forward tests pass through seals now.
+Live, on the databases from earlier runs: `sim:smoke`, `sim:partition` and `sim:partition -- --three` passed, and
+after a sync round all three nodes read "In sync" with nothing rejected.
 
 ### Step 5 — Revocation
 

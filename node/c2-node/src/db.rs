@@ -35,6 +35,8 @@ pub struct Restored {
     pub clock: Option<Hlc>,
     /// Every zone, deleted ones included.
     pub zones: Vec<ZoneDoc>,
+    /// For each record held for another node, by (kind, id): its owner's sealed message.
+    pub seals: Vec<((i32, String), Vec<u8>)>,
 }
 
 const SCHEMA: &str = "
@@ -46,6 +48,8 @@ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, byte
 CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS zones(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS seals(kind INTEGER NOT NULL, id TEXT NOT NULL, bytes BLOB NOT NULL,
+    PRIMARY KEY(kind, id));
 CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon);
 CREATE TABLE IF NOT EXISTS entity_area_id(id TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
 ";
@@ -119,6 +123,18 @@ impl Db {
             let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
             for bytes in rows {
                 r.zones.push(decode(&bytes?)?);
+            }
+        }
+        {
+            let mut q = self.conn.prepare("SELECT kind, id, bytes FROM seals")?;
+            let rows = q.query_map([], |row| {
+                Ok((
+                    (row.get::<_, i32>(0)?, row.get::<_, String>(1)?),
+                    row.get(2)?,
+                ))
+            })?;
+            for row in rows {
+                r.seals.push(row?);
             }
         }
         // Zones kept as plain entities, from before zones were collaborative, become docs.
@@ -203,6 +219,15 @@ impl Writer<'_> {
             "INSERT INTO entities(id, owner, bytes) VALUES(?1, ?2, ?3)
              ON CONFLICT(id) DO UPDATE SET owner = ?2, bytes = ?3",
             params![e.entity_id, owner, e.encode_to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn put_seal(&self, kind: i32, id: &str, bytes: &[u8]) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO seals(kind, id, bytes) VALUES(?1, ?2, ?3)
+             ON CONFLICT(kind, id) DO UPDATE SET bytes = ?3",
+            params![kind, id, bytes],
         )?;
         Ok(())
     }

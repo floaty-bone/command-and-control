@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 4: forwarded records keep their owner's signature. Done so far: each node has a key and a certificate from the group's CA, every peer message is signed and checked, and orders are signed, expire, run once and come only from operator nodes.
+**Now:** Node core phase 5, security ([SECURITY_PLAN.md](./plans/SECURITY_PLAN.md)), step 5: revocation. Done so far: each node has a key and a certificate from the group's CA. Every peer message is signed and checked, and a record passed on keeps its owner's signature. Orders are signed, expire, run once, and come only from operator nodes.
 
 ### Running it
 
@@ -62,8 +62,8 @@ Assume an asset will be captured: certificates, signed messages and commands, re
 | ---- | ---- | ------ | ------ |
 | 1 | Node identities | ✅ | `624ded9` |
 | 2 | Every message signed | ✅ | `81f3ad5` |
-| 3 | Signed commands and roles | ✅ | — |
-| 4 | Forwarded records keep their owner's signature | | |
+| 3 | Signed commands and roles | ✅ | `d414fff` |
+| 4 | Forwarded records keep their owner's signature | ✅ | — |
 | 5 | Revocation | | |
 | 6 | mTLS on the links | | |
 

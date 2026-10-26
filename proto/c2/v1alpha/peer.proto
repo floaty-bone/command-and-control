@@ -33,8 +33,8 @@ message PeerMessage {
     // The harness's setting for one node. Not itself impaired.
     NodeLink node_link = 14;
   }
-  // The node that owns the record carried, which is not the sender when a record is passed on.
-  // Empty means the sender.
+  // No longer used: a record passed on travels in its owner's own Sealed message, so the sender
+  // is always the owner. A message with this set is refused.
   string record_owner = 12;
 }
 

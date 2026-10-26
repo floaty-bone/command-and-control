@@ -404,6 +404,91 @@ async fn only_operators_give_orders_and_each_is_carried_out_once_and_in_time() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_record_passed_on_keeps_its_owners_seal_and_a_relay_cant_write_for_another() {
+    let (a, mesh_a) = node("asset-1", "asset", 17561, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17562, &[17561]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    let note = Entity {
+        no_expiry: true,
+        ..asset("n-1", "NOTE")
+    };
+    a.apply(Workload, "asset-1/sim", publish(note))
+        .await
+        .unwrap();
+    assert!(eventually(5, async || get(&b, "n-1").await.is_some()).await);
+
+    // asset-1 leaves. ops-2 joins through ops-1 and gets the note, in asset-1's own seal, kept
+    // across a restart.
+    mesh_a.close().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ops-2.db");
+    let c = Node::open("ops-2", &path).unwrap();
+    let _mc = mesh_for(&c, "operator", 17563, &[17562]).await;
+    assert!(eventually(10, async || get(&c, "n-1").await.is_some()).await);
+    assert_eq!(get(&c, "n-1").await.unwrap().0, "asset-1/sim");
+    let key = (c2_node::pb::RecordKind::Entity as i32, "n-1".to_string());
+    assert!(c.state.lock().await.seals.contains_key(&key));
+    assert!(
+        Node::open("ops-2", &path)
+            .unwrap()
+            .state
+            .lock()
+            .await
+            .seals
+            .contains_key(&key)
+    );
+
+    // An operator node with a good certificate passes the note on, changed, saying it is
+    // asset-1's. It isn't in asset-1's seal, so it is refused.
+    let ops = test_ca().identity("ops-3", "operator", "test");
+    let mut renamed = asset("n-1", "FORGED");
+    renamed.no_expiry = true;
+    renamed.provenance = Some(Provenance {
+        source_node_id: "asset-1".into(),
+        integration_name: "sim".into(),
+        source_update_time: Some(Hlc {
+            physical_ms: Node::now_ms() as u64 + 60_000,
+            logical: 0,
+            node_id: "asset-1".into(),
+        }),
+        ..Default::default()
+    });
+    let msg = PeerMessage {
+        origin_node: "ops-3".into(),
+        time: None,
+        body: Some(peer_message::Body::Entity(PeerEntity {
+            owner: "asset-1/sim".into(),
+            entity: Some(renamed),
+        })),
+        record_owner: "asset-1".into(),
+    };
+    let message = msg.encode_to_vec();
+    let signature = ops.key.sign(&message).to_bytes().to_vec();
+    let sealed = Sealed {
+        message,
+        signature,
+        certificate: Some(ops.certificate.clone()),
+    };
+    let mut z = zenoh::Config::default();
+    z.insert_json5("mode", "\"client\"").unwrap();
+    z.insert_json5("connect/endpoints", "[\"tcp/127.0.0.1:17563\"]")
+        .unwrap();
+    z.insert_json5("scouting/multicast/enabled", "false")
+        .unwrap();
+    let z = zenoh::open(z).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    z.put("c2/test/eph/n-1", sealed.encode_to_vec())
+        .await
+        .unwrap();
+    let refused = async || c.link_status(&*c.state.lock().await).rejected > 0;
+    assert!(eventually(5, refused).await);
+    assert_eq!(
+        get(&c, "n-1").await.unwrap().1.aliases.unwrap().name,
+        "NOTE"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn zones_from_an_asset_node_are_not_taken() {
     let (a, _ma) = node("asset-1", "asset", 17553, &[]).await;
     let (b, mesh_b) = node("ops-1", "operator", 17554, &[17553]).await;

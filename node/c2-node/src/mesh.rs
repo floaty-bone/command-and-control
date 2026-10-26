@@ -156,7 +156,7 @@ impl Mesh {
                 }
                 let bytes = sample.payload().to_bytes();
                 if let Some((msg, role)) = m.unseal(&bytes).await {
-                    m.receive(msg, &role).await;
+                    m.receive(msg, &role, &bytes).await;
                 }
             }
         });
@@ -255,33 +255,33 @@ impl Mesh {
         format!("c2/{}/{rest}", self.config.group)
     }
 
-    /// Wraps `body` with this node's id and clock and queues it for `key`. The harness's link
-    /// setting skips the queue and the impairment, or a cut link could never be healed.
-    async fn send(&self, rest: &str, body: PeerBody, record_owner: &str) {
+    /// Wraps `body` with this node's id and clock and queues it for `key`.
+    async fn send(&self, rest: &str, body: PeerBody) {
         if self.closed.load(Ordering::Relaxed) {
             return;
         }
-        let tier = match &body {
-            PeerBody::Impairment(_) | PeerBody::NodeLink(_) => None,
-            PeerBody::Presence(_) | PeerBody::Task(_) => Some(Tier::Command),
-            PeerBody::Alert(_) => Some(Tier::Alert),
-            PeerBody::Zone(_) => Some(Tier::Durable),
-            PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
-                Some(Tier::Ephemeral)
-            }
-            _ => Some(Tier::Durable),
-        };
+        let tier = tier_of(&body);
         let time = self.node.state.lock().await.clock.now();
         let msg = PeerMessage {
             origin_node: self.node.node_id.clone(),
             time: Some(time),
             body: Some(body),
-            record_owner: record_owner.to_string(),
+            record_owner: String::new(),
         };
         // Positions go without the certificate: they are most of the traffic, and a receiver
         // that can't check one yet just waits for the next.
         let certified = tier != Some(Tier::Ephemeral);
-        let (key, bytes) = (self.key(rest), self.seal(&msg, certified));
+        self.send_sealed(rest, tier, self.seal(&msg, certified))
+            .await;
+    }
+
+    /// Queues sealed bytes for `rest` in `tier`. The harness's link setting (no tier) skips the
+    /// queue and the impairment, or a cut link could never be healed.
+    async fn send_sealed(&self, rest: &str, tier: Option<Tier>, bytes: Vec<u8>) {
+        if self.closed.load(Ordering::Relaxed) {
+            return;
+        }
+        let key = self.key(rest);
         match tier {
             Some(tier) => {
                 self.outbox.push(tier, key, bytes);
@@ -538,52 +538,47 @@ impl Mesh {
         self.certified(node, Some(certificate?)).await
     }
 
-    /// The role of a node this one has heard, from its certificate.
-    async fn role_of(&self, node: &str) -> Option<String> {
-        self.peers.lock().await.get(node).map(|p| p.role.clone())
-    }
-
-    /// Whether a record may come from `origin`, whose role is `role`, on behalf of `home`.
-    /// Corrections and the link settings are operators' to make. Zones are any operator's to
-    /// edit, so a zone is taken only from an operator, whoever relays it. Who owns an entity, task
-    /// or alert is checked when it is applied.
-    async fn permitted(&self, origin: &str, role: &str, home: &str, body: &PeerBody) -> bool {
+    /// Whether a record may come from a node whose role is `role`. It is always the record's
+    /// owner, since a record passed on travels in its owner's seal. Corrections and the link
+    /// settings are operators' to make. Zones are any operator's to edit, so a zone is taken only
+    /// from an operator. Who owns an entity, task or alert is checked when it is applied.
+    fn permitted(role: &str, body: &PeerBody) -> bool {
         match body {
-            PeerBody::Correction(_) if home == origin => role == "operator",
-            PeerBody::Correction(_) => self.role_of(home).await.as_deref() == Some("operator"),
-            PeerBody::Zone(_) | PeerBody::Impairment(_) | PeerBody::NodeLink(_) => {
-                role == "operator"
-            }
+            PeerBody::Correction(_)
+            | PeerBody::Zone(_)
+            | PeerBody::Impairment(_)
+            | PeerBody::NodeLink(_) => role == "operator",
             _ => true,
         }
     }
 
     /// Sends one of this node's own records on the key for its kind.
     async fn share(&self, body: PeerBody) {
-        self.share_as(body, "").await;
+        if matches!(body, PeerBody::Impairment(_) | PeerBody::NodeLink(_)) {
+            self.refresh_link().await;
+        }
+        if let Some(rest) = rest_of(&body) {
+            self.send(&rest, body).await;
+        }
     }
 
-    /// Sends a record owned by `record_owner` (empty for this node) on the key for its kind.
-    async fn share_as(&self, body: PeerBody, record_owner: &str) {
-        let rest = match &body {
-            PeerBody::Entity(e) => {
-                let id = e.entity.as_ref().map(|e| e.entity_id.as_str());
-                format!("eph/{}", id.unwrap_or_default())
-            }
-            PeerBody::Delete(d) => format!("eph/{}", d.entity_id),
-            PeerBody::Correction(c) => format!("dur/correction/{}", c.entity_id),
-            PeerBody::Task(t) => format!("dur/task/{}", t.task_id),
-            PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
-            PeerBody::Impairment(_) | PeerBody::NodeLink(_) => {
-                self.refresh_link().await;
-                "link".to_string()
-            }
-            PeerBody::Zone(z) => format!("crdt/{}", z.id),
-            PeerBody::Digest(d) => format!("sync/{}", d.to_node),
-            PeerBody::Want(w) => format!("sync/{}", w.to_node),
-            PeerBody::Presence(_) => return,
-        };
-        self.send(&rest, body, record_owner).await;
+    /// What this node can offer its peers: its own records, every zone, and other nodes' records
+    /// it holds its owner's seal for, with that seal. A record it can't prove is its owner's
+    /// isn't passed on.
+    async fn offered(&self) -> Vec<(crate::node::Record, Option<Vec<u8>>)> {
+        let records = self.node.records().await;
+        let st = self.node.state.lock().await;
+        let me = self.node.node_id.as_str();
+        records
+            .into_iter()
+            .filter_map(|r| {
+                if r.kind == RecordKind::Zone || r.home == me {
+                    return Some((r, None));
+                }
+                let seal = st.seals.get(&(r.kind as i32, r.id.clone()))?.clone();
+                Some((r, Some(seal)))
+            })
+            .collect()
     }
 
     /// Takes up the harness's link settings as the node now holds them: this node's own for what
@@ -620,7 +615,7 @@ impl Mesh {
 
     /// Offers one peer a digest per kind of durable record. It asks for what it lacks.
     async fn sync_with(&self, peer: &str) {
-        let records = self.node.records().await;
+        let records: Vec<_> = self.offered().await.into_iter().map(|(r, _)| r).collect();
         for kind in [
             RecordKind::Entity,
             RecordKind::Correction,
@@ -698,19 +693,18 @@ impl Mesh {
         self.share(PeerBody::Want(want)).await;
     }
 
-    /// A peer asked for records: send each, as its owner's.
+    /// A peer asked for records: send each, this node's own freshly signed, another node's in
+    /// the sealed message its owner sent it in.
     async fn on_want(&self, want: Want) {
         let ids: std::collections::HashSet<String> = want.ids.into_iter().collect();
-        let records = self.node.records().await;
-        for r in records {
-            if r.kind as i32 == want.kind && ids.contains(&r.id) {
-                self.sent_on_request.fetch_add(1, Ordering::Relaxed);
-                let home = if r.home == self.node.node_id {
-                    String::new()
-                } else {
-                    r.home
-                };
-                self.share_as(r.body, &home).await;
+        for (r, seal) in self.offered().await {
+            if r.kind as i32 != want.kind || !ids.contains(&r.id) {
+                continue;
+            }
+            self.sent_on_request.fetch_add(1, Ordering::Relaxed);
+            match (seal, rest_of(&r.body)) {
+                (Some(bytes), Some(rest)) => self.send_sealed(&rest, tier_of(&r.body), bytes).await,
+                _ => self.share(r.body).await,
             }
         }
     }
@@ -738,11 +732,11 @@ impl Mesh {
             position_interval_ms: self.outbox.interval().as_millis() as u32,
         };
         let rest = format!("node/{}", self.node.node_id);
-        self.send(&rest, PeerBody::Presence(presence), "").await;
+        self.send(&rest, PeerBody::Presence(presence)).await;
     }
 
-    /// Takes in a message from a peer whose role is `role`.
-    async fn receive(&self, msg: PeerMessage, role: &str) {
+    /// Takes in a message from a peer whose role is `role`, as `sealed`, the bytes it came in.
+    async fn receive(&self, msg: PeerMessage, role: &str, sealed: &[u8]) {
         let origin = msg.origin_node;
         if origin == self.node.node_id {
             return;
@@ -771,15 +765,22 @@ impl Mesh {
                 if let Some(key) = record_key(&body) {
                     self.wanted.lock().await.remove(&key);
                 }
-                let home = match msg.record_owner.as_str() {
-                    "" => origin.as_str(),
-                    owner => owner,
-                };
-                if !self.permitted(&origin, role, home, &body).await {
+                // A relay passes a record on in its owner's seal; one that only says whose it is
+                // could have written it itself.
+                if !msg.record_owner.is_empty() {
+                    self.reject("passed on without its owner's seal");
+                    return;
+                }
+                if !Self::permitted(role, &body) {
                     self.reject("not permitted for its role");
                     return;
                 }
-                self.node.apply_peer(home, body).await;
+                // Keep the owner's seal to pass the record on. Zones are anyone's, so they go
+                // out signed by whoever passes them on.
+                let seal = record_key(&body)
+                    .filter(|(kind, _)| *kind != RecordKind::Zone as i32)
+                    .map(|key| (key, sealed.to_vec()));
+                self.node.apply_peer(&origin, body, seal).await;
                 if setting {
                     self.refresh_link().await;
                 }
@@ -876,6 +877,39 @@ impl Mesh {
             }
         }
     }
+}
+
+/// How urgently `body` goes out; `None` for the harness's link settings, which skip the queue.
+fn tier_of(body: &PeerBody) -> Option<Tier> {
+    match body {
+        PeerBody::Impairment(_) | PeerBody::NodeLink(_) => None,
+        PeerBody::Presence(_) | PeerBody::Task(_) => Some(Tier::Command),
+        PeerBody::Alert(_) => Some(Tier::Alert),
+        PeerBody::Zone(_) => Some(Tier::Durable),
+        PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
+            Some(Tier::Ephemeral)
+        }
+        _ => Some(Tier::Durable),
+    }
+}
+
+/// The key, under the group, that `body` goes out on. Presence has its own.
+fn rest_of(body: &PeerBody) -> Option<String> {
+    Some(match body {
+        PeerBody::Entity(e) => {
+            let id = e.entity.as_ref().map(|e| e.entity_id.as_str());
+            format!("eph/{}", id.unwrap_or_default())
+        }
+        PeerBody::Delete(d) => format!("eph/{}", d.entity_id),
+        PeerBody::Correction(c) => format!("dur/correction/{}", c.entity_id),
+        PeerBody::Task(t) => format!("dur/task/{}", t.task_id),
+        PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
+        PeerBody::Impairment(_) | PeerBody::NodeLink(_) => "link".to_string(),
+        PeerBody::Zone(z) => format!("crdt/{}", z.id),
+        PeerBody::Digest(d) => format!("sync/{}", d.to_node),
+        PeerBody::Want(w) => format!("sync/{}", w.to_node),
+        PeerBody::Presence(_) => return None,
+    })
 }
 
 /// Whether `sealed` carries `key`'s signature over its message.

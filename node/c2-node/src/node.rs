@@ -67,6 +67,9 @@ pub struct State {
     pub zones: Zones,
     /// What this node needs to know about; `None` for everything.
     pub scope: Option<Scope>,
+    /// For each record held for another node, by (kind, id): the sealed message its owner sent
+    /// it in. Passing a record on means passing on this, so the owner's signature goes with it.
+    pub seals: HashMap<(i32, String), Vec<u8>>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -166,6 +169,7 @@ impl Node {
             node_links: BTreeMap::new(),
             zones: Zones::restore(kept.zones),
             scope: None,
+            seals: kept.seals.into_iter().collect(),
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -239,7 +243,14 @@ impl Node {
     /// Applies a record from the mesh, owned by `home` (the sender, or the node it was passed on
     /// from). Refused quietly if it isn't `home`'s to write, is this node's own, or is older than
     /// what this node holds; anti-entropy brings whatever is missed.
-    pub async fn apply_peer(&self, home: &str, body: PeerBody) {
+    /// Applies a record from a peer, as `home`'s. `seal`, the record's (kind, id) and the sealed
+    /// message it came in, is kept if the record is accepted, to pass on later.
+    pub async fn apply_peer(
+        &self,
+        home: &str,
+        body: PeerBody,
+        seal: Option<((i32, String), Vec<u8>)>,
+    ) {
         if home == self.node_id {
             return;
         }
@@ -252,6 +263,12 @@ impl Node {
             }
         };
         st.persist(&done);
+        if let Some(((kind, id), bytes)) = seal {
+            if let Err(e) = st.db.batch(|w| w.put_seal(kind, &id, &bytes)) {
+                tracing::error!(error = %e, "could not store a seal");
+            }
+            st.seals.insert((kind, id), bytes);
+        }
         for mut event in done.events {
             if let Event::Link(status) = &mut event {
                 *status = self.link_status(&st);
