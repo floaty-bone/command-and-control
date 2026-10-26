@@ -27,6 +27,22 @@ message SignedCertificate {
   bytes signature = 2;
 }
 
+// The nodes the CA has revoked (ARCHITECTURE.md §10). Spread peer to peer like any durable record;
+// a list with a higher serial replaces the one held. Every node drops whatever a revoked node sends.
+message RevocationList {
+  string group = 1;
+  uint64 serial = 2;
+  int64 issued_ms = 3;
+  repeated string revoked = 4;
+}
+
+// A revocation list as the CA signed it: the encoded RevocationList and the CA's signature over
+// exactly those bytes. Any node may pass it on; the CA's signature is what makes it count.
+message SignedRevocations {
+  bytes list = 1;
+  bytes signature = 2;
+}
+
 // Every PeerMessage on the wire: its encoding and the sender's Ed25519 signature over exactly those
 // bytes. A receiver checks the signature against the certificate of the node the message names as
 // its origin, so a relay or an impostor can't speak for another node.

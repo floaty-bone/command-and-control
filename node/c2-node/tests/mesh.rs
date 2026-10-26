@@ -11,7 +11,7 @@ use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
-use c2_node::pb::{ClientMessage, PeerCommand, ServerMessage, server_message};
+use c2_node::pb::{ClientMessage, PeerCommand, PublishRevocations, ServerMessage, server_message};
 use c2_node::pb::{GeoDetails, LinkImpairment, Location, Position, SetLinkImpairment, ZoneKind};
 use c2_node::pb::{Hlc, PeerEntity, PeerMessage, Provenance, Sealed, peer_message};
 
@@ -485,6 +485,81 @@ async fn a_record_passed_on_keeps_its_owners_seal_and_a_relay_cant_write_for_ano
     assert_eq!(
         get(&c, "n-1").await.unwrap().1.aliases.unwrap().name,
         "NOTE"
+    );
+}
+
+fn publish_revocations(list: c2_node::pb::SignedRevocations) -> Body {
+    Body::PublishRevocations(PublishRevocations {
+        revocations: Some(list),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revocation_reaches_every_node_and_shuts_the_revoked_one_out() {
+    let (a, _ma) = node("asset-1", "asset", 17571, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17572, &[17571]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ops-2.db");
+    let c = Node::open("ops-2", &path).unwrap();
+    let _mc = mesh_for(&c, "operator", 17573, &[17572]).await;
+    assert!(eventually(10, async || peer_up(&c, "asset-1").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&b, "alpha-1").await.is_some()).await);
+
+    // The CA revokes asset-1. The list is handed to ops-2, two hops from asset-1.
+    let list = test_ca().revocations("test", 1, vec!["asset-1".into()]);
+    let refused = c
+        .apply(Workload, "ops-2/sim", publish_revocations(list.clone()))
+        .await;
+    assert!(refused.is_err());
+    let serial = c
+        .apply(Operator, "ops-2/browser", publish_revocations(list))
+        .await;
+    assert_eq!(serial.unwrap(), "1");
+    let revoked = async |n: &Node| {
+        let st = n.state.lock().await;
+        st.peers.get("asset-1").is_some_and(|p| p.revoked && !p.up)
+    };
+    assert!(eventually(5, async || revoked(&b).await).await);
+    assert!(eventually(5, async || revoked(&c).await).await);
+    // It reached asset-1 too: everyone holds the newest list.
+    assert!(eventually(5, async || a.state.lock().await.revocations.is_some()).await);
+
+    // Nothing from asset-1 is taken now.
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "RENAMED")),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        get(&b, "alpha-1").await.unwrap().1.aliases.unwrap().name,
+        "ALPHA-1"
+    );
+    assert!(!peer_up(&b, "asset-1").await);
+
+    // An older list doesn't replace it, and the list outlives a restart.
+    let older = test_ca().revocations("test", 0, vec![]);
+    let held = c
+        .apply(Operator, "ops-2/browser", publish_revocations(older))
+        .await;
+    assert_eq!(held.unwrap(), "1");
+    assert!(
+        Node::open("ops-2", &path)
+            .unwrap()
+            .state
+            .lock()
+            .await
+            .revocations
+            .is_some()
     );
 }
 

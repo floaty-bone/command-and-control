@@ -141,7 +141,7 @@ sends a changed copy "for asset-1" and is refused. The existing store-and-forwar
 Live, on the databases from earlier runs: `sim:smoke`, `sim:partition` and `sim:partition -- --three` passed, and
 after a sync round all three nodes read "In sync" with nothing rejected.
 
-### Step 5 — Revocation
+### Step 5 — Revocation ✅
 
 - `RevocationList { serial, revoked: [node_id], issued }`, signed by the CA. `c2-node pki revoke <node>` writes a
   new list; an operator node loads it with `PublishRevocations` from a client, or from `--pki` on start.
@@ -150,6 +150,25 @@ after a sync round all three nodes read "In sync" with nothing rejected.
 
 *Visible:* revoke `ops-2`: within a sync round every node's popover shows it as "Revoked", and its orders and zone
 edits stop arriving. Test: revocation reaches a node two hops away and survives a restart.
+
+*As built:* `RevocationList { group, serial, issued, revoked }` and `SignedRevocations` live in `security.proto`.
+`c2-node pki --revoke ops-2` adds ops-2 to the CA's list in `revoked.bin`, with a new serial, and needs
+`ca.key`. A list reaches the mesh in two ways: `PublishRevocations` from an operator client, or `revoked.bin`
+in a node's `--pki` folder at start. `Mesh::adopt` takes a list up if the CA signed it and its serial beats the one
+held. It stores the list (`meta`), marks every listed peer down and revoked, and passes the list on. Anti-entropy
+carries it as `RECORD_KIND_REVOCATIONS`, a single record stamped with its serial that anyone may pass on.
+From then on a revoked node's messages are dropped on arrival. They aren't counted as rejected, since the node is
+expected to keep trying. Its commands are refused with "ops-2 is revoked". `PeerEvent.revoked` makes the popover
+row read "Revoked", grey, with no Cut button, and the top bar doesn't count the node as unreachable. `npm run
+revoke -- ops-2` does both halves: the CA's list, then the hand-off to ops-1. `C2_PKI` points it at another key
+folder. **Known gap:** a revoked node can still *listen*. Every node ignores what it says, but nothing stops its
+peers' publications reaching it. That needs the link layer to drop it (step 6) or encryption to members only.
+Test: `a_revocation_reaches_every_node_and_shuts_the_revoked_one_out`. The list is handed to ops-2 and reaches
+asset-1 two hops away. ops-1 then shows asset-1 revoked and takes no more of its updates. An older list doesn't
+replace it, it survives a restart, and a workload can't publish one. A `pki.rs` test covers signing, serials and
+the group. Live, with a copy of the demo keys: `npm run revoke -- ops-2` against ops-1 turned ops-2 "revoked" on
+ops-1 and asset-1 within 3 s. The smoke test from ops-2 then failed at its order with "ops-2 is revoked", and
+`node/pki` was left untouched.
 
 ### Step 6 — mTLS on the links
 

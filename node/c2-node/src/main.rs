@@ -1,8 +1,10 @@
 use c2_node::mesh::{Mesh, MeshConfig};
 use c2_node::node::{self, Node};
+use c2_node::pb::SignedRevocations;
 use c2_node::pki::{self, Identity};
 use c2_node::server;
 use clap::Parser;
+use prost::Message as _;
 
 /// The C2 node core.
 #[derive(Parser)]
@@ -61,6 +63,9 @@ enum Command {
         /// A node to issue for, as "<node-id>:<role>" (role "asset" or "operator"). Repeatable.
         #[arg(long = "node", value_parser = parse_node)]
         nodes: Vec<(String, String)>,
+        /// A node to add to the CA's revocation list, `revoked.bin`. Repeatable.
+        #[arg(long)]
+        revoke: Vec<String>,
     },
 }
 
@@ -82,9 +87,19 @@ fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
-    if let Some(Command::Pki { dir, group, nodes }) = args.command {
+    if let Some(Command::Pki {
+        dir,
+        group,
+        nodes,
+        revoke,
+    }) = args.command
+    {
         for file in pki::ensure(&dir, &group, &nodes).map_err(std::io::Error::other)? {
             tracing::info!(file, "wrote");
+        }
+        if !revoke.is_empty() {
+            let signed = pki::revoke(&dir, &group, &revoke).map_err(std::io::Error::other)?;
+            tracing::info!(serial = pki::serial(&signed), ?revoke, "wrote revoked.bin");
         }
         return Ok(());
     }
@@ -109,9 +124,19 @@ async fn main() -> std::io::Result<()> {
         listen: args.listen,
         connect: args.connect,
     };
-    Mesh::start(node.clone(), mesh)
+    let mesh = Mesh::start(node.clone(), mesh)
         .await
         .map_err(std::io::Error::other)?;
+    // A revocation list handed out with the keys is taken up at start, if newer than the one held.
+    if let Ok(bytes) = std::fs::read(args.pki.join("revoked.bin")) {
+        match SignedRevocations::decode(&bytes[..]).map_err(|e| e.to_string()) {
+            Ok(signed) => match mesh.adopt(signed).await {
+                Ok(serial) => tracing::info!(serial, "revocation list"),
+                Err(why) => tracing::warn!(why, "ignoring revoked.bin"),
+            },
+            Err(why) => tracing::warn!(why, "ignoring revoked.bin"),
+        }
+    }
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", args.port)).await?;
     tracing::info!("serving ws://0.0.0.0:{}/api", args.port);
     server::serve_until(listener, node, async {

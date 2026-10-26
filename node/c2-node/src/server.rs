@@ -77,6 +77,7 @@ fn peer_event(node_id: &str, info: &crate::node::PeerInfo) -> server_message::Bo
         role: info.role.clone(),
         up: info.up,
         via: info.via.clone(),
+        revoked: info.revoked,
     })
 }
 

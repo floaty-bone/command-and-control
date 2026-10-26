@@ -8,6 +8,7 @@ import type { Entity, Template } from "./entity_pb";
 import type { Task, TaskSpec } from "./task_pb";
 import type { Alert } from "./alert_pb";
 import type { Hlc } from "./common_pb";
+import type { SignedRevocations } from "./security_pb";
 
 /**
  * Describes the file c2/v1alpha/api.proto.
@@ -94,6 +95,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: SetLinkImpairment;
     case: "setLinkImpairment";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.PublishRevocations publish_revocations = 13;
+     */
+    value: PublishRevocations;
+    case: "publishRevocations";
   } | { case: undefined; value?: undefined };
 };
 
@@ -572,6 +579,13 @@ export declare type PeerEvent = Message<"c2.v1alpha.PeerEvent"> & {
    * @generated from field: string via = 4;
    */
   via: string;
+
+  /**
+   * The CA has revoked it: nothing from it is taken. Never up again.
+   *
+   * @generated from field: bool revoked = 5;
+   */
+  revoked: boolean;
 };
 
 /**
@@ -579,6 +593,25 @@ export declare type PeerEvent = Message<"c2.v1alpha.PeerEvent"> & {
  * Use `create(PeerEventSchema)` to create a new message.
  */
 export declare const PeerEventSchema: GenMessage<PeerEvent>;
+
+/**
+ * Hands the node a revocation list from the CA, which it takes up if newer and spreads to the
+ * mesh. Accepted with the list's serial as the id. Operators only.
+ *
+ * @generated from message c2.v1alpha.PublishRevocations
+ */
+export declare type PublishRevocations = Message<"c2.v1alpha.PublishRevocations"> & {
+  /**
+   * @generated from field: c2.v1alpha.SignedRevocations revocations = 1;
+   */
+  revocations?: SignedRevocations | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.PublishRevocations.
+ * Use `create(PublishRevocationsSchema)` to create a new message.
+ */
+export declare const PublishRevocationsSchema: GenMessage<PublishRevocations>;
 
 /**
  * Test harness: degrade the mesh link, as a radio would. Applied by every node in the group to

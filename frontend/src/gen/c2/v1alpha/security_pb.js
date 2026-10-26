@@ -8,7 +8,7 @@ import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
  * Describes the file c2/v1alpha/security.proto.
  */
 export const file_c2_v1alpha_security = /*@__PURE__*/
-  fileDesc("ChljMi92MWFscGhhL3NlY3VyaXR5LnByb3RvEgpjMi52MWFscGhhIooBCg9Ob2RlQ2VydGlmaWNhdGUSDwoHbm9kZV9pZBgBIAEoCRIMCgRyb2xlGAIgASgJEg0KBWdyb3VwGAMgASgJEhIKCnB1YmxpY19rZXkYBCABKAwSEQoJaXNzdWVkX21zGAUgASgDEhIKCmV4cGlyZXNfbXMYBiABKAMSDgoGc2VyaWFsGAcgASgEIjsKEVNpZ25lZENlcnRpZmljYXRlEhMKC2NlcnRpZmljYXRlGAEgASgMEhEKCXNpZ25hdHVyZRgCIAEoDCJgCgZTZWFsZWQSDwoHbWVzc2FnZRgBIAEoDBIRCglzaWduYXR1cmUYAiABKAwSMgoLY2VydGlmaWNhdGUYAyABKAsyHS5jMi52MWFscGhhLlNpZ25lZENlcnRpZmljYXRlYgZwcm90bzM");
+  fileDesc("ChljMi92MWFscGhhL3NlY3VyaXR5LnByb3RvEgpjMi52MWFscGhhIooBCg9Ob2RlQ2VydGlmaWNhdGUSDwoHbm9kZV9pZBgBIAEoCRIMCgRyb2xlGAIgASgJEg0KBWdyb3VwGAMgASgJEhIKCnB1YmxpY19rZXkYBCABKAwSEQoJaXNzdWVkX21zGAUgASgDEhIKCmV4cGlyZXNfbXMYBiABKAMSDgoGc2VyaWFsGAcgASgEIjsKEVNpZ25lZENlcnRpZmljYXRlEhMKC2NlcnRpZmljYXRlGAEgASgMEhEKCXNpZ25hdHVyZRgCIAEoDCJTCg5SZXZvY2F0aW9uTGlzdBINCgVncm91cBgBIAEoCRIOCgZzZXJpYWwYAiABKAQSEQoJaXNzdWVkX21zGAMgASgDEg8KB3Jldm9rZWQYBCADKAkiNAoRU2lnbmVkUmV2b2NhdGlvbnMSDAoEbGlzdBgBIAEoDBIRCglzaWduYXR1cmUYAiABKAwiYAoGU2VhbGVkEg8KB21lc3NhZ2UYASABKAwSEQoJc2lnbmF0dXJlGAIgASgMEjIKC2NlcnRpZmljYXRlGAMgASgLMh0uYzIudjFhbHBoYS5TaWduZWRDZXJ0aWZpY2F0ZWIGcHJvdG8z");
 
 /**
  * Describes the message c2.v1alpha.NodeCertificate.
@@ -25,9 +25,23 @@ export const SignedCertificateSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_security, 1);
 
 /**
+ * Describes the message c2.v1alpha.RevocationList.
+ * Use `create(RevocationListSchema)` to create a new message.
+ */
+export const RevocationListSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_security, 2);
+
+/**
+ * Describes the message c2.v1alpha.SignedRevocations.
+ * Use `create(SignedRevocationsSchema)` to create a new message.
+ */
+export const SignedRevocationsSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_security, 3);
+
+/**
  * Describes the message c2.v1alpha.Sealed.
  * Use `create(SealedSchema)` to create a new message.
  */
 export const SealedSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_security, 2);
+  messageDesc(file_c2_v1alpha_security, 4);
 

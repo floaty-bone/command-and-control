@@ -26,7 +26,8 @@ interface Props {
 
 export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, link, onSetLink, onOpenAlerts }: Props) {
   const [linkOpen, setLinkOpen] = useState(false)
-  const unreachable = peers.filter((p) => !p.up)
+  // A revoked node is out on purpose, not unreachable.
+  const unreachable = peers.filter((p) => !p.up && !p.revoked)
   // This node and the peers it can reach.
   const nodes = 1 + peers.filter((p) => p.up).length
   return (

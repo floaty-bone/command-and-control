@@ -5,6 +5,7 @@ package c2.v1alpha;
 import "c2/v1alpha/alert.proto";
 import "c2/v1alpha/common.proto";
 import "c2/v1alpha/entity.proto";
+import "c2/v1alpha/security.proto";
 import "c2/v1alpha/task.proto";
 
 // The node's client API: one WebSocket per client, a ClientMessage per binary frame up and a
@@ -26,6 +27,7 @@ message ClientMessage {
     PublishAlert publish_alert = 10;
     AcknowledgeAlert acknowledge_alert = 11;
     SetLinkImpairment set_link_impairment = 12;
+    PublishRevocations publish_revocations = 13;
   }
 }
 
@@ -167,6 +169,14 @@ message PeerEvent {
   bool up = 3;
   // The node it is reached through, when there is no direct link; empty when direct.
   string via = 4;
+  // The CA has revoked it: nothing from it is taken. Never up again.
+  bool revoked = 5;
+}
+
+// Hands the node a revocation list from the CA, which it takes up if newer and spreads to the
+// mesh. Accepted with the list's serial as the id. Operators only.
+message PublishRevocations {
+  SignedRevocations revocations = 1;
 }
 
 // Test harness: degrade the mesh link, as a radio would. Applied by every node in the group to

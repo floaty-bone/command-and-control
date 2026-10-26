@@ -91,6 +91,64 @@ export declare type SignedCertificate = Message<"c2.v1alpha.SignedCertificate"> 
 export declare const SignedCertificateSchema: GenMessage<SignedCertificate>;
 
 /**
+ * The nodes the CA has revoked (ARCHITECTURE.md §10). Spread peer to peer like any durable record;
+ * a list with a higher serial replaces the one held. Every node drops whatever a revoked node sends.
+ *
+ * @generated from message c2.v1alpha.RevocationList
+ */
+export declare type RevocationList = Message<"c2.v1alpha.RevocationList"> & {
+  /**
+   * @generated from field: string group = 1;
+   */
+  group: string;
+
+  /**
+   * @generated from field: uint64 serial = 2;
+   */
+  serial: bigint;
+
+  /**
+   * @generated from field: int64 issued_ms = 3;
+   */
+  issuedMs: bigint;
+
+  /**
+   * @generated from field: repeated string revoked = 4;
+   */
+  revoked: string[];
+};
+
+/**
+ * Describes the message c2.v1alpha.RevocationList.
+ * Use `create(RevocationListSchema)` to create a new message.
+ */
+export declare const RevocationListSchema: GenMessage<RevocationList>;
+
+/**
+ * A revocation list as the CA signed it: the encoded RevocationList and the CA's signature over
+ * exactly those bytes. Any node may pass it on; the CA's signature is what makes it count.
+ *
+ * @generated from message c2.v1alpha.SignedRevocations
+ */
+export declare type SignedRevocations = Message<"c2.v1alpha.SignedRevocations"> & {
+  /**
+   * @generated from field: bytes list = 1;
+   */
+  list: Uint8Array;
+
+  /**
+   * @generated from field: bytes signature = 2;
+   */
+  signature: Uint8Array;
+};
+
+/**
+ * Describes the message c2.v1alpha.SignedRevocations.
+ * Use `create(SignedRevocationsSchema)` to create a new message.
+ */
+export declare const SignedRevocationsSchema: GenMessage<SignedRevocations>;
+
+/**
  * Every PeerMessage on the wire: its encoding and the sender's Ed25519 signature over exactly those
  * bytes. A receiver checks the signature against the certificate of the node the message names as
  * its origin, so a relay or an impostor can't speak for another node.

@@ -19,8 +19,8 @@ use crate::node::{Node, PeerInfo};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
     Accepted, ClientMessage, ClientRole, Digest, DigestEntry, NodePresence, PeerCommand,
-    PeerMessage, RecordKind, Rejected, Sealed, ServerMessage, SignedCertificate, Want,
-    peer_message::Body as PeerBody, server_message,
+    PeerMessage, RecordKind, Rejected, Sealed, ServerMessage, SignedCertificate, SignedRevocations,
+    Want, peer_message::Body as PeerBody, server_message,
 };
 use crate::pki::{self, Identity};
 
@@ -64,6 +64,8 @@ struct Peer {
     via: String,
     /// How far apart it is spacing positions out.
     interval_ms: u32,
+    /// The CA has revoked it.
+    revoked: bool,
     /// The key its certificate vouches for; every message from it must be signed by this.
     key: VerifyingKey,
 }
@@ -74,6 +76,7 @@ impl Peer {
             role: self.role.clone(),
             up: self.up,
             via: self.via.clone(),
+            revoked: self.revoked,
         }
     }
 }
@@ -103,6 +106,8 @@ pub struct Mesh {
     pub rejected: AtomicU64,
     /// Commands carried out, by nonce, kept until their deadline has passed for every clock.
     seen: Mutex<HashMap<u64, i64>>,
+    /// Nodes the CA has revoked, from the newest list taken up: nothing from them is taken.
+    revoked: Mutex<HashSet<String>>,
 }
 
 fn json_list(items: &[String]) -> String {
@@ -130,6 +135,14 @@ impl Mesh {
         let commands = session
             .declare_queryable(format!("c2/{}/cmd/{}", config.group, node.node_id))
             .await?;
+        let revoked = {
+            let st = node.state.lock().await;
+            st.revocations
+                .as_ref()
+                .and_then(|s| pki::verify_revocations(&config.identity.ca, s, &config.group).ok())
+                .map(|l| l.revoked.into_iter().collect())
+                .unwrap_or_default()
+        };
         let mesh = Arc::new(Mesh {
             node,
             session,
@@ -145,6 +158,7 @@ impl Mesh {
             refused: Mutex::new(HashSet::new()),
             rejected: AtomicU64::new(0),
             seen: Mutex::new(HashMap::new()),
+            revoked: Mutex::new(revoked),
         });
 
         let m = mesh.clone();
@@ -321,6 +335,10 @@ impl Mesh {
         if origin == self.node.node_id {
             return None;
         }
+        // Not counted as rejected: a revoked node is expected to keep trying.
+        if self.revoked.lock().await.contains(origin) {
+            return None;
+        }
         let (role, key) = match &msg.body {
             // A presence may bring a renewed certificate: always check the one it carries.
             Some(PeerBody::Presence(p)) => self.certified(origin, p.certificate.as_ref()).await?,
@@ -495,6 +513,9 @@ impl Mesh {
         let sealed = Sealed::decode(bytes).map_err(|_| garbled())?;
         let cmd = PeerCommand::decode(&sealed.message[..]).map_err(|_| garbled())?;
         let issuer = crate::node::node_of(&cmd.owner);
+        if self.revoked.lock().await.contains(issuer) {
+            return Err(format!("{issuer} is revoked"));
+        }
         let (role, key) = self
             .identify(issuer, sealed.certificate.as_ref())
             .await
@@ -524,6 +545,43 @@ impl Mesh {
         }
         let body = cmd.request.and_then(|r| r.body).ok_or_else(garbled)?;
         Ok((cmd.owner, body))
+    }
+
+    /// Takes up a revocation list if the CA signed it and it is newer than the one held, and
+    /// passes it on. From then on nothing from a node it names is taken. Returns the serial now
+    /// held.
+    pub async fn adopt(&self, signed: SignedRevocations) -> Result<u64, String> {
+        let list = pki::verify_revocations(&self.config.identity.ca, &signed, &self.config.group)?;
+        let held = {
+            let st = self.node.state.lock().await;
+            st.revocations.as_ref().map_or(0, pki::serial)
+        };
+        if list.serial <= held {
+            return Ok(held);
+        }
+        self.node.set_revocations(&signed).await;
+        let revoked: HashSet<String> = list.revoked.iter().cloned().collect();
+        tracing::warn!(serial = list.serial, revoked = ?list.revoked, "revocation list taken up");
+        let changed: Vec<(String, PeerInfo)> = {
+            let mut peers = self.peers.lock().await;
+            peers
+                .iter_mut()
+                .filter(|(id, p)| p.revoked != revoked.contains(*id))
+                .map(|(id, p)| {
+                    p.revoked = !p.revoked;
+                    if p.revoked {
+                        p.up = false;
+                    }
+                    (id.clone(), p.info())
+                })
+                .collect()
+        };
+        *self.revoked.lock().await = revoked;
+        for (id, info) in changed {
+            self.node.peer_changed(&id, info).await;
+        }
+        self.share(PeerBody::Revocations(signed)).await;
+        Ok(list.serial)
     }
 
     /// The role and key of `node`: a peer already heard, or else the certificate given.
@@ -572,7 +630,8 @@ impl Mesh {
         records
             .into_iter()
             .filter_map(|r| {
-                if r.kind == RecordKind::Zone || r.home == me {
+                // Zones and the revocation list are anyone's to pass on.
+                if r.home.is_empty() || r.home == me {
                     return Some((r, None));
                 }
                 let seal = st.seals.get(&(r.kind as i32, r.id.clone()))?.clone();
@@ -622,6 +681,7 @@ impl Mesh {
             RecordKind::Task,
             RecordKind::Alert,
             RecordKind::Zone,
+            RecordKind::Revocations,
         ] {
             let entries = records
                 .iter()
@@ -761,6 +821,13 @@ impl Mesh {
             Some(PeerBody::Digest(d)) if d.to_node == me => self.on_digest(&origin, role, d).await,
             Some(PeerBody::Want(w)) if w.to_node == me => self.on_want(w).await,
             Some(PeerBody::Digest(_) | PeerBody::Want(_)) => {}
+            Some(PeerBody::Revocations(signed)) => {
+                let key = (RecordKind::Revocations as i32, "revocations".to_string());
+                self.wanted.lock().await.remove(&key);
+                if let Err(why) = self.adopt(signed).await {
+                    self.reject(&why);
+                }
+            }
             Some(body) => {
                 if let Some(key) = record_key(&body) {
                     self.wanted.lock().await.remove(&key);
@@ -805,6 +872,7 @@ impl Mesh {
                 links: Vec::new(),
                 via: String::new(),
                 interval_ms: 0,
+                revoked: false,
                 key,
             });
             peer.last_heard = Instant::now();
@@ -883,7 +951,7 @@ impl Mesh {
 fn tier_of(body: &PeerBody) -> Option<Tier> {
     match body {
         PeerBody::Impairment(_) | PeerBody::NodeLink(_) => None,
-        PeerBody::Presence(_) | PeerBody::Task(_) => Some(Tier::Command),
+        PeerBody::Presence(_) | PeerBody::Task(_) | PeerBody::Revocations(_) => Some(Tier::Command),
         PeerBody::Alert(_) => Some(Tier::Alert),
         PeerBody::Zone(_) => Some(Tier::Durable),
         PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
@@ -906,6 +974,7 @@ fn rest_of(body: &PeerBody) -> Option<String> {
         PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
         PeerBody::Impairment(_) | PeerBody::NodeLink(_) => "link".to_string(),
         PeerBody::Zone(z) => format!("crdt/{}", z.id),
+        PeerBody::Revocations(_) => "dur/revocations".to_string(),
         PeerBody::Digest(d) => format!("sync/{}", d.to_node),
         PeerBody::Want(w) => format!("sync/{}", w.to_node),
         PeerBody::Presence(_) => return None,

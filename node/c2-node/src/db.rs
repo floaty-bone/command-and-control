@@ -13,7 +13,9 @@ use std::path::Path;
 use prost::Message;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use crate::pb::{Alert, Entity, Hlc, Provenance, Task, Template, ZoneDoc, geo_shape};
+use crate::pb::{
+    Alert, Entity, Hlc, Provenance, SignedRevocations, Task, Template, ZoneDoc, geo_shape,
+};
 use crate::zones;
 
 pub type Result<T> = rusqlite::Result<T>;
@@ -37,6 +39,8 @@ pub struct Restored {
     pub zones: Vec<ZoneDoc>,
     /// For each record held for another node, by (kind, id): its owner's sealed message.
     pub seals: Vec<((i32, String), Vec<u8>)>,
+    /// The CA's newest revocation list this node has taken up.
+    pub revocations: Option<SignedRevocations>,
 }
 
 const SCHEMA: &str = "
@@ -116,6 +120,17 @@ impl Db {
             })
             .optional()?
             .map(|b| decode::<Hlc>(&b))
+            .transpose()?;
+
+        r.revocations = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'revocations'",
+                [],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()?
+            .map(|b| decode(&b))
             .transpose()?;
 
         {
@@ -294,6 +309,15 @@ impl Writer<'_> {
             "INSERT INTO meta(key, value) VALUES('issued', ?1)
              ON CONFLICT(key) DO UPDATE SET value = ?1",
             params![issued.to_le_bytes().to_vec()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_revocations(&self, signed: &SignedRevocations) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO meta(key, value) VALUES('revocations', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = ?1",
+            params![signed.encode_to_vec()],
         )?;
         Ok(())
     }

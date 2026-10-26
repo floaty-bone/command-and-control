@@ -10,7 +10,7 @@ use std::path::Path;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use prost::Message as _;
 
-use crate::pb::{NodeCertificate, SignedCertificate};
+use crate::pb::{NodeCertificate, RevocationList, SignedCertificate, SignedRevocations};
 
 /// How long a certificate is valid. Short, so a lost key stops working on its own (§10).
 pub const VALIDITY_MS: i64 = 30 * 24 * 3600 * 1000;
@@ -68,6 +68,19 @@ impl Ca {
         }
     }
 
+    /// Signs a revocation list naming `revoked`.
+    pub fn revocations(&self, group: &str, serial: u64, revoked: Vec<String>) -> SignedRevocations {
+        let list = RevocationList {
+            group: group.into(),
+            serial,
+            issued_ms: now_ms(),
+            revoked,
+        }
+        .encode_to_vec();
+        let signature = self.key.sign(&list).to_bytes().to_vec();
+        SignedRevocations { list, signature }
+    }
+
     /// A key and certificate for a node, in one step: for tests and the demo.
     pub fn identity(&self, node_id: &str, role: &str, group: &str) -> Identity {
         let key = generate();
@@ -103,6 +116,53 @@ pub fn verify(
     }
     public_key(&cert)?;
     Ok(cert)
+}
+
+/// Checks a revocation list against the CA's key and that it is for `group`. Returns the list.
+pub fn verify_revocations(
+    ca: &VerifyingKey,
+    signed: &SignedRevocations,
+    group: &str,
+) -> Result<RevocationList, String> {
+    let signature = Signature::from_slice(&signed.signature).map_err(|_| "malformed signature")?;
+    ca.verify_strict(&signed.list, &signature)
+        .map_err(|_| "revocations not signed by this group's CA")?;
+    let list = RevocationList::decode(&signed.list[..]).map_err(|_| "malformed revocations")?;
+    if list.group != group {
+        return Err(format!("revocations for group {}", list.group));
+    }
+    Ok(list)
+}
+
+/// A held list's serial, read without checking: it was checked when it was taken up.
+pub fn serial(signed: &SignedRevocations) -> u64 {
+    RevocationList::decode(&signed.list[..])
+        .map(|l| l.serial)
+        .unwrap_or(0)
+}
+
+/// Adds `nodes` to the CA's revocation list in `dir` (`revoked.bin`), with a new serial, and
+/// returns the new list. Needs `ca.key`.
+pub fn revoke(dir: &Path, group: &str, nodes: &[String]) -> Result<SignedRevocations, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let ca = Ca::new(SigningKey::from_bytes(&bytes32(
+        &std::fs::read(dir.join("ca.key")).map_err(io)?,
+    )?));
+    let file = dir.join("revoked.bin");
+    let held = std::fs::read(&file)
+        .ok()
+        .and_then(|b| SignedRevocations::decode(&b[..]).ok())
+        .and_then(|s| verify_revocations(&ca.public(), &s, group).ok());
+    let mut revoked = held.as_ref().map(|l| l.revoked.clone()).unwrap_or_default();
+    for n in nodes {
+        if !revoked.contains(n) {
+            revoked.push(n.clone());
+        }
+    }
+    let serial = (now_ms() as u64).max(held.map_or(0, |l| l.serial + 1));
+    let signed = ca.revocations(group, serial, revoked);
+    std::fs::write(&file, signed.encode_to_vec()).map_err(io)?;
+    Ok(signed)
 }
 
 /// The key a certificate vouches for.
@@ -253,6 +313,24 @@ mod tests {
             verify(&ca.public(), &signed, "asset-1", "demo").unwrap_err(),
             "expired"
         );
+    }
+
+    #[test]
+    fn a_revocation_list_counts_only_from_the_ca_and_grows_with_a_new_serial() {
+        let dir = tempfile::tempdir().unwrap();
+        ensure(dir.path(), "demo", &[]).unwrap();
+        let first = revoke(dir.path(), "demo", &["ops-2".into()]).unwrap();
+        let second = revoke(dir.path(), "demo", &["asset-1".into()]).unwrap();
+        let ca = VerifyingKey::from_bytes(
+            &bytes32(&std::fs::read(dir.path().join("ca.pub")).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let list = verify_revocations(&ca, &second, "demo").unwrap();
+        assert_eq!(list.revoked, ["ops-2", "asset-1"]);
+        assert!(serial(&second) > serial(&first));
+        assert!(verify_revocations(&ca, &second, "other").is_err());
+        let other = Ca::new(generate()).revocations("demo", u64::MAX, vec![]);
+        assert!(verify_revocations(&ca, &other, "demo").is_err());
     }
 
     #[test]

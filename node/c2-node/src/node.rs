@@ -19,8 +19,8 @@ use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, Entity, Hlc, LinkImpairment, LinkStatus, NodeLink,
-    PeerCorrection, PeerDelete, PeerEntity, Provenance, RecordKind, Template, ZoneDoc,
-    client_message::Body as Request, peer_message::Body as PeerBody,
+    PeerCorrection, PeerDelete, PeerEntity, Provenance, RecordKind, SignedRevocations, Template,
+    ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
@@ -70,6 +70,8 @@ pub struct State {
     /// For each record held for another node, by (kind, id): the sealed message its owner sent
     /// it in. Passing a record on means passing on this, so the owner's signature goes with it.
     pub seals: HashMap<(i32, String), Vec<u8>>,
+    /// The CA's newest revocation list taken up, checked when it was. The mesh enforces it.
+    pub revocations: Option<SignedRevocations>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -170,6 +172,7 @@ impl Node {
             zones: Zones::restore(kept.zones),
             scope: None,
             seals: kept.seals.into_iter().collect(),
+            revocations: kept.revocations,
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -203,6 +206,16 @@ impl Node {
         owner: &str,
         body: Request,
     ) -> Result<String, String> {
+        if let Request::PublishRevocations(p) = &body {
+            if role != ClientRole::Operator {
+                return Err("only operators may publish revocations".into());
+            }
+            let Some(mesh) = self.mesh.get() else {
+                return Err("not on a mesh".into());
+            };
+            let signed = p.revocations.clone().ok_or("no revocation list")?;
+            return mesh.adopt(signed).await.map(|serial| serial.to_string());
+        }
         if role == ClientRole::Operator {
             let home = self.state.lock().await.home_of(&self.node_id, &body);
             if let Some(home) = home {
@@ -339,6 +352,19 @@ impl Node {
                 body: PeerBody::Zone(doc.clone()),
             });
         }
+        if let Some(signed) = &st.revocations {
+            out.push(Record {
+                kind: RecordKind::Revocations,
+                id: "revocations".into(),
+                stamp: Hlc {
+                    physical_ms: crate::pki::serial(signed),
+                    ..Default::default()
+                },
+                // The CA's, which anyone may pass on.
+                home: String::new(),
+                body: PeerBody::Revocations(signed.clone()),
+            });
+        }
         for alert in st.alerts.all() {
             out.push(Record {
                 kind: RecordKind::Alert,
@@ -363,6 +389,15 @@ impl Node {
             node_id: node_id.to_string(),
             info,
         }));
+    }
+
+    /// Keeps a revocation list the mesh has checked and taken up.
+    pub async fn set_revocations(&self, signed: &SignedRevocations) {
+        let mut st = self.state.lock().await;
+        if let Err(e) = st.db.batch(|w| w.set_revocations(signed)) {
+            tracing::error!(error = %e, "could not store the revocation list");
+        }
+        st.revocations = Some(signed.clone());
     }
 
     /// The link as subscribers see it.
@@ -588,6 +623,7 @@ impl State {
                 Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
             }
             Request::Hello(_) | Request::Subscribe(_) => Err("not a request".into()),
+            Request::PublishRevocations(_) => Err("revocations are the mesh's".into()),
         }
     }
 
@@ -821,7 +857,10 @@ impl State {
                 self.set_node_link(&l.node, l.impairment.unwrap_or_default());
                 Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
             }
-            PeerBody::Presence(_) | PeerBody::Digest(_) | PeerBody::Want(_) => Err("not a record"),
+            PeerBody::Presence(_)
+            | PeerBody::Digest(_)
+            | PeerBody::Want(_)
+            | PeerBody::Revocations(_) => Err("not a record"),
         }
     }
 
@@ -925,6 +964,8 @@ pub struct PeerInfo {
     pub up: bool,
     /// The node it is reached through when there is no direct link; empty when direct.
     pub via: String,
+    /// The CA has revoked it: nothing from it is taken.
+    pub revoked: bool,
 }
 
 /// A durable record as anti-entropy sees it: what it is, how new, whose, and the record itself.

@@ -43,6 +43,8 @@ export interface Peer {
   up: boolean
   /** The node it is reached through when there is no direct link. */
   via: string
+  /** The CA has revoked it: nothing from it is taken, and it is never up again. */
+  revoked: boolean
 }
 
 /** The mesh link: the harness's setting and how much is waiting to be sent. */
@@ -186,7 +188,7 @@ export function useNodePicture(): NodePicture {
       dirty = true
     }
     client.onPeer = (p) => {
-      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up, via: p.via })
+      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up, via: p.via, revoked: p.revoked })
       dirty = true
     }
     client.onStatus = (up) => {

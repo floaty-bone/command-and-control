@@ -9,7 +9,7 @@ import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
 import type { ClientMessage, LinkImpairment } from "./api_pb";
 import type { ZoneDoc } from "./zone_pb";
-import type { SignedCertificate } from "./security_pb";
+import type { SignedCertificate, SignedRevocations } from "./security_pb";
 import type { Entity } from "./entity_pb";
 
 /**
@@ -108,6 +108,14 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: NodeLink;
     case: "nodeLink";
+  } | {
+    /**
+     * The CA's newest revocation list, as this node holds it.
+     *
+     * @generated from field: c2.v1alpha.SignedRevocations revocations = 15;
+     */
+    value: SignedRevocations;
+    case: "revocations";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -448,6 +456,13 @@ export enum RecordKind {
    * @generated from enum value: RECORD_KIND_ZONE = 5;
    */
   ZONE = 5,
+
+  /**
+   * The revocation list: one record, id "revocations", stamped with its serial.
+   *
+   * @generated from enum value: RECORD_KIND_REVOCATIONS = 6;
+   */
+  REVOCATIONS = 6,
 }
 
 /**

@@ -32,6 +32,8 @@ message PeerMessage {
     ZoneDoc zone = 13;
     // The harness's setting for one node. Not itself impaired.
     NodeLink node_link = 14;
+    // The CA's newest revocation list, as this node holds it.
+    SignedRevocations revocations = 15;
   }
   // No longer used: a record passed on travels in its owner's own Sealed message, so the sender
   // is always the owner. A message with this set is refused.
@@ -95,6 +97,8 @@ enum RecordKind {
   RECORD_KIND_ALERT = 4;
   // Zones, which any operator may edit: peers exchange them whenever their stamps differ, and merge.
   RECORD_KIND_ZONE = 5;
+  // The revocation list: one record, id "revocations", stamped with its serial.
+  RECORD_KIND_REVOCATIONS = 6;
 }
 
 // What one node holds of one kind: the receiver asks for whatever it lacks or holds older.

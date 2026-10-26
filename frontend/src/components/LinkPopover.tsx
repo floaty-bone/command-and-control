@@ -69,15 +69,17 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
           const cut = link.cutNodes.includes(p.id)
           return (
             <li key={p.id}>
-              <span className={`dot ${p.up ? 'dot--active' : 'dot--pending'}`} />
+              <span className={`dot ${p.up ? 'dot--active' : p.revoked ? '' : 'dot--pending'}`} />
               <span>{p.id}</span>
               <span className="link-popover__muted link-popover__status">
-                {cut ? 'Cut off' : !p.up ? 'Unreachable' : p.via ? `Via ${p.via}` : 'Reachable'}
+                {p.revoked ? 'Revoked' : cut ? 'Cut off' : !p.up ? 'Unreachable' : p.via ? `Via ${p.via}` : 'Reachable'}
               </span>
               {/* Cut one node off on its own, to split the mesh, and put it back. */}
-              <button className="link-popover__action" onClick={() => onSet(cut ? PRESETS[0].value : PRESETS[3].value, p.id)}>
-                {cut ? 'Reconnect' : 'Cut'}
-              </button>
+              {!p.revoked && (
+                <button className="link-popover__action" onClick={() => onSet(cut ? PRESETS[0].value : PRESETS[3].value, p.id)}>
+                  {cut ? 'Reconnect' : 'Cut'}
+                </button>
+              )}
             </li>
           )
         })}
