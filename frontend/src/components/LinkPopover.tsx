@@ -16,6 +16,8 @@ const PRESETS: { label: string; value: Impairment }[] = [
   { label: 'Cut', value: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: true } },
 ]
 
+const ROLE_LABEL: Record<string, string> = { asset: 'Asset', operator: 'Operator', gateway: 'Gateway' }
+
 const same = (a: Impairment, b: Impairment) =>
   a.cut === b.cut && a.latencyMs === b.latencyMs && a.rateBytesPerS === b.rateBytesPerS && Math.abs(a.loss - b.loss) < 0.001
 
@@ -71,6 +73,8 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
             <li key={p.id}>
               <span className={`dot ${p.up ? 'dot--active' : p.revoked ? '' : 'dot--pending'}`} />
               <span>{p.id}</span>
+              {/* The role its certificate gives it, not what it claims. */}
+              <span className="link-popover__muted">{ROLE_LABEL[p.role] ?? p.role}</span>
               <span className="link-popover__muted link-popover__status">
                 {p.revoked ? 'Revoked' : cut ? 'Cut off' : !p.up ? 'Unreachable' : p.via ? `Via ${p.via}` : 'Reachable'}
               </span>

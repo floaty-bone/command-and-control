@@ -38,7 +38,7 @@ export interface NodePicture {
 
 export interface Peer {
   id: string
-  /** "asset" or "operator". */
+  /** "asset", "operator" or "gateway", as its certificate gives it. */
   role: string
   up: boolean
   /** The node it is reached through when there is no direct link. */

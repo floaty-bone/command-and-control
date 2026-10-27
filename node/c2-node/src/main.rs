@@ -60,7 +60,7 @@ enum Command {
         dir: std::path::PathBuf,
         #[arg(long, default_value = "demo")]
         group: String,
-        /// A node to issue for, as "<node-id>:<role>" (role "asset" or "operator"). Repeatable.
+        /// A node to issue for, as "<node-id>:<role>" (role "asset", "operator" or "gateway"). Repeatable.
         #[arg(long = "node", value_parser = parse_node)]
         nodes: Vec<(String, String)>,
         /// A node to add to the CA's revocation list, `revoked.bin`. Repeatable.
@@ -71,7 +71,7 @@ enum Command {
 
 fn parse_node(s: &str) -> Result<(String, String), String> {
     let (id, role) = s.split_once(':').ok_or("expected <node-id>:<role>")?;
-    if !matches!(role, "asset" | "operator") {
+    if !matches!(role, "asset" | "operator" | "gateway") {
         return Err(format!("unknown role {role}"));
     }
     Ok((id.to_string(), role.to_string()))

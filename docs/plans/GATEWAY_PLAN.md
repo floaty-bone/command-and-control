@@ -33,7 +33,7 @@ updated.
 
 ## Steps
 
-### Step 1 — A gateway joins the mesh
+### Step 1 — A gateway joins the mesh ✅
 
 - `gateway` is a role the CA can issue (`c2-node pki --node gw-1:gateway`). `mesh.rs`'s `permitted` lets it publish
   its own entities and overrides; orders from it are refused like an asset's.
@@ -42,6 +42,17 @@ updated.
 
 *Visible:* `npm run dev` brings up four nodes; the popover shows gw-1 as a gateway. Test: a gateway's override is
 accepted, its order is refused with "Not permitted: gateway nodes can't give orders".
+
+*As built:* `c2-node pki` issues `gateway` certificates. In `mesh.rs`, `permitted` takes corrections from operators
+and gateways; zones and link settings stay operators' only, and orders are refused by the existing role check, so its
+message names the gateway. `ensure-node.mjs` starts gw-1 (7073, Zenoh 7450, linked to ops-1, unscoped). The link
+popover shows each peer's role from its certificate in muted text after its id, for every peer rather than the
+gateway alone, so the rows stay alike. Test: `a_gateway_may_correct_but_not_give_orders`. Live: the four nodes came
+up, each of the others saw gw-1 as a gateway, and `sim:smoke` passed four times with the sim running. *Seen once:*
+in a first run, with the sim not yet started, a node exited with code 139 just as the smoke client connected to
+ops-1, and nothing was logged. It didn't happen in the next four runs, and none of this step's code runs on a client
+connecting, so it is noted here rather than chased; if it comes back, run the nodes one per terminal to see which
+one dies.
 
 ### Step 2 — History in Parquet
 

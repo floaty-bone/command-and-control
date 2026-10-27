@@ -959,7 +959,7 @@ pub fn is_local(node_id: &str, owner: &str) -> bool {
 /// Another node in the mesh, as this one sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerInfo {
-    /// "asset" or "operator".
+    /// "asset", "operator" or "gateway", as its certificate gives it.
     pub role: String,
     pub up: bool,
     /// The node it is reached through when there is no direct link; empty when direct.

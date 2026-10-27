@@ -670,6 +670,51 @@ async fn zones_from_an_asset_node_are_not_taken() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_may_correct_but_not_give_orders() {
+    let (a, _ma) = node("asset-1", "asset", 17591, &[]).await;
+    let (g, _mg) = node("gw-1", "gateway", 17592, &[17591]).await;
+    assert!(eventually(6, async || peer_up(&g, "asset-1").await).await);
+    a.apply(Workload, "asset-1/sim", publish(track("trk-1")))
+        .await
+        .unwrap();
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&g, "alpha-1").await.is_some()).await);
+
+    // An edit a bridge brings in stands on the owner's node.
+    let hostile = Entity {
+        mil_view: Some(MilView {
+            disposition: Disposition::Hostile as i32,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let classify = Body::OverrideEntity(OverrideEntity {
+        entity_id: "trk-1".into(),
+        field_path: "mil_view.disposition".into(),
+        value: Some(hostile),
+    });
+    g.apply(Operator, "gw-1/cot", classify).await.unwrap();
+    let on_a = async || {
+        let view = a.state.lock().await.store.get("trk-1");
+        disposition(view) == Disposition::Hostile as i32
+    };
+    assert!(eventually(5, on_a).await);
+
+    // An order from it is refused by the asset's node.
+    let refused = g.apply(Operator, "gw-1/cot", hold()).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "Not permitted: gateway nodes can't give orders"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn orders_go_to_the_assets_node_and_come_back_as_mirrors() {
     let (a, ma) = node("asset-1", "asset", 17477, &[]).await;
     let (b, _mb) = node("ops-1", "operator", 17478, &[17477]).await;

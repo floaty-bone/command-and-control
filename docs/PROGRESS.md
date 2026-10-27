@@ -6,23 +6,25 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 6, gateway and bridges, step 1: a gateway joins the mesh (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
+**Now:** Node core phase 6, gateway and bridges, step 2: history in Parquet (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
 
 ### Running it
 
-One command, from `frontend/`: `npm run dev` starts three nodes, the simulator and the web app together
+One command, from `frontend/`: `npm run dev` starts four nodes, the simulator and the web app together
 (`concurrently`): `asset-1` (port 7071, where the simulator publishes), `ops-1` (port 7070, the browser's) and
-`ops-2` (port 7072, a second operator linked only to ops-1), joined by Zenoh on localhost ports 7447 to 7449.
+`ops-2` (port 7072, a second operator linked only to ops-1) and `gw-1` (port 7073, the group's gateway, linked to
+ops-1), joined by Zenoh on localhost ports 7447 to 7450.
 Open the app with `?node=7072` to be the second operator. It needs `cargo` on the PATH. Each node's database is `node/<node-id>.db`,
 and its key and certificate are in `node/pki/`, made on first run by `c2-node pki` (git-ignored; delete the folder for a new CA).
 
-The four separately, in four terminals; start order doesn't matter, each reconnects:
+Each separately, in its own terminal; start order doesn't matter, each reconnects:
 
 | Where | Command | What |
 | ----- | ------- | ---- |
-| `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator` | Keys and certificates, once |
+| `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator --node gw-1:gateway` | Keys and certificates, once |
 | `node/` | `cargo run -j 2 -- --node-id asset-1 --pki pki --port 7071 --db asset-1.db --listen tls/127.0.0.1:7447` | The asset node, which the simulator talks to |
 | `node/` | `cargo run -j 2 -- --node-id ops-1 --pki pki --port 7070 --db ops-1.db --listen tls/127.0.0.1:7448 --connect tls/127.0.0.1:7447` | The operator node, which the browser talks to |
+| `node/` | `cargo run -j 2 -- --node-id gw-1 --pki pki --port 7073 --db gw-1.db --listen tls/127.0.0.1:7450 --connect tls/127.0.0.1:7448` | The gateway (optional) |
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 
@@ -63,7 +65,7 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | A gateway joins the mesh | | |
+| 1 | A gateway joins the mesh | ✅ | — |
 | 2 | History in Parquet | | |
 | 3 | Trails on the map | | |
 | 4 | Cursor-on-Target out | | |

@@ -613,15 +613,16 @@ impl Mesh {
     }
 
     /// Whether a record may come from a node whose role is `role`. It is always the record's
-    /// owner, since a record passed on travels in its owner's seal. Corrections and the link
-    /// settings are operators' to make. Zones are any operator's to edit, so a zone is taken only
-    /// from an operator. Who owns an entity, task or alert is checked when it is applied.
+    /// owner, since a record passed on travels in its owner's seal. Corrections are operators'
+    /// to make, and a gateway's, which brings in edits from its bridges. The link settings are
+    /// operators'. Zones are any operator's to edit, so a zone is taken only from an operator.
+    /// Who owns an entity, task or alert is checked when it is applied.
     fn permitted(role: &str, body: &PeerBody) -> bool {
         match body {
-            PeerBody::Correction(_)
-            | PeerBody::Zone(_)
-            | PeerBody::Impairment(_)
-            | PeerBody::NodeLink(_) => role == "operator",
+            PeerBody::Correction(_) => role == "operator" || role == "gateway",
+            PeerBody::Zone(_) | PeerBody::Impairment(_) | PeerBody::NodeLink(_) => {
+                role == "operator"
+            }
             _ => true,
         }
     }
