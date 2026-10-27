@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 6, gateway and bridges (not yet planned; see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
+**Now:** Node core phase 6, gateway and bridges, step 1: a gateway joins the mesh (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
 
 ### Running it
 
@@ -56,6 +56,20 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
+## Node core, phase 6 — Gateway and bridges
+
+A fourth node with long history in Parquet, track trails, a Cursor-on-Target bridge for TAK clients and a Lattice
+adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | A gateway joins the mesh | | |
+| 2 | History in Parquet | | |
+| 3 | Trails on the map | | |
+| 4 | Cursor-on-Target out | | |
+| 5 | Cursor-on-Target in | | |
+| 6 | The Lattice adapter | | |
+
 ## Node core, phase 5 — Security ✅
 
 Assume an asset will be captured: certificates, signed messages and commands, revocation, mTLS. See
@@ -68,7 +82,7 @@ Assume an asset will be captured: certificates, signed messages and commands, re
 | 3 | Signed commands and roles | ✅ | `d414fff` |
 | 4 | Forwarded records keep their owner's signature | ✅ | `d92066e` |
 | 5 | Revocation | ✅ | `0b682dd` |
-| 6 | mTLS on the links | ✅ | — |
+| 6 | mTLS on the links | ✅ | `b72eecb` |
 
 ## Node core, phase 4 — Data classes and replication ✅
 

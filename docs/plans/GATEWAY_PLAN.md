@@ -1,0 +1,105 @@
+# Node core: gateway and bridges
+
+Phase 6 of [ARCHITECTURE.md §14](../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the secured three-node mesh
+from [SECURITY_PLAN.md](./SECURITY_PLAN.md). The gateway is §3's third role: the group control centre, with long
+history and the bridges to the outside (§8, §11).
+
+**Goal:** a fourth node, `gw-1`, joins the demo mesh as a gateway. It keeps the group's history in Parquet files that
+DuckDB can query, gives operators a track's trail on request, shows the live picture to TAK clients over Cursor-on-Target
+and takes their positions and edits back, and mirrors the picture to and from a Lattice environment. Losing it loses
+history and the bridges, never the picture (§5.2).
+
+---
+
+## Decisions
+
+| Topic | Choice | Why |
+| --- | --- | --- |
+| Role | A third certificate role, `gateway`. It may publish its own entities (what its bridges bring in) and overrides; it can't give orders | §3. CoT and Lattice edits arrive as overrides (§11); tasking from outside is a later decision, not a side effect of a bridge |
+| What it holds | Everything in its group: no `--scope-km` | §3 table |
+| Writing history | The pure-Rust `arrow` + `parquet` crates, one file per hour per table in `node/history/<node-id>/` | Embedding DuckDB means building its C++ amalgamation on every clean build (minutes, on Windows). Parquet is the storage contract; DuckDB is the reader |
+| Reading history | In the node, the `parquet` crate with row-group statistics (time and id ranges) to skip what can't match. Outside it, the DuckDB CLI over `history/*/*.parquet` | Trails are one entity over one time range, which row-group pruning answers well. Anything heavier is an analyst's query, which DuckDB does best |
+| What history records | Positions (sampled at most once per second per entity), disposition and override changes, task transitions, alerts. Orders and overrides also go to an **audit** table with the issuing node and its signature | §8, and §10's audit log of every order and override |
+| Reaching history | `QueryHistory` on the client API. A node that isn't a gateway forwards it over the mesh to a reachable gateway, the way orders reach an entity's home | The browser keeps talking only to its own node. No gateway reachable means "History unavailable", not an error |
+| CoT out | TCP streaming on 8087 (TAK's default) plus optional UDP multicast SA on `239.2.3.1:6969`. Type from disposition and platform (`a-f-A-M-F-Q` for a friendly UAV, `a-h-G` for a hostile ground track…), `stale` from the entity's expiry | What ATAK, WinTAK and iTAK listen for, with no TAK server needed |
+| CoT in | `quick-xml` with a 64 KiB event limit. A TAK user's own position becomes a friendly asset the gateway owns (`tak-<uid>`). A change to one of *our* entities' affiliation becomes a disposition override. Anything else is ignored and counted | §10 untrusted input. §11: ownership is respected, edits are overrides |
+| Lattice adapter | REST, since that is what integrators get: `PUT /api/v1/entities` out, `POST /api/v1/entities/events` long-poll in, bearer token from `LATTICE_TOKEN`. Off unless `--lattice-url` is given | No Lattice environment is available here, so it is built and tested against a small mock that speaks the same endpoints |
+| Loops | Every bridged entity carries its source in `provenance.integration_name` (`cot`, `lattice`). A bridge never sends back what it brought in | A picture mirrored both ways would otherwise echo forever |
+
+**Workflow:** one commit per step, with the step marked ✅ here and an *As built* note, and `docs/PROGRESS.md`
+updated.
+
+---
+
+## Steps
+
+### Step 1 — A gateway joins the mesh
+
+- `gateway` is a role the CA can issue (`c2-node pki --node gw-1:gateway`). `mesh.rs`'s `permitted` lets it publish
+  its own entities and overrides; orders from it are refused like an asset's.
+- `ensure-node.mjs` starts a fourth node, `gw-1`, on 7073 with Zenoh on 7450, connected to ops-1, unscoped.
+- The link popover lists it with its role. The **Running it** table in `PROGRESS.md` gains its row.
+
+*Visible:* `npm run dev` brings up four nodes; the popover shows gw-1 as a gateway. Test: a gateway's override is
+accepted, its order is refused with "Not permitted: gateway nodes can't give orders".
+
+### Step 2 — History in Parquet
+
+- `src/history.rs`: a recorder that follows the node's event stream and buffers rows per table (`positions`,
+  `changes`, `tasks`, `alerts`, `audit`), flushing a row group every 10 s or 10 000 rows, and rolling to a new file
+  each hour. A file is written under a temporary name and renamed when closed, so a reader never sees half a file.
+- Only gateways record, and only with `--history <dir>` (the demo passes `../node/history`).
+- `c2-node history --dir node/history/gw-1` prints each table's row count and time span.
+
+*Visible:* after a minute of the demo, `duckdb -c "select entity_id, count(*) from 'node/history/gw-1/positions-*.parquet' group by 1"`
+lists every asset and track. Test: rows written survive a restart and a crash mid-hour (the open file is lost, closed
+ones aren't); position sampling keeps one row per second per entity.
+
+### Step 3 — Trails on the map
+
+- `QueryHistory { entity_id, since, until }` and its reply (positions, newest last, capped at 3 600) in `api.proto`.
+- A gateway answers from its files plus its unflushed buffer. Any other node forwards to the nearest gateway it can
+  reach, with a 3 s timeout.
+- The browser asks when an asset or track is selected and draws the last 10 minutes as a thin line under its marker,
+  in its disposition colour at low opacity, refreshing each minute. The panel gets one quiet line, "Trail · 10 min",
+  or "History unavailable" when no gateway answers.
+
+*Visible:* select FOXTROT-6 and its path through the valley appears. Stop gw-1 and the line goes, with the picture
+untouched. Test: a query routed through ops-2 → ops-1 → gw-1 returns the same rows as one asked of gw-1 directly.
+
+### Step 4 — Cursor-on-Target out
+
+- `src/cot.rs`: entity → CoT event (`uid`, `type`, `time`, `start`, `stale`, `point` with HAE, `detail/contact`
+  callsign, `track` course and speed). Assets and tracks only; zones as CoT shapes are left for later.
+- The gateway serves `--cot-tcp 8087`: every connected client gets the live picture at once, then changes. With
+  `--cot-multicast` it also sends SA every 5 s.
+- `examples/tak_listen.rs` prints what a TAK client would receive.
+
+*Visible:* WinTAK or ATAK pointed at `127.0.0.1:8087` (or on the same network) shows our assets and tracks with the
+right affiliation symbols, moving. Test: the type table (friendly air, hostile ground, unknown, pending); a deleted
+entity goes out with an immediate `stale`.
+
+### Step 5 — Cursor-on-Target in
+
+- The same TCP connection reads CoT from the client. A client's own SA (`a-f-G-U-C` with its uid) becomes a
+  friendly asset `tak-<uid>` owned by the gateway, expiring 2 minutes after the event's `stale`. A CoT event for one
+  of our uids with a different affiliation becomes a disposition override, audited with the client's callsign.
+- Malformed, oversized and unknown events are dropped and counted; the count shows in the popover row like
+  `rejected` does.
+- `examples/tak_client.rs` connects, reports a moving position and marks a track hostile.
+
+*Visible:* a TAK user appears on our map as a friendly marker labelled with their callsign, and their "hostile" mark
+turns our track red for every operator. Test: an edit can't change anything but disposition; an event over 64 KiB is
+dropped unread; our own entities sent back by the client don't echo.
+
+### Step 6 — The Lattice adapter
+
+- `src/lattice.rs`: with `--lattice-url` and `LATTICE_TOKEN`, the gateway publishes our assets and tracks (fields map
+  one to one: our components are Lattice's) and follows Lattice's entity events with a stored session token, so a
+  restart resumes instead of re-reading the world. Lattice entities become gateway-owned tracks; overrides go both ways.
+- `examples/lattice_mock.rs` serves the two endpoints in memory with a few moving entities of its own.
+- `ARCHITECTURE.md` §14 marks phase 6 done; `PROGRESS.md`'s **Now** line moves to phase 7.
+
+*Visible:* with the mock running, its entities appear on our map labelled "Lattice", and ours are listed by the
+mock. Test: round trip against the mock; a duplicate snapshot after a cold restart doesn't duplicate anything; a
+`401` stops the adapter with one log line, not a retry storm.

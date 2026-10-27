@@ -411,6 +411,7 @@ browser. We grow out of it without a rewrite:
 5. **Security.** Node certificates, mTLS, ACLs, signed commands, revocation.
    ✅ Done: `node/c2-node/src/pki.rs`, see [SECURITY_PLAN.md](./plans/SECURITY_PLAN.md).
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
+   In progress: see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 7. **Hardware.** The setpoint and heartbeat contract with a real MCU running our MPC, with contingency tested by killing the
    companion computer mid-mission.
 
