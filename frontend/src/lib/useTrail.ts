@@ -5,6 +5,8 @@ import type { NodeClient, TrailPoint } from './nodeClient'
 export const TRAIL_MS = 10 * 60_000
 /** How often the gateway is asked again. Live positions fill in between. */
 const REFRESH_MS = 60_000
+/** How soon a question lost to a dropped connection is asked again. */
+const RETRY_MS = 5_000
 /** The least time between two live points added to the trail, as the gateway keeps them. */
 const SAMPLE_MS = 1_000
 
@@ -26,16 +28,24 @@ export function useTrail(client: NodeClient | null, id: string | null, here: { l
   useEffect(() => {
     if (!client || !id) return
     let current = true
+    let retry: ReturnType<typeof setTimeout> | undefined
     const ask = () =>
       client.history(id, Date.now() - TRAIL_MS).then(
         (points) => current && setAnswer({ id, trail: { points, available: true } }),
-        () => current && setAnswer({ id, trail: { points: [], available: false } }),
+        (e: unknown) => {
+          if (!current) return
+          // Only the node saying so means there is no history. A dropped connection keeps what
+          // is shown and asks again shortly.
+          if (e instanceof Error && e.message === 'History unavailable') setAnswer({ id, trail: { points: [], available: false } })
+          else retry = setTimeout(ask, RETRY_MS)
+        },
       )
     ask()
     const timer = setInterval(ask, REFRESH_MS)
     return () => {
       current = false
       clearInterval(timer)
+      clearTimeout(retry)
     }
   }, [client, id])
 

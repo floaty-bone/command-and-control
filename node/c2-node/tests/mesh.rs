@@ -1271,3 +1271,29 @@ async fn a_trail_asked_through_a_relay_comes_from_the_gateway() {
     assert_eq!(gone.unwrap_err(), "History unavailable");
     assert!(get(&b, "alpha-1").await.is_some());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_can_still_be_asked_after_the_peer_it_dials_restarts() {
+    let (b, mb) = node("ops-1", "operator", 17598, &[]).await;
+    let (g, _mg) = node("gw-1", "gateway", 17597, &[17598]).await;
+    let dir = tempfile::tempdir().unwrap();
+    c2_node::history::spawn(g.clone(), dir.path().to_path_buf()).unwrap();
+    assert!(eventually(10, async || peer_up(&b, "gw-1").await).await);
+    let q = QueryHistory {
+        entity_id: "alpha-1".into(),
+        ..Default::default()
+    };
+    assert!(b.query_history("ops-1/browser", q.clone()).await.is_ok());
+
+    // ops-1 goes away and a new one comes up on the same port; the gateway dials it again.
+    mb.close().await;
+    drop(b);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (b2, _mb2) = node("ops-1", "operator", 17598, &[]).await;
+    assert!(eventually(20, async || peer_up(&b2, "gw-1").await).await);
+    let asked = async || b2.query_history("ops-1/browser", q.clone()).await.is_ok();
+    assert!(
+        eventually(10, asked).await,
+        "the new ops-1 can't reach gw-1's queryable"
+    );
+}

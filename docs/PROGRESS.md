@@ -70,7 +70,7 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 | ---- | ---- | ------ | ------ |
 | 1 | A gateway joins the mesh | ✅ | `aa66287` |
 | 2 | History in Parquet | ✅ | `a57c456` |
-| 3 | Trails on the map | ✅ | — |
+| 3 | Trails on the map | ✅ | `1bef829` |
 | 4 | Cursor-on-Target out | | |
 | 5 | Cursor-on-Target in | | |
 | 6 | The Lattice adapter | | |

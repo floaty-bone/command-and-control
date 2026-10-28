@@ -468,11 +468,15 @@ impl Mesh {
         let Some(gateway) = gateways.first() else {
             return Err(NO_HISTORY.into());
         };
-        match self.ask(gateway, owner, Request::QueryHistory(q)).await {
-            Ok(server_message::Body::HistoryReply(reply)) => Ok(reply),
-            Ok(server_message::Body::Rejected(r)) => Err(r.reason),
-            _ => Err(NO_HISTORY.into()),
-        }
+        let why = match self.ask(gateway, owner, Request::QueryHistory(q)).await {
+            Ok(server_message::Body::HistoryReply(reply)) => return Ok(reply),
+            Ok(server_message::Body::Rejected(r)) => r.reason,
+            Ok(_) => "garbled answer".into(),
+            Err(why) => why,
+        };
+        // The client only hears that there is no history; the log says which gateway and why.
+        tracing::warn!(%gateway, why, "history query failed");
+        Err(NO_HISTORY.into())
     }
 
     /// Sends a request to `home` as a signed command and returns its answer.

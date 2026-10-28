@@ -128,9 +128,29 @@ and `a_trail_asked_through_a_relay_comes_from_the_gateway` (ops-2 → ops-1 → 
 gone, "History unavailable" and the picture intact). Live: `sim:smoke` passed with 58 points of ALPHA-1's trail
 from gw-1 via ops-1.
 
-*Not checked by hand:* the line on the map and the panel row. The Chrome extension wasn't connected, so the page
-was type-checked and linted but not looked at. Open the app with `npm run dev`, select an asset, and the trail
-should appear within a second.
+*Checked in a browser* (headless Chrome driven by puppeteer, software WebGL): with gw-1 up, FOXTROT-6's panel read
+"Trail · Last 10 min" and a faint line followed the ground behind it; with gw-1 stopped, the row read "Unavailable"
+and the line was gone, while the other three nodes carried on. ALPHA-1's trail is its orbit laps at its altitude.
+At the fly-to range a 500 m orbit is about 17 px across, under the selection marker, so it shows only once zoomed
+in; a trail that goes somewhere is visible at once.
+
+*Found by the browser check and fixed:*
+- A failed question of any kind showed "Unavailable" for a full minute, a dropped browser connection included.
+  Now only the node's "History unavailable" means that; anything else keeps what is shown and asks again in 5 s.
+- A failed gateway query is now logged on the asking node with the gateway and the reason
+  (`history query failed`). The client still hears only "History unavailable".
+
+*Seen once, not reproduced:* gw-1, started on its own before the other three (which were then started, killed and
+started again), was up for every node and answered its own clients, but ops-1's queries to it came back at once
+with no reply, as if its command key weren't routed. Restarting gw-1 cured it. Replays with real processes, abrupt
+kills and the same order all worked, as does the new test
+`a_node_can_still_be_asked_after_the_peer_it_dials_restarts`. If it happens again, the new log line says which
+gateway and why.
+
+*The node exits from steps 1 and 2, explained:* `ensure-node.mjs` exits when any node does, and a test harness that
+ends a task ends its whole process tree, so one node stopping took all four with it. And `cargo build` can't
+replace `c2-node.exe` while a node runs from it, so the launcher exits with code 1 if a node is already running from
+`target/`. Neither is a fault in the node.
 
 ### Step 4 — Cursor-on-Target out
 
