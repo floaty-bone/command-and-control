@@ -4,6 +4,7 @@ pub mod pb {
 
 pub mod alerts;
 pub mod cot;
+pub mod crash;
 pub mod db;
 pub mod history;
 pub mod hlc;

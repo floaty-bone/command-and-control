@@ -200,9 +200,17 @@ scorecard update (`603e265`).
 
 ## Known issues and notes
 
-- **ops-1 sometimes dies at start** with an access violation and nothing logged (`npm run dev` then stops every
-  node): 3 runs in 10, 1–3 s after asset-1 joins and the sim starts publishing. Being investigated; rerunning
-  `npm run dev` gets past it.
+- **Fixed: a node would die at start with nothing logged** (ops-1, in about one run in five, 1–3 s after asset-1
+  joined; `npm run dev` then stopped every node). A data race in Zenoh's TLS link, `zenoh-link-tls` 1.10.1: it let
+  the reader and the writer use the same rustls connection at once, under two different locks, and the memory
+  corruption ended in a jump into data on Zenoh's `tx-0` thread. The crate is vendored in `node/vendor/zenoh-link-tls`
+  with every poll of the stream under one lock (`PATCHED (c2)` in `unicast.rs`) and wired in by `[patch.crates-io]`.
+  Upstream still has the race in 1.10.2 and on `main`; **keep the patch when upgrading Zenoh**, or drop it once
+  upstream fixes it. After the fix: 25 runs of the four nodes and the sim without a fault, and `sim:smoke` passes.
+- **Native crashes now say where.** `c2_node::crash` (Windows only) prints the faulting module and offset, the
+  address touched, the thread, a backtrace and the code addresses left on the stack, which still name the callers
+  when a jump into data leaves nothing to unwind. Resolve `c2-node.exe+0x…` against `target/debug/c2_node.pdb` from
+  the same build.
 - **`npm run build` fails** on six pre-existing type errors: `disableDepthTestDistance` on polylines in
   `MapView.tsx`, which the Cesium typings don't declare. Runtime is fine and lint is clean; the dev server works.
 - **Fixed (item 3 step 1): untasked assets drove off forever**, leaving keep-in Cautions that never cleared. Now

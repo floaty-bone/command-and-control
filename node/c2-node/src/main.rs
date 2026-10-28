@@ -119,6 +119,7 @@ fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
+    c2_node::crash::install();
     tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
     if let Some(Command::History { dir }) = &args.command {

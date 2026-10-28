@@ -6,3 +6,8 @@ members = ["c2-node"]
 edition = "2024"
 license = "UNLICENSED"
 publish = false
+
+# A fix for a data race in zenoh-link-tls 1.10.1 that crashed nodes with an access violation; see
+# vendor/zenoh-link-tls/src/unicast.rs ("PATCHED (c2)"). Still present upstream as of 1.10.2.
+[patch.crates-io]
+zenoh-link-tls = { path = "vendor/zenoh-link-tls" }

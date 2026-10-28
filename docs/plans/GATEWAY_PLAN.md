@@ -182,8 +182,9 @@ the types above. Not checked against a real TAK client, since none is installed 
 
 *The silent node exit, reproduced:* while checking this step, ops-1 died with an access violation (exit 139,
 nothing logged) in 3 of 10 runs of the four nodes and the sim, each time 1–3 s after asset-1 joined and the sim
-began publishing. It is always ops-1, the node the other three dial, and no CoT code runs there. Being chased
-separately; see **Known issues** in `PROGRESS.md`.
+began publishing. It is always ops-1, the node the other three dial, and no CoT code runs there. *Found and fixed
+afterwards:* a data race in Zenoh's TLS link (`zenoh-link-tls`), now patched in `node/vendor`; see **Known issues**
+in `PROGRESS.md`. It was also the exit seen in steps 1 and 2.
 
 ### Step 5 — Cursor-on-Target in
 
