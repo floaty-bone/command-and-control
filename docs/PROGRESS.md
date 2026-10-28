@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 6, gateway and bridges, step 4: Cursor-on-Target out (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
+**Now:** Node core phase 6, gateway and bridges, step 5: Cursor-on-Target in (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
 
 ### Running it
 
@@ -24,12 +24,16 @@ Each separately, in its own terminal; start order doesn't matter, each reconnect
 | `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator --node gw-1:gateway` | Keys and certificates, once |
 | `node/` | `cargo run -j 2 -- --node-id asset-1 --pki pki --port 7071 --db asset-1.db --listen tls/127.0.0.1:7447` | The asset node, which the simulator talks to |
 | `node/` | `cargo run -j 2 -- --node-id ops-1 --pki pki --port 7070 --db ops-1.db --listen tls/127.0.0.1:7448 --connect tls/127.0.0.1:7447` | The operator node, which the browser talks to |
-| `node/` | `cargo run -j 2 -- --node-id gw-1 --pki pki --port 7073 --db gw-1.db --listen tls/127.0.0.1:7450 --connect tls/127.0.0.1:7448 --history history` | The gateway (optional), keeping history in `history/gw-1` |
+| `node/` | `cargo run -j 2 -- --node-id gw-1 --pki pki --port 7073 --db gw-1.db --listen tls/127.0.0.1:7450 --connect tls/127.0.0.1:7448 --history history --cot-tcp 8087` | The gateway (optional), keeping history in `history/gw-1` and serving TAK clients on 8087 |
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 
 The gateway's history is Parquet in `node/history/gw-1`: `cargo run -- history --dir history/gw-1` sums it up, and
 DuckDB queries it in place, such as `select entity_id, count(*) from 'history/gw-1/positions-*.parquet' group by 1`.
+
+The gateway serves the picture to TAK clients as Cursor-on-Target on TCP 8087: point ATAK, WinTAK or iTAK at
+`127.0.0.1:8087` (or the machine's address), or run `cargo run --example tak_listen` in `node/` to print what they
+would get. `--cot-multicast` also sends it to TAK's default multicast group every 5 s.
 
 `npm run sim:partition -- --three` cuts ops-2 off, edits the same zone from both operators, reconnects, and checks all
 three nodes agree (`C2_OPS2_URL` points it at ops-2).
@@ -71,7 +75,7 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 | 1 | A gateway joins the mesh | ✅ | `aa66287` |
 | 2 | History in Parquet | ✅ | `a57c456` |
 | 3 | Trails on the map | ✅ | `1bef829` |
-| 4 | Cursor-on-Target out | | |
+| 4 | Cursor-on-Target out | ✅ | |
 | 5 | Cursor-on-Target in | | |
 | 6 | The Lattice adapter | | |
 
@@ -196,6 +200,9 @@ scorecard update (`603e265`).
 
 ## Known issues and notes
 
+- **ops-1 sometimes dies at start** with an access violation and nothing logged (`npm run dev` then stops every
+  node): 3 runs in 10, 1–3 s after asset-1 joins and the sim starts publishing. Being investigated; rerunning
+  `npm run dev` gets past it.
 - **`npm run build` fails** on six pre-existing type errors: `disableDepthTestDistance` on polylines in
   `MapView.tsx`, which the Cesium typings don't declare. Runtime is fine and lint is clean; the dev server works.
 - **Fixed (item 3 step 1): untasked assets drove off forever**, leaving keep-in Cautions that never cleared. Now

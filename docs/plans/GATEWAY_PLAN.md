@@ -152,7 +152,7 @@ ends a task ends its whole process tree, so one node stopping took all four with
 replace `c2-node.exe` while a node runs from it, so the launcher exits with code 1 if a node is already running from
 `target/`. Neither is a fault in the node.
 
-### Step 4 — Cursor-on-Target out
+### Step 4 — Cursor-on-Target out ✅
 
 - `src/cot.rs`: entity → CoT event (`uid`, `type`, `time`, `start`, `stale`, `point` with HAE, `detail/contact`
   callsign, `track` course and speed). Assets and tracks only; zones as CoT shapes are left for later.
@@ -163,6 +163,27 @@ replace `c2-node.exe` while a node runs from it, so the launcher exits with code
 *Visible:* WinTAK or ATAK pointed at `127.0.0.1:8087` (or on the same network) shows our assets and tracks with the
 right affiliation symbols, moving. Test: the type table (friendly air, hostile ground, unknown, pending); a deleted
 entity goes out with an immediate `stale`.
+
+*As built:* `src/cot.rs`. `cot_type` maps disposition to the affiliation letter (friendly `f`, assumed friendly `a`,
+hostile `h`, suspicious `s`, neutral `n`, pending `p`, unknown `u`), the environment to the dimension (from the
+platform when unset: UAV air, vessel surface, the rest ground), and adds a function where the platform names one:
+`-M-F-Q` for a drone, `-E-V` for a car or vehicle, `-U-C-I` for a person. So the demo's UAVs are `a-f-A-M-F-Q`, its
+vehicles `a-f-G-E-V`, an unidentified walker `a-u-G-U-C-I`. Each event has `time` now, `start` the source's own stamp,
+`stale` the entity's expiry (a minute on, if it has none; now, if it's gone), the point's HAE with unknown error
+(`9999999.0`, as TAK writes it), the callsign from the name, and course and speed. Names are XML-escaped. Anything
+whose provenance says `cot` isn't sent, ready for step 5's loop rule. `cot::serve` takes `--cot-tcp`: each client
+gets the whole picture, then every entity change, and the whole picture again if it falls behind; what it sends is
+read and set aside until step 5. `--cot-multicast` sends the picture to `239.2.3.1:6969`, one datagram per entity,
+every 5 s. Both flags are refused with a warning on a node that isn't a gateway. `npm run dev` gives gw-1
+`--cot-tcp 8087`. `examples/tak_listen.rs` prints one line per event. Tests: four in `cot.rs` (the type table, an
+event's fields, a deleted entity stale at once, escaping and the loop rule) and `tests/cot.rs`, a TCP client that gets
+the picture, a move and a delete. Live: `tak_listen` against the demo listed the six assets and three tracks with
+the types above. Not checked against a real TAK client, since none is installed here.
+
+*The silent node exit, reproduced:* while checking this step, ops-1 died with an access violation (exit 139,
+nothing logged) in 3 of 10 runs of the four nodes and the sim, each time 1–3 s after asset-1 joined and the sim
+began publishing. It is always ops-1, the node the other three dial, and no CoT code runs there. Being chased
+separately; see **Known issues** in `PROGRESS.md`.
 
 ### Step 5 — Cursor-on-Target in
 

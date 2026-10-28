@@ -54,6 +54,15 @@ struct Args {
     /// roles.
     #[arg(long)]
     history: Option<std::path::PathBuf>,
+
+    /// Port to serve the picture to TAK clients as Cursor-on-Target over TCP (TAK's is 8087).
+    /// Gateways only.
+    #[arg(long)]
+    cot_tcp: Option<u16>,
+
+    /// Also send the picture to TAK's multicast group, 239.2.3.1:6969, every 5 s. Gateways only.
+    #[arg(long)]
+    cot_multicast: bool,
 }
 
 #[derive(clap::Subcommand)]
@@ -159,6 +168,24 @@ async fn main() -> std::io::Result<()> {
                 .map_err(std::io::Error::other)?;
         } else {
             tracing::warn!("only a gateway keeps history; ignoring --history");
+        }
+    }
+    let bridges = args.cot_tcp.is_some() || args.cot_multicast;
+    if bridges && identity.role() != "gateway" {
+        tracing::warn!("only a gateway bridges to TAK; ignoring --cot-tcp and --cot-multicast");
+    } else if bridges {
+        if let Some(port) = args.cot_tcp {
+            let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
+            tracing::info!(port, "serving Cursor-on-Target to TAK clients");
+            tokio::spawn(c2_node::cot::serve(listener, node.clone()));
+        }
+        if args.cot_multicast {
+            let node = node.clone();
+            tokio::spawn(async move {
+                if let Err(e) = c2_node::cot::multicast(node).await {
+                    tracing::warn!(error = %e, "CoT multicast stopped");
+                }
+            });
         }
     }
     node::spawn_expiry(node.clone());
