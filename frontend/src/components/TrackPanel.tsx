@@ -34,6 +34,7 @@ export default function TrackPanel({ tracks, time, selectedId, onSelect, onMenu 
             <span className="row__name">{t.name}</span>
             <span className="row__meta">
               {PLATFORM_LABEL[t.platform]} · {DISPOSITION_LABEL[t.disposition]}
+              {t.source && ` · ${t.source}`}
             </span>
           </span>
           <span className="mono row__value">{ago(time, t.lastSeen)}</span>

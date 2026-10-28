@@ -350,8 +350,9 @@ Assume an asset will be captured.
 - **Cursor-on-Target bridge** on the gateway (optionally on operator nodes). It maps entities to CoT events and back, so
   operators already on ATAK/WinTAK/iTAK join without new software. Ownership is respected: CoT edits arrive as
   overrides.
-- **Lattice adapter** (roadmap item 7). Our component model is Lattice's, so an adapter on the gateway can publish to
-  and read from a Lattice environment through its SDK.
+- **Lattice adapter** (roadmap item 7). Our component model is Lattice's, so an adapter on the gateway publishes to
+  and reads from a Lattice environment over its REST API (`PUT /api/v1/entities`, the `entities/events` long poll),
+  with disposition overrides going both ways.
 - **ROS 2** via `rmw_zenoh` for autonomy stacks (§2.3).
 
 ---
@@ -411,7 +412,7 @@ browser. We grow out of it without a rewrite:
 5. **Security.** Node certificates, mTLS, ACLs, signed commands, revocation.
    ✅ Done: `node/c2-node/src/pki.rs`, see [SECURITY_PLAN.md](./plans/SECURITY_PLAN.md).
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
-   In progress: see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
+   ✅ Done: `node/c2-node/src/{history,cot}.rs` and `src/lattice/`, see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 7. **Hardware.** The setpoint and heartbeat contract with a real MCU running our MPC, with contingency tested by killing the
    companion computer mid-mission.
 

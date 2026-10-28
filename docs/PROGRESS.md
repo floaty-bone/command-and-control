@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 6, gateway and bridges, step 6: the Lattice adapter (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
+**Now:** Node core phase 7, hardware: the setpoint and heartbeat contract with a real flight controller (see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this); its plan comes first). Phase 6, gateway and bridges, is done: a gateway node with history in Parquet, track trails, Cursor-on-Target both ways for TAK clients, and a Lattice adapter mirroring the picture and overrides both ways.
 
 ### Running it
 
@@ -35,6 +35,11 @@ The gateway serves the picture to TAK clients as Cursor-on-Target on TCP 8087: p
 `127.0.0.1:8087` (or the machine's address), or run `cargo run --example tak_listen` in `node/` to print what they
 would get. `--cot-multicast` also sends it to TAK's default multicast group every 5 s. TAK clients report back on
 the same connection: `cargo run --example tak_client` plays one, VIPER, walking a circle and marking a track hostile.
+
+The gateway mirrors the picture to a Lattice environment with `--lattice-url <url>` and its token in `LATTICE_TOKEN`
+(for `npm run dev`, set `LATTICE_URL` and `LATTICE_TOKEN`). With no environment to hand, `cargo run --example
+lattice_mock` in `node/` serves a stand-in on `127.0.0.1:8100` (token `demo`) with three entities of its own, and
+prints what it holds from us every 5 s.
 
 `npm run sim:partition -- --three` cuts ops-2 off, edits the same zone from both operators, reconnects, and checks all
 three nodes agree (`C2_OPS2_URL` points it at ops-2).
@@ -66,7 +71,7 @@ Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4
 
 ---
 
-## Node core, phase 6 — Gateway and bridges
+## Node core, phase 6 — Gateway and bridges ✅
 
 A fourth node with long history in Parquet, track trails, a Cursor-on-Target bridge for TAK clients and a Lattice
 adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
@@ -78,7 +83,7 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 | 3 | Trails on the map | ✅ | `1bef829` |
 | 4 | Cursor-on-Target out | ✅ | `ad6b71f` |
 | 5 | Cursor-on-Target in | ✅ | `9449b61` |
-| 6 | The Lattice adapter | | |
+| 6 | The Lattice adapter | ✅ | |
 
 ## Node core, phase 5 — Security ✅
 

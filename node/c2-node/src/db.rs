@@ -68,6 +68,22 @@ impl Db {
         Ok(Db { conn })
     }
 
+    /// A value a component keeps for itself across restarts, such as a bridge's cursor.
+    pub fn meta(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| row.get(0))
+            .optional()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     /// Reads back what a restart restores. Also drops the area index of everything that isn't
     /// restored and rebuilds it for what is, so it never points at an entity the node lacks.
     pub fn load(&mut self) -> Result<Restored> {

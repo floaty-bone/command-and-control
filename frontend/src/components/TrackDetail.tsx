@@ -52,7 +52,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
     ['Last seen', ago(time, t.lastSeen)],
     ['Sensor hits', String(t.hits)],
     ['Quality', `${t.quality} / ${MAX_QUALITY}`],
-    ['Tracked by', isHeld(t) ? holders.join(', ') : 'Lost'],
+    t.source ? ['Source', t.source] : ['Tracked by', isHeld(t) ? holders.join(', ') : 'Lost'],
   )
   if (trail) rows.push(['Trail', trail])
   return (

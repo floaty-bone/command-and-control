@@ -262,6 +262,8 @@ export function entityToTrack(e: Entity): Track {
     hits: e.tracked?.sensorHits ?? 0,
     quality: e.tracked?.quality ?? 0,
     trackedBy: [...(e.tracked?.trackedBy ?? [])],
+    // Brought in by a gateway's Lattice adapter, as "<gateway>/lattice".
+    ...(e.provenance?.integrationName.split('/').pop() === 'lattice' ? { source: 'Lattice' } : {}),
   }
 }
 

@@ -154,7 +154,7 @@ pub fn event(e: &Entity, now_ms: i64) -> Option<String> {
 }
 
 /// `2026-10-28T14:05:10.123Z`, as CoT writes times.
-fn iso(ms: i64) -> String {
+pub(crate) fn iso(ms: i64) -> String {
     let t = time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000))
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
     format!(
@@ -257,7 +257,7 @@ pub fn parse(xml: &[u8]) -> Option<Report> {
 }
 
 /// `2026-10-28T14:05:10.123Z` as milliseconds.
-fn parse_iso(s: &str) -> Option<i64> {
+pub(crate) fn parse_iso(s: &str) -> Option<i64> {
     let t = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()?;
     i64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
 }

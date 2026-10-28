@@ -63,6 +63,11 @@ struct Args {
     /// Also send the picture to TAK's multicast group, 239.2.3.1:6969, every 5 s. Gateways only.
     #[arg(long)]
     cot_multicast: bool,
+
+    /// A Lattice environment to mirror the picture to and from, such as
+    /// https://<env>.developer.anduril.com, with its bearer token in LATTICE_TOKEN. Gateways only.
+    #[arg(long)]
+    lattice_url: Option<String>,
 }
 
 #[derive(clap::Subcommand)]
@@ -187,6 +192,18 @@ async fn main() -> std::io::Result<()> {
                     tracing::warn!(error = %e, "CoT multicast stopped");
                 }
             });
+        }
+    }
+    if let Some(url) = args.lattice_url {
+        match std::env::var("LATTICE_TOKEN") {
+            _ if identity.role() != "gateway" => {
+                tracing::warn!("only a gateway bridges to Lattice; ignoring --lattice-url");
+            }
+            Ok(token) if !token.is_empty() => {
+                let cfg = c2_node::lattice::Config { url, token };
+                tokio::spawn(c2_node::lattice::run(node.clone(), cfg));
+            }
+            _ => tracing::warn!("--lattice-url needs LATTICE_TOKEN; not bridging to Lattice"),
         }
     }
     node::spawn_expiry(node.clone());

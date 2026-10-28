@@ -9,6 +9,7 @@ pub mod db;
 pub mod history;
 pub mod hlc;
 pub mod impair;
+pub mod lattice;
 pub mod mesh;
 pub mod node;
 pub mod pki;

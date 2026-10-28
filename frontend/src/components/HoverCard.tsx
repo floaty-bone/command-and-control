@@ -82,6 +82,7 @@ export default function HoverCard({ asset, task, track, time, x, y }: Props) {
         </div>
         <div className="hover-card__meta">
           {PLATFORM_LABEL[track.platform]} · {DISPOSITION_LABEL[track.disposition]}
+          {track.source && ` · ${track.source}`}
         </div>
         <div className="mono hover-card__values">
           {Math.round(track.speed)} kn · {ago(time, track.lastSeen)}

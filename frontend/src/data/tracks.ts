@@ -40,6 +40,8 @@ export interface Track {
   quality: number
   /** Assets whose sensors hold it right now (`relationships.trackedBy`); empty when lost. */
   trackedBy: string[]
+  /** Where it came from when not from our own sensors, such as "Lattice": that source holds it. */
+  source?: string
 }
 
 export const MAX_QUALITY = 15
@@ -50,7 +52,7 @@ export const STALE_S = 5
 export const DROP_S = 30
 
 /** Whether any sensor holds the track right now. */
-export const isHeld = (t: Track) => t.trackedBy.length > 0
+export const isHeld = (t: Track) => !!t.source || t.trackedBy.length > 0
 
 export const isStale = (t: Track, time: number) => time - t.lastSeen > STALE_S
 

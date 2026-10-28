@@ -221,7 +221,7 @@ back unchanged and an oversized event, and keeps going. Live: with the demo and 
 Assets list and on the map, TRK-001 turned hostile in the browser on ops-1, and two malformed events showed as
 "2 TAK dropped" on gw-1's row. Not checked against a real TAK client, since none is installed here.
 
-### Step 6 — The Lattice adapter
+### Step 6 — The Lattice adapter ✅
 
 - `src/lattice.rs`: with `--lattice-url` and `LATTICE_TOKEN`, the gateway publishes our assets and tracks (fields map
   one to one: our components are Lattice's) and follows Lattice's entity events with a stored session token, so a
@@ -232,3 +232,31 @@ Assets list and on the map, TRK-001 turned hostile in the browser on ops-1, and 
 *Visible:* with the mock running, its entities appear on our map labelled "Lattice", and ours are listed by the
 mock. Test: round trip against the mock; a duplicate snapshot after a cold restart doesn't duplicate anything; a
 `401` stops the adapter with one log line, not a retry storm.
+
+*As built:* `src/lattice/mod.rs`, with no new crates fetched: hyper's HTTP/1.1 client over TCP, or rustls with the
+web's root certificates for `https`, one kept connection for publishing and one for the poll, and `serde_json`.
+`to_lattice` and `from_lattice` map what both sides have by hand, since the names differ where the shapes don't
+(`latitudeDegrees` for `lat_deg`, velocity as ENU for our heading and speed, platform as a string); the enum names
+are already Lattice's. *Out:* every asset and track not from Lattice, as it changes, coalesced to once a second, and
+all of them every 30 s with a two-minute expiry, Lattice's heartbeat pattern; a deletion goes out as `isLive: false`.
+Our provenance is `c2/<gateway>`. *In:* the long poll with `batchSize` 500, its session token kept in the gateway's
+database (`meta` table, `lattice.session`) after each batch. An entity of Lattice's comes in as a track
+`lattice-<id>` owned by `<gateway>/lattice`, whatever template Lattice gives it (nothing of theirs is ours to task),
+with its source update time as the stamp, so a snapshot resent after a lost token is refused as stale by the store
+and adds nothing. A `DELETED` event deletes it. *Overrides:* our operators' newest disposition override on any
+mirrored entity goes out as `PUT /api/v1/entities/{id}/override/mil_view.disposition` once; an applied override in
+Lattice by anyone but us comes in as a correction by `<gateway>/lattice:<their integration>` if it is newer than our
+own last one on that entity and changes something. Neither side's echo comes back, since each is recognised by its
+integration. *Failures:* a `401` ends both loops with one error line; anything else logs once per run of failures,
+retries every 5 s, and logs the recovery. `--lattice-url` with `LATTICE_TOKEN` on a gateway only; `ensure-node.mjs`
+passes `LATTICE_URL` through. `src/lattice/mock.rs` is the stand-in: the three endpoints with the token check, a
+numbered event log behind `epoch:seq` session tokens, polls held 2 s, expiry, overrides that outlive the
+publisher's next update, and `GET /api/v1/entities` to see what it holds, which Lattice doesn't offer this way.
+`examples/lattice_mock.rs` runs it with three movers. In the browser a track from Lattice says so in its row, hover
+card and detail (Source: Lattice, in place of Tracked by), and counts as held. Tests: four in `lattice/mod.rs` (the
+mapping both ways, templates and bad positions, whose overrides are taken, what doesn't go back) and
+`tests/lattice.rs`: the picture and overrides both ways, a restart that resumes without a snapshot and a cold one
+that creates nothing twice, and a refused token stopping the adapter within 5 s after at most two requests. Live:
+with the demo pointed at the mock, the mock listed our six assets and five tracks as ours, RAVEN-7, BOXER-2 and
+MULE-4 appeared in the browser labelled Lattice, classifying RAVEN-7 hostile in the browser turned it hostile in the
+mock, and tracks that expired here were removed there. Not checked against a real Lattice environment, since none is available here.
