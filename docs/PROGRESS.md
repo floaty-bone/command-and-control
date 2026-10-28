@@ -77,7 +77,7 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 | 2 | History in Parquet | ✅ | `a57c456` |
 | 3 | Trails on the map | ✅ | `1bef829` |
 | 4 | Cursor-on-Target out | ✅ | `ad6b71f` |
-| 5 | Cursor-on-Target in | ✅ | |
+| 5 | Cursor-on-Target in | ✅ | `9449b61` |
 | 6 | The Lattice adapter | | |
 
 ## Node core, phase 5 — Security ✅
