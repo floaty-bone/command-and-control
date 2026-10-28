@@ -1,7 +1,8 @@
-// Start the three demo nodes, each unless one is already listening on its port:
+// Start the four demo nodes, each unless one is already listening on its port:
 //   asset-1 on 7071, where the simulator publishes; ops-1 on 7070, which the browser uses; ops-2
 //   on 7072, a second operator linked only to ops-1, which relays for it; gw-1 on 7073, the
-//   group's gateway, linked to ops-1 and holding everything.
+//   group's gateway, linked to ops-1, holding everything and keeping its history in
+//   node/history/gw-1 as Parquet.
 // They find each other over Zenoh on localhost (7447 to 7450), on mutual-TLS links. Each needs
 // a key and certificates from the group's CA: `c2-node pki` makes what is missing in node/pki first.
 // Stays alive either way so `concurrently -k` doesn't tear down sim/web.
@@ -13,7 +14,7 @@ const NODES = [
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447] },
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
-  { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448] },
+  { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true },
 ]
 
 const listening = (port) =>
@@ -44,6 +45,7 @@ for (const n of toStart) {
   const args = ['--node-id', n.id, '--pki', '../node/pki', '--port', n.port, '--db', `../node/${n.id}.db`]
   args.push('--listen', `tls/127.0.0.1:${n.zenoh}`)
   for (const p of n.connect) args.push('--connect', `tls/127.0.0.1:${p}`)
+  if (n.history) args.push('--history', '../node/history')
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])
   const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit' })
   child.on('exit', (code) => process.exit(code ?? 1))

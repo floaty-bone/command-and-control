@@ -49,10 +49,20 @@ struct Args {
     /// The centre of this node's area of interest, as "lat,lon". Needs --scope-km.
     #[arg(long, value_parser = parse_lat_lon)]
     scope_center: Option<(f64, f64)>,
+
+    /// Where a gateway keeps its history, as Parquet files in <dir>/<node-id>. Ignored on other
+    /// roles.
+    #[arg(long)]
+    history: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::Subcommand)]
 enum Command {
+    /// Lists what a gateway's history folder holds: rows and time span per table.
+    History {
+        #[arg(long)]
+        dir: std::path::PathBuf,
+    },
     /// Makes what is missing in a key directory: the group's CA, then a key and certificate for
     /// each node. Keeps existing keys, and renews certificates close to expiry.
     Pki {
@@ -77,6 +87,21 @@ fn parse_node(s: &str) -> Result<(String, String), String> {
     Ok((id.to_string(), role.to_string()))
 }
 
+/// `2026-10-28 14:05:10` for ms since the epoch, in UTC.
+fn utc(ms: i64) -> String {
+    let t = time::OffsetDateTime::from_unix_timestamp(ms / 1000)
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        t.year(),
+        t.month() as u8,
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
+}
+
 fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
     let (lat, lon) = s.split_once(',').ok_or("expected lat,lon")?;
     let num = |v: &str| v.trim().parse::<f64>().map_err(|e| e.to_string());
@@ -87,6 +112,18 @@ fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
+    if let Some(Command::History { dir }) = &args.command {
+        for s in c2_node::history::summarize(dir).map_err(std::io::Error::other)? {
+            let span = s.span.map_or(String::new(), |(a, b)| {
+                format!("  {} to {}", utc(a), utc(b))
+            });
+            println!(
+                "{:<10}{:>10} rows in {:>4} files{span}",
+                s.table, s.rows, s.files
+            );
+        }
+        return Ok(());
+    }
     if let Some(Command::Pki {
         dir,
         group,
@@ -115,6 +152,14 @@ async fn main() -> std::io::Result<()> {
             center: args.scope_center,
         });
         tracing::info!(km, center = ?args.scope_center, "keeping only what is in scope");
+    }
+    if let Some(dir) = &args.history {
+        if identity.role() == "gateway" {
+            c2_node::history::spawn(node.clone(), dir.join(&node.node_id))
+                .map_err(std::io::Error::other)?;
+        } else {
+            tracing::warn!("only a gateway keeps history; ignoring --history");
+        }
     }
     node::spawn_expiry(node.clone());
     node::spawn_link_watch(node.clone(), node::LINK_TIMEOUT);

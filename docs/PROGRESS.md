@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 6, gateway and bridges, step 2: history in Parquet (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
+**Now:** Node core phase 6, gateway and bridges, step 3: trails on the map (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
 
 ### Running it
 
@@ -24,9 +24,12 @@ Each separately, in its own terminal; start order doesn't matter, each reconnect
 | `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator --node gw-1:gateway` | Keys and certificates, once |
 | `node/` | `cargo run -j 2 -- --node-id asset-1 --pki pki --port 7071 --db asset-1.db --listen tls/127.0.0.1:7447` | The asset node, which the simulator talks to |
 | `node/` | `cargo run -j 2 -- --node-id ops-1 --pki pki --port 7070 --db ops-1.db --listen tls/127.0.0.1:7448 --connect tls/127.0.0.1:7447` | The operator node, which the browser talks to |
-| `node/` | `cargo run -j 2 -- --node-id gw-1 --pki pki --port 7073 --db gw-1.db --listen tls/127.0.0.1:7450 --connect tls/127.0.0.1:7448` | The gateway (optional) |
+| `node/` | `cargo run -j 2 -- --node-id gw-1 --pki pki --port 7073 --db gw-1.db --listen tls/127.0.0.1:7450 --connect tls/127.0.0.1:7448 --history history` | The gateway (optional), keeping history in `history/gw-1` |
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
+
+The gateway's history is Parquet in `node/history/gw-1`: `cargo run -- history --dir history/gw-1` sums it up, and
+DuckDB queries it in place, such as `select entity_id, count(*) from 'history/gw-1/positions-*.parquet' group by 1`.
 
 `npm run sim:partition -- --three` cuts ops-2 off, edits the same zone from both operators, reconnects, and checks all
 three nodes agree (`C2_OPS2_URL` points it at ops-2).
@@ -65,8 +68,8 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | A gateway joins the mesh | ✅ | — |
-| 2 | History in Parquet | | |
+| 1 | A gateway joins the mesh | ✅ | `aa66287` |
+| 2 | History in Parquet | ✅ | — |
 | 3 | Trails on the map | | |
 | 4 | Cursor-on-Target out | | |
 | 5 | Cursor-on-Target in | | |

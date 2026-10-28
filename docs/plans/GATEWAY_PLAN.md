@@ -17,9 +17,9 @@ history and the bridges, never the picture (§5.2).
 | --- | --- | --- |
 | Role | A third certificate role, `gateway`. It may publish its own entities (what its bridges bring in) and overrides; it can't give orders | §3. CoT and Lattice edits arrive as overrides (§11); tasking from outside is a later decision, not a side effect of a bridge |
 | What it holds | Everything in its group: no `--scope-km` | §3 table |
-| Writing history | The pure-Rust `arrow` + `parquet` crates, one file per hour per table in `node/history/<node-id>/` | Embedding DuckDB means building its C++ amalgamation on every clean build (minutes, on Windows). Parquet is the storage contract; DuckDB is the reader |
+| Writing history | The pure-Rust `arrow` + `parquet` crates, in `node/history/<node-id>/`: a small complete file per table every 10 s, merged into one file per table per hour once the hour is over | Embedding DuckDB means building its C++ amalgamation on every clean build (minutes, on Windows). Parquet is the storage contract; DuckDB is the reader. Small complete files mean a crash loses 10 s, not the hour |
 | Reading history | In the node, the `parquet` crate with row-group statistics (time and id ranges) to skip what can't match. Outside it, the DuckDB CLI over `history/*/*.parquet` | Trails are one entity over one time range, which row-group pruning answers well. Anything heavier is an analyst's query, which DuckDB does best |
-| What history records | Positions (sampled at most once per second per entity), disposition and override changes, task transitions, alerts. Orders and overrides also go to an **audit** table with the issuing node and its signature | §8, and §10's audit log of every order and override |
+| What history records | Positions (sampled at most once per second per entity), disposition and override changes, task transitions, alerts. Orders, stops, corrections and acknowledgements also go to an **audit** table with who issued them | §8, and §10's audit log of every order and override |
 | Reaching history | `QueryHistory` on the client API. A node that isn't a gateway forwards it over the mesh to a reachable gateway, the way orders reach an entity's home | The browser keeps talking only to its own node. No gateway reachable means "History unavailable", not an error |
 | CoT out | TCP streaming on 8087 (TAK's default) plus optional UDP multicast SA on `239.2.3.1:6969`. Type from disposition and platform (`a-f-A-M-F-Q` for a friendly UAV, `a-h-G` for a hostile ground track…), `stale` from the entity's expiry | What ATAK, WinTAK and iTAK listen for, with no TAK server needed |
 | CoT in | `quick-xml` with a 64 KiB event limit. A TAK user's own position becomes a friendly asset the gateway owns (`tak-<uid>`). A change to one of *our* entities' affiliation becomes a disposition override. Anything else is ignored and counted | §10 untrusted input. §11: ownership is respected, edits are overrides |
@@ -52,9 +52,11 @@ up, each of the others saw gw-1 as a gateway, and `sim:smoke` passed four times 
 in a first run, with the sim not yet started, a node exited with code 139 just as the smoke client connected to
 ops-1, and nothing was logged. It didn't happen in the next four runs, and none of this step's code runs on a client
 connecting, so it is noted here rather than chased; if it comes back, run the nodes one per terminal to see which
-one dies.
+one dies. *Later (step 2):* the nodes vanished the same way once more, again with nothing logged, when started from
+a shell command that then ended. Started as a task that stays attached, they ran through five smoke tests without a
+fault. The likeliest cause is how they were launched in this testing, not the node.
 
-### Step 2 — History in Parquet
+### Step 2 — History in Parquet ✅
 
 - `src/history.rs`: a recorder that follows the node's event stream and buffers rows per table (`positions`,
   `changes`, `tasks`, `alerts`, `audit`), flushing a row group every 10 s or 10 000 rows, and rolling to a new file
@@ -65,6 +67,37 @@ one dies.
 *Visible:* after a minute of the demo, `duckdb -c "select entity_id, count(*) from 'node/history/gw-1/positions-*.parquet' group by 1"`
 lists every asset and track. Test: rows written survive a restart and a crash mid-hour (the open file is lost, closed
 ones aren't); position sampling keeps one row per second per entity.
+
+*As built:* `src/history.rs`. **Changed from the plan:** rather than one open file per hour, which a crash would lose
+whole, every 10 s each table's new rows go out as a small complete file (`positions-20261028T140510.parquet`), and
+once an hour is over its small files are merged into `positions-20261028T14.parquet`. Every file is written as
+`.part` and renamed, so readers never see half of one. A crash loses at most 10 s, and a `.part` it leaves is removed
+on the next start. Tables and their columns:
+
+- `positions`: time, entity_id, lat, lon, alt_m, heading_deg, speed_mps. Timed by the source's own stamp, so a late
+  report lands where it belongs. At most one a second per entity.
+- `changes`: an entity created, deleted, renamed or reclassified (name, template, disposition, owner). A republish
+  that changes neither is not a row.
+- `tasks`: a row when a task appears, changes status, or is asked to stop. Not on the status version, which the agent
+  bumps with every progress report.
+- `alerts`: each alert as raised, acknowledged and cleared.
+- `audit`: orders, stops, corrections and acknowledgements, with `issued_by` (`ops-1/browser`), the subject, a
+  readable detail (`hold TASK-023`, `mil_view.disposition = hostile`) and a `record_id` (`order:task-23`). An order
+  is timed by when it was made and a correction by its stamp. The `record_id`s already written are read back at
+  start, so a gateway that restarts and learns of the same orders again from its peers logs nothing twice.
+
+Not as planned: **no signature in the audit**. An order's signed command is checked on the asset's node and isn't
+kept, so the gateway, which sees the resulting task, has nothing to store; keeping the seal with the task is a later
+change. Acknowledgements have no issuer, since the node doesn't record who acknowledged. Orders the simulator
+registers itself show an empty `issued_by`.
+
+`c2-node history --dir node/history/gw-1` lists rows, files and time span per table, from the files' footers. Nodes
+take `--history <dir>` and record into `<dir>/<node-id>` only if their certificate says gateway. `npm run dev` passes
+it to gw-1; `node/history/` is git-ignored. Tests: four in `history.rs` (sampling and a restart, the hourly merge and
+a half-written file, the audit and its de-duplication, plus the existing summary). Live: four nodes and the sim, the
+smoke test five times, then DuckDB over the folder: 11 entities at one position a second, every smoke order and
+correction in the audit with `ops-1/smoke`, and no `record_id` twice across a restart. Query with
+`read_parquet('audit-*.parquet', union_by_name = true)` if files from different versions of a table are mixed.
 
 ### Step 3 — Trails on the map
 
