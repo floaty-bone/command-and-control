@@ -45,6 +45,8 @@ export interface Peer {
   via: string
   /** The CA has revoked it: nothing from it is taken, and it is never up again. */
   revoked: boolean
+  /** A gateway's count of TAK events it has dropped as malformed, oversized or not taken. */
+  bridgeRejected: number
 }
 
 /** The mesh link: the harness's setting and how much is waiting to be sent. */
@@ -188,7 +190,7 @@ export function useNodePicture(): NodePicture {
       dirty = true
     }
     client.onPeer = (p) => {
-      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up, via: p.via, revoked: p.revoked })
+      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up, via: p.via, revoked: p.revoked, bridgeRejected: p.bridgeRejected })
       dirty = true
     }
     client.onStatus = (up) => {

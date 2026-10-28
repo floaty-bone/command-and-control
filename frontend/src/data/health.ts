@@ -39,6 +39,12 @@ const RANK: Record<Health, number> = { healthy: 0, warn: 1, fail: 2, offline: 3 
  * they said, which is all anyone has.
  */
 export function componentsOf(asset: Asset): Component[] {
+  const datalink: Component =
+    asset.link === 'offline'
+      ? { id: 'datalink', name: 'Datalink', health: 'offline', message: 'No contact' }
+      : { id: 'datalink', name: 'Datalink', health: 'healthy', message: '' }
+  // One from outside reports where it is and nothing about itself.
+  if (asset.source) return [datalink]
   const pct = Math.round(asset.battery)
   const battery: Component =
     asset.battery < BATTERY_FAIL
@@ -48,9 +54,7 @@ export function componentsOf(asset: Asset): Component[] {
         : { id: 'battery', name: 'Battery', health: 'healthy', message: '' }
   return [
     battery,
-    asset.link === 'offline'
-      ? { id: 'datalink', name: 'Datalink', health: 'offline', message: 'No contact' }
-      : { id: 'datalink', name: 'Datalink', health: 'healthy', message: '' },
+    datalink,
     sensorComponent(asset),
     { id: 'mobility', name: 'Mobility', health: 'healthy', message: '' },
   ]

@@ -173,6 +173,8 @@ message PeerEvent {
   string via = 4;
   // The CA has revoked it: nothing from it is taken. Never up again.
   bool revoked = 5;
+  // A gateway's count of events from outside it has dropped, as NodePresence.bridge_rejected.
+  uint32 bridge_rejected = 6;
 }
 
 // Hands the node a revocation list from the CA, which it takes up if newer and spreads to the

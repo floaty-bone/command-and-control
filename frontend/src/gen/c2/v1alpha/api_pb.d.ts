@@ -598,6 +598,13 @@ export declare type PeerEvent = Message<"c2.v1alpha.PeerEvent"> & {
    * @generated from field: bool revoked = 5;
    */
   revoked: boolean;
+
+  /**
+   * A gateway's count of events from outside it has dropped, as NodePresence.bridge_rejected.
+   *
+   * @generated from field: uint32 bridge_rejected = 6;
+   */
+  bridgeRejected: number;
 };
 
 /**

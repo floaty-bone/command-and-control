@@ -31,6 +31,11 @@ export interface Asset {
   link: Link
   /** Where an untasked aircraft circles: set the tick it runs out of orders, since it can't stop in the air. */
   anchor?: { lat: number; lon: number }
+  /**
+   * Where it came from when it isn't ours to run, such as "TAK" for a TAK user a gateway brings in.
+   * It tells us only where it is: it takes no orders, and has no battery or sensor we know of.
+   */
+  source?: string
 }
 
 // Cluster near Imlil, in the High Atlas south of Marrakech — all within ~1 km of each other.
@@ -47,6 +52,9 @@ export const INITIAL_ASSETS: Asset[] = [
 ]
 
 export const KIND_LABEL: Record<AssetKind, string> = { air: 'Air', sea: 'Sea', ground: 'Ground' }
+
+/** What an asset is, in a word or two: its kind, or "TAK user" for one from outside. */
+export const kindLabel = (a: Asset) => (a.source ? `${a.source} user` : KIND_LABEL[a.kind])
 export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idle: 'Idle', alert: 'Alert' }
 
 /**

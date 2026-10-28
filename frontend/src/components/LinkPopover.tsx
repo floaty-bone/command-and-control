@@ -75,8 +75,12 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
               <span>{p.id}</span>
               {/* The role its certificate gives it, not what it claims. */}
               <span className="link-popover__muted">{ROLE_LABEL[p.role] ?? p.role}</span>
-              <span className="link-popover__muted link-popover__status">
+              <span
+                className="link-popover__muted link-popover__status"
+                title={p.bridgeRejected > 0 ? 'TAK events dropped: malformed, oversized, or neither a position nor an edit' : undefined}
+              >
                 {p.revoked ? 'Revoked' : cut ? 'Cut off' : !p.up ? 'Unreachable' : p.via ? `Via ${p.via}` : 'Reachable'}
+                {p.bridgeRejected > 0 && ` · ${p.bridgeRejected} TAK dropped`}
               </span>
               {/* Cut one node off on its own, to split the mesh, and put it back. */}
               {!p.revoked && (

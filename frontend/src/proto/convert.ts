@@ -196,6 +196,8 @@ export function entityToAsset(e: Entity): Asset {
     sensorRange: e.sensors?.sensors[0]?.fieldOfView?.maxRangeM ?? 0,
     lastHeard: fromHlc(e.provenance?.sourceUpdateTime),
     link: e.health?.connectionStatus === ConnectionStatus.OFFLINE ? 'offline' : 'online',
+    // Brought in by a gateway's Cursor-on-Target bridge, as "<gateway>/cot".
+    ...(e.provenance?.integrationName.split('/').pop() === 'cot' ? { source: 'TAK' } : {}),
   }
 }
 

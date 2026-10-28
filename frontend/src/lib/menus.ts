@@ -28,6 +28,8 @@ export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task'; 
 const ZONE_KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
 
 export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): MenuItem[] {
+  // Nothing to order, so no menu: a heading over an empty list would offer what isn't there.
+  if (!catalogFor(asset).length) return []
   const items: MenuItem[] = [
     { heading: task ? 'Retask' : 'New Task' },
     ...catalogFor(asset).map<MenuItem>((type) => ({

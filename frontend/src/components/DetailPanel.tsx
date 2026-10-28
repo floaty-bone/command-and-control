@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { formatRuntime, KIND_LABEL, QUIET_S, runtimeS, type Asset } from '../data/assets'
+import { formatRuntime, kindLabel, QUIET_S, runtimeS, type Asset } from '../data/assets'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
 import { componentsOf, HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
@@ -47,6 +47,8 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
     ['Battery', offline ? `${Math.round(asset.battery)}%` : `${Math.round(asset.battery)}% · ${formatRuntime(runtimeS(asset))}`],
     ['Activity', activity(asset, task)],
   ]
+  // One from outside tells us where it is, not what it carries or what it's been told to do.
+  if (asset.source) rows.splice(4, 2, ['Source', asset.source])
   // The moment it stops reporting, everything above is last-known, and how old it is is the thing
   // to read first — a minute before the link formally times out, which is when it matters most.
   if (time - asset.lastHeard >= QUIET_S) rows.unshift(['Last heard', ago(time, asset.lastHeard), offline ? 'warn' : undefined])
@@ -73,7 +75,7 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
         <div className="inspector__title">
           <h2 className="inspector__name">{asset.callsign}</h2>
           <p className="inspector__sub">
-            {KIND_LABEL[asset.kind]} · {HEALTH_LABEL[healthOf(asset)]}
+            {kindLabel(asset)} · {HEALTH_LABEL[healthOf(asset)]}
           </p>
         </div>
       </div>
@@ -98,58 +100,63 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
           </div>
         ))}
       </dl>
-      <dl className="inspector__rows">
-        <div className="inspector__row">
-          <dt className="section-label">Sensors</dt>
-        </div>
-        {[sensorOf(asset)].map((s) => (
-          <div key={s.id} className="inspector__row">
-            <dt>{s.name}</dt>
-            <dd className={`mono${s.state === 'operational' ? '' : ' inspector__value--warn'}`}>
-              {s.state === 'off' ? SENSOR_STATE_LABEL.off : `${SENSOR_STATE_LABEL[s.state]} · ${(s.rangeM / 1000).toFixed(1)} km`}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <div className="inspector__actions">
-        {picking ? (
-          <button className="btn" onClick={onCancel}>
-            Cancel
-          </button>
-        ) : menu ? (
-          // The asset's catalog and nothing else: an order it can't carry out isn't offered.
-          <div className="order-menu" role="menu">
-            {catalogFor(asset).map((type) => (
-              <button
-                key={type}
-                role="menuitem"
-                className="order-menu__item"
-                onClick={() => {
-                  setMenu(false)
-                  onOrder(type)
-                }}
-              >
-                <TaskGlyph type={type} />
-                {TASK_DEFS[type].label}
-              </button>
+      {/* One from outside has no sensor we know of and takes no orders. */}
+      {!asset.source && (
+        <>
+          <dl className="inspector__rows">
+            <div className="inspector__row">
+              <dt className="section-label">Sensors</dt>
+            </div>
+            {[sensorOf(asset)].map((s) => (
+              <div key={s.id} className="inspector__row">
+                <dt>{s.name}</dt>
+                <dd className={`mono${s.state === 'operational' ? '' : ' inspector__value--warn'}`}>
+                  {s.state === 'off' ? SENSOR_STATE_LABEL.off : `${SENSOR_STATE_LABEL[s.state]} · ${(s.rangeM / 1000).toFixed(1)} km`}
+                </dd>
+              </div>
             ))}
-            <button className="btn btn--quiet" onClick={() => setMenu(false)}>
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <>
-            {task && !task.cancelRequested && (
-              <button className="btn" onClick={onStop}>
-                Stop
+          </dl>
+          <div className="inspector__actions">
+            {picking ? (
+              <button className="btn" onClick={onCancel}>
+                Cancel
               </button>
+            ) : menu ? (
+              // The asset's catalog and nothing else: an order it can't carry out isn't offered.
+              <div className="order-menu" role="menu">
+                {catalogFor(asset).map((type) => (
+                  <button
+                    key={type}
+                    role="menuitem"
+                    className="order-menu__item"
+                    onClick={() => {
+                      setMenu(false)
+                      onOrder(type)
+                    }}
+                  >
+                    <TaskGlyph type={type} />
+                    {TASK_DEFS[type].label}
+                  </button>
+                ))}
+                <button className="btn btn--quiet" onClick={() => setMenu(false)}>
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <>
+                {task && !task.cancelRequested && (
+                  <button className="btn" onClick={onStop}>
+                    Stop
+                  </button>
+                )}
+                <button className="btn btn--primary" onClick={() => setMenu(true)}>
+                  {task ? 'Retask' : 'New Task'}
+                </button>
+              </>
             )}
-            <button className="btn btn--primary" onClick={() => setMenu(true)}>
-              {task ? 'Retask' : 'New Task'}
-            </button>
-          </>
-        )}
-      </div>
+          </div>
+        </>
+      )}
     </aside>
   )
 }

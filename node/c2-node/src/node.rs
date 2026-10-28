@@ -124,6 +124,8 @@ pub struct Node {
     pub syncing: AtomicU32,
     /// Peer messages the mesh has dropped as malformed, oversized or forged.
     pub rejected: AtomicU32,
+    /// Events a bridge has dropped: malformed, oversized, or nothing it takes.
+    pub bridge_rejected: AtomicU32,
 }
 
 impl Node {
@@ -199,6 +201,7 @@ impl Node {
             oldest_queued_ms: AtomicU32::new(0),
             syncing: AtomicU32::new(0),
             rejected: AtomicU32::new(0),
+            bridge_rejected: AtomicU32::new(0),
         })
     }
 
@@ -1015,6 +1018,8 @@ pub struct PeerInfo {
     pub via: String,
     /// The CA has revoked it: nothing from it is taken.
     pub revoked: bool,
+    /// Events from outside it has dropped, if it is a gateway.
+    pub bridge_rejected: u32,
 }
 
 /// A durable record as anti-entropy sees it: what it is, how new, whose, and the record itself.

@@ -1,4 +1,4 @@
-import { KIND_LABEL, type Asset } from '../data/assets'
+import { kindLabel, type Asset } from '../data/assets'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import type { MenuTarget } from '../lib/menus'
 import './AssetPanel.css'
@@ -27,7 +27,7 @@ export default function AssetPanel({ assets, selectedId, onSelect, onMenu }: Pro
           <span className="row__main">
             <span className="row__name">{a.callsign}</span>
             <span className="row__meta">
-              {KIND_LABEL[a.kind]} · {HEALTH_LABEL[health]}
+              {kindLabel(a)} · {HEALTH_LABEL[health]}
             </span>
           </span>
           {/* A speed we aren't being told is worse than none, so an offline asset shows a dash. */}

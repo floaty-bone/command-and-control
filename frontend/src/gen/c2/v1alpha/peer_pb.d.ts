@@ -178,6 +178,14 @@ export declare type NodePresence = Message<"c2.v1alpha.NodePresence"> & {
    * @generated from field: c2.v1alpha.SignedCertificate certificate = 6;
    */
   certificate?: SignedCertificate | undefined;
+
+  /**
+   * Events from outside (Cursor-on-Target) a gateway has dropped since start as malformed,
+   * oversized, or neither a position nor an edit it takes.
+   *
+   * @generated from field: uint32 bridge_rejected = 7;
+   */
+  bridgeRejected: number;
 };
 
 /**

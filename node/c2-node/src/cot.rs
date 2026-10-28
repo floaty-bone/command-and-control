@@ -1,22 +1,33 @@
-//! Cursor-on-Target out (§11): a gateway shows the live picture to TAK clients (ATAK, WinTAK,
-//! iTAK) with no TAK server between. Every asset and track goes out as a CoT event: over TCP to
-//! each connected client, the whole picture at once and then every change, and optionally as
-//! situational awareness over UDP multicast every 5 s, which is what TAK clients on the same
-//! network listen for by default.
+//! Cursor-on-Target (§11): a gateway shows the live picture to TAK clients (ATAK, WinTAK, iTAK)
+//! with no TAK server between, and takes their positions and edits back. Every asset and track
+//! goes out as a CoT event: over TCP to each connected client, the whole picture at once and then
+//! every change, and optionally as situational awareness over UDP multicast every 5 s, which is
+//! what TAK clients on the same network listen for by default.
+//!
+//! What a client sends on the same connection is untrusted (§10). Its own position becomes a
+//! friendly asset the gateway owns; a new affiliation for one of our entities becomes a
+//! disposition override. Everything else is dropped and counted.
 //!
 //! Zones aren't sent yet; CoT shapes are a later step.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use prost_types::Timestamp;
+use quick_xml::XmlVersion;
+use quick_xml::events::Event as Xml;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::node::{Event, Node};
-use crate::pb::{Disposition, Entity, Environment, PlatformType, Template};
+use crate::pb::client_message::Body as Request;
+use crate::pb::{
+    Aliases, ClientRole, Disposition, Entity, Environment, Location, MilView, Ontology,
+    OverrideEntity, PlatformType, Position, PublishEntity, Template,
+};
 use crate::store::ChangeKind;
 
 /// TAK's default port for streaming CoT over TCP.
@@ -26,8 +37,22 @@ pub const MULTICAST: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 2, 3, 1), 6969);
 const SA_EVERY: Duration = Duration::from_secs(5);
 /// How long a TAK client keeps showing something that carries no expiry of its own.
 const STALE_MS: i64 = 60_000;
-/// What a bridge stamps on entities it brings in. A bridge never sends those back out.
+/// The client name a bridge publishes under, so what it brings in carries `<node>/cot` as its
+/// provenance. A bridge never sends those back out.
 pub const INTEGRATION: &str = "cot";
+/// The largest event read from a client; a longer one is dropped unread.
+pub const MAX_EVENT: usize = 64 * 1024;
+/// How long a TAK user stays on the map after their own report says it is stale.
+const TAK_GRACE_MS: i64 = 120_000;
+/// What a TAK user becomes on our side: `tak-<uid>`.
+pub const TAK_PREFIX: &str = "tak-";
+
+/// Whether `e` came in over CoT, from this gateway or any other.
+fn bridged(e: &Entity) -> bool {
+    e.provenance
+        .as_ref()
+        .is_some_and(|p| p.integration_name.rsplit('/').next() == Some(INTEGRATION))
+}
 
 /// The CoT type for an asset or track, such as `a-f-A-M-F-Q` for a friendly UAV or `a-h-G` for a
 /// hostile ground track. None for anything else, which isn't sent.
@@ -37,15 +62,7 @@ pub fn cot_type(e: &Entity) -> Option<String> {
         return None;
     }
     let view = e.mil_view.unwrap_or_default();
-    let affiliation = match view.disposition() {
-        Disposition::Friendly => "f",
-        Disposition::AssumedFriendly => "a",
-        Disposition::Hostile => "h",
-        Disposition::Suspicious => "s",
-        Disposition::Neutral => "n",
-        Disposition::Pending => "p",
-        Disposition::Unknown | Disposition::Unspecified => "u",
-    };
+    let affiliation = affiliation(view.disposition());
     let platform = ontology.platform_type();
     let dimension = match view.environment() {
         Environment::Air => "A",
@@ -68,14 +85,42 @@ pub fn cot_type(e: &Entity) -> Option<String> {
     Some(format!("a-{affiliation}-{dimension}{function}"))
 }
 
+/// The affiliation letter CoT gives a disposition: the second part of `a-h-G`.
+fn affiliation(d: Disposition) -> &'static str {
+    match d {
+        Disposition::Friendly => "f",
+        Disposition::AssumedFriendly => "a",
+        Disposition::Hostile => "h",
+        Disposition::Suspicious => "s",
+        Disposition::Neutral => "n",
+        Disposition::Pending => "p",
+        Disposition::Unknown | Disposition::Unspecified => "u",
+    }
+}
+
+/// The disposition an affiliation letter stands for. TAK's exercise letters, joker and faker,
+/// are hostile in all but name.
+fn disposition(letter: &str) -> Option<Disposition> {
+    Some(match letter {
+        "f" => Disposition::Friendly,
+        "a" => Disposition::AssumedFriendly,
+        "h" | "j" | "k" => Disposition::Hostile,
+        "s" => Disposition::Suspicious,
+        "n" => Disposition::Neutral,
+        "p" => Disposition::Pending,
+        "u" => Disposition::Unknown,
+        _ => return None,
+    })
+}
+
 /// The CoT event for `e` as of `now_ms`, or None if it isn't an asset or track, has no position,
 /// or came in over CoT. An entity that is gone goes out already stale, so clients drop it at once.
 pub fn event(e: &Entity, now_ms: i64) -> Option<String> {
     let kind = cot_type(e)?;
-    let provenance = e.provenance.clone().unwrap_or_default();
-    if provenance.integration_name == INTEGRATION {
+    if bridged(e) {
         return None;
     }
+    let provenance = e.provenance.clone().unwrap_or_default();
     let location = e.location.as_ref()?;
     let p = location.position.as_ref()?;
     let start = provenance
@@ -144,6 +189,252 @@ fn escape(s: &str) -> String {
     out
 }
 
+/// What the bridge reads from an event a client sends: who, what, where and how it moves.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Report {
+    pub uid: String,
+    pub kind: String,
+    pub stale_ms: Option<i64>,
+    pub lat: f64,
+    pub lon: f64,
+    pub hae: f64,
+    pub callsign: String,
+    pub course: f64,
+    pub speed: f64,
+}
+
+/// Reads one event. None unless it is well-formed CoT: UTF-8 XML with an `event` root that has a
+/// sensible uid and type, and a point on the Earth.
+pub fn parse(xml: &[u8]) -> Option<Report> {
+    let text = std::str::from_utf8(xml).ok()?;
+    let mut reader = quick_xml::Reader::from_str(text);
+    let mut r = Report::default();
+    let (mut root, mut point) = (false, false);
+    loop {
+        let e = match reader.read_event().ok()? {
+            Xml::Start(e) | Xml::Empty(e) => e,
+            Xml::Eof => break,
+            _ => continue,
+        };
+        let mut attrs = Vec::new();
+        for a in e.attributes() {
+            let a = a.ok()?;
+            let value = a.normalized_value(XmlVersion::Implicit1_0).ok()?;
+            attrs.push((a.key.as_ref().to_string(), value.into_owned()));
+        }
+        let get = |name: &str| {
+            attrs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        let num = |name: &str| get(name).and_then(|v| v.parse::<f64>().ok());
+        match e.name().as_ref() {
+            "event" if !root => {
+                root = true;
+                r.uid = get("uid")?.to_string();
+                r.kind = get("type")?.to_string();
+                r.stale_ms = get("stale").and_then(parse_iso);
+            }
+            _ if !root => return None,
+            "point" => {
+                point = true;
+                r.lat = num("lat")?;
+                r.lon = num("lon")?;
+                r.hae = num("hae").filter(|h| h.abs() < 1e6).unwrap_or(0.0);
+            }
+            "contact" => r.callsign = get("callsign").unwrap_or("").to_string(),
+            "track" => {
+                r.course = num("course").unwrap_or(0.0);
+                r.speed = num("speed").unwrap_or(0.0);
+            }
+            _ => {}
+        }
+    }
+    let sane = |s: &str, max: usize| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control);
+    let placed = r.lat.abs() <= 90.0 && r.lon.abs() <= 180.0;
+    (sane(&r.uid, 128) && sane(&r.kind, 64) && point && placed).then_some(r)
+}
+
+/// `2026-10-28T14:05:10.123Z` as milliseconds.
+fn parse_iso(s: &str) -> Option<i64> {
+    let t = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()?;
+    i64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
+/// What an event from a client comes to.
+#[derive(Debug, PartialEq)]
+pub enum Inbound {
+    /// The client's own position: a friendly asset to publish.
+    Position(Entity),
+    /// A new affiliation for one of our entities.
+    Classify {
+        entity_id: String,
+        disposition: Disposition,
+    },
+    /// A keep-alive, or one of ours sent back as it is.
+    Nothing,
+}
+
+/// What `r` means, given `ours`, the entity it names if we hold one. An error is a reason to drop
+/// it: anything that is neither a TAK user's position nor an edit of ours.
+pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &'static str> {
+    // The protocol's own, such as the `t-x-c-t` ping.
+    if r.kind.starts_with("t-x-") {
+        return Ok(Inbound::Nothing);
+    }
+    let letter = r
+        .kind
+        .strip_prefix("a-")
+        .and_then(|rest| rest.split('-').next())
+        .ok_or("not a position report")?;
+    if let Some(e) = ours {
+        if bridged(e) {
+            return Err("one of the bridge's own");
+        }
+        // Only the affiliation is taken: a client can't move, rename or retype what isn't its.
+        let to = disposition(letter).ok_or("unknown affiliation")?;
+        let held = e.mil_view.unwrap_or_default().disposition();
+        if disposition(affiliation(held)) == Some(to) {
+            return Ok(Inbound::Nothing);
+        }
+        return Ok(Inbound::Classify {
+            entity_id: e.entity_id.clone(),
+            disposition: to,
+        });
+    }
+    // A TAK user's own report is a friendly ground unit, `a-f-G-U-C` and its refinements.
+    if !r.kind.starts_with("a-f-G-U-C") {
+        return Err("not a TAK user's position, nor one of ours");
+    }
+    let stale = r.stale_ms.unwrap_or(now_ms + STALE_MS).max(now_ms) + TAK_GRACE_MS;
+    let name = if r.callsign.is_empty() { &r.uid } else { &r.callsign };
+    Ok(Inbound::Position(Entity {
+        entity_id: format!("{TAK_PREFIX}{}", r.uid),
+        is_live: true,
+        expiry_time: Some(Timestamp {
+            seconds: stale.div_euclid(1000),
+            nanos: (stale.rem_euclid(1000) * 1_000_000) as i32,
+        }),
+        ontology: Some(Ontology {
+            template: Template::Asset as i32,
+            platform_type: PlatformType::Person as i32,
+            ..Default::default()
+        }),
+        aliases: Some(Aliases {
+            name: name.chars().take(64).collect(),
+        }),
+        mil_view: Some(MilView {
+            disposition: Disposition::Friendly as i32,
+            environment: Environment::Land as i32,
+        }),
+        location: Some(Location {
+            position: Some(Position {
+                lat_deg: r.lat,
+                lon_deg: r.lon,
+                alt_hae_m: r.hae,
+            }),
+            heading_deg: if r.course.is_finite() { r.course.rem_euclid(360.0) } else { 0.0 },
+            speed_mps: if r.speed.is_finite() { r.speed.max(0.0) } else { 0.0 },
+        }),
+        ..Default::default()
+    }))
+}
+
+/// A piece of a client's stream: one event, or one too long to read.
+#[derive(Debug, PartialEq)]
+pub enum Frame {
+    Event(Vec<u8>),
+    Oversized,
+}
+
+/// Splits a client's byte stream into events, each ending at its `</event>`. An event that runs
+/// past `MAX_EVENT` is reported once and skipped to its end, without being held.
+#[derive(Default)]
+pub struct Framer {
+    buf: Vec<u8>,
+    skipping: bool,
+}
+
+impl Framer {
+    const END: &[u8] = b"</event>";
+
+    pub fn push(&mut self, data: &[u8]) -> Vec<Frame> {
+        self.buf.extend_from_slice(data);
+        let mut out = Vec::new();
+        while let Some(at) = self.buf.windows(Self::END.len()).position(|w| w == Self::END) {
+            let event: Vec<u8> = self.buf.drain(..at + Self::END.len()).collect();
+            if std::mem::take(&mut self.skipping) {
+                continue;
+            }
+            out.push(match event.len() > MAX_EVENT {
+                true => Frame::Oversized,
+                false => Frame::Event(event),
+            });
+        }
+        if self.buf.len() > MAX_EVENT {
+            if !std::mem::replace(&mut self.skipping, true) {
+                out.push(Frame::Oversized);
+            }
+            // Keep only what could be the start of the closing tag.
+            let keep = Self::END.len() - 1;
+            self.buf.drain(..self.buf.len() - keep);
+        }
+        out
+    }
+}
+
+/// Acts on one piece of a client's stream. `who` is the client's callsign once it has reported
+/// its own position, which is how its edits are audited.
+async fn receive(node: &Node, frame: Frame, who: &mut String) {
+    let report = match frame {
+        Frame::Event(bytes) => parse(&bytes),
+        Frame::Oversized => None,
+    };
+    let Some(r) = report else {
+        return dropped(node, "", "malformed or oversized");
+    };
+    let ours = node.state.lock().await.store.get(&r.uid);
+    let done = match take(&r, ours.as_ref(), Node::now_ms()) {
+        Ok(Inbound::Nothing) => return,
+        Ok(Inbound::Position(e)) => {
+            if !r.callsign.is_empty() {
+                *who = r.callsign.chars().filter(|c| *c != '/').take(64).collect();
+            }
+            let owner = format!("{}/{INTEGRATION}", node.node_id);
+            let publish = Request::PublishEntity(PublishEntity { entity: Some(e) });
+            node.apply_here(ClientRole::Workload, &owner, publish).await
+        }
+        Ok(Inbound::Classify { entity_id, disposition }) => {
+            // Applied here as the gateway's own, which its certificate lets it share (§11).
+            let by = format!("{}/{INTEGRATION}:{who}", node.node_id);
+            let value = Entity {
+                mil_view: Some(MilView {
+                    disposition: disposition as i32,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let correct = Request::OverrideEntity(OverrideEntity {
+                entity_id,
+                field_path: "mil_view.disposition".into(),
+                value: Some(value),
+            });
+            node.apply_here(ClientRole::Operator, &by, correct).await
+        }
+        Err(why) => Err(why.to_string()),
+    };
+    if let Err(why) = done {
+        dropped(node, &r.uid, &why);
+    }
+}
+
+/// Counts an event dropped, where operators see it.
+fn dropped(node: &Node, uid: &str, why: &str) {
+    node.bridge_rejected.fetch_add(1, Ordering::Relaxed);
+    tracing::debug!(uid, why, "CoT event dropped");
+}
+
 /// Serves CoT on `listener`: every client gets the picture, then each change as it happens.
 pub async fn serve(listener: TcpListener, node: Arc<Node>) {
     loop {
@@ -162,8 +453,10 @@ async fn client(socket: TcpStream, peer: SocketAddr, node: Arc<Node>) {
     let (mut read, mut write) = socket.into_split();
     let mut events = node.events.subscribe();
     let mut out = picture(&node).await;
-    // What a client sends is read and set aside for now, so its pings never back up.
     let mut buf = vec![0u8; 16 * 1024];
+    let mut framer = Framer::default();
+    // Until the client reports its own position and callsign, its edits go down to its address.
+    let mut who = peer.to_string();
     loop {
         if !out.is_empty() {
             if write.write_all(out.as_bytes()).await.is_err() {
@@ -186,7 +479,11 @@ async fn client(socket: TcpStream, peer: SocketAddr, node: Arc<Node>) {
             },
             n = read.read(&mut buf) => match n {
                 Ok(0) | Err(_) => break,
-                Ok(_) => {}
+                Ok(n) => {
+                    for frame in framer.push(&buf[..n]) {
+                        receive(&node, frame, &mut who).await;
+                    }
+                }
             },
         }
     }
@@ -330,10 +627,112 @@ mod tests {
         let xml = event(&e, NOW).unwrap();
         assert!(xml.contains("callsign=\"A&amp;B &quot;&lt;x&gt;&quot;\""), "{xml}");
 
-        e.provenance.as_mut().unwrap().integration_name = INTEGRATION.into();
+        e.provenance.as_mut().unwrap().integration_name = "gw-1/cot".into();
         assert_eq!(event(&e, NOW), None);
         e.provenance = None;
         e.location = None;
         assert_eq!(event(&e, NOW), None, "no position, nothing to show");
+    }
+
+    /// What ATAK sends as its own position, trimmed of nothing.
+    const SA: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><event version="2.0" uid="ANDROID-589520ccfcd20f01" type="a-f-G-U-C" time="2026-10-28T14:05:09.000Z" start="2026-10-28T14:05:09.000Z" stale="2026-10-28T14:11:24.000Z" how="h-e"><point lat="31.0612345" lon="-7.9012345" hae="1520.3" ce="9999999.0" le="9999999.0"/><detail><takv os="34" version="4.10.0" device="GOOGLE PIXEL 8" platform="ATAK-CIV"/><contact endpoint="*:-1:stcp" callsign="VIPER"/><uid Droid="VIPER"/><__group role="Team Member" name="Cyan"/><status battery="88"/><track course="45.0" speed="1.4"/></detail></event>"#;
+
+    #[test]
+    fn a_tak_report_is_read() {
+        let r = parse(SA.as_bytes()).unwrap();
+        assert_eq!(r.uid, "ANDROID-589520ccfcd20f01");
+        assert_eq!(r.kind, "a-f-G-U-C");
+        assert_eq!(r.callsign, "VIPER");
+        assert_eq!((r.lat, r.lon, r.hae), (31.0612345, -7.9012345, 1520.3));
+        assert_eq!((r.course, r.speed), (45.0, 1.4));
+        assert_eq!(r.stale_ms, Some(1_793_196_684_000));
+
+        for bad in [
+            "not xml at all</event>".to_string(),
+            SA.replace("<point lat=\"31.0612345\"", "<point lat=\"131.0\""),
+            SA.replace("<event version", "<evil version").replace("</event>", "</evil>"),
+            SA.replace(" uid=\"ANDROID-589520ccfcd20f01\"", ""),
+            SA.replace("<point", "<pointless").replace("hae=", "x="),
+            SA.replace("callsign=\"VIPER\"", "callsign=\"VIPER"),
+        ] {
+            assert_eq!(parse(bad.as_bytes()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_tak_user_becomes_a_friendly_asset() {
+        let r = parse(SA.as_bytes()).unwrap();
+        let Ok(Inbound::Position(e)) = take(&r, None, NOW) else {
+            panic!("a position");
+        };
+        assert_eq!(e.entity_id, "tak-ANDROID-589520ccfcd20f01");
+        assert_eq!(e.aliases.unwrap().name, "VIPER");
+        assert_eq!(e.ontology.unwrap().template(), Template::Asset);
+        assert_eq!(e.mil_view.unwrap().disposition(), Disposition::Friendly);
+        // Two minutes past its own stale.
+        assert_eq!(ms(e.expiry_time.as_ref().unwrap()), 1_793_196_684_000 + 120_000);
+
+        // Somebody else's marker on an unknown uid is nothing we take.
+        let hostile = Report { kind: "a-h-G".into(), ..r.clone() };
+        assert!(take(&hostile, None, NOW).is_err());
+        let ping = Report { kind: "t-x-c-t".into(), ..r };
+        assert_eq!(take(&ping, None, NOW), Ok(Inbound::Nothing));
+    }
+
+    #[test]
+    fn an_edit_of_ours_changes_its_disposition_and_nothing_else() {
+        let ours = entity(Template::Track, PlatformType::Car, Disposition::Unknown);
+        let r = Report {
+            uid: "trk-1".into(),
+            kind: "a-h-G-E-V".into(),
+            lat: 10.0,
+            lon: 10.0,
+            callsign: "RENAMED".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            take(&r, Some(&ours), NOW),
+            Ok(Inbound::Classify {
+                entity_id: "trk-1".into(),
+                disposition: Disposition::Hostile,
+            })
+        );
+        // Ours sent back as we sent it doesn't echo.
+        let back = Report { kind: "a-u-G-E-V".into(), ..r.clone() };
+        assert_eq!(take(&back, Some(&ours), NOW), Ok(Inbound::Nothing));
+        let mut unset = ours.clone();
+        unset.mil_view = None;
+        assert_eq!(take(&back, Some(&unset), NOW), Ok(Inbound::Nothing));
+
+        let odd = Report { kind: "a-x-G".into(), ..r.clone() };
+        assert!(take(&odd, Some(&ours), NOW).is_err());
+        let mut tak = ours;
+        tak.provenance.as_mut().unwrap().integration_name = "gw-1/cot".into();
+        assert!(take(&r, Some(&tak), NOW).is_err(), "a TAK user's own asset isn't edited");
+    }
+
+    #[test]
+    fn the_stream_splits_into_events_and_skips_oversized_ones() {
+        let mut f = Framer::default();
+        let two = format!("{SA}
+{SA}");
+        let (a, b) = two.as_bytes().split_at(100);
+        assert_eq!(f.push(a), []);
+        let frames = f.push(b);
+        assert_eq!(frames.len(), 2);
+        assert!(matches!(&frames[1], Frame::Event(e) if e.ends_with(b"</event>")));
+
+        // An event that never ends within the limit is reported once, then skipped to its end.
+        let mut long = String::from("<event uid=\"x\" type=\"a-f-G\"><detail><remarks>");
+        long.push_str(&"x".repeat(MAX_EVENT));
+        let mut frames = Vec::new();
+        for chunk in long.as_bytes().chunks(16 * 1024) {
+            frames.extend(f.push(chunk));
+        }
+        assert_eq!(frames, [Frame::Oversized]);
+        assert!(f.buf.len() < 16, "nothing of it is kept");
+        let frames = f.push(format!("more</remarks></detail></event>{SA}").as_bytes());
+        assert_eq!(frames.len(), 1, "only the next event");
+        assert!(matches!(&frames[0], Frame::Event(e) if parse(e).is_some()));
     }
 }

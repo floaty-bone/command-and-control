@@ -186,7 +186,7 @@ began publishing. It is always ops-1, the node the other three dial, and no CoT 
 afterwards:* a data race in Zenoh's TLS link (`zenoh-link-tls`), now patched in `node/vendor`; see **Known issues**
 in `PROGRESS.md`. It was also the exit seen in steps 1 and 2.
 
-### Step 5 — Cursor-on-Target in
+### Step 5 — Cursor-on-Target in ✅
 
 - The same TCP connection reads CoT from the client. A client's own SA (`a-f-G-U-C` with its uid) becomes a
   friendly asset `tak-<uid>` owned by the gateway, expiring 2 minutes after the event's `stale`. A CoT event for one
@@ -198,6 +198,28 @@ in `PROGRESS.md`. It was also the exit seen in steps 1 and 2.
 *Visible:* a TAK user appears on our map as a friendly marker labelled with their callsign, and their "hostile" mark
 turns our track red for every operator. Test: an edit can't change anything but disposition; an event over 64 KiB is
 dropped unread; our own entities sent back by the client don't echo.
+
+*As built:* `src/cot.rs`. A `Framer` cuts the client's stream at each `</event>`; one that runs past 64 KiB is
+reported once and skipped to its end without being held. `parse` reads it with `quick-xml` and takes it only if it
+is UTF-8 with an `event` root, a uid (≤128 chars) and type (≤64) with no control characters, and a point on the
+Earth. `take` then decides, with no I/O: a `t-x-…` ping is nothing; a uid we hold becomes a disposition override if
+its affiliation letter differs (joker and faker read as hostile) and nothing if it matches, which is the echo rule;
+an unknown uid of type `a-f-G-U-C…` is a TAK user, published as asset `tak-<uid>` (person, friendly, land, named by
+callsign, expiring two minutes past its own `stale`) under owner `gw-1/cot`; anything else is dropped, as is an edit
+of a TAK user's own asset. The override is applied as the gateway's, with provenance `gw-1/cot:<callsign>`, the
+callsign being the client's own from its last position report (its address until then), so the audit names the TAK
+user; the mesh already took corrections from gateways. The loop rule now matches any `<node>/cot` provenance.
+Drops are counted in `Node::bridge_rejected`, carried in the gateway's presence (`NodePresence.bridge_rejected`) and
+`PeerEvent`, and shown on the gateway's row of the link popover as "2 TAK dropped". In the browser an asset whose
+provenance is `…/cot` has `source: 'TAK'`: "TAK user" in place of its kind, a Source row instead of battery and
+activity, Datalink as its only health component, no sensor or field of view, and no orders, so no right-click menu
+and it is never offered to investigate or engage. `examples/tak_client.rs` walks VIPER in a circle and marks the
+first track that is neither friendly nor hostile. Tests: four more in `cot.rs` (an ATAK report read, and broken ones
+refused; a TAK user becomes an asset; an edit changes disposition only and an echo nothing; the framer) and
+`tests/cot.rs`, a client that reports itself, reclassifies a track from a wrong place under a wrong name, sends it
+back unchanged and an oversized event, and keeps going. Live: with the demo and `tak_client`, VIPER appeared in the
+Assets list and on the map, TRK-001 turned hostile in the browser on ops-1, and two malformed events showed as
+"2 TAK dropped" on gw-1's row. Not checked against a real TAK client, since none is installed here.
 
 ### Step 6 — The Lattice adapter
 

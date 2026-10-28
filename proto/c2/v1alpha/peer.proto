@@ -53,6 +53,9 @@ message NodePresence {
   uint32 position_interval_ms = 5;
   // This node's certificate. Peers ignore a node whose certificate doesn't check out.
   SignedCertificate certificate = 6;
+  // Events from outside (Cursor-on-Target) a gateway has dropped since start as malformed,
+  // oversized, or neither a position nor an edit it takes.
+  uint32 bridge_rejected = 7;
 }
 
 // An entity as its owner published it, before corrections. `owner` is "<node>/<client>".

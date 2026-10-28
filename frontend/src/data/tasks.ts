@@ -46,14 +46,15 @@ export const TASK_DEFS: Record<
 const TASK_TYPES = Object.keys(TASK_DEFS) as TaskType[]
 
 /** The asset's task catalog — Lattice's `taskCatalog`: the only orders it can be given. */
-export const catalogFor = (asset: Asset) => TASK_TYPES.filter((t) => TASK_DEFS[t].kinds.includes(asset.kind))
+export const catalogFor = (asset: Asset) =>
+  asset.source ? [] : TASK_TYPES.filter((t) => TASK_DEFS[t].kinds.includes(asset.kind))
 
 /** How wide an ordered orbit is. One per kind, with no form: only aircraft orbit, and the operator picks where. */
 export const ORBIT_RADIUS_M: Partial<Record<AssetKind, number>> = { air: 800 }
 
 /** Whether an asset can be sent to investigate a track: ground vehicles can't reach an airborne one. */
 export const canInvestigate = (asset: Asset, track: Track) =>
-  TASK_DEFS.investigate.kinds.includes(asset.kind) && (asset.kind === 'air' || !isAirborne(track.platform))
+  catalogFor(asset).includes('investigate') && (asset.kind === 'air' || !isAirborne(track.platform))
 
 /**
  * A lawnmower pattern over a zone: east-west legs `spacingM` apart, each clipped to where the zone

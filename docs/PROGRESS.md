@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 6, gateway and bridges, step 5: Cursor-on-Target in (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
+**Now:** Node core phase 6, gateway and bridges, step 6: the Lattice adapter (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
 
 ### Running it
 
@@ -33,7 +33,8 @@ DuckDB queries it in place, such as `select entity_id, count(*) from 'history/gw
 
 The gateway serves the picture to TAK clients as Cursor-on-Target on TCP 8087: point ATAK, WinTAK or iTAK at
 `127.0.0.1:8087` (or the machine's address), or run `cargo run --example tak_listen` in `node/` to print what they
-would get. `--cot-multicast` also sends it to TAK's default multicast group every 5 s.
+would get. `--cot-multicast` also sends it to TAK's default multicast group every 5 s. TAK clients report back on
+the same connection: `cargo run --example tak_client` plays one, VIPER, walking a circle and marking a track hostile.
 
 `npm run sim:partition -- --three` cuts ops-2 off, edits the same zone from both operators, reconnects, and checks all
 three nodes agree (`C2_OPS2_URL` points it at ops-2).
@@ -75,8 +76,8 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 | 1 | A gateway joins the mesh | ✅ | `aa66287` |
 | 2 | History in Parquet | ✅ | `a57c456` |
 | 3 | Trails on the map | ✅ | `1bef829` |
-| 4 | Cursor-on-Target out | ✅ | |
-| 5 | Cursor-on-Target in | | |
+| 4 | Cursor-on-Target out | ✅ | `ad6b71f` |
+| 5 | Cursor-on-Target in | ✅ | |
 | 6 | The Lattice adapter | | |
 
 ## Node core, phase 5 — Security ✅

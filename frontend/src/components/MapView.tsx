@@ -641,7 +641,7 @@ export default function MapView({
           selected: a.id === selectedId,
           fovX: groundWin?.x ?? x,
           fovY: groundWin?.y ?? y,
-          rangePx: metersPerPixel > 0 && !quiet ? sensor.rangeM / metersPerPixel : 0,
+          rangePx: metersPerPixel > 0 && !quiet && !a.source ? sensor.rangeM / metersPerPixel : 0,
           halfAngleDeg: sensor.halfAngleDeg,
           dim: sensor.state === 'degraded',
           squash,

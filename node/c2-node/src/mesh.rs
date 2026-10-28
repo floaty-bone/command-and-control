@@ -67,6 +67,8 @@ struct Peer {
     interval_ms: u32,
     /// The CA has revoked it.
     revoked: bool,
+    /// Events from outside it has dropped, if it is a gateway.
+    bridge_rejected: u32,
     /// The key its certificate vouches for; every message from it must be signed by this.
     key: VerifyingKey,
 }
@@ -78,6 +80,7 @@ impl Peer {
             up: self.up,
             via: self.via.clone(),
             revoked: self.revoked,
+            bridge_rejected: self.bridge_rejected,
         }
     }
 }
@@ -858,6 +861,7 @@ impl Mesh {
             zid: self.session.zid().to_string(),
             links,
             position_interval_ms: self.outbox.interval().as_millis() as u32,
+            bridge_rejected: self.node.bridge_rejected.load(Ordering::Relaxed),
         };
         let rest = format!("node/{}", self.node.node_id);
         self.send(&rest, PeerBody::Presence(presence)).await;
@@ -930,7 +934,7 @@ impl Mesh {
         let Some((role, key)) = self.certified(origin, presence.certificate.as_ref()).await else {
             return;
         };
-        let came_up = {
+        let (came_up, counted) = {
             let mut peers = self.peers.lock().await;
             let peer = peers.entry(origin.to_string()).or_insert_with(|| Peer {
                 role: role.clone(),
@@ -941,6 +945,7 @@ impl Mesh {
                 via: String::new(),
                 interval_ms: 0,
                 revoked: false,
+                bridge_rejected: 0,
                 key,
             });
             peer.last_heard = Instant::now();
@@ -949,20 +954,22 @@ impl Mesh {
             peer.zid = presence.zid;
             peer.links = presence.links;
             peer.interval_ms = presence.position_interval_ms;
+            let counted = peer.bridge_rejected != presence.bridge_rejected;
+            peer.bridge_rejected = presence.bridge_rejected;
             let came_up = !peer.up;
             peer.up = true;
             if came_up {
                 tracing::info!(peer = %origin, role = %peer.role, "peer up");
             }
-            came_up
+            (came_up, counted)
         };
         let changed = self.route().await;
-        if came_up {
+        if came_up || counted {
             let info = self.peers.lock().await[origin].info();
             self.node.peer_changed(origin, info).await;
         }
         for (id, info) in changed {
-            if !(came_up && id == origin) {
+            if !((came_up || counted) && id == origin) {
                 self.node.peer_changed(&id, info).await;
             }
         }
