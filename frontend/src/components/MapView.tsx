@@ -123,8 +123,23 @@ interface Props {
   onDrawn: (shape: ZoneShape) => void
   onCancelDraw: () => void
   mapStyle: MapStyle
+  /** Where the selected asset or track has been, drawn faintly under it; null for none. */
+  trail?: MapTrail | null
   ref?: Ref<MapHandle>
 }
+
+export interface MapTrail {
+  /** Oldest first; `alt` is true metres, used for what flies. */
+  points: { lat: number; lon: number; alt: number }[]
+  color: number
+  /** Drawn on the terrain rather than at its altitude: ground vehicles and ground contacts. */
+  onGround: boolean
+}
+
+/** The trail sits this many true metres off the ground, clear of z-fighting with it. */
+const TRAIL_LIFT_M = 8
+// Kept out of the literal: Cesium honours it on polylines, but its typings don't list it there.
+const NO_DEPTH_TEST = { disableDepthTestDistance: Number.POSITIVE_INFINITY }
 
 // High Atlas, around Imlil (south of Marrakech, Morocco).
 const HOME = Rectangle.fromDegrees(-8.2, 30.85, -7.6, 31.25)
@@ -225,6 +240,7 @@ export default function MapView({
   onDrawn,
   onCancelDraw,
   mapStyle,
+  trail = null,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -236,6 +252,8 @@ export default function MapView({
   /** Shows or hides the terrain style's ground detail (names, roads, built-up areas). */
   const detailRef = useRef<((on: boolean) => void) | null>(null)
   const groundRef = useRef<Material | null>(null)
+  /** The drawn ground height at a point, once the viewer is up, for what is placed outside it. */
+  const groundAtRef = useRef<GroundHeight | null>(null)
   /** The zone being drawn, as the coordinate panel reads it; null when nothing is being drawn. */
   const [draft, setDraft] = useState<DraftState | null>(null)
   // While choosing an objective: the zone rule the point under the cursor would break, if any.
@@ -396,6 +414,7 @@ export default function MapView({
       const h = terrain.heightAt(lat, lon)
       return h === undefined ? undefined : h * EXAGGERATION
     }
+    groundAtRef.current = groundAt
     // Cesium asks the globe for heights itself too: the ground under the camera on every frame the
     // camera moves, and again whenever an entity changes. Each of those was the same multi-
     // millisecond mesh ray-cast; answering from the heightmaps gives the same height for free.
@@ -1782,6 +1801,36 @@ export default function MapView({
       stopWarming()
     }
   }, [mapStyle])
+
+  // The selected asset's or track's trail: a hairline in its colour, faint, so it reads as where it
+  // has been rather than as a route. Ground trails follow the terrain as sampled now.
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    const existing = viewer.entities.getById('trail')
+    if (!trail || trail.points.length < 2) {
+      if (existing) viewer.entities.remove(existing)
+      viewer.scene.requestRender()
+      return
+    }
+    const groundAt = groundAtRef.current
+    const positions = trail.points.map((p) => {
+      const ground = trail.onGround ? groundAt?.(p.lat, p.lon) : undefined
+      const height = ground !== undefined ? ground + TRAIL_LIFT_M * EXAGGERATION : p.alt * EXAGGERATION
+      return Cartesian3.fromDegrees(p.lon, p.lat, height)
+    })
+    const material = new ColorMaterialProperty(cesiumColor(trail.color).withAlpha(0.55))
+    if (existing?.polyline) {
+      existing.polyline.positions = positions as never
+      existing.polyline.material = material
+    } else {
+      viewer.entities.add({
+        id: 'trail',
+        polyline: { positions, width: 1.5, material, arcType: ArcType.NONE, ...NO_DEPTH_TEST },
+      })
+    }
+    viewer.scene.requestRender()
+  }, [trail])
 
   // Start or end drawing with the mode; switching shape starts the draft over.
   useEffect(() => {

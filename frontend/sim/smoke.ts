@@ -16,7 +16,8 @@ import { zoneToEntity } from '../src/proto/convert'
 /**
  * Checks a running node and simulation from the outside, as an operator would: with `c2-node` and
  * `npm run sim` running, `npm run sim:smoke` connects, gives orders, classifies and acknowledges,
- * and checks the picture answers. `--long` adds the offline check, which takes up to four minutes.
+ * and checks the picture answers, and a gateway's history when one is up. `--long` adds the
+ * offline check, which takes up to four minutes.
  */
 
 declare const process: { env: Record<string, string | undefined>; argv: string[]; exit(code?: number): never }
@@ -72,6 +73,7 @@ const connection = (e: Entity | undefined) => e?.health?.connectionStatus
 
 let step = 0
 const pass = (what: string) => console.log(`ok ${++step}  ${what}`)
+const skip = (why: string) => console.log(`skip ${++step}  ${why}`)
 
 async function main() {
   await client.connect()
@@ -132,7 +134,7 @@ async function main() {
     if (!alerts.get(open.alertId)?.acknowledged) throw new Error(`alert ${open.alertId} lost its acknowledgement`)
     pass(`alert ${open.alertId} stayed acknowledged`)
   } else {
-    console.log('skip 5  no active unacknowledged alert to acknowledge right now')
+    skip('no active unacknowledged alert to acknowledge right now')
   }
 
   // 6. A quiet asset goes offline and comes back.
@@ -143,7 +145,20 @@ async function main() {
     await until('FOXTROT-6 online again', 240_000, () => connection(assets.get(f.entityId)) === ConnectionStatus.ONLINE)
     pass('FOXTROT-6 went offline and came back')
   } else {
-    console.log('skip 6  run with --long to check the offline path')
+    skip('run with --long to check the offline path')
+  }
+
+  // 7. The group's gateway has kept where an asset has been: a second at a time, oldest first.
+  // Asked of this node, which passes the question on when it keeps no history itself.
+  const mover = [...assets.values()][0]
+  try {
+    const trail = await client.history(mover.entityId, Date.now() - 60_000)
+    if (trail.length < 5) throw new Error(`only ${trail.length} point(s) of ${name(mover)}'s trail`)
+    if (trail.some((p, i) => i > 0 && p.t <= trail[i - 1].t)) throw new Error('trail points out of order')
+    pass(`${trail.length} points of ${name(mover)}'s trail from the gateway`)
+  } catch (e) {
+    if (!(e instanceof Error) || e.message !== 'History unavailable') throw e
+    skip('no gateway reachable for history')
   }
 }
 

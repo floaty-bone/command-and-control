@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 6, gateway and bridges, step 3: trails on the map (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
+**Now:** Node core phase 6, gateway and bridges, step 4: Cursor-on-Target out (see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md)). Phase 5, security, is done: certificates from the group's CA, every message signed end to end, records that keep their owner's signature through relays, signed orders only operators may give, revocation, and mutual TLS on every link.
 
 ### Running it
 
@@ -69,8 +69,8 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | A gateway joins the mesh | ✅ | `aa66287` |
-| 2 | History in Parquet | ✅ | — |
-| 3 | Trails on the map | | |
+| 2 | History in Parquet | ✅ | `a57c456` |
+| 3 | Trails on the map | ✅ | — |
 | 4 | Cursor-on-Target out | | |
 | 5 | Cursor-on-Target in | | |
 | 6 | The Lattice adapter | | |

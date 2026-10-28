@@ -15,6 +15,8 @@ interface Props {
   task: Task | null
   /** The asset's latest order that ended unsuccessfully, so its reason is readable after the fact. */
   failure: Task | null
+  /** How far back its trail on the map reaches, "Unavailable" with no gateway; null until known. */
+  trail: string | null
   /** True while the operator is choosing this asset's objective on the map. */
   picking: boolean
   /** The operator chose an order from the menu. */
@@ -24,7 +26,7 @@ interface Props {
   onCancel: () => void
 }
 
-export default function DetailPanel({ asset, time, task, failure, picking, onOrder, onStop, onCancel }: Props) {
+export default function DetailPanel({ asset, time, task, failure, trail, picking, onOrder, onStop, onCancel }: Props) {
   const [menu, setMenu] = useState(false)
   if (!asset) {
     return (
@@ -63,6 +65,7 @@ export default function DetailPanel({ asset, time, task, failure, picking, onOrd
     rows.push(['Last order', `${TASK_DEFS[failure.spec.type].label} · ${TASK_STATUS_LABEL[failure.status]}`, tone])
     if (failure.error) rows.push(['Reason', failure.error.message, tone])
   }
+  if (trail) rows.push(['Trail', trail, trail === 'Unavailable' ? 'quiet' : undefined])
   return (
     <aside className="inspector">
       <div className="inspector__head">

@@ -14,13 +14,15 @@ interface Props {
   assets: Asset[]
   /** Simulation clock, for first/last-seen ages. */
   time: number
+  /** How far back its trail on the map reaches, "Unavailable" with no gateway; null until known. */
+  trail: string | null
   onClassify: (disposition: Disposition) => void
   /** Send this asset to investigate or engage the track. */
   onOrder: (type: 'investigate' | 'engage', assetId: string) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, onClassify, onOrder }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onOrder }: Props) {
   // The assets that could go and look, nearest first.
   const nearest = (can: typeof canInvestigate) =>
     assets
@@ -52,6 +54,7 @@ export default function TrackDetail({ track: t, assets, time, onClassify, onOrde
     ['Quality', `${t.quality} / ${MAX_QUALITY}`],
     ['Tracked by', isHeld(t) ? holders.join(', ') : 'Lost'],
   )
+  if (trail) rows.push(['Trail', trail])
   return (
     <aside className="inspector">
       <div className="inspector__head">

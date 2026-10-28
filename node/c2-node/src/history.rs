@@ -12,10 +12,11 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arrow_array::cast::AsArray;
+use arrow_array::types::{Float64Type, TimestampMillisecondType};
 use arrow_array::{
     ArrayRef, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray,
     TimestampMillisecondArray,
@@ -30,7 +31,7 @@ use parquet::file::statistics::Statistics;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::node::{Event, Node};
-use crate::pb::{Alert, Entity, Task, task_spec};
+use crate::pb::{Alert, Entity, Position, Task, TrailPoint, task_spec};
 use crate::store::ChangeKind;
 
 /// How often what has built up is written out.
@@ -40,6 +41,8 @@ const FLUSH_ROWS: usize = 10_000;
 /// The least time between two kept positions of one entity.
 const SAMPLE_MS: i64 = 1_000;
 const HOUR_MS: i64 = 3_600_000;
+/// The most positions one trail query returns: an hour at one a second.
+pub const MAX_TRAIL: usize = 3_600;
 
 /// One cell. The first column of every table is its time.
 #[derive(Debug, Clone, PartialEq)]
@@ -445,6 +448,86 @@ impl Recorder {
         }
     }
 
+    /// Where `entity_id` was from `since_ms` to `until_ms`: oldest first, and only the newest
+    /// `MAX_TRAIL`. From the files, skipping every row group whose time or id range can't hold a
+    /// match, and from the rows not yet written.
+    pub fn trail(
+        &self,
+        entity_id: &str,
+        since_ms: i64,
+        until_ms: i64,
+    ) -> parquet::errors::Result<Vec<TrailPoint>> {
+        let wanted = |t: i64| t >= since_ms && t <= until_ms;
+        let point = |time_ms, lat_deg, lon_deg, alt_hae_m| TrailPoint {
+            time_ms,
+            position: Some(Position {
+                lat_deg,
+                lon_deg,
+                alt_hae_m,
+            }),
+        };
+        let id = entity_id.as_bytes();
+        let mut points = Vec::new();
+        for entry in std::fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            if split_name(&path).is_none_or(|(table, _)| table != "positions") {
+                continue;
+            }
+            let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(&path)?)?;
+            let groups: Vec<usize> = reader
+                .metadata()
+                .row_groups()
+                .iter()
+                .enumerate()
+                .filter(|(_, rg)| {
+                    let times = match rg.column(0).statistics() {
+                        Some(Statistics::Int64(s)) => s.min_opt().zip(s.max_opt()),
+                        _ => None,
+                    };
+                    let ids = match rg.column(1).statistics() {
+                        Some(Statistics::ByteArray(s)) => s.min_opt().zip(s.max_opt()),
+                        _ => None,
+                    };
+                    times.is_none_or(|(lo, hi)| *hi >= since_ms && *lo <= until_ms)
+                        && ids.is_none_or(|(lo, hi)| lo.data() <= id && id <= hi.data())
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if groups.is_empty() {
+                continue;
+            }
+            for batch in reader.with_row_groups(groups).build()? {
+                let b = batch?;
+                let time = b.column(0).as_primitive::<TimestampMillisecondType>();
+                let ids = b.column(1).as_string::<i32>();
+                let [lat, lon, alt] = [2, 3, 4].map(|c| b.column(c).as_primitive::<Float64Type>());
+                for i in 0..b.num_rows() {
+                    if ids.value(i) == entity_id && wanted(time.value(i)) {
+                        points.push(point(
+                            time.value(i),
+                            lat.value(i),
+                            lon.value(i),
+                            alt.value(i),
+                        ));
+                    }
+                }
+            }
+        }
+        for (t, row) in &self.positions.rows {
+            if let [V::S(id), V::F(lat), V::F(lon), V::F(alt), ..] = &row[..]
+                && id == entity_id
+                && wanted(*t)
+            {
+                points.push(point(*t, *lat, *lon, *alt));
+            }
+        }
+        points.sort_by_key(|p| p.time_ms);
+        points.dedup_by_key(|p| p.time_ms);
+        let extra = points.len().saturating_sub(MAX_TRAIL);
+        points.drain(..extra);
+        Ok(points)
+    }
+
     /// Writes every table's waiting rows as a file of its own, then merges any hour that ended
     /// before `now_ms`.
     pub fn flush(&mut self, now_ms: i64) -> parquet::errors::Result<()> {
@@ -642,9 +725,11 @@ pub fn summarize(dir: &Path) -> parquet::errors::Result<Vec<Summary>> {
     Ok(out)
 }
 
-/// Records `node`'s events into `dir` until the node goes away.
+/// Records `node`'s events into `dir` until the node goes away, and lets the node answer
+/// trail queries from what it holds.
 pub fn spawn(node: Arc<Node>, dir: PathBuf) -> parquet::errors::Result<()> {
-    let mut rec = Recorder::open(&dir)?;
+    let rec = Arc::new(Mutex::new(Recorder::open(&dir)?));
+    let _ = node.history.set(rec.clone());
     let mut events = node.events.subscribe();
     drop(node);
     tokio::spawn(async move {
@@ -653,6 +738,7 @@ pub fn spawn(node: Arc<Node>, dir: PathBuf) -> parquet::errors::Result<()> {
             tokio::select! {
                 event = events.recv() => match event {
                     Ok(event) => {
+                        let mut rec = rec.lock().unwrap_or_else(|e| e.into_inner());
                         rec.record(&event, Node::now_ms());
                         if rec.pending() < FLUSH_ROWS {
                             continue;
@@ -666,11 +752,15 @@ pub fn spawn(node: Arc<Node>, dir: PathBuf) -> parquet::errors::Result<()> {
                 },
                 _ = tick.tick() => {}
             }
+            let mut rec = rec.lock().unwrap_or_else(|e| e.into_inner());
             if let Err(e) = rec.flush(Node::now_ms()) {
                 tracing::warn!(error = %e, "couldn't write history");
             }
         }
-        let _ = rec.flush(Node::now_ms());
+        let _ = rec
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flush(Node::now_ms());
     });
     tracing::info!(dir = %dir.display(), "recording history");
     Ok(())
@@ -743,6 +833,23 @@ mod tests {
         let summary = summarize(dir.path()).unwrap();
         let positions = summary.iter().find(|s| s.table == "positions").unwrap();
         assert_eq!(positions.span, Some((T0, T0 + 10_000)));
+    }
+
+    #[test]
+    fn a_trail_comes_from_the_files_and_from_what_is_not_yet_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rec = Recorder::open(dir.path()).unwrap();
+        for i in 0..5 {
+            rec.record(&at("alpha-1", T0 + i * 1_000, 31.0 + i as f64), T0);
+            rec.record(&at("bravo-2", T0 + i * 1_000, 40.0), T0);
+        }
+        rec.flush(T0 + 5_000).unwrap();
+        rec.record(&at("alpha-1", T0 + 5_000, 36.0), T0 + 5_000);
+
+        let trail = rec.trail("alpha-1", T0 + 1_000, T0 + 60_000).unwrap();
+        let lats: Vec<f64> = trail.iter().map(|p| p.position.unwrap().lat_deg).collect();
+        assert_eq!(lats, [32.0, 33.0, 34.0, 35.0, 36.0]);
+        assert!(rec.trail("nobody", 0, i64::MAX).unwrap().is_empty());
     }
 
     #[test]

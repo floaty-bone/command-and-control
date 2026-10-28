@@ -7,7 +7,7 @@ import type { Message } from "@bufbuild/protobuf";
 import type { Entity, Template } from "./entity_pb";
 import type { Task, TaskSpec } from "./task_pb";
 import type { Alert } from "./alert_pb";
-import type { Hlc } from "./common_pb";
+import type { Hlc, Position } from "./common_pb";
 import type { SignedRevocations } from "./security_pb";
 
 /**
@@ -101,6 +101,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: PublishRevocations;
     case: "publishRevocations";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.QueryHistory query_history = 14;
+     */
+    value: QueryHistory;
+    case: "queryHistory";
   } | { case: undefined; value?: undefined };
 };
 
@@ -171,6 +177,12 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: LinkStatus;
     case: "linkStatus";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.HistoryReply history_reply = 10;
+     */
+    value: HistoryReply;
+    case: "historyReply";
   } | { case: undefined; value?: undefined };
 };
 
@@ -747,6 +759,96 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
  * Use `create(LinkStatusSchema)` to create a new message.
  */
 export declare const LinkStatusSchema: GenMessage<LinkStatus>;
+
+/**
+ * Where an entity has been, from the group's gateway: its positions between two times. A node
+ * without history asks a gateway it can reach. Answered with a HistoryReply, or Rejected with
+ * "History unavailable" when no gateway answers.
+ *
+ * @generated from message c2.v1alpha.QueryHistory
+ */
+export declare type QueryHistory = Message<"c2.v1alpha.QueryHistory"> & {
+  /**
+   * @generated from field: string entity_id = 1;
+   */
+  entityId: string;
+
+  /**
+   * Milliseconds since the epoch. until_ms 0 means up to now.
+   *
+   * @generated from field: int64 since_ms = 2;
+   */
+  sinceMs: bigint;
+
+  /**
+   * @generated from field: int64 until_ms = 3;
+   */
+  untilMs: bigint;
+};
+
+/**
+ * Describes the message c2.v1alpha.QueryHistory.
+ * Use `create(QueryHistorySchema)` to create a new message.
+ */
+export declare const QueryHistorySchema: GenMessage<QueryHistory>;
+
+/**
+ * @generated from message c2.v1alpha.HistoryReply
+ */
+export declare type HistoryReply = Message<"c2.v1alpha.HistoryReply"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: string entity_id = 2;
+   */
+  entityId: string;
+
+  /**
+   * Oldest first, at most one a second, and at most 3,600 of the newest.
+   *
+   * @generated from field: repeated c2.v1alpha.TrailPoint points = 3;
+   */
+  points: TrailPoint[];
+
+  /**
+   * The gateway that answered.
+   *
+   * @generated from field: string gateway = 4;
+   */
+  gateway: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.HistoryReply.
+ * Use `create(HistoryReplySchema)` to create a new message.
+ */
+export declare const HistoryReplySchema: GenMessage<HistoryReply>;
+
+/**
+ * One kept position, timed by its source.
+ *
+ * @generated from message c2.v1alpha.TrailPoint
+ */
+export declare type TrailPoint = Message<"c2.v1alpha.TrailPoint"> & {
+  /**
+   * @generated from field: int64 time_ms = 1;
+   */
+  timeMs: bigint;
+
+  /**
+   * @generated from field: c2.v1alpha.Position position = 2;
+   */
+  position?: Position | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.TrailPoint.
+ * Use `create(TrailPointSchema)` to create a new message.
+ */
+export declare const TrailPointSchema: GenMessage<TrailPoint>;
 
 /**
  * @generated from enum c2.v1alpha.ClientRole

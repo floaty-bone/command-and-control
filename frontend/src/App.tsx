@@ -1,9 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import ContextMenu, { type MenuItem } from './components/ContextMenu'
 import DetailPanel from './components/DetailPanel'
 import HoverCard from './components/HoverCard'
 import IconRail, { type RailTab } from './components/IconRail'
-import type { MapHandle } from './components/MapView'
+import type { MapHandle, MapTrail } from './components/MapView'
 import MapStylePicker from './components/MapStylePicker'
 import ResizeHandle from './components/ResizeHandle'
 import Sidebar from './components/Sidebar'
@@ -18,6 +18,9 @@ import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
 import { useNodePicture } from './lib/useNodePicture'
+import { useTrail } from './lib/useTrail'
+import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
+import { isAirborne } from './data/contacts'
 import { dispositionToProto, DISPOSITION_PATH, specToProto, zoneToEntity } from './proto/convert'
 import type { DrawShape } from './map/ZoneDrawer'
 import { canTarget, isActive, lastFailure, ORBIT_RADIUS_M, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
@@ -336,6 +339,22 @@ export default function App() {
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
+  // Where the selected asset or track has been, from the group's gateway.
+  const mover = selected ?? selectedTrack
+  const trail = useTrail(client, mover?.id ?? null, mover)
+  const trailColor = selected
+    ? selected.link === 'offline'
+      ? OFFLINE_COLOR
+      : DISPOSITION_COLOR[selected.disposition]
+    : selectedTrack
+      ? DISPOSITION_COLOR[selectedTrack.disposition]
+      : 0
+  const trailOnGround = selected ? selected.kind === 'ground' : selectedTrack ? !isAirborne(selectedTrack.platform) : false
+  const mapTrail = useMemo<MapTrail | null>(
+    () => (trail.available ? { points: trail.points, color: trailColor, onGround: trailOnGround } : null),
+    [trail, trailColor, trailOnGround],
+  )
+  const trailLabel = trail.available === null ? null : trail.available ? 'Last 10 min' : 'Unavailable'
   const hoverAsset = hover ? assets.find((a) => a.id === hover.id) ?? null : null
   const hoverTrack = hover ? tracks.find((t) => t.id === hover.id) ?? null : null
 
@@ -373,6 +392,7 @@ export default function App() {
             alerts={alerts}
             time={time}
             selectedId={selectedId}
+            trail={mapTrail}
             onSelect={select}
             onContextMenu={openMapMenu}
             onHover={onHover}
@@ -452,6 +472,7 @@ export default function App() {
               track={selectedTrack}
               assets={assets}
               time={time}
+              trail={trailLabel}
               onClassify={classifySelected}
               onOrder={orderOnSelectedTrack}
             />
@@ -462,6 +483,7 @@ export default function App() {
               time={time}
               task={taskFor(tasks, selectedId)}
               failure={lastFailure(tasks, selectedId)}
+              trail={trailLabel}
               picking={tasking !== null}
               onOrder={startOrder}
               onStop={() => selectedId && stopAsset(selectedId)}

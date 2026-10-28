@@ -99,7 +99,7 @@ smoke test five times, then DuckDB over the folder: 11 entities at one position 
 correction in the audit with `ops-1/smoke`, and no `record_id` twice across a restart. Query with
 `read_parquet('audit-*.parquet', union_by_name = true)` if files from different versions of a table are mixed.
 
-### Step 3 — Trails on the map
+### Step 3 — Trails on the map ✅
 
 - `QueryHistory { entity_id, since, until }` and its reply (positions, newest last, capped at 3 600) in `api.proto`.
 - A gateway answers from its files plus its unflushed buffer. Any other node forwards to the nearest gateway it can
@@ -110,6 +110,27 @@ correction in the audit with `ops-1/smoke`, and no `record_id` twice across a re
 
 *Visible:* select FOXTROT-6 and its path through the valley appears. Stop gw-1 and the line goes, with the picture
 untouched. Test: a query routed through ops-2 → ops-1 → gw-1 returns the same rows as one asked of gw-1 directly.
+
+*As built:* `QueryHistory` and `HistoryReply { points: [TrailPoint { time_ms, position }], gateway }` in `api.proto`.
+`Recorder::trail` reads the `positions` files, skipping every row group whose time or `entity_id` statistics can't
+hold a match, adds the rows not yet written, and keeps the newest 3 600. A node that records answers itself
+(`Node::local_history`). Any other node sends the query to a gateway that is up, a direct one first, through the
+same signed-command path orders use (`Mesh::ask`, which `command` now also goes through), so it is checked,
+deadline-bound and relayed like an order, and the gateway answers with a `HistoryReply` instead of an id. No
+gateway up, or none answering, is "History unavailable". In the browser, `NodeClient.history()` and `useTrail`:
+the gateway's last 10 minutes, asked again each minute, with the live positions seen since then appended so the
+line always meets the marker. The map draws it as a 1.5 px hairline in the entity's colour at 55% opacity, lifted
+8 m off the ground for vehicles and ground contacts and at altitude for what flies, with depth testing off like the
+other lines. The asset and track panels get one row, "Trail · Last 10 min", or "Unavailable" in the quiet tone.
+`sim:smoke` gained step 7, a trail of at least five ordered points through ops-1, skipped when no gateway answers,
+and a `skip()` helper so skipped steps keep the numbering. Tests: `a_trail_comes_from_the_files_and_from_what_is_not_yet_written`
+and `a_trail_asked_through_a_relay_comes_from_the_gateway` (ops-2 → ops-1 → gw-1 equals gw-1 directly; with gw-1
+gone, "History unavailable" and the picture intact). Live: `sim:smoke` passed with 58 points of ALPHA-1's trail
+from gw-1 via ops-1.
+
+*Not checked by hand:* the line on the map and the panel row. The Chrome extension wasn't connected, so the page
+was type-checked and linted but not looked at. Open the app with `npm run dev`, select an asset, and the trail
+should appear within a second.
 
 ### Step 4 — Cursor-on-Target out
 

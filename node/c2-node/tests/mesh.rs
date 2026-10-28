@@ -13,7 +13,7 @@ use c2_node::pb::{
 };
 use c2_node::pb::{ClientMessage, PeerCommand, PublishRevocations, ServerMessage, server_message};
 use c2_node::pb::{GeoDetails, LinkImpairment, Location, Position, SetLinkImpairment, ZoneKind};
-use c2_node::pb::{Hlc, PeerEntity, PeerMessage, Provenance, Sealed, peer_message};
+use c2_node::pb::{Hlc, PeerEntity, PeerMessage, Provenance, QueryHistory, Sealed, peer_message};
 
 use c2_node::mesh::{Mesh, MeshConfig};
 use c2_node::node::{Event, Node, Scope};
@@ -1215,4 +1215,59 @@ async fn one_node_cut_off_in_a_mesh_of_three_rejoins_and_all_agree() {
             );
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trail_asked_through_a_relay_comes_from_the_gateway() {
+    let (a, _ma) = node("asset-1", "asset", 17593, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17594, &[17593]).await;
+    let (g, mg) = node("gw-1", "gateway", 17595, &[17594]).await;
+    let (c, _mc) = node("ops-2", "operator", 17596, &[17594]).await;
+    let dir = tempfile::tempdir().unwrap();
+    c2_node::history::spawn(g.clone(), dir.path().to_path_buf()).unwrap();
+    assert!(eventually(10, async || peer_up(&c, "gw-1").await).await);
+
+    // Three positions a second apart, as the gateway hears them.
+    for i in 0..3 {
+        let e = at(
+            asset("alpha-1", "ALPHA-1"),
+            31.0 + f64::from(i) / 100.0,
+            -7.9,
+        );
+        a.apply(Workload, "asset-1/sim", publish(e)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+    }
+    let held = async || {
+        let q = QueryHistory {
+            entity_id: "alpha-1".into(),
+            ..Default::default()
+        };
+        g.query_history("gw-1/test", q)
+            .await
+            .is_ok_and(|r| r.points.len() == 3)
+    };
+    assert!(eventually(5, held).await);
+
+    // ops-2 has no history and no link to gw-1: ops-1 carries the question and the answer.
+    let q = QueryHistory {
+        entity_id: "alpha-1".into(),
+        ..Default::default()
+    };
+    let direct = g.query_history("gw-1/test", q.clone()).await.unwrap();
+    let relayed = c.query_history("ops-2/browser", q.clone()).await.unwrap();
+    assert_eq!(relayed.gateway, "gw-1");
+    assert_eq!(relayed.points, direct.points);
+    let lats: Vec<f64> = relayed
+        .points
+        .iter()
+        .map(|p| p.position.unwrap().lat_deg)
+        .collect();
+    assert_eq!(lats, [31.0, 31.01, 31.02]);
+
+    // Without a gateway there is no history, and the picture is untouched.
+    mg.close().await;
+    assert!(eventually(10, async || !peer_up(&b, "gw-1").await).await);
+    let gone = b.query_history("ops-1/browser", q).await;
+    assert_eq!(gone.unwrap_err(), "History unavailable");
+    assert!(get(&b, "alpha-1").await.is_some());
 }

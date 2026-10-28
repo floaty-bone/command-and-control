@@ -28,6 +28,7 @@ message ClientMessage {
     AcknowledgeAlert acknowledge_alert = 11;
     SetLinkImpairment set_link_impairment = 12;
     PublishRevocations publish_revocations = 13;
+    QueryHistory query_history = 14;
   }
 }
 
@@ -42,6 +43,7 @@ message ServerMessage {
     Rejected rejected = 7;
     PeerEvent peer_event = 8;
     LinkStatus link_status = 9;
+    HistoryReply history_reply = 10;
   }
 }
 
@@ -219,4 +221,29 @@ message LinkStatus {
   // Peer messages dropped since start because they were malformed, oversized, or not signed by the
   // node they claim to come from.
   uint32 rejected = 8;
+}
+
+// Where an entity has been, from the group's gateway: its positions between two times. A node
+// without history asks a gateway it can reach. Answered with a HistoryReply, or Rejected with
+// "History unavailable" when no gateway answers.
+message QueryHistory {
+  string entity_id = 1;
+  // Milliseconds since the epoch. until_ms 0 means up to now.
+  int64 since_ms = 2;
+  int64 until_ms = 3;
+}
+
+message HistoryReply {
+  string request_id = 1;
+  string entity_id = 2;
+  // Oldest first, at most one a second, and at most 3,600 of the newest.
+  repeated TrailPoint points = 3;
+  // The gateway that answered.
+  string gateway = 4;
+}
+
+// One kept position, timed by its source.
+message TrailPoint {
+  int64 time_ms = 1;
+  Position position = 2;
 }

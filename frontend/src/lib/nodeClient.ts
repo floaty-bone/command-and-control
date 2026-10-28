@@ -25,6 +25,14 @@ import type { Task } from '../gen/c2/v1alpha/task_pb'
 /** What a request can carry: the `body` of a ClientMessage without Hello and Subscribe. */
 export type Request = NonNullable<MessageInitShape<typeof ClientMessageSchema>['body']>
 
+/** One kept position: when, in ms since the epoch, and where. */
+export interface TrailPoint {
+  t: number
+  lat: number
+  lon: number
+  alt: number
+}
+
 /** The node sends a heartbeat every 5 s; this long without any frame means the link is dead. */
 const SILENCE_MS = 12_000
 /** A timer this much later than asked means the page itself was stalled. */
@@ -49,6 +57,7 @@ export class NodeClient {
   private welcome: Welcome | null = null
   private nextId = 0
   private pending = new Map<string, { resolve: (id: string) => void; reject: (e: Error) => void }>()
+  private pendingHistory = new Map<string, { resolve: (points: TrailPoint[]) => void; reject: (e: Error) => void }>()
   private lastSubscription: Subscribe | null = null
   private watchdog: ReturnType<typeof setTimeout> | null = null
   private retry: ReturnType<typeof setTimeout> | null = null
@@ -91,6 +100,22 @@ export class NodeClient {
         else setTimeout(tryAgain, 200)
       }
       tryAgain()
+    })
+  }
+
+  /**
+   * Where an entity has been since `sinceMs`, oldest first, from the group's gateway. Rejects with
+   * "History unavailable" when the node can't reach one.
+   */
+  history(entityId: string, sinceMs: number): Promise<TrailPoint[]> {
+    return new Promise((resolve, reject) => {
+      const requestId = String(++this.nextId)
+      const body: Request = { case: 'queryHistory', value: { entityId, sinceMs: BigInt(Math.round(sinceMs)) } }
+      if (!this.send(create(ClientMessageSchema, { requestId, body }))) {
+        reject(new Error('Not connected to the node'))
+        return
+      }
+      this.pendingHistory.set(requestId, { resolve, reject })
     })
   }
 
@@ -176,9 +201,23 @@ export class NodeClient {
         break
       }
       case 'rejected': {
-        const p = this.pending.get(b.value.requestId)
+        const p = this.pending.get(b.value.requestId) ?? this.pendingHistory.get(b.value.requestId)
         this.pending.delete(b.value.requestId)
+        this.pendingHistory.delete(b.value.requestId)
         p?.reject(new Error(b.value.reason))
+        break
+      }
+      case 'historyReply': {
+        const p = this.pendingHistory.get(b.value.requestId)
+        this.pendingHistory.delete(b.value.requestId)
+        p?.resolve(
+          b.value.points.map((t) => ({
+            t: Number(t.timeMs),
+            lat: t.position?.latDeg ?? 0,
+            lon: t.position?.lonDeg ?? 0,
+            alt: t.position?.altHaeM ?? 0,
+          })),
+        )
         break
       }
       case 'linkStatus':
@@ -216,8 +255,9 @@ export class NodeClient {
   private down(ws: WebSocket) {
     if (ws !== this.ws) return
     if (this.watchdog) clearTimeout(this.watchdog)
-    for (const p of this.pending.values()) p.reject(new Error('connection closed'))
+    for (const p of [...this.pending.values(), ...this.pendingHistory.values()]) p.reject(new Error('connection closed'))
     this.pending.clear()
+    this.pendingHistory.clear()
     this.welcome = null
     if (this.closedByUser) return
     this.onStatus(false)

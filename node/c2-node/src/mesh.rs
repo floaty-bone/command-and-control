@@ -16,12 +16,12 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, Notify};
 
 use crate::impair::{Outbox, Tier};
-use crate::node::{Node, PeerInfo};
+use crate::node::{NO_HISTORY, Node, PeerInfo};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
-    Accepted, ClientMessage, ClientRole, Digest, DigestEntry, NodePresence, PeerCommand,
-    PeerMessage, RecordKind, Rejected, Sealed, ServerMessage, SignedCertificate, SignedRevocations,
-    Want, peer_message::Body as PeerBody, server_message,
+    Accepted, ClientMessage, ClientRole, Digest, DigestEntry, HistoryReply, NodePresence,
+    PeerCommand, PeerMessage, QueryHistory, RecordKind, Rejected, Sealed, ServerMessage,
+    SignedCertificate, SignedRevocations, Want, peer_message::Body as PeerBody, server_message,
 };
 use crate::pki::{self, Identity};
 
@@ -442,6 +442,46 @@ impl Mesh {
 
     /// Sends a request to the node that owns what it acts on, and waits for its answer.
     pub async fn command(&self, home: &str, owner: &str, body: Request) -> Result<String, String> {
+        match self.ask(home, owner, body).await? {
+            server_message::Body::Accepted(a) => Ok(a.id),
+            server_message::Body::Rejected(r) => Err(r.reason),
+            _ => Err("garbled answer".into()),
+        }
+    }
+
+    /// Asks a gateway this node can reach where an entity has been, as `owner`. A gateway it
+    /// links to directly is asked first.
+    pub async fn query_history(
+        &self,
+        owner: &str,
+        q: QueryHistory,
+    ) -> Result<HistoryReply, String> {
+        let gateways: Vec<String> = {
+            let peers = self.peers.lock().await;
+            let mut up: Vec<(&String, &Peer)> = peers
+                .iter()
+                .filter(|(_, p)| p.up && p.role == "gateway")
+                .collect();
+            up.sort_by_key(|(id, p)| (!p.via.is_empty(), id.to_string()));
+            up.into_iter().map(|(id, _)| id.clone()).collect()
+        };
+        let Some(gateway) = gateways.first() else {
+            return Err(NO_HISTORY.into());
+        };
+        match self.ask(gateway, owner, Request::QueryHistory(q)).await {
+            Ok(server_message::Body::HistoryReply(reply)) => Ok(reply),
+            Ok(server_message::Body::Rejected(r)) => Err(r.reason),
+            _ => Err(NO_HISTORY.into()),
+        }
+    }
+
+    /// Sends a request to `home` as a signed command and returns its answer.
+    async fn ask(
+        &self,
+        home: &str,
+        owner: &str,
+        body: Request,
+    ) -> Result<server_message::Body, String> {
         let unreachable = || format!("{home} is unreachable");
         let known_down = {
             let peers = self.peers.lock().await;
@@ -485,17 +525,24 @@ impl Mesh {
         let sample = reply.result().map_err(|_| unreachable())?;
         let answer = ServerMessage::decode(&sample.payload().to_bytes()[..])
             .map_err(|_| "garbled answer".to_string())?;
-        match answer.body {
-            Some(server_message::Body::Accepted(a)) => Ok(a.id),
-            Some(server_message::Body::Rejected(r)) => Err(r.reason),
-            _ => Err("garbled answer".into()),
-        }
+        answer.body.ok_or_else(|| "garbled answer".into())
     }
 
     /// Carries out a command a peer routed here, as its operator's request: if an operator node
     /// signed it, it arrived in time, and it hasn't been carried out already.
     async fn carry_out(&self, bytes: &[u8]) -> ServerMessage {
         let result = match self.open_command(bytes).await {
+            // A read, not a change: answered here with the trail rather than an id.
+            Ok((_, Request::QueryHistory(q))) => {
+                let body = match self.node.local_history(q).await {
+                    Ok(reply) => server_message::Body::HistoryReply(reply),
+                    Err(reason) => server_message::Body::Rejected(Rejected {
+                        request_id: String::new(),
+                        reason,
+                    }),
+                };
+                return ServerMessage { body: Some(body) };
+            }
             Ok((owner, body)) => {
                 tracing::info!(by = %owner, "command from a peer");
                 self.node

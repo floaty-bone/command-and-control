@@ -342,6 +342,13 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         out.push(accept(msg.request_id, String::new()));
                         out
                     }
+                    Body::QueryHistory(q) => match node.query_history(&owner, q).await {
+                        Ok(mut reply) => {
+                            reply.request_id = msg.request_id;
+                            vec![server_message::Body::HistoryReply(reply)]
+                        }
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
                     body => match node.apply(role, &owner, body).await {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],

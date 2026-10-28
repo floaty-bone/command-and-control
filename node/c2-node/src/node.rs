@@ -15,12 +15,14 @@ use tokio::sync::{Mutex, broadcast};
 
 use crate::alerts::Alerts;
 use crate::db::Db;
+use crate::history::Recorder;
 use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
-    Alert, ClientRole, ConnectionStatus, Entity, Hlc, LinkImpairment, LinkStatus, NodeLink,
-    PeerCorrection, PeerDelete, PeerEntity, Provenance, RecordKind, SignedRevocations, Template,
-    ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody,
+    Alert, ClientRole, ConnectionStatus, Entity, HistoryReply, Hlc, LinkImpairment, LinkStatus,
+    NodeLink, PeerCorrection, PeerDelete, PeerEntity, Provenance, QueryHistory, RecordKind,
+    SignedRevocations, Template, ZoneDoc, client_message::Body as Request,
+    peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
@@ -100,6 +102,9 @@ impl Outcome {
     }
 }
 
+/// What a client is told when no history can be had: no gateway is reachable, or it failed.
+pub const NO_HISTORY: &str = "History unavailable";
+
 pub struct Node {
     pub node_id: String,
     pub state: Mutex<State>,
@@ -108,6 +113,8 @@ pub struct Node {
     pub replicate: broadcast::Sender<Arc<PeerBody>>,
     /// Set once the mesh is up; requests about what other nodes own go through it.
     pub mesh: OnceLock<Arc<Mesh>>,
+    /// A gateway's history, once it is recording; other nodes ask a gateway instead.
+    pub history: OnceLock<Arc<std::sync::Mutex<Recorder>>>,
     /// Messages waiting to go out to the mesh, the position interval and the oldest position's
     /// wait, as the mesh last reported.
     pub queued: AtomicU32,
@@ -186,6 +193,7 @@ impl Node {
             events,
             replicate,
             mesh: OnceLock::new(),
+            history: OnceLock::new(),
             queued: AtomicU32::new(0),
             position_interval_ms: AtomicU32::new(0),
             oldest_queued_ms: AtomicU32::new(0),
@@ -227,6 +235,46 @@ impl Node {
             }
         }
         self.apply_here(role, owner, body).await
+    }
+
+    /// Where an entity has been, from this node's history if it keeps one, or else from a
+    /// gateway it can reach. `owner` is who asks, as for a request.
+    pub async fn query_history(
+        &self,
+        owner: &str,
+        q: QueryHistory,
+    ) -> Result<HistoryReply, String> {
+        if self.history.get().is_some() {
+            return self.local_history(q).await;
+        }
+        let Some(mesh) = self.mesh.get() else {
+            return Err(NO_HISTORY.into());
+        };
+        mesh.query_history(&owner_key(&self.node_id, owner), q)
+            .await
+    }
+
+    /// Answers a history query from this node's own history.
+    pub async fn local_history(&self, q: QueryHistory) -> Result<HistoryReply, String> {
+        let rec = self.history.get().ok_or(NO_HISTORY)?.clone();
+        let until = if q.until_ms > 0 { q.until_ms } else { i64::MAX };
+        let id = q.entity_id.clone();
+        let points = tokio::task::spawn_blocking(move || {
+            let rec = rec.lock().unwrap_or_else(|e| e.into_inner());
+            rec.trail(&id, q.since_ms, until)
+        })
+        .await
+        .map_err(|_| NO_HISTORY.to_string())?
+        .map_err(|e| {
+            tracing::warn!(error = %e, "couldn't read history");
+            NO_HISTORY.to_string()
+        })?;
+        Ok(HistoryReply {
+            request_id: String::new(),
+            entity_id: q.entity_id,
+            points,
+            gateway: self.node_id.clone(),
+        })
     }
 
     /// Applies a request on this node, without routing it: for this node's clients, and for
@@ -624,6 +672,7 @@ impl State {
             }
             Request::Hello(_) | Request::Subscribe(_) => Err("not a request".into()),
             Request::PublishRevocations(_) => Err("revocations are the mesh's".into()),
+            Request::QueryHistory(_) => Err("not a request".into()),
         }
     }
 
