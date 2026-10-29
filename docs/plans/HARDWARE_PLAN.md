@@ -54,7 +54,7 @@ updated. Steps 1–6 need no hardware. Step 7 waits for the board.
 on each side and matches its golden vector; a flipped bit, a short frame, a wrong version and garbage between frames
 are each rejected without losing the next good frame.
 
-*As built:* `firmware/` is a CMake project; `firmwareuild.cmd` finds Visual Studio's Build Tools, builds with MSVC
+*As built:* `firmware/` is a CMake project; `firmware\build.cmd` finds Visual Studio's Build Tools, builds with MSVC
 and Ninja (`/W4 /WX`), and runs `ctest`. `core/wire.{hpp,cpp}`: the messages as structs, a `std::variant` of them, a
 `Frame` with session and seq, `encode` into a fixed 64-byte buffer and `decode` returning the frame or an `Error`
 (COBS, length, CRC, version, type, field), and a `Reader` fed one byte at a time. No heap, no exceptions, a

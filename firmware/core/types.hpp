@@ -22,6 +22,17 @@ struct Envelope {
   std::uint8_t battery_low_pct = 20;
 };
 
+// The airframe's translational dynamics, as the simulator flies them and the controller predicts them: a double
+// integrator with drag, and a battery that drains with effort. Each vehicle gives its own (vehicles/<name>).
+struct Model {
+  float max_accel = 6.0f;        // m/s²: what the motors can give, above any envelope.
+  float drag = 0.05f;            // 1/s
+  float hover_drain = 0.05f;     // %/s: about half an hour aloft.
+  float effort_drain = 0.01f;    // %/s per m/s² commanded.
+  float position_noise = 0.05f;  // m
+  float velocity_noise = 0.02f;  // m/s
+};
+
 // The vehicle as its sensors report it.
 struct Measured {
   Vec3 position;

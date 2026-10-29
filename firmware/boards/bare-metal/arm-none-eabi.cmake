@@ -1,5 +1,5 @@
 # Cross-compiling for STM32 with the GNU Arm toolchain (arm-none-eabi-*), found on the PATH; build-stm32.cmd puts
-# firmware/.tools' copy first. The CPU flags come from the board (stm32/boards/<board>/cpu.cmake).
+# firmware/.tools' copy first. The CPU flags come from the board (boards/<board>/cpu.cmake).
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR arm)
 # There is no OS to link a test program against while CMake checks the compiler.

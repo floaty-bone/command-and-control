@@ -1,7 +1,7 @@
-// mcu-sitl: the firmware's loop on this PC, in real time, flying the simulated vehicle. A TCP socket stands in for
-// the UART: the node (or firmware/tools/fly.py) connects to it and speaks the MCU link.
+// mcu-sitl-<vehicle>: the firmware's loop on this PC, in real time, flying that vehicle's simulated airframe. A TCP
+// socket stands in for the UART: the node (or firmware/tools/fly.py) connects to it and speaks the MCU link.
 //
-//   mcu-sitl [--port 5760] [--battery 64] [--start-alt 0]
+//   mcu-sitl-vehicle-a [--port 5760] [--battery 64] [--start-alt 0]
 //
 // --start-alt starts the vehicle hovering that high above home, as if it had already taken off.
 #include <chrono>
@@ -11,6 +11,7 @@
 #include <ctime>
 #include <thread>
 
+#include "autopilot.hpp"
 #include "plant.hpp"
 #include "vec.hpp"
 #include "vehicle.hpp"
@@ -128,14 +129,14 @@ int main(int argc, char** argv) {
   set_nonblocking(server);
 
   TcpLink link;
-  const c2::Envelope envelope{};
   // A new session on every start, so the node can tell the MCU restarted.
   const auto session = static_cast<std::uint16_t>((micros() ^ static_cast<std::uint32_t>(std::time(nullptr))) | 1);
-  c2::Vehicle vehicle(envelope, session, link, micros);
-  c2::Plant plant({0.0f, 0.0f, start_alt}, battery, session);
-  std::printf("mcu-sitl: link on 127.0.0.1:%d, session %04x, battery %.0f%%\n", port, session, battery);
+  c2::Autopilot autopilot(c2::vehicle::envelope(), session, link, micros);
+  c2::Plant plant({0.0f, 0.0f, start_alt}, battery, session, c2::vehicle::model());
+  std::printf("mcu-sitl: %s, link on 127.0.0.1:%d, session %04x, battery %.0f%%\n", c2::vehicle::name(), port,
+              session, battery);
 
-  constexpr auto kPeriod = std::chrono::milliseconds(c2::Vehicle::kPeriodMs);
+  constexpr auto kPeriod = std::chrono::milliseconds(c2::Autopilot::kPeriodMs);
   constexpr auto kStall = std::chrono::milliseconds(100);
   auto next = Clock::now();
   std::uint32_t cycle = 0;
@@ -159,7 +160,7 @@ int main(int argc, char** argv) {
       for (;;) {
         const int n = recv(link.client, buf, sizeof buf, 0);
         if (n > 0) {
-          for (int i = 0; i < n; ++i) vehicle.receive(static_cast<std::uint8_t>(buf[i]), now_ms);
+          for (int i = 0; i < n; ++i) autopilot.receive(static_cast<std::uint8_t>(buf[i]), now_ms);
           continue;
         }
         if (n == 0 || !would_block()) link.drop();
@@ -167,23 +168,23 @@ int main(int argc, char** argv) {
       }
     }
 
-    const c2::Vec3 accel = vehicle.step(now_ms, plant.measure());
-    plant.step(accel, c2::Vehicle::kPeriodMs / 1000.0f);
+    const c2::Vec3 accel = autopilot.step(now_ms, plant.measure());
+    plant.step(accel, c2::Autopilot::kPeriodMs / 1000.0f);
 
     if (cycle % 50 == 0) {
       const c2::Vec3 p = plant.position();
       const char* node = link.client == kNoSocket       ? "no node"
-                         : !vehicle.node_heard()          ? "connected, not heard"
-                         : vehicle.heartbeat_fresh(now_ms) ? "heartbeat ok"
+                         : !autopilot.node_heard()          ? "connected, not heard"
+                         : autopilot.heartbeat_fresh(now_ms) ? "heartbeat ok"
                                                            : "HEARTBEAT LOST";
-      const auto& h = vehicle.health();
+      const auto& h = autopilot.health();
       std::printf("%7.1f s  %-8s  e %7.1f  n %7.1f  u %6.1f  %5.1f m/s  bat %3d%%  %s armed  %s%s%s  solve %u us"
                   "  rejected %u\n",
-                  now_ms / 1000.0, name(vehicle.mode()), p.e, p.n, p.u, c2::wire::norm(plant.velocity()),
-                  plant.measure().battery_pct, name(vehicle.armed()), node,
-                  vehicle.contingency() == c2::wire::Contingency::None ? "" : "  CONTINGENCY ",
-                  vehicle.contingency() == c2::wire::Contingency::None ? "" : name(vehicle.contingency()),
-                  vehicle.reported_solve_us(),
+                  now_ms / 1000.0, name(autopilot.mode()), p.e, p.n, p.u, c2::wire::norm(plant.velocity()),
+                  plant.measure().battery_pct, name(autopilot.armed()), node,
+                  autopilot.contingency() == c2::wire::Contingency::None ? "" : "  CONTINGENCY ",
+                  autopilot.contingency() == c2::wire::Contingency::None ? "" : name(autopilot.contingency()),
+                  autopilot.reported_solve_us(),
                   h.bad_frame + h.bad_version + h.out_of_sequence + h.out_of_envelope);
     }
 
@@ -191,7 +192,7 @@ int main(int argc, char** argv) {
     // A PC isn't a real-time machine: a busy desktop delays a cycle now and then. Only a stall is an overrun
     // here; the board, on a hardware timer, holds the real 20 ms deadline (step 7).
     if (Clock::now() > next + kStall) {
-      vehicle.note_overrun();
+      autopilot.note_overrun();
       next = Clock::now();  // Fall back in step rather than racing to catch up.
     }
     std::this_thread::sleep_until(next);

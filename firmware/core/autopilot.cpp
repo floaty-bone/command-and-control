@@ -1,4 +1,4 @@
-#include "vehicle.hpp"
+#include "autopilot.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,14 +37,14 @@ bool within(const Envelope& env, const wire::Setpoint& sp) {
          sp.valid_for_ms > 0;
 }
 
-Vehicle::Vehicle(const Envelope& envelope, std::uint16_t session, Link& link, Micros micros)
+Autopilot::Autopilot(const Envelope& envelope, std::uint16_t session, Link& link, Micros micros)
     : env_(envelope), link_(link), micros_(micros), controller_(envelope), session_(session) {}
 
-bool Vehicle::heartbeat_fresh(std::uint32_t now_ms) const {
+bool Autopilot::heartbeat_fresh(std::uint32_t now_ms) const {
   return node_heard_ && now_ms - last_heartbeat_ms_ <= env_.heartbeat_timeout_ms;
 }
 
-void Vehicle::receive(std::uint8_t byte, std::uint32_t now_ms) {
+void Autopilot::receive(std::uint8_t byte, std::uint32_t now_ms) {
   const auto decoded = reader_.push(byte);
   if (!decoded) return;
   if (decoded->error) {
@@ -62,7 +62,7 @@ void Vehicle::receive(std::uint8_t byte, std::uint32_t now_ms) {
   if (accept(f.message, now_ms)) last_accepted_ = f.seq;
 }
 
-bool Vehicle::accept(const wire::Message& message, std::uint32_t now_ms) {
+bool Autopilot::accept(const wire::Message& message, std::uint32_t now_ms) {
   if (std::get_if<wire::Heartbeat>(&message)) {
     node_heard_ = true;
     last_heartbeat_ms_ = now_ms;
@@ -99,7 +99,7 @@ bool Vehicle::accept(const wire::Message& message, std::uint32_t now_ms) {
   return false;
 }
 
-Vec3 Vehicle::step(std::uint32_t now_ms, const Measured& m) {
+Vec3 Autopilot::step(std::uint32_t now_ms, const Measured& m) {
   last_ = m;
   if (!started_) {
     started_ = true;
@@ -142,24 +142,24 @@ Vec3 Vehicle::step(std::uint32_t now_ms, const Measured& m) {
   return accel;
 }
 
-void Vehicle::note_overrun() {
+void Autopilot::note_overrun() {
   bump(health_.overruns);
   set_fault(wire::fault::kLoopOverrun, true);
 }
 
-void Vehicle::begin_contingency(const Measured& m) {
+void Autopilot::begin_contingency(const Measured& m) {
   // On the ground, every contingency means staying there.
   contingency_ = m.position.u < kGroundAlt ? Contingency::Land : armed_;
   contingency_point_ = m.position;
   if (contingency_ == Contingency::Return) contingency_point_.u = std::max(m.position.u, env_.return_alt);
 }
 
-void Vehicle::hold_at(Vec3 position) {
+void Autopilot::hold_at(Vec3 position) {
   mode_ = Mode::Hold;
   hold_ = position;
 }
 
-Target Vehicle::target() const {
+Target Autopilot::target() const {
   switch (contingency_) {
     case Contingency::Loiter: return {contingency_point_, {}, false, env_.max_speed};
     case Contingency::Return: return {{0.0f, 0.0f, contingency_point_.u}, {}, false, env_.max_speed};
@@ -175,11 +175,11 @@ Target Vehicle::target() const {
   return {hold_, {}, false, env_.max_speed};
 }
 
-void Vehicle::set_fault(std::uint32_t bit, bool on) {
+void Autopilot::set_fault(std::uint32_t bit, bool on) {
   health_.faults = on ? (health_.faults | bit) : (health_.faults & ~bit);
 }
 
-void Vehicle::send(const wire::Message& message) {
+void Autopilot::send(const wire::Message& message) {
   std::array<std::uint8_t, wire::kMaxFrame> buf{};
   const std::size_t n = wire::encode({session_, ++seq_, message}, buf);
   link_.write(std::span{buf}.first(n));

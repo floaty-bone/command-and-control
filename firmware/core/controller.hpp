@@ -1,11 +1,11 @@
-// Steers the vehicle towards a target: the MPC (mpc.hpp), with a cascaded proportional controller (position error
-// to a speed-limited velocity, velocity error to an acceleration) to fall back on if the MPC ever gives nothing
-// usable.
+// Steers the vehicle towards a target: the MPC (controllers/mpc), with the proportional controller (controllers/pid)
+// to fall back on if the MPC ever gives nothing usable.
 #pragma once
 
 #include <cstdint>
 
 #include "mpc.hpp"
+#include "pid.hpp"
 #include "types.hpp"
 
 namespace c2 {
@@ -26,8 +26,5 @@ class Controller {
   Mpc mpc_;
   std::uint32_t unconverged_ = 0;
 };
-
-// The fallback, and the controller before the MPC.
-Vec3 proportional(const Target& target, const Measured& m, const Envelope& env);
 
 }  // namespace c2

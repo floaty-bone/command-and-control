@@ -9,9 +9,9 @@ set(CMAKE_CROSSCOMPILING_EMULATOR
   -semihosting-config enable=on,target=native -kernel)
 
 enable_testing()
-foreach(suite wire vehicle mpc)
+foreach(suite wire autopilot mpc)
   add_executable(${suite}_test tests/${suite}_test.cpp ${BOARD_DIR}/vectors.cpp)
-  target_link_libraries(${suite}_test PRIVATE c2_core)
+  target_link_libraries(${suite}_test PRIVATE c2_firmware)
   target_link_options(${suite}_test PRIVATE -T${BOARD_DIR}/link.ld --specs=rdimon.specs -Wl,--gc-sections)
   set_target_properties(${suite}_test PROPERTIES SUFFIX .elf LINK_DEPENDS ${BOARD_DIR}/link.ld)
   add_test(NAME ${suite} COMMAND ${suite}_test)

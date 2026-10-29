@@ -35,7 +35,7 @@ each step: the PC build and its tests pass; from step 1, `npm run sim:smoke` and
 
 ## Steps
 
-### Step 1 — The layout
+### Step 1 — The layout ✅
 
 - Move the files: `core/` keeps wire, types, vec and the loop (renamed `autopilot`); `controllers/mpc` and
   `controllers/pid` take the MPC and the proportional controller; `core/plant` becomes `sim/plant`, its constants
@@ -45,6 +45,17 @@ each step: the PC build and its tests pass; from step 1, `npm run sim:smoke` and
 - CMake: `C2_VEHICLE` and `C2_BOARD`; `build.cmd` and `build-stm32.cmd` take them.
 
 *Visible:* the new tree; BRAVO-2 flies exactly as before. Tests: the three suites pass; smoke and drill pass.
+
+*As built:* `core/` (wire, `autopilot`, `controller`, types, vec, and `vehicle.hpp`), `controllers/mpc`,
+`controllers/pid` (the proportional controller, split out of `core/controller`), `sim/plant` (now flying a `Model`:
+top acceleration, drag, battery drain, noise, defined in `core/types.hpp`), `boards/pc` (was `sitl/`),
+`boards/bare-metal` (start-up, the loop, `board.hpp`, the toolchain file), `boards/nucleo-g474re` and
+`boards/qemu-m4f` (was `qemu-mps2-an386`). `vehicles/vehicle-a/profile.hpp` holds its envelope and model;
+`vehicle.cpp` hands them to the firmware through `core/vehicle.hpp` (`name()`, `envelope()`, `model()`). CMake builds
+the shared code as `c2_firmware`, each vehicle as `c2_<vehicle>`, and on the PC `mcu-sitl-<vehicle>` for every folder
+in `vehicles/`; `build-stm32.cmd [vehicle] [board]` builds into `build\<vehicle>-<board>`. The loop's test is now
+`autopilot_test`; `ensure-mcu.mjs` starts `mcu-sitl-vehicle-a`. Checked: the three suites pass; smoke (BRAVO-2
+arrived, at up to 15.2 m/s) and the drill pass. The ARM build files are updated but, as before, not yet compiled.
 
 ### Step 2 — The controller slot and the dummy MPC
 

@@ -2,14 +2,14 @@
 set(BOARD_DIR ${CMAKE_CURRENT_LIST_DIR})
 
 add_executable(c2-fc
-  stm32/main.cpp
-  stm32/reset.cpp
+  boards/bare-metal/main.cpp
+  boards/bare-metal/reset.cpp
   ${BOARD_DIR}/board.cpp
   ${BOARD_DIR}/vectors.cpp)
-target_include_directories(c2-fc PRIVATE stm32)
+target_include_directories(c2-fc PRIVATE boards/bare-metal)
 target_include_directories(c2-fc SYSTEM PRIVATE vendor/cmsis/core vendor/cmsis/device-g4)
 target_compile_definitions(c2-fc PRIVATE STM32G474xx)
-target_link_libraries(c2-fc PRIVATE c2_core)
+target_link_libraries(c2-fc PRIVATE c2_${C2_VEHICLE})
 target_link_options(c2-fc PRIVATE
   -T${BOARD_DIR}/link.ld
   -nostartfiles

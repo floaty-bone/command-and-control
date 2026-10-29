@@ -82,7 +82,7 @@ The firmware split into shared logic, one folder per vehicle and one per board, 
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | The layout | | |
+| 1 | The layout | ✅ | |
 | 2 | The controller slot and the dummy MPC | | |
 | 3 | Monitoring | | |
 | 4 | The budget | | |

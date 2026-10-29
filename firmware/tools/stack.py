@@ -1,7 +1,7 @@
 """Stack use on the board, from the .su files GCC writes with -fstack-usage: the biggest frames, and the deepest
 path through one control cycle (loop → vehicle step → controller → MPC → one axis's solve, then the link's encode).
 
-  python tools/stack.py build/nucleo-g474re
+  python tools/stack.py build/vehicle-a-nucleo-g474re
 """
 
 import pathlib
@@ -10,13 +10,13 @@ import sys
 # The control cycle's deepest call chain, outermost first, as substrings of the demangled-ish names GCC writes.
 CHAIN = [
     "firmware_main",
-    "Vehicle::step",
+    "Autopilot::step",
     "Controller::step",
     "Mpc::step",
     "AxisMpc::solve",
 ]
-# Called from Vehicle::step beside the controller, not under it: the deeper of the two counts.
-BESIDE = ["Vehicle::send", "encode", "cobs_encode"]
+# Called from Autopilot::step beside the controller, not under it: the deeper of the two counts.
+BESIDE = ["Autopilot::send", "encode", "cobs_encode"]
 
 
 def frames(build: pathlib.Path):
@@ -34,7 +34,7 @@ def deepest(table, names):
 
 
 if __name__ == "__main__":
-    build = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/nucleo-g474re")
+    build = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/vehicle-a-nucleo-g474re")
     table = list(frames(build))
     if not table:
         sys.exit(f"no .su files under {build}: build with -fstack-usage first")

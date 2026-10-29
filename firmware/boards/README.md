@@ -18,18 +18,18 @@ CMake and Ninja come from Visual Studio's Build Tools, as for the PC build.
 ## Build and test
 
 ```
-firmware\build-stm32.cmd              # NUCLEO-G474RE
-firmware\build-stm32.cmd <board>      # another board in stm32/boards
+firmware\build-stm32.cmd                      # vehicle-a on the NUCLEO-G474RE
+firmware\build-stm32.cmd <vehicle> <board>    # another vehicle (vehicles/) or board (boards/)
 ```
 
-It builds `build\<board>\c2-fc.elf`, `.bin` and `.hex`, prints flash and RAM used and the estimated stack, then
-builds the three test suites (wire, vehicle, MPC) for a Cortex-M4F and runs them under QEMU's `mps2-an386`, so the
+It builds `build\<vehicle>-<board>\c2-fc.elf`, `.bin` and `.hex`, prints flash and RAM used and the estimated stack,
+then builds the three test suites (wire, autopilot, MPC) for a Cortex-M4F and runs them under QEMU's `mps2-an386`, so the
 code is checked on the instruction set and FPU the board has.
 
 ## On the board
 
 1. Plug the Nucleo in by its ST-LINK USB port. It shows up as a drive (`NOD_G474RE`) and a COM port.
-2. Flash: copy `build\nucleo-g474re\c2-fc.bin` onto that drive (or use STM32CubeProgrammer).
+2. Flash: copy `build\vehicle-a-nucleo-g474re\c2-fc.bin` onto that drive (or use STM32CubeProgrammer).
 3. In `frontend/scripts/ensure-node.mjs`, give asset-1 `--mcu serial:COMx:921600` instead of `tcp:127.0.0.1:5760`,
    with the board's COM port, and don't start `mcu-sitl`.
 4. `npm run dev`, then `npm run sim:contingency`: the drill, with the board as BRAVO-2's flight controller.
@@ -39,15 +39,15 @@ The Autopilot row and `Health` report the MPC's slowest step each second (`solve
 
 ## Another board
 
-The STM32 depends on the asset, so a board is a folder in `stm32/boards/`:
+The STM32 depends on the asset, so a board is a folder in `boards/`:
 
 | File | What |
 | --- | --- |
 | `cpu.cmake` | The CPU flags: `-mcpu=cortex-m4 -mfpu=fpv4-sp-d16` for an F4 or G4, `-mcpu=cortex-m7 -mfpu=fpv5-d16` for an F7 or H7. Hard float either way |
-| `board.cpp` | `board.hpp` for it: clocks, the millisecond tick, the UART the link is on, the watchdog |
+| `board.cpp` | `bare-metal/board.hpp` for it: clocks, the millisecond tick, the UART the link is on, the watchdog |
 | `vectors.cpp` | Its vector table: reset, the tick, the UART's interrupt |
 | `link.ld` | Its flash and RAM |
-| `board.cmake` | The `c2-fc` target with its CMSIS device header from `vendor/cmsis` |
+| `board.cmake` | The `c2-fc` target, from `bare-metal/` and the vehicle's library, with its CMSIS device header from `vendor/cmsis` |
 
 Copy `nucleo-g474re`, change those, and add the chip's CMSIS device headers under `vendor/cmsis` (ST publishes
 them per family, Apache-2.0, as `cmsis_device_<family>`).

@@ -7,7 +7,7 @@
 #include "plant.hpp"
 #include "test.hpp"
 #include "vec.hpp"
-#include "vehicle.hpp"
+#include "autopilot.hpp"
 
 using namespace c2;
 using namespace c2::wire;
@@ -106,8 +106,8 @@ int main() {
   CHECK(norm(cruise_plant.velocity() - Vec3{8, -3, 0}) < 0.3f);
 
   std::printf("solve time on this PC: mean %.1f us, max %.1f us; unconverged-for-0.5s cycles %d; MPC state %zu bytes, "
-              "whole vehicle %zu bytes\n",
-              mpc.solve_us_mean, mpc.solve_us_max, mpc.unconverged, sizeof(Mpc), sizeof(Vehicle));
+              "whole autopilot %zu bytes\n",
+              mpc.solve_us_mean, mpc.solve_us_max, mpc.unconverged, sizeof(Mpc), sizeof(Autopilot));
   CHECK(mpc.unconverged == 0 && step.unconverged == 0 && diagonal.unconverged == 0);
 
   return c2::test::finish("mpc");

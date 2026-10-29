@@ -5,45 +5,65 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# The vehicles: one folder each in vehicles/.
+file(GLOB C2_VEHICLES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/vehicles ${CMAKE_CURRENT_SOURCE_DIR}/vehicles/*)
+
 if(CMAKE_CROSSCOMPILING)
-  # A board: a folder in stm32/boards. Its CPU flags apply to everything, the core included.
-  set(C2_BOARD nucleo-g474re CACHE STRING "The board to build for, a folder in stm32/boards")
-  include(stm32/boards/${C2_BOARD}/cpu.cmake)
+  # One vehicle on one board: a folder in vehicles/ and one in boards/. The board's CPU flags apply to everything.
+  set(C2_VEHICLE vehicle-a CACHE STRING "The vehicle to build for, a folder in vehicles/")
+  set(C2_BOARD nucleo-g474re CACHE STRING "The board to build for, a folder in boards/")
+  include(boards/${C2_BOARD}/cpu.cmake)
   add_compile_options(${C2_CPU_FLAGS} -fno-exceptions -fno-rtti -fno-threadsafe-statics
                       -ffunction-sections -fdata-sections -fstack-usage)
   add_link_options(${C2_CPU_FLAGS})
+  set(C2_VEHICLES ${C2_VEHICLE})
 endif()
 
-# The portable firmware: everything the board runs except its own drivers.
-add_library(c2_core core/wire.cpp core/mpc.cpp core/controller.cpp core/plant.cpp core/vehicle.cpp)
-target_include_directories(c2_core PUBLIC core)
+# The shared firmware, the same on every vehicle and board: the core, the controllers, the simulated vehicle.
+add_library(c2_firmware
+  core/wire.cpp
+  core/autopilot.cpp
+  core/controller.cpp
+  controllers/mpc/mpc.cpp
+  controllers/pid/pid.cpp
+  sim/plant.cpp)
+target_include_directories(c2_firmware PUBLIC core controllers/mpc controllers/pid sim)
 if(MSVC)
-  target_compile_options(c2_core PUBLIC /W4 /WX /permissive- /utf-8)
+  target_compile_options(c2_firmware PUBLIC /W4 /WX /permissive- /utf-8)
 else()
-  target_compile_options(c2_core PUBLIC -Wall -Wextra -Wconversion -Wshadow -Werror)
+  target_compile_options(c2_firmware PUBLIC -Wall -Wextra -Wconversion -Wshadow -Werror)
 endif()
+
+# Each vehicle: its profile on top of the shared firmware, as the library c2_<vehicle>.
+foreach(vehicle ${C2_VEHICLES})
+  add_library(c2_${vehicle} vehicles/${vehicle}/vehicle.cpp)
+  target_include_directories(c2_${vehicle} PUBLIC vehicles/${vehicle})
+  target_link_libraries(c2_${vehicle} PUBLIC c2_firmware)
+endforeach()
 
 if(NOT CMAKE_CROSSCOMPILING)
-  # The firmware on this PC, flying the simulated vehicle.
-  add_executable(mcu-sitl sitl/main.cpp)
-  target_link_libraries(mcu-sitl PRIVATE c2_core)
-  if(WIN32)
-    target_link_libraries(mcu-sitl PRIVATE ws2_32 winmm)
-  endif()
+  # Every vehicle's firmware on this PC, flying its simulated airframe.
+  foreach(vehicle ${C2_VEHICLES})
+    add_executable(mcu-sitl-${vehicle} boards/pc/main.cpp)
+    target_link_libraries(mcu-sitl-${vehicle} PRIVATE c2_${vehicle})
+    if(WIN32)
+      target_link_libraries(mcu-sitl-${vehicle} PRIVATE ws2_32 winmm)
+    endif()
+  endforeach()
 
   enable_testing()
   add_executable(wire_test tests/wire_test.cpp)
-  target_link_libraries(wire_test PRIVATE c2_core)
+  target_link_libraries(wire_test PRIVATE c2_firmware)
   target_compile_definitions(wire_test PRIVATE C2_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/contract/vectors.txt")
   add_test(NAME wire COMMAND wire_test)
 
-  add_executable(vehicle_test tests/vehicle_test.cpp)
-  target_link_libraries(vehicle_test PRIVATE c2_core)
-  add_test(NAME vehicle COMMAND vehicle_test)
+  add_executable(autopilot_test tests/autopilot_test.cpp)
+  target_link_libraries(autopilot_test PRIVATE c2_firmware)
+  add_test(NAME autopilot COMMAND autopilot_test)
 
   add_executable(mpc_test tests/mpc_test.cpp)
-  target_link_libraries(mpc_test PRIVATE c2_core)
+  target_link_libraries(mpc_test PRIVATE c2_firmware)
   add_test(NAME mpc COMMAND mpc_test)
 else()
-  include(stm32/boards/${C2_BOARD}/board.cmake)
+  include(boards/${C2_BOARD}/board.cmake)
 endif()
