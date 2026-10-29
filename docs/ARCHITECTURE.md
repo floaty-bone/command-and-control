@@ -378,7 +378,7 @@ Assume an asset will be captured.
 
 | Layer | Choice |
 | --- | --- |
-| MCU firmware | C with code-generated MPC solvers (acados / TinyMPC / OSQP). Rust on Embassy is an option later |
+| MCU firmware | C++20 (freestanding: no exceptions, RTTI or heap) on STM32, with TinyMPC for the MPC. Rust on Embassy is an option later |
 | Node core | Rust: tokio, zenoh, rusqlite (R\*Tree), prost, automerge or loro, ort |
 | Workloads | Any language. Python/C++ for perception and planning, ROS 2 LTS optional |
 | Transport | Zenoh (Zenoh-Pico on small devices), DCCL acoustic adapter |
@@ -414,7 +414,7 @@ browser. We grow out of it without a rewrite:
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
    ✅ Done: `node/c2-node/src/{history,cot}.rs` and `src/lattice/`, see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 7. **Hardware.** The setpoint and heartbeat contract with a real MCU running our MPC, with contingency tested by killing the
-   companion computer mid-mission.
+   companion computer mid-mission. Started: see [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md).
 
 Each of these becomes its own plan in `docs/plans/` when it starts.
 

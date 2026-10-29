@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 7, hardware: the setpoint and heartbeat contract with a real flight controller (see [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this); its plan comes first). Phase 6, gateway and bridges, is done: a gateway node with history in Parquet, track trails, Cursor-on-Target both ways for TAK clients, and a Lattice adapter mirroring the picture and overrides both ways.
+**Now:** Node core phase 7, hardware: the firmware under the node, in C++ for an STM32, with our own MPC and contingency, and the setpoint and heartbeat link to it. Plan written ([HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md)); next is step 1, the wire contract. Steps 1–6 run on this PC with the firmware built for Windows against a simulated vehicle; step 7 waits for the board to arrive. Phase 6, gateway and bridges, is done.
 
 ### Running it
 
@@ -70,6 +70,22 @@ it, delete `node/pki` and the nodes' databases.
 Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4).
 
 ---
+
+## Node core, phase 7 — Hardware
+
+The microcontroller under the node: C++ firmware for an STM32 running our MPC and contingency, flying BRAVO-2 from
+setpoints the asset node sends, and returning home on its own when the node goes quiet. See
+[HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | The wire contract | Next | |
+| 2 | Firmware on the PC | | |
+| 3 | MPC on board | | |
+| 4 | The node talks to the MCU | | |
+| 5 | Tasks flown by the MPC | | |
+| 6 | Contingency drill | | |
+| 7 | On the STM32 (when the board arrives) | Waiting for hardware | |
 
 ## Node core, phase 6 — Gateway and bridges ✅
 
