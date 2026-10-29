@@ -27,7 +27,8 @@ bool reached(std::uint32_t now, std::uint32_t deadline) {
 [[noreturn]] void firmware_main() {
   board::init();
   static UartLink link;
-  static c2::Autopilot autopilot(c2::vehicle::envelope(), board::chip_id(), link, board::micros);
+  static c2::Autopilot autopilot(c2::vehicle::envelope(), c2::vehicle::controller(), board::chip_id(), link,
+                                 board::micros);
   static c2::Plant plant({0.0f, 0.0f, kBenchStartAlt}, kBenchBattery, board::chip_id(), c2::vehicle::model());
 
   std::uint32_t next = board::millis();

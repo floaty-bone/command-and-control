@@ -4,10 +4,11 @@
 #include <optional>
 #include <vector>
 
+#include "autopilot.hpp"
+#include "pid.hpp"
 #include "plant.hpp"
 #include "test.hpp"
 #include "vec.hpp"
-#include "autopilot.hpp"
 
 using namespace c2;
 using namespace c2::wire;
@@ -36,6 +37,7 @@ std::uint32_t fake_micros() {
 // The autopilot, the simulated airframe and a stand-in node, stepped in simulated time.
 struct Bench {
   Capture link;
+  Proportional controller{Envelope{}};  // The loop is the same whatever the controller.
   Autopilot autopilot;
   Plant plant;
   std::uint32_t now = 0;
@@ -45,7 +47,8 @@ struct Bench {
   std::optional<Setpoint> repeat;  // Sent every 200 ms, as a planner would.
   float top_speed = 0.0f;
 
-  explicit Bench(Vec3 start = {0.0f, 0.0f, 30.0f}) : autopilot(Envelope{}, 0x00AB, link, fake_micros), plant(start, 80) {}
+  explicit Bench(Vec3 start = {0.0f, 0.0f, 30.0f})
+      : autopilot(Envelope{}, controller, 0x00AB, link, fake_micros), plant(start, 80) {}
 
   void send(const Message& m) { send_frame({session, ++seq, m}); }
   void send_frame(const Frame& f) {

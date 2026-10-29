@@ -1,4 +1,4 @@
-# The firmware's three test suites built for the Cortex-M4F and run under QEMU (mps2-an386) by ctest. The C
+# The firmware's test suites built for the Cortex-M4F and run under QEMU (mps2-an386) by ctest. The C
 # runtime is newlib's rdimon: printing and reading files go to the host through semihosting.
 set(BOARD_DIR ${CMAKE_CURRENT_LIST_DIR})
 
@@ -19,3 +19,11 @@ foreach(suite wire autopilot mpc)
   set_tests_properties(${suite} PROPERTIES PASS_REGULAR_EXPRESSION "${suite}: ok" TIMEOUT 600)
 endforeach()
 target_compile_definitions(wire_test PRIVATE C2_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/contract/vectors.txt")
+
+# The vehicle being built, flown on the Cortex-M4F.
+add_executable(flight_test tests/flight_test.cpp ${BOARD_DIR}/vectors.cpp)
+target_link_libraries(flight_test PRIVATE c2_${C2_VEHICLE})
+target_link_options(flight_test PRIVATE -T${BOARD_DIR}/link.ld --specs=rdimon.specs -Wl,--gc-sections)
+set_target_properties(flight_test PROPERTIES SUFFIX .elf LINK_DEPENDS ${BOARD_DIR}/link.ld)
+add_test(NAME flight COMMAND flight_test)
+set_tests_properties(flight PROPERTIES PASS_REGULAR_EXPRESSION "flight: ok" TIMEOUT 600)

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 
+#include "pid.hpp"
 #include "vec.hpp"
 
 namespace c2 {
@@ -24,6 +25,8 @@ bool reached(std::uint32_t now, std::uint32_t deadline) {
   return static_cast<std::int32_t>(now - deadline) >= 0;
 }
 
+bool finite(Vec3 v) { return std::isfinite(v.e) && std::isfinite(v.n) && std::isfinite(v.u); }
+
 bool inside(const Envelope& env, Vec3 p) {
   return p.u >= env.min_alt - 1.0f && p.u <= env.max_alt && horizontal(p) <= env.max_range;
 }
@@ -37,8 +40,9 @@ bool within(const Envelope& env, const wire::Setpoint& sp) {
          sp.valid_for_ms > 0;
 }
 
-Autopilot::Autopilot(const Envelope& envelope, std::uint16_t session, Link& link, Micros micros)
-    : env_(envelope), link_(link), micros_(micros), controller_(envelope), session_(session) {}
+Autopilot::Autopilot(const Envelope& envelope, Controller& controller, std::uint16_t session, Link& link,
+                     Micros micros)
+    : env_(envelope), link_(link), micros_(micros), controller_(controller), session_(session) {}
 
 bool Autopilot::heartbeat_fresh(std::uint32_t now_ms) const {
   return node_heard_ && now_ms - last_heartbeat_ms_ <= env_.heartbeat_timeout_ms;
@@ -120,10 +124,16 @@ Vec3 Autopilot::step(std::uint32_t now_ms, const Measured& m) {
   if (outside && contingency_ == Contingency::None && mode_ == Mode::Velocity) hold_at(m.position);
   set_fault(wire::fault::kBatteryLow, m.battery_pct < env_.battery_low_pct);
 
+  const Target t = target();
   const std::uint32_t t0 = micros_();
-  const Vec3 accel = controller_.step(target(), m);
+  Vec3 accel = controller_.step(t, m);
   const std::uint32_t took = micros_() - t0;
-  set_fault(wire::fault::kSolverFailed, controller_.failing());
+  stats_ = controller_.stats();
+  // Whatever the controller, what it commands is finite and inside the envelope.
+  fell_back_ = !finite(accel);
+  accel = fell_back_ ? proportional(t, m, env_) : clamp_norm(accel, env_.max_accel);
+  unconverged_ = stats_.converged && !fell_back_ ? 0 : std::min(unconverged_ + 1, kFailingCycles);
+  set_fault(wire::fault::kSolverFailed, unconverged_ >= kFailingCycles);
   health_.solve_us_max = static_cast<std::uint16_t>(std::max<std::uint32_t>(health_.solve_us_max,
                                                                             std::min<std::uint32_t>(took, 0xFFFF)));
 

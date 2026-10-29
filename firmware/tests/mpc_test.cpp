@@ -1,13 +1,15 @@
-// The MPC flying the simulated vehicle: steps, braking from full speed, the envelope's ceiling, and its cost.
+// The shared MPC flying the simulated vehicle at the 20-knot size: steps, braking from full speed, the envelope's
+// ceiling, and its cost.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 
-#include "controller.hpp"
+#include "autopilot.hpp"
+#include "mpc.hpp"
+#include "pid.hpp"
 #include "plant.hpp"
 #include "test.hpp"
 #include "vec.hpp"
-#include "autopilot.hpp"
 
 using namespace c2;
 using namespace c2::wire;
@@ -28,7 +30,8 @@ struct Flight {
 // Flies from start to target for seconds, with the MPC or (for comparison) the proportional controller.
 Flight fly(Vec3 start, const Target& target, float seconds, bool use_mpc = true, Envelope env = {}) {
   Plant plant(start, 80.0f, 7);
-  Controller controller(env);
+  Mpc<20> controller(env, Model{}, MpcTuning{});
+  int unconverged_run = 0;
   Flight f;
   const Vec3 way = target.position - start;
   const float way_len = norm(way);
@@ -41,7 +44,8 @@ Flight fly(Vec3 start, const Target& target, float seconds, bool use_mpc = true,
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
     total_us += us;
     f.solve_us_max = std::max(f.solve_us_max, us);
-    f.unconverged += use_mpc && controller.failing() ? 1 : 0;
+    unconverged_run = controller.stats().converged ? 0 : unconverged_run + 1;
+    f.unconverged += use_mpc && unconverged_run >= 25 ? 1 : 0;
     plant.step(a, 0.02f);
     f.top_speed = std::max(f.top_speed, norm(plant.velocity()));
     f.top_accel = std::max(f.top_accel, norm(a));
@@ -101,13 +105,13 @@ int main() {
 
   // Velocity mode holds the velocity.
   Plant cruise_plant({0, 0, 50}, 80.0f, 3);
-  Controller cruise(env);
+  Mpc<20> cruise(env, Model{}, MpcTuning{});
   for (int i = 0; i < 500; ++i) cruise_plant.step(cruise.step({{}, {8, -3, 0}, true, 10.0f}, cruise_plant.measure()), 0.02f);
   CHECK(norm(cruise_plant.velocity() - Vec3{8, -3, 0}) < 0.3f);
 
   std::printf("solve time on this PC: mean %.1f us, max %.1f us; unconverged-for-0.5s cycles %d; MPC state %zu bytes, "
               "whole autopilot %zu bytes\n",
-              mpc.solve_us_mean, mpc.solve_us_max, mpc.unconverged, sizeof(Mpc), sizeof(Autopilot));
+              mpc.solve_us_mean, mpc.solve_us_max, mpc.unconverged, sizeof(Mpc<20>), sizeof(Autopilot));
   CHECK(mpc.unconverged == 0 && step.unconverged == 0 && diagonal.unconverged == 0);
 
   return c2::test::finish("mpc");

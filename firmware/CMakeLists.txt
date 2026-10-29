@@ -23,11 +23,10 @@ endif()
 add_library(c2_firmware
   core/wire.cpp
   core/autopilot.cpp
-  core/controller.cpp
   controllers/mpc/mpc.cpp
   controllers/pid/pid.cpp
   sim/plant.cpp)
-target_include_directories(c2_firmware PUBLIC core controllers/mpc controllers/pid sim)
+target_include_directories(c2_firmware PUBLIC core controllers/mpc controllers/pid controllers/dummy sim)
 if(MSVC)
   target_compile_options(c2_firmware PUBLIC /W4 /WX /permissive- /utf-8)
 else()
@@ -64,6 +63,13 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_executable(mpc_test tests/mpc_test.cpp)
   target_link_libraries(mpc_test PRIVATE c2_firmware)
   add_test(NAME mpc COMMAND mpc_test)
+
+  # Every vehicle flown on its own envelope, model and controller.
+  foreach(vehicle ${C2_VEHICLES})
+    add_executable(flight_test_${vehicle} tests/flight_test.cpp)
+    target_link_libraries(flight_test_${vehicle} PRIVATE c2_${vehicle})
+    add_test(NAME flight-${vehicle} COMMAND flight_test_${vehicle})
+  endforeach()
 else()
   include(boards/${C2_BOARD}/board.cmake)
 endif()

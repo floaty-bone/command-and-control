@@ -57,7 +57,7 @@ in `vehicles/`; `build-stm32.cmd [vehicle] [board]` builds into `build\<vehicle>
 `autopilot_test`; `ensure-mcu.mjs` starts `mcu-sitl-vehicle-a`. Checked: the three suites pass; smoke (BRAVO-2
 arrived, at up to 15.2 m/s) and the drill pass. The ARM build files are updated but, as before, not yet compiled.
 
-### Step 2 — The controller slot and the dummy MPC
+### Step 2 — The controller slot and the dummy MPC ✅
 
 - `core/controller.hpp` as above; the fallback and the failing check move into the core.
 - `controllers/mpc` templated on the horizon; `controllers/dummy`.
@@ -66,6 +66,23 @@ arrived, at up to 15.2 m/s) and the drill pass. The ARM build files are updated 
 
 *Visible:* `mcu-sitl-vehicle-a/b/c`; BRAVO-2 flies on vehicle-a's dummy. Tests: all vehicles' flights; the real
 MPC's own tests still pass.
+
+*As built:* `core/controller.hpp` is the slot: `step()` and `stats()` (`ControllerStats`: iterations, residual,
+converged, saturated, four channels). The autopilot is handed the vehicle's controller, times it, clamps what it
+commands to the envelope, falls back on `proportional()` if it isn't finite (`fell_back()`), and raises
+`kSolverFailed` after 25 cycles unconverged. `controllers/mpc` is `Mpc<Horizon>` with `MpcTuning` (knot spacing,
+iterations, tolerance, weights, ρ), its model's drag taken from the vehicle's `Model`; `controllers/pid` adds
+`Proportional`, the same controller in the slot; `controllers/dummy` is `DummyMpc<Horizon, States, Inputs>`. Each
+`profile.hpp` now sizes its controller (`kHorizon`, `kStep_s`, `kStates`, `kInputs`, `kIterations`) and
+`vehicle.cpp` builds it. The three: vehicle-a (BRAVO-2: 20 knots × 0.25 s, 2 states, 1 input, 60 iterations),
+vehicle-b (placeholder, slower, a cheaper chip: 10 × 0.5 s, 40 iterations), vehicle-c (placeholder, faster, a bigger
+problem: 30 × 0.2 s, 4 states, 2 inputs, 60 iterations). `tests/flight_test.cpp` is built per vehicle
+(`flight-vehicle-a/b/c` in ctest, and the vehicle being built under QEMU): out to a point at ¾ of top speed, hold,
+return on link loss, land, never outside the envelope or failing. The loop's own test flies `Proportional`. The PC
+build is now optimised (RelWithDebInfo), so its times mean something. Checked: 6/6 suites; the real MPC's numbers
+unchanged (overshoot 0.01 m, proportional 17.8 m); slowest dummy step on this PC 353 µs (a), 125 µs (b), 719 µs (c);
+smoke and the drill pass with BRAVO-2 on the dummy. Flying the proportional controller, BRAVO-2 now overshoots home
+by up to ~17 m before settling, as the MPC didn't; that comes back with its real controller.
 
 ### Step 3 — Monitoring
 

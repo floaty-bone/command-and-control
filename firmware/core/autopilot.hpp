@@ -29,7 +29,10 @@ class Autopilot {
   static constexpr std::uint32_t kStatePeriodMs = 40;
   static constexpr std::uint32_t kHealthPeriodMs = 1000;
 
-  Autopilot(const Envelope& envelope, std::uint16_t session, Link& link, Micros micros);
+  // Reported failing after this many cycles in a row unconverged: half a second.
+  static constexpr std::uint32_t kFailingCycles = 25;
+
+  Autopilot(const Envelope& envelope, Controller& controller, std::uint16_t session, Link& link, Micros micros);
 
   // One byte from the node.
   void receive(std::uint8_t byte, std::uint32_t now_ms);
@@ -46,6 +49,9 @@ class Autopilot {
   const wire::Health& health() const { return health_; }
   // The slowest controller step in the last complete second, as last reported.
   std::uint16_t reported_solve_us() const { return reported_solve_us_; }
+  // The controller's last step, and whether the autopilot had to fall back on the proportional controller.
+  const ControllerStats& controller_stats() const { return stats_; }
+  bool fell_back() const { return fell_back_; }
 
  private:
   bool accept(const wire::Message& message, std::uint32_t now_ms);
@@ -58,7 +64,7 @@ class Autopilot {
   const Envelope env_;
   Link& link_;
   Micros micros_;
-  Controller controller_;
+  Controller& controller_;
   wire::Reader reader_;
 
   // Our side of the link.
@@ -85,6 +91,9 @@ class Autopilot {
 
   wire::Health health_{};
   std::uint16_t reported_solve_us_ = 0;
+  ControllerStats stats_{};
+  bool fell_back_ = false;
+  std::uint32_t unconverged_ = 0;
   std::uint32_t next_state_ms_ = 0;
   std::uint32_t next_health_ms_ = 0;
 };

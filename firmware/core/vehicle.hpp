@@ -3,6 +3,7 @@
 // picked at build time (C2_VEHICLE).
 #pragma once
 
+#include "controller.hpp"
 #include "types.hpp"
 
 namespace c2::vehicle {
@@ -13,5 +14,7 @@ const char* name();
 const Envelope& envelope();
 // Its dynamics, for the simulated vehicle in SITL and on the bench board.
 const Model& model();
+// Its controller, one for the life of the firmware.
+Controller& controller();
 
 }  // namespace c2::vehicle

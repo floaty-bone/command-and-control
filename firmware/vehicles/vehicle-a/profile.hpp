@@ -2,6 +2,7 @@
 // is here; the rest of the firmware is shared.
 #pragma once
 
+#include "mpc.hpp"
 #include "types.hpp"
 
 namespace c2::profile {
@@ -21,12 +22,23 @@ inline constexpr Envelope kEnvelope{
 };
 
 inline constexpr Model kModel{
-    .max_accel = 6.0f,
-    .drag = 0.05f,
+    .max_accel = 6.0f,  // m/s²
+    .drag = 0.05f,      // 1/s
     .hover_drain = 0.05f,
     .effort_drain = 0.01f,
     .position_noise = 0.05f,
     .velocity_noise = 0.02f,
 };
+
+// The controller: the dummy MPC for now, sized as this vehicle's MPC. A longer horizon looks further ahead and
+// costs more (time grows with kHorizon × kIterations, memory with kHorizon × kStates).
+inline constexpr int kHorizon = 20;     // Knots, kStep_s apart: 5 s ahead.
+inline constexpr float kStep_s = 0.25f;
+inline constexpr int kStates = 2;       // Per axis: position, velocity.
+inline constexpr int kInputs = 1;       // Per axis: acceleration.
+inline constexpr int kIterations = 60;  // The dummy always runs them all: the worst case, every cycle.
+
+// The real MPC's weights (controllers/mpc), for when this vehicle flies it instead of the dummy.
+inline constexpr MpcTuning kMpc{.step_s = kStep_s, .max_iterations = kIterations};
 
 }  // namespace c2::profile

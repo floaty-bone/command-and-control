@@ -1,30 +1,33 @@
-// Steers the vehicle towards a target: the MPC (controllers/mpc), with the proportional controller (controllers/pid)
-// to fall back on if the MPC ever gives nothing usable.
+// The slot every vehicle's controller fills (controllers/ has the shared ones; a vehicle picks one in its
+// vehicle.cpp). The autopilot times each step, falls back on the proportional controller if a step gives nothing
+// usable, and reports the controller failing after half a second unconverged; the controller only steers.
 #pragma once
 
+#include <array>
 #include <cstdint>
 
-#include "mpc.hpp"
-#include "pid.hpp"
 #include "types.hpp"
 
 namespace c2 {
 
+// What the controller did in its last step, reported to the node for monitoring.
+struct ControllerStats {
+  std::uint16_t iterations = 0;
+  float residual = 0.0f;  // How far from converged it stopped, in its own units.
+  bool converged = true;
+  bool saturated = false;  // The command it gave is at a limit.
+  // Whatever this vehicle's controller is worth watching (vehicles/<name>/profile.hpp says which).
+  std::array<float, 4> channels{};
+};
+
 class Controller {
  public:
-  explicit Controller(const Envelope& envelope);
+  // The acceleration to command, towards target, within the envelope.
+  virtual Vec3 step(const Target& target, const Measured& m) = 0;
+  virtual ControllerStats stats() const = 0;
 
-  // The acceleration to command, within the envelope.
-  Vec3 step(const Target& target, const Measured& m);
-  // Whether the MPC has failed to converge for long enough to report it (half a second of cycles).
-  bool failing() const { return unconverged_ >= kFailingCycles; }
-
-  static constexpr std::uint32_t kFailingCycles = 25;
-
- private:
-  Envelope env_;
-  Mpc mpc_;
-  std::uint32_t unconverged_ = 0;
+ protected:
+  ~Controller() = default;
 };
 
 }  // namespace c2
