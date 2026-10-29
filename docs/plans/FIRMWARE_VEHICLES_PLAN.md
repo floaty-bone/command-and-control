@@ -113,12 +113,29 @@ vehicle-b"; the new text is checked in step 5. During that browser run vehicle-b
 few seconds and flew Return. It did not happen again in three more browser runs with vehicle-a and the log on; it
 looks like headless Chrome's software rendering starving the debug-build node on this PC, and it is one to watch.
 
-### Step 4 — The budget
+### Step 4 — The budget ✅
 
 - Each controller counts its operations per step; `budget-<vehicle>` prints RAM, operations, PC time and the
   estimate per board.
 
 *Visible:* the three vehicles' budgets side by side. Tests: a longer horizon costs proportionally more.
+
+*As built:* `admm_ops(knots, states, inputs, iterations)` in `controllers/mpc` counts a step's floating-point
+operations at most (both the MPC and the dummy report theirs); each vehicle's `controller_cost()` gives its
+controller's size and operations. `tools/budget.cpp` is built as `budget-<vehicle>`: the controller's RAM and the
+firmware state with it, its operations per step, its time on this PC over 3000 steps of flight, and an estimate on
+five candidate chips (G431, G474, F411, F405, H743) at a guessed 3 cycles per operation on an M4F and 1.5 on an M7,
+marked as fitting if the step is under 5 ms and the state under a quarter of the RAM. `tests/dummy_test.cpp`: the
+dummy commands exactly what the proportional controller does; operations double with the horizon or the
+iterations; memory doubles with the horizon; a 40-knot step takes 1.94× a 20-knot one on this PC. The budgets now:
+
+| | Controller | Operations a step | This PC, mean / slowest | M4F at 170 MHz, estimated |
+| --- | --- | --- | --- | --- |
+| vehicle-a (20 × 2 × 1, 60 it.) | 3.7 KB | 191,700 | 66 / 178 µs | 3.4 ms: fits a G431, G474, F405; not an F411 (5.8 ms) |
+| vehicle-b (10 × 2 × 1, 40 it.) | 1.9 KB | 61,800 | 22 / 94 µs | 1.1 ms: fits all five |
+| vehicle-c (30 × 4 × 2, 60 it.) | 10.9 KB | 936,360 | 191 / 503 µs | 16.5 ms: too slow for every M4F; an H743 at 2.9 ms |
+
+The estimates are only as good as the cycles-per-operation guess; the first number from the board replaces it.
 
 ### Step 5 — Docs and the full check
 

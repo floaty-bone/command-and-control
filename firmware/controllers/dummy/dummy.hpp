@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "controller.hpp"
+#include "mpc.hpp"
 #include "pid.hpp"
 #include "types.hpp"
 #include "vec.hpp"
@@ -39,6 +40,8 @@ class DummyMpc final : public Controller {
   }
 
   ControllerStats stats() const override { return stats_; }
+  // Every step: the dummy always runs all its iterations.
+  std::uint64_t ops_per_step() const { return admm_ops(Horizon, States, Inputs, iterations_); }
 
  private:
   static constexpr int N = Horizon, NX = States, NU = Inputs;

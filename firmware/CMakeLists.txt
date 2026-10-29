@@ -64,11 +64,17 @@ if(NOT CMAKE_CROSSCOMPILING)
   target_link_libraries(mpc_test PRIVATE c2_firmware)
   add_test(NAME mpc COMMAND mpc_test)
 
-  # Every vehicle flown on its own envelope, model and controller.
+  add_executable(dummy_test tests/dummy_test.cpp)
+  target_link_libraries(dummy_test PRIVATE c2_firmware)
+  add_test(NAME dummy COMMAND dummy_test)
+
+  # Every vehicle flown on its own envelope, model and controller, and what its controller costs.
   foreach(vehicle ${C2_VEHICLES})
     add_executable(flight_test_${vehicle} tests/flight_test.cpp)
     target_link_libraries(flight_test_${vehicle} PRIVATE c2_${vehicle})
     add_test(NAME flight-${vehicle} COMMAND flight_test_${vehicle})
+    add_executable(budget-${vehicle} tools/budget.cpp)
+    target_link_libraries(budget-${vehicle} PRIVATE c2_${vehicle})
   endforeach()
 else()
   include(boards/${C2_BOARD}/board.cmake)

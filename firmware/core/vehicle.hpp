@@ -3,6 +3,9 @@
 // picked at build time (C2_VEHICLE).
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
 #include "controller.hpp"
 #include "types.hpp"
 
@@ -16,5 +19,12 @@ const Envelope& envelope();
 const Model& model();
 // Its controller, one for the life of the firmware.
 Controller& controller();
+
+// What the controller costs, for the budget (tools/budget.cpp).
+struct ControllerCost {
+  std::size_t bytes;            // Its state, all static.
+  std::uint64_t ops_per_step;   // Floating-point operations a step takes at most.
+};
+ControllerCost controller_cost();
 
 }  // namespace c2::vehicle

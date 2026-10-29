@@ -42,6 +42,18 @@ struct MpcCache {
 // Solves the discrete Riccati equation for one axis by iteration. drag is the model's linear drag, 1/s.
 MpcCache make_cache(float step_s, float drag, float q_pos, float q_vel, float r, float rho);
 
+// The floating-point operations (a multiply-add counts two) one step of ADMM takes at most on three axes, each of
+// n knots with nx states and nu inputs: the linear cost, the backward pass, the forward pass and the projection,
+// every iteration. What the budget (tools/budget.cpp) estimates a chip's time from.
+constexpr std::uint64_t admm_ops(int n, int nx, int nu, int iterations) {
+  const auto N = static_cast<std::uint64_t>(n), X = static_cast<std::uint64_t>(nx), U = static_cast<std::uint64_t>(nu);
+  const std::uint64_t cost = N * (2 * X + 2 * U);
+  const std::uint64_t backward = (N - 1) * (2 * U * X + 2 * U * U + X * (2 * X + 2 * U));
+  const std::uint64_t forward = (N - 1) * (U * (2 * X + 1) + X * (2 * X + 2 * U));
+  const std::uint64_t projection = N * (5 * X + 4 * U);
+  return 3 * static_cast<std::uint64_t>(iterations) * (cost + backward + forward + projection);
+}
+
 template <int N>
 class AxisMpc {
  public:
@@ -88,6 +100,8 @@ class Mpc final : public Controller {
 
   Vec3 step(const Target& target, const Measured& m) override;
   ControllerStats stats() const override { return stats_; }
+  // At most, when every axis runs all its iterations.
+  std::uint64_t ops_per_step() const { return admm_ops(Horizon, 2, 1, tune_.max_iterations); }
 
  private:
   Envelope env_;
