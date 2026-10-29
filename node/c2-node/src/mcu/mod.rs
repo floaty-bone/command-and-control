@@ -7,6 +7,7 @@
 //! each against the vehicle's envelope before it goes down the wire.
 
 pub mod link;
+pub mod log;
 mod serial;
 pub mod wire;
 
@@ -113,6 +114,14 @@ pub struct Mcu {
     pub connected: bool,
     pub state: Option<wire::State>,
     pub health: Option<wire::Health>,
+    /// The vehicle whose firmware this asset must run (its folder in `firmware/vehicles`), if the node was told.
+    /// Until the flight controller says which it is, and while it says another, nothing but the heartbeat is sent.
+    pub expected_vehicle: Option<String>,
+    /// Which firmware the flight controller says it runs, since it last connected.
+    pub identity: Option<wire::Identity>,
+    /// The controller's last report.
+    pub report: Option<wire::ControllerReport>,
+    pub log: Option<log::ControllerLog>,
 }
 
 impl Mcu {
@@ -127,8 +136,19 @@ impl Mcu {
             connected: false,
             state: None,
             health: None,
+            expected_vehicle: None,
+            identity: None,
+            report: None,
+            log: None,
         };
         (mcu, rx)
+    }
+
+    /// The vehicle the flight controller's firmware is for, if it isn't the one expected.
+    pub fn wrong_firmware(&self) -> Option<String> {
+        let expected = self.expected_vehicle.as_deref()?;
+        let actual = wire::name_str(&self.identity?.vehicle);
+        (actual != expected).then_some(actual)
     }
 
     /// The contingency being flown, if any.
@@ -139,6 +159,14 @@ impl Mcu {
     pub fn send(&self, command: Command) -> Result<(), String> {
         if !self.connected {
             return Err("No contact with the flight controller".into());
+        }
+        if let Some(expected) = &self.expected_vehicle {
+            if self.identity.is_none() {
+                return Err("The flight controller hasn't said which firmware it runs yet".into());
+            }
+            if let Some(actual) = self.wrong_firmware() {
+                return Err(format!("The flight controller runs firmware for {actual}, not {expected}"));
+            }
         }
         self.commands.send(command).map_err(|_| "The flight controller link has stopped".to_string())
     }
@@ -222,6 +250,9 @@ impl Mcu {
         let faults = self.health.map_or(0, |h| h.faults);
         if !self.connected {
             return (HealthStatus::Fail, "No contact".into());
+        }
+        if let Some(actual) = self.wrong_firmware() {
+            return (HealthStatus::Fail, format!("Firmware for {actual}"));
         }
         // Which one is in the `autopilot` component; the row only has to say why it's a warning.
         if self.contingency() != wire::Contingency::None {

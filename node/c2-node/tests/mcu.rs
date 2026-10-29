@@ -1,10 +1,12 @@
 //! The node and a flight controller end to end: a stand-in flight controller on a socket, the way `mcu-sitl`
 //! serves the link, reporting State and taking what the node sends.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use c2_node::mcu::wire::{self, Contingency, Frame, Message, Mode, Reader, Vec3};
+use c2_node::mcu::log::ControllerLog;
 use c2_node::mcu::{Home, Mcu, link};
 use c2_node::node::Node;
 use c2_node::pb::client_message::Body as Request;
@@ -21,8 +23,14 @@ const HOME: Home = Home { lat: 31.0536, lon: -7.9018, alt: 5000.0 };
 /// What the stand-in flight controller heard, as it heard it.
 type Heard = mpsc::UnboundedReceiver<Message>;
 
-/// Serves one connection: State at 25 Hz from `position` with `contingency`, and everything heard passed on.
-async fn flight_controller(socket: TcpStream, contingency: Contingency, heard: mpsc::UnboundedSender<Message>) {
+/// Serves one connection: State at 25 Hz with `contingency`, and everything heard passed on. Given a vehicle, it
+/// also says it runs that vehicle's firmware (once a second) and reports its controller (12 times a second).
+async fn flight_controller(
+    socket: TcpStream,
+    contingency: Contingency,
+    vehicle: Option<&'static str>,
+    heard: mpsc::UnboundedSender<Message>,
+) {
     let (mut rd, mut wr) = socket.into_split();
     let reader = tokio::spawn(async move {
         let mut r = Reader::default();
@@ -41,9 +49,9 @@ async fn flight_controller(socket: TcpStream, contingency: Contingency, heard: m
             }
         }
     });
-    let mut seq = 0;
+    let (mut seq, mut tick) = (0, 0);
     while !reader.is_finished() {
-        seq += 1;
+        tick += 1;
         let state = wire::State {
             mode: Mode::Hold,
             contingency,
@@ -53,21 +61,51 @@ async fn flight_controller(socket: TcpStream, contingency: Contingency, heard: m
             heading_deg: 90.0,
             battery_pct: 61,
             last_seq: 0,
-            uptime_ms: seq * 40,
+            uptime_ms: tick * 40,
         };
-        let bytes = wire::encode(&Frame { session: 7, seq, message: Message::State(state) });
-        if wr.write_all(&bytes).await.is_err() {
-            break;
+        let mut messages = vec![Message::State(state)];
+        if let Some(v) = vehicle {
+            if tick % 25 == 1 {
+                messages.push(Message::Identity(wire::Identity { vehicle: wire::name(v), board: wire::name("pc") }));
+            }
+            if tick % 2 == 0 {
+                messages.push(Message::ControllerReport(wire::ControllerReport {
+                    uptime_ms: tick * 40,
+                    solve_us_max: 350,
+                    iterations: 60,
+                    residual: 0.01,
+                    flags: wire::report::CONVERGED,
+                    channels: [12.0, 5.0, 1.0, 0.0],
+                }));
+            }
+        }
+        for message in messages {
+            seq += 1;
+            if wr.write_all(&wire::encode(&Frame { session: 7, seq, message })).await.is_err() {
+                return;
+            }
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
 }
 
 async fn node_flying(contingency: Contingency) -> (Arc<Node>, Heard, TcpListener) {
+    node_flying_firmware(contingency, None, None, None).await
+}
+
+/// The node expecting `expect`'s firmware and logging to `log`, flown by a stand-in that says it runs `vehicle`'s.
+async fn node_flying_firmware(
+    contingency: Contingency,
+    expect: Option<&str>,
+    vehicle: Option<&'static str>,
+    log: Option<&Path>,
+) -> (Arc<Node>, Heard, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let node = Node::new("asset-1");
-    let (mcu, commands) = Mcu::new("a2", HOME);
+    let (mut mcu, commands) = Mcu::new("a2", HOME);
+    mcu.expected_vehicle = expect.map(String::from);
+    mcu.log = log.map(|p| ControllerLog::open(p).unwrap());
     node.state.lock().await.mcu = Some(mcu);
     // The owner publishes the asset first, as the simulator does.
     let asset = Entity {
@@ -83,7 +121,7 @@ async fn node_flying(contingency: Contingency) -> (Arc<Node>, Heard, TcpListener
     link::spawn(node.clone(), format!("tcp:{addr}").parse().unwrap(), commands);
     let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
     let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(flight_controller(socket, contingency, tx));
+    tokio::spawn(flight_controller(socket, contingency, vehicle, tx));
     (node, rx, listener)
 }
 
@@ -210,6 +248,59 @@ async fn losing_the_flight_controller_shows_and_the_link_comes_back() {
     // The node dials again by itself.
     let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
     let (tx, _rx) = mpsc::unbounded_channel();
-    tokio::spawn(flight_controller(socket, Contingency::None, tx));
+    tokio::spawn(flight_controller(socket, Contingency::None, None, tx));
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
+}
+
+#[tokio::test]
+async fn the_controllers_reports_are_logged() {
+    let dir = std::env::temp_dir().join(format!("c2-mcu-log-{}", std::process::id()));
+    let path = dir.join("mcu-a2.csv");
+    let _ = std::fs::remove_dir_all(&dir);
+    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("vehicle-a"), Some("vehicle-a"), Some(&path)).await;
+    until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // The right firmware: orders go through.
+    node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap();
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some(c2_node::mcu::log::HEADER));
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
+    assert!(rows.len() >= 8, "{} rows in a second", rows.len());
+    let last = rows.last().unwrap();
+    assert_eq!(&last[1..3], ["vehicle-a", "pc"]);
+    assert_eq!(&last[4..10], ["350", "60", "0.01", "1", "0", "0"]);
+    assert_eq!(&last[10..], ["12", "5", "1", "0"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn another_vehicles_firmware_is_refused() {
+    let (node, mut heard, _l) = node_flying_firmware(Contingency::None, Some("vehicle-a"), Some("vehicle-b"), None).await;
+    let e = until(&node, |e| {
+        e.health.as_ref().is_some_and(|h| h.components.iter().any(|c| c.message == "Firmware for vehicle-b"))
+    })
+    .await;
+    assert_eq!(e.health.unwrap().status(), HealthStatus::Fail);
+    let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
+    assert_eq!(why, "The flight controller runs firmware for vehicle-b, not vehicle-a");
+    // The heartbeat goes on, so it doesn't fly a contingency on top; nothing else is sent.
+    let mut beats = 0;
+    while let Ok(Some(m)) = tokio::time::timeout(Duration::from_millis(500), heard.recv()).await {
+        assert!(matches!(m, Message::Heartbeat { .. }), "{m:?}");
+        beats += 1;
+        if beats == 5 {
+            break;
+        }
+    }
+    assert_eq!(beats, 5);
+}
+
+#[tokio::test]
+async fn nothing_but_the_heartbeat_until_the_firmware_says_what_it_is() {
+    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("vehicle-a"), None, None).await;
+    until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
+    let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
+    assert_eq!(why, "The flight controller hasn't said which firmware it runs yet");
 }

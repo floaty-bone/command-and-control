@@ -6,6 +6,8 @@ import zlib
 
 VERSION = 1
 HEARTBEAT, SETPOINT, ARM, RESUME, STATE, HEALTH = 0x01, 0x02, 0x03, 0x04, 0x81, 0x82
+CONTROLLER, IDENTITY = 0x83, 0x84
+CONVERGED, SATURATED, FELL_BACK = 1, 2, 4
 HOLD, POSITION, VELOCITY = 0, 1, 2
 NONE, LOITER, RETURN, LAND = 0, 1, 2, 3
 MODES = {HOLD: "hold", POSITION: "position", VELOCITY: "velocity"}
@@ -52,6 +54,14 @@ def setpoint(mode, position=(0, 0, 0), velocity=(0, 0, 0), heading=0.0, speed=10
     return struct.pack("<B3f3fffH", mode, *position, *velocity, heading, speed, valid_ms)
 
 
+def controller(uptime_ms, solve_us_max, iterations, residual, flags, channels) -> bytes:
+    return struct.pack("<IHHfB4f", uptime_ms, solve_us_max, iterations, residual, flags, *channels)
+
+
+def identity(vehicle: str, board: str) -> bytes:
+    return vehicle.encode("ascii").ljust(16, b"\x00") + board.encode("ascii").ljust(16, b"\x00")
+
+
 def decode(data: bytes):
     """One frame's bytes, without the delimiter, as (kind, session, seq, fields), or None if it's bad."""
     try:
@@ -72,6 +82,13 @@ def decode(data: bytes):
         f = struct.unpack("<IHHHHHH", body)
         fields = dict(faults=f[0], bad_frame=f[1], bad_version=f[2], out_of_sequence=f[3], out_of_envelope=f[4],
                       solve_us_max=f[5], overruns=f[6])
+    elif kind == CONTROLLER and len(body) == 29:
+        f = struct.unpack("<IHHfB4f", body)
+        fields = dict(uptime_ms=f[0], solve_us_max=f[1], iterations=f[2], residual=f[3], flags=f[4],
+                      channels=f[5:9])
+    elif kind == IDENTITY and len(body) == 32:
+        fields = dict(vehicle=body[:16].rstrip(b"\x00").decode("ascii"),
+                      board=body[16:].rstrip(b"\x00").decode("ascii"))
     else:
         return None
     return kind, session, seq, fields

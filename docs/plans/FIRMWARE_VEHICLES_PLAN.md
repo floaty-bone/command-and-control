@@ -84,7 +84,7 @@ unchanged (overshoot 0.01 m, proportional 17.8 m); slowest dummy step on this PC
 smoke and the drill pass with BRAVO-2 on the dummy. Flying the proportional controller, BRAVO-2 now overshoots home
 by up to ~17 m before settling, as the MPC didn't; that comes back with its real controller.
 
-### Step 3 — Monitoring
+### Step 3 — Monitoring ✅
 
 - `Controller` and `Identity` in the contract, the golden vectors (Python), C++ and Rust.
 - The node logs `Controller` frames to `logs/mcu-<asset>.csv`, and with `--mcu-vehicle` refuses other firmware
@@ -93,6 +93,25 @@ by up to ~17 m before settling, as the MPC didn't; that comes back with its real
 
 *Visible:* a CSV filling while BRAVO-2 flies; the wrong vehicle's firmware refused on the map. Tests: vectors on both
 sides; the node's integration tests for logging and the identity check.
+
+*As built:* `ControllerReport` (`0x83`, 29 bytes, 10 Hz: the slowest step, most iterations and largest residual over
+five steps, converged / saturated / fell-back flags, the last step's four channels) and `Identity` (`0x84`, 32 bytes,
+1 Hz with Health: vehicle and board, 16-byte zero-padded names). Identity carries no firmware version: the
+contract's version is in every header, and a build number would mean nothing yet. Both are in `tools/wire.py`,
+`vectors.py` (two new golden frames), `core/wire`, `node/…/mcu/wire.rs` and MCU_CONTRACT.md. The autopilot is
+handed its identity (`pc` for SITL, the board's folder name on a chip) and builds each report from the controller's
+stats. The node: `--mcu-vehicle vehicle-a` holds back everything but the heartbeat until Identity names that vehicle,
+fails the Autopilot row with "Firmware for vehicle-b" otherwise, and asks again after every reconnection;
+`--mcu-log <file>` appends a CSV row per report (`mcu/log.rs`). `ensure-node.mjs` passes both for asset-1 (log in
+`node/logs/`, git-ignored). `tools/plot.py` draws a log: slowest step against the cycle, iterations, residual,
+channels, not-converged and fell-back stretches shaded, gaps left as gaps. Checked: firmware 6/6 suites (the loop's
+test counts 20 reports and 2 identities in 2 s); node 115 tests, three of them new (logging, wrong firmware,
+nothing sent before Identity); smoke and drill pass with the log on; the drill's log plotted (the return home shows
+as the distance to the target falling from 580 m to 0); vehicle-b's firmware swapped in under BRAVO-2 showed
+"Wrong firmware: vehicle-b" in its panel in headless Chrome. That wrapped in the panel, so it now reads "Firmware for
+vehicle-b"; the new text is checked in step 5. During that browser run vehicle-b's firmware lost the heartbeat for a
+few seconds and flew Return. It did not happen again in three more browser runs with vehicle-a and the log on; it
+looks like headless Chrome's software rendering starving the debug-build node on this PC, and it is one to watch.
 
 ### Step 4 — The budget
 

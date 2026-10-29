@@ -12,8 +12,9 @@ import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
 
 const NODES = [
-  // Flies BRAVO-2 through the flight controller ensure-mcu.mjs starts; its home is where the demo has it.
-  { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [], mcu: ['tcp:127.0.0.1:5760', 'a2', '31.0536,-7.9018,5000'] },
+  // Flies BRAVO-2 through the flight controller ensure-mcu.mjs starts, which must run vehicle-a's firmware; its home
+  // is where the demo has it. The controller's reports go to node/logs/mcu-a2.csv.
+  { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [], mcu: ['tcp:127.0.0.1:5760', 'a2', '31.0536,-7.9018,5000', 'vehicle-a'] },
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447] },
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
@@ -57,7 +58,10 @@ function start(n) {
   if (n.cot) args.push('--cot-tcp', n.cot)
   if (n.role === 'gateway' && process.env.LATTICE_URL) args.push('--lattice-url', process.env.LATTICE_URL)
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])
-  if (n.mcu) args.push('--mcu', n.mcu[0], '--mcu-asset', n.mcu[1], '--mcu-home', n.mcu[2])
+  if (n.mcu) {
+    args.push('--mcu', n.mcu[0], '--mcu-asset', n.mcu[1], '--mcu-home', n.mcu[2])
+    args.push('--mcu-vehicle', n.mcu[3], '--mcu-log', `../node/logs/mcu-${n.mcu[1]}.csv`)
+  }
   const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit' })
   // It reloads from its database and rejoins the mesh, as after any crash (`npm run sim:contingency` relies on it).
   child.on('exit', (code) => {

@@ -86,6 +86,55 @@ pub struct Health {
     pub overruns: u16,
 }
 
+pub mod report {
+    /// Every step since the last report.
+    pub const CONVERGED: u8 = 1 << 0;
+    /// Any step.
+    pub const SATURATED: u8 = 1 << 1;
+    /// Any step: the autopilot flew its proportional controller instead.
+    pub const FELL_BACK: u8 = 1 << 2;
+}
+
+/// What the controller did over the last 100 ms, for monitoring it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ControllerReport {
+    pub uptime_ms: u32,
+    /// The slowest step.
+    pub solve_us_max: u16,
+    /// The most in one step.
+    pub iterations: u16,
+    /// The largest a step stopped at.
+    pub residual: f32,
+    /// `report::` bits.
+    pub flags: u8,
+    /// The last step's: what each one is depends on the vehicle (its `profile.hpp`).
+    pub channels: [f32; 4],
+}
+
+/// A name on the link: printable ASCII, padded with zeros.
+pub type Name = [u8; 16];
+
+pub fn name(s: &str) -> Name {
+    let mut n = [0; 16];
+    for (d, c) in n.iter_mut().zip(s.bytes()) {
+        *d = c;
+    }
+    n
+}
+
+pub fn name_str(n: &Name) -> String {
+    n.iter().take_while(|&&c| c != 0).map(|&c| c as char).collect()
+}
+
+/// Which firmware this is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    /// Its folder in `firmware/vehicles`.
+    pub vehicle: Name,
+    /// Its folder in `firmware/boards`.
+    pub board: Name,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Message {
     /// Node to MCU. The node's monotonic clock, for measuring the link.
@@ -97,6 +146,8 @@ pub enum Message {
     /// MCU to node.
     State(State),
     Health(Health),
+    ControllerReport(ControllerReport),
+    Identity(Identity),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,6 +217,22 @@ fn type_and_body(message: &Message) -> (u8, Vec<u8>) {
             }
             0x82
         }
+        Message::ControllerReport(m) => {
+            b.extend_from_slice(&m.uptime_ms.to_le_bytes());
+            b.extend_from_slice(&m.solve_us_max.to_le_bytes());
+            b.extend_from_slice(&m.iterations.to_le_bytes());
+            b.extend_from_slice(&m.residual.to_le_bytes());
+            b.push(m.flags);
+            for c in m.channels {
+                b.extend_from_slice(&c.to_le_bytes());
+            }
+            0x83
+        }
+        Message::Identity(m) => {
+            b.extend_from_slice(&m.vehicle);
+            b.extend_from_slice(&m.board);
+            0x84
+        }
     };
     (t, b)
 }
@@ -178,6 +245,8 @@ fn body_size(t: u8) -> Option<usize> {
         0x04 => 0,
         0x81 => 40,
         0x82 => 16,
+        0x83 => 29,
+        0x84 => 32,
         _ => return None,
     })
 }
@@ -221,6 +290,13 @@ impl Parser<'_> {
                 Mode::Hold
             }
         }
+    }
+    /// Printable ASCII, then zeros to the end.
+    fn name(&mut self) -> Name {
+        let n: Name = self.take();
+        let used = n.iter().take_while(|&&c| c != 0).count();
+        self.bad |= !n[..used].iter().all(|c| (0x20..=0x7E).contains(c)) || n[used..].iter().any(|&c| c != 0);
+        n
     }
     fn contingency(&mut self) -> Contingency {
         match self.u8() {
@@ -298,7 +374,7 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, Error> {
             last_seq: p.u32(),
             uptime_ms: p.u32(),
         }),
-        _ => Message::Health(Health {
+        0x82 => Message::Health(Health {
             faults: p.u32(),
             bad_frame: p.u16(),
             bad_version: p.u16(),
@@ -307,6 +383,19 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, Error> {
             solve_us_max: p.u16(),
             overruns: p.u16(),
         }),
+        0x83 => {
+            let m = ControllerReport {
+                uptime_ms: p.u32(),
+                solve_us_max: p.u16(),
+                iterations: p.u16(),
+                residual: p.f32(),
+                flags: p.u8(),
+                channels: [p.f32(), p.f32(), p.f32(), p.f32()],
+            };
+            p.bad |= m.flags & !(report::CONVERGED | report::SATURATED | report::FELL_BACK) != 0;
+            Message::ControllerReport(m)
+        }
+        _ => Message::Identity(Identity { vehicle: p.name(), board: p.name() }),
     };
     if p.bad {
         return Err(Error::Field);
@@ -462,6 +551,21 @@ mod tests {
                     overruns: 0,
                 }),
             ),
+            "controller" => (
+                0x00AB,
+                9,
+                Message::ControllerReport(ControllerReport {
+                    uptime_ms: 123456,
+                    solve_us_max: 850,
+                    iterations: 12,
+                    residual: 0.03125,
+                    flags: report::CONVERGED | report::SATURATED,
+                    channels: [12.5, 8.0, 3.75, 0.0],
+                }),
+            ),
+            "identity" => {
+                (0x00AB, 10, Message::Identity(Identity { vehicle: super::name("vehicle-a"), board: super::name("nucleo-g474re") }))
+            }
             other => panic!("no values for vector {other}"),
         };
         Frame { session, seq, message }
@@ -496,7 +600,7 @@ mod tests {
     #[test]
     fn every_message_matches_its_golden_frame() {
         let vectors = vectors();
-        assert_eq!(vectors.len(), 6);
+        assert_eq!(vectors.len(), 8);
         for (name, bytes) in vectors {
             let frame = golden(name);
             assert_eq!(encode(&frame), bytes, "{name} encodes differently");
@@ -552,5 +656,17 @@ mod tests {
         nan[1..5].copy_from_slice(&f32::NAN.to_le_bytes());
         assert_eq!(error_of(&raw_frame(1, 0x02, &nan)), Some(Error::Field));
         assert_eq!(error_of(&raw_frame(1, 0x02, &[0; 35])), None);
+        let mut report = [0u8; 29];
+        report[12] = 8;
+        assert_eq!(error_of(&raw_frame(1, 0x83, &report)), Some(Error::Field), "no such flag");
+        let mut identity = [0u8; 32];
+        identity[0] = b'a';
+        identity[2] = b'b';
+        assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), Some(Error::Field), "something after the padding");
+        identity[1] = b'\n';
+        assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), Some(Error::Field), "not printable");
+        identity[1] = b'c';
+        assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), None);
+        assert_eq!(name_str(&name("vehicle-a")), "vehicle-a");
     }
 }

@@ -32,7 +32,7 @@ std::uint32_t pc_micros() {
 struct Flight {
   const Envelope& env = vehicle::envelope();
   Discard link;
-  Autopilot autopilot{env, vehicle::controller(), 0x00AB, link, pc_micros};
+  Autopilot autopilot{env, vehicle::controller(), {name(vehicle::name()), name("pc")}, 0x00AB, link, pc_micros};
   Plant plant;
   std::uint32_t now = 0;
   std::uint32_t seq = 0;

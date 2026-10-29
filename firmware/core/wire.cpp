@@ -42,6 +42,9 @@ class Writer {
     f32(v.n);
     f32(v.u);
   }
+  void name(const Name& s) {
+    for (const char c : s) u8(static_cast<std::uint8_t>(c));
+  }
   std::size_t size() const { return n_; }
 
  private:
@@ -82,6 +85,18 @@ class Parser {
     if (v > static_cast<std::uint8_t>(Contingency::Land)) bad_ = true;
     return static_cast<Contingency>(v);
   }
+  // Printable ASCII, then zeros to the end.
+  Name name() {
+    Name s{};
+    bool ended = false;
+    for (char& c : s) {
+      const std::uint8_t v = u8();
+      ended = ended || v == 0;
+      if (ended ? v != 0 : v < 0x20 || v > 0x7E) bad_ = true;
+      c = static_cast<char>(v);
+    }
+    return s;
+  }
   void reject() { bad_ = true; }
   bool bad() const { return bad_; }
 
@@ -99,6 +114,8 @@ constexpr std::optional<std::size_t> body_size(std::uint8_t type) {
     case Type::Resume: return 0;
     case Type::State: return 40;
     case Type::Health: return 16;
+    case Type::ControllerReport: return 29;
+    case Type::Identity: return 32;
   }
   return std::nullopt;
 }
@@ -145,6 +162,20 @@ struct BodyWriter {
     w.u16(m.overruns);
     return Type::Health;
   }
+  Type operator()(const ControllerReport& m) const {
+    w.u32(m.uptime_ms);
+    w.u16(m.solve_us_max);
+    w.u16(m.iterations);
+    w.f32(m.residual);
+    w.u8(m.flags);
+    for (const float c : m.channels) w.f32(c);
+    return Type::ControllerReport;
+  }
+  Type operator()(const Identity& m) const {
+    w.name(m.vehicle);
+    w.name(m.board);
+    return Type::Identity;
+  }
 };
 
 Message parse_body(Type type, Parser& p) {
@@ -190,6 +221,18 @@ Message parse_body(Type type, Parser& p) {
       m.overruns = p.u16();
       return m;
     }
+    case Type::ControllerReport: {
+      ControllerReport m{};
+      m.uptime_ms = p.u32();
+      m.solve_us_max = p.u16();
+      m.iterations = p.u16();
+      m.residual = p.f32();
+      m.flags = p.u8();
+      for (float& c : m.channels) c = p.f32();
+      if (m.flags > (report::kConverged | report::kSaturated | report::kFellBack)) p.reject();
+      return m;
+    }
+    case Type::Identity: return Identity{p.name(), p.name()};
   }
   return Resume{};  // Unreachable: the type was checked against body_size.
 }

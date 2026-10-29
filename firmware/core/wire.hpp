@@ -22,6 +22,8 @@ enum class Type : std::uint8_t {
   Resume = 0x04,
   State = 0x81,
   Health = 0x82,
+  ControllerReport = 0x83,
+  Identity = 0x84,
 };
 
 enum class Mode : std::uint8_t { Hold = 0, Position = 1, Velocity = 2 };
@@ -89,7 +91,39 @@ struct Health {
   bool operator==(const Health&) const = default;
 };
 
-using Message = std::variant<Heartbeat, Setpoint, ArmContingency, Resume, State, Health>;
+namespace report {
+inline constexpr std::uint8_t kConverged = 1u << 0;  // Every step since the last report.
+inline constexpr std::uint8_t kSaturated = 1u << 1;  // Any step.
+inline constexpr std::uint8_t kFellBack = 1u << 2;   // Any step: the autopilot flew the proportional controller.
+}  // namespace report
+
+// What the controller did over the last 100 ms (five steps), for monitoring it.
+struct ControllerReport {
+  std::uint32_t uptime_ms;
+  std::uint16_t solve_us_max;  // The slowest step.
+  std::uint16_t iterations;    // The most in one step.
+  float residual;              // The largest a step stopped at.
+  std::uint8_t flags;          // report:: bits.
+  std::array<float, 4> channels;  // The last step's: what the vehicle's profile says each one is.
+  bool operator==(const ControllerReport&) const = default;
+};
+
+// A name on the link: printable ASCII, padded with zeros.
+using Name = std::array<char, 16>;
+constexpr Name name(const char* s) {
+  Name n{};
+  for (std::size_t i = 0; i < n.size() && s[i] != '\0'; ++i) n[i] = s[i];
+  return n;
+}
+
+// Which firmware this is, so the node can refuse one built for another vehicle.
+struct Identity {
+  Name vehicle;  // Its folder in firmware/vehicles.
+  Name board;    // Its folder in firmware/boards.
+  bool operator==(const Identity&) const = default;
+};
+
+using Message = std::variant<Heartbeat, Setpoint, ArmContingency, Resume, State, Health, ControllerReport, Identity>;
 
 struct Frame {
   std::uint16_t session;  // The sender's, new each time it starts.

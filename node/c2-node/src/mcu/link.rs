@@ -1,5 +1,5 @@
 //! The node's end of the flight controller link: connects (and reconnects), sends the heartbeat at 10 Hz and
-//! whatever the node has to say, and takes in State and Health. The flight controller is reached over TCP, as
+//! whatever the node has to say, and takes in State, Health, the controller's reports and the firmware's identity. The flight controller is reached over TCP, as
 //! `mcu-sitl` serves it, or (on the board) a serial port; both are a byte stream to this code.
 
 use std::sync::Arc;
@@ -93,6 +93,8 @@ async fn lost(node: &Node) {
     let was = {
         let mut st = node.state.lock().await;
         let Some(mcu) = st.mcu.as_mut() else { return };
+        // Whatever is on the other end next time has to say again which firmware it runs.
+        mcu.identity = None;
         std::mem::replace(&mut mcu.connected, false)
     };
     if was {
@@ -144,7 +146,11 @@ async fn serve(
                     match reader.push(byte) {
                         Some(Ok(frame)) => {
                             heard = Instant::now();
-                            if let Some(state) = take(node, frame).await {
+                            let (state, identified) = take(node, frame).await;
+                            if identified {
+                                node.refresh_flown_asset().await;
+                            }
+                            if let Some(state) = state {
                                 // Changes of mode or contingency go up at once; positions at most 5 times a second.
                                 let changed = last.is_none_or(|l| {
                                     (l.mode, l.contingency, l.armed) != (state.mode, state.contingency, state.armed)
@@ -171,11 +177,12 @@ async fn serve(
     }
 }
 
-/// Keeps what a frame from the flight controller says. Returns the State, if it was one.
-async fn take(node: &Node, frame: Frame) -> Option<wire::State> {
+/// Keeps what a frame from the flight controller says. Returns the State, if it was one, and whether the
+/// flight controller has just said (or changed) which firmware it runs.
+async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool) {
     let mut st = node.state.lock().await;
-    let mcu = st.mcu.as_mut()?;
-    match frame.message {
+    let Some(mcu) = st.mcu.as_mut() else { return (None, false) };
+    let state = match frame.message {
         Message::State(s) => {
             if !mcu.connected {
                 tracing::info!(asset = %mcu.asset_id, "flight controller reporting");
@@ -191,9 +198,36 @@ async fn take(node: &Node, frame: Frame) -> Option<wire::State> {
             mcu.health = Some(h);
             None
         }
+        Message::ControllerReport(r) => {
+            mcu.report = Some(r);
+            let identity = mcu.identity;
+            if let Some(log) = mcu.log.as_mut()
+                && let Err(e) = log.write(identity.as_ref(), &r)
+            {
+                tracing::warn!(path = %log.path().display(), error = %e, "can't write the controller log; stopping it");
+                mcu.log = None;
+            }
+            None
+        }
+        Message::Identity(i) => {
+            if mcu.identity == Some(i) {
+                return (None, false);
+            }
+            mcu.identity = Some(i);
+            let (vehicle, board) = (wire::name_str(&i.vehicle), wire::name_str(&i.board));
+            match mcu.wrong_firmware() {
+                Some(_) => tracing::error!(
+                    asset = %mcu.asset_id, vehicle, board, expected = mcu.expected_vehicle.as_deref(),
+                    "the flight controller runs another vehicle's firmware; sending it nothing but the heartbeat"
+                ),
+                None => tracing::info!(asset = %mcu.asset_id, vehicle, board, "flight controller firmware"),
+            }
+            return (None, true);
+        }
         // The node's own messages, coming back: not the flight controller's to send.
         _ => None,
-    }
+    };
+    (state, false)
 }
 
 #[cfg(test)]

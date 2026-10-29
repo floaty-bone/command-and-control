@@ -40,9 +40,11 @@ bool within(const Envelope& env, const wire::Setpoint& sp) {
          sp.valid_for_ms > 0;
 }
 
-Autopilot::Autopilot(const Envelope& envelope, Controller& controller, std::uint16_t session, Link& link,
-                     Micros micros)
-    : env_(envelope), link_(link), micros_(micros), controller_(controller), session_(session) {}
+Autopilot::Autopilot(const Envelope& envelope, Controller& controller, const wire::Identity& identity,
+                     std::uint16_t session, Link& link, Micros micros)
+    : env_(envelope), link_(link), micros_(micros), controller_(controller), identity_(identity), session_(session) {
+  report_.flags = wire::report::kConverged;
+}
 
 bool Autopilot::heartbeat_fresh(std::uint32_t now_ms) const {
   return node_heard_ && now_ms - last_heartbeat_ms_ <= env_.heartbeat_timeout_ms;
@@ -109,6 +111,7 @@ Vec3 Autopilot::step(std::uint32_t now_ms, const Measured& m) {
     started_ = true;
     hold_ = m.position;
     next_state_ms_ = now_ms;
+    next_report_ms_ = now_ms + kReportPeriodMs;
     next_health_ms_ = now_ms + kHealthPeriodMs;
   }
 
@@ -134,16 +137,35 @@ Vec3 Autopilot::step(std::uint32_t now_ms, const Measured& m) {
   accel = fell_back_ ? proportional(t, m, env_) : clamp_norm(accel, env_.max_accel);
   unconverged_ = stats_.converged && !fell_back_ ? 0 : std::min(unconverged_ + 1, kFailingCycles);
   set_fault(wire::fault::kSolverFailed, unconverged_ >= kFailingCycles);
-  health_.solve_us_max = static_cast<std::uint16_t>(std::max<std::uint32_t>(health_.solve_us_max,
-                                                                            std::min<std::uint32_t>(took, 0xFFFF)));
+  const auto took_us = static_cast<std::uint16_t>(std::min<std::uint32_t>(took, 0xFFFF));
+  health_.solve_us_max = std::max(health_.solve_us_max, took_us);
+
+  // What the controller did, over the report's 100 ms.
+  report_.solve_us_max = std::max(report_.solve_us_max, took_us);
+  report_.iterations = std::max(report_.iterations, stats_.iterations);
+  report_.residual = std::max(report_.residual, std::isfinite(stats_.residual) ? stats_.residual : 0.0f);
+  if (!stats_.converged || fell_back_) report_.flags &= static_cast<std::uint8_t>(~wire::report::kConverged);
+  if (stats_.saturated) report_.flags |= wire::report::kSaturated;
+  if (fell_back_) report_.flags |= wire::report::kFellBack;
+  for (std::size_t i = 0; i < report_.channels.size(); ++i) {
+    report_.channels[i] = std::isfinite(stats_.channels[i]) ? stats_.channels[i] : 0.0f;
+  }
 
   if (reached(now_ms, next_state_ms_)) {
     next_state_ms_ += kStatePeriodMs;
     send(wire::State{mode_, contingency_, armed_, m.position, m.velocity, m.heading_deg, m.battery_pct,
                      last_accepted_, now_ms});
   }
+  if (reached(now_ms, next_report_ms_)) {
+    next_report_ms_ += kReportPeriodMs;
+    report_.uptime_ms = now_ms;
+    send(report_);
+    report_ = {};
+    report_.flags = wire::report::kConverged;
+  }
   if (reached(now_ms, next_health_ms_)) {
     next_health_ms_ += kHealthPeriodMs;
+    send(identity_);
     send(health_);
     reported_solve_us_ = health_.solve_us_max;
     health_.solve_us_max = 0;

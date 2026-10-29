@@ -131,7 +131,8 @@ int main(int argc, char** argv) {
   TcpLink link;
   // A new session on every start, so the node can tell the MCU restarted.
   const auto session = static_cast<std::uint16_t>((micros() ^ static_cast<std::uint32_t>(std::time(nullptr))) | 1);
-  c2::Autopilot autopilot(c2::vehicle::envelope(), c2::vehicle::controller(), session, link, micros);
+  const c2::wire::Identity identity{c2::wire::name(c2::vehicle::name()), c2::wire::name("pc")};
+  c2::Autopilot autopilot(c2::vehicle::envelope(), c2::vehicle::controller(), identity, session, link, micros);
   c2::Plant plant({0.0f, 0.0f, start_alt}, battery, session, c2::vehicle::model());
   std::printf("mcu-sitl: %s, link on 127.0.0.1:%d, session %04x, battery %.0f%%\n", c2::vehicle::name(), port,
               session, battery);

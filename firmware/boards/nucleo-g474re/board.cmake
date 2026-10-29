@@ -8,7 +8,7 @@ add_executable(c2-fc
   ${BOARD_DIR}/vectors.cpp)
 target_include_directories(c2-fc PRIVATE boards/bare-metal)
 target_include_directories(c2-fc SYSTEM PRIVATE vendor/cmsis/core vendor/cmsis/device-g4)
-target_compile_definitions(c2-fc PRIVATE STM32G474xx)
+target_compile_definitions(c2-fc PRIVATE STM32G474xx C2_BOARD_NAME="${C2_BOARD}")
 target_link_libraries(c2-fc PRIVATE c2_${C2_VEHICLE})
 target_link_options(c2-fc PRIVATE
   -T${BOARD_DIR}/link.ld

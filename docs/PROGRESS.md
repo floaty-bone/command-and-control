@@ -84,7 +84,7 @@ The firmware split into shared logic, one folder per vehicle and one per board, 
 | ---- | ---- | ------ | ------ |
 | 1 | The layout | ✅ | `5766fd1` |
 | 2 | The controller slot and the dummy MPC | ✅ | `b361c40` |
-| 3 | Monitoring | | |
+| 3 | Monitoring | ✅ | |
 | 4 | The budget | | |
 | 5 | Docs and the full check | | |
 

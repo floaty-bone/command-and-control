@@ -27,12 +27,14 @@ class Autopilot {
 
   static constexpr std::uint32_t kPeriodMs = 20;  // step() runs at 50 Hz.
   static constexpr std::uint32_t kStatePeriodMs = 40;
-  static constexpr std::uint32_t kHealthPeriodMs = 1000;
+  static constexpr std::uint32_t kHealthPeriodMs = 1000;  // Identity goes with it.
+  static constexpr std::uint32_t kReportPeriodMs = 100;   // ControllerReport.
 
   // Reported failing after this many cycles in a row unconverged: half a second.
   static constexpr std::uint32_t kFailingCycles = 25;
 
-  Autopilot(const Envelope& envelope, Controller& controller, std::uint16_t session, Link& link, Micros micros);
+  Autopilot(const Envelope& envelope, Controller& controller, const wire::Identity& identity, std::uint16_t session,
+            Link& link, Micros micros);
 
   // One byte from the node.
   void receive(std::uint8_t byte, std::uint32_t now_ms);
@@ -65,6 +67,7 @@ class Autopilot {
   Link& link_;
   Micros micros_;
   Controller& controller_;
+  const wire::Identity identity_;
   wire::Reader reader_;
 
   // Our side of the link.
@@ -94,6 +97,8 @@ class Autopilot {
   ControllerStats stats_{};
   bool fell_back_ = false;
   std::uint32_t unconverged_ = 0;
+  wire::ControllerReport report_{};  // Building up until the next is sent.
+  std::uint32_t next_report_ms_ = 0;
   std::uint32_t next_state_ms_ = 0;
   std::uint32_t next_health_ms_ = 0;
 };

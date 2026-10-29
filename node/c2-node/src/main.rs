@@ -82,6 +82,15 @@ struct Args {
     /// The flight controller's home, the origin of its frame, as "lat,lon,alt".
     #[arg(long, value_parser = parse_home)]
     mcu_home: Option<c2_node::mcu::Home>,
+
+    /// The vehicle the flight controller's firmware must be built for, its folder in firmware/vehicles
+    /// (BRAVO-2 is vehicle-a). Other firmware is sent nothing but the heartbeat.
+    #[arg(long, requires = "mcu")]
+    mcu_vehicle: Option<String>,
+
+    /// A CSV file to append the controller's reports to, ten rows a second (firmware/tools/plot.py draws it).
+    #[arg(long, requires = "mcu")]
+    mcu_log: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::Subcommand)]
@@ -230,7 +239,14 @@ async fn main() -> std::io::Result<()> {
         }
     }
     if let (Some(endpoint), Some(asset), Some(home)) = (args.mcu, args.mcu_asset, args.mcu_home) {
-        let (mcu, commands) = c2_node::mcu::Mcu::new(asset.clone(), home);
+        let (mut mcu, commands) = c2_node::mcu::Mcu::new(asset.clone(), home);
+        mcu.expected_vehicle = args.mcu_vehicle;
+        if let Some(path) = &args.mcu_log {
+            match c2_node::mcu::log::ControllerLog::open(path) {
+                Ok(log) => mcu.log = Some(log),
+                Err(e) => tracing::warn!(path = %path.display(), error = %e, "can't open the controller log"),
+            }
+        }
         node.state.lock().await.mcu = Some(mcu);
         tracing::info!(%endpoint, asset, "flying through a flight controller");
         c2_node::mcu::link::spawn(node.clone(), endpoint, commands);

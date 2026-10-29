@@ -15,6 +15,10 @@ VECTORS = [
     ("state", wire.frame(wire.STATE, 0x00AB, 7, struct.pack("<BBB3f3ffBII", wire.POSITION, wire.NONE, wire.RETURN,
                                                             1.5, 2.5, 30.0, 0.25, -0.5, 0.0, 45.0, 82, 2, 123456))),
     ("health", wire.frame(wire.HEALTH, 0x00AB, 8, struct.pack("<IHHHHHH", 0b10010, 1, 2, 3, 4, 850, 0))),
+    ("controller", wire.frame(wire.CONTROLLER, 0x00AB, 9, wire.controller(123456, 850, 12, 0.03125,
+                                                                          wire.CONVERGED | wire.SATURATED,
+                                                                          (12.5, 8.0, 3.75, 0.0)))),
+    ("identity", wire.frame(wire.IDENTITY, 0x00AB, 10, wire.identity("vehicle-a", "nucleo-g474re"))),
 ]
 
 HEADER = """\

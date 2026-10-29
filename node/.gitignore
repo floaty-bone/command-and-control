@@ -6,3 +6,5 @@ target/
 pki/
 # A gateway's history: Parquet files written by `c2-node --history`.
 history/
+# Flight controller logs: written by `c2-node --mcu-log`.
+logs/

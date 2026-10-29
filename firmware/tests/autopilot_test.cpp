@@ -48,7 +48,8 @@ struct Bench {
   float top_speed = 0.0f;
 
   explicit Bench(Vec3 start = {0.0f, 0.0f, 30.0f})
-      : autopilot(Envelope{}, controller, 0x00AB, link, fake_micros), plant(start, 80) {}
+      : autopilot(Envelope{}, controller, {name("test"), name("pc")}, 0x00AB, link, fake_micros),
+        plant(start, 80) {}
 
   void send(const Message& m) { send_frame({session, ++seq, m}); }
   void send_frame(const Frame& f) {
@@ -222,16 +223,21 @@ void the_links_own_rules() {
   b.send(State{});  // The MCU's own message, from the node.
   CHECK(b.autopilot.health().bad_frame == 2);
 
-  // State at 25 Hz and Health at 1 Hz, each in its own increasing sequence.
+  // State at 25 Hz, ControllerReport at 10 Hz, Health and Identity at 1 Hz, all in one increasing sequence.
   const std::size_t before = b.link.frames.size();
   b.run(2000);
-  std::size_t states = 0, healths = 0;
+  std::size_t states = 0, healths = 0, reports = 0, identities = 0;
   for (std::size_t i = before; i < b.link.frames.size(); ++i) {
     states += std::holds_alternative<State>(b.link.frames[i].message);
     healths += std::holds_alternative<Health>(b.link.frames[i].message);
+    reports += std::holds_alternative<ControllerReport>(b.link.frames[i].message);
+    identities += std::holds_alternative<Identity>(b.link.frames[i].message);
     CHECK(b.link.frames[i].session == 0x00AB && b.link.frames[i].seq == b.link.frames[i - 1].seq + 1);
   }
-  CHECK(states == 50 && healths == 2);
+  CHECK(states == 50 && healths == 2 && reports == 20 && identities == 2);
+  const auto report = b.last<ControllerReport>().value_or(ControllerReport{});
+  CHECK(report.flags == report::kConverged && report.solve_us_max == 50 && report.uptime_ms + 100 >= b.now);
+  CHECK(b.last<Identity>().value_or(Identity{}).vehicle == name("test"));
   CHECK(b.health().solve_us_max == 50);
 }
 

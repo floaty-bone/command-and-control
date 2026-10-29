@@ -43,6 +43,10 @@ const std::map<std::string, Frame> kGolden = {
       State{Mode::Position, Contingency::None, Contingency::Return, {1.5f, 2.5f, 30.0f}, {0.25f, -0.5f, 0.0f},
             45.0f, 82, 2, 123456}}},
     {"health", {0x00AB, 8, Health{0b10010, 1, 2, 3, 4, 850, 0}}},
+    {"controller",
+     {0x00AB, 9,
+      ControllerReport{123456, 850, 12, 0.03125f, report::kConverged | report::kSaturated, {12.5f, 8.0f, 3.75f, 0.0f}}}},
+    {"identity", {0x00AB, 10, Identity{name("vehicle-a"), name("nucleo-g474re")}}},
 };
 
 std::vector<std::uint8_t> encoded(const Frame& f) {
@@ -160,6 +164,16 @@ int main() {
   nan_setpoint[1] = 0x00, nan_setpoint[2] = 0x00, nan_setpoint[3] = 0xC0, nan_setpoint[4] = 0x7F;
   CHECK(error_of(raw_frame(1, 0x02, nan_setpoint)) == Error::Field);
   CHECK(!error_of(raw_frame(1, 0x02, std::vector<std::uint8_t>(35, 0))).has_value());
+  std::vector<std::uint8_t> report(29, 0);
+  report[12] = 8;  // No such flag.
+  CHECK(error_of(raw_frame(1, 0x83, report)) == Error::Field);
+  std::vector<std::uint8_t> identity(32, 0);
+  identity[0] = 'a', identity[2] = 'b';  // Something after the padding.
+  CHECK(error_of(raw_frame(1, 0x84, identity)) == Error::Field);
+  identity[1] = '\n';  // Not printable.
+  CHECK(error_of(raw_frame(1, 0x84, identity)) == Error::Field);
+  identity[1] = 'c';
+  CHECK(!error_of(raw_frame(1, 0x84, identity)).has_value());
 
   return c2::test::finish("wire");
 }
