@@ -3,7 +3,7 @@
 //   on 7072, a second operator linked only to ops-1, which relays for it; gw-1 on 7073, the
 //   group's gateway, linked to ops-1, holding everything and keeping its history in
 //   node/history/gw-1 as Parquet, and serving the picture to TAK clients as Cursor-on-Target on
-//   TCP 8087. With LATTICE_URL and LATTICE_TOKEN set, gw-1 also mirrors the picture to and from
+//   TCP 8087. asset-1 flies BRAVO-2 through the flight controller ensure-mcu.mjs starts. With LATTICE_URL and LATTICE_TOKEN set, gw-1 also mirrors the picture to and from
 //   that Lattice environment (`cargo run --example lattice_mock` in node/ serves a stand-in).
 // They find each other over Zenoh on localhost (7447 to 7450), on mutual-TLS links. Each needs
 // a key and certificates from the group's CA: `c2-node pki` makes what is missing in node/pki first.
@@ -12,7 +12,8 @@ import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
 
 const NODES = [
-  { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [] },
+  // Flies BRAVO-2 through the flight controller ensure-mcu.mjs starts; its home is where the demo has it.
+  { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [], mcu: ['tcp:127.0.0.1:5760', 'a2', '31.0536,-7.9018,5000'] },
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447] },
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
@@ -51,6 +52,7 @@ for (const n of toStart) {
   if (n.cot) args.push('--cot-tcp', n.cot)
   if (n.role === 'gateway' && process.env.LATTICE_URL) args.push('--lattice-url', process.env.LATTICE_URL)
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])
+  if (n.mcu) args.push('--mcu', n.mcu[0], '--mcu-asset', n.mcu[1], '--mcu-home', n.mcu[2])
   const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit' })
   child.on('exit', (code) => process.exit(code ?? 1))
 }

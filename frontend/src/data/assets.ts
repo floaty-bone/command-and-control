@@ -36,6 +36,23 @@ export interface Asset {
    * It tells us only where it is: it takes no orders, and has no battery or sensor we know of.
    */
   source?: string
+  /** The flight controller under it, when its node flies it through one (HARDWARE_PLAN.md). The node writes it. */
+  autopilot?: Autopilot
+}
+
+/** What a flight controller does on its own when its node goes quiet. */
+export type Contingency = 'loiter' | 'return' | 'land'
+
+export interface Autopilot {
+  /** The asset's node is hearing its flight controller. */
+  connected: boolean
+  /** The contingency being flown, if one is: until an operator resumes, it takes no orders. */
+  contingency: Contingency | null
+  /** The one it will fly if its node goes quiet. */
+  armed: Contingency | null
+  /** The node's verdict on it, as a health row. */
+  health: 'healthy' | 'warn' | 'fail'
+  message: string
 }
 
 // Cluster near Imlil, in the High Atlas south of Marrakech — all within ~1 km of each other.

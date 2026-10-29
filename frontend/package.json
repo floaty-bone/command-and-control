@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n node,sim,web -c blue,green,magenta \"node scripts/ensure-node.mjs\" \"npm run sim\" \"npm run dev:web\"",
+    "dev": "concurrently -k -n node,mcu,sim,web -c blue,yellow,green,magenta \"node scripts/ensure-node.mjs\" \"node scripts/ensure-mcu.mjs\" \"npm run sim\" \"npm run dev:web\"",
     "dev:web": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",

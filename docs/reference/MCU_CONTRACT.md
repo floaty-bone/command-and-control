@@ -91,6 +91,21 @@ Built in `firmware/core/vehicle.{hpp,cpp}`, step 2.
   being flown. Return is armed at start-up.
 - **Wrong direction.** A State or Health frame from the node counts as a bad frame.
 
+## The node's side
+
+Built in `node/c2-node/src/mcu/`, step 4.
+
+- **Heartbeat** at 10 Hz, from the moment the link is up. A **new session** on every connection.
+- **Lost** after 1 s without a State, or when the connection closes: the node redials every second.
+- **Setpoints** come from a workload on the asset's node (`SendSetpoint` on the client API, in latitude, longitude
+  and altitude). The node turns them into the home frame and checks them against the same envelope the firmware
+  holds, refusing with a reason; it refuses them too without contact and during a contingency.
+- **Arming and resuming** come from operators (`SetContingency`, `ResumeMission`), routed to the asset's node like
+  any order. Resume is refused unless a contingency is being flown.
+- **What goes up**: the asset's position, heading, speed and battery from State, and an `autopilot` component with
+  an Autopilot health row: failed with no contact, a warning during a contingency or on a solver, envelope or
+  deadline fault, healthy otherwise.
+
 ## The budget the board must meet
 
 From step 3, measured on this PC and estimated for a Cortex-M4F; step 7 measures it on the chip.

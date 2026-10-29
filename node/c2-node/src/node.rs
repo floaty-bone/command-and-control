@@ -74,6 +74,8 @@ pub struct State {
     pub seals: HashMap<(i32, String), Vec<u8>>,
     /// The CA's newest revocation list taken up, checked when it was. The mesh enforces it.
     pub revocations: Option<SignedRevocations>,
+    /// The flight controller this node flies one of its assets through, if it has one.
+    pub mcu: Option<crate::mcu::Mcu>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -182,6 +184,7 @@ impl Node {
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
+            mcu: None,
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -238,6 +241,23 @@ impl Node {
             }
         }
         self.apply_here(role, owner, body).await
+    }
+
+    /// Republishes the asset this node's flight controller flies, as its owner last published it, with what the
+    /// flight controller now reports laid over it. Nothing until its owner has published it once.
+    pub async fn refresh_flown_asset(&self) {
+        let held = {
+            let st = self.state.lock().await;
+            let Some(mcu) = &st.mcu else { return };
+            st.store.published(&mcu.asset_id).map(|(o, e)| (o.to_string(), e.clone()))
+        };
+        let Some((owner, mut entity)) = held else { return };
+        // A fresh stamp: this is a newer report of the same asset.
+        entity.provenance = None;
+        let body = Request::PublishEntity(crate::pb::PublishEntity { entity: Some(entity) });
+        if let Err(why) = self.apply_here(ClientRole::Workload, &owner, body).await {
+            tracing::debug!(why, "couldn't republish the flown asset");
+        }
     }
 
     /// Where an entity has been, from this node's history if it keeps one, or else from a
@@ -521,7 +541,7 @@ impl State {
         let denied = || "not allowed for this role".to_string();
         match body {
             Request::PublishEntity(p) => {
-                let entity = p.entity.ok_or("no entity")?;
+                let mut entity = p.entity.ok_or("no entity")?;
                 let template = entity.ontology.as_ref().map(|o| o.template());
                 if template == Some(Template::Geo) {
                     if entity.entity_id.is_empty() {
@@ -542,6 +562,9 @@ impl State {
                 {
                     self.clock.observe(t);
                 }
+                if let Some(mcu) = self.mcu.as_ref().filter(|m| m.asset_id == entity.entity_id) {
+                    mcu.overlay(&mut entity);
+                }
                 let id = entity.entity_id.clone();
                 let now = self.clock.now();
                 let change = self
@@ -550,6 +573,38 @@ impl State {
                     .map_err(|e| e.to_string())?;
                 self.share_entity(owner, &change);
                 Ok(Outcome::new(id, vec![Event::Entity(change)]))
+            }
+            Request::SendSetpoint(s) => {
+                if operator {
+                    return Err(denied());
+                }
+                let mcu = self.flown(&s.entity_id)?;
+                if mcu.contingency() != crate::mcu::wire::Contingency::None {
+                    return Err("Contingency active: resume first".into());
+                }
+                let sp = mcu.setpoint(&s)?;
+                mcu.send(crate::mcu::Command::Setpoint(sp))?;
+                Ok(Outcome::new(s.entity_id, Vec::new()))
+            }
+            Request::SetContingency(c) => {
+                if !operator {
+                    return Err(denied());
+                }
+                let mcu = self.flown(&c.entity_id)?;
+                let action = crate::mcu::contingency_from_pb(c.action()).ok_or("No contingency chosen")?;
+                mcu.send(crate::mcu::Command::Arm(action))?;
+                Ok(Outcome::new(c.entity_id, Vec::new()))
+            }
+            Request::ResumeMission(r) => {
+                if !operator {
+                    return Err(denied());
+                }
+                let mcu = self.flown(&r.entity_id)?;
+                if mcu.contingency() == crate::mcu::wire::Contingency::None {
+                    return Err("Not flying a contingency".into());
+                }
+                mcu.send(crate::mcu::Command::Resume)?;
+                Ok(Outcome::new(r.entity_id, Vec::new()))
             }
             Request::DeleteEntity(d) if self.zones.get(&d.entity_id).is_some() => {
                 if !operator {
@@ -788,6 +843,14 @@ impl State {
     }
 
     /// The node an entity's owner is a client of, if it isn't this one.
+    /// This node's flight controller, if it flies `entity_id`.
+    fn flown(&self, entity_id: &str) -> Result<&crate::mcu::Mcu, String> {
+        self.mcu
+            .as_ref()
+            .filter(|m| m.asset_id == entity_id)
+            .ok_or_else(|| "Not flown by a flight controller".to_string())
+    }
+
     fn entity_home(&self, node_id: &str, entity_id: &str) -> Option<String> {
         let (owner, _) = self.store.published(entity_id)?;
         if is_local(node_id, owner) {
@@ -814,6 +877,8 @@ impl State {
                 self.task_home(node_id, task)
             }
             Request::AcknowledgeAlert(a) => self.homes.get(&a.alert_id).cloned(),
+            Request::SetContingency(c) => self.entity_home(node_id, &c.entity_id),
+            Request::ResumeMission(r) => self.entity_home(node_id, &r.entity_id),
             _ => None,
         }
     }

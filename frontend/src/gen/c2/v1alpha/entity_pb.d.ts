@@ -126,6 +126,11 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.TaskCatalog task_catalog = 21;
    */
   taskCatalog?: TaskCatalog | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Autopilot autopilot = 22;
+   */
+  autopilot?: Autopilot | undefined;
 };
 
 /**
@@ -613,6 +618,46 @@ export declare type TaskCatalog = Message<"c2.v1alpha.TaskCatalog"> & {
 export declare const TaskCatalogSchema: GenMessage<TaskCatalog>;
 
 /**
+ * The flight controller under an asset, as it reports itself (ARCHITECTURE.md §2.1, HARDWARE_PLAN.md). Only on
+ * an asset whose node flies it through a flight controller; that node writes it, never the asset's publisher.
+ *
+ * @generated from message c2.v1alpha.Autopilot
+ */
+export declare type Autopilot = Message<"c2.v1alpha.Autopilot"> & {
+  /**
+   * The node is hearing the flight controller.
+   *
+   * @generated from field: bool connected = 1;
+   */
+  connected: boolean;
+
+  /**
+   * @generated from field: c2.v1alpha.SetpointMode mode = 2;
+   */
+  mode: SetpointMode;
+
+  /**
+   * The contingency being flown, or UNSPECIFIED when none is.
+   *
+   * @generated from field: c2.v1alpha.ContingencyAction contingency = 3;
+   */
+  contingency: ContingencyAction;
+
+  /**
+   * The one it will fly if its node goes quiet.
+   *
+   * @generated from field: c2.v1alpha.ContingencyAction armed = 4;
+   */
+  armed: ContingencyAction;
+};
+
+/**
+ * Describes the message c2.v1alpha.Autopilot.
+ * Use `create(AutopilotSchema)` to create a new message.
+ */
+export declare const AutopilotSchema: GenMessage<Autopilot>;
+
+/**
  * The minimum set of components an entity has, by role.
  *
  * @generated from enum c2.v1alpha.Template
@@ -949,4 +994,80 @@ export enum ZoneKind {
  * Describes the enum c2.v1alpha.ZoneKind.
  */
 export declare const ZoneKindSchema: GenEnum<ZoneKind>;
+
+/**
+ * What a flight controller is steering to.
+ *
+ * @generated from enum c2.v1alpha.SetpointMode
+ */
+export enum SetpointMode {
+  /**
+   * @generated from enum value: SETPOINT_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Stay where it is.
+   *
+   * @generated from enum value: SETPOINT_MODE_HOLD = 1;
+   */
+  HOLD = 1,
+
+  /**
+   * Go to a point.
+   *
+   * @generated from enum value: SETPOINT_MODE_POSITION = 2;
+   */
+  POSITION = 2,
+
+  /**
+   * Fly a velocity.
+   *
+   * @generated from enum value: SETPOINT_MODE_VELOCITY = 3;
+   */
+  VELOCITY = 3,
+}
+
+/**
+ * Describes the enum c2.v1alpha.SetpointMode.
+ */
+export declare const SetpointModeSchema: GenEnum<SetpointMode>;
+
+/**
+ * What a flight controller does on its own when its node goes quiet.
+ *
+ * @generated from enum c2.v1alpha.ContingencyAction
+ */
+export enum ContingencyAction {
+  /**
+   * @generated from enum value: CONTINGENCY_ACTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Hold where the link was lost.
+   *
+   * @generated from enum value: CONTINGENCY_ACTION_LOITER = 1;
+   */
+  LOITER = 1,
+
+  /**
+   * Fly home and hold there.
+   *
+   * @generated from enum value: CONTINGENCY_ACTION_RETURN = 2;
+   */
+  RETURN = 2,
+
+  /**
+   * Come down where it is.
+   *
+   * @generated from enum value: CONTINGENCY_ACTION_LAND = 3;
+   */
+  LAND = 3,
+}
+
+/**
+ * Describes the enum c2.v1alpha.ContingencyAction.
+ */
+export declare const ContingencyActionSchema: GenEnum<ContingencyAction>;
 

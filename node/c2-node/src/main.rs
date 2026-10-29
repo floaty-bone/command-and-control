@@ -68,6 +68,20 @@ struct Args {
     /// https://<env>.developer.anduril.com, with its bearer token in LATTICE_TOKEN. Gateways only.
     #[arg(long)]
     lattice_url: Option<String>,
+
+    /// The flight controller under this node, as tcp:<host>:<port> (mcu-sitl serves 127.0.0.1:5760) or
+    /// serial:<port>:<baud>. Needs --mcu-asset and --mcu-home.
+    #[arg(long, requires_all = ["mcu_asset", "mcu_home"])]
+    mcu: Option<c2_node::mcu::link::Endpoint>,
+
+    /// The asset the flight controller flies. Its publisher still owns it; the node lays the flight
+    /// controller's position, battery and autopilot state over it.
+    #[arg(long)]
+    mcu_asset: Option<String>,
+
+    /// The flight controller's home, the origin of its frame, as "lat,lon,alt".
+    #[arg(long, value_parser = parse_home)]
+    mcu_home: Option<c2_node::mcu::Home>,
 }
 
 #[derive(clap::Subcommand)]
@@ -114,6 +128,15 @@ fn utc(ms: i64) -> String {
         t.minute(),
         t.second()
     )
+}
+
+fn parse_home(s: &str) -> Result<c2_node::mcu::Home, String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    let [lat, lon, alt] = parts[..] else {
+        return Err("expected lat,lon,alt".into());
+    };
+    let num = |v: &str| v.trim().parse::<f64>().map_err(|e| e.to_string());
+    Ok(c2_node::mcu::Home { lat: num(lat)?, lon: num(lon)?, alt: num(alt)? })
 }
 
 fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
@@ -205,6 +228,12 @@ async fn main() -> std::io::Result<()> {
             }
             _ => tracing::warn!("--lattice-url needs LATTICE_TOKEN; not bridging to Lattice"),
         }
+    }
+    if let (Some(endpoint), Some(asset), Some(home)) = (args.mcu, args.mcu_asset, args.mcu_home) {
+        let (mcu, commands) = c2_node::mcu::Mcu::new(asset.clone(), home);
+        node.state.lock().await.mcu = Some(mcu);
+        tracing::info!(%endpoint, asset, "flying through a flight controller");
+        c2_node::mcu::link::spawn(node.clone(), endpoint, commands);
     }
     node::spawn_expiry(node.clone());
     node::spawn_link_watch(node.clone(), node::LINK_TIMEOUT);

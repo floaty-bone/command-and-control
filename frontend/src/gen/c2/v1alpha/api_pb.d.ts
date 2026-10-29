@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
-import type { Entity, Template } from "./entity_pb";
+import type { ContingencyAction, Entity, SetpointMode, Template } from "./entity_pb";
 import type { Task, TaskSpec } from "./task_pb";
 import type { Alert } from "./alert_pb";
 import type { Hlc, Position } from "./common_pb";
@@ -107,6 +107,24 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: QueryHistory;
     case: "queryHistory";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.SendSetpoint send_setpoint = 15;
+     */
+    value: SendSetpoint;
+    case: "sendSetpoint";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.SetContingency set_contingency = 16;
+     */
+    value: SetContingency;
+    case: "setContingency";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.ResumeMission resume_mission = 17;
+     */
+    value: ResumeMission;
+    case: "resumeMission";
   } | { case: undefined; value?: undefined };
 };
 
@@ -856,6 +874,115 @@ export declare type TrailPoint = Message<"c2.v1alpha.TrailPoint"> & {
  * Use `create(TrailPointSchema)` to create a new message.
  */
 export declare const TrailPointSchema: GenMessage<TrailPoint>;
+
+/**
+ * A planner's next setpoint for an asset its node flies through a flight controller. The node checks it against
+ * the vehicle's envelope before passing it on. Workloads on that node only.
+ *
+ * @generated from message c2.v1alpha.SendSetpoint
+ */
+export declare type SendSetpoint = Message<"c2.v1alpha.SendSetpoint"> & {
+  /**
+   * @generated from field: string entity_id = 1;
+   */
+  entityId: string;
+
+  /**
+   * @generated from field: c2.v1alpha.SetpointMode mode = 2;
+   */
+  mode: SetpointMode;
+
+  /**
+   * Where to go, for SETPOINT_MODE_POSITION.
+   *
+   * @generated from field: c2.v1alpha.Position position = 3;
+   */
+  position?: Position | undefined;
+
+  /**
+   * What to fly, for SETPOINT_MODE_VELOCITY, in m/s.
+   *
+   * @generated from field: double velocity_east_mps = 4;
+   */
+  velocityEastMps: number;
+
+  /**
+   * @generated from field: double velocity_north_mps = 5;
+   */
+  velocityNorthMps: number;
+
+  /**
+   * @generated from field: double velocity_up_mps = 6;
+   */
+  velocityUpMps: number;
+
+  /**
+   * Degrees clockwise from true north.
+   *
+   * @generated from field: double heading_deg = 7;
+   */
+  headingDeg: number;
+
+  /**
+   * @generated from field: double speed_limit_mps = 8;
+   */
+  speedLimitMps: number;
+
+  /**
+   * How long it stands if no newer one arrives; after that the vehicle holds where it is.
+   *
+   * @generated from field: uint32 valid_for_ms = 9;
+   */
+  validForMs: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.SendSetpoint.
+ * Use `create(SendSetpointSchema)` to create a new message.
+ */
+export declare const SendSetpointSchema: GenMessage<SendSetpoint>;
+
+/**
+ * An operator choosing what an asset's flight controller does if its node goes quiet. Routed to the asset's node.
+ *
+ * @generated from message c2.v1alpha.SetContingency
+ */
+export declare type SetContingency = Message<"c2.v1alpha.SetContingency"> & {
+  /**
+   * @generated from field: string entity_id = 1;
+   */
+  entityId: string;
+
+  /**
+   * @generated from field: c2.v1alpha.ContingencyAction action = 2;
+   */
+  action: ContingencyAction;
+};
+
+/**
+ * Describes the message c2.v1alpha.SetContingency.
+ * Use `create(SetContingencySchema)` to create a new message.
+ */
+export declare const SetContingencySchema: GenMessage<SetContingency>;
+
+/**
+ * An operator ending the contingency an asset's flight controller is flying, so it takes orders again. Routed to
+ * the asset's node, which must be hearing it.
+ *
+ * @generated from message c2.v1alpha.ResumeMission
+ */
+export declare type ResumeMission = Message<"c2.v1alpha.ResumeMission"> & {
+  /**
+   * @generated from field: string entity_id = 1;
+   */
+  entityId: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.ResumeMission.
+ * Use `create(ResumeMissionSchema)` to create a new message.
+ */
+export declare const ResumeMissionSchema: GenMessage<ResumeMission>;
 
 /**
  * @generated from enum c2.v1alpha.ClientRole

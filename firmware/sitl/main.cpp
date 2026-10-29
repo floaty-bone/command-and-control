@@ -1,7 +1,9 @@
 // mcu-sitl: the firmware's loop on this PC, in real time, flying the simulated vehicle. A TCP socket stands in for
 // the UART: the node (or firmware/tools/fly.py) connects to it and speaks the MCU link.
 //
-//   mcu-sitl [--port 5760] [--battery 64]
+//   mcu-sitl [--port 5760] [--battery 64] [--start-alt 0]
+//
+// --start-alt starts the vehicle hovering that high above home, as if it had already taken off.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +20,8 @@
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
+#include <timeapi.h>
 using Socket = SOCKET;
 constexpr Socket kNoSocket = INVALID_SOCKET;
 void close_socket(Socket s) { closesocket(s); }
@@ -52,7 +56,7 @@ std::uint32_t micros() {
       std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - kStart).count());
 }
 
-// One node at a time. A second connection replaces the first, as plugging in a new cable would.
+// The connection to the node, one at a time.
 class TcpLink final : public c2::Link {
  public:
   Socket client = kNoSocket;
@@ -95,15 +99,18 @@ const char* name(c2::wire::Contingency c) {
 int main(int argc, char** argv) {
   int port = 5760;
   float battery = 64.0f;
+  float start_alt = 0.0f;
   for (int i = 1; i + 1 < argc; i += 2) {
     if (std::strcmp(argv[i], "--port") == 0) port = std::atoi(argv[i + 1]);
     if (std::strcmp(argv[i], "--battery") == 0) battery = static_cast<float>(std::atof(argv[i + 1]));
+    if (std::strcmp(argv[i], "--start-alt") == 0) start_alt = static_cast<float>(std::atof(argv[i + 1]));
   }
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 
 #ifdef _WIN32
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
+  timeBeginPeriod(1);  // Sleeps to the millisecond rather than Windows' default 15.6 ms.
 #endif
   const Socket server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{};
@@ -121,16 +128,20 @@ int main(int argc, char** argv) {
   // A new session on every start, so the node can tell the MCU restarted.
   const auto session = static_cast<std::uint16_t>((micros() ^ static_cast<std::uint32_t>(std::time(nullptr))) | 1);
   c2::Vehicle vehicle(envelope, session, link, micros);
-  c2::Plant plant({0.0f, 0.0f, 0.0f}, battery, session);
+  c2::Plant plant({0.0f, 0.0f, start_alt}, battery, session);
   std::printf("mcu-sitl: link on 127.0.0.1:%d, session %04x, battery %.0f%%\n", port, session, battery);
 
   constexpr auto kPeriod = std::chrono::milliseconds(c2::Vehicle::kPeriodMs);
+  constexpr auto kStall = std::chrono::milliseconds(100);
   auto next = Clock::now();
   std::uint32_t cycle = 0;
   for (;; ++cycle) {
     const Socket incoming = accept(server, nullptr, nullptr);
-    if (incoming != kNoSocket) {
-      link.drop();
+    if (incoming != kNoSocket && link.client != kNoSocket) {
+      // One node at a time: a second connection is refused, not swapped in, so nothing can take the link
+      // from a live node. A node that restarts closed its old connection when it stopped.
+      close_socket(incoming);
+    } else if (incoming != kNoSocket) {
       set_nonblocking(incoming);
       int on = 1;
       setsockopt(incoming, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
@@ -173,7 +184,9 @@ int main(int argc, char** argv) {
     }
 
     next += kPeriod;
-    if (Clock::now() > next + kPeriod) {
+    // A PC isn't a real-time machine: a busy desktop delays a cycle now and then. Only a stall is an overrun
+    // here; the board, on a hardware timer, holds the real 20 ms deadline (step 7).
+    if (Clock::now() > next + kStall) {
       vehicle.note_overrun();
       next = Clock::now();  // Fall back in step rather than racing to catch up.
     }

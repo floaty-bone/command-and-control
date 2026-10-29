@@ -4,6 +4,7 @@ import { AlertLevel as PbAlertLevel, AlertSchema, type Alert as PbAlert } from '
 import { HlcSchema, type Hlc } from '../gen/c2/v1alpha/common_pb'
 import {
   ConnectionStatus,
+  ContingencyAction,
   Disposition as PbDisposition,
   EntitySchema,
   Environment,
@@ -25,7 +26,7 @@ import {
   type TaskSpec as PbTaskSpec,
 } from '../gen/c2/v1alpha/task_pb'
 import type { Alert, AlertLevel } from '../data/alerts'
-import { runtimeS, type Asset, type AssetKind } from '../data/assets'
+import { runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency } from '../data/assets'
 import type { Platform } from '../data/contacts'
 import type { Disposition } from '../data/disposition'
 import { KNOT_MS } from '../data/geo'
@@ -198,6 +199,28 @@ export function entityToAsset(e: Entity): Asset {
     link: e.health?.connectionStatus === ConnectionStatus.OFFLINE ? 'offline' : 'online',
     // Brought in by a gateway's Cursor-on-Target bridge, as "<gateway>/cot".
     ...(e.provenance?.integrationName.split('/').pop() === 'cot' ? { source: 'TAK' } : {}),
+    ...(e.autopilot ? { autopilot: autopilotOf(e) } : {}),
+  }
+}
+
+export const CONTINGENCY = table<Contingency, ContingencyAction>({
+  loiter: ContingencyAction.LOITER,
+  return: ContingencyAction.RETURN,
+  land: ContingencyAction.LAND,
+})
+
+/** The autopilot as the asset's node reports it, with the node's health row for it. */
+function autopilotOf(e: Entity): Autopilot {
+  const a = e.autopilot!
+  const row = e.health?.components.find((c) => c.id === 'autopilot')
+  const health = row ? HEALTH.from(row.health, 'healthy') : 'healthy'
+  const contingency = (c: ContingencyAction) => (c === ContingencyAction.UNSPECIFIED ? null : CONTINGENCY.from(c, 'return'))
+  return {
+    connected: a.connected,
+    contingency: contingency(a.contingency),
+    armed: contingency(a.armed),
+    health: health === 'offline' ? 'fail' : health,
+    message: row?.message ?? '',
   }
 }
 

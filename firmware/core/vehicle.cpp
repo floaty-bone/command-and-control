@@ -137,6 +137,7 @@ Vec3 Vehicle::step(std::uint32_t now_ms, const Measured& m) {
     send(health_);
     reported_solve_us_ = health_.solve_us_max;
     health_.solve_us_max = 0;
+    set_fault(wire::fault::kLoopOverrun, false);  // It reports a deadline missed in the last second.
   }
   return accel;
 }

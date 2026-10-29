@@ -19,7 +19,7 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_executable(mcu-sitl sitl/main.cpp)
   target_link_libraries(mcu-sitl PRIVATE c2_core)
   if(WIN32)
-    target_link_libraries(mcu-sitl PRIVATE ws2_32)
+    target_link_libraries(mcu-sitl PRIVATE ws2_32 winmm)
   endif()
 
   enable_testing()

@@ -37,6 +37,7 @@ message Entity {
   GeoShape geo_shape = 19;
   GeoDetails geo_details = 20;
   TaskCatalog task_catalog = 21;
+  Autopilot autopilot = 22;
 }
 
 // What kind of thing it is.
@@ -251,4 +252,38 @@ enum ZoneKind {
 // The orders an asset advertises. It can only be given these.
 message TaskCatalog {
   repeated TaskType task_types = 1;
+}
+
+// The flight controller under an asset, as it reports itself (ARCHITECTURE.md §2.1, HARDWARE_PLAN.md). Only on
+// an asset whose node flies it through a flight controller; that node writes it, never the asset's publisher.
+message Autopilot {
+  // The node is hearing the flight controller.
+  bool connected = 1;
+  SetpointMode mode = 2;
+  // The contingency being flown, or UNSPECIFIED when none is.
+  ContingencyAction contingency = 3;
+  // The one it will fly if its node goes quiet.
+  ContingencyAction armed = 4;
+}
+
+// What a flight controller is steering to.
+enum SetpointMode {
+  SETPOINT_MODE_UNSPECIFIED = 0;
+  // Stay where it is.
+  SETPOINT_MODE_HOLD = 1;
+  // Go to a point.
+  SETPOINT_MODE_POSITION = 2;
+  // Fly a velocity.
+  SETPOINT_MODE_VELOCITY = 3;
+}
+
+// What a flight controller does on its own when its node goes quiet.
+enum ContingencyAction {
+  CONTINGENCY_ACTION_UNSPECIFIED = 0;
+  // Hold where the link was lost.
+  CONTINGENCY_ACTION_LOITER = 1;
+  // Fly home and hold there.
+  CONTINGENCY_ACTION_RETURN = 2;
+  // Come down where it is.
+  CONTINGENCY_ACTION_LAND = 3;
 }

@@ -52,9 +52,13 @@ export function componentsOf(asset: Asset): Component[] {
       : asset.battery < BATTERY_WARN
         ? { id: 'battery', name: 'Battery', health: 'warn', message: `Low: ${pct}%` }
         : { id: 'battery', name: 'Battery', health: 'healthy', message: '' }
+  const autopilot: Component[] = asset.autopilot
+    ? [{ id: 'autopilot', name: 'Autopilot', health: asset.autopilot.health, message: asset.autopilot.message }]
+    : []
   return [
     battery,
     datalink,
+    ...autopilot,
     sensorComponent(asset),
     { id: 'mobility', name: 'Mobility', health: 'healthy', message: '' },
   ]

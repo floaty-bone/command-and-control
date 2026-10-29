@@ -127,7 +127,7 @@ three axes); a Cortex-M4F is roughly 30–50 times slower, so 2.5–4 ms at wors
 measures it. Live: `fly.py box` flew a 100 m box at 40 m on `mcu-sitl`, 12 m/s on the legs, each corner held
 without overshoot, then landed at home; the status line shows the slowest step of the last second.
 
-### Step 4 — The node talks to the MCU
+### Step 4 — The node talks to the MCU ✅
 
 - `src/mcu/link.rs`: `--mcu tcp:…` connects (and reconnects), sends the heartbeat at 10 Hz with a session that is new
   on every start, and checks and forwards setpoint intents.
@@ -140,6 +140,33 @@ without overshoot, then landed at home; the status line shows the slowest step o
 *Visible:* BRAVO-2 on the map, holding over home, its position and battery coming from the firmware. The asset panel
 shows the Autopilot component. Test: a setpoint outside the envelope is refused by the node with a reason and never
 reaches the MCU; the link dropping and coming back reconnects by itself.
+
+*As built:* `node/c2-node/src/mcu/`: `link.rs` dials `--mcu tcp:…` (serial waits for step 7), sends the heartbeat at
+10 Hz with a new session per connection, forwards commands, takes in State and Health, counts the flight controller
+lost after 1 s without a State, and redials every second. `mod.rs` holds what the node knows (`Mcu`, in the node's
+state): the home frame (flat-earth, well under a metre out over 5 km), the envelope with the firmware's figures,
+and the **overlay**. Ownership was the design question: the store lets one owner write an entity, and the
+simulator owns BRAVO-2 (name, sensors, catalog, tasks). So the planner stays the owner, and the node lays what only
+the flight controller knows over every publish of it: position, heading and speed, battery, an `autopilot`
+component (connected, mode, active and armed contingency; new in `entity.proto`) and an Autopilot row in
+`health.components`, with the roll-up recomputed. It republishes the asset with fresh figures at most 5 times a
+second, and at once when the mode or contingency changes. Three requests are new in `api.proto`: `SendSetpoint`
+(workloads; refused with a reason outside the envelope, without contact, or in a contingency), `SetContingency`
+and `ResumeMission` (operators; routed to the asset's node like an order). The browser takes the autopilot and the
+node's row for it (`Asset.autopilot`, `componentsOf`) rather than working it out again. `npm run dev` runs
+`scripts/ensure-mcu.mjs`, which builds the firmware and starts `mcu-sitl --start-alt 300`; asset-1 gets `--mcu`,
+`--mcu-asset a2` and `--mcu-home 31.0536,-7.9018,5000`. Home is a notional point 300 m under where the demo has
+BRAVO-2, since the firmware has no terrain: its "ground" is home's altitude. Tests: `mcu/mod.rs` (frame, envelope
+reasons, no contact, the overlay) and `tests/mcu.rs`, a stand-in flight controller on a socket: the asset carries
+its reports and keeps its owner, 10 Hz heartbeat, a setpoint outside the envelope refused and never sent, roles,
+only Resume in a contingency, and losing it then redialling. The whole node suite passes. Found live and fixed:
+`mcu-sitl` swapped in any new connection, so a port check took the link from the node; it now refuses a second
+connection while one is live. And on a busy PC (the headless browser rendering the map in software) it missed its
+20 ms deadline and BRAVO-2 showed "Missing its loop deadline": the PC build now asks Windows for 1 ms timers and
+counts only a 100 ms stall as an overrun, leaving the strict deadline to the board; the overrun fault now means "in
+the last second" rather than ever. In the browser, headless: BRAVO-2 at home, 5300 m, 61% from the firmware,
+Autopilot healthy; with `mcu-sitl` stopped, "Air · Failed" and "Autopilot: No contact". *Not yet:* the simulator
+still moves its own BRAVO-2, which the overlay hides; step 5 makes it plan instead.
 
 ### Step 5 — Tasks flown by the MPC
 

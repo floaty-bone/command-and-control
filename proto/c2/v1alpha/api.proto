@@ -29,6 +29,9 @@ message ClientMessage {
     SetLinkImpairment set_link_impairment = 12;
     PublishRevocations publish_revocations = 13;
     QueryHistory query_history = 14;
+    SendSetpoint send_setpoint = 15;
+    SetContingency set_contingency = 16;
+    ResumeMission resume_mission = 17;
   }
 }
 
@@ -248,4 +251,34 @@ message HistoryReply {
 message TrailPoint {
   int64 time_ms = 1;
   Position position = 2;
+}
+
+// A planner's next setpoint for an asset its node flies through a flight controller. The node checks it against
+// the vehicle's envelope before passing it on. Workloads on that node only.
+message SendSetpoint {
+  string entity_id = 1;
+  SetpointMode mode = 2;
+  // Where to go, for SETPOINT_MODE_POSITION.
+  Position position = 3;
+  // What to fly, for SETPOINT_MODE_VELOCITY, in m/s.
+  double velocity_east_mps = 4;
+  double velocity_north_mps = 5;
+  double velocity_up_mps = 6;
+  // Degrees clockwise from true north.
+  double heading_deg = 7;
+  double speed_limit_mps = 8;
+  // How long it stands if no newer one arrives; after that the vehicle holds where it is.
+  uint32 valid_for_ms = 9;
+}
+
+// An operator choosing what an asset's flight controller does if its node goes quiet. Routed to the asset's node.
+message SetContingency {
+  string entity_id = 1;
+  ContingencyAction action = 2;
+}
+
+// An operator ending the contingency an asset's flight controller is flying, so it takes orders again. Routed to
+// the asset's node, which must be hearing it.
+message ResumeMission {
+  string entity_id = 1;
 }
