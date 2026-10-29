@@ -378,7 +378,7 @@ Assume an asset will be captured.
 
 | Layer | Choice |
 | --- | --- |
-| MCU firmware | C++20 (freestanding: no exceptions, RTTI or heap) on STM32, with TinyMPC for the MPC. Rust on Embassy is an option later |
+| MCU firmware | C++20 (freestanding: no exceptions, RTTI or heap) on STM32, with TinyMPC's algorithm for the MPC. One folder per vehicle (its envelope, model and controller tuning) and one per board, so each vehicle can go on the chip its cost allows ([firmware/README.md](../firmware/README.md)). Rust on Embassy is an option later |
 | Node core | Rust: tokio, zenoh, rusqlite (R\*Tree), prost, automerge or loro, ort |
 | Workloads | Any language. Python/C++ for perception and planning, ROS 2 LTS optional |
 | Transport | Zenoh (Zenoh-Pico on small devices), DCCL acoustic adapter |

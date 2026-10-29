@@ -120,13 +120,14 @@ Built in `node/c2-node/src/mcu/`, step 4.
 
 ## The budget the board must meet
 
-From step 3, measured on this PC and estimated for a Cortex-M4F; step 7 measures it on the chip.
+Per vehicle: `budget-<vehicle>` (`firmware/tools/budget.cpp`) prints its controller's size and time on this PC
+and estimates it on candidate chips; the chip's own `solve_us_max` is the real number.
 
-| | Budget | On this PC |
+| | Budget | vehicle-a on this PC |
 | --- | --- | --- |
-| Loop period | 20 ms (50 Hz), with the MPC's step under 5 ms | — |
-| MPC step, worst case (60 ADMM iterations on three axes) | under 5 ms | 82 µs optimised (mean 5 µs) |
-| Firmware state, all static | under 8 KB RAM | 4.0 KB (the MPC 3.7 KB) |
+| Loop period | 20 ms (50 Hz), with the controller's step under 5 ms | — |
+| Controller step, worst case | under 5 ms | the dummy, always 60 iterations: mean 66 µs, slowest 178 µs (the shared MPC: mean 5 µs, slowest 82 µs); about 3.4 ms estimated on a 170 MHz M4F |
+| Firmware state, all static | under a quarter of the chip's RAM | 4.2 KB (the controller 3.7 KB) |
 | Heap | none | none |
 
 ## Golden frames

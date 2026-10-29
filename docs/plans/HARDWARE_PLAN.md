@@ -4,6 +4,11 @@ Phase 7 of [ARCHITECTURE.md §14](../ARCHITECTURE.md#14-from-todays-app-to-this)
 from [GATEWAY_PLAN.md](./GATEWAY_PLAN.md). This is §2.1: the microcontroller under the node, running our own MPC and
 contingency, and the narrow setpoint and heartbeat link between them.
 
+> The firmware has since been reorganised per vehicle ([FIRMWARE_VEHICLES_PLAN.md](./FIRMWARE_VEHICLES_PLAN.md),
+> [firmware/README.md](../../firmware/README.md)): `firmware/sitl` is now `boards/pc`, `firmware/stm32` is `boards/`,
+> the loop `core/vehicle` is `core/autopilot`, the MPC is in `controllers/mpc`, and each vehicle's envelope and
+> controller are in `vehicles/<name>`. The notes below keep the names as they were built.
+
 **Goal:** one of the demo's UAVs is flown by firmware instead of the simulator. The firmware runs an MPC that tracks
 setpoints from the asset node, reports its state and health back up, and flies its contingency on its own when the
 node goes quiet. Killing the asset node mid-mission makes the vehicle return home; the map shows where it went once

@@ -1,6 +1,7 @@
 # The firmware on an STM32
 
-The same firmware as `mcu-sitl` (everything in `core/`), on the board: the 50 Hz loop on the chip's tick, the link
+The same firmware as `mcu-sitl` (`core/`, the controllers and one vehicle; see [../README.md](../README.md)), on the
+board: the 50 Hz loop on the chip's tick, the link
 to the node on its UART, an independent watchdog. Until there is an airframe it runs in **bench mode**: the simulated
 vehicle runs on the chip too, so the node, the map and the contingency drill work exactly as with `mcu-sitl`.
 See [HARDWARE_PLAN.md](../../docs/plans/HARDWARE_PLAN.md) step 7.
@@ -23,19 +24,20 @@ firmware\build-stm32.cmd <vehicle> <board>    # another vehicle (vehicles/) or b
 ```
 
 It builds `build\<vehicle>-<board>\c2-fc.elf`, `.bin` and `.hex`, prints flash and RAM used and the estimated stack,
-then builds the three test suites (wire, autopilot, MPC) for a Cortex-M4F and runs them under QEMU's `mps2-an386`, so the
-code is checked on the instruction set and FPU the board has.
+then builds the test suites (wire, autopilot, MPC, and the vehicle's flight) for a Cortex-M4F and runs them under
+QEMU's `mps2-an386` (`boards/qemu-m4f`), so the code is checked on the instruction set and FPU the board has.
 
 ## On the board
 
 1. Plug the Nucleo in by its ST-LINK USB port. It shows up as a drive (`NOD_G474RE`) and a COM port.
 2. Flash: copy `build\vehicle-a-nucleo-g474re\c2-fc.bin` onto that drive (or use STM32CubeProgrammer).
-3. In `frontend/scripts/ensure-node.mjs`, give asset-1 `--mcu serial:COMx:921600` instead of `tcp:127.0.0.1:5760`,
-   with the board's COM port, and don't start `mcu-sitl`.
+3. In `frontend/scripts/ensure-node.mjs`, give asset-1 `serial:COMx:921600` instead of `tcp:127.0.0.1:5760`, with
+   the board's COM port, and don't start `mcu-sitl-vehicle-a`.
 4. `npm run dev`, then `npm run sim:contingency`: the drill, with the board as BRAVO-2's flight controller.
 
-The Autopilot row and `Health` report the MPC's slowest step each second (`solve_us_max`); the budget is in
-[MCU_CONTRACT.md](../../docs/reference/MCU_CONTRACT.md).
+`Health` reports the controller's slowest step each second (`solve_us_max`), and the controller log has it ten
+times a second: that is the number to put against `budget-vehicle-a`'s estimate. The board reports itself as
+`nucleo-g474re` in Identity.
 
 ## Another board
 

@@ -137,13 +137,23 @@ iterations; memory doubles with the horizon; a 40-knot step takes 1.94× a 20-kn
 
 The estimates are only as good as the cycles-per-operation guess; the first number from the board replaces it.
 
-### Step 5 — Docs and the full check
+### Step 5 — Docs and the full check ✅
 
 - `firmware/README.md`: the layout, what goes where, how to add a vehicle or a board, how to tune and monitor.
 - MCU_CONTRACT, HARDWARE_PLAN, ARCHITECTURE and PROGRESS updated.
 - The demo end to end: smoke, drill, the map checked in a browser.
 
 *Visible:* the README. Tests: everything above, once more.
+
+*As built:* `firmware/README.md`: what goes where, building, the suites, tuning a vehicle (with the budget's
+output), watching the controller, adding a vehicle. `boards/README.md` points to it and to the board's identity and
+solve time. HARDWARE_PLAN says up front where its paths moved; MCU_CONTRACT's budget is per vehicle now;
+ARCHITECTURE §13 and PROGRESS's run instructions name `mcu-sitl-vehicle-a`, `budget-<vehicle>` and `plot.py`.
+Checked: firmware 7/7 suites, node 115 tests; `npm run dev` with asset-1 reporting "flight controller firmware
+vehicle-a pc"; smoke (BRAVO-2 arrived at up to 14.7 m/s) and the drill pass; in headless Chrome BRAVO-2's Autopilot
+row reads "Healthy", and with vehicle-b's firmware swapped in, "Firmware for vehicle-b" on one line, BRAVO-2
+"Air · Failed", no heartbeat lost. Still not compiled for ARM: `build-stm32.cmd` needs the downloaded toolchain
+allowed to run (HARDWARE_PLAN step 7).
 
 ---
 
