@@ -82,7 +82,7 @@ setpoints the asset node sends, and returning home on its own when the node goes
 | ---- | ---- | ------ | ------ |
 | 1 | The wire contract | ✅ | `737f24c` |
 | 2 | Firmware on the PC | ✅ | `1e51377` |
-| 3 | MPC on board | ✅ | `STEP3` |
+| 3 | MPC on board | ✅ | `dc8c5f1` |
 | 4 | The node talks to the MCU | Next | |
 | 5 | Tasks flown by the MPC | | |
 | 6 | Contingency drill | | |
