@@ -219,7 +219,7 @@ the drill passed twice (asset-1 back after 16 s both times; BRAVO-2 home 0 m off
 asset-1: the panel and menu as above; Resume clicked, back to "En route" and Autopilot healthy; Loiter picked from
 the submenu, and "If link lost" read Loiter once the flight controller confirmed it.
 
-### Step 7 — On the STM32 (when the board arrives)
+### Step 7 — On the STM32 (when the board arrives) — built, not yet compiled or run
 
 - `firmware/stm32`: the toolchain file for `arm-none-eabi-g++`, ST's CMSIS and LL drivers for the board, the 50 Hz
   loop on a timer, the link on USART with DMA through the board's USB serial, the CRC unit, and the independent
@@ -229,6 +229,21 @@ the submenu, and "If link lost" read Loiter once the flight controller confirmed
 
 *Visible:* the step 6 drill passing with the board in place of `mcu-sitl`. Measured on the chip: the MPC's solve
 time, flash, RAM and stack against step 3's budget.
+
+*So far, without the board:* the board is a build setting, since the STM32 depends on the asset: a folder in
+`firmware/stm32/boards/` with its CPU flags, `board.cpp` (clocks, tick, UART, watchdog behind `stm32/board.hpp`),
+vector table and linker script. The first is the **NUCLEO-G474RE** (Cortex-M4F, 170 MHz from the internal
+oscillator, the link on USART2 through the ST-LINK's virtual COM port at 921600 baud, received under interrupt into
+a ring buffer, the independent watchdog at 100 ms, the cycle counter for microseconds), with registers set
+directly through ST's CMSIS header, vendored with ARM's CMSIS core in `firmware/vendor/cmsis` (Apache-2.0); every
+macro used was checked against the header. `stm32/main.cpp` is the loop, in bench mode: the simulated vehicle runs
+on the chip, as in SITL. A second "board", `qemu-mps2-an386`, builds the three test suites for a Cortex-M4F with
+semihosting, for ctest to run under QEMU. `build-stm32.cmd` builds both, prints flash and RAM, and estimates stack
+from `-fstack-usage` (`tools/stack.py`); `tools/get-tools.ps1` fetches the xPack GNU Arm toolchain and QEMU into the
+git-ignored `firmware/.tools`. The node takes `--mcu serial:COMx:921600` (`tokio-serial`). See
+`firmware/stm32/README.md`. *Not done:* none of the ARM code has been compiled yet: running the downloaded
+compiler and emulator needs the user's go-ahead in this environment. The PC build and every PC test are unchanged
+and pass.
 
 ---
 

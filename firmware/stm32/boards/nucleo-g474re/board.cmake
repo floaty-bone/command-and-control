@@ -1,0 +1,26 @@
+# NUCLEO-G474RE: the flight controller firmware, c2-fc.elf, with .bin and .hex beside it for flashing.
+set(BOARD_DIR ${CMAKE_CURRENT_LIST_DIR})
+
+add_executable(c2-fc
+  stm32/main.cpp
+  stm32/reset.cpp
+  ${BOARD_DIR}/board.cpp
+  ${BOARD_DIR}/vectors.cpp)
+target_include_directories(c2-fc PRIVATE stm32)
+target_include_directories(c2-fc SYSTEM PRIVATE vendor/cmsis/core vendor/cmsis/device-g4)
+target_compile_definitions(c2-fc PRIVATE STM32G474xx)
+target_link_libraries(c2-fc PRIVATE c2_core)
+target_link_options(c2-fc PRIVATE
+  -T${BOARD_DIR}/link.ld
+  -nostartfiles
+  --specs=nano.specs
+  --specs=nosys.specs
+  -Wl,--gc-sections
+  -Wl,--print-memory-usage
+  -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/c2-fc.map)
+set_target_properties(c2-fc PROPERTIES SUFFIX .elf LINK_DEPENDS ${BOARD_DIR}/link.ld)
+add_custom_command(TARGET c2-fc POST_BUILD
+  COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:c2-fc> ${CMAKE_CURRENT_BINARY_DIR}/c2-fc.bin
+  COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:c2-fc> ${CMAKE_CURRENT_BINARY_DIR}/c2-fc.hex
+  COMMAND ${CMAKE_SIZE} $<TARGET_FILE:c2-fc>
+  VERBATIM)
