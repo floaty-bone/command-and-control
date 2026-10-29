@@ -89,7 +89,7 @@ setpoints the asset node sends, and returning home on its own when the node goes
 | 3 | MPC on board | ✅ | `dc8c5f1` |
 | 4 | The node talks to the MCU | ✅ | `bca17ae` |
 | 5 | Tasks flown by the MPC | ✅ | `564acc5` |
-| 6 | Contingency drill | ✅ | `STEP6` |
+| 6 | Contingency drill | ✅ | `e48d709` |
 | 7 | On the STM32 (when the board arrives) | Waiting for hardware | |
 
 ## Node core, phase 6 — Gateway and bridges ✅
