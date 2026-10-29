@@ -111,6 +111,10 @@ int main(int argc, char** argv) {
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
   timeBeginPeriod(1);  // Sleeps to the millisecond rather than Windows' default 15.6 ms.
+  // The flight controller comes first on a busy PC, as it would have its own chip. It sleeps nearly all of each
+  // 20 ms cycle, so it takes little from anything else.
+  SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
 #endif
   const Socket server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{};

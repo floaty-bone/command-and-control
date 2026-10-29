@@ -4,7 +4,7 @@ import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Template } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus as PbTaskStatus } from '../src/gen/c2/v1alpha/task_pb'
 import { acknowledge } from '../src/data/alerts'
-import { isSilent } from '../src/data/assets'
+import { INITIAL_ASSETS, isSilent } from '../src/data/assets'
 import { classify } from '../src/data/tracks'
 import {
   adoptTask,
@@ -19,6 +19,7 @@ import {
 } from '../src/data/tasks'
 import type { Zone } from '../src/data/zones'
 import { NodeClient } from '../src/lib/nodeClient'
+import { flownOf, setpointFor, withFlown, type Flown } from './flown'
 import {
   alertToProto,
   assetToEntity,
@@ -66,6 +67,8 @@ const versions = new Map<string, number>()
 const sentTasks = new Map<string, string>()
 const sentAlerts = new Map<string, string>()
 let publishedTracks = new Set<string>()
+/** Assets their node flies through a flight controller, as last reported: planned for here, not moved. */
+const flown = new Map<string, Flown>()
 
 const client = new NodeClient(URL, { role: ClientRole.WORKLOAD, name: NAME })
 
@@ -96,6 +99,14 @@ function fromWire(t: Task): Task {
 
 client.onEntity = (type, e) => {
   const template = e.ontology?.template
+  if (template === Template.ASSET) {
+    const f = type === EventType.DELETED ? null : flownOf(e)
+    if (f && world.assets.some((a) => a.id === e.entityId)) {
+      if (!flown.has(e.entityId)) console.log(`sim: ${e.aliases?.name ?? e.entityId} is flown by a flight controller; planning for it`)
+      flown.set(e.entityId, f)
+    }
+    return
+  }
   if (template === Template.GEO) {
     if (type === EventType.DELETED) zones.delete(e.entityId)
     else zones.set(e.entityId, entityToZone(e))
@@ -172,7 +183,8 @@ async function start() {
   await client.connect()
   console.log(`sim: connected to ${URL} as "${NAME}" (run ${run})`)
   // Tracks are subscribed to only to read operators' overrides back.
-  await client.subscribe({ templates: [Template.GEO, Template.TRACK], tasks: true, alerts: true })
+  // Assets only for those a flight controller flies: where they really are.
+  await client.subscribe({ templates: [Template.GEO, Template.TRACK, Template.ASSET], tasks: true, alerts: true })
   console.log(`sim: ${zones.size} zones from the node`)
 
   // An alert from a run that died is active forever otherwise: nothing else would clear it.
@@ -197,12 +209,38 @@ async function start() {
     if (renamed) sentTasks.set(id, JSON.stringify(renamed))
   }
   setInterval(tick, 1000)
+  setInterval(plan, 200)
+}
+
+// --- Flown assets -------------------------------------------------------------------------------
+
+/** What each flown asset's last setpoint was refused for, so a refusal is logged once, not 5 times a second. */
+const refused = new Map<string, string>()
+
+/** Sends each flown asset its next setpoint, 5 times a second. */
+function plan() {
+  if (!client.connected) return
+  for (const [id, at] of flown) {
+    const initial = INITIAL_ASSETS.find((a) => a.id === id)
+    const sp = setpointFor(world, id, at, initial?.alt ?? at.alt)
+    if (!sp) continue
+    client
+      .request({ case: 'sendSetpoint', value: sp })
+      .then(() => refused.delete(id))
+      .catch((e) => {
+        const m = e instanceof Error ? e.message : String(e)
+        if (refused.get(id) !== m) console.warn(`sim: setpoint for ${id} refused: ${m}`)
+        refused.set(id, m)
+      })
+  }
 }
 
 // --- The tick -----------------------------------------------------------------------------------
 
 function tick() {
-  world = stepWorld(world, 1)
+  // Flown assets are where their flight controllers say, before and after the step: the step decides where
+  // they should head, and the planner turns that into setpoints.
+  world = withFlown(stepWorld(withFlown(world, flown), 1), flown)
   if (!client.connected) return
   const sends: Promise<unknown>[] = []
   const publish = (what: string, body: Parameters<NodeClient['request']>[0]) => {

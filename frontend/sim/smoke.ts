@@ -160,6 +160,31 @@ async function main() {
     if (!(e instanceof Error) || e.message !== 'History unavailable') throw e
     skip('no gateway reachable for history')
   }
+
+  // 8. An asset flown by a flight controller flies its orders: BRAVO-2, sent 500 m north-east, gets there
+  // within the speed its planner asks, and its task completes.
+  const bravo = byName(assets, 'BRAVO-2')
+  if (bravo?.autopilot?.connected && !bravo.autopilot.contingency) {
+    const p = bravo.location?.position
+    if (!p) throw new Error('BRAVO-2 has no position')
+    const point = { latDeg: p.latDeg + 0.0032, lonDeg: p.lonDeg + 0.0037 }
+    const moveId = await client.request({
+      case: 'createTask',
+      value: { assigneeId: bravo.entityId, spec: { spec: { case: 'moveTo', value: { point } } } },
+    })
+    let fastest = 0
+    await until('BRAVO-2 arriving', 120_000, () => {
+      fastest = Math.max(fastest, assets.get(bravo.entityId)?.location?.speedMps ?? 0)
+      return taskLog.get(moveId)?.includes(TaskStatus.DONE_OK)
+    })
+    const at = assets.get(bravo.entityId)?.location?.position
+    const off = at ? Math.hypot((at.latDeg - point.latDeg) * 111_320, (at.lonDeg - point.lonDeg) * 111_320 * Math.cos((point.latDeg * Math.PI) / 180)) : Infinity
+    if (off > 250) throw new Error(`BRAVO-2 completed ${Math.round(off)} m from its point`)
+    if (fastest > 16) throw new Error(`BRAVO-2 flew at ${fastest.toFixed(1)} m/s, above its planner's 15`)
+    pass(`BRAVO-2, flown by its flight controller, arrived ${Math.round(off)} m from its point at up to ${fastest.toFixed(1)} m/s`)
+  } else {
+    skip('BRAVO-2 is not flown by a flight controller right now')
+  }
 }
 
 main()

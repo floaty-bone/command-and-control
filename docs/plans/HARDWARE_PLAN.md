@@ -168,7 +168,7 @@ the last second" rather than ever. In the browser, headless: BRAVO-2 at home, 53
 Autopilot healthy; with `mcu-sitl` stopped, "Air · Failed" and "Autopilot: No contact". *Not yet:* the simulator
 still moves its own BRAVO-2, which the overlay hides; step 5 makes it plan instead.
 
-### Step 5 — Tasks flown by the MPC
+### Step 5 — Tasks flown by the MPC ✅
 
 - The simulator stops moving BRAVO-2. For its task it computes what it already computes for the others, where to go
   next, and sends that as a setpoint at 5 Hz instead of moving the asset itself.
@@ -177,6 +177,21 @@ still moves its own BRAVO-2, which the overlay hides; step 5 makes it plan inste
 *Visible:* order BRAVO-2 to investigate a track from the browser and it flies there, turning and slowing as the MPC
 allows, visibly smoother than the simulated assets. Test: an extension of `sim:smoke` that orders BRAVO-2 and checks
 it arrives.
+
+*As built:* `frontend/sim/flown.ts`. The simulator subscribes to assets too, and any whose entity carries an
+`autopilot` is flown: it runs the tasks as for any other asset, which gives a heading and a speed, then puts the
+asset back where the node reports it (position, altitude, battery), so distances, task progress and the sensor
+sweep all work from the vehicle's real position. Five times a second it sends a position setpoint 5 s ahead along
+that heading (at most 15 m/s, inside the 20 m/s envelope), at the asset's cruise altitude, standing 1.5 s; heading
+straight for a point (move to, return to base, a search leg), the setpoint stops at the point so the MPC brakes onto
+it. A vehicle told to stop gets a hold. No setpoints during a contingency or without contact; a refusal is logged
+once. `sim:smoke` step 8 orders BRAVO-2 500 m north-east and checks the order completes near the point, under 16
+m/s. Live: it passed (arrived 188 m out, the simulator's 200 m arrival radius, at up to 15.1 m/s); `mcu-sitl`'s log
+shows BRAVO-2 flying smooth arcs at 15 m/s and 300 m, solves of 1–2 ms in the debug build, nothing rejected. In the
+browser, 29 kn, all healthy. *Fixed on the way:* under the full demo's load (four nodes, the web server, the
+headless browser rendering in software) `mcu-sitl` still stalled past 100 ms at times; it now raises its own
+priority, as a flight controller has its own chip, which cleared it in three checks under the same load. Speeds
+are a small multirotor's now: 29 kn where the simulated BRAVO-2 cruised at 100.
 
 ### Step 6 — Contingency drill
 
