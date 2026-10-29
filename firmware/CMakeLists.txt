@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # The portable firmware: everything the board runs except its own drivers.
-add_library(c2_core core/wire.cpp core/controller.cpp core/plant.cpp core/vehicle.cpp)
+add_library(c2_core core/wire.cpp core/mpc.cpp core/controller.cpp core/plant.cpp core/vehicle.cpp)
 target_include_directories(c2_core PUBLIC core)
 if(MSVC)
   target_compile_options(c2_core PUBLIC /W4 /WX /permissive- /utf-8)
@@ -31,4 +31,8 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_executable(vehicle_test tests/vehicle_test.cpp)
   target_link_libraries(vehicle_test PRIVATE c2_core)
   add_test(NAME vehicle COMMAND vehicle_test)
+
+  add_executable(mpc_test tests/mpc_test.cpp)
+  target_link_libraries(mpc_test PRIVATE c2_core)
+  add_test(NAME mpc COMMAND mpc_test)
 endif()

@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 7, hardware: the firmware under the node, in C++ for an STM32, with our own MPC and contingency, and the setpoint and heartbeat link to it. See [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md). Steps 1–2 are done: the wire contract ([MCU_CONTRACT.md](./reference/MCU_CONTRACT.md)) and the firmware running on this PC as `mcu-sitl`, with its heartbeat watchdog and contingencies; next is step 3, the MPC. Steps 1–6 run on this PC with the firmware built for Windows against a simulated vehicle; step 7 waits for the board to arrive. Phase 6, gateway and bridges, is done.
+**Now:** Node core phase 7, hardware: the firmware under the node, in C++ for an STM32, with our own MPC and contingency, and the setpoint and heartbeat link to it. See [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md). Steps 1–2 are done: the wire contract ([MCU_CONTRACT.md](./reference/MCU_CONTRACT.md)) and the firmware running on this PC as `mcu-sitl`, with its heartbeat watchdog and contingencies, flown by our own MPC (step 3: no overshoot where the simple controller overshot by 17 m); next is step 4, the node talking to it. Steps 1–6 run on this PC with the firmware built for Windows against a simulated vehicle; step 7 waits for the board to arrive. Phase 6, gateway and bridges, is done.
 
 ### Running it
 
@@ -82,8 +82,8 @@ setpoints the asset node sends, and returning home on its own when the node goes
 | ---- | ---- | ------ | ------ |
 | 1 | The wire contract | ✅ | `737f24c` |
 | 2 | Firmware on the PC | ✅ | `1e51377` |
-| 3 | MPC on board | Next | |
-| 4 | The node talks to the MCU | | |
+| 3 | MPC on board | ✅ | `STEP3` |
+| 4 | The node talks to the MCU | Next | |
 | 5 | Tasks flown by the MPC | | |
 | 6 | Contingency drill | | |
 | 7 | On the STM32 (when the board arrives) | Waiting for hardware | |

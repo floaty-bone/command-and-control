@@ -1,6 +1,7 @@
 """Plays the node against mcu-sitl, until the real node can (HARDWARE_PLAN.md step 4).
 
   python fly.py goto E N U     heartbeat, and fly to a point (metres east, north, up from home)
+  python fly.py box            take off and fly a 100 m box at 40 m, then land at home
   python fly.py drill          take off, fly out, go silent for 5 s, come back, resume, fly home
 
 It prints the MCU's State once a second. Ctrl+C stops it, which the MCU sees as the heartbeat stopping.
@@ -83,9 +84,17 @@ def drill(node):
     node.run(25, wire.setpoint(wire.POSITION, (0, 0, 0), speed=8))
 
 
+def box(node):
+    for corner in [(0, 0, 40), (100, 0, 40), (100, 100, 40), (0, 100, 40), (0, 0, 40), (0, 0, 0)]:
+        print(f"-- to {corner}")
+        node.run(16, wire.setpoint(wire.POSITION, corner, speed=12))
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "drill":
         drill(Node())
+    elif len(sys.argv) >= 2 and sys.argv[1] == "box":
+        box(Node())
     elif len(sys.argv) == 5 and sys.argv[1] == "goto":
         point = tuple(float(x) for x in sys.argv[2:5])
         Node().run(float("inf"), wire.setpoint(wire.POSITION, point, speed=10))

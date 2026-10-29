@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
                   plant.measure().battery_pct, name(vehicle.armed()), node,
                   vehicle.contingency() == c2::wire::Contingency::None ? "" : "  CONTINGENCY ",
                   vehicle.contingency() == c2::wire::Contingency::None ? "" : name(vehicle.contingency()),
-                  h.solve_us_max,
+                  vehicle.reported_solve_us(),
                   h.bad_frame + h.bad_version + h.out_of_sequence + h.out_of_envelope);
     }
 

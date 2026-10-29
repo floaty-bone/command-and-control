@@ -44,6 +44,8 @@ class Vehicle {
   bool node_heard() const { return node_heard_; }
   bool heartbeat_fresh(std::uint32_t now_ms) const;
   const wire::Health& health() const { return health_; }
+  // The slowest controller step in the last complete second, as last reported.
+  std::uint16_t reported_solve_us() const { return reported_solve_us_; }
 
  private:
   bool accept(const wire::Message& message, std::uint32_t now_ms);
@@ -82,6 +84,7 @@ class Vehicle {
   Measured last_{};
 
   wire::Health health_{};
+  std::uint16_t reported_solve_us_ = 0;
   std::uint32_t next_state_ms_ = 0;
   std::uint32_t next_health_ms_ = 0;
 };

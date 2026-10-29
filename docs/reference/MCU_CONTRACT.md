@@ -91,6 +91,17 @@ Built in `firmware/core/vehicle.{hpp,cpp}`, step 2.
   being flown. Return is armed at start-up.
 - **Wrong direction.** A State or Health frame from the node counts as a bad frame.
 
+## The budget the board must meet
+
+From step 3, measured on this PC and estimated for a Cortex-M4F; step 7 measures it on the chip.
+
+| | Budget | On this PC |
+| --- | --- | --- |
+| Loop period | 20 ms (50 Hz), with the MPC's step under 5 ms | — |
+| MPC step, worst case (60 ADMM iterations on three axes) | under 5 ms | 82 µs optimised (mean 5 µs) |
+| Firmware state, all static | under 8 KB RAM | 4.0 KB (the MPC 3.7 KB) |
+| Heap | none | none |
+
 ## Golden frames
 
 The values behind each line of `firmware/contract/vectors.txt`. The bytes were made by an independent Python

@@ -38,7 +38,7 @@ bool within(const Envelope& env, const wire::Setpoint& sp) {
 }
 
 Vehicle::Vehicle(const Envelope& envelope, std::uint16_t session, Link& link, Micros micros)
-    : env_(envelope), link_(link), micros_(micros), session_(session) {}
+    : env_(envelope), link_(link), micros_(micros), controller_(envelope), session_(session) {}
 
 bool Vehicle::heartbeat_fresh(std::uint32_t now_ms) const {
   return node_heard_ && now_ms - last_heartbeat_ms_ <= env_.heartbeat_timeout_ms;
@@ -121,8 +121,9 @@ Vec3 Vehicle::step(std::uint32_t now_ms, const Measured& m) {
   set_fault(wire::fault::kBatteryLow, m.battery_pct < env_.battery_low_pct);
 
   const std::uint32_t t0 = micros_();
-  const Vec3 accel = controller_.step(target(), m, env_);
+  const Vec3 accel = controller_.step(target(), m);
   const std::uint32_t took = micros_() - t0;
+  set_fault(wire::fault::kSolverFailed, controller_.failing());
   health_.solve_us_max = static_cast<std::uint16_t>(std::max<std::uint32_t>(health_.solve_us_max,
                                                                             std::min<std::uint32_t>(took, 0xFFFF)));
 
@@ -134,6 +135,7 @@ Vec3 Vehicle::step(std::uint32_t now_ms, const Measured& m) {
   if (reached(now_ms, next_health_ms_)) {
     next_health_ms_ += kHealthPeriodMs;
     send(health_);
+    reported_solve_us_ = health_.solve_us_max;
     health_.solve_us_max = 0;
   }
   return accel;

@@ -197,7 +197,7 @@ void an_expired_setpoint_holds_where_it_is() {
   CHECK(b.vehicle.mode() == Mode::Position);
   b.run(1100);
   CHECK(b.vehicle.mode() == Mode::Hold);
-  b.run(5000);
+  b.run(10000);  // Braking from 8 m/s overshoots the hold point, then comes back to it.
   const Vec3 held = b.plant.position();
   CHECK(held.e > 5.0f && held.e < 30.0f);  // Stopped partway, not at the setpoint.
   b.run(5000);

@@ -28,7 +28,7 @@ unchanged on an STM32 board once it arrives.
 | Heartbeat | The node sends one every 100 ms. 500 ms of silence (per vehicle, set in the firmware) and the MCU flies its armed contingency | §2.1 |
 | Contingency | Loiter, return or land, armed by the node (default return). Once in contingency the MCU stays there when the heartbeat comes back, until the operator sends Resume | A link that flaps must not make the vehicle flap between the mission and going home |
 | Setpoint expiry | Each setpoint carries `valid_for_ms`. Expired without a new one, the MCU holds its position | A planner that stalls while the heartbeat continues is still caught |
-| MPC | TinyMPC (MIT, C++ on Eigen), built for MCUs. The vehicle is modelled as a multirotor's translational dynamics, a double integrator in 3D, with limits on acceleration and speed. 50 Hz, a 20-step horizon | Linear, small and well understood. The attitude loop belongs to the airframe and waits until there is one |
+| MPC | TinyMPC's algorithm (ADMM over a cached infinite-horizon LQR), written for this problem at a fixed size rather than vendored: TinyMPC sizes its Eigen matrices at run time, which allocates. The vehicle is a multirotor's translational dynamics, three independent double integrators with drag, each its own small MPC with limits on position (the envelope), speed and acceleration. 50 Hz, 20 knots 0.25 s apart (5 s ahead) | No heap, no Eigen, the same work every cycle; three 2-state problems are a few hundred lines. The attitude loop belongs to the airframe and waits until there is one |
 | Simulated vehicle | The same double integrator plus drag and a little noise, with a battery that drains with acceleration. In SITL it runs in the same process; on the bench board, on the chip | One plant model everywhere, so SITL and the board can be compared |
 | The link | A byte stream. In SITL a TCP socket on `127.0.0.1:5760` stands in for the UART; on the board a USB serial port. `c2-node --mcu tcp:127.0.0.1:5760` or `--mcu serial:COM5:921600` | The node code can't tell the difference |
 | Which asset | One demo UAV (BRAVO-2, `a2`) is flown by the firmware. The simulator stops moving it and instead plans its setpoints from its task | §2.3: the planner is a workload. Everything else in the demo is unchanged |
@@ -96,7 +96,7 @@ went to return 0.5 s after the node fell silent, kept returning when it came bac
 *Seen:* coming home at 19.5 m/s the proportional controller brakes late and overshoots home by about 17 m before
 settling. That is what step 3's MPC is for; its test there checks that it doesn't.
 
-### Step 3 — MPC on board
+### Step 3 — MPC on board ✅
 
 - TinyMPC and Eigen vendored in `firmware/vendor`. `core/mpc.hpp` replaces the PD controller: double integrator,
   50 Hz, 20 steps, acceleration and speed limits from the envelope.
@@ -106,6 +106,26 @@ settling. That is what step 3's MPC is for; its test there checks that it doesn'
 *Visible:* `mcu-sitl` flying a box pattern from a test script, with solve times in its status line. Tests: a step
 to a point 100 m off settles without overshooting the speed limit or ever exceeding the acceleration limit; a setpoint
 outside the envelope never pulls the vehicle past it.
+
+*As built:* not vendored. `core/mpc.{hpp,cpp}` is TinyMPC's method written out for this problem: `make_cache` solves
+the discrete Riccati equation once per set of weights (one for flying to a point, one for holding a velocity),
+and `AxisMpc::solve` runs ADMM, a backward pass over the cached gains, a forward pass, projection onto the limits
+and the dual update, warm-started from the previous cycle, at most 60 iterations. `Mpc` runs one per axis and shares
+the 3D speed and acceleration limits between them along the way the vehicle is going (each keeps at least 30%, to
+correct across the line). A target beyond what the horizon can reach is brought in to the furthest reachable point,
+which plans the same first knots and lets ADMM settle. `Controller` runs the MPC and keeps the proportional
+controller as a fallback for a non-finite result; 25 cycles in a row without converging raise the *solver failed*
+fault. Two things found on the way: TinyMPC's terminal term, copied as-is, pulled the vehicle 2 m short of every
+target (the terminal weight must be P − ρI, since P already holds ρ); and with no weight on velocity the plan was
+lightly damped and overshot by 1.5 m, so the weights are position 1, velocity 2, acceleration 0.3, ρ 4. Tests,
+`tests/mpc_test.cpp`: a 100 m step at 15 m/s (top speed 15.02, overshoot 0.00 m); home from 300 m at 20 m/s, where
+the MPC overshoots by 0.01 m and the proportional controller of step 2 by 17.8 m; a diagonal climb within its speed
+limit; velocity held; a climb under a 100 m ceiling, which stops at 96.5 m, a few metres short and never above. The
+commanded acceleration never exceeds the envelope. Budget for the board: the MPC is 3.7 KB of state, the whole
+vehicle 4.0 KB, no heap. On this PC, optimised, a step takes 5 µs on average and 82 µs at most (60 iterations on
+three axes); a Cortex-M4F is roughly 30–50 times slower, so 2.5–4 ms at worst out of the 20 ms cycle. Step 7
+measures it. Live: `fly.py box` flew a 100 m box at 40 m on `mcu-sitl`, 12 m/s on the legs, each corner held
+without overshoot, then landed at home; the status line shows the slowest step of the last second.
 
 ### Step 4 — The node talks to the MCU
 
