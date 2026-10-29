@@ -86,7 +86,7 @@ setpoints the asset node sends, and returning home on its own when the node goes
 | 1 | The wire contract | ✅ | `737f24c` |
 | 2 | Firmware on the PC | ✅ | `1e51377` |
 | 3 | MPC on board | ✅ | `dc8c5f1` |
-| 4 | The node talks to the MCU | ✅ | `STEP4` |
+| 4 | The node talks to the MCU | ✅ | `bca17ae` |
 | 5 | Tasks flown by the MPC | Next | |
 | 6 | Contingency drill | | |
 | 7 | On the STM32 (when the board arrives) | Waiting for hardware | |
