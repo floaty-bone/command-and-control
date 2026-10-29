@@ -7,7 +7,7 @@
 //   that Lattice environment (`cargo run --example lattice_mock` in node/ serves a stand-in).
 // They find each other over Zenoh on localhost (7447 to 7450), on mutual-TLS links. Each needs
 // a key and certificates from the group's CA: `c2-node pki` makes what is missing in node/pki first.
-// Stays alive either way so `concurrently -k` doesn't tear down sim/web.
+// Restarts a node that stops, after 10 s. Stays alive either way so `concurrently -k` doesn't tear down sim/web.
 import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
 
@@ -44,7 +44,12 @@ if (toStart.length > 0) {
   if (keys.status !== 0) process.exit(keys.status ?? 1)
 }
 
-for (const n of toStart) {
+/** A node that stops is started again after this long: the watchdog ARCHITECTURE.md §2.2 gives each node. */
+const RESTART_MS = 10_000
+
+for (const n of toStart) start(n)
+
+function start(n) {
   const args = ['--node-id', n.id, '--pki', '../node/pki', '--port', n.port, '--db', `../node/${n.id}.db`]
   args.push('--listen', `tls/127.0.0.1:${n.zenoh}`)
   for (const p of n.connect) args.push('--connect', `tls/127.0.0.1:${p}`)
@@ -54,7 +59,11 @@ for (const n of toStart) {
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])
   if (n.mcu) args.push('--mcu', n.mcu[0], '--mcu-asset', n.mcu[1], '--mcu-home', n.mcu[2])
   const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit' })
-  child.on('exit', (code) => process.exit(code ?? 1))
+  // It reloads from its database and rejoins the mesh, as after any crash (`npm run sim:contingency` relies on it).
+  child.on('exit', (code) => {
+    console.warn(`${n.id} stopped (${code}); starting it again in ${RESTART_MS / 1000} s`)
+    setTimeout(() => start(n), RESTART_MS)
+  })
 }
 
 setInterval(() => {}, 1 << 30)

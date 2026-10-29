@@ -1,5 +1,5 @@
 import { evaluate, type Alert } from './alerts'
-import { CRUISE_KNOTS, INITIAL_ASSETS, isSilent, LOW_BATTERY, stepAssets, type Asset, type AssetKind } from './assets'
+import { CONTINGENCY_ACTIVITY, CRUISE_KNOTS, INITIAL_ASSETS, isSilent, LOW_BATTERY, stepAssets, type Asset, type AssetKind } from './assets'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { isAirborne } from './contacts'
@@ -322,6 +322,9 @@ export function targetLabel(spec: TaskSpec): string | null {
 
 /** What an asset is doing, in a few words: its order's activity, or what it does without one. */
 export function activity(asset: Asset, task: Task | null): string {
+  // Its flight controller has taken over: that is what it is doing, whatever it was ordered.
+  const contingency = asset.autopilot?.contingency
+  if (contingency) return CONTINGENCY_ACTIVITY[contingency]
   if (task) return TASK_DEFS[task.spec.type].activity
   return asset.kind === 'air' ? 'Circling' : 'Standing by'
 }

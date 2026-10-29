@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { formatRuntime, kindLabel, QUIET_S, runtimeS, type Asset } from '../data/assets'
+import { CONTINGENCY_LABEL, formatRuntime, kindLabel, QUIET_S, runtimeS, type Asset } from '../data/assets'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
 import { componentsOf, HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
@@ -24,9 +24,11 @@ interface Props {
   /** Stop the asset's live order. */
   onStop: () => void
   onCancel: () => void
+  /** End the contingency its flight controller is flying, so it takes orders again. */
+  onResume: () => void
 }
 
-export default function DetailPanel({ asset, time, task, failure, trail, picking, onOrder, onStop, onCancel }: Props) {
+export default function DetailPanel({ asset, time, task, failure, trail, picking, onOrder, onStop, onCancel, onResume }: Props) {
   const [menu, setMenu] = useState(false)
   if (!asset) {
     return (
@@ -68,6 +70,8 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
     if (failure.error) rows.push(['Reason', failure.error.message, tone])
   }
   if (trail) rows.push(['Trail', trail, trail === 'Unavailable' ? 'quiet' : undefined])
+  const ap = asset.autopilot
+  if (ap?.armed) rows.push(['If link lost', CONTINGENCY_LABEL[ap.armed]])
   return (
     <aside className="inspector">
       <div className="inspector__head">
@@ -117,7 +121,12 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
             ))}
           </dl>
           <div className="inspector__actions">
-            {picking ? (
+            {ap?.contingency ? (
+              // Its flight controller has taken over and takes no orders: resuming is the only thing to do.
+              <button className="btn btn--primary" onClick={onResume} disabled={!ap.connected}>
+                Resume
+              </button>
+            ) : picking ? (
               <button className="btn" onClick={onCancel}>
                 Cancel
               </button>

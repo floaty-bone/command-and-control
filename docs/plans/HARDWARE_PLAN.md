@@ -193,7 +193,7 @@ headless browser rendering in software) `mcu-sitl` still stalled past 100 ms at 
 priority, as a flight controller has its own chip, which cleared it in three checks under the same load. Speeds
 are a small multirotor's now: 29 kn where the simulated BRAVO-2 cruised at 100.
 
-### Step 6 — Contingency drill
+### Step 6 — Contingency drill ✅
 
 - `npm run sim:contingency`: orders BRAVO-2 away, kills asset-1 halfway, waits, restarts it, and checks the vehicle
   went home and is loitering there with the contingency still active.
@@ -203,6 +203,21 @@ are a small multirotor's now: 29 kn where the simulated BRAVO-2 cruised at 100.
 
 *Visible:* the drill, run in the browser by hand and by the script. Test: the script, and that tasks refuse to start
 while a contingency is active, with "Contingency active: resume first".
+
+*As built:* `npm run sim:contingency` (`frontend/sim/contingency.ts`) watches from ops-1, which stays up: it arms
+Return, sends BRAVO-2 1.5 km north-east, kills asset-1's process once BRAVO-2 is 600 m out, waits for asset-1 to be
+back and hearing BRAVO-2, and checks the vehicle is flying Return, reaches home (within 30 m) and holds there with
+the contingency still active, that an order is refused with "Contingency active: resume first", and that Resume
+ends it. The restart comes from the node launcher, which is now each node's **watchdog** (§2.2): a node that stops
+is started again after 10 s, reloading from its database, where before one stopping took the whole demo down.
+The node refuses orders for a flown asset in a contingency, as it already did setpoints. In the browser, during a
+contingency, the activity reads "Returning home" (or "Loitering", "Landing"), the Autopilot row "Contingency" as a
+warning, a new "If link lost" row names what is armed, and the panel's one action becomes **Resume**; the
+right-click menu offers "Link was lost", Resume, and "If link lost ▸ Loiter / Return home / Land", the last also
+in the normal menu. The task under way stays as it was, so Resume picks the mission up where it left off. Live:
+the drill passed twice (asset-1 back after 16 s both times; BRAVO-2 home 0 m off). Headless browser, after killing
+asset-1: the panel and menu as above; Resume clicked, back to "En route" and Autopilot healthy; Loiter picked from
+the submenu, and "If link lost" read Loiter once the flight controller confirmed it.
 
 ### Step 7 — On the STM32 (when the board arrives)
 

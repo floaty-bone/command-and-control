@@ -176,9 +176,18 @@ async fn in_a_contingency_only_resume_gets_through() {
     assert_eq!(e.autopilot.unwrap().contingency(), ContingencyAction::Return);
     let health = e.health.unwrap();
     assert_eq!(health.status(), HealthStatus::Warn);
-    assert!(health.components.iter().any(|c| c.message == "Contingency: return"));
+    assert!(health.components.iter().any(|c| c.message == "Contingency"));
 
     let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
+    assert_eq!(why, "Contingency active: resume first");
+    // Nor does an order.
+    let order = Request::CreateTask(c2_node::pb::CreateTask {
+        assignee_id: "a2".into(),
+        spec: Some(c2_node::pb::TaskSpec {
+            spec: Some(c2_node::pb::task_spec::Spec::ReturnToBase(Default::default())),
+        }),
+    });
+    let why = node.apply(ClientRole::Operator, "asset-1/browser", order).await.unwrap_err();
     assert_eq!(why, "Contingency active: resume first");
     node.apply(ClientRole::Operator, "asset-1/browser", Request::ResumeMission(ResumeMission { entity_id: "a2".into() }))
         .await

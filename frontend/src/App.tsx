@@ -21,7 +21,7 @@ import { useNodePicture } from './lib/useNodePicture'
 import { useTrail } from './lib/useTrail'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { dispositionToProto, DISPOSITION_PATH, specToProto, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, dispositionToProto, DISPOSITION_PATH, specToProto, zoneToEntity } from './proto/convert'
 import type { DrawShape } from './map/ZoneDrawer'
 import { canTarget, isActive, lastFailure, ORBIT_RADIUS_M, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
 import { isHeld } from './data/tracks'
@@ -267,6 +267,7 @@ export default function App() {
     if (right.width === 0) right.toggle()
     setZoneIntent({ id, type, n: Date.now() })
   }
+  const resumeAsset = (id: string) => act({ case: 'resumeMission', value: { entityId: id } })
   const menuActions: MenuActions = {
     show: (id) => {
       setTasking(null)
@@ -283,6 +284,8 @@ export default function App() {
     setZoneKind: (id, kind) => publishZone(id, (z) => setZoneKind([z], id, kind)[0]),
     deleteZone: (id) => askZone(id, 'delete'),
     acknowledge: acknowledgeAlert,
+    resume: resumeAsset,
+    armContingency: (id, c) => act({ case: 'setContingency', value: { entityId: id, action: CONTINGENCY.to(c) } }),
   }
   const showMenu = (target: MenuTarget, x: number, y: number) => {
     let items: MenuItem[] = []
@@ -488,6 +491,7 @@ export default function App() {
               onOrder={startOrder}
               onStop={() => selectedId && stopAsset(selectedId)}
               onCancel={cancelTasking}
+              onResume={() => selectedId && resumeAsset(selectedId)}
             />
           )}
         </div>

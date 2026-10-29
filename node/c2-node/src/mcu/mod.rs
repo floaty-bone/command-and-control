@@ -223,9 +223,9 @@ impl Mcu {
         if !self.connected {
             return (HealthStatus::Fail, "No contact".into());
         }
-        let c = self.contingency();
-        if c != wire::Contingency::None {
-            return (HealthStatus::Warn, format!("Contingency: {}", contingency_name(c)));
+        // Which one is in the `autopilot` component; the row only has to say why it's a warning.
+        if self.contingency() != wire::Contingency::None {
+            return (HealthStatus::Warn, "Contingency".into());
         }
         let warn = [
             (fault::SOLVER_FAILED, "Controller not converging"),
@@ -382,7 +382,7 @@ mod tests {
         let h = e.health.unwrap();
         assert_eq!(h.status(), HealthStatus::Warn);
         let row = h.components.iter().find(|c| c.id == AUTOPILOT).unwrap();
-        assert_eq!(row.message, "Contingency: return");
+        assert_eq!(row.message, "Contingency");
         assert_eq!(h.components.len(), 2);
 
         // Contact lost: the last position stays, the autopilot fails.

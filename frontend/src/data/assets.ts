@@ -43,6 +43,12 @@ export interface Asset {
 /** What a flight controller does on its own when its node goes quiet. */
 export type Contingency = 'loiter' | 'return' | 'land'
 
+export const CONTINGENCIES: Contingency[] = ['loiter', 'return', 'land']
+/** As an operator chooses it: what to do if the link is lost. */
+export const CONTINGENCY_LABEL: Record<Contingency, string> = { loiter: 'Loiter', return: 'Return home', land: 'Land' }
+/** As the asset is doing it. */
+export const CONTINGENCY_ACTIVITY: Record<Contingency, string> = { loiter: 'Loitering', return: 'Returning home', land: 'Landing' }
+
 export interface Autopilot {
   /** The asset's node is hearing its flight controller. */
   connected: boolean

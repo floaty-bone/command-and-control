@@ -103,8 +103,9 @@ Built in `node/c2-node/src/mcu/`, step 4.
 - **Arming and resuming** come from operators (`SetContingency`, `ResumeMission`), routed to the asset's node like
   any order. Resume is refused unless a contingency is being flown.
 - **What goes up**: the asset's position, heading, speed and battery from State, and an `autopilot` component with
-  an Autopilot health row: failed with no contact, a warning during a contingency or on a solver, envelope or
-  deadline fault, healthy otherwise.
+  an Autopilot health row: failed with no contact, a warning during a contingency ("Contingency") or on a
+  solver, envelope or deadline fault, healthy otherwise.
+- **Orders** for a flown asset are refused during a contingency, as setpoints are: "Contingency active: resume first".
 
 ## The budget the board must meet
 

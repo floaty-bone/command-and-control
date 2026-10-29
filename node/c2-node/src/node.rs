@@ -647,6 +647,10 @@ impl State {
                     return Err(denied());
                 }
                 let spec = c.spec.ok_or("no order")?;
+                // Its flight controller has taken over: an order would only wait behind the contingency.
+                if self.flown(&c.assignee_id).is_ok_and(|m| m.contingency() != crate::mcu::wire::Contingency::None) {
+                    return Err("Contingency active: resume first".into());
+                }
                 let by = provenance(&mut self.clock, owner);
                 let changes = self
                     .tasks

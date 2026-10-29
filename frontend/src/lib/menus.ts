@@ -3,7 +3,7 @@ import type { MenuItem } from '../components/ContextMenu'
 import FrameIcon from '../components/FrameIcon'
 import TaskGlyph from '../components/TaskGlyph'
 import { isActive as alertActive, type Alert } from '../data/alerts'
-import type { Asset } from '../data/assets'
+import { CONTINGENCIES, CONTINGENCY_LABEL, type Asset, type Contingency } from '../data/assets'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import { metresBetween } from '../data/geo'
 import { canEngage, canInvestigate, catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
@@ -21,6 +21,8 @@ export interface MenuActions {
   setZoneKind: (zoneId: string, kind: ZoneKind) => void
   deleteZone: (zoneId: string) => void
   acknowledge: (alertId: string) => void
+  resume: (assetId: string) => void
+  armContingency: (assetId: string, contingency: Contingency) => void
 }
 
 export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task'; id: string }
@@ -30,6 +32,28 @@ const ZONE_KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
 export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): MenuItem[] {
   // Nothing to order, so no menu: a heading over an empty list would offer what isn't there.
   if (!catalogFor(asset).length) return []
+  const ap = asset.autopilot
+  // What its flight controller does if the link is lost, for one that is hearing its node.
+  const ifLost: MenuItem[] =
+    ap?.connected && ap.armed
+      ? [
+          { separator: true },
+          {
+            label: 'If link lost',
+            meta: CONTINGENCY_LABEL[ap.armed],
+            submenu: CONTINGENCIES.map((c) => ({
+              label: CONTINGENCY_LABEL[c],
+              checked: ap.armed === c,
+              onSelect: () => a.armContingency(asset.id, c),
+            })),
+          },
+        ]
+      : []
+  // Flying its contingency, it takes no orders until resumed: that is the one thing to offer.
+  if (ap?.contingency) {
+    const resume: MenuItem[] = ap.connected ? [{ label: 'Resume', onSelect: () => a.resume(asset.id) }] : []
+    return [{ heading: 'Link was lost' }, ...resume, ...ifLost]
+  }
   const items: MenuItem[] = [
     { heading: task ? 'Retask' : 'New Task' },
     ...catalogFor(asset).map<MenuItem>((type) => ({
@@ -42,7 +66,7 @@ export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): Menu
   if (task && !task.cancelRequested) {
     items.push({ separator: true }, { label: `Stop ${TASK_DEFS[task.spec.type].label}`, onSelect: () => a.stop(asset.id) })
   }
-  return items
+  return [...items, ...ifLost]
 }
 
 export function trackMenu(track: Track, assets: Asset[], a: MenuActions): MenuItem[] {
