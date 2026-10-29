@@ -81,7 +81,7 @@ setpoints the asset node sends, and returning home on its own when the node goes
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | The wire contract | ✅ | `737f24c` |
-| 2 | Firmware on the PC | ✅ | `STEP2` |
+| 2 | Firmware on the PC | ✅ | `1e51377` |
 | 3 | MPC on board | Next | |
 | 4 | The node talks to the MCU | | |
 | 5 | Tasks flown by the MPC | | |
