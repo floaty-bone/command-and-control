@@ -46,7 +46,7 @@ updated. Steps 1–6 need no hardware. Step 7 waits for the board.
   and `decode` with COBS and CRC-32, and a frame reader that is fed bytes one at a time.
 - Node to MCU: `Heartbeat`, `Setpoint` (mode, position, velocity, yaw, speed limit, `valid_for_ms`),
   `ArmContingency`, `Resume`. MCU to node: `State` (mode, active contingency, position, velocity, yaw, battery,
-  last accepted seq) at 20 Hz, `Health` (fault flags, reject counters, MPC solve time) at 1 Hz.
+  last accepted seq) at 25 Hz, `Health` (fault flags, reject counters, MPC solve time) at 1 Hz.
 - `node/c2-node/src/mcu/wire.rs`: the same, in Rust.
 - `docs/reference/MCU_CONTRACT.md` and `firmware/contract/vectors.txt`.
 
@@ -67,7 +67,7 @@ frames the contract refuses (version 2, an unknown type, a short body, arming "n
 small departures from the step's list: arming takes no timeout, since the plan fixes it in the firmware per vehicle;
 and `Health` carries `overruns` too, for step 7's timing.
 
-### Step 2 — Firmware on the PC
+### Step 2 — Firmware on the PC ✅
 
 - `core/vehicle.hpp`: the loop, as one `step(now)` called at 50 Hz. It takes frames in, validates them, keeps the
   setpoint, watches the heartbeat, runs contingency, and sends `State` and `Health` out.
@@ -78,6 +78,23 @@ and `Health` carries `overruns` too, for step 7's timing.
 *Visible:* `mcu-sitl` running, holding at home, and logging contingency when nothing talks to it. Tests: a good
 setpoint is followed; an out-of-envelope one is refused and counted; 500 ms without a heartbeat flies the armed
 contingency; the heartbeat coming back doesn't end it, Resume does; an expired setpoint holds position.
+
+*As built:* `core/vehicle.{hpp,cpp}` is the loop: `receive(byte, now)` and `step(now, measured)` returning the
+acceleration to command, writing `State` (25 Hz, every other cycle, rather than 20 Hz) and `Health` (1 Hz) to a
+`Link`. `core/controller` is the cascaded proportional controller; `core/plant` the simulated vehicle (double
+integrator, drag, a battery draining with effort, seeded noise); `core/types.hpp` the `Envelope`, compiled in.
+`sitl/main.cpp` builds `mcu-sitl.exe`: real time at 50 Hz, one node at a time on `127.0.0.1:5760` (a new connection
+replaces the old), a status line a second. `tools/fly.py` plays the node by hand, on `tools/wire.py`, which also
+now generates the golden frames (`tools/vectors.py`, same bytes). The behaviour is written down in MCU_CONTRACT.md.
+Two rules the plan didn't spell out: the watchdog only arms after the first heartbeat, so a vehicle powered up
+before its node isn't sent home; and a vehicle on the ground stays there whatever is armed, so a lost link never
+takes off. Setpoints are only taken while the heartbeat is fresh. Tests, `tests/vehicle_test.cpp`, nine of them on
+the simulated vehicle: the plan's five, plus loiter and land, the ground rule, silence before the first heartbeat,
+and the link's rules (replay, new session, garbage, the node sending State, telemetry rates). Lengthening the
+timeout to 5 s fails six checks, so they bite. Live: `fly.py drill` against `mcu-sitl` flew out to (150, 100, 40),
+went to return 0.5 s after the node fell silent, kept returning when it came back, resumed, and landed at home.
+*Seen:* coming home at 19.5 m/s the proportional controller brakes late and overshoots home by about 17 m before
+settling. That is what step 3's MPC is for; its test there checks that it doesn't.
 
 ### Step 3 — MPC on board
 

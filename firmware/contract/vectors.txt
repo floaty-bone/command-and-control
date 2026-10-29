@@ -1,7 +1,7 @@
 # Golden frames for the MCU link, as sent on the wire (COBS-encoded, delimiter included), one per line: name hex.
 # The values behind each one are in docs/reference/MCU_CONTRACT.md. Both firmware/tests and node/c2-node's
 # tests encode those values and must produce exactly these bytes, and decode these bytes back to them.
-# Made by an independent Python implementation, not by either side.
+# Made by an independent Python implementation, not by either side: firmware/tools/vectors.py.
 heartbeat 060101341201010103e803010565caf71f00
 setpoint 060102341202010102010103c9420103a2c10103f0420101010101010101010101010103b44201097041f4018dfd3c4000
 arm_return 06010334120301010602233e61c400

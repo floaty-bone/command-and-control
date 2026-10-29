@@ -48,7 +48,7 @@ clockwise from north. A `vec3` is three f32s in that order: 12 bytes.
 
 | Type | Message | Body | Bytes |
 | --- | --- | --- | --- |
-| `0x81` | **State**, 20 Hz | `mode` u8, `contingency` u8 (active), `armed` u8, `position` vec3, `velocity` vec3, `heading_deg` f32, `battery_pct` u8, `last_seq` u32 (last node frame accepted), `uptime_ms` u32 | 40 |
+| `0x81` | **State**, 25 Hz | `mode` u8, `contingency` u8 (active), `armed` u8, `position` vec3, `velocity` vec3, `heading_deg` f32, `battery_pct` u8, `last_seq` u32 (last node frame accepted), `uptime_ms` u32 | 40 |
 | `0x82` | **Health**, 1 Hz | `faults` u32, then u16s: `bad_frame`, `bad_version`, `out_of_sequence`, `out_of_envelope`, `solve_us_max` (slowest controller step in the last second), `overruns` (loop cycles that missed their deadline) | 16 |
 
 The counters count since start-up and stop at 65535.
@@ -67,9 +67,29 @@ A frame is dropped, and counted, if it isn't valid COBS, is too short or too lon
 version, has an unknown type, has a body of the wrong length for its type, or carries an enum out of range or a
 float that isn't finite. Decoding never acts on part of a frame.
 
-What it *does* with a well-formed frame (sequence and session rules, the vehicle envelope, the heartbeat timeout,
-setpoint expiry and contingency) is the vehicle's behaviour, specified in HARDWARE_PLAN.md's decisions and built
-from step 2.
+## What the MCU does with a good frame
+
+Built in `firmware/core/vehicle.{hpp,cpp}`, step 2.
+
+- **Sequence.** A frame from the node's current session must carry a higher `seq` than the last one, or it is
+  refused and counted as out of sequence. A frame with a new session is taken as the node having restarted.
+- **Heartbeat.** Once the MCU has heard one heartbeat, 500 ms without another sets the *heartbeat lost* fault and
+  starts the armed contingency. Before the first heartbeat, silence is just "no node yet": the vehicle holds where it
+  is. Setpoints are only taken while the heartbeat is fresh.
+- **Envelope.** A setpoint is refused, counted, and the previous one kept, unless: its speed limit is above zero and
+  within the vehicle's maximum; its velocity is within that maximum; its position is within the altitude band and
+  the range from home; its heading is in [0, 360); and `valid_for_ms` is above zero. The envelope is compiled into
+  the firmware (`Envelope` in `core/types.hpp`): nothing on the link can widen it.
+- **Expiry.** A position or velocity setpoint that isn't renewed within `valid_for_ms` turns into a hold where the
+  vehicle is.
+- **Contingency.** *Loiter* holds where the heartbeat was lost. *Return* flies home at the return altitude (60 m)
+  or its current altitude, whichever is higher, and holds there. *Land* descends where it is at 1.5 m/s. A vehicle
+  on the ground (below 1 m) always stays there, whatever is armed. Setpoints are ignored during a contingency, and
+  the heartbeat coming back does not end it: only **Resume**, while the heartbeat is fresh, does, leaving the
+  vehicle holding where it is.
+- **Arming** can change at any time and takes effect on the next loss; it never changes a contingency already
+  being flown. Return is armed at start-up.
+- **Wrong direction.** A State or Health frame from the node counts as a bad frame.
 
 ## Golden frames
 

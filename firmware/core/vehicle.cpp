@@ -1,0 +1,185 @@
+#include "vehicle.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+#include "vec.hpp"
+
+namespace c2 {
+namespace {
+
+using wire::Contingency;
+using wire::Mode;
+
+// Below this the vehicle is on the ground, and a contingency keeps it there rather than taking off.
+constexpr float kGroundAlt = 1.0f;
+
+void bump(std::uint16_t& counter) {
+  if (counter != 0xFFFF) ++counter;
+}
+
+// Whether now has reached deadline, across the clock wrapping.
+bool reached(std::uint32_t now, std::uint32_t deadline) {
+  return static_cast<std::int32_t>(now - deadline) >= 0;
+}
+
+bool inside(const Envelope& env, Vec3 p) {
+  return p.u >= env.min_alt - 1.0f && p.u <= env.max_alt && horizontal(p) <= env.max_range;
+}
+
+}  // namespace
+
+bool within(const Envelope& env, const wire::Setpoint& sp) {
+  return sp.speed_limit > 0.0f && sp.speed_limit <= env.max_speed && norm(sp.velocity) <= env.max_speed &&
+         sp.position.u >= env.min_alt && sp.position.u <= env.max_alt &&
+         horizontal(sp.position) <= env.max_range && sp.heading_deg >= 0.0f && sp.heading_deg < 360.0f &&
+         sp.valid_for_ms > 0;
+}
+
+Vehicle::Vehicle(const Envelope& envelope, std::uint16_t session, Link& link, Micros micros)
+    : env_(envelope), link_(link), micros_(micros), session_(session) {}
+
+bool Vehicle::heartbeat_fresh(std::uint32_t now_ms) const {
+  return node_heard_ && now_ms - last_heartbeat_ms_ <= env_.heartbeat_timeout_ms;
+}
+
+void Vehicle::receive(std::uint8_t byte, std::uint32_t now_ms) {
+  const auto decoded = reader_.push(byte);
+  if (!decoded) return;
+  if (decoded->error) {
+    bump(*decoded->error == wire::Error::Version ? health_.bad_version : health_.bad_frame);
+    return;
+  }
+  const wire::Frame& f = decoded->frame;
+  // A new session means the node restarted, and its count starts again.
+  if (node_session_ == f.session && f.seq <= node_seq_) {
+    bump(health_.out_of_sequence);
+    return;
+  }
+  node_session_ = f.session;
+  node_seq_ = f.seq;
+  if (accept(f.message, now_ms)) last_accepted_ = f.seq;
+}
+
+bool Vehicle::accept(const wire::Message& message, std::uint32_t now_ms) {
+  if (std::get_if<wire::Heartbeat>(&message)) {
+    node_heard_ = true;
+    last_heartbeat_ms_ = now_ms;
+    return true;
+  }
+  if (const auto* sp = std::get_if<wire::Setpoint>(&message)) {
+    // In a contingency, or with the node not heard from, setpoints wait: they aren't faults, so aren't counted.
+    if (contingency_ != Contingency::None || !heartbeat_fresh(now_ms)) return false;
+    if (!within(env_, *sp)) {
+      bump(health_.out_of_envelope);
+      return false;
+    }
+    setpoint_ = *sp;
+    setpoint_expires_ms_ = now_ms + sp->valid_for_ms;
+    if (sp->mode == Mode::Hold) {
+      hold_at(last_.position);
+    } else {
+      mode_ = sp->mode;
+    }
+    return true;
+  }
+  if (const auto* arm = std::get_if<wire::ArmContingency>(&message)) {
+    armed_ = arm->action;
+    return true;
+  }
+  if (std::get_if<wire::Resume>(&message)) {
+    // Resuming needs a live node: otherwise the contingency would only start again.
+    if (contingency_ == Contingency::None || !heartbeat_fresh(now_ms)) return false;
+    contingency_ = Contingency::None;
+    hold_at(last_.position);
+    return true;
+  }
+  bump(health_.bad_frame);  // State or Health: the MCU's own messages, never the node's.
+  return false;
+}
+
+Vec3 Vehicle::step(std::uint32_t now_ms, const Measured& m) {
+  last_ = m;
+  if (!started_) {
+    started_ = true;
+    hold_ = m.position;
+    next_state_ms_ = now_ms;
+    next_health_ms_ = now_ms + kHealthPeriodMs;
+  }
+
+  const bool lost = !heartbeat_fresh(now_ms);
+  set_fault(wire::fault::kHeartbeatLost, lost);
+  if (lost && node_heard_ && contingency_ == Contingency::None) begin_contingency(m);
+
+  if (contingency_ == Contingency::None && mode_ != Mode::Hold && reached(now_ms, setpoint_expires_ms_)) {
+    hold_at(m.position);
+  }
+  const bool outside = !inside(env_, m.position);
+  set_fault(wire::fault::kOutsideEnvelope, outside);
+  if (outside && contingency_ == Contingency::None && mode_ == Mode::Velocity) hold_at(m.position);
+  set_fault(wire::fault::kBatteryLow, m.battery_pct < env_.battery_low_pct);
+
+  const std::uint32_t t0 = micros_();
+  const Vec3 accel = controller_.step(target(), m, env_);
+  const std::uint32_t took = micros_() - t0;
+  health_.solve_us_max = static_cast<std::uint16_t>(std::max<std::uint32_t>(health_.solve_us_max,
+                                                                            std::min<std::uint32_t>(took, 0xFFFF)));
+
+  if (reached(now_ms, next_state_ms_)) {
+    next_state_ms_ += kStatePeriodMs;
+    send(wire::State{mode_, contingency_, armed_, m.position, m.velocity, m.heading_deg, m.battery_pct,
+                     last_accepted_, now_ms});
+  }
+  if (reached(now_ms, next_health_ms_)) {
+    next_health_ms_ += kHealthPeriodMs;
+    send(health_);
+    health_.solve_us_max = 0;
+  }
+  return accel;
+}
+
+void Vehicle::note_overrun() {
+  bump(health_.overruns);
+  set_fault(wire::fault::kLoopOverrun, true);
+}
+
+void Vehicle::begin_contingency(const Measured& m) {
+  // On the ground, every contingency means staying there.
+  contingency_ = m.position.u < kGroundAlt ? Contingency::Land : armed_;
+  contingency_point_ = m.position;
+  if (contingency_ == Contingency::Return) contingency_point_.u = std::max(m.position.u, env_.return_alt);
+}
+
+void Vehicle::hold_at(Vec3 position) {
+  mode_ = Mode::Hold;
+  hold_ = position;
+}
+
+Target Vehicle::target() const {
+  switch (contingency_) {
+    case Contingency::Loiter: return {contingency_point_, {}, false, env_.max_speed};
+    case Contingency::Return: return {{0.0f, 0.0f, contingency_point_.u}, {}, false, env_.max_speed};
+    case Contingency::Land:
+      return {{contingency_point_.e, contingency_point_.n, 0.0f}, {}, false, env_.land_speed};
+    case Contingency::None: break;
+  }
+  switch (mode_) {
+    case Mode::Position: return {setpoint_.position, {}, false, setpoint_.speed_limit};
+    case Mode::Velocity: return {{}, setpoint_.velocity, true, setpoint_.speed_limit};
+    case Mode::Hold: break;
+  }
+  return {hold_, {}, false, env_.max_speed};
+}
+
+void Vehicle::set_fault(std::uint32_t bit, bool on) {
+  health_.faults = on ? (health_.faults | bit) : (health_.faults & ~bit);
+}
+
+void Vehicle::send(const wire::Message& message) {
+  std::array<std::uint8_t, wire::kMaxFrame> buf{};
+  const std::size_t n = wire::encode({session_, ++seq_, message}, buf);
+  link_.write(std::span{buf}.first(n));
+}
+
+}  // namespace c2
