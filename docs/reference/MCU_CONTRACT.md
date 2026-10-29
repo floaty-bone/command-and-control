@@ -1,0 +1,91 @@
+# The MCU link
+
+The contract between a node and the microcontroller under it ([ARCHITECTURE.md §2.1](../ARCHITECTURE.md#21-the-mcu)):
+what crosses the wire, byte for byte. The firmware side is `firmware/core/wire.{hpp,cpp}`, the node side
+`node/c2-node/src/mcu/wire.rs`. Both are tested against the golden frames in `firmware/contract/vectors.txt`, so a
+change here changes all three or a test fails. Built in [HARDWARE_PLAN.md](../plans/HARDWARE_PLAN.md).
+
+## Framing
+
+The link is a byte stream: a UART on the board, a TCP socket in simulation. Each frame is
+
+```
+COBS( header | body | crc32 )  0x00
+```
+
+- **COBS** removes every zero byte, so `0x00` only ever means "end of frame". A receiver that loses or mangles a byte
+  loses that one frame and picks up again at the next delimiter. Consecutive delimiters are an idle line, not frames.
+- **The whole frame**, delimiter included, is at most **64 bytes**. A receiver drops anything longer up to the next
+  delimiter.
+- **CRC-32** is the Ethernet / zlib one (reflected polynomial `0x04C11DB7`, init and final xor `0xFFFFFFFF`; check
+  value `0xCBF43926` for `"123456789"`), over header and body, little-endian.
+- Every number is **little-endian**. Floats are IEEE 754 single precision and must be finite.
+
+### Header (8 bytes)
+
+| Offset | Field | Type | Meaning |
+| --- | --- | --- | --- |
+| 0 | `version` | u8 | `1`. Any other version is refused |
+| 1 | `type` | u8 | The message, below |
+| 2 | `session` | u16 | The sender's, new each time it starts |
+| 4 | `seq` | u32 | Increases by at least one per frame within a session |
+
+## Messages
+
+Coordinates are local **east, north, up** in metres (velocities in m/s) from the vehicle's home. Headings are degrees
+clockwise from north. A `vec3` is three f32s in that order: 12 bytes.
+
+### Node to MCU
+
+| Type | Message | Body | Bytes |
+| --- | --- | --- | --- |
+| `0x01` | **Heartbeat** | `node_ms` u32: the node's monotonic clock | 4 |
+| `0x02` | **Setpoint** | `mode` u8, `position` vec3, `velocity` vec3, `heading_deg` f32, `speed_limit` f32 (m/s), `valid_for_ms` u16 | 35 |
+| `0x03` | **ArmContingency** | `action` u8: the contingency to fly if the heartbeat stops (never none) | 1 |
+| `0x04` | **Resume** | none: leave the active contingency and take setpoints again | 0 |
+
+### MCU to node
+
+| Type | Message | Body | Bytes |
+| --- | --- | --- | --- |
+| `0x81` | **State**, 20 Hz | `mode` u8, `contingency` u8 (active), `armed` u8, `position` vec3, `velocity` vec3, `heading_deg` f32, `battery_pct` u8, `last_seq` u32 (last node frame accepted), `uptime_ms` u32 | 40 |
+| `0x82` | **Health**, 1 Hz | `faults` u32, then u16s: `bad_frame`, `bad_version`, `out_of_sequence`, `out_of_envelope`, `solve_us_max` (slowest controller step in the last second), `overruns` (loop cycles that missed their deadline) | 16 |
+
+The counters count since start-up and stop at 65535.
+
+### Values
+
+| Field | Values |
+| --- | --- |
+| `mode` | `0` hold (stay where you are), `1` position (go to `position`), `2` velocity (fly `velocity`) |
+| `contingency`, `action`, `armed` | `0` none, `1` loiter, `2` return (home, then loiter), `3` land |
+| `faults` bits | `0` heartbeat lost, `1` battery low, `2` solver failed, `3` loop overrun, `4` outside envelope |
+
+## What a receiver refuses
+
+A frame is dropped, and counted, if it isn't valid COBS, is too short or too long, fails its CRC, has another
+version, has an unknown type, has a body of the wrong length for its type, or carries an enum out of range or a
+float that isn't finite. Decoding never acts on part of a frame.
+
+What it *does* with a well-formed frame (sequence and session rules, the vehicle envelope, the heartbeat timeout,
+setpoint expiry and contingency) is the vehicle's behaviour, specified in HARDWARE_PLAN.md's decisions and built
+from step 2.
+
+## Golden frames
+
+The values behind each line of `firmware/contract/vectors.txt`. The bytes were made by an independent Python
+implementation; both sides must encode these values to exactly those bytes and decode the bytes back to them.
+
+| Name | Session | Seq | Message |
+| --- | --- | --- | --- |
+| `heartbeat` | `0x1234` | 1 | Heartbeat, `node_ms` 1000 |
+| `setpoint` | `0x1234` | 2 | Setpoint, position mode, position (100.5, −20.25, 120), velocity 0, heading 90, speed limit 15, valid 500 ms |
+| `arm_return` | `0x1234` | 3 | ArmContingency, return |
+| `resume` | `0x1234` | 4 | Resume |
+| `state` | `0x00AB` | 7 | State, position mode, no contingency, return armed, position (1.5, 2.5, 30), velocity (0.25, −0.5, 0), heading 45, battery 82 %, last seq 2, uptime 123456 ms |
+| `health` | `0x00AB` | 8 | Health, faults `0b10010` (battery low, outside envelope), counters 1, 2, 3, 4, solve 850 µs, 0 overruns |
+
+## Building and testing
+
+Firmware, on this PC: `firmware\build.cmd` (MSVC, CMake and Ninja from Visual Studio's Build Tools) builds and runs
+its tests. Node: `cargo test -p c2-node --lib mcu` in `node/`.

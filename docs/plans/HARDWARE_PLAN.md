@@ -20,7 +20,7 @@ unchanged on an STM32 board once it arrives.
 | Language | C++20, freestanding subset: no exceptions, no RTTI, no heap after start-up, no `std::` containers that allocate. `std::array`, `std::span`, `std::optional` are fine | Replaces "C" in §13. Types and `constexpr` catch mistakes C lets through, at no runtime cost |
 | Layout | `firmware/core` is portable: the wire contract, the validator, the heartbeat watchdog, contingency and the controller. `firmware/sitl` runs it on Windows against a simulated vehicle. `firmware/stm32` is the board glue, added last | The code that matters is tested on the PC every build; the board only adds a UART, a timer and a watchdog |
 | Building | CMake + Ninja. MSVC for the PC build (already installed with VS Build Tools), `arm-none-eabi-g++` for the board. Tests are plain `ctest` executables, no framework | No new tools until the board arrives |
-| Wire format | Fixed little-endian layout, versioned. Each frame: `version u8, type u8, session u16, seq u32`, the body, then CRC-32; COBS-encoded with a `0x00` delimiter. Every frame is under 64 bytes | Protobuf (nanopb) and MAVLink are both much more than a dozen fixed messages need. The STM32's CRC unit computes this CRC-32 in hardware. COBS resynchronises after any lost byte |
+| Wire format | Fixed little-endian layout, versioned. Each frame: `version u8, type u8, session u16, seq u32`, the body, then CRC-32; COBS-encoded with a `0x00` delimiter. Every frame is under 64 bytes | Protobuf (nanopb) and MAVLink are both much more than a dozen fixed messages need. It is the common CRC-32 (Ethernet, zlib); the CRC unit on G4 and H7 parts computes it in hardware, an F4 uses a 1 KB table. COBS resynchronises after any lost byte |
 | One contract, two sides | Written down in `docs/reference/MCU_CONTRACT.md`, with golden byte vectors in `firmware/contract/vectors.txt` that the C++ and Rust tests both read | A field moved on one side and not the other fails a test, not a flight |
 | Coordinates | Local east-north-up metres from home. The node converts to and from latitude and longitude, given the vehicle's home | The MCU does no geodesy |
 | Validation, MCU side | Wrong version, bad CRC, a seq that doesn't increase, or a field outside the vehicle's envelope (speed, altitude, distance from home): dropped and counted, the last good setpoint kept. A new session from the node (it restarted) resets the seq | §2.1. A fault upstream can't push the vehicle outside its envelope |
@@ -40,7 +40,7 @@ updated. Steps 1–6 need no hardware. Step 7 waits for the board.
 
 ## Steps
 
-### Step 1 — The wire contract
+### Step 1 — The wire contract ✅
 
 - `firmware/` as a CMake project with `core` as a library. `core/wire.hpp`: the messages as plain structs, `encode`
   and `decode` with COBS and CRC-32, and a frame reader that is fed bytes one at a time.
@@ -53,6 +53,19 @@ updated. Steps 1–6 need no hardware. Step 7 waits for the board.
 *Visible:* the contract document, and both test suites passing on the same bytes. Tests: every message round-trips
 on each side and matches its golden vector; a flipped bit, a short frame, a wrong version and garbage between frames
 are each rejected without losing the next good frame.
+
+*As built:* `firmware/` is a CMake project; `firmwareuild.cmd` finds Visual Studio's Build Tools, builds with MSVC
+and Ninja (`/W4 /WX`), and runs `ctest`. `core/wire.{hpp,cpp}`: the messages as structs, a `std::variant` of them, a
+`Frame` with session and seq, `encode` into a fixed 64-byte buffer and `decode` returning the frame or an `Error`
+(COBS, length, CRC, version, type, field), and a `Reader` fed one byte at a time. No heap, no exceptions, a
+`constexpr` CRC table. `node/c2-node/src/mcu/wire.rs` is the same in Rust. The golden frames in
+`firmware/contract/vectors.txt` were made by a third, independent implementation in Python, so neither side checks
+itself; both encode the values in `docs/reference/MCU_CONTRACT.md` to those bytes and decode them back. Tests on
+both sides: the CRC check value; every golden frame both ways; every single flipped bit of a frame is rejected and
+the frame after it still reads; garbage and a 200-byte flood cost only themselves; a frame cut short; and well-formed
+frames the contract refuses (version 2, an unknown type, a short body, arming "none", contingency 4, a NaN). Two
+small departures from the step's list: arming takes no timeout, since the plan fixes it in the firmware per vehicle;
+and `Health` carries `overruns` too, for step 7's timing.
 
 ### Step 2 — Firmware on the PC
 

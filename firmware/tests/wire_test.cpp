@@ -1,0 +1,165 @@
+// The wire contract: each message against its golden frame, and every way a frame can be bad.
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "test.hpp"
+#include "wire.hpp"
+
+using namespace c2::wire;
+
+namespace {
+
+std::map<std::string, std::vector<std::uint8_t>> load_vectors() {
+  std::map<std::string, std::vector<std::uint8_t>> out;
+  std::ifstream file{C2_VECTORS};
+  std::string name, hex;
+  while (file >> name) {
+    if (name.starts_with('#')) {
+      std::getline(file, hex);
+      continue;
+    }
+    file >> hex;
+    std::vector<std::uint8_t> bytes;
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+      bytes.push_back(static_cast<std::uint8_t>(std::stoul(hex.substr(i, 2), nullptr, 16)));
+    }
+    out[name] = bytes;
+  }
+  return out;
+}
+
+// The values behind each golden frame, as listed in MCU_CONTRACT.md.
+const std::map<std::string, Frame> kGolden = {
+    {"heartbeat", {0x1234, 1, Heartbeat{1000}}},
+    {"setpoint",
+     {0x1234, 2, Setpoint{Mode::Position, {100.5f, -20.25f, 120.0f}, {0, 0, 0}, 90.0f, 15.0f, 500}}},
+    {"arm_return", {0x1234, 3, ArmContingency{Contingency::Return}}},
+    {"resume", {0x1234, 4, Resume{}}},
+    {"state",
+     {0x00AB, 7,
+      State{Mode::Position, Contingency::None, Contingency::Return, {1.5f, 2.5f, 30.0f}, {0.25f, -0.5f, 0.0f},
+            45.0f, 82, 2, 123456}}},
+    {"health", {0x00AB, 8, Health{0b10010, 1, 2, 3, 4, 850, 0}}},
+};
+
+std::vector<std::uint8_t> encoded(const Frame& f) {
+  std::array<std::uint8_t, kMaxFrame> buf{};
+  const std::size_t n = encode(f, buf);
+  return {buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(n)};
+}
+
+// Feeds bytes to a fresh reader and returns every result it yields.
+std::vector<Decoded> read_all(const std::vector<std::uint8_t>& bytes) {
+  Reader r;
+  std::vector<Decoded> out;
+  for (const auto b : bytes) {
+    if (auto d = r.push(b)) out.push_back(*d);
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> raw_frame(std::uint8_t version, std::uint8_t type, std::vector<std::uint8_t> body) {
+  std::vector<std::uint8_t> raw = {version, type, 0x34, 0x12, 9, 0, 0, 0};
+  raw.insert(raw.end(), body.begin(), body.end());
+  const std::uint32_t c = crc32(raw);
+  for (int i = 0; i < 4; ++i) raw.push_back(static_cast<std::uint8_t>(c >> (8 * i)));
+  // COBS by hand, for frames encode() would refuse to make.
+  std::vector<std::uint8_t> out{0};
+  std::size_t code_at = 0;
+  for (const auto b : raw) {
+    if (b == 0) {
+      out[code_at] = static_cast<std::uint8_t>(out.size() - code_at);
+      code_at = out.size();
+      out.push_back(0);
+    } else {
+      out.push_back(b);
+    }
+  }
+  out[code_at] = static_cast<std::uint8_t>(out.size() - code_at);
+  out.push_back(0);
+  return out;
+}
+
+std::optional<Error> error_of(const std::vector<std::uint8_t>& bytes) {
+  const auto results = read_all(bytes);
+  CHECK(results.size() == 1);
+  return results.empty() ? std::nullopt : results[0].error;
+}
+
+}  // namespace
+
+int main() {
+  const std::string check = "123456789";
+  CHECK(crc32({reinterpret_cast<const std::uint8_t*>(check.data()), check.size()}) == 0xCBF43926u);
+
+  const auto vectors = load_vectors();
+  CHECK(vectors.size() == kGolden.size());
+  for (const auto& [name, frame] : kGolden) {
+    const auto it = vectors.find(name);
+    CHECK(it != vectors.end());
+    if (it == vectors.end()) continue;
+    const auto& golden = it->second;
+    CHECK(encoded(frame) == golden);
+    CHECK(golden.size() <= kMaxFrame);
+    const auto results = read_all(golden);
+    CHECK(results.size() == 1 && !results[0].error && results[0].frame == frame);
+  }
+
+  // A stream of every golden frame, with idle delimiters between, reads back in order.
+  std::vector<std::uint8_t> stream = {0, 0};
+  for (const auto& [name, frame] : kGolden) {
+    const auto bytes = encoded(frame);
+    stream.insert(stream.end(), bytes.begin(), bytes.end());
+    stream.push_back(0);
+  }
+  auto results = read_all(stream);
+  CHECK(results.size() == kGolden.size());
+
+  const auto& good = vectors.at("setpoint");
+
+  // Every single flipped bit is caught, and the next good frame still reads.
+  for (std::size_t i = 0; i + 1 < good.size(); ++i) {
+    for (int bit = 0; bit < 8; ++bit) {
+      auto bad = good;
+      bad[i] ^= static_cast<std::uint8_t>(1u << bit);
+      bad.insert(bad.end(), good.begin(), good.end());
+      results = read_all(bad);
+      CHECK(!results.empty() && results.back().error == std::nullopt);
+      for (std::size_t k = 0; k + 1 < results.size(); ++k) CHECK(results[k].error.has_value());
+    }
+  }
+
+  // A frame cut short.
+  std::vector<std::uint8_t> cut(good.begin(), good.begin() + 10);
+  cut.push_back(0);
+  CHECK(error_of(cut).has_value());
+
+  // Garbage before a frame costs nothing but itself.
+  std::vector<std::uint8_t> noisy = {0x55, 0xAA, 0x13, 0x00};
+  noisy.insert(noisy.end(), good.begin(), good.end());
+  results = read_all(noisy);
+  CHECK(results.size() == 2 && results[0].error && !results[1].error);
+
+  // An overlong run without a delimiter is dropped as one frame.
+  std::vector<std::uint8_t> flood(200, 0x41);
+  flood.push_back(0);
+  flood.insert(flood.end(), good.begin(), good.end());
+  results = read_all(flood);
+  CHECK(results.size() == 2 && results[0].error == Error::Length && !results[1].error);
+
+  // Well-formed frames the contract still refuses.
+  CHECK(error_of(raw_frame(2, 0x01, {0xE8, 0x03, 0, 0})) == Error::Version);
+  CHECK(error_of(raw_frame(1, 0x7F, {})) == Error::Type);
+  CHECK(error_of(raw_frame(1, 0x01, {0xE8, 0x03, 0})) == Error::Length);
+  CHECK(error_of(raw_frame(1, 0x03, {0})) == Error::Field);  // Arming "none".
+  CHECK(error_of(raw_frame(1, 0x03, {4})) == Error::Field);  // No such contingency.
+  std::vector<std::uint8_t> nan_setpoint(35, 0);
+  nan_setpoint[1] = 0x00, nan_setpoint[2] = 0x00, nan_setpoint[3] = 0xC0, nan_setpoint[4] = 0x7F;
+  CHECK(error_of(raw_frame(1, 0x02, nan_setpoint)) == Error::Field);
+  CHECK(!error_of(raw_frame(1, 0x02, std::vector<std::uint8_t>(35, 0))).has_value());
+
+  return c2::test::finish("wire");
+}

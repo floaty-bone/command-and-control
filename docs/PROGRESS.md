@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Node core phase 7, hardware: the firmware under the node, in C++ for an STM32, with our own MPC and contingency, and the setpoint and heartbeat link to it. Plan written ([HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md)); next is step 1, the wire contract. Steps 1–6 run on this PC with the firmware built for Windows against a simulated vehicle; step 7 waits for the board to arrive. Phase 6, gateway and bridges, is done.
+**Now:** Node core phase 7, hardware: the firmware under the node, in C++ for an STM32, with our own MPC and contingency, and the setpoint and heartbeat link to it. See [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md). Step 1, the wire contract, is done ([MCU_CONTRACT.md](./reference/MCU_CONTRACT.md)); next is step 2, the firmware running on this PC. Steps 1–6 run on this PC with the firmware built for Windows against a simulated vehicle; step 7 waits for the board to arrive. Phase 6, gateway and bridges, is done.
 
 ### Running it
 
@@ -79,8 +79,8 @@ setpoints the asset node sends, and returning home on its own when the node goes
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | The wire contract | Next | |
-| 2 | Firmware on the PC | | |
+| 1 | The wire contract | ✅ | `STEP1` |
+| 2 | Firmware on the PC | Next | |
 | 3 | MPC on board | | |
 | 4 | The node talks to the MCU | | |
 | 5 | Tasks flown by the MPC | | |
