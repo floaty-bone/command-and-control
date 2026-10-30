@@ -5,18 +5,27 @@ path through one control cycle (loop → vehicle step → controller → MPC →
 """
 
 import pathlib
+import re
 import sys
 
-# The control cycle's deepest call chain, outermost first, as substrings of the demangled-ish names GCC writes.
+# The control cycle's deepest call chain, outermost first. Each link is one or more substrings of the names GCC
+# writes, template arguments left out: the shared MPC's and the dummy's.
 CHAIN = [
-    "firmware_main",
-    "Autopilot::step",
-    "Controller::step",
-    "Mpc::step",
-    "AxisMpc::solve",
+    ("firmware_main",),
+    ("Autopilot::step",),
+    ("Mpc::step",),
+    ("AxisMpc::solve", "Mpc::Axis::solve"),
 ]
 # Called from Autopilot::step beside the controller, not under it: the deeper of the two counts.
-BESIDE = ["Autopilot::send", "encode", "cobs_encode"]
+BESIDE = [("Autopilot::send",), ("encode",), ("cobs_encode",)]
+
+
+def without_templates(name: str) -> str:
+    while True:
+        shorter = re.sub(r"<[^<>]*>", "", name)
+        if shorter == name:
+            return name
+        name = shorter
 
 
 def frames(build: pathlib.Path):
@@ -24,13 +33,15 @@ def frames(build: pathlib.Path):
         for line in su.read_text(errors="replace").splitlines():
             parts = line.split("\t")
             if len(parts) >= 3 and parts[1].isdigit():
-                where = parts[0]
-                name = where.split(":")[-1]
+                # file:line:column:function, where the file may start with a drive and the function holds "::".
+                where = re.search(r":\d+:\d+:(.*)$", parts[0])
+                name = where.group(1) if where else parts[0]
                 yield name, int(parts[1]), parts[2]
 
 
-def deepest(table, names):
-    return sum(max((b for n, b, _ in table if want in n), default=0) for want in names)
+def deepest(table, links):
+    return sum(max((b for n, b, _ in table if any(w in without_templates(n) for w in link)), default=0)
+               for link in links)
 
 
 if __name__ == "__main__":

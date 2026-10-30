@@ -75,6 +75,8 @@ SECTIONS
     __bss_end__ = .;
   } > RAM
 
+  /* Where newlib's heap starts: rdimon's start-up code wants it as __end__. */
   end = .;
   _end = .;
+  __end__ = .;
 }

@@ -12,7 +12,7 @@ enable_testing()
 foreach(suite wire autopilot mpc)
   add_executable(${suite}_test tests/${suite}_test.cpp ${BOARD_DIR}/vectors.cpp)
   target_link_libraries(${suite}_test PRIVATE c2_firmware)
-  target_link_options(${suite}_test PRIVATE -T${BOARD_DIR}/link.ld --specs=rdimon.specs -Wl,--gc-sections)
+  target_link_options(${suite}_test PRIVATE -T${BOARD_DIR}/link.ld --specs=rdimon.specs -Wl,--gc-sections -Wl,--no-warn-rwx-segments)
   set_target_properties(${suite}_test PROPERTIES SUFFIX .elf LINK_DEPENDS ${BOARD_DIR}/link.ld)
   add_test(NAME ${suite} COMMAND ${suite}_test)
   # Semihosting can't be trusted to carry the exit code through every QEMU, so a pass is the suite saying so.
@@ -23,7 +23,7 @@ target_compile_definitions(wire_test PRIVATE C2_VECTORS="${CMAKE_CURRENT_SOURCE_
 # The vehicle being built, flown on the Cortex-M4F.
 add_executable(flight_test tests/flight_test.cpp ${BOARD_DIR}/vectors.cpp)
 target_link_libraries(flight_test PRIVATE c2_${C2_VEHICLE})
-target_link_options(flight_test PRIVATE -T${BOARD_DIR}/link.ld --specs=rdimon.specs -Wl,--gc-sections)
+target_link_options(flight_test PRIVATE -T${BOARD_DIR}/link.ld --specs=rdimon.specs -Wl,--gc-sections -Wl,--no-warn-rwx-segments)
 set_target_properties(flight_test PROPERTIES SUFFIX .elf LINK_DEPENDS ${BOARD_DIR}/link.ld)
 add_test(NAME flight COMMAND flight_test)
 set_tests_properties(flight PROPERTIES PASS_REGULAR_EXPRESSION "flight: ok" TIMEOUT 600)
