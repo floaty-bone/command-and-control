@@ -1,7 +1,8 @@
 // A stand-in for a vehicle's MPC until the real one is written. It commands what the proportional controller would
-// (safe and simple), and spends the real solver's effort on a fake solve of the same shape: per axis, ADMM's linear
-// cost, backward pass, forward pass and projection over Horizon knots of States states and Inputs inputs, for the
-// full iteration count every cycle, on its own arrays. So the vehicle's controller costs on each chip what its MPC
+// (safe and simple), and spends the real solver's effort on a fake solve of the same shape: for each of Problems
+// problems (3, one per axis, for a vehicle whose axes are controlled apart; 1 for a coupled model of the whole
+// vehicle), ADMM's linear cost, backward pass, forward pass and projection over Horizon knots of States states and
+// Inputs inputs, for the full iteration count every cycle, on its own arrays. So the vehicle's controller costs on each chip what its MPC
 // will at worst, in time and in memory, before that MPC exists. The fake solve's numbers mean nothing for the flight.
 #pragma once
 
@@ -18,10 +19,11 @@
 
 namespace c2 {
 
-template <int Horizon, int States, int Inputs>
+template <int Horizon, int States, int Inputs, int Problems = 3>
 class DummyMpc final : public Controller {
  public:
   static_assert(Horizon >= 2 && States >= 1 && Inputs >= 1, "a horizon of at least two knots, a state, an input");
+  static_assert(Problems == 1 || Problems == 3, "one problem per axis, or one for the whole vehicle");
 
   DummyMpc(const Envelope& envelope, int iterations) : env_(envelope), iterations_(iterations) {}
 
@@ -29,7 +31,7 @@ class DummyMpc final : public Controller {
     const Vec3 accel = proportional(target, m, env_);
     float residual = 0.0f;
     const std::array<float, 3> start = {m.position.e, m.position.n, m.position.u};
-    for (int i = 0; i < 3; ++i) residual = std::max(residual, axes_[i].solve(start[i], iterations_));
+    for (int i = 0; i < Problems; ++i) residual = std::max(residual, axes_[i].solve(start[i], iterations_));
     stats_.iterations = static_cast<std::uint16_t>(iterations_);
     stats_.residual = residual;
     stats_.converged = true;
@@ -41,14 +43,14 @@ class DummyMpc final : public Controller {
 
   ControllerStats stats() const override { return stats_; }
   // Every step: the dummy always runs all its iterations.
-  std::uint64_t ops_per_step() const { return admm_ops(Horizon, States, Inputs, iterations_); }
+  std::uint64_t ops_per_step() const { return admm_ops(Horizon, States, Inputs, iterations_, Problems); }
 
  private:
   static constexpr int N = Horizon, NX = States, NU = Inputs;
   using X = std::array<float, NX>;
   using U = std::array<float, NU>;
 
-  // One axis's fake problem: the arrays the real one keeps, and matrices of the real sizes with stable values.
+  // One fake problem: the arrays the real one keeps, and matrices of the real sizes with stable values.
   class Axis {
    public:
     // Returns the fake solve's final primal residual.
@@ -121,7 +123,7 @@ class DummyMpc final : public Controller {
 
   Envelope env_;
   int iterations_;
-  std::array<Axis, 3> axes_{};
+  std::array<Axis, Problems> axes_{};
   ControllerStats stats_{};
 };
 

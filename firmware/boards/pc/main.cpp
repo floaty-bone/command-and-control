@@ -1,7 +1,7 @@
 // mcu-sitl-<vehicle>: the firmware's loop on this PC, in real time, flying that vehicle's simulated airframe. A TCP
 // socket stands in for the UART: the node (or firmware/tools/fly.py) connects to it and speaks the MCU link.
 //
-//   mcu-sitl-vehicle-a [--port 5760] [--battery 64] [--start-alt 0]
+//   mcu-sitl-quadcopter [--port 5760] [--battery 64] [--start-alt 0]
 //
 // --start-alt starts the vehicle hovering that high above home, as if it had already taken off.
 #include <chrono>

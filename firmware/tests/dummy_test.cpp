@@ -50,6 +50,9 @@ int main() {
   CHECK(admm_ops(40, 2, 1, 60) > 19 * admm_ops(20, 2, 1, 60) / 10);
   CHECK(admm_ops(20, 2, 1, 120) == 2 * admm_ops(20, 2, 1, 60));
   CHECK(admm_ops(20, 4, 2, 60) > 3 * admm_ops(20, 2, 1, 60));
+  CHECK(3 * admm_ops(20, 13, 4, 40, 1) == admm_ops(20, 13, 4, 40));
+  using Coupled = DummyMpc<20, 13, 4, 1>;
+  CHECK(Coupled(env, 40).ops_per_step() == admm_ops(20, 13, 4, 40, 1));
 
   // Memory: in proportion to the horizon.
   CHECK(sizeof(DummyMpc<40, 2, 1>) > 19 * sizeof(DummyMpc<20, 2, 1>) / 10);

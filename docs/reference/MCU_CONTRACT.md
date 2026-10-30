@@ -113,7 +113,7 @@ Built in `node/c2-node/src/mcu/`, step 4.
 - **Orders** for a flown asset are refused during a contingency, as setpoints are: "Contingency active: resume first".
 - **The right firmware.** Given `--mcu-vehicle`, the node sends nothing but the heartbeat until Identity names that
   vehicle: no setpoints, arming or resume. Another vehicle's firmware fails the Autopilot row ("Firmware for
-  vehicle-b") and is logged as an error; the heartbeat goes on, so the vehicle doesn't fly a contingency on top. A
+  helicopter") and is logged as an error; the heartbeat goes on, so the vehicle doesn't fly a contingency on top. A
   reconnection has to say again.
 - **Monitoring.** Given `--mcu-log <file>`, every ControllerReport is appended to it as a CSV row
   (`firmware/tools/plot.py` draws it). The map shows only the Autopilot row.
@@ -123,7 +123,7 @@ Built in `node/c2-node/src/mcu/`, step 4.
 Per vehicle: `budget-<vehicle>` (`firmware/tools/budget.cpp`) prints its controller's size and time on this PC
 and estimates it on candidate chips; the chip's own `solve_us_max` is the real number.
 
-| | Budget | vehicle-a on this PC |
+| | Budget | quadcopter on this PC |
 | --- | --- | --- |
 | Loop period | 20 ms (50 Hz), with the controller's step under 5 ms | — |
 | Controller step, worst case | under 5 ms | the dummy, always 60 iterations: mean 66 µs, slowest 178 µs (the shared MPC: mean 5 µs, slowest 82 µs); about 3.4 ms estimated on a 170 MHz M4F |
@@ -144,7 +144,7 @@ implementation; both sides must encode these values to exactly those bytes and d
 | `state` | `0x00AB` | 7 | State, position mode, no contingency, return armed, position (1.5, 2.5, 30), velocity (0.25, −0.5, 0), heading 45, battery 82 %, last seq 2, uptime 123456 ms |
 | `health` | `0x00AB` | 8 | Health, faults `0b10010` (battery low, outside envelope), counters 1, 2, 3, 4, solve 850 µs, 0 overruns |
 | `controller` | `0x00AB` | 9 | ControllerReport, uptime 123456 ms, solve 850 µs, 12 iterations, residual 0.03125, converged and saturated, channels (12.5, 8, 3.75, 0) |
-| `identity` | `0x00AB` | 10 | Identity, vehicle `vehicle-a`, board `nucleo-g474re` |
+| `identity` | `0x00AB` | 10 | Identity, vehicle `quadcopter`, board `nucleo-g474re` |
 
 ## Building and testing
 

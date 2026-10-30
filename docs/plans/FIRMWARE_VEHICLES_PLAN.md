@@ -155,6 +155,21 @@ row reads "Healthy", and with vehicle-b's firmware swapped in, "Firmware for veh
 "Air · Failed", no heartbeat lost. Still not compiled for ARM: `build-stm32.cmd` needs the downloaded toolchain
 allowed to run (HARDWARE_PLAN step 7).
 
+### Afterwards — the real vehicles ✅
+
+The three are now known, cheapest first: a quadcopter (BRAVO-2), an electric single-rotor helicopter, and a turbofan
+delta wing that takes off and lands vertically. The board for all three is the STM32H743VIT (480 MHz Cortex-M7).
+
+*As built:* the folders are renamed `quadcopter`, `helicopter` and `delta-vtol` (everywhere: CMake, the scripts, the
+node's tests, the golden `identity` frame, the docs above this section keep the old names). Each profile gains
+`kProblems`: 3 for a vehicle controlled axis by axis, 1 for a coupled model of the whole vehicle; the dummy and
+`admm_ops` take it. Each dummy is sized as a typical MPC for its kind of vehicle: quadcopter unchanged (3 × 20
+knots × 2 states × 1 input, 60 iterations: 0.6 ms on the H743 estimated); helicopter one coupled model of 13 states
+and 4 inputs over 20 knots, 40 iterations (3.0 ms); delta-vtol 14 states and 5 inputs over 20 knots, 40 iterations
+(3.6 ms), sized down to fit, since 30 knots and 50 iterations would be about 7 ms. Only the quadcopter fits an M4F.
+The helicopter's and delta wing's envelopes and models are still placeholders. Checked: firmware 7/7 suites (`dummy`
+now checks a coupled model's cost), node tests, smoke and drill.
+
 ---
 
 ## Out of scope

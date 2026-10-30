@@ -1,6 +1,6 @@
-// vehicle-b: a placeholder until its airframe is decided, set up as a slower vehicle on a cheaper chip: a shorter,
-// coarser horizon over the same 5 s. Everything that makes this vehicle different from the others is here; the
-// rest of the firmware is shared.
+// helicopter: the electric single-rotor helicopter. Its cyclic, collective and tail all act on each other, so its MPC
+// is one coupled model of the whole vehicle. The envelope and model are placeholders until its airframe's numbers are
+// known. Everything that makes this vehicle different from the others is here; the rest of the firmware is shared.
 #pragma once
 
 #include "mpc.hpp"
@@ -8,7 +8,7 @@
 
 namespace c2::profile {
 
-inline constexpr char kName[] = "vehicle-b";
+inline constexpr char kName[] = "helicopter";
 
 inline constexpr Envelope kEnvelope{
     .max_speed = 12.0f,    // m/s
@@ -33,10 +33,11 @@ inline constexpr Model kModel{
 
 // The controller: the dummy MPC for now, sized as this vehicle's MPC. A longer horizon looks further ahead and
 // costs more (time grows with kHorizon × kIterations, memory with kHorizon × kStates).
-inline constexpr int kHorizon = 10;     // Knots, kStep_s apart: 5 s ahead.
-inline constexpr float kStep_s = 0.5f;
-inline constexpr int kStates = 2;       // Per axis: position, velocity.
-inline constexpr int kInputs = 1;       // Per axis: acceleration.
+inline constexpr int kHorizon = 20;     // Knots, kStep_s apart: 5 s ahead.
+inline constexpr float kStep_s = 0.25f;
+inline constexpr int kProblems = 1;     // One coupled model.
+inline constexpr int kStates = 13;      // Position, velocity, attitude, body rates, rotor speed.
+inline constexpr int kInputs = 4;       // Collective, two cyclics, tail.
 inline constexpr int kIterations = 40;  // The dummy always runs them all: the worst case, every cycle.
 
 // The real MPC's weights (controllers/mpc), for when this vehicle flies it instead of the dummy.

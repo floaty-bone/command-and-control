@@ -46,7 +46,7 @@ const std::map<std::string, Frame> kGolden = {
     {"controller",
      {0x00AB, 9,
       ControllerReport{123456, 850, 12, 0.03125f, report::kConverged | report::kSaturated, {12.5f, 8.0f, 3.75f, 0.0f}}}},
-    {"identity", {0x00AB, 10, Identity{name("vehicle-a"), name("nucleo-g474re")}}},
+    {"identity", {0x00AB, 10, Identity{name("quadcopter"), name("nucleo-g474re")}}},
 };
 
 std::vector<std::uint8_t> encoded(const Frame& f) {

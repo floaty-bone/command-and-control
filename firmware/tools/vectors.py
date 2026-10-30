@@ -18,7 +18,7 @@ VECTORS = [
     ("controller", wire.frame(wire.CONTROLLER, 0x00AB, 9, wire.controller(123456, 850, 12, 0.03125,
                                                                           wire.CONVERGED | wire.SATURATED,
                                                                           (12.5, 8.0, 3.75, 0.0)))),
-    ("identity", wire.frame(wire.IDENTITY, 0x00AB, 10, wire.identity("vehicle-a", "nucleo-g474re"))),
+    ("identity", wire.frame(wire.IDENTITY, 0x00AB, 10, wire.identity("quadcopter", "nucleo-g474re"))),
 ]
 
 HEADER = """\

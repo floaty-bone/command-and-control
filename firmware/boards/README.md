@@ -19,7 +19,7 @@ CMake and Ninja come from Visual Studio's Build Tools, as for the PC build.
 ## Build and test
 
 ```
-firmware\build-stm32.cmd                      # vehicle-a on the NUCLEO-G474RE
+firmware\build-stm32.cmd                      # quadcopter on the NUCLEO-G474RE
 firmware\build-stm32.cmd <vehicle> <board>    # another vehicle (vehicles/) or board (boards/)
 ```
 
@@ -30,13 +30,13 @@ QEMU's `mps2-an386` (`boards/qemu-m4f`), so the code is checked on the instructi
 ## On the board
 
 1. Plug the Nucleo in by its ST-LINK USB port. It shows up as a drive (`NOD_G474RE`) and a COM port.
-2. Flash: copy `build\vehicle-a-nucleo-g474re\c2-fc.bin` onto that drive (or use STM32CubeProgrammer).
+2. Flash: copy `build\quadcopter-nucleo-g474re\c2-fc.bin` onto that drive (or use STM32CubeProgrammer).
 3. In `frontend/scripts/ensure-node.mjs`, give asset-1 `serial:COMx:921600` instead of `tcp:127.0.0.1:5760`, with
-   the board's COM port, and don't start `mcu-sitl-vehicle-a`.
+   the board's COM port, and don't start `mcu-sitl-quadcopter`.
 4. `npm run dev`, then `npm run sim:contingency`: the drill, with the board as BRAVO-2's flight controller.
 
 `Health` reports the controller's slowest step each second (`solve_us_max`), and the controller log has it ten
-times a second: that is the number to put against `budget-vehicle-a`'s estimate. The board reports itself as
+times a second: that is the number to put against `budget-quadcopter`'s estimate. The board reports itself as
 `nucleo-g474re` in Identity.
 
 ## Another board

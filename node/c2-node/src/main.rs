@@ -84,7 +84,7 @@ struct Args {
     mcu_home: Option<c2_node::mcu::Home>,
 
     /// The vehicle the flight controller's firmware must be built for, its folder in firmware/vehicles
-    /// (BRAVO-2 is vehicle-a). Other firmware is sent nothing but the heartbeat.
+    /// (BRAVO-2 is quadcopter). Other firmware is sent nothing but the heartbeat.
     #[arg(long, requires = "mcu")]
     mcu_vehicle: Option<String>,
 

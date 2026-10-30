@@ -12,7 +12,7 @@ const Model& model() { return profile::kModel; }
 namespace {
 
 using namespace profile;
-using Chosen = DummyMpc<kHorizon, kStates, kInputs>;
+using Chosen = DummyMpc<kHorizon, kStates, kInputs, kProblems>;
 
 Chosen& chosen() {
   static Chosen controller(kEnvelope, kIterations);

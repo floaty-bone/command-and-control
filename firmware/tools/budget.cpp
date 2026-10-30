@@ -3,7 +3,7 @@
 // floating-point operations a step takes at most, at a rough number of cycles each, and only the chip itself gives
 // the real one (the Autopilot's solve time, in Health and in the controller log).
 //
-//   budget-vehicle-a
+//   budget-quadcopter
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

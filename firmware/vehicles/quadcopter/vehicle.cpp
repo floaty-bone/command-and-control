@@ -14,7 +14,7 @@ namespace {
 using namespace profile;
 // The dummy MPC for now. To fly the shared MPC instead: `using Chosen = Mpc<kHorizon>;` below, and
 // `static Chosen controller(kEnvelope, kModel, kMpc);` in chosen().
-using Chosen = DummyMpc<kHorizon, kStates, kInputs>;
+using Chosen = DummyMpc<kHorizon, kStates, kInputs, kProblems>;
 
 Chosen& chosen() {
   static Chosen controller(kEnvelope, kIterations);

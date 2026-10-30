@@ -257,7 +257,7 @@ async fn the_controllers_reports_are_logged() {
     let dir = std::env::temp_dir().join(format!("c2-mcu-log-{}", std::process::id()));
     let path = dir.join("mcu-a2.csv");
     let _ = std::fs::remove_dir_all(&dir);
-    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("vehicle-a"), Some("vehicle-a"), Some(&path)).await;
+    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("quadcopter"), Some("quadcopter"), Some(&path)).await;
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
     tokio::time::sleep(Duration::from_millis(1000)).await;
     // The right firmware: orders go through.
@@ -269,7 +269,7 @@ async fn the_controllers_reports_are_logged() {
     let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
     assert!(rows.len() >= 8, "{} rows in a second", rows.len());
     let last = rows.last().unwrap();
-    assert_eq!(&last[1..3], ["vehicle-a", "pc"]);
+    assert_eq!(&last[1..3], ["quadcopter", "pc"]);
     assert_eq!(&last[4..10], ["350", "60", "0.01", "1", "0", "0"]);
     assert_eq!(&last[10..], ["12", "5", "1", "0"]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -277,14 +277,14 @@ async fn the_controllers_reports_are_logged() {
 
 #[tokio::test]
 async fn another_vehicles_firmware_is_refused() {
-    let (node, mut heard, _l) = node_flying_firmware(Contingency::None, Some("vehicle-a"), Some("vehicle-b"), None).await;
+    let (node, mut heard, _l) = node_flying_firmware(Contingency::None, Some("quadcopter"), Some("helicopter"), None).await;
     let e = until(&node, |e| {
-        e.health.as_ref().is_some_and(|h| h.components.iter().any(|c| c.message == "Firmware for vehicle-b"))
+        e.health.as_ref().is_some_and(|h| h.components.iter().any(|c| c.message == "Firmware for helicopter"))
     })
     .await;
     assert_eq!(e.health.unwrap().status(), HealthStatus::Fail);
     let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
-    assert_eq!(why, "The flight controller runs firmware for vehicle-b, not vehicle-a");
+    assert_eq!(why, "The flight controller runs firmware for helicopter, not quadcopter");
     // The heartbeat goes on, so it doesn't fly a contingency on top; nothing else is sent.
     let mut beats = 0;
     while let Ok(Some(m)) = tokio::time::timeout(Duration::from_millis(500), heard.recv()).await {
@@ -299,7 +299,7 @@ async fn another_vehicles_firmware_is_refused() {
 
 #[tokio::test]
 async fn nothing_but_the_heartbeat_until_the_firmware_says_what_it_is() {
-    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("vehicle-a"), None, None).await;
+    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("quadcopter"), None, None).await;
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
     let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
     assert_eq!(why, "The flight controller hasn't said which firmware it runs yet");

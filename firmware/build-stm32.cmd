@@ -1,12 +1,12 @@
 @echo off
-rem Builds the firmware for an STM32: one vehicle (a folder in vehicles\, vehicle-a unless named) on one board (a
+rem Builds the firmware for an STM32: one vehicle (a folder in vehicles\, quadcopter unless named) on one board (a
 rem folder in boards\, nucleo-g474re unless named), as c2-fc.elf/.bin/.hex in build\<vehicle>-<board>. Then builds
 rem the test suites for a Cortex-M4F and runs them under QEMU.  Usage: build-stm32.cmd [vehicle] [board]
 rem The GNU Arm toolchain and QEMU come from firmware\.tools (see boards\README.md), else the PATH.
 rem CMake and Ninja come from Visual Studio's Build Tools.
 setlocal
 set "VEHICLE=%~1"
-if "%VEHICLE%"=="" set "VEHICLE=vehicle-a"
+if "%VEHICLE%"=="" set "VEHICLE=quadcopter"
 set "BOARD=%~2"
 if "%BOARD%"=="" set "BOARD=nucleo-g474re"
 cd /d "%~dp0"

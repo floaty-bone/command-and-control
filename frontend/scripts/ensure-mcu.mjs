@@ -1,4 +1,4 @@
-// Start BRAVO-2's flight controller firmware on this PC (firmware/build/host/mcu-sitl-vehicle-a), unless something is already
+// Start BRAVO-2's flight controller firmware on this PC (firmware/build/host/mcu-sitl-quadcopter), unless something is already
 // listening on its link, 127.0.0.1:5760. It flies BRAVO-2 for asset-1 (HARDWARE_PLAN.md): asset-1 dials it with
 // --mcu. It starts hovering 300 m over its home, as the demo has BRAVO-2 already airborne.
 // Building it needs a C++ compiler: Visual Studio's Build Tools on Windows (firmware\build.cmd), else CMake.
@@ -10,8 +10,8 @@ import { existsSync } from 'node:fs'
 
 const PORT = 5760
 const FIRMWARE = '../firmware'
-// BRAVO-2 is vehicle-a (firmware/vehicles/vehicle-a).
-const EXE = `${FIRMWARE}/build/host/mcu-sitl-vehicle-a${process.platform === 'win32' ? '.exe' : ''}`
+// BRAVO-2 is quadcopter (firmware/vehicles/quadcopter).
+const EXE = `${FIRMWARE}/build/host/mcu-sitl-quadcopter${process.platform === 'win32' ? '.exe' : ''}`
 
 const listening = () =>
   new Promise((resolve) => {
@@ -32,7 +32,7 @@ if (await listening()) {
     console.warn('mcu: could not build the firmware; BRAVO-2 will show no contact with its autopilot')
   } else {
     const child = spawn(EXE, ['--port', String(PORT), '--battery', '64', '--start-alt', '300'], { stdio: 'inherit' })
-    child.on('exit', (code) => console.warn(`mcu: mcu-sitl-vehicle-a exited (${code})`))
+    child.on('exit', (code) => console.warn(`mcu: mcu-sitl-quadcopter exited (${code})`))
   }
 }
 

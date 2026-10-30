@@ -564,7 +564,7 @@ mod tests {
                 }),
             ),
             "identity" => {
-                (0x00AB, 10, Message::Identity(Identity { vehicle: super::name("vehicle-a"), board: super::name("nucleo-g474re") }))
+                (0x00AB, 10, Message::Identity(Identity { vehicle: super::name("quadcopter"), board: super::name("nucleo-g474re") }))
             }
             other => panic!("no values for vector {other}"),
         };
@@ -667,6 +667,6 @@ mod tests {
         assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), Some(Error::Field), "not printable");
         identity[1] = b'c';
         assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), None);
-        assert_eq!(name_str(&name("vehicle-a")), "vehicle-a");
+        assert_eq!(name_str(&name("quadcopter")), "quadcopter");
     }
 }
