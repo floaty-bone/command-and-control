@@ -11,7 +11,7 @@ file(GLOB C2_VEHICLES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/vehicles ${CMAKE_CURR
 if(CMAKE_CROSSCOMPILING)
   # One vehicle on one board: a folder in vehicles/ and one in boards/. The board's CPU flags apply to everything.
   set(C2_VEHICLE quadcopter CACHE STRING "The vehicle to build for, a folder in vehicles/")
-  set(C2_BOARD nucleo-g474re CACHE STRING "The board to build for, a folder in boards/")
+  set(C2_BOARD stm32h743vit CACHE STRING "The board to build for, a folder in boards/")
   include(boards/${C2_BOARD}/cpu.cmake)
   add_compile_options(${C2_CPU_FLAGS} -fno-exceptions -fno-rtti -fno-threadsafe-statics
                       -ffunction-sections -fdata-sections -fstack-usage)

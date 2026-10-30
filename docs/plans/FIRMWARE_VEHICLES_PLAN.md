@@ -170,6 +170,13 @@ and 4 inputs over 20 knots, 40 iterations (3.0 ms); delta-vtol 14 states and 5 i
 The helicopter's and delta wing's envelopes and models are still placeholders. Checked: firmware 7/7 suites (`dummy`
 now checks a coupled model's cost), node tests, smoke and drill.
 
+*The H743 board:* `boards/stm32h743vit`, for the board being designed, kept simple: 480 MHz from the internal
+oscillator (PLL1 /4 ×60 /2, voltage scale 0, so no crystal is needed and a revision V chip is), the LDO supply,
+caches on, the firmware's RAM in the 128 KB DTCM, the link on USART1 (PA9/PA10), the same tick, watchdog and UART
+code as the Nucleo. ST's H7 CMSIS headers in `vendor/cmsis/device-h7`, and Arm's `core_cm7.h` and `cachel1_armv7.h`
+from the same CMSIS 5.9.0 release as the M4's. It is now the default for `build-stm32.cmd` and listed in the budget.
+Not yet compiled: the first ARM build is the user's `build-stm32.cmd` run.
+
 ---
 
 ## Out of scope

@@ -37,7 +37,7 @@ more, it runs slower than the 50 Hz loop, or on a companion computer with the MC
 
 ```
 firmware\build.cmd                              every vehicle for this PC, and all the tests
-firmware\build-stm32.cmd [vehicle] [board]      one vehicle for a chip (quadcopter, nucleo-g474re by default)
+firmware\build-stm32.cmd [vehicle] [board]      one vehicle for a chip (quadcopter, stm32h743vit by default)
 ```
 
 `build.cmd` needs Visual Studio's Build Tools. It makes, in `build\host`, `mcu-sitl-<vehicle>.exe` for each vehicle

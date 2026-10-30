@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
 
-**Now:** Firmware per vehicle is done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, is written for a NUCLEO-G474RE but not yet compiled; running it on the chip waits for the board.
+**Now:** Firmware per vehicle is done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, is written for the STM32H743VIT board (and a NUCLEO-G474RE) but not yet compiled; running it on the chip waits for the board.
 
 ### Running it
 
@@ -91,6 +91,7 @@ The firmware split into shared logic, one folder per vehicle and one per board, 
 | 4 | The budget | ✅ | `31a2515` |
 | 5 | Docs and the full check | ✅ | `14bf86c` |
 | — | The real vehicles: renamed, sized per kind | ✅ | `82379fa` |
+| — | The STM32H743VIT board folder (not yet compiled) | ✅ | — |
 
 ## Node core, phase 7 — Hardware
 

@@ -32,7 +32,7 @@ constexpr Chip kChips[] = {
     {"STM32G474 (nucleo-g474re)", "M4F", 170, 128, 3.0, true},
     {"STM32F411 (F4, low cost)", "M4F", 100, 128, 3.0, false},
     {"STM32F405 (F4)", "M4F", 168, 192, 3.0, false},
-    {"STM32H743 (H7)", "M7", 480, 1024, 1.5, false},
+    {"STM32H743 (stm32h743vit)", "M7", 480, 128, 1.5, true},  // The RAM the firmware uses: its DTCM.
 };
 
 constexpr double kCycleUs = Autopilot::kPeriodMs * 1000.0;

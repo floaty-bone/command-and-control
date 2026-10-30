@@ -1,7 +1,7 @@
 """Stack use on the board, from the .su files GCC writes with -fstack-usage: the biggest frames, and the deepest
 path through one control cycle (loop → vehicle step → controller → MPC → one axis's solve, then the link's encode).
 
-  python tools/stack.py build/quadcopter-nucleo-g474re
+  python tools/stack.py build/quadcopter-stm32h743vit
 """
 
 import pathlib
@@ -34,7 +34,7 @@ def deepest(table, names):
 
 
 if __name__ == "__main__":
-    build = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/quadcopter-nucleo-g474re")
+    build = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/quadcopter-stm32h743vit")
     table = list(frames(build))
     if not table:
         sys.exit(f"no .su files under {build}: build with -fstack-usage first")

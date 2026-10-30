@@ -19,7 +19,7 @@ CMake and Ninja come from Visual Studio's Build Tools, as for the PC build.
 ## Build and test
 
 ```
-firmware\build-stm32.cmd                      # quadcopter on the NUCLEO-G474RE
+firmware\build-stm32.cmd                      # quadcopter on the STM32H743VIT
 firmware\build-stm32.cmd <vehicle> <board>    # another vehicle (vehicles/) or board (boards/)
 ```
 
@@ -27,17 +27,25 @@ It builds `build\<vehicle>-<board>\c2-fc.elf`, `.bin` and `.hex`, prints flash a
 then builds the test suites (wire, autopilot, MPC, and the vehicle's flight) for a Cortex-M4F and runs them under
 QEMU's `mps2-an386` (`boards/qemu-m4f`), so the code is checked on the instruction set and FPU the board has.
 
+## The boards
+
+| Board | Chip | Clock | The link | Notes |
+| --- | --- | --- | --- | --- |
+| `stm32h743vit` | STM32H743VIT, on our own board | 480 MHz from the internal oscillator, no crystal needed | USART1: PA9 TX, PA10 RX, 921600 baud | The board for all three vehicles. Firmware RAM in the 128 KB DTCM, caches on. 480 MHz needs a revision V chip. The pins and clock are in `board.cpp`, to change when the schematic settles |
+| `nucleo-g474re` | STM32G474RE on ST's NUCLEO-G474RE | 170 MHz | USART2 through the ST-LINK's USB COM port | A cheap M4F to compare against; fits the quadcopter only |
+
 ## On the board
 
-1. Plug the Nucleo in by its ST-LINK USB port. It shows up as a drive (`NOD_G474RE`) and a COM port.
-2. Flash: copy `build\quadcopter-nucleo-g474re\c2-fc.bin` onto that drive (or use STM32CubeProgrammer).
+1. Flash `build\<vehicle>-<board>\c2-fc.bin` with an ST-LINK and STM32CubeProgrammer (a Nucleo also shows up as a
+   drive to copy it onto).
+2. Connect the link's UART to the PC through a USB-serial adapter (TX to RX, RX to TX, ground to ground; 3.3 V).
 3. In `frontend/scripts/ensure-node.mjs`, give asset-1 `serial:COMx:921600` instead of `tcp:127.0.0.1:5760`, with
-   the board's COM port, and don't start `mcu-sitl-quadcopter`.
+   the adapter's COM port, and don't start `mcu-sitl-quadcopter`.
 4. `npm run dev`, then `npm run sim:contingency`: the drill, with the board as BRAVO-2's flight controller.
 
 `Health` reports the controller's slowest step each second (`solve_us_max`), and the controller log has it ten
-times a second: that is the number to put against `budget-quadcopter`'s estimate. The board reports itself as
-`nucleo-g474re` in Identity.
+times a second: that is the number to put against `budget-<vehicle>`'s estimate. The board reports its folder's
+name in Identity.
 
 ## Another board
 
