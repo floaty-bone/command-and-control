@@ -224,7 +224,7 @@ the drill passed twice (asset-1 back after 16 s both times; BRAVO-2 home 0 m off
 asset-1: the panel and menu as above; Resume clicked, back to "En route" and Autopilot healthy; Loiter picked from
 the submenu, and "If link lost" read Loiter once the flight controller confirmed it.
 
-### Step 7 — On the STM32 (when the board arrives) — built, not yet compiled or run
+### Step 7 — On the STM32 (when the board arrives) — compiled and tested under QEMU, not yet run on the chip
 
 - `firmware/stm32`: the toolchain file for `arm-none-eabi-g++`, ST's CMSIS and LL drivers for the board, the 50 Hz
   loop on a timer, the link on USART with DMA through the board's USB serial, the CRC unit, and the independent
@@ -249,6 +249,15 @@ git-ignored `firmware/.tools`. The node takes `--mcu serial:COMx:921600` (`tokio
 `firmware/stm32/README.md`. *Not done:* none of the ARM code has been compiled yet: running the downloaded
 compiler and emulator needs the user's go-ahead in this environment. The PC build and every PC test are unchanged
 and pass.
+
+*Compiled (the user ran `build-stm32.cmd`):* the board is now the **STM32H743VIT** on our own board
+(`boards/stm32h743vit`: 480 MHz from the internal oscillator, USART1 on PA9/PA10; see
+[FIRMWARE_VEHICLES_PLAN.md](./FIRMWARE_VEHICLES_PLAN.md)), the default for all three vehicles. The quadcopter's
+firmware compiled and linked with GCC 14.2 on the first build: **15.0 KB of flash (0.7 % of 2 MB), 12.6 KB of RAM
+(9.8 % of the 128 KB DTCM)**, and about **1.8 KB of stack** for the deepest control cycle (8 KB is kept for it). The
+QEMU suites needed two fixes (`__end__` for rdimon's start-up in the linker script; `stack.py` reading GCC's names
+whole), then all four passed on the Cortex-M4F: wire, autopilot, MPC, and the quadcopter's flight. *Left for the
+board:* flashing it, the drill over its UART, and the controller's real step time against the 0.6 ms estimate.
 
 ---
 

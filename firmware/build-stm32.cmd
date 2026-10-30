@@ -18,11 +18,11 @@ set "PATH=%VS%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;%VS%\Commo
 set "TOOLCHAIN=-DCMAKE_TOOLCHAIN_FILE=boards/bare-metal/arm-none-eabi.cmake"
 
 echo == %VEHICLE% on %BOARD%
-cmake -S . -B build\%VEHICLE%-%BOARD% -G Ninja -DCMAKE_BUILD_TYPE=Release %TOOLCHAIN% -DC2_VEHICLE=%VEHICLE% -DC2_BOARD=%BOARD% || exit /b 1
+cmake --no-warn-unused-cli -S . -B build\%VEHICLE%-%BOARD% -G Ninja -DCMAKE_BUILD_TYPE=Release %TOOLCHAIN% -DC2_VEHICLE=%VEHICLE% -DC2_BOARD=%BOARD% || exit /b 1
 cmake --build build\%VEHICLE%-%BOARD% || exit /b 1
 python tools\stack.py build\%VEHICLE%-%BOARD%
 
 echo == tests on a Cortex-M4F, under QEMU
-cmake -S . -B build\qemu-m4f -G Ninja -DCMAKE_BUILD_TYPE=Release %TOOLCHAIN% -DC2_VEHICLE=%VEHICLE% -DC2_BOARD=qemu-m4f || exit /b 1
+cmake --no-warn-unused-cli -S . -B build\qemu-m4f -G Ninja -DCMAKE_BUILD_TYPE=Release %TOOLCHAIN% -DC2_VEHICLE=%VEHICLE% -DC2_BOARD=qemu-m4f || exit /b 1
 cmake --build build\qemu-m4f || exit /b 1
 ctest --test-dir build\qemu-m4f --output-on-failure
