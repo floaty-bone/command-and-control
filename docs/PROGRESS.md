@@ -91,7 +91,7 @@ The firmware split into shared logic, one folder per vehicle and one per board, 
 | 4 | The budget | ✅ | `31a2515` |
 | 5 | Docs and the full check | ✅ | `14bf86c` |
 | — | The real vehicles: renamed, sized per kind | ✅ | `82379fa` |
-| — | The STM32H743VIT board folder (not yet compiled) | ✅ | — |
+| — | The STM32H743VIT board folder (not yet compiled) | ✅ | `8694cb2` |
 
 ## Node core, phase 7 — Hardware
 
