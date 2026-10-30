@@ -90,7 +90,7 @@ The firmware split into shared logic, one folder per vehicle and one per board, 
 | 3 | Monitoring | ✅ | `3c5c34f` |
 | 4 | The budget | ✅ | `31a2515` |
 | 5 | Docs and the full check | ✅ | `14bf86c` |
-| — | The real vehicles: renamed, sized per kind | ✅ | — |
+| — | The real vehicles: renamed, sized per kind | ✅ | `82379fa` |
 
 ## Node core, phase 7 — Hardware
 
