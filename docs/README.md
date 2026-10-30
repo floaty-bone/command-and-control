@@ -20,6 +20,12 @@ One per roadmap item, with step-by-step detail. Status lives in [PROGRESS.md](./
 | 4. Asset health | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) |
 | Node core 1. Schemas | [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) |
 | Node core 2. One node | [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md) |
+| Node core 3. Two nodes | [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md) |
+| Node core 4. Data classes and replication | [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md) |
+| Node core 5. Security | [SECURITY_PLAN.md](./plans/SECURITY_PLAN.md) |
+| Node core 6. Gateway and bridges | [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md) |
+| Node core 7. Hardware | [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md) |
+| 7a. Firmware per vehicle | [FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md) |
 
 ## Reference
 

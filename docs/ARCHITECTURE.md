@@ -414,7 +414,9 @@ browser. We grow out of it without a rewrite:
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
    ✅ Done: `node/c2-node/src/{history,cot}.rs` and `src/lattice/`, see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 7. **Hardware.** The setpoint and heartbeat contract with a real MCU running our MPC, with contingency tested by killing the
-   companion computer mid-mission. Started: see [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md).
+   companion computer mid-mission. Done on the PC, and compiled for the STM32H743VIT with its suites passing under
+   QEMU; the run on the chip waits for the board. See [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md) and
+   [FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md).
 
 Each of these becomes its own plan in `docs/plans/` when it starts.
 

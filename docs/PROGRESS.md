@@ -4,7 +4,7 @@ The running log of what's been built against the [Lattice benchmark](./reference
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
-[ARCHITECTURE.md](./ARCHITECTURE.md). Everything below is still the single-frontend simulation it starts from.
+[ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
 **Now:** Firmware per vehicle is done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
 
@@ -75,7 +75,7 @@ it, delete `node/pki` and the nodes' databases.
 | 6 | Media (thumbnails, live video) | — | Not started |
 | 7 | Connect to Lattice Sandboxes | — | Not started |
 
-Benchmark scorecard: **✅ 18 · 🟡 17 · ❌ 29** of 64 (as of roadmap item 4).
+Benchmark scorecard: **✅ 19 · 🟡 18 · ❌ 27** of 64 (after the node core: the stream API, the Lattice adapter, sources on bridged entities).
 
 ---
 
@@ -255,8 +255,8 @@ scorecard update (`603e265`).
   address touched, the thread, a backtrace and the code addresses left on the stack, which still name the callers
   when a jump into data leaves nothing to unwind. Resolve `c2-node.exe+0x…` against `target/debug/c2_node.pdb` from
   the same build.
-- **`npm run build` fails** on six pre-existing type errors: `disableDepthTestDistance` on polylines in
-  `MapView.tsx`, which the Cesium typings don't declare. Runtime is fine and lint is clean; the dev server works.
+- **Fixed: `npm run build` failed** on six type errors: `disableDepthTestDistance` on polylines in `MapView.tsx`.
+  Cesium's polylines have no such option and never read it, so it is removed; nothing on screen changes.
 - **Fixed (item 3 step 1): untasked assets drove off forever**, leaving keep-in Cautions that never cleared. Now
   vehicles stop and aircraft circle when they run out of orders.
 - **Map clicks need rendered terrain.** In the automation tab, clicks before the terrain has drawn land on nothing

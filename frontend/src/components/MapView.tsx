@@ -774,9 +774,6 @@ export default function MapView({
             material: new ColorMaterialProperty(color),
             arcType: ArcType.NONE,
             clampToGround: false,
-            // Never let depth-sort haze or z-fight it into a soft/dashed look at range — same
-            // trick as the altitude labels, kept crisp from close-up to the full 65 km overview.
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
           },
         })
       } else if (trajectoryLine.polyline) {
@@ -841,7 +838,6 @@ export default function MapView({
                 width: 1.5,
                 arcType: ArcType.NONE,
                 material: new PolylineDashMaterialProperty({ color: OBJECTIVE_COLOR.withAlpha(0.55), dashLength: 10 }),
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
               },
             })
             const label = viewer.entities.add({
@@ -888,7 +884,6 @@ export default function MapView({
                 width: 2,
                 arcType: ArcType.NONE,
                 material: new ColorMaterialProperty(OBJECTIVE_COLOR),
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
               },
             })
             const label = viewer.entities.add({
@@ -934,7 +929,6 @@ export default function MapView({
               positions: [foot, head],
               width: 2,
               material: new ColorMaterialProperty(OBJECTIVE_COLOR),
-              disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
           })
           const label = viewer.entities.add({
@@ -957,7 +951,6 @@ export default function MapView({
                 dashLength: 10,
               }),
               arcType: ArcType.NONE,
-              disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
           })
           taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg, signature })
@@ -1114,7 +1107,6 @@ export default function MapView({
             width: (level ? 1.5 : 1) + (selected ? 0.5 : 0),
             arcType: ArcType.NONE,
             material: new ZoneLineMaterialProperty(line, style.dashLength ?? 0, style.dashPattern ?? 0b11111111).asProperty(),
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
           },
         })
         // The label hangs off the outline's northernmost sample, at that sample's height: a label

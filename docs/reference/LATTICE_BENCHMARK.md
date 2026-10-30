@@ -483,7 +483,7 @@ These are the operator-facing behaviours the guides show or imply:
 | E32 | Scheduled zones (cron windows) | `schedules` | ❌ |
 | E33 | Orbital objects (TLE / Keplerian) | `orbit` | ❌ |
 | E34 | Operator overrides of others' entities (e.g. re-classify) | Override API | 🟡 classify tracks |
-| E35 | Provenance shown (source, last update) | `provenance` | ❌ |
+| E35 | Provenance shown (source, last update) | `provenance` | 🟡 source on entities from TAK and Lattice |
 | E36 | Entity search / explorer | Entity Explorer | ❌ |
 | E37 | Filtered views (e.g. hostile air only, inside an area) | `Statement` filter | ❌ |
 | E38 | Multiple altitude references (HAE / AGL / MSL) | `position`, `kinematics` | 🟡 a single alt, terrain-sampled |
@@ -520,12 +520,12 @@ These are the operator-facing behaviours the guides show or imply:
 | O1 | Entity thumbnails (click to expand) | Objects + `MEDIA_TYPE_IMAGE` | ❌ |
 | O2 | File attachments on entities (manifests, plans) | Objects + `media` | ❌ |
 | O3 | Object explorer | Object Explorer | ❌ |
-| P1 | Real-time push updates (stream with heartbeat, reconnect) | StreamEntities / StreamTasks | 🟡 local simulation tick |
+| P1 | Real-time push updates (stream with heartbeat, reconnect) | StreamEntities / StreamTasks | ✅ the node's WebSocket stream, 5 s heartbeat, reconnects |
 | P2 | Connection / data-link health indicator | Heartbeats | ✅ top bar counts links down |
-| P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | ❌ |
-| P4 | Auth, TLS, retries, schema registry | §6 | — |
+| P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | 🟡 the gateway mirrors the picture to Lattice; tried only against a stand-in |
+| P4 | Auth, TLS, retries, schema registry | §6 | — (not counted; the mesh has mTLS, signed commands and revocation) |
 
-**Tally:** ✅ 18 · 🟡 17 · ❌ 29 of 64 operator-relevant features (✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
+**Tally:** ✅ 19 · 🟡 18 · ❌ 27 of 64 operator-relevant features, after the node core (✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 
