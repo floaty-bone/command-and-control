@@ -7,7 +7,7 @@ import { canEngage, canInvestigate } from '../data/tasks'
 import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
-import './DetailPanel.css'
+import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 
 interface Props {
   track: Track
@@ -34,7 +34,7 @@ interface Props {
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
 export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder }: Props) {
-  // The suggestion has its own button above; it isn't offered twice.
+  // The suggestion has its own strip above; it isn't offered twice.
   const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
   // The assets that could go and look, nearest first.
   const nearest = (can: typeof canInvestigate) =>
@@ -48,135 +48,137 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
     { type: 'engage' as const, label: 'Engage', capable: nearest(canEngage) },
   ].filter((s) => s.capable.length)
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
-  const rows: [string, string][] = [
-    ['Disposition', DISPOSITION_LABEL[t.disposition]],
-    // Who decided it and when, Lattice-override style. Sensing never classifies, so it was an
-    // operator, or it hasn't happened.
-    ['Classified', t.decisions.disposition ? decidedText(t.decisions.disposition, time) : 'Not yet'],
-    // A flag that's on says who raised it; one that's off has nothing to account for.
-    ...TRACK_FLAGS.flatMap((f): [string, string][] => {
-      const d = t.decisions[f]
-      return t[f] && d ? [[FLAG_LABEL[f], decidedText(d, time)]] : []
-    }),
-    ['Platform', PLATFORM_LABEL[t.platform]],
-    ['Position', `${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`],
-  ]
-  // A ground contact's altitude is just the terrain under it, which the map already shows.
-  if (isAirborne(t.platform)) rows.push(['Altitude', `${Math.round(t.alt)} m`])
-  rows.push(
-    ['Heading', `${Math.round(t.heading)}°`],
-    ['Speed', `${Math.round(t.speed)} kn`],
-    ['First seen', ago(time, t.firstSeen)],
-    ['Last seen', ago(time, t.lastSeen)],
-    ['Sensor hits', String(t.hits)],
-    ['Quality', `${t.quality} / ${MAX_QUALITY}`],
-    t.source ? ['Source', t.source] : ['Tracked by', isHeld(t) ? holders.join(', ') : 'Lost'],
-  )
-  if (trail) rows.push(['Trail', trail])
+
   return (
     <aside className="inspector">
-      <div className="inspector__head">
-        <span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />
-        <div className="inspector__title">
-          <h2 className="inspector__name">{t.name}</h2>
-          <p className="inspector__sub">
-            {PLATFORM_LABEL[t.platform]} · {DISPOSITION_LABEL[t.disposition]}
-          </p>
+      <InspectorHead
+        icon={<span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />}
+        name={t.name}
+        sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}`}
+      />
+      {/* The one thing the app thinks the operator should look at, above everything else. */}
+      {suggested && (
+        <div className="inspector__strip inspector__strip--hint">
+          <span className="inspector__strip-text">
+            Probably <strong>{suggested.name}</strong> · {distanceText(metresBetween(t.lat, t.lon, suggested.lat, suggested.lon))} apart
+          </span>
+          <RowButton primary onClick={onAcceptSuggestion}>
+            Merge
+          </RowButton>
         </div>
-      </div>
+      )}
       {!!t.media?.length && <Stills stills={t.media} time={time} />}
-      <dl className="inspector__rows">
-        {rows.map(([k, v]) => (
-          <div key={k} className="inspector__row">
-            <dt>{k}</dt>
-            <dd className="mono">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="inspector__actions inspector__actions--stacked">
-        {suggested && (
-          <div className="suggestion">
-            <span className="suggestion__text">
-              Probably the same as <strong>{suggested.name}</strong>
-              <span className="mono suggestion__meta">
-                {distanceText(metresBetween(t.lat, t.lon, suggested.lat, suggested.lon))} apart
-              </span>
-            </span>
-            <button className="btn btn--primary" onClick={onAcceptSuggestion}>
-              Merge
-            </button>
-          </div>
-        )}
-        <span className="section-label">Classify</span>
-        <div className="segmented segmented--fill" role="group" aria-label="Classify track">
-          {CLASSIFY_OPTIONS.map((d) => (
-            <button
-              key={d}
-              className="btn"
-              aria-label={DISPOSITION_LABEL[d]}
-              title={DISPOSITION_LABEL[d]}
-              aria-pressed={t.disposition === d}
-              onClick={() => onClassify(d)}
-            >
-              <FrameIcon disposition={d} />
-            </button>
-          ))}
-        </div>
-        <div className="flag-toggles" role="group" aria-label="Flag track">
+
+      <Section title="Classification">
+        <Prop label="Disposition">
+          <span className="segmented" role="group" aria-label="Classify track">
+            {CLASSIFY_OPTIONS.map((d) => (
+              <button
+                key={d}
+                className="btn"
+                aria-label={DISPOSITION_LABEL[d]}
+                title={DISPOSITION_LABEL[d]}
+                aria-pressed={t.disposition === d}
+                onClick={() => onClassify(d)}
+              >
+                <FrameIcon disposition={d} />
+              </button>
+            ))}
+          </span>
+        </Prop>
+        {/* Who decided it and when, Lattice-override style. Sensing never classifies, so it was an
+            operator, or it hasn't happened. */}
+        <Prop label="Classified" tone={t.decisions.disposition ? undefined : 'quiet'}>
+          {t.decisions.disposition ? decidedText(t.decisions.disposition, time) : 'Not yet'}
+        </Prop>
+        <Prop label="Flags">
           {TRACK_FLAGS.map((f) => (
             <button
               key={f}
-              className={`btn flag-toggle flag-toggle--${f}`}
+              className={`btn prop-button flag-toggle flag-toggle--${f}`}
               aria-pressed={t[f]}
+              title={FLAG_LABEL[f]}
               onClick={() => onFlag(f, !t[f])}
             >
               {FLAG_LABEL[f]}
             </button>
           ))}
-        </div>
-        {!!t.members?.length && (
-          <div className="inspector__order-section">
-            <span className="section-label">Includes</span>
-            <div className="order-menu">
-              {t.members.map((m) => (
-                <div key={m.id} className="order-menu__item member-row">
-                  {m.name}
-                  {m.merged && <span className="mono order-menu__meta">{decidedText(m.merged, time)}</span>}
-                  <button className="btn btn--quiet member-row__split" onClick={() => onSplit(m.id)}>
-                    Split
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+        </Prop>
+        {/* A flag that's on says who raised it; one that's off has nothing to account for. */}
+        {TRACK_FLAGS.map((f) => {
+          const d = t.decisions[f]
+          return t[f] && d ? (
+            <Prop key={f} label={FLAG_LABEL[f]}>
+              {decidedText(d, time)}
+            </Prop>
+          ) : null
+        })}
+      </Section>
+
+      <Section title="Kinematics">
+        <Prop label="Platform">{PLATFORM_LABEL[t.platform]}</Prop>
+        <Prop label="Position">{`${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`}</Prop>
+        {/* A ground contact's altitude is just the terrain under it, which the map already shows. */}
+        {isAirborne(t.platform) && <Prop label="Altitude">{Math.round(t.alt)} m</Prop>}
+        <Prop label="Heading">{Math.round(t.heading)}°</Prop>
+        <Prop label="Speed">{Math.round(t.speed)} kn</Prop>
+      </Section>
+
+      <Section title="Tracking">
+        <Prop label="First seen">{ago(time, t.firstSeen)}</Prop>
+        <Prop label="Last seen">{ago(time, t.lastSeen)}</Prop>
+        <Prop label="Sensor hits">{t.hits}</Prop>
+        <Prop label="Quality">
+          {t.quality} / {MAX_QUALITY}
+        </Prop>
+        {t.source ? (
+          <Prop label="Source">{t.source}</Prop>
+        ) : (
+          <Prop label="Tracked by" tone={isHeld(t) ? undefined : 'warn'}>
+            {isHeld(t) ? holders.join(', ') : 'Lost'}
+          </Prop>
         )}
-        {nearby.length > 0 && (
-          <div className="inspector__order-section">
-            <span className="section-label">Merge with</span>
-            <div className="order-menu">
-              {nearby.map(({ track: o, m }) => (
-                <button key={o.id} className="order-menu__item" onClick={() => onMerge(o.id)}>
-                  {o.name}
-                  <span className="mono order-menu__meta">{distanceText(m)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+        {trail && (
+          <Prop label="Trail" tone={trail === 'Unavailable' ? 'quiet' : undefined}>
+            {trail}
+          </Prop>
         )}
-        {sections.map((s) => (
-          <div key={s.type} className="inspector__order-section">
-            <span className="section-label">{s.label}</span>
-            <div className="order-menu">
-              {s.capable.map(({ a, m }) => (
-                <button key={a.id} className="order-menu__item" onClick={() => onOrder(s.type, a.id)}>
-                  {a.callsign}
-                  <span className="mono order-menu__meta">{(m / 1000).toFixed(1)} km</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
+      </Section>
+
+      {!!t.members?.length && (
+        <Section title="Includes">
+          {t.members.map((m) => (
+            <Prop key={m.id} label={m.name}>
+              {m.merged && <span className="prop-text prop-meta">{decidedText(m.merged, time)}</span>}
+              <RowButton onClick={() => onSplit(m.id)} title={`Split ${m.name} back out`}>
+                Split
+              </RowButton>
+            </Prop>
+          ))}
+        </Section>
+      )}
+
+      {nearby.length > 0 && (
+        <Section title="Merge with">
+          {nearby.map(({ track: o, m }) => (
+            <button key={o.id} className="prop-pick" title={`Merge ${o.name} into ${t.name}`} onClick={() => onMerge(o.id)}>
+              {o.name}
+              <span className="prop-meta">{distanceText(m)}</span>
+            </button>
+          ))}
+        </Section>
+      )}
+
+      {sections.map((s) => (
+        <Section key={s.type} title={s.label}>
+          {s.capable.map(({ a, m }) => (
+            <button key={a.id} className="prop-pick" title={`${s.label} with ${a.callsign}`} onClick={() => onOrder(s.type, a.id)}>
+              {a.callsign}
+              <span className="prop-meta">{(m / 1000).toFixed(1)} km</span>
+            </button>
+          ))}
+        </Section>
+      ))}
     </aside>
   )
 }

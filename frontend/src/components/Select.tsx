@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 interface Props<T extends string> {
   id?: string
@@ -60,15 +61,18 @@ export default function Select<T extends string>({ id, value, options, onChange 
           <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {rect && (
-        <ul className="select__menu" role="listbox" style={{ left: rect.left, top: rect.bottom + 4, width: rect.width }}>
-          {options.map((o) => (
-            <li key={o.value} role="option" aria-selected={o.value === value} className="select__option" onClick={() => pick(o.value)}>
-              {o.label}
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* On the page itself, as a desktop menu is: inside a panel, a row that clips its overflow cuts it off. */}
+      {rect &&
+        createPortal(
+          <ul className="select__menu" role="listbox" style={{ left: rect.left, top: rect.bottom + 2, width: rect.width }}>
+            {options.map((o) => (
+              <li key={o.value} role="option" aria-selected={o.value === value} className="select__option" onClick={() => pick(o.value)}>
+                {o.label}
+              </li>
+            ))}
+          </ul>,
+          document.body,
+        )}
     </>
   )
 }

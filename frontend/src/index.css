@@ -18,6 +18,8 @@
 
   /* Text */
   --text: #f5f5f7;
+  /* Values in tables and properties: a step below the brightest, as VS Code's foreground is. */
+  --text-value: #d6d6da;
   --text-secondary: #9b9ba1;
   --text-tertiary: #68686e;
 

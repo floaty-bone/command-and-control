@@ -157,26 +157,26 @@
   position: fixed;
   z-index: 100;
   margin: 0;
-  padding: 4px;
+  padding: 2px;
   list-style: none;
-  border-radius: var(--r-md);
+  border-radius: 4px;
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
 }
 .select__option {
   display: flex;
   align-items: center;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  font-size: 12.5px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 11px;
   cursor: pointer;
 }
 .select__option:hover {
   background: var(--bg-control-hover);
 }
 .select__option[aria-selected='true'] {
-  background: var(--accent);
+  background: var(--bg-selected);
 }
 
 /* A badge that does something when pressed: same look, a hover to say so. */
@@ -315,4 +315,14 @@
   height: 1px;
   margin: 3px 4px;
   background: var(--separator);
+}
+
+/* A segmented control stretched to its container, options sharing the width equally. */
+.segmented.segmented--fill {
+  display: flex;
+}
+.segmented.segmented--fill .btn {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
 }

@@ -578,7 +578,7 @@ export default function App() {
               task={taskFor(tasks, selectedId)}
               failure={lastFailure(tasks, selectedId)}
               trail={trailLabel}
-              picking={tasking !== null}
+              picking={tasking?.type ?? null}
               onOrder={startOrder}
               onStop={() => selectedId && stopAsset(selectedId)}
               onCancel={cancelTasking}

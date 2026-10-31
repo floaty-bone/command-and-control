@@ -1,0 +1,367 @@
+/* The right panel: header, folding sections, and a two-column property grid, all in the tables' 11px
+   regular type. Labels in the quiet grey, values in the bright one: the values are what is read. */
+.inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--s3);
+  font-size: 11px;
+}
+
+.inspector__empty {
+  margin: auto;
+  padding: var(--s4);
+  max-width: 24ch;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+/* Matches the left panel's header height and hairline. */
+.inspector__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 30px;
+  padding: 0 var(--s2) 0 var(--s3);
+  border-bottom: 1px solid var(--separator);
+}
+.inspector__name {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 590;
+  white-space: nowrap;
+}
+.inspector__sub {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.inspector__tools {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.inspector__tool {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-secondary);
+}
+.inspector__tool:hover,
+.inspector__tool[aria-pressed='true'] {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+.inspector__tool--danger:hover,
+.inspector__tool--danger[aria-pressed='true'] {
+  color: var(--red);
+}
+.inspector__tool:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A one-line strip under the header for something to decide now: a delete to confirm, a likely merge. */
+.inspector__strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 28px;
+  padding: 3px var(--s2) 3px var(--s3);
+  border-bottom: 1px solid var(--separator);
+  color: var(--text-secondary);
+}
+.inspector__strip-text {
+  flex: 1;
+  min-width: 0;
+}
+.inspector__strip-text strong {
+  font-weight: 590;
+  color: var(--text);
+}
+.inspector__strip--danger {
+  background: rgba(255, 69, 58, 0.08);
+}
+.inspector__strip--hint {
+  background: rgba(10, 132, 255, 0.08);
+}
+
+/* A section: a title that folds, like the tables' groups, and its rows. */
+.prop-section {
+  flex: none;
+}
+.prop-section__head {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-top: var(--s1);
+  padding-right: var(--s2);
+}
+.prop-section__title {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 var(--s3);
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 590;
+  color: var(--text-secondary);
+  text-align: left;
+}
+.prop-section__title:hover {
+  color: var(--text);
+}
+.prop-section__title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.prop-section__chevron {
+  flex: none;
+  transform: rotate(90deg);
+  transition: transform 0.14s ease;
+}
+.prop-section__title[aria-expanded='false'] .prop-section__chevron {
+  transform: none;
+}
+.prop-section__body {
+  padding-bottom: var(--s1);
+}
+
+/* One property: label and value on a shared grid, so every value in the panel starts at one edge. */
+.prop {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  column-gap: var(--s2);
+  align-items: center;
+  min-height: 20px;
+  padding: 0 var(--s3) 0 calc(var(--s3) + 14px);
+}
+.prop__label {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.prop__value {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-value);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.prop__value > .prop-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prop--wrap {
+  align-items: start;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.prop--wrap .prop__value {
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+  white-space: normal;
+}
+.prop__value--warn {
+  color: var(--orange);
+  white-space: normal;
+}
+.prop__value--quiet {
+  color: var(--text-tertiary);
+}
+/* A value that leads somewhere: the name of a thing to select. */
+.prop-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-value);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-tertiary);
+  text-underline-offset: 2px;
+}
+.prop-link:hover {
+  text-decoration-color: var(--text);
+}
+/* A secondary figure after a value, such as a distance. */
+.prop-meta {
+  color: var(--text-tertiary);
+}
+
+/* Controls in a row, sized to it. Doubled classes: ui.css loads after this file. */
+.prop .field.field,
+.prop .select.select {
+  width: 100%;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+.prop .segmented {
+  display: flex;
+  width: 100%;
+  padding: 1px;
+  border-radius: 3px;
+}
+.prop .segmented .btn {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  padding: 0;
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 400;
+}
+.btn.prop-button {
+  flex: none;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.btn.prop-button:hover {
+  color: var(--text);
+}
+.btn.prop-button--primary {
+  background: var(--accent);
+  color: #fff;
+}
+.btn.prop-button--primary:hover {
+  background: var(--accent-hover);
+  color: #fff;
+}
+.btn.prop-button--danger {
+  background: var(--red);
+  color: #fff;
+}
+.btn.prop-button:disabled {
+  opacity: 0.4;
+}
+/* A row's button at its right end, after its value. */
+.prop__value .prop-button:last-child:not(:first-child) {
+  margin-left: auto;
+}
+
+/* A list of things to pick, such as the assets that can investigate: rows like the tables', each a button. */
+.prop-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  height: 20px;
+  padding: 0 var(--s3) 0 calc(var(--s3) + 14px);
+  border: 0;
+  background: none;
+  color: var(--text-value);
+  font: inherit;
+  text-align: left;
+}
+.prop-pick:hover {
+  background: var(--bg-control);
+}
+.prop-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.prop-pick .prop-meta {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* An empty list, said where its rows would be. */
+.prop-empty {
+  margin: 0;
+  padding: 0 var(--s3) 0 calc(var(--s3) + 14px);
+  line-height: 20px;
+  color: var(--text-tertiary);
+}
+
+/* An asset's orders: its whole catalog, one click each, two to a row as a tool palette lays them out. */
+.order-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 0 var(--s3) 0 calc(var(--s3) + 14px);
+}
+.order-grid__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--bg-control);
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+.order-grid__item:hover {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+/* The order whose objective is being picked on the map: pressed until it is placed or abandoned. */
+.order-grid__item[aria-pressed='true'] {
+  background: var(--bg-control-active);
+  color: var(--text);
+}
+.order-grid__item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A track's flags: two toggles, each lit in its own meaning when on. */
+.prop .flag-toggle[aria-pressed='true'] {
+  background: var(--bg-control-active);
+  color: var(--text);
+}
+.prop .flag-toggle--threat[aria-pressed='true'] {
+  background: rgba(255, 69, 58, 0.18);
+  color: var(--red);
+}
+
+.frame-icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.zone-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke-width: 1.5;
+}
+.task-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

@@ -118,6 +118,27 @@ pressed, and cancels it on a second press, with no footer button left.
 
 *Done when:* details read as a grid, and a reload comes back to the same layout.
 
+*As built (the grid, pulled ahead of steps 3–5):* `Inspector.tsx` holds the parts: a 30 px header with the
+subject and its tools, `Section`s that fold like the tables' groups (kept per title while the page is open),
+`Prop` rows on one grid (label 84 px in the quiet grey, value in `--text-value`, a step below the brightest),
+row-sized buttons, pick rows for lists. No monospace anywhere; figures use tabular digits.
+- Asset: Status, Order (Stop in the section title), Last order, New order / Retask, Health, Sensors. Orders are
+  the asset's catalog as a two-column palette, one click each, instead of New Task opening a menu; the one being
+  placed on the map stays pressed, and pressing it again (or Esc) abandons it. Resume sits in the same section
+  while a flight controller flies a contingency.
+- Track: a likely merge as a strip under the header (Merge in it); Classification (the disposition frames as a
+  compact segmented row, Threat and High value as row toggles, who decided), Kinematics, Tracking, Includes
+  (Split per member), Merge with, Investigate and Engage as pick rows.
+- Zone: Name and Kind edited in place in the grid, Shape and Area; Inside and Alerts as pick rows. Delete Zone
+  is gone: a trash tool in the header, or the Delete key, asks once in a strip under the header, where Enter
+  deletes and Esc keeps it.
+- The dropdown is in the same look (22 px options, a neutral selected fill) and draws its menu on the page itself,
+  so no panel can clip it. Media tiles lose their large radius.
+
+*Verified:* in headless Chrome: DELTA-4 shows its sections with Stop on its order; Move to stays pressed with the
+map's hint up and Esc releases it; a track shows its sections and pick rows; on AO the Delete key opens the strip
+and Esc closes it; the Kind menu opens over the panel. Still to do here: the layout persisting across reloads.
+
 ---
 
 ## Not in this item

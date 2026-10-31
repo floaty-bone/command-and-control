@@ -11,9 +11,9 @@ import {
   type Zone,
   type ZoneKind,
 } from '../data/zones'
+import { InspectorHead, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
 import Select from './Select'
 import ZoneGlyph from './ZoneGlyph'
-import './DetailPanel.css'
 
 const KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
 
@@ -31,9 +31,15 @@ interface Props {
   intent: { type: 'rename' | 'delete'; n: number } | null
 }
 
+/** Whether a key press is someone typing, which no shortcut should take. */
+const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
+
 /**
  * The right panel for a selected zone. Mounted per zone and per menu request (App keys it by both), so the name draft and
  * the delete confirmation never carry over from one zone to the next.
+ *
+ * Delete is a tool in the header, and the Delete key, as in any editor; either asks once in a strip
+ * under the header, where Enter confirms and Esc keeps the zone.
  */
 export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onDelete, intent }: Props) {
   const [name, setName] = useState(zone.name)
@@ -44,6 +50,18 @@ export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onR
     nameField.current?.focus()
     nameField.current?.select()
   }, [intent])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (typing(e)) return
+      if (!confirming && e.key === 'Delete') setConfirming(true)
+      else if (confirming && e.key === 'Enter') onDelete()
+      else if (confirming && e.key === 'Escape') setConfirming(false)
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [confirming, onDelete])
   const active = alerts.filter((a) => a.zoneId === zone.id && isActive(a))
   const inside = [
     ...assets.filter((a) => contains(zone, a.lat, a.lon)).map((a) => ({ id: a.id, name: a.callsign })),
@@ -59,102 +77,78 @@ export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onR
 
   return (
     <aside className="inspector">
-      <div className="inspector__head">
-        <ZoneGlyph kind={zone.kind} level={worstLevel(active)} />
-        <div className="inspector__title">
-          <h2 className="inspector__name">{zone.name}</h2>
-          <p className="inspector__sub">{ZONE_KIND_LABEL[zone.kind]}</p>
-        </div>
-      </div>
-
-      <div className="inspector__section">
-        <label className="section-label" htmlFor="zone-name">
-          Name
-        </label>
-        <input
-          id="zone-name"
-          ref={nameField}
-          className="field"
-          value={name}
-          maxLength={ZONE_NAME_MAX}
-          spellCheck={false}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur()
-            if (e.key === 'Escape') {
-              setName(zone.name)
-              e.currentTarget.blur()
-            }
-          }}
-        />
-        <label className="section-label" htmlFor="zone-kind">
-          Kind
-        </label>
-        <Select
-          id="zone-kind"
-          value={zone.kind}
-          options={KINDS.map((k) => ({ value: k, label: ZONE_KIND_LABEL[k] }))}
-          onChange={onSetKind}
-        />
-      </div>
-
-      <dl className="inspector__rows">
-        <div className="inspector__row">
-          <dt>Shape</dt>
-          <dd className="mono">{shapeSummary(zone)}</dd>
-        </div>
-        <div className="inspector__row">
-          <dt>Area</dt>
-          <dd className="mono">{areaKm2(zone).toFixed(2)} km²</dd>
-        </div>
-        <div className="inspector__row inspector__row--list">
-          <dt>Inside</dt>
-          <dd>
-            {inside.length
-              ? inside.map((x) => (
-                  <button key={x.id} className="inspector__link mono" onClick={() => onSelect(x.id)}>
-                    {x.name}
-                  </button>
-                ))
-              : <span className="mono">Nothing</span>}
-          </dd>
-        </div>
-        <div className="inspector__row inspector__row--list">
-          <dt>Alerts</dt>
-          <dd>
-            {active.length
-              ? active.map((a) => (
-                  <button key={a.id} className="inspector__link mono" onClick={() => onSelect(a.subjectId)}>
-                    {ALERT_LEVEL_LABEL[a.level]} · {a.subject}
-                  </button>
-                ))
-              : <span className="mono">None</span>}
-          </dd>
-        </div>
-      </dl>
-
-      <div className="inspector__actions inspector__actions--stacked">
-        {confirming ? (
-          <>
-            <p className="inspector__note">
-              Delete {zone.name}? Its alerts clear with it. This can't be undone.
-            </p>
-            <div className="inspector__buttons">
-              <button className="btn" onClick={() => setConfirming(false)}>
-                Cancel
-              </button>
-              <button className="btn btn--destructive" onClick={onDelete}>
-                Delete
-              </button>
-            </div>
-          </>
-        ) : (
-          <button className="btn btn--quiet-destructive" onClick={() => setConfirming(true)}>
-            Delete Zone
+      <InspectorHead icon={<ZoneGlyph kind={zone.kind} level={worstLevel(active)} />} name={zone.name} sub={ZONE_KIND_LABEL[zone.kind]}>
+        <Tool label="Delete zone (Del)" danger pressed={confirming} onClick={() => setConfirming(!confirming)}>
+          <TrashIcon />
+        </Tool>
+      </InspectorHead>
+      {confirming && (
+        <div className="inspector__strip inspector__strip--danger" role="alertdialog" aria-label="Delete zone">
+          <span className="inspector__strip-text">
+            Delete <strong>{zone.name}</strong>? Its alerts clear with it.
+          </span>
+          <RowButton onClick={() => setConfirming(false)} title="Keep it (Esc)">
+            Cancel
+          </RowButton>
+          <button className="btn prop-button prop-button--danger" title="Delete (Enter)" onClick={onDelete}>
+            Delete
           </button>
+        </div>
+      )}
+
+      <Section title="Zone">
+        <Prop label="Name">
+          <input
+            id="zone-name"
+            ref={nameField}
+            className="field"
+            aria-label="Name"
+            value={name}
+            maxLength={ZONE_NAME_MAX}
+            spellCheck={false}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+              if (e.key === 'Escape') {
+                setName(zone.name)
+                e.currentTarget.blur()
+              }
+            }}
+          />
+        </Prop>
+        <Prop label="Kind">
+          <Select id="zone-kind" value={zone.kind} options={KINDS.map((k) => ({ value: k, label: ZONE_KIND_LABEL[k] }))} onChange={onSetKind} />
+        </Prop>
+        <Prop label="Shape">{shapeSummary(zone)}</Prop>
+        <Prop label="Area">{areaKm2(zone).toFixed(2)} km²</Prop>
+      </Section>
+
+      {/* What's in it and what it's raising, each one click from being selected. */}
+      <Section title="Inside">
+        {inside.length ? (
+          inside.map((x) => (
+            <button key={x.id} className="prop-pick" onClick={() => onSelect(x.id)}>
+              {x.name}
+            </button>
+          ))
+        ) : (
+          <p className="prop-empty">Nothing</p>
         )}
-      </div>
+      </Section>
+
+      <Section title="Alerts">
+        {active.length ? (
+          active.map((a) => (
+            <button key={a.id} className="prop-pick" onClick={() => onSelect(a.subjectId)}>
+              {a.subject}
+              <span className="prop-meta">{ALERT_LEVEL_LABEL[a.level]}</span>
+            </button>
+          ))
+        ) : (
+          <p className="prop-empty">None</p>
+        )}
+      </Section>
     </aside>
   )
 }

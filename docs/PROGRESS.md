@@ -89,11 +89,11 @@ bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Tables for Tasks and Alerts | ✅ | `01b7f05`, `de15c6f` |
-| 2 | Tables everywhere, and sorting | ✅ | |
+| 2 | Tables everywhere, and sorting | ✅ | `077c534`, `79f133c` |
 | 3 | Panel tabs | | |
 | 4 | The status bar | | |
 | 5 | The keyboard | | |
-| 6 | The inspector as a property grid | | |
+| 6 | The inspector as a property grid | 🟡 grid done; persistence to do | |
 
 ---
 

@@ -115,7 +115,7 @@
   text-align: right;
 }
 .table__cell--primary {
-  color: var(--text);
+  color: var(--text-value);
 }
 .table__cell--num {
   font-variant-numeric: tabular-nums;
