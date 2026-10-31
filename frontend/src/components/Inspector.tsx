@@ -18,22 +18,6 @@ export function InspectorHead({ icon, name, sub, children }: { icon: ReactNode; 
   )
 }
 
-/**
- * Views of one subject, as tabs under its header: flat, the open one joined to the panel below it and
- * the rest a shade darker, as a DAW's inspector tabs are.
- */
-export function InspectorTabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
-  return (
-    <div className="inspector__tabs" role="tablist">
-      {tabs.map((t) => (
-        <button key={t.id} role="tab" aria-selected={t.id === value} className="inspector__tab" onClick={() => onChange(t.id)}>
-          {t.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 /** A small icon tool in a header, as VS Code's view titles hold them. */
 export function Tool({ label, onClick, pressed, danger, children }: { label: string; onClick: () => void; pressed?: boolean; danger?: boolean; children: ReactNode }) {
   return (

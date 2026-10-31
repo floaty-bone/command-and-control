@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { CONTINGENCY_ACTIVITY, CONTINGENCY_LABEL, drainRate, formatRuntime, POWER_LABEL, runtimeS, type Asset } from '../data/assets'
-import { HEALTH_LABEL, healthOf } from '../data/health'
+import { componentsOf, HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
 import { ago } from '../data/tracks'
 import { bandOf, type Reading } from '../data/vehicleTelemetry'
@@ -21,7 +21,7 @@ const PLOT_H = 28
  * An asset's telemetry in full, the Telemetry tab of its panel: each figure with its last ten minutes
  * as a chart, and the readings the Overview leaves out (climb, use rate, how often it reports).
  */
-export default function AssetTelemetry({ asset, samples, time }: { asset: Asset; samples: readonly Sample[]; time: number }) {
+export default function AssetTelemetry({ asset, samples, time, trail }: { asset: Asset; samples: readonly Sample[]; time: number; trail?: string | null }) {
   const offline = healthOf(asset) === 'offline'
   const from = windowStart(samples, time)
   const series = (pick: (s: Sample) => number) => samples.map((s) => ({ t: s.t, v: pick(s) }))
@@ -55,6 +55,12 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
           </div>
         </div>
         <Prop label="Position">{`${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`}</Prop>
+        {/* How far back its trail on the map reaches; "Unavailable" with no gateway. */}
+        {trail && (
+          <Prop label="Trail" tone={trail === 'Unavailable' ? 'quiet' : undefined}>
+            {trail}
+          </Prop>
+        )}
       </Section>
 
       {!asset.source && (
@@ -88,6 +94,15 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
         <Prop label="Datalink" tone={offline ? 'warn' : undefined}>
           {offline ? HEALTH_LABEL.offline : 'Online'}
         </Prop>
+      </Section>
+
+      {/* Every component's state, healthy or not: the panel shows only the ones with a problem. */}
+      <Section title="Health">
+        {componentsOf(asset).map((c) => (
+          <Prop key={c.id} label={c.name} tone={c.health === 'healthy' ? undefined : 'warn'}>
+            {c.health === 'healthy' ? HEALTH_LABEL.healthy : c.message}
+          </Prop>
+        ))}
       </Section>
 
       {ap && (

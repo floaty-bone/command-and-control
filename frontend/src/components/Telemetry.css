@@ -85,12 +85,6 @@
   background: var(--power);
 }
 
-.heading-arrow {
-  flex: none;
-  width: 11px;
-  height: 11px;
-  fill: var(--text-secondary);
-}
 
 /* The figure after a bar in a table column: a fixed width, so every bar starts at one edge. */
 .batt-pct {
@@ -112,10 +106,6 @@
 }
 .spark rect {
   fill: var(--text-secondary);
-}
-/* Inline after a value, at the row's right end. */
-.prop__value .spark--inline {
-  margin-left: auto;
 }
 
 /* Link freshness: four bars, lit in the quiet grey, unlit faint; none lit and red once it times out. */

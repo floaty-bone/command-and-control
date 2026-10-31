@@ -46,15 +46,6 @@ function FuelGauge({ pct, stale }: { pct: number; stale?: boolean }) {
   )
 }
 
-/** Which way it is pointing: a small arrow turned to the heading, north up as on the map. */
-export function HeadingArrow({ deg }: { deg: number }) {
-  return (
-    <svg className="heading-arrow" viewBox="0 0 11 11" aria-hidden="true" style={{ transform: `rotate(${deg}deg)` }}>
-      <path d="M5.5 1 8.5 9.5 5.5 7.75 2.5 9.5z" />
-    </svg>
-  )
-}
-
 /**
  * A value over the last few minutes, as one quiet line: the window runs from `from` to `to` across the
  * width, and the newest value ends in a small square. Scaled to its own range, or to `min`–`max` when

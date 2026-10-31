@@ -70,38 +70,54 @@
   outline-offset: -1px;
 }
 
-/* Tabs under the header: a darker strip with the open tab in the panel's own grey, framed by hairlines
-   on its sides and open at the bottom, so it reads as joined to what is under it. */
-.inspector__tabs {
+/* What needs the operator, under the header, only when something is wrong: one line a problem, a
+   square light in its level's colour, what has it in the value grey, how it stands after it. A faint
+   tint of the worst level behind them, so the block is seen without shouting. */
+.attention {
   flex: none;
-  display: flex;
-  height: 22px;
-  background: var(--bg);
+  padding: 3px 0;
   border-bottom: 1px solid var(--separator);
+  background: rgba(255, 159, 10, 0.06);
 }
-.inspector__tab {
-  position: relative;
-  height: 22px;
+.attention:has(.attention__row--warning) {
+  background: rgba(255, 69, 58, 0.08);
+}
+.attention__row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 20px;
   padding: 0 var(--s3);
-  border: 0;
-  border-right: 1px solid var(--separator);
-  background: transparent;
-  color: var(--text-tertiary);
-  font: inherit;
 }
-.inspector__tab:hover {
-  color: var(--text-secondary);
+.attention__mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
 }
-.inspector__tab[aria-selected='true'] {
-  background: var(--bg-sidebar);
+.attention__row--caution .attention__mark {
+  background: var(--orange);
+}
+.attention__row--warning .attention__mark {
+  background: var(--red);
+}
+.attention__what {
+  flex: none;
   color: var(--text-value);
-  /* Covers the strip's bottom hairline, so the open tab runs into the panel. */
-  margin-bottom: -1px;
-  height: 23px;
 }
-.inspector__tab:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+.attention__detail {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.attention__row--caution .attention__detail {
+  color: var(--orange);
+}
+.attention__row--warning .attention__detail {
+  color: var(--red);
 }
 
 /* A one-line strip under the header for something to decide now: a delete to confirm, a likely merge. */

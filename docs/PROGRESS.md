@@ -111,6 +111,11 @@ from shared telemetry blocks, so adding a vehicle is writing one file ([vehicles
 The fleet: ALPHA-1 the turbojet delta wing, BRAVO-2 the quadcopter, GOLF-7 an electric helicopter, and the ground
 robots. Each reports only the systems it has; the type travels as `ontology.specific_type`.
 
+**The asset panel for an automated system.** The operator doesn't watch telemetry, so an asset's panel shows only
+what a decision needs: its orders first, its current order, its camera, and, only when the machine has a problem,
+one line per problem fused from its link, health and any reading past a limit (`data/attention.ts`). Its telemetry
+is behind a gauge icon in the header, where the pop-out to its own window is too.
+
 **Restyle after Ableton Live and Cubase (uncommitted).** `CLAUDE.md` now names Ableton Live (every pixel
 intentional) and Cubase (depth without clutter) as the references for feel, never their music-specific parts.
 Across the frontend: flat surfaces in hairline frames; 3 px corners on controls and 4 px on what floats; buttons
