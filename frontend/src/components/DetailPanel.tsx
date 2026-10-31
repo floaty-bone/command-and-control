@@ -6,7 +6,8 @@ import { useState } from 'react'
 import { ago } from '../data/tracks'
 import { windowStart, type Sample } from '../lib/useTelemetry'
 import AssetTelemetry from './AssetTelemetry'
-import { InspectorHead, InspectorTabs, Prop, RowButton, Section, type Tone } from './Inspector'
+import { openTelemetryWindow } from '../lib/windows'
+import { InspectorHead, InspectorTabs, Prop, RowButton, Section, Tool, type Tone } from './Inspector'
 import TaskGlyph from './TaskGlyph'
 import { HeadingArrow, PowerBar, SignalBars, Sparkline } from './Telemetry'
 import VideoTile from './VideoTile'
@@ -79,7 +80,12 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
 
   return (
     <aside className="inspector">
-      <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${HEALTH_LABEL[health]}`} />
+      <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${HEALTH_LABEL[health]}`}>
+        {/* Telemetry in a window of its own, to keep on another screen. */}
+        <Tool label="Open telemetry in a new window" onClick={() => openTelemetryWindow(asset.id)}>
+          <PopOutIcon />
+        </Tool>
+      </InspectorHead>
       <InspectorTabs tabs={TABS} value={tab} onChange={open} />
       {tab === 'telemetry' ? (
         <AssetTelemetry asset={asset} samples={samples} time={time} />
@@ -217,3 +223,10 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
     </aside>
   )
 }
+
+/** A window with an arrow leaving it: open in a new window. */
+const PopOutIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+    <path d="M5.5 1.5h-4v9h9v-4M7.5 1.5h3v3M10.5 1.5 5.5 6.5" fill="none" stroke="currentColor" strokeWidth="1" />
+  </svg>
+)

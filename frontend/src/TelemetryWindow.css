@@ -1,0 +1,11 @@
+/* A telemetry window: the inspector filling the window, in the side panels' grey. */
+.telewin {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-sidebar);
+}
+.telewin > .inspector {
+  flex: 1;
+  min-height: 0;
+}
