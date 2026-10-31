@@ -3,6 +3,7 @@ import { ALERT_LEVEL_LABEL, byUrgency, isActive, type Alert } from '../data/aler
 import { agoShort } from '../data/tracks'
 import type { MenuTarget } from '../lib/menus'
 import { ALERT_VAR } from '../lib/tokens'
+import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
 import './AlertPanel.css'
 
@@ -31,6 +32,8 @@ export default function AlertPanel({ alerts, time, selectedId, onSelect, onAckno
   }
   const sorted = [...alerts].sort(byUrgency)
 
+  // A cleared alert's age is how long ago it cleared: the history reads as "what just happened".
+  const since = (a: Alert) => (isActive(a) ? a.raisedAt : a.clearedAt ?? a.raisedAt)
   const columns: Column<Alert>[] = [
     {
       label: '',
@@ -42,8 +45,8 @@ export default function AlertPanel({ alerts, time, selectedId, onSelect, onAckno
         />
       ),
     },
-    { label: 'Subject', width: '84px', primary: true, cell: (a) => <span>{a.subject}</span> },
-    { label: 'Alert', width: 'minmax(0, 1fr)', cell: (a) => <span>{a.rule}</span> },
+    { label: 'Subject', width: '84px', primary: true, cell: (a) => <span>{a.subject}</span>, sort: (x, y) => byText(x.subject, y.subject) },
+    { label: 'Alert', width: 'minmax(0, 1fr)', cell: (a) => <span>{a.rule}</span>, sort: (x, y) => byText(x.rule, y.rule) },
     {
       label: 'Age',
       width: '44px',
@@ -61,14 +64,16 @@ export default function AlertPanel({ alerts, time, selectedId, onSelect, onAckno
             Ack
           </button>
         ) : (
-          // A cleared alert's age is how long ago it cleared: the history reads as "what just happened".
-          agoShort(time, isActive(a) ? a.raisedAt : a.clearedAt ?? a.raisedAt)
+          agoShort(time, since(a))
         ),
+      // Ascending is the newest first, as an age column reads.
+      sort: (x, y) => since(y) - since(x),
     },
   ]
 
   return (
     <DataTable
+      id="alerts"
       columns={columns}
       groups={[
         { key: 'active', label: 'Active', rows: sorted.filter(isActive) },

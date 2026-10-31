@@ -1,6 +1,7 @@
 import type { Asset } from '../data/assets'
 import { isActive, statusLabel, TASK_DEFS, type Task, type TaskStatus } from '../data/tasks'
 import type { MenuTarget } from '../lib/menus'
+import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
 
 /** Status dot: amber through the handshake and for refusals and failures, green once running, grey once over. */
@@ -40,10 +41,12 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
   // latest of that history, so the list shows what just happened.
   const newest = [...tasks].reverse()
 
+  const callsign = (t: Task) => assets.find((a) => a.id === t.assetId)?.callsign ?? '—'
+  const status = (t: Task) => (t.error ? t.error.message : statusLabel(t))
   const columns: Column<Task>[] = [
-    { label: 'ID', width: '30px', numeric: true, cell: (t) => t.name.replace(/^TASK-/, '') },
-    { label: 'Order', width: 'minmax(0, 1fr)', primary: true, cell: (t) => <span>{TASK_DEFS[t.spec.type].label}</span> },
-    { label: 'Asset', width: '74px', cell: (t) => <span>{assets.find((a) => a.id === t.assetId)?.callsign ?? '—'}</span> },
+    { label: 'ID', width: '30px', numeric: true, cell: (t) => t.name.replace(/^TASK-/, ''), sort: (a, b) => byText(a.name, b.name) },
+    { label: 'Order', width: 'minmax(0, 1fr)', primary: true, cell: (t) => <span>{TASK_DEFS[t.spec.type].label}</span>, sort: (a, b) => byText(TASK_DEFS[a.spec.type].label, TASK_DEFS[b.spec.type].label) },
+    { label: 'Asset', width: '74px', cell: (t) => <span>{callsign(t)}</span>, sort: (a, b) => byText(callsign(a), callsign(b)) },
     {
       label: 'Status',
       width: 'minmax(0, 1fr)',
@@ -52,10 +55,11 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
         return (
           <>
             <span className={`dot dot--${DOT[t.status]}`} />
-            <span className={tone ? `table__${tone}` : undefined}>{t.error ? t.error.message : statusLabel(t)}</span>
+            <span className={tone ? `table__${tone}` : undefined}>{status(t)}</span>
           </>
         )
       },
+      sort: (a, b) => byText(status(a), status(b)),
     },
     {
       label: 'Left',
@@ -80,11 +84,13 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
         }
         return t.progress !== undefined ? `${Math.round(t.progress * 100)}%` : t.remainingM !== null ? distance(t.remainingM) : null
       },
+      sort: (a, b) => (a.remainingM ?? Infinity) - (b.remainingM ?? Infinity),
     },
   ]
 
   return (
     <DataTable
+      id="tasks"
       columns={columns}
       groups={[
         { key: 'active', label: 'Active', rows: newest.filter(isActive) },

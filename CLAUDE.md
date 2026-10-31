@@ -5,6 +5,11 @@
 Prioritize simplicity and intuitiveness in everything you build. Minimalist in philosophy, but not excessively so:
 this is a professional tool, and it should show what a professional needs.
 
+**Design for the operator who uses it every day, not the first-time visitor.** A settings page is designed for
+someone who will see it once or twice, so it explains itself with big labelled buttons. A professional tool is
+learned once and used for hours, so its controls are compact and stay out of the way: a small icon in a panel
+header rather than a big button at the bottom, shortcuts, dense lists. Never trade the hundredth use for the first.
+
 - **Simplicity first:** Remove anything that isn't essential. Fewer elements, fewer options, fewer steps.
 - **Intuitive by default:** The interface should be self-explanatory. Users shouldn't need instructions to figure out what to do.
 - **Clarity and focus:** Use clear hierarchy, consistent patterns so the main action is always obvious.

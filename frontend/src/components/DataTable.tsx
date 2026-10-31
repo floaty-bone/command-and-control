@@ -2,7 +2,7 @@ import { useState, type CSSProperties, type ReactNode } from 'react'
 import './DataTable.css'
 
 export interface Column<T> {
-  /** Header text; empty for a narrow column such as a status dot. */
+  /** Header text; empty for a narrow column such as a status dot. Also names the column's sort. */
   label: string
   /** The column's grid track: a fixed width for short values, `minmax(0, 1fr)` for ones that flex. */
   width: string
@@ -12,15 +12,20 @@ export interface Column<T> {
   /** Figures that should line up down the column. */
   numeric?: boolean
   cell: (row: T) => ReactNode
+  /** Ascending order for this column; a column with one can be sorted from its header. */
+  sort?: (a: T, b: T) => number
 }
 
 export interface Group<T> {
   key: string
+  /** Shown as a header that folds; an empty label is a table with no groups. */
   label: string
   rows: T[]
 }
 
 interface Props<T> {
+  /** Names the table, so its sort is kept while another tab is open. */
+  id: string
   columns: Column<T>[]
   groups: Group<T>[]
   rowKey: (row: T) => string
@@ -32,37 +37,94 @@ interface Props<T> {
   onMenu: (e: React.MouseEvent, row: T) => void
 }
 
+type Sort ={ label: string; desc: boolean } | null
+
+/** Each table's sort, kept for as long as the page is open: switching tabs and back keeps it. */
+const sorts = new Map<string, Sort>()
+
 /**
  * Rows in aligned columns under one header, in groups that fold: what a desktop tool lists things in.
  * A row is one line, so a column of values can be read down as easily as a row across. A control in
  * a cell (Ack, Stop) takes its own click; anywhere else on the row selects it.
+ *
+ * A header click sorts by that column, again reverses it, and a third time goes back to the order the
+ * rows came in, which is the one each panel chose for an operator. Rows sort within their group.
  */
-export default function DataTable<T>({ columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onMenu }: Props<T>) {
+export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onMenu }: Props<T>) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
+  const [sort, setSortState] = useState<Sort>(() => sorts.get(id) ?? null)
+  const setSort = (s: Sort) => {
+    sorts.set(id, s)
+    setSortState(s)
+  }
   const toggle = (key: string) =>
     setFolded((f) => {
       const next = new Set(f)
       if (!next.delete(key)) next.add(key)
       return next
     })
+  const clickHeader = (c: Column<T>) => {
+    if (!c.sort) return
+    if (sort?.label !== c.label) setSort({ label: c.label, desc: false })
+    else if (!sort.desc) setSort({ label: c.label, desc: true })
+    else setSort(null)
+  }
+  const by = sort && columns.find((c) => c.label === sort.label)?.sort
+  const order = (rows: T[]) => (by ? [...rows].sort((a, b) => (sort.desc ? by(b, a) : by(a, b))) : rows)
+
   const style = { '--cols': columns.map((c) => c.width).join(' ') } as CSSProperties
   const cellClass = (c: Column<T>) =>
     ['table__cell', c.align === 'right' && 'table__cell--right', c.primary && 'table__cell--primary', c.numeric && 'table__cell--num']
       .filter(Boolean)
       .join(' ')
 
+  const rows = (list: T[]) =>
+    order(list).map((r) => (
+      <div
+        key={rowKey(r)}
+        role="row"
+        className={['table__row', isSelected(r) && 'table__row--selected', rowClass?.(r)].filter(Boolean).join(' ')}
+        title={rowTitle?.(r)}
+        onClick={() => onSelect(r)}
+        onContextMenu={(e) => onMenu(e, r)}
+      >
+        {columns.map((c, i) => (
+          <span key={i} className={cellClass(c)} role="cell">
+            {c.cell(r)}
+          </span>
+        ))}
+      </div>
+    ))
+
   return (
     <div className="table" role="table" style={style}>
       <div className="table__head" role="row">
-        {columns.map((c, i) => (
-          <span key={i} className={`table__cell${c.align === 'right' ? ' table__cell--right' : ''}`} role="columnheader">
-            {c.label}
-          </span>
-        ))}
+        {columns.map((c, i) => {
+          const sorted = sort?.label === c.label
+          return (
+            <span
+              key={i}
+              role="columnheader"
+              aria-sort={sorted ? (sort.desc ? 'descending' : 'ascending') : undefined}
+              className={['table__cell', c.align === 'right' && 'table__cell--right', c.sort && 'table__sortable', sorted && 'table__sorted']
+                .filter(Boolean)
+                .join(' ')}
+              onClick={() => clickHeader(c)}
+            >
+              {c.label}
+              {sorted && (
+                <svg className={`table__sort${sort.desc ? ' table__sort--desc' : ''}`} width="7" height="7" viewBox="0 0 8 8" aria-hidden>
+                  <path d="M1.5 5 4 2.5 6.5 5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </span>
+          )
+        })}
       </div>
       {groups
         .filter((g) => g.rows.length)
         .map((g) => {
+          if (!g.label) return <div key={g.key} role="rowgroup">{rows(g.rows)}</div>
           const open = !folded.has(g.key)
           return (
             <div key={g.key} role="rowgroup">
@@ -73,23 +135,7 @@ export default function DataTable<T>({ columns, groups, rowKey, isSelected, rowC
                 {g.label}
                 <span className="table__group-count">{g.rows.length}</span>
               </button>
-              {open &&
-                g.rows.map((r) => (
-                  <div
-                    key={rowKey(r)}
-                    role="row"
-                    className={['table__row', isSelected(r) && 'table__row--selected', rowClass?.(r)].filter(Boolean).join(' ')}
-                    title={rowTitle?.(r)}
-                    onClick={() => onSelect(r)}
-                    onContextMenu={(e) => onMenu(e, r)}
-                  >
-                    {columns.map((c, i) => (
-                      <span key={i} className={cellClass(c)} role="cell">
-                        {c.cell(r)}
-                      </span>
-                    ))}
-                  </div>
-                ))}
+              {open && rows(g.rows)}
             </div>
           )
         })}

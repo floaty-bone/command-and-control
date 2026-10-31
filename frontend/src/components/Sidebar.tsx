@@ -103,8 +103,24 @@ export default function Sidebar({
             Ack all
           </button>
         ) : (
-          // Filtered, the count says how much is hidden, so nothing goes missing without a trace.
-          <span className="mono sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
+          <span className="sidebar__tools">
+            {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. */}
+            <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
+            {/* A tool, as in a toolbar: pressed while a zone is being drawn, and pressing it again abandons it. */}
+            {tab === 'zones' && (
+              <button
+                className="sidebar__tool"
+                aria-label="New zone"
+                aria-pressed={drawing}
+                title={drawing ? 'Cancel drawing' : 'New zone'}
+                onClick={drawing ? onCancelDraw : onNewZone}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                </svg>
+              </button>
+            )}
+          </span>
         )}
       </div>
       {searchable && (
@@ -142,9 +158,6 @@ export default function Sidebar({
               alerts={alerts}
               selectedId={selectedId}
               onSelect={onSelect}
-              drawing={drawing}
-              onNewZone={onNewZone}
-              onCancelDraw={onCancelDraw}
               onMenu={onMenu}
             />
           )}

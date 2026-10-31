@@ -28,7 +28,7 @@ export interface Component {
 export const BATTERY_WARN = 40
 export const BATTERY_FAIL = 15
 
-const RANK: Record<Health, number> = { healthy: 0, warn: 1, fail: 2, offline: 3 }
+export const HEALTH_RANK: Record<Health, number> = { healthy: 0, warn: 1, fail: 2, offline: 3 }
 
 /**
  * The asset's components, worked out from its state. The sensor warns when it has been degraded to
@@ -75,7 +75,7 @@ function sensorComponent(asset: Asset): Component {
 export const healthOf = (asset: Asset): Health =>
   asset.link === 'offline'
     ? 'offline'
-    : componentsOf(asset).reduce<Health>((w, c) => (RANK[c.health] > RANK[w] ? c.health : w), 'healthy')
+    : componentsOf(asset).reduce<Health>((w, c) => (HEALTH_RANK[c.health] > HEALTH_RANK[w] ? c.health : w), 'healthy')
 
 /** Dot class for a health, reusing the existing palette: green, amber, red, grey. */
 export const HEALTH_DOT: Record<Health, string> = { healthy: 'active', warn: 'pending', fail: 'alert', offline: 'idle' }

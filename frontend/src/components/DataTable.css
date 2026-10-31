@@ -20,6 +20,7 @@
 
 /* Stays in view while the rows scroll under it. */
 .table__head {
+  user-select: none;
   position: sticky;
   top: 0;
   z-index: 1;
@@ -29,6 +30,18 @@
   color: var(--text-tertiary);
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--separator);
+}
+
+/* A column that sorts: its header answers the pointer, and the sorted one says which way. */
+.table__sortable:hover,
+.table__sorted {
+  color: var(--text-secondary);
+}
+.table__sort {
+  flex: none;
+}
+.table__sort--desc {
+  transform: rotate(180deg);
 }
 
 .table__group {
@@ -136,4 +149,9 @@
 }
 .table__quiet {
   color: var(--text-tertiary);
+}
+
+/* A track that is probably another one, said in its row until merged or kept apart. */
+.table__hint {
+  color: var(--accent-hover);
 }

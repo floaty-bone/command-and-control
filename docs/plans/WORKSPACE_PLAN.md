@@ -55,7 +55,7 @@ are 11px regular like the header, 22 px tall; figures use tabular digits in the 
 selection is a quiet neutral fill (`--bg-selected`) instead of the accent; Stop and Ack are 16 px, quiet grey.
 Later steps carry this look to the rest of the app.
 
-### Step 2 — Tables everywhere, and sorting
+### Step 2 — Tables everywhere, and sorting ✅
 
 - Assets, Tracks and Zones move to `DataTable`. Columns per kind, for example Assets: Callsign · Kind · Activity ·
   Battery · Link, and Tracks: Name · Disposition · Platform · Quality · Age.
@@ -64,6 +64,18 @@ Later steps carry this look to the rest of the app.
 - Search keeps working and filters the table.
 
 *Done when:* every list is a table and sorts by any column.
+
+*As built:* Assets: health dot · Callsign · Kind · Health · Batt · Speed. Tracks: disposition dot · Track (with
+its flags) · Platform (or "Same as …?" in the accent) · Disposition · Seen. Zones: glyph · Zone · Kind · Inside.
+Tasks and Alerts sort too. A header click sorts ascending, again descending, a third time returns to the panel's
+own order; disposition sorts most threatening first, ages newest first. Each table keeps its sort while another
+tab is open (persisting it across reloads is step 6). The big New Zone button at the bottom is gone: a small +
+in the Zones header starts a zone and stays pressed while one is drawn, and pressing it again abandons it, as a
+toolbar tool does. `CLAUDE.md` now says why: design for the operator who uses it every day.
+
+*Verified:* in headless Chrome, each tab shows its columns; tracks sort by name ascending and descending, keep
+it after switching tabs, and return to newest-first on the third click; the Zones + starts drawing, shows
+pressed, and cancels it on a second press, with no footer button left.
 
 ### Step 3 — Panel tabs
 

@@ -1,0 +1,16 @@
+/* A track's flags beside its name, drawn as on the map: a red dot for a threat, a star for high value. */
+.flag-mark {
+  display: inline-block;
+  flex: none;
+}
+.flag-mark--threat {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.flag-mark--hvt {
+  font-size: 9px;
+  line-height: 1;
+  color: var(--text);
+}
