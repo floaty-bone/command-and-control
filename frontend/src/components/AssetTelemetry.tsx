@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { CONTINGENCY_ACTIVITY, CONTINGENCY_LABEL, drainRate, formatRuntime, POWER_LABEL, runtimeS, type Asset } from '../data/assets'
 import { HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
@@ -9,6 +9,10 @@ import EngineDial from './EngineDial'
 import FlightDisplay from './FlightDisplay'
 import { Prop, Section } from './Inspector'
 import { Compass, Meter, PowerBar, ReadingGauge, SignalBars, Sparkline } from './Telemetry'
+import VideoTile from './VideoTile'
+
+/** The widest a primary dial is drawn, with its readout beside it. */
+const DIAL_MAX_W = 150
 
 /** Height of a chart's plot, in pixels. */
 const PLOT_H = 28
@@ -33,6 +37,12 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
       {asset.telemetry && <FlightPicture asset={asset} />}
       {/* Then the engine's or motors' primary gauges, as the engine display sits beside the flight display. */}
       {asset.telemetry && <PrimaryGauges readings={asset.telemetry.readings} />}
+      {/* What its camera sees, as a ground station shows it beside the instruments. */}
+      {asset.video && (
+        <Section title="Video">
+          <VideoTile key={asset.id} video={asset.video} name={asset.callsign} />
+        </Section>
+      )}
       <Section title="Flight" tools={window}>
         <Chart label="Altitude" value={`${Math.round(asset.alt)} m`} points={series((s) => s.alt)} from={from} to={time} unit="m" />
         <Chart label="Speed" value={`${Math.round(asset.speed)} kn`} points={series((s) => s.speed)} from={from} to={time} unit="kn" />
@@ -104,13 +114,19 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
         </Section>
       )}
 
-      {/* Every reading, by system, folded until asked for: the detail an operator rarely needs. */}
+      {/* Every reading, by system; the deep detail (electrical, air data) folded until asked for. */}
       {asset.telemetry && <ReadingGroups readings={asset.telemetry.readings} />}
     </>
   )
 }
 
-/** The readings by group, in the order the vehicle sends them, each group a section folded at first. */
+/**
+ * The systems shown only on request: the deep detail an operator almost never needs. Every other
+ * group is open, so the telemetry is all there at a glance.
+ */
+const DEEP_DETAIL = new Set(['Electrical', 'Air data'])
+
+/** The readings by group, in the order the vehicle sends them; the deep detail starts folded. */
 function ReadingGroups({ readings }: { readings: Reading[] }) {
   // The primary gauges' system already has a section of its own above; its full list is its detail.
   const primary = new Set(readings.filter((r) => r.primary).map((r) => r.group))
@@ -127,7 +143,7 @@ function ReadingGroups({ readings }: { readings: Reading[] }) {
           <span className="tele__flag">{caution} caution</span>
         ) : null
         return (
-          <Section key={group} title={primary.has(group) ? `${group} detail` : group} tools={flag} closed>
+          <Section key={group} title={primary.has(group) ? `${group} detail` : group} tools={flag} closed={DEEP_DETAIL.has(group)}>
             {rows.map((r) => (
               <Prop key={r.id} label={r.name}>
                 <span className={`reading reading--${bandOf(r)}`}>
@@ -155,27 +171,24 @@ function format(r: Reading): string {
   return text.replace('-', '−')
 }
 
-/** The flight display across the panel's width, measured so its lines fall on whole pixels. */
+/** The flight display across the panel, at an instrument's proportions. */
 function FlightPicture({ asset }: { asset: Asset }) {
-  const box = useRef<HTMLDivElement>(null)
-  const width = useWidth(box)
+  if (!asset.telemetry) return null
   return (
-    <div className="tele__pfd" ref={box}>
-      {width > 0 && asset.telemetry && (
-        <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} width={width} />
-      )}
+    <div className="tele__pfd">
+      <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} />
     </div>
   )
 }
 
 /** The readings marked primary, as dials two to a row, under their system's name. */
 function PrimaryGauges({ readings }: { readings: Reading[] }) {
-  const box = useRef<HTMLDivElement>(null)
-  const width = useWidth(box)
+  const [box, width] = useWidth()
   const primary = readings.filter((r) => r.primary)
   if (!primary.length) return null
-  // Two dials to a row: the row's width less its 12px sides and the 8px gap between them.
-  const each = Math.floor((width - 24 - 8) / 2)
+  // Two dials to a row: the row's width less its 12px sides and the 8px gap between them, and no wider
+  // than a dial reads well at, so a wide panel or window doesn't stretch them.
+  const each = Math.min(DIAL_MAX_W, Math.floor((width - 24 - 8) / 2))
   return (
     <Section title={primary[0].group}>
       <div className="tele__dials" ref={box}>
@@ -207,8 +220,7 @@ function Chart({
   max?: number
   unit: string
 }) {
-  const plot = useRef<HTMLDivElement>(null)
-  const width = useWidth(plot)
+  const [plot, width] = useWidth()
   const shown = points.filter((p) => p.t >= from).map((p) => p.v)
   // The range the line spans, so its shape can be read as figures: "5,640 – 5,800 m".
   const lo = Math.min(...shown)
@@ -235,17 +247,20 @@ function Chart({
   )
 }
 
-/** An element's width in whole pixels, kept up to date as the panel is resized. */
-function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+/**
+ * An element's width in whole pixels, kept up to date as the panel is resized. Takes the element by
+ * callback ref, so a new one (a folded section opened again) is measured afresh.
+ */
+function useWidth(): [(el: HTMLElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLElement | null>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
-    const el = ref.current
     if (!el) return
     const measure = () => setWidth(Math.floor(el.clientWidth))
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [ref])
-  return width
+  }, [el])
+  return [setEl, width]
 }

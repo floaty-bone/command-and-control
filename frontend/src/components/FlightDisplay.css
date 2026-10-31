@@ -2,6 +2,12 @@
    symbols, the sky and ground muted. No colour means anything here but the instruments' own. */
 .pfd {
   display: block;
+  /* Scaled evenly to the width it has, its height following from its proportions, up to a size past
+     which a bigger display would only be bigger. */
+  width: 100%;
+  max-width: 440px;
+  height: auto;
+  margin: 0 auto;
   background: #0d0d0f;
   font-family: var(--font-sans);
   font-size: 10px;

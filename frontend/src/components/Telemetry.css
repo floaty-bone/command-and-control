@@ -249,7 +249,6 @@
 /* The flight display: edge to edge under the tabs, its own dark field closed by a hairline. */
 .tele__pfd {
   flex: none;
-  min-height: 172px;
   background: #0d0d0f;
   border-bottom: 1px solid var(--separator);
 }
@@ -260,6 +259,7 @@
 .tele__dials {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  justify-items: start;
   gap: var(--s2);
   padding: 6px var(--s3) 4px var(--s3);
 }

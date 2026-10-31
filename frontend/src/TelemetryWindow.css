@@ -1,5 +1,7 @@
 /* A telemetry window: the inspector filling the window, in the side panels' grey. */
 .telewin {
+  /* The video under the instruments sizes from the panel's width, which here is the window's. */
+  --right: 100vw;
   height: 100vh;
   display: flex;
   flex-direction: column;

@@ -10,10 +10,15 @@ interface Props {
   alt: number
   /** Degrees from north. */
   heading: number
-  width: number
 }
 
-const HEIGHT = 172
+/**
+ * The display is drawn at one size and scaled evenly to the width it is given, so it keeps an
+ * instrument's proportions however wide the panel or window is: the attitude indicator about as tall as
+ * it is wide, as on a 737's display, never stretched.
+ */
+const WIDTH = 264
+const HEIGHT = 192
 const SPEED_W = 40
 const ALT_W = 46
 const VSI_W = 12
@@ -35,7 +40,8 @@ const VSI_MAX = 10
  * heading along the bottom. White symbols on a dark field; the sky and ground muted, so the picture is
  * read rather than noticed.
  */
-export default function FlightDisplay({ attitude, speed, alt, heading, width }: Props) {
+export default function FlightDisplay({ attitude, speed, alt, heading }: Props) {
+  const width = WIDTH
   const id = useId().replace(/:/g, '')
   const adiX = SPEED_W + GAP
   const adiW = width - SPEED_W - ALT_W - VSI_W - GAP * 3
@@ -47,7 +53,7 @@ export default function FlightDisplay({ attitude, speed, alt, heading, width }: 
   const hdgY = HEIGHT - HDG_H
 
   return (
-    <svg className="pfd" width={width} height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} aria-label="Flight display">
+    <svg className="pfd" viewBox={`0 0 ${width} ${HEIGHT}`} aria-label="Flight display">
       <defs>
         <clipPath id={`${id}-adi`}>
           <rect x={adiX} y={TOP} width={adiW} height={adiH} rx="3" />
