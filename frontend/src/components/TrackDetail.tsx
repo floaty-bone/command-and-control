@@ -8,6 +8,7 @@ import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
+import './FlagMark.css'
 
 interface Props {
   track: Track
@@ -70,18 +71,20 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
       {!!t.media?.length && <Stills stills={t.media} time={time} />}
 
       <Section title="Classification">
+        {/* The map's own symbols as a tool strip: the one it is in its colour and framed, the others grey. */}
         <Prop label="Disposition">
-          <span className="segmented" role="group" aria-label="Classify track">
+          <span className="disp-strip" role="radiogroup" aria-label="Classify track">
             {CLASSIFY_OPTIONS.map((d) => (
               <button
                 key={d}
-                className="btn"
+                className="disp-strip__item"
+                role="radio"
                 aria-label={DISPOSITION_LABEL[d]}
                 title={DISPOSITION_LABEL[d]}
-                aria-pressed={t.disposition === d}
+                aria-checked={t.disposition === d}
                 onClick={() => onClassify(d)}
               >
-                <FrameIcon disposition={d} />
+                <FrameIcon disposition={d} muted={t.disposition !== d} />
               </button>
             ))}
           </span>
@@ -91,27 +94,19 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         <Prop label="Classified" tone={t.decisions.disposition ? undefined : 'quiet'}>
           {t.decisions.disposition ? decidedText(t.decisions.disposition, time) : 'Not yet'}
         </Prop>
-        <Prop label="Flags">
-          {TRACK_FLAGS.map((f) => (
-            <button
-              key={f}
-              className={`btn prop-button flag-toggle flag-toggle--${f}`}
-              aria-pressed={t[f]}
-              title={FLAG_LABEL[f]}
-              onClick={() => onFlag(f, !t[f])}
-            >
-              {FLAG_LABEL[f]}
-            </button>
-          ))}
-        </Prop>
-        {/* A flag that's on says who raised it; one that's off has nothing to account for. */}
+        {/* An on/off property as a checkbox. One that's on shows the mark it puts in the tables, and
+            says who raised it; one that's off has nothing to account for. */}
         {TRACK_FLAGS.map((f) => {
           const d = t.decisions[f]
-          return t[f] && d ? (
+          return (
             <Prop key={f} label={FLAG_LABEL[f]}>
-              {decidedText(d, time)}
+              <label className="check">
+                <input type="checkbox" aria-label={FLAG_LABEL[f]} checked={t[f]} onChange={(e) => onFlag(f, e.target.checked)} />
+                {t[f] && (f === 'threat' ? <span className="flag-mark flag-mark--threat" /> : <span className="flag-mark flag-mark--hvt">★</span>)}
+                {t[f] && d && <span className="prop-meta">{decidedText(d, time)}</span>}
+              </label>
             </Prop>
-          ) : null
+          )
         })}
       </Section>
 

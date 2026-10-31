@@ -129,6 +129,9 @@ row-sized buttons, pick rows for lists. No monospace anywhere; figures use tabul
 - Track: a likely merge as a strip under the header (Merge in it); Classification (the disposition frames as a
   compact segmented row, Threat and High value as row toggles, who decided), Kinematics, Tracking, Includes
   (Split per member), Merge with, Investigate and Engage as pick rows.
+- Then, at the user's choice among alternatives: the disposition is a tool strip of the map's own symbols, grey
+  outlines with the chosen one in its colour and framed (`FrameIcon muted`), and Threat and High value are a
+  checkbox row each, with the table's mark and who raised it once on.
 - Zone: Name and Kind edited in place in the grid, Shape and Area; Inside and Alerts as pick rows. Delete Zone
   is gone: a trash tool in the header, or the Delete key, asks once in a strip under the header, where Enter
   deletes and Esc keeps it.

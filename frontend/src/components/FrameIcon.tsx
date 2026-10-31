@@ -20,14 +20,15 @@ const SHAPE = {
   quatrefoil: <path d={QUATREFOIL} />,
 }
 
-export default function FrameIcon({ disposition }: { disposition: Disposition }) {
+/** `muted` draws the outline alone in grey: a choice not taken, beside the one that is. */
+export default function FrameIcon({ disposition, muted }: { disposition: Disposition; muted?: boolean }) {
   const color = DISPOSITION_VAR[disposition]
   return (
     <svg
       className="frame-icon"
       viewBox="-8 -8 16 16"
       aria-hidden="true"
-      style={{ stroke: color, fill: `color-mix(in srgb, ${color} 18%, transparent)` }}
+      style={muted ? { stroke: 'var(--text-tertiary)', fill: 'none' } : { stroke: color, fill: `color-mix(in srgb, ${color} 18%, transparent)` }}
     >
       {SHAPE[FRAME[disposition]]}
     </svg>
