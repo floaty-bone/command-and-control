@@ -5,20 +5,24 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use c2_node::mcu::wire::{self, Contingency, Frame, Message, Mode, Reader, Vec3};
 use c2_node::mcu::log::ControllerLog;
+use c2_node::mcu::wire::{self, Contingency, Frame, Message, Mode, Reader, Vec3};
 use c2_node::mcu::{Home, Mcu, link};
 use c2_node::node::Node;
 use c2_node::pb::client_message::Body as Request;
 use c2_node::pb::{
-    Aliases, ClientRole, ContingencyAction, Entity, HealthStatus, Ontology, Position, PublishEntity,
-    ResumeMission, SendSetpoint, SetContingency, SetpointMode, Template,
+    Aliases, ClientRole, ContingencyAction, Entity, HealthStatus, Ontology, Position,
+    PublishEntity, ResumeMission, SendSetpoint, SetContingency, SetpointMode, Template,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
-const HOME: Home = Home { lat: 31.0536, lon: -7.9018, alt: 5000.0 };
+const HOME: Home = Home {
+    lat: 31.0536,
+    lon: -7.9018,
+    alt: 5000.0,
+};
 
 /// What the stand-in flight controller heard, as it heard it.
 type Heard = mpsc::UnboundedReceiver<Message>;
@@ -56,8 +60,16 @@ async fn flight_controller(
             mode: Mode::Hold,
             contingency,
             armed: Contingency::Return,
-            position: Vec3 { e: 100.0, n: 0.0, u: 300.0 },
-            velocity: Vec3 { e: 3.0, n: 4.0, u: 0.0 },
+            position: Vec3 {
+                e: 100.0,
+                n: 0.0,
+                u: 300.0,
+            },
+            velocity: Vec3 {
+                e: 3.0,
+                n: 4.0,
+                u: 0.0,
+            },
             heading_deg: 90.0,
             battery_pct: 61,
             last_seq: 0,
@@ -66,7 +78,10 @@ async fn flight_controller(
         let mut messages = vec![Message::State(state)];
         if let Some(v) = vehicle {
             if tick % 25 == 1 {
-                messages.push(Message::Identity(wire::Identity { vehicle: wire::name(v), board: wire::name("pc") }));
+                messages.push(Message::Identity(wire::Identity {
+                    vehicle: wire::name(v),
+                    board: wire::name("pc"),
+                }));
             }
             if tick % 2 == 0 {
                 messages.push(Message::ControllerReport(wire::ControllerReport {
@@ -81,7 +96,15 @@ async fn flight_controller(
         }
         for message in messages {
             seq += 1;
-            if wr.write_all(&wire::encode(&Frame { session: 7, seq, message })).await.is_err() {
+            if wr
+                .write_all(&wire::encode(&Frame {
+                    session: 7,
+                    seq,
+                    message,
+                }))
+                .await
+                .is_err()
+            {
                 return;
             }
         }
@@ -111,15 +134,33 @@ async fn node_flying_firmware(
     let asset = Entity {
         entity_id: "a2".into(),
         is_live: true,
-        ontology: Some(Ontology { template: Template::Asset as i32, ..Default::default() }),
-        aliases: Some(Aliases { name: "BRAVO-2".into() }),
+        ontology: Some(Ontology {
+            template: Template::Asset as i32,
+            ..Default::default()
+        }),
+        aliases: Some(Aliases {
+            name: "BRAVO-2".into(),
+        }),
         ..Default::default()
     };
-    node.apply(ClientRole::Workload, "asset-1/sim", Request::PublishEntity(PublishEntity { entity: Some(asset) }))
+    node.apply(
+        ClientRole::Workload,
+        "asset-1/sim",
+        Request::PublishEntity(PublishEntity {
+            entity: Some(asset),
+        }),
+    )
+    .await
+    .unwrap();
+    link::spawn(
+        node.clone(),
+        format!("tcp:{addr}").parse().unwrap(),
+        commands,
+    );
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
         .await
+        .unwrap()
         .unwrap();
-    link::spawn(node.clone(), format!("tcp:{addr}").parse().unwrap(), commands);
-    let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(flight_controller(socket, contingency, vehicle, tx));
     (node, rx, listener)
@@ -135,13 +176,19 @@ async fn until(node: &Node, ok: impl Fn(&Entity) -> bool) -> Entity {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("the asset never got there: {:?}", node.state.lock().await.store.get("a2"));
+    panic!(
+        "the asset never got there: {:?}",
+        node.state.lock().await.store.get("a2")
+    );
 }
 
 /// The next message heard that isn't a heartbeat.
 async fn next_order(heard: &mut Heard) -> Message {
     loop {
-        let m = tokio::time::timeout(Duration::from_secs(2), heard.recv()).await.expect("an order in time").unwrap();
+        let m = tokio::time::timeout(Duration::from_secs(2), heard.recv())
+            .await
+            .expect("an order in time")
+            .unwrap();
         if !matches!(m, Message::Heartbeat { .. }) {
             return m;
         }
@@ -152,7 +199,11 @@ fn setpoint(alt: f64) -> Request {
     Request::SendSetpoint(SendSetpoint {
         entity_id: "a2".into(),
         mode: SetpointMode::Position as i32,
-        position: Some(Position { lat_deg: 31.06, lon_deg: -7.90, alt_hae_m: alt }),
+        position: Some(Position {
+            lat_deg: 31.06,
+            lon_deg: -7.90,
+            alt_hae_m: alt,
+        }),
         speed_limit_mps: 12.0,
         valid_for_ms: 1000,
         ..Default::default()
@@ -167,14 +218,24 @@ async fn the_asset_carries_what_the_flight_controller_reports() {
     assert!((p.alt_hae_m - 5300.0).abs() < 1e-3);
     assert!(p.lon_deg > HOME.lon, "100 m east of home");
     assert_eq!(e.power_state.unwrap().percent_remaining, 61.0);
-    assert_eq!(e.aliases.unwrap().name, "BRAVO-2", "the owner's components stay");
-    assert_eq!(e.provenance.unwrap().integration_name, "asset-1/sim", "and so does its owner");
+    assert_eq!(
+        e.aliases.unwrap().name,
+        "BRAVO-2",
+        "the owner's components stay"
+    );
+    assert_eq!(
+        e.provenance.unwrap().integration_name,
+        "asset-1/sim",
+        "and so does its owner"
+    );
 
     // The heartbeat runs at 10 Hz.
     let start = tokio::time::Instant::now();
     let mut beats = 0;
     while start.elapsed() < Duration::from_millis(1000) {
-        if let Ok(Some(Message::Heartbeat { .. })) = tokio::time::timeout(Duration::from_millis(200), heard.recv()).await {
+        if let Ok(Some(Message::Heartbeat { .. })) =
+            tokio::time::timeout(Duration::from_millis(200), heard.recv()).await
+        {
             beats += 1;
         }
     }
@@ -186,52 +247,109 @@ async fn setpoints_are_checked_then_sent() {
     let (node, mut heard, _l) = node_flying(Contingency::None).await;
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
 
-    let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5600.0)).await.unwrap_err();
+    let why = node
+        .apply(ClientRole::Workload, "asset-1/sim", setpoint(5600.0))
+        .await
+        .unwrap_err();
     assert!(why.contains("600 m above home"), "{why}");
-    node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap();
+    node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0))
+        .await
+        .unwrap();
     // The refused one never went down the wire: the first order heard is the good one.
-    let Message::Setpoint(sp) = next_order(&mut heard).await else { panic!("not a setpoint") };
+    let Message::Setpoint(sp) = next_order(&mut heard).await else {
+        panic!("not a setpoint")
+    };
     assert_eq!(sp.mode, Mode::Position);
     assert!((sp.position.u - 100.0).abs() < 1e-3);
 
     // Only workloads plan; only operators arm and resume.
-    assert!(node.apply(ClientRole::Operator, "asset-1/browser", setpoint(5100.0)).await.is_err());
-    let arm = Request::SetContingency(SetContingency { entity_id: "a2".into(), action: ContingencyAction::Loiter as i32 });
-    assert!(node.apply(ClientRole::Workload, "asset-1/sim", arm.clone()).await.is_err());
-    node.apply(ClientRole::Operator, "asset-1/browser", arm).await.unwrap();
-    assert_eq!(next_order(&mut heard).await, Message::ArmContingency(Contingency::Loiter));
-    let resume = Request::ResumeMission(ResumeMission { entity_id: "a2".into() });
-    assert_eq!(node.apply(ClientRole::Operator, "asset-1/browser", resume).await.unwrap_err(), "Not flying a contingency");
+    assert!(
+        node.apply(ClientRole::Operator, "asset-1/browser", setpoint(5100.0))
+            .await
+            .is_err()
+    );
+    let arm = Request::SetContingency(SetContingency {
+        entity_id: "a2".into(),
+        action: ContingencyAction::Loiter as i32,
+    });
+    assert!(
+        node.apply(ClientRole::Workload, "asset-1/sim", arm.clone())
+            .await
+            .is_err()
+    );
+    node.apply(ClientRole::Operator, "asset-1/browser", arm)
+        .await
+        .unwrap();
+    assert_eq!(
+        next_order(&mut heard).await,
+        Message::ArmContingency(Contingency::Loiter)
+    );
+    let resume = Request::ResumeMission(ResumeMission {
+        entity_id: "a2".into(),
+    });
+    assert_eq!(
+        node.apply(ClientRole::Operator, "asset-1/browser", resume)
+            .await
+            .unwrap_err(),
+        "Not flying a contingency"
+    );
 
-    let other = Request::SendSetpoint(SendSetpoint { entity_id: "a1".into(), ..Default::default() });
-    assert_eq!(node.apply(ClientRole::Workload, "asset-1/sim", other).await.unwrap_err(), "Not flown by a flight controller");
+    let other = Request::SendSetpoint(SendSetpoint {
+        entity_id: "a1".into(),
+        ..Default::default()
+    });
+    assert_eq!(
+        node.apply(ClientRole::Workload, "asset-1/sim", other)
+            .await
+            .unwrap_err(),
+        "Not flown by a flight controller"
+    );
 }
 
 #[tokio::test]
 async fn in_a_contingency_only_resume_gets_through() {
     let (node, mut heard, _l) = node_flying(Contingency::Return).await;
     let e = until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
-    assert_eq!(e.autopilot.unwrap().contingency(), ContingencyAction::Return);
+    assert_eq!(
+        e.autopilot.unwrap().contingency(),
+        ContingencyAction::Return
+    );
     let health = e.health.unwrap();
     assert_eq!(health.status(), HealthStatus::Warn);
     assert!(health.components.iter().any(|c| c.message == "Contingency"));
 
-    let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
+    let why = node
+        .apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0))
+        .await
+        .unwrap_err();
     assert_eq!(why, "Contingency active: resume first");
     // Nor does an order.
     let order = Request::CreateTask(c2_node::pb::CreateTask {
         task_id: String::new(),
         deliver_before: None,
+        parent_task_id: String::new(),
+        team_id: String::new(),
         assignee_id: "a2".into(),
         spec: Some(c2_node::pb::TaskSpec {
-            spec: Some(c2_node::pb::task_spec::Spec::ReturnToBase(Default::default())),
+            spec: Some(c2_node::pb::task_spec::Spec::ReturnToBase(
+                Default::default(),
+            )),
         }),
     });
-    let why = node.apply(ClientRole::Operator, "asset-1/browser", order).await.unwrap_err();
-    assert_eq!(why, "Contingency active: resume first");
-    node.apply(ClientRole::Operator, "asset-1/browser", Request::ResumeMission(ResumeMission { entity_id: "a2".into() }))
+    let why = node
+        .apply(ClientRole::Operator, "asset-1/browser", order)
         .await
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(why, "Contingency active: resume first");
+    node.apply(
+        ClientRole::Operator,
+        "asset-1/browser",
+        Request::ResumeMission(ResumeMission {
+            entity_id: "a2".into(),
+        }),
+    )
+    .await
+    .unwrap();
     assert_eq!(next_order(&mut heard).await, Message::Resume);
 }
 
@@ -241,14 +359,23 @@ async fn losing_the_flight_controller_shows_and_the_link_comes_back() {
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
     // The stand-in hangs up.
     drop(heard);
-    let e = until(&node, |e| e.autopilot.as_ref().is_some_and(|a| !a.connected)).await;
+    let e = until(&node, |e| {
+        e.autopilot.as_ref().is_some_and(|a| !a.connected)
+    })
+    .await;
     assert_eq!(e.health.unwrap().status(), HealthStatus::Fail);
     assert!(e.location.is_some(), "the last position stays");
-    let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
+    let why = node
+        .apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0))
+        .await
+        .unwrap_err();
     assert_eq!(why, "No contact with the flight controller");
 
     // The node dials again by itself.
-    let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
     let (tx, _rx) = mpsc::unbounded_channel();
     tokio::spawn(flight_controller(socket, Contingency::None, None, tx));
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
@@ -259,11 +386,19 @@ async fn the_controllers_reports_are_logged() {
     let dir = std::env::temp_dir().join(format!("c2-mcu-log-{}", std::process::id()));
     let path = dir.join("mcu-a2.csv");
     let _ = std::fs::remove_dir_all(&dir);
-    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("quadcopter"), Some("quadcopter"), Some(&path)).await;
+    let (node, _heard, _l) = node_flying_firmware(
+        Contingency::None,
+        Some("quadcopter"),
+        Some("quadcopter"),
+        Some(&path),
+    )
+    .await;
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
     tokio::time::sleep(Duration::from_millis(1000)).await;
     // The right firmware: orders go through.
-    node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap();
+    node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0))
+        .await
+        .unwrap();
 
     let text = std::fs::read_to_string(&path).unwrap();
     let mut lines = text.lines();
@@ -279,14 +414,30 @@ async fn the_controllers_reports_are_logged() {
 
 #[tokio::test]
 async fn another_vehicles_firmware_is_refused() {
-    let (node, mut heard, _l) = node_flying_firmware(Contingency::None, Some("quadcopter"), Some("helicopter"), None).await;
+    let (node, mut heard, _l) = node_flying_firmware(
+        Contingency::None,
+        Some("quadcopter"),
+        Some("helicopter"),
+        None,
+    )
+    .await;
     let e = until(&node, |e| {
-        e.health.as_ref().is_some_and(|h| h.components.iter().any(|c| c.message == "Firmware for helicopter"))
+        e.health.as_ref().is_some_and(|h| {
+            h.components
+                .iter()
+                .any(|c| c.message == "Firmware for helicopter")
+        })
     })
     .await;
     assert_eq!(e.health.unwrap().status(), HealthStatus::Fail);
-    let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
-    assert_eq!(why, "The flight controller runs firmware for helicopter, not quadcopter");
+    let why = node
+        .apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        "The flight controller runs firmware for helicopter, not quadcopter"
+    );
     // The heartbeat goes on, so it doesn't fly a contingency on top; nothing else is sent.
     let mut beats = 0;
     while let Ok(Some(m)) = tokio::time::timeout(Duration::from_millis(500), heard.recv()).await {
@@ -301,8 +452,15 @@ async fn another_vehicles_firmware_is_refused() {
 
 #[tokio::test]
 async fn nothing_but_the_heartbeat_until_the_firmware_says_what_it_is() {
-    let (node, _heard, _l) = node_flying_firmware(Contingency::None, Some("quadcopter"), None, None).await;
+    let (node, _heard, _l) =
+        node_flying_firmware(Contingency::None, Some("quadcopter"), None, None).await;
     until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
-    let why = node.apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0)).await.unwrap_err();
-    assert_eq!(why, "The flight controller hasn't said which firmware it runs yet");
+    let why = node
+        .apply(ClientRole::Workload, "asset-1/sim", setpoint(5100.0))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        "The flight controller hasn't said which firmware it runs yet"
+    );
 }

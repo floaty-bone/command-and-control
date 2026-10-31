@@ -205,8 +205,10 @@ async fn orders_reach_the_agent_and_stale_updates_are_refused() {
 
     let id = op
         .request(Body::CreateTask(CreateTask {
-        task_id: String::new(),
-        deliver_before: None,
+            task_id: String::new(),
+            deliver_before: None,
+            parent_task_id: String::new(),
+            team_id: String::new(),
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -260,8 +262,10 @@ async fn workloads_cannot_give_orders_or_acknowledge() {
     let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
     let order = sim
         .request(Body::CreateTask(CreateTask {
-        task_id: String::new(),
-        deliver_before: None,
+            task_id: String::new(),
+            deliver_before: None,
+            parent_task_id: String::new(),
+            team_id: String::new(),
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -461,8 +465,14 @@ async fn a_picture_put_over_the_api_is_served_by_its_hash() {
     assert_eq!(id, c2_node::objects::id_of(&jpeg));
 
     let (head, body) = http_get(addr, &format!("/objects/{id}")).await;
-    assert!(head.starts_with("HTTP/1.0 200") || head.starts_with("HTTP/1.1 200"), "{head}");
-    assert!(head.to_lowercase().contains("content-type: image/jpeg"), "{head}");
+    assert!(
+        head.starts_with("HTTP/1.0 200") || head.starts_with("HTTP/1.1 200"),
+        "{head}"
+    );
+    assert!(
+        head.to_lowercase().contains("content-type: image/jpeg"),
+        "{head}"
+    );
     assert_eq!(body, jpeg);
 
     let (head, _) = http_get(addr, &format!("/objects/{}", "0".repeat(64))).await;

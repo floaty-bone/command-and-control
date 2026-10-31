@@ -1,5 +1,7 @@
 import type { Asset } from '../data/assets'
-import { isActive, statusLabel, TASK_DEFS, whoOf, type Task, type TaskStatus } from '../data/tasks'
+import { isActive, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
+import type { TeamOrder } from '../data/teamOrders'
+import type { Team } from '../data/teams'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
@@ -25,6 +27,9 @@ const distance = (metres: number) =>
 
 interface Props {
   tasks: Task[]
+  /** Orders given to teams: each a row over its members' shares. */
+  teamOrders: TeamOrder[]
+  teams: Team[]
   assets: Asset[]
   selectedId: string | null
   onSelect: (id: string) => void
@@ -33,7 +38,10 @@ interface Props {
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
 }
 
-export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop, onMenu }: Props) {
+/** A row: an order to one asset, or a team's order with its shares under it. */
+type Row = { task: Task } | { order: TeamOrder }
+
+export default function TaskPanel({ tasks, teamOrders, teams, assets, selectedId, onSelect, onStop, onMenu }: Props) {
   if (!tasks.length) {
     return <p className="sidebar__empty">Select an asset, then New Task.</p>
   }
@@ -42,67 +50,91 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
   const newest = [...tasks].reverse()
 
   const callsign = (t: Task) => assets.find((a) => a.id === t.assetId)?.callsign ?? '—'
+  const teamName = (o: TeamOrder) => teams.find((t) => t.id === o.teamId)?.name ?? 'Team'
   const status = (t: Task) => (t.error ? t.error.message : statusLabel(t))
-  const columns: Column<Task>[] = [
-    { label: 'ID', width: '30px', numeric: true, cell: (t) => t.name.replace(/^TASK-/, '') || '—', sort: (a, b) => byText(a.name, b.name) },
-    { label: 'Order', width: 'minmax(0, 0.8fr)', primary: true, cell: (t) => <span>{TASK_DEFS[t.spec.type].label}</span>, sort: (a, b) => byText(TASK_DEFS[a.spec.type].label, TASK_DEFS[b.spec.type].label) },
-    { label: 'Asset', width: '62px', cell: (t) => <span>{callsign(t)}</span>, sort: (a, b) => byText(callsign(a), callsign(b)) },
-    { label: 'By', width: '40px', cell: (t) => <span>{whoOf(t.by)}</span>, sort: (a, b) => byText(whoOf(a.by), whoOf(b.by)) },
+  const statusOf = (r: Row) => ('task' in r ? status(r.task) : (r.order.why ?? TASK_STATUS_LABEL[r.order.status]))
+  const stateOf = (r: Row) => ('task' in r ? r.task.status : r.order.status)
+  const nameOf = (r: Row) => ('task' in r ? r.task.name : r.order.shares[0].name)
+  const whoOfRow = (r: Row) => whoOf('task' in r ? r.task.by : r.order.by)
+  const typeOf = (r: Row) => ('task' in r ? r.task.spec.type : r.order.type)
+  const assigned = (r: Row) => ('task' in r ? callsign(r.task) : teamName(r.order))
+  const live = (r: Row) => isActive({ status: stateOf(r) } as Task)
+  const selected = (r: Row) => ('task' in r ? r.task.assetId === selectedId : r.order.teamId === selectedId)
+  const remaining = (r: Row) => ('task' in r ? r.task.remainingM : null)
+  const stoppable = (r: Row) => ('task' in r ? !r.task.cancelRequested : r.order.shares.some((t) => isActive(t) && !t.cancelRequested))
+  const columns: Column<Row>[] = [
+    // A team order has no number of its own: its shares, under it, have theirs. It sorts by its first.
+    { label: 'ID', width: '30px', numeric: true, cell: (r) => ('task' in r ? nameOf(r).replace(/^TASK-/, '') || '—' : ''), sort: (a, b) => byText(nameOf(a), nameOf(b)) },
+    { label: 'Order', width: 'minmax(0, 0.9fr)', primary: true, cell: (r) => <span>{TASK_DEFS[typeOf(r)].label}</span>, sort: (a, b) => byText(TASK_DEFS[typeOf(a)].label, TASK_DEFS[typeOf(b)].label) },
+    { label: 'Asset', width: '62px', cell: (r) => <span>{assigned(r)}</span>, sort: (a, b) => byText(assigned(a), assigned(b)) },
+    { label: 'By', width: '40px', cell: (r) => <span>{whoOfRow(r)}</span>, sort: (a, b) => byText(whoOfRow(a), whoOfRow(b)) },
     {
       label: 'Status',
-      width: 'minmax(0, 1.2fr)',
-      cell: (t) => {
-        const tone = t.error ? (t.error.code === 'cancelled' ? 'quiet' : 'warn') : null
+      width: 'minmax(0, 1.1fr)',
+      cell: (r) => {
+        const failed = 'task' in r ? r.task.error : r.order.why ? { code: r.order.status } : null
+        const tone = failed ? (failed.code === 'cancelled' ? 'quiet' : 'warn') : null
         return (
           <>
-            <span className={`dot dot--${DOT[t.status]}`} />
-            <span className={tone ? `table__${tone}` : undefined}>{status(t)}</span>
+            <span className={`dot dot--${DOT[stateOf(r)]}`} />
+            <span className={tone ? `table__${tone}` : undefined}>{statusOf(r)}</span>
           </>
         )
       },
-      sort: (a, b) => byText(status(a), status(b)),
+      sort: (a, b) => byText(statusOf(a), statusOf(b)),
     },
     {
       label: 'Left',
       width: '46px',
       align: 'right',
       numeric: true,
-      cell: (t) => {
-        if (!isActive(t)) return null
+      cell: (r) => {
+        if (!live(r)) return null
         // Offered on the selected row only, and not while a stop is already awaiting the asset's answer.
-        if (!t.cancelRequested && t.assetId === selectedId) {
+        if (stoppable(r) && selected(r)) {
           return (
             <button
               className="btn table__action"
               onClick={(e) => {
                 e.stopPropagation()
-                onStop(t.assetId)
+                onStop('task' in r ? r.task.assetId : r.order.teamId)
               }}
             >
               Stop
             </button>
           )
         }
-        return t.progress !== undefined ? `${Math.round(t.progress * 100)}%` : t.remainingM !== null ? distance(t.remainingM) : null
+        const progress = 'task' in r ? r.task.progress : r.order.progress
+        const m = remaining(r)
+        return progress !== undefined ? `${Math.round(progress * 100)}%` : m !== null ? distance(m) : null
       },
-      sort: (a, b) => (a.remainingM ?? Infinity) - (b.remainingM ?? Infinity),
+      sort: (a, b) => (remaining(a) ?? Infinity) - (remaining(b) ?? Infinity),
     },
   ]
+
+  // A team's order stands where its newest share would, its shares under it; the rest are rows of their own.
+  const shown = new Set(tasks.map((t) => t.id))
+  const orders = teamOrders.filter((o) => o.shares.some((t) => shown.has(t.id)))
+  const rows: Row[] = [...orders.map((order) => ({ order })), ...newest.filter((t) => !t.parentId).map((task) => ({ task }))]
+  const latest = (r: Row) => ('task' in r ? r.task : r.order.shares[r.order.shares.length - 1])
+  const byNewest = (a: Row, b: Row) => newest.indexOf(latest(a)) - newest.indexOf(latest(b))
+  const idOf = (r: Row) => ('task' in r ? r.task.id : r.order.id)
 
   return (
     <DataTable
       id="tasks"
       columns={columns}
       groups={[
-        { key: 'active', label: 'Active', rows: newest.filter(isActive) },
-        { key: 'recent', label: 'Recent', rows: newest.filter((t) => !isActive(t)).slice(0, HISTORY) },
+        { key: 'active', label: 'Active', rows: rows.filter(live).sort(byNewest) },
+        { key: 'recent', label: 'Recent', rows: rows.filter((r) => !live(r)).sort(byNewest).slice(0, HISTORY) },
       ]}
-      rowKey={(t) => t.id}
-      isSelected={(t) => t.assetId === selectedId}
-      rowClass={(t) => !isActive(t) && 'row--stale'}
-      rowTitle={(t) => t.error?.message}
-      onSelect={(t) => onSelect(t.assetId)}
-      onMenu={(e, t) => onMenu(e, { type: 'task', id: t.id })}
+      rowKey={idOf}
+      childrenOf={(r) => ('order' in r ? r.order.shares.map((task) => ({ task })) : null)}
+      isSelected={selected}
+      rowClass={(r) => !live(r) && 'row--stale'}
+      rowTitle={(r) => ('task' in r ? r.task.error?.message : r.order.why)}
+      onSelect={(r) => onSelect('task' in r ? r.task.assetId : r.order.teamId)}
+      onMenu={(e, r) => onMenu(e, 'task' in r ? { type: 'task', id: r.task.id } : { type: 'team', id: r.order.teamId })}
     />
   )
 }

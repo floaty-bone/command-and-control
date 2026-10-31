@@ -105,6 +105,9 @@ message CreateTask {
   string task_id = 3;
   // When the order stops being worth delivering. Unset, the asset's node sets it by order type.
   google.protobuf.Timestamp deliver_before = 4;
+  // For one member's share of an order to a team: the team's order, as Task.parent_task_id, and the team.
+  string parent_task_id = 5;
+  string team_id = 6;
 }
 
 // Ask the assignee to stop. It may accept or refuse, and answers through UpdateTask.

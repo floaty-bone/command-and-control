@@ -115,7 +115,7 @@ demo's untouched): HAWK made on ops-1 from BRAVO-2, named in place, GOLF-7 added
 members on ops-2; ECHO-5 added from its menu, and the team reads "1 warning" with ECHO-5's battery and sensor in
 its panel; a search for `hawk` lists the team; disbanding it on ops-2 takes it off ops-1.
 
-### Step 4 — Orders to a team (T12, T13)
+### Step 4 — Orders to a team (T12, T13) ✅
 
 - An order to a team becomes one parent task with a child task per member (`parent_task_id`). The parent's status
   rolls up from its children: running while any runs, done when all are, failed with the reason of the one that
@@ -127,6 +127,30 @@ its panel; a search for `hawk` lists the team; disbanding it on ops-2 takes it o
 
 *Done when:* "Hawk, search zone AO" splits AO between the two members, each flying its own lanes, and the parent
 finishes when both have.
+
+*As built:* a team's order is its shares: one ordinary order per member, each carrying the team order's id
+(`Task.parent_task_id`, set from `CreateTask`) and the team (`team_id`). The node keeps both whatever the agent
+reports, and an order held for an unreachable node keeps them when resent. There is no record for the team order
+itself: every node holds the shares, so every operator reads the same team order from them (`data/teamOrders.ts`,
+`teamOrders`, `rollUp`). It runs while any share runs, is complete when all are, and fails with the reason of the
+share that failed, said with whose it was. The browser splits the work (`splitOrder`). A search gives each member
+an equal north–south strip of the zone (`Search.lane` of `lanes`, the southernmost member the southern strip),
+which the simulator's `searchRoute` sweeps. An orbit puts everyone on one ring wide enough for all, each a
+fraction of a lap apart (`Orbit.phase_deg`), flown at a pace the slowest can keep (`lap_s`); the simulator speeds
+each member up when it is behind its place and slows it when ahead. A move-to spreads them 300 m round the point.
+Members that can't take the order (not in their catalog, can't reach the track, too low on power) are left out,
+and the operator is told which and why. Engage is not offered to a team: it is confirmed asset by asset. In the
+browser, a team's panel has the same order matrix as an asset's (what any member can do), then its order: status,
+who gave it, progress, and each member's share ("Strip 1 of 2 · Executing"), with Stop stopping every share. Its
+right-click menu has the orders and Stop too. The Tasks table lists a team's order as one row, its shares folded
+under it.
+
+*Verified:* node tests (134, with a share keeping its team order whatever the agent reports); `npm run sim:team`
+(new) against a test mesh: a team of BRAVO-2 and GOLF-7 searches AO in two strips (31.0350–31.0525° and
+31.0525–31.0700°), each member inside its own strip in all 114 looks, and the team order completes when both shares
+have; then orbits AO's centre at 204 s a lap, the two drawing from 126° to 180° apart within one lap. In headless
+Chrome: HAWK (BRAVO-2, GOLF-7, DELTA-4) told to search AO leaves DELTA-4 out ("Can't search"), the panel shows
+"Strip 1 of 2 · Executing" and "Strip 2 of 2", and the Tasks table shows the team's row over its two shares.
 
 ### Step 5 — Orders for later (T14)
 

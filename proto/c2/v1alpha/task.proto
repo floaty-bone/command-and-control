@@ -36,6 +36,11 @@ message Task {
   // What happened to it and who did it, oldest first. Written only by the node that owns the
   // order; what an agent sends here is ignored.
   repeated TaskLogEntry history = 16;
+  // Set on each member's share of an order given to a team: the order they are all part of. The
+  // team's order is no record of its own; it is read from its children, which every node holds.
+  string parent_task_id = 17;
+  // The team the order was given to, with parent_task_id.
+  string team_id = 18;
 }
 
 // One entry in an order's history.
@@ -86,6 +91,11 @@ message Hold {}
 message Orbit {
   LatLon center = 1;
   double radius_m = 2;
+  // For a team member: where on the ring to keep, in degrees clockwise from north at the start of
+  // each lap, so the members fly evenly spaced. Used with lap_s.
+  double phase_deg = 3;
+  // How long one lap takes, the same for every member; 0 to fly the ring at its own pace.
+  uint32 lap_s = 4;
 }
 
 // Close on a track and keep it in sensor range.
@@ -105,6 +115,10 @@ message Engage {
 message Search {
   string zone_id = 1;
   string zone_name = 2;
+  // A team member's share: its strip, counting from 0 at the south, of `lanes` equal strips
+  // north to south. 0 or 1 lanes is the whole zone.
+  uint32 lane = 3;
+  uint32 lanes = 4;
 }
 
 message ReturnToBase {}

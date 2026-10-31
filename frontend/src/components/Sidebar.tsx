@@ -3,6 +3,7 @@ import type { Asset } from '../data/assets'
 import { assetMatches, taskMatches, trackMatches, words, zoneMatches } from '../data/search'
 import { isActive as isTaskActive, type Task } from '../data/tasks'
 import { teamOf, type Team } from '../data/teams'
+import type { TeamOrder } from '../data/teamOrders'
 import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
@@ -36,6 +37,8 @@ interface Props {
   onNewTeam: () => void
   /** Stop an asset's live order. */
   onStop: (assetId: string) => void
+  /** Orders given to teams, read from their shares. */
+  teamOrders: TeamOrder[]
   /** Right-click on a row. */
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
   /** What's typed in the open tab's search field. */
@@ -75,6 +78,7 @@ export default function Sidebar({
   onCancelDraw,
   onNewTeam,
   onStop,
+  teamOrders,
   onMenu,
   query,
   onQuery,
@@ -179,7 +183,7 @@ export default function Sidebar({
           {tab === 'alerts' && (
             <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
           )}
-          {tab === 'tasks' && <TaskPanel tasks={shown.tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
+          {tab === 'tasks' && <TaskPanel tasks={shown.tasks} teamOrders={teamOrders} teams={teams} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
         </>
       )}
     </aside>

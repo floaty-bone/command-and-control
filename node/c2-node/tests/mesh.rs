@@ -303,6 +303,8 @@ fn hold() -> Body {
     Body::CreateTask(CreateTask {
         task_id: String::new(),
         deliver_before: None,
+        parent_task_id: String::new(),
+        team_id: String::new(),
         assignee_id: "alpha-1".into(),
         spec: Some(TaskSpec {
             spec: Some(task_spec::Spec::Hold(Hold {})),

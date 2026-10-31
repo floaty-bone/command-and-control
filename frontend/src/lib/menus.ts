@@ -8,6 +8,7 @@ import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/d
 import { metresBetween } from '../data/geo'
 import { canEngage, canInvestigate, catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
 import { teamOf, type Team } from '../data/teams'
+import { teamCatalog, type TeamOrder } from '../data/teamOrders'
 import { distanceText, FLAG_LABEL, mergeCandidates, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
 
@@ -102,8 +103,23 @@ export function assetMenu(asset: Asset, task: Task | null, teams: Team[], a: Men
   return [...items, ...ifLost, ...teamItems(asset, teams, a)]
 }
 
-export function teamMenu(team: Team, a: MenuActions): MenuItem[] {
+/** A team's orders, split between its members, then its own settings. */
+export function teamMenu(team: Team, members: Asset[], live: TeamOrder | null, a: MenuActions): MenuItem[] {
+  const catalog = teamCatalog(members)
+  const orders: MenuItem[] = catalog.length
+    ? [
+        { heading: live ? 'Retask' : 'New Task' },
+        ...catalog.map<MenuItem>((type) => ({
+          label: TASK_DEFS[type].label,
+          icon: createElement(TaskGlyph, { type }),
+          onSelect: () => a.order(team.id, type),
+        })),
+        ...(live ? [{ separator: true } as MenuItem, { label: `Stop ${TASK_DEFS[live.type].label}`, onSelect: () => a.stop(team.id) }] : []),
+        { separator: true },
+      ]
+    : []
   return [
+    ...orders,
     { label: 'Rename…', onSelect: () => a.renameTeam(team.id) },
     { separator: true },
     { label: 'Disband Team…', destructive: true, onSelect: () => a.disbandTeam(team.id) },

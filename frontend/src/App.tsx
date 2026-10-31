@@ -27,7 +27,8 @@ import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, teamToEntity, THREAT_PATH, zoneToEntity } from './proto/convert'
-import { nextTeamName, teamOf, type Team } from './data/teams'
+import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
+import { liveTeamOrder, splitOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
 import { canTarget, isActive, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
 import { fuse, isHeld, type TrackFlag } from './data/tracks'
@@ -97,13 +98,30 @@ export default function App() {
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
   const [pendingEngage, setPendingEngage] = useState<{ assetId: string; spec: Extract<TaskSpec, { type: 'engage' }> } | null>(null)
+  // An order to a team goes to its members, split between them, each share naming the team order it is
+  // part of. A member that can't take it is left out, and the operator told which and why.
+  const sendTeam = useCallback(
+    (team: Team, spec: TaskSpec) => {
+      const { shares, left } = splitOrder(spec, membersOf(team, assets), tracks)
+      const name = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
+      const parentTaskId = `team-${crypto.randomUUID()}`
+      for (const s of shares)
+        act({ case: 'createTask', value: { assigneeId: s.assetId, spec: { spec: specToProto(s.spec) }, parentTaskId, teamId: team.id } })
+      const out = left.map((l) => `${name(l.assetId)} (${l.why})`).join(', ')
+      if (!shares.length) setNotice(`No one in ${team.name} can take this order: ${out}`)
+      else if (left.length) setNotice(`Left out of ${team.name}'s order: ${out}`)
+    },
+    [assets, tracks, act],
+  )
   const order = useCallback(
     (assetId: string, spec: TaskSpec) => {
+      const team = teams.find((t) => t.id === assetId)
+      if (team) return sendTeam(team, spec)
       if (spec.type !== 'engage') return send(assetId, spec)
       setPendingEngage({ assetId, spec })
       setSelectedId(assetId)
     },
-    [send, setSelectedId],
+    [teams, sendTeam, send, setSelectedId],
   )
   const publishZone = useCallback(
     (id: string, edit: (z: Zone) => Zone) => {
@@ -241,6 +259,16 @@ export default function App() {
       // While an Investigate order waits for its track, a click on a track is the answer.
       if (tasking?.type === 'investigate' || tasking?.type === 'engage') {
         const track = tracks.find((t) => t.id === id)
+        // A team takes a track any of its members can reach; the split leaves out the ones that can't.
+        const team = teams.find((t) => t.id === tasking.assetId)
+        if (track && team) {
+          const type = tasking.type
+          if (membersOf(team, assets).some((m) => canTarget(type, m, track))) {
+            order(team.id, { type, trackId: track.id, trackName: track.name })
+            setTasking(null)
+          }
+          return
+        }
         const asset = assets.find((a) => a.id === tasking.assetId)
         if (track && asset) {
           const type = tasking.type
@@ -254,7 +282,7 @@ export default function App() {
       setSelectedId(id)
       setTasking(null) // tasking belongs to one asset; changing asset abandons it
     },
-    [tasking, tracks, assets, zones, order, setSelectedId],
+    [tasking, tracks, assets, zones, teams, order, setSelectedId],
   )
 
   // From a track's panel: send this asset to investigate the selected track.
@@ -293,12 +321,14 @@ export default function App() {
         // A click inside a loiter zone orbits its centre: that's what loiter zones are for.
         const loiter = zones.find((z) => z.kind === 'loiter' && contains(z, lat, lon))
         const asset = assets.find((x) => x.id === tasking.assetId)
+        const team = teams.find((t) => t.id === tasking.assetId)
         const center = loiter ? zoneCenter(loiter) : { lat, lon }
-        order(tasking.assetId, { type: 'orbit', center, radiusM: asset ? orbitRadiusOf(asset) : 800 })
+        const radiusM = asset ? orbitRadiusOf(asset) : team ? Math.max(0, ...membersOf(team, assets).map(orbitRadiusOf)) : 800
+        order(tasking.assetId, { type: 'orbit', center, radiusM })
       }
       setTasking(null)
     },
-    [tasking, zones, assets, order],
+    [tasking, zones, assets, teams, order],
   )
 
   // Choosing from a New Task menu: an order that needs nothing goes at once, one that needs a
@@ -322,12 +352,16 @@ export default function App() {
     [selectedId, startOrderFor],
   )
 
+  const callsignOf = useCallback((id: string) => assets.find((a) => a.id === id)?.callsign ?? '—', [assets])
+  const ordersOfTeams = useMemo(() => teamOrders(tasks, callsignOf), [tasks, callsignOf])
+  // Stopping a team stops every share of its order still running.
   const stopAsset = useCallback(
-    (assetId: string) => {
-      const task = taskFor(tasks, assetId)
-      if (task) act({ case: 'cancelTask', value: { taskId: task.id } })
+    (id: string) => {
+      const team = teams.find((t) => t.id === id)
+      const shares = team ? (liveTeamOrder(ordersOfTeams, team)?.shares ?? []).filter(isActive) : [taskFor(tasks, id)]
+      for (const t of shares) if (t && !t.cancelRequested) act({ case: 'cancelTask', value: { taskId: t.id } })
     },
-    [tasks, act],
+    [teams, ordersOfTeams, tasks, act],
   )
 
   const classifySelected = useCallback(
@@ -424,7 +458,7 @@ export default function App() {
       subjectId = target.id
     } else if (target.type === 'team') {
       const team = teams.find((t) => t.id === target.id)
-      if (team) items = teamMenu(team, menuActions)
+      if (team) items = teamMenu(team, membersOf(team, assets), liveTeamOrder(ordersOfTeams, team), menuActions)
       subjectId = target.id
     } else if (target.type === 'alert') {
       const alert = alerts.find((a) => a.id === target.id)
@@ -538,7 +572,14 @@ export default function App() {
             onHover={onHover}
             // A ground click only while the order needs a point; an Investigate waits on a track marker.
             picking={tasking !== null && TASK_DEFS[tasking.type].target === 'point'}
-            pickPrompt={tasking && <PickPrompt type={tasking.type} callsign={assets.find((a) => a.id === tasking.assetId)?.callsign} />}
+            pickPrompt={
+              tasking && (
+                <PickPrompt
+                  type={tasking.type}
+                  callsign={assets.find((a) => a.id === tasking.assetId)?.callsign ?? teams.find((t) => t.id === tasking.assetId)?.name}
+                />
+              )
+            }
             onPickObjective={pickObjective}
             drawing={drawing}
             onDrawShape={setDrawing}
@@ -584,6 +625,7 @@ export default function App() {
             onNewZone={startDrawing}
             onCancelDraw={cancelDrawing}
             onStop={stopAsset}
+            teamOrders={ordersOfTeams}
             onMenu={openRowMenu}
             query={queries[railTab] ?? ''}
             onQuery={(q) => setQueries((all) => ({ ...all, [railTab]: q }))}
@@ -606,6 +648,11 @@ export default function App() {
                 act({ case: 'deleteEntity', value: { entityId: selectedTeam.id } })
                 setSelectedId(null)
               }}
+              order={ordersOfTeams.find((o) => o.teamId === selectedTeam.id) ?? null}
+              picking={tasking?.assetId === selectedTeam.id ? tasking.type : null}
+              onOrder={startOrder}
+              onCancel={cancelTasking}
+              onStop={() => stopAsset(selectedTeam.id)}
               intent={zoneIntent?.id === selectedTeam.id ? zoneIntent : null}
             />
           ) : selectedZone ? (

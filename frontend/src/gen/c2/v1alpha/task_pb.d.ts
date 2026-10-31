@@ -121,6 +121,21 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
    * @generated from field: repeated c2.v1alpha.TaskLogEntry history = 16;
    */
   history: TaskLogEntry[];
+
+  /**
+   * Set on each member's share of an order given to a team: the order they are all part of. The
+   * team's order is no record of its own; it is read from its children, which every node holds.
+   *
+   * @generated from field: string parent_task_id = 17;
+   */
+  parentTaskId: string;
+
+  /**
+   * The team the order was given to, with parent_task_id.
+   *
+   * @generated from field: string team_id = 18;
+   */
+  teamId: string;
 };
 
 /**
@@ -276,6 +291,21 @@ export declare type Orbit = Message<"c2.v1alpha.Orbit"> & {
    * @generated from field: double radius_m = 2;
    */
   radiusM: number;
+
+  /**
+   * For a team member: where on the ring to keep, in degrees clockwise from north at the start of
+   * each lap, so the members fly evenly spaced. Used with lap_s.
+   *
+   * @generated from field: double phase_deg = 3;
+   */
+  phaseDeg: number;
+
+  /**
+   * How long one lap takes, the same for every member; 0 to fly the ring at its own pace.
+   *
+   * @generated from field: uint32 lap_s = 4;
+   */
+  lapS: number;
 };
 
 /**
@@ -347,6 +377,19 @@ export declare type Search = Message<"c2.v1alpha.Search"> & {
    * @generated from field: string zone_name = 2;
    */
   zoneName: string;
+
+  /**
+   * A team member's share: its strip, counting from 0 at the south, of `lanes` equal strips
+   * north to south. 0 or 1 lanes is the whole zone.
+   *
+   * @generated from field: uint32 lane = 3;
+   */
+  lane: number;
+
+  /**
+   * @generated from field: uint32 lanes = 4;
+   */
+  lanes: number;
 };
 
 /**

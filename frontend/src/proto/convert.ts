@@ -467,13 +467,13 @@ export function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSch
     case 'returnToBase':
       return { case: 'returnToBase', value: {} }
     case 'orbit':
-      return { case: 'orbit', value: { center: ll(spec.center), radiusM: spec.radiusM } }
+      return { case: 'orbit', value: { center: ll(spec.center), radiusM: spec.radiusM, phaseDeg: spec.phaseDeg ?? 0, lapS: spec.lapS ?? 0 } }
     case 'investigate':
       return { case: 'investigate', value: { trackId: spec.trackId, trackName: spec.trackName } }
     case 'engage':
       return { case: 'engage', value: { trackId: spec.trackId, trackName: spec.trackName } }
     case 'search':
-      return { case: 'search', value: { zoneId: spec.zoneId, zoneName: spec.zoneName } }
+      return { case: 'search', value: { zoneId: spec.zoneId, zoneName: spec.zoneName, lane: spec.lane ?? 0, lanes: spec.lanes ?? 0 } }
   }
 }
 
@@ -482,14 +482,18 @@ function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
   switch (spec?.case) {
     case 'moveTo':
       return { type: 'moveTo', point: ll(spec.value.point) }
-    case 'orbit':
-      return { type: 'orbit', center: ll(spec.value.center), radiusM: spec.value.radiusM }
+    case 'orbit': {
+      const { phaseDeg, lapS } = spec.value
+      return { type: 'orbit', center: ll(spec.value.center), radiusM: spec.value.radiusM, ...(lapS ? { phaseDeg, lapS } : {}) }
+    }
     case 'investigate':
       return { type: 'investigate', trackId: spec.value.trackId, trackName: spec.value.trackName }
     case 'engage':
       return { type: 'engage', trackId: spec.value.trackId, trackName: spec.value.trackName }
-    case 'search':
-      return { type: 'search', zoneId: spec.value.zoneId, zoneName: spec.value.zoneName }
+    case 'search': {
+      const { lane, lanes } = spec.value
+      return { type: 'search', zoneId: spec.value.zoneId, zoneName: spec.value.zoneName, ...(lanes > 1 ? { lane, lanes } : {}) }
+    }
     case 'returnToBase':
       return { type: 'returnToBase' }
     default:
@@ -509,6 +513,8 @@ export function taskToProto(t: Task): PbTask {
     cancelRequested: t.cancelRequested ?? false,
     note: t.note ?? '',
     progress: { remainingM: t.remainingM ?? undefined, fraction: t.progress },
+    parentTaskId: t.parentId ?? '',
+    teamId: t.teamId ?? '',
   })
 }
 
@@ -529,6 +535,8 @@ export function protoToTask(p: PbTask): Task {
   if (p.note) task.note = p.note
   if (p.progress?.fraction !== undefined) task.progress = p.progress.fraction
   if (p.deliveryState === DeliveryState.PENDING && p.status === PbTaskStatus.CREATED) task.pending = true
+  if (p.parentTaskId) task.parentId = p.parentTaskId
+  if (p.teamId) task.teamId = p.teamId
   if (p.history.length) {
     task.history = p.history.map((e): TaskLogEntry => {
       const entry: TaskLogEntry = { kind: LOG_KIND[e.kind] ?? 'status', by: e.by, at: fromHlc(e.time) }

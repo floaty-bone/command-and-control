@@ -79,6 +79,9 @@ pub struct NewOrder {
     pub deliver_before_ms: i64,
     /// Whether the asset is in contact, so it has the order at once.
     pub delivered: bool,
+    /// For a member's share of an order to a team: that order, and the team.
+    pub parent_task_id: String,
+    pub team_id: String,
 }
 
 /// Something that changed, as subscribers should now see it.
@@ -195,7 +198,8 @@ impl Tasks {
         if self.by_id.contains_key(&order.id) {
             return Ok(Vec::new());
         }
-        let mut changes: Vec<TaskChange> = self.replace_live(assignee_id, stamp).into_iter().collect();
+        let mut changes: Vec<TaskChange> =
+            self.replace_live(assignee_id, stamp).into_iter().collect();
         let delivery = match order.delivered {
             true => DeliveryState::Delivered,
             false => DeliveryState::Pending,
@@ -210,6 +214,8 @@ impl Tasks {
             create_time: Some(timestamp(order.now_ms)),
             deliver_before: Some(timestamp(order.deliver_before_ms)),
             delivery_state: delivery as i32,
+            parent_task_id: order.parent_task_id,
+            team_id: order.team_id,
             ..Default::default()
         };
         log(&mut task, TaskLogKind::Created, stamp, "");
@@ -312,7 +318,11 @@ impl Tasks {
     /// An order an agent brings with it, such as the sim's opening orders. The node names it
     /// like any other and it replaces the assignee's live order, exactly as `create` does, so
     /// ids never collide with tasks restored from before a restart.
-    pub fn register(&mut self, task: Task, stamp: &Stamp) -> Result<Vec<TaskChange>, TaskRejection> {
+    pub fn register(
+        &mut self,
+        task: Task,
+        stamp: &Stamp,
+    ) -> Result<Vec<TaskChange>, TaskRejection> {
         if task.spec.as_ref().and_then(|s| s.spec.as_ref()).is_none() {
             return Err(TaskRejection::NoSpec);
         }
@@ -365,7 +375,12 @@ impl Tasks {
                 code: TaskErrorCode::Cancelled as i32,
                 message: "Cancelled before it was sent".into(),
             });
-            log(task, TaskLogKind::Status, stamp, "Cancelled before it was sent");
+            log(
+                task,
+                TaskLogKind::Status,
+                stamp,
+                "Cancelled before it was sent",
+            );
         } else {
             task.cancel_requested = true;
             log(task, TaskLogKind::CancelRequested, stamp, "");
@@ -402,13 +417,20 @@ impl Tasks {
         task.provenance = task.provenance.or_else(|| held.provenance.clone());
         task.create_time = task.create_time.or(held.create_time);
         task.deliver_before = task.deliver_before.or(held.deliver_before);
+        // Which team order it is part of is the node's, like who gave it.
+        task.parent_task_id = held.parent_task_id.clone();
+        task.team_id = held.team_id.clone();
         if task.delivery_state() == DeliveryState::Unspecified {
             task.delivery_state = held.delivery_state;
         }
         // The history is the node's to write: the agent's report adds to it only by what changed.
         task.history = held.history.clone();
         if task.status != held.status {
-            let why = task.error.as_ref().map(|e| e.message.clone()).unwrap_or_default();
+            let why = task
+                .error
+                .as_ref()
+                .map(|e| e.message.clone())
+                .unwrap_or_default();
             log(&mut task, TaskLogKind::Status, stamp, why);
         } else if held.cancel_requested && !task.cancel_requested && !task.note.is_empty() {
             // The agent refused to stop, and says why in its note.
@@ -516,7 +538,11 @@ mod tests {
                 (TaskLogKind::Delivered, "asset-1", ""),
                 (TaskLogKind::Status, "asset-1/sim", ""),
                 (TaskLogKind::CancelRequested, "ops-1/browser", ""),
-                (TaskLogKind::Status, "asset-1/sim", "Stopped by the operator"),
+                (
+                    TaskLogKind::Status,
+                    "asset-1/sim",
+                    "Stopped by the operator"
+                ),
             ]
         );
         assert_eq!(history[2].status(), TaskStatus::Executing);
@@ -598,7 +624,11 @@ mod tests {
         let made = t.create("a1", hold(), by(), order.clone(), &at()).unwrap();
         assert_eq!(made[0].task.task_id, "ops-1~1");
         assert_eq!(made[0].task.name, "TASK-001");
-        assert!(t.create("a1", hold(), by(), order, &at()).unwrap().is_empty());
+        assert!(
+            t.create("a1", hold(), by(), order, &at())
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(t.all().len(), 1);
     }
 
@@ -666,7 +696,10 @@ mod tests {
             .clone();
         let sent = step(&t, &id, TaskStatus::Sent);
         t.update(sent.clone(), &at()).unwrap();
-        assert_eq!(t.update(sent, &at()), Err(TaskRejection::StaleVersion { held: 2 }));
+        assert_eq!(
+            t.update(sent, &at()),
+            Err(TaskRejection::StaleVersion { held: 2 })
+        );
 
         let mut done = step(&t, &id, TaskStatus::DoneNotOk);
         done.error = Some(TaskError {
@@ -699,7 +732,8 @@ mod tests {
             .task
             .task_id
             .clone();
-        t.update(step(&t, &id, TaskStatus::Executing), &at()).unwrap();
+        t.update(step(&t, &id, TaskStatus::Executing), &at())
+            .unwrap();
         assert!(t.cancel(&id, &at()).unwrap().task.cancel_requested);
 
         // The agent refuses: still executing, with a note, and the flag cleared.
@@ -733,7 +767,9 @@ mod tests {
         assert_eq!(named.status(), TaskStatus::Executing);
         assert_eq!(named.status_version, 3);
         assert_eq!(
-            t.create("a1", hold(), by(), sent(), &at()).unwrap()[0].task.name,
+            t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
+                .task
+                .name,
             "TASK-002"
         );
     }
@@ -774,5 +810,25 @@ mod tests {
         let mut moved = step(&t, &id, TaskStatus::Sent);
         moved.assignee_id = "a2".into();
         assert_eq!(t.update(moved, &at()), Err(TaskRejection::NotAssignee));
+    }
+
+    #[test]
+    fn a_member_share_keeps_its_team_order_whatever_the_agent_reports() {
+        let mut t = Tasks::new();
+        let order = NewOrder {
+            parent_task_id: "team-1".into(),
+            team_id: "t-hawk".into(),
+            ..sent()
+        };
+        let made = t.create("a1", hold(), by(), order, &at()).unwrap();
+        let id = made[0].task.task_id.clone();
+        assert_eq!(made[0].task.parent_task_id, "team-1");
+        let mut report = step(&t, &id, TaskStatus::Executing);
+        report.parent_task_id.clear();
+        report.team_id = "other".into();
+        t.update(report, &stamp("asset-1/sim")).unwrap();
+        let held = t.get(&id).unwrap();
+        assert_eq!(held.parent_task_id, "team-1");
+        assert_eq!(held.team_id, "t-hawk");
     }
 }

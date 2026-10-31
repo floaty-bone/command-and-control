@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, taskFor, type Task } from '../data/tasks'
+import { activity, isActive, statusLabel, targetLabel, TASK_DEFS, TASK_STATUS_LABEL, taskFor, whoOf, type Task, type TaskType } from '../data/tasks'
+import { teamCatalog, type TeamOrder } from '../data/teamOrders'
 import { membersOf, TEAM_NAME_MAX, teamHealth, teamOf, type Team } from '../data/teams'
 import { InspectorHead, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
 import Select from './Select'
+import TaskGlyph from './TaskGlyph'
 
 interface Props {
   team: Team
@@ -18,6 +20,13 @@ interface Props {
   /** The members as they should be now. */
   onSetMembers: (memberIds: string[]) => void
   onDisband: () => void
+  /** The team's latest order, running or not. */
+  order: TeamOrder | null
+  /** The order being placed on the map, if one is. */
+  picking: TaskType | null
+  onOrder: (type: TaskType) => void
+  onCancel: () => void
+  onStop: () => void
   /** Set by a context-menu pick or a new team: focus the name, or open the disband confirmation. */
   intent: { type: 'rename' | 'delete'; n: number } | null
 }
@@ -29,7 +38,9 @@ const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.t
  * puts its own, then who is in it and what each is doing, each one click from its own panel. Mounted
  * per team and per menu request, like a zone's, so a name draft never carries over.
  */
-export default function TeamDetail({ team, teams, assets, tasks, time, onSelect, onRename, onSetMembers, onDisband, intent }: Props) {
+export default function TeamDetail(props: Props) {
+  const { team, teams, assets, tasks, time, onSelect, onRename, onSetMembers, onDisband, intent } = props
+  const { order, picking, onOrder, onCancel, onStop } = props
   const [name, setName] = useState(team.name)
   const [confirming, setConfirming] = useState(intent?.type === 'delete')
   const nameField = useRef<HTMLInputElement>(null)
@@ -59,6 +70,9 @@ export default function TeamDetail({ team, teams, assets, tasks, time, onSelect,
     .sort((a, b) => (a.level === b.level ? 0 : a.level === 'warning' ? -1 : 1))
   // Assets it could take: any not already in a team. Taking one from another team is the asset's own menu.
   const free = assets.filter((a) => !teamOf(teams, a.id) && !a.source)
+  const live = order && isActive({ status: order.status } as Task) ? order : null
+  const catalog = teamCatalog(members)
+  const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? '—'
 
   const commit = () => {
     const next = name.trim()
@@ -103,6 +117,57 @@ export default function TeamDetail({ team, teams, assets, tasks, time, onSelect,
             </div>
           ))}
         </div>
+      )}
+
+      {/* One order for the whole team, split between its members: what any of them can do, but Engage. */}
+      {catalog.length > 0 && (
+        <Section title={live ? 'Retask' : 'Orders'}>
+          <div className="order-grid" role="group" aria-label="Team orders">
+            {catalog.map((type) => (
+              <button
+                key={type}
+                className="order-grid__item"
+                aria-pressed={picking === type}
+                title={picking === type ? 'Cancel (Esc)' : `${TASK_DEFS[type].label}, split between the team`}
+                onClick={() => (picking === type ? onCancel() : onOrder(type))}
+              >
+                <TaskGlyph type={type} />
+                {TASK_DEFS[type].label}
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {order && (
+        <Section
+          title={live ? 'Order' : 'Last order'}
+          tools={
+            live && (
+              <RowButton onClick={onStop} title="Stop every member's share">
+                Stop
+              </RowButton>
+            )
+          }
+        >
+          <Prop label={order.shares[0].name}>{TASK_DEFS[order.type].label}</Prop>
+          {targetLabel(order.shares[0].spec) && <Prop label="Target">{targetLabel(order.shares[0].spec)}</Prop>}
+          <Prop label="Status" tone={order.why ? 'warn' : undefined}>
+            {order.why ?? TASK_STATUS_LABEL[order.status]}
+          </Prop>
+          {order.by && <Prop label="By">{whoOf(order.by)}</Prop>}
+          {order.progress !== undefined && <Prop label="Progress">{Math.round(order.progress * 100)}%</Prop>}
+          {/* Each member's share: whose, how far it has got. */}
+          {order.shares.map((t) => (
+            <button key={t.id} className="prop-pick" onClick={() => onSelect(t.assetId)}>
+              {callsign(t.assetId)}
+              <span className="prop-meta">
+                {t.spec.type === 'search' && t.spec.lanes ? `Strip ${t.spec.lane! + 1} of ${t.spec.lanes} · ` : ''}
+                {t.error ? t.error.message : statusLabel(t)}
+              </span>
+            </button>
+          ))}
+        </Section>
       )}
 
       <Section title="Team">

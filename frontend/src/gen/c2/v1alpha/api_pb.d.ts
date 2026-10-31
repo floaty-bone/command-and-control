@@ -378,6 +378,18 @@ export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
    * @generated from field: google.protobuf.Timestamp deliver_before = 4;
    */
   deliverBefore?: Timestamp | undefined;
+
+  /**
+   * For one member's share of an order to a team: the team's order, as Task.parent_task_id, and the team.
+   *
+   * @generated from field: string parent_task_id = 5;
+   */
+  parentTaskId: string;
+
+  /**
+   * @generated from field: string team_id = 6;
+   */
+  teamId: string;
 };
 
 /**

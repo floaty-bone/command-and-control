@@ -3,7 +3,7 @@ import { CONTINGENCY_ACTIVITY, isSilent, LOW_BATTERY, POWER_LABEL, stepAssets, t
 import { vehicleOf } from '../vehicles'
 import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
-import { bearingTo, M_PER_DEG, metresBetween, orbitHeading } from './geo'
+import { bearingTo, KNOT_MS, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { isAirborne } from './contacts'
 import { sense, type Track } from './tracks'
 import { contains, outline, zoneCenter, type LatLon, type Zone } from './zones'
@@ -17,10 +17,12 @@ export type TaskSpec =
   | { type: 'moveTo'; point: LatLon }
   | { type: 'hold' }
   | { type: 'returnToBase' }
-  | { type: 'orbit'; center: LatLon; radiusM: number }
+  // A team member's share keeps its place on the ring: `phaseDeg` round it each `lapS` seconds.
+  | { type: 'orbit'; center: LatLon; radiusM: number; phaseDeg?: number; lapS?: number }
   | { type: 'investigate'; trackId: string; trackName: string }
   | { type: 'engage'; trackId: string; trackName: string }
-  | { type: 'search'; zoneId: string; zoneName: string }
+  // A team member's share sweeps strip `lane` (0 at the south) of `lanes` equal ones.
+  | { type: 'search'; zoneId: string; zoneName: string; lane?: number; lanes?: number }
 
 export type TaskType = TaskSpec['type']
 
@@ -62,11 +64,15 @@ export const canInvestigate = (asset: Asset, track: Track) =>
  * is, alternating direction so the aircraft sweeps back and forth with no empty transits. Rows are
  * centred in their strip, so the first and last sit half a spacing in from the zone's edge.
  */
-export function searchRoute(zone: Zone, spacingM: number): LatLon[] {
+export function searchRoute(zone: Zone, spacingM: number, lane = 0, lanes = 1): LatLon[] {
   const edge = outline(zone, 200)
   const lats = edge.map((p) => p.lat)
   const lons = edge.map((p) => p.lon)
-  const [south, north] = [Math.min(...lats), Math.max(...lats)]
+  // One strip of the zone for a team member's share: equal bands, south to north.
+  const n = Math.max(1, lanes)
+  const band = (Math.max(...lats) - Math.min(...lats)) / n
+  const south = Math.min(...lats) + band * lane
+  const north = south + band
   const [west, east] = [Math.min(...lons), Math.max(...lons)]
   const mid = (south + north) / 2
   const dLon = 40 / (M_PER_DEG * Math.cos((mid * Math.PI) / 180))
@@ -183,6 +189,9 @@ export interface Task {
   progress?: number
   /** Total metres of the search, from where the asset started, for working out progress. */
   routeLengthM?: number
+  /** For a member's share of an order to a team: that order's id, and the team. */
+  parentId?: string
+  teamId?: string
 }
 
 /** One entry in an order's history. */
@@ -295,7 +304,7 @@ export function adoptTask(world: World, given: Task): World {
   if (asset && spec.type === 'search') {
     const zone = world.zones.find((z) => z.id === spec.zoneId)
     // Spaced by the asset's own sensor range, so a wide-looking asset makes fewer passes.
-    task.route = zone ? searchRoute(zone, asset.sensorRange) : []
+    task.route = zone ? searchRoute(zone, asset.sensorRange, spec.lane, spec.lanes) : []
     task.routeIndex = 0
     task.progress = 0
     task.routeLengthM = routeLength(asset, task.route)
@@ -385,6 +394,8 @@ export function stepWorld(world: World, dt: number): World {
   const silent = new Set(assets.filter((a) => isSilent(a.id, time)).map((a) => a.id))
   /** Heading for each asset an executing order is steering this tick, or null for one it holds still. */
   const steering = new Map<string, number | null>()
+  /** Speed in knots for an asset keeping its place on a team's orbit; others fly at their own. */
+  const pace = new Map<string, number>()
 
   const stepped = tasks.map((task): Task => {
     if (!isActive(task)) return task
@@ -433,7 +444,16 @@ export function stepWorld(world: World, dt: number): World {
     }
     if (task.spec.type === 'orbit') {
       // Flies the ring round its centre, closing on it from wherever it was and then holding it.
-      steering.set(asset.id, orbitHeading(asset.lat, asset.lon, task.spec.center, task.spec.radiusM))
+      const { center, radiusM, phaseDeg, lapS } = task.spec
+      steering.set(asset.id, orbitHeading(asset.lat, asset.lon, center, radiusM))
+      // A team's members keep evenly round the ring: each speeds up when behind its place, slows when ahead.
+      if (lapS && metresBetween(asset.lat, asset.lon, center.lat, center.lon) < radiusM * 1.5) {
+        const at = bearingTo(center.lat, center.lon, asset.lat, asset.lon)
+        const place = ((phaseDeg ?? 0) + (360 * time) / lapS) % 360
+        const behind = ((place - at + 540) % 360) - 180
+        const lapKn = (2 * Math.PI * radiusM) / lapS / KNOT_MS
+        pace.set(asset.id, lapKn * (1 + Math.max(-0.4, Math.min(0.4, behind / 60))))
+      }
       return task
     }
     if (!to) {
@@ -454,7 +474,7 @@ export function stepWorld(world: World, dt: number): World {
         ...asset,
         heading,
         // A standing asset has to be given a speed to go anywhere.
-        speed: asset.speed || vehicleOf(asset).cruiseKnots,
+        speed: pace.get(asset.id) ?? (asset.speed || vehicleOf(asset).cruiseKnots),
         status: 'active',
         anchor: undefined,
       }

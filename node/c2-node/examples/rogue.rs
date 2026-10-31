@@ -108,8 +108,10 @@ async fn main() -> zenoh::Result<()> {
         request: Some(ClientMessage {
             request_id: String::new(),
             body: Some(client_message::Body::CreateTask(CreateTask {
-        task_id: String::new(),
-        deliver_before: None,
+                task_id: String::new(),
+                deliver_before: None,
+                parent_task_id: String::new(),
+                team_id: String::new(),
                 assignee_id: "any".into(),
                 spec: Some(TaskSpec {
                     spec: Some(task_spec::Spec::Hold(Hold {})),

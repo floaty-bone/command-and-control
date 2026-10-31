@@ -444,6 +444,8 @@ impl Node {
             create_time: Some(tasks::timestamp(now)),
             deliver_before: Some(tasks::timestamp(deliver_before)),
             delivery_state: DeliveryState::Pending as i32,
+            parent_task_id: order.parent_task_id,
+            team_id: order.team_id,
             ..Default::default()
         };
         let stamp = tasks::Stamp {
@@ -516,6 +518,8 @@ impl Node {
                 spec: task.spec.clone(),
                 task_id: task.task_id.clone(),
                 deliver_before: task.deliver_before,
+                parent_task_id: task.parent_task_id.clone(),
+                team_id: task.team_id.clone(),
             };
             let owner = owner_key(&self.node_id, &by.integration_name);
             match mesh
@@ -920,6 +924,8 @@ impl State {
                     now_ms: now,
                     deliver_before_ms: c.deliver_before.as_ref().map_or(now + window, tasks::ms),
                     delivered: self.store.heard_since(&c.assignee_id, now - IN_CONTACT_MS),
+                    parent_task_id: c.parent_task_id.clone(),
+                    team_id: c.team_id.clone(),
                 };
                 let stamp = self.stamp(owner);
                 let changes = self
