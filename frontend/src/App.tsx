@@ -131,6 +131,20 @@ export default function App() {
     },
     [act, tracks],
   )
+  // Takes a merge back: the member stands on its own again, remembered as split from the primary so
+  // it isn't suggested again.
+  const splitTrack = useCallback(
+    (primaryId: string, memberId: string) =>
+      act({
+        case: 'overrideEntity',
+        value: {
+          entityId: memberId,
+          fieldPath: CORRELATION_PATH,
+          value: create(EntitySchema, { correlation: { primaryEntityId: '', decorrelatedFrom: primaryId } }),
+        },
+      }),
+    [act],
+  )
 
   // Issuing an order switches the rail to the tab that shows it running, so the operator sees
   // the acknowledgement handshake they just set off rather than having to go looking for it.
@@ -313,6 +327,7 @@ export default function App() {
     classify: classifyTrack,
     flag: flagTrack,
     merge: mergeTracks,
+    split: splitTrack,
     orderOnTrack: (type, assetId, trackId) => {
       const track = tracks.find((t) => t.id === trackId)
       if (track) order(assetId, { type, trackId: track.id, trackName: track.name })
@@ -517,6 +532,7 @@ export default function App() {
               onFlag={(flag, on) => flagTrack(selectedTrack.id, flag, on)}
               tracks={tracks}
               onMerge={(otherId) => mergeTracks(selectedTrack.id, otherId)}
+              onSplit={(memberId) => splitTrack(selectedTrack.id, memberId)}
               onOrder={orderOnSelectedTrack}
             />
           ) : (

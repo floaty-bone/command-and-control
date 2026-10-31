@@ -56,7 +56,7 @@ export interface Track {
    * On a merged track as the operator sees it (`fuse`), the tracks merged into it. Worked out by
    * whoever reads the picture, never published.
    */
-  members?: { id: string; name: string }[]
+  members?: { id: string; name: string; merged?: Decided }[]
 }
 
 /**
@@ -239,7 +239,9 @@ export function fuse(tracks: Track[]): Track[] {
         hits: Math.max(...group.map((m) => m.hits)),
         quality: Math.max(...group.map((m) => m.quality)),
         trackedBy: [...new Set(group.flatMap((m) => m.trackedBy))],
-        members: group.filter((m) => m.id !== t.id).map((m) => ({ id: m.id, name: m.name })),
+        members: group
+          .filter((m) => m.id !== t.id)
+          .map((m) => ({ id: m.id, name: m.name, merged: m.decisions.correlation })),
       },
     ]
   })

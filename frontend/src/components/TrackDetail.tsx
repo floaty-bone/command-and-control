@@ -22,12 +22,14 @@ interface Props {
   tracks: Track[]
   /** Say this other track is the same thing as this one. */
   onMerge: (otherId: string) => void
+  /** Take a merged track back out of this one. */
+  onSplit: (memberId: string) => void
   /** Send this asset to investigate or engage the track. */
   onOrder: (type: 'investigate' | 'engage', assetId: string) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onOrder }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onSplit, onOrder }: Props) {
   const nearby = mergeCandidates(t, tracks)
   // The assets that could go and look, nearest first.
   const nearest = (can: typeof canInvestigate) =>
@@ -51,7 +53,6 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
       const d = t.decisions[f]
       return t[f] && d ? [[FLAG_LABEL[f], decidedText(d, time)]] : []
     }),
-    ...(t.members?.length ? [['Includes', t.members.map((m) => m.name).join(', ')] as [string, string]] : []),
     ['Platform', PLATFORM_LABEL[t.platform]],
     ['Position', `${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`],
   ]
@@ -114,6 +115,22 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
             </button>
           ))}
         </div>
+        {!!t.members?.length && (
+          <div className="inspector__order-section">
+            <span className="section-label">Includes</span>
+            <div className="order-menu">
+              {t.members.map((m) => (
+                <div key={m.id} className="order-menu__item member-row">
+                  {m.name}
+                  {m.merged && <span className="mono order-menu__meta">{decidedText(m.merged, time)}</span>}
+                  <button className="btn btn--quiet member-row__split" onClick={() => onSplit(m.id)}>
+                    Split
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {nearby.length > 0 && (
           <div className="inspector__order-section">
             <span className="section-label">Merge with</span>

@@ -19,6 +19,8 @@ export interface MenuActions {
   flag: (trackId: string, flag: TrackFlag, on: boolean) => void
   /** `otherId` is the same thing as `primaryId`. */
   merge: (primaryId: string, otherId: string) => void
+  /** Takes `memberId` back out of `primaryId`. */
+  split: (primaryId: string, memberId: string) => void
   orderOnTrack: (type: 'investigate' | 'engage', assetId: string, trackId: string) => void
   renameZone: (zoneId: string) => void
   setZoneKind: (zoneId: string, kind: ZoneKind) => void
@@ -97,6 +99,11 @@ export function trackMenu(track: Track, assets: Asset[], tracks: Track[], a: Men
       label: 'Merge with',
       submenu: nearby.map(({ track: o, m }) => ({ label: o.name, meta: distanceText(m), onSelect: () => a.merge(track.id, o.id) })),
     })
+  const members = track.members ?? []
+  // One member: the row is the split. Several: choose which.
+  if (members.length === 1) items.push({ label: `Split ${members[0].name}`, onSelect: () => a.split(track.id, members[0].id) })
+  if (members.length > 1)
+    items.push({ label: 'Split', submenu: members.map((x) => ({ label: x.name, onSelect: () => a.split(track.id, x.id) })) })
   // The assets that could go, nearest first. Nothing is offered against a track believed ours.
   const sections = [
     { type: 'investigate' as const, label: 'Investigate', can: canInvestigate },

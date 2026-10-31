@@ -106,12 +106,21 @@ ALPHA-1) at 50 m, both animals; merging left only TRK-006 on ops-1 and ops-2, wi
 by ALPHA-1, ECHO-5", and one symbol on the map where there had been two. After the epoch fix, a fresh run's tracks
 read "now".
 
-### Step 4 — Split
+### Step 4 — Split ✅
 
 - A merged track's panel lists its members ("Includes TRK-007"), each with *Split*. Split is a newer override with
   no primary and `decorrelated_from` set; the secondary comes back as its own track.
 
 *Done when:* merge then split, from two different operators, ends with both seeing the same two tracks.
+
+*As built:* the panel's Includes row became a section: each member with who merged it ("ops-1 · 3 s ago") and a
+quiet Split button. Split is a `correlation` override on the member with no primary and `decorrelated_from` set to
+the track it left. The right-click menu offers "Split TRK-002" for one member, or a Split submenu for several. A
+split track can still be merged again by hand; only suggestions (step 5) leave the pair alone.
+
+*Verified:* in two headless browsers TRK-002 merged into TRK-010 on ops-1; ops-2's panel listed "TRK-002 ops-1 ·
+3 s ago Split"; Split on ops-2 brought TRK-002 back on both lists, ops-1's TRK-010 lost its Includes section, and
+TRK-002's own panel offered Merge with again. Screenshot of the section looked right.
 
 ### Step 5 — Suggested merges
 

@@ -264,3 +264,21 @@
   background: var(--bg-control-active);
   color: var(--text);
 }
+
+/* A track merged into this one: its name, who merged it, and the one thing to do with it. */
+.order-menu__item.member-row:hover {
+  background: transparent;
+}
+.member-row .order-menu__meta {
+  font-size: 11px;
+}
+.member-row__split {
+  flex: none;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 var(--s2);
+  font-size: 11.5px;
+}
+.member-row .order-menu__meta + .member-row__split {
+  margin-left: var(--s1);
+}
