@@ -260,8 +260,22 @@ impl Node {
         Ok(id)
     }
 
-    /// An object this node holds: its content type and bytes.
+    /// An object by id: this node's copy, or else one fetched from a peer, checked and kept.
     pub async fn object(&self, id: &str) -> Option<(String, Vec<u8>)> {
+        if let Some(held) = self.local_object(id).await {
+            return Some(held);
+        }
+        let (content_type, data) = self.mesh.get()?.fetch_object(id).await?;
+        // Checked against its id by the fetch; kept, so the next asker here is answered at once.
+        let st = self.state.lock().await;
+        if let Err(e) = st.db.put_object(id, &content_type, &data, crate::objects::KEEP) {
+            tracing::warn!(error = %e, "couldn't keep a fetched object");
+        }
+        Some((content_type, data))
+    }
+
+    /// An object this node holds itself.
+    pub async fn local_object(&self, id: &str) -> Option<(String, Vec<u8>)> {
         if !crate::objects::is_id(id) {
             return None;
         }

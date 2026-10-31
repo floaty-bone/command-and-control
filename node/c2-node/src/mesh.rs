@@ -20,7 +20,7 @@ use crate::node::{NO_HISTORY, Node, PeerInfo};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
     Accepted, ClientMessage, ClientRole, Digest, DigestEntry, HistoryReply, NodePresence,
-    PeerCommand, PeerMessage, QueryHistory, RecordKind, Rejected, Sealed, ServerMessage,
+    PeerCommand, PeerMessage, PutObject, QueryHistory, RecordKind, Rejected, Sealed, ServerMessage,
     SignedCertificate, SignedRevocations, Want, peer_message::Body as PeerBody, server_message,
 };
 use crate::pki::{self, Identity};
@@ -154,6 +154,10 @@ impl Mesh {
         let commands = session
             .declare_queryable(format!("c2/{}/cmd/{}", config.group, node.node_id))
             .await?;
+        // Objects any node may ask for by id. Not signed: an object's id is its hash, so the asker checks the bytes.
+        let objects = session
+            .declare_queryable(format!("c2/{}/obj/*", config.group))
+            .await?;
         let revoked = {
             let st = node.state.lock().await;
             st.revocations
@@ -204,6 +208,24 @@ impl Mesh {
                     let key = query.key_expr().clone();
                     if let Err(e) = query.reply(key, reply.encode_to_vec()).await {
                         tracing::warn!(error = %e, "could not answer a command");
+                    }
+                });
+            }
+        });
+        let m = mesh.clone();
+        tokio::spawn(async move {
+            while let Ok(query) = objects.recv_async().await {
+                let m = m.clone();
+                tokio::spawn(async move {
+                    let id = query.key_expr().as_str().rsplit('/').next().unwrap_or_default();
+                    // Only what this node holds: a miss here is no answer, never a fetch of its own.
+                    let Some((content_type, data)) = m.node.local_object(id).await else {
+                        return;
+                    };
+                    let reply = PutObject { data, content_type }.encode_to_vec();
+                    let key = query.key_expr().clone();
+                    if let Err(e) = query.reply(key, reply).await {
+                        tracing::warn!(error = %e, "could not answer an object query");
                     }
                 });
             }
@@ -480,6 +502,35 @@ impl Mesh {
         // The client only hears that there is no history; the log says which gateway and why.
         tracing::warn!(%gateway, why, "history query failed");
         Err(NO_HISTORY.into())
+    }
+
+    /// Asks every node that can be reached for an object, and takes the first answer whose bytes hash to `id`.
+    pub async fn fetch_object(&self, id: &str) -> Option<(String, Vec<u8>)> {
+        if self.outbox.impairment().cut || self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        let replies = self
+            .session
+            .get(self.key(&format!("obj/{id}")))
+            .target(zenoh::query::QueryTarget::All)
+            .consolidation(zenoh::query::ConsolidationMode::None)
+            .timeout(COMMAND_TIMEOUT)
+            .await
+            .ok()?;
+        while let Ok(reply) = replies.recv_async().await {
+            let Ok(sample) = reply.result() else { continue };
+            let Ok(o) = PutObject::decode(&sample.payload().to_bytes()[..]) else {
+                continue;
+            };
+            if crate::objects::id_of(&o.data) == id
+                && crate::objects::check(&o.data, &o.content_type).is_ok()
+            {
+                return Some((o.content_type, o.data));
+            }
+            // Not the bytes asked for: a peer that is broken, or lying.
+            self.reject("object not matching its id");
+        }
+        None
     }
 
     /// Sends a request to `home` as a signed command and returns its answer.

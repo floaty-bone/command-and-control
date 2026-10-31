@@ -1297,3 +1297,22 @@ async fn a_node_can_still_be_asked_after_the_peer_it_dials_restarts() {
         "the new ops-1 can't reach gw-1's queryable"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_object_is_fetched_through_a_relay_and_kept() {
+    // asset-1 — ops-1 — ops-2: ops-2 has no link to the node holding the picture.
+    let (a, _ma) = node("asset-1", "asset", 17631, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17632, &[17631]).await;
+    let (c, _mc) = node("ops-2", "operator", 17633, &[17632]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await && peer_up(&c, "ops-1").await).await);
+
+    let jpeg = b"\xff\xd8\xff a picture".to_vec();
+    let id = a.put_object(&jpeg, "image/jpeg").await.unwrap();
+    assert_eq!(c.local_object(&id).await, None);
+    assert!(eventually(10, async || c.object(&id).await.is_some()).await);
+    assert_eq!(c.object(&id).await, Some(("image/jpeg".to_string(), jpeg)));
+    // Kept: asked again, ops-2 answers from its own copy.
+    assert!(c.local_object(&id).await.is_some());
+    // Nobody holds this one: no answer, after the wait.
+    assert_eq!(c.object(&"0".repeat(64)).await, None);
+}

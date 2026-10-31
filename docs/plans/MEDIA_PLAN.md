@@ -60,12 +60,23 @@ stills. In a headless browser on asset-1, TRK-006 had a still from ECHO-5 within
 px, and it opened large with "From ECHO-5 · 28 s ago". On ops-1 the same still was listed but its image was a 404:
 the object is only on asset-1 until step 2.
 
-### Step 2 — Stills across the mesh
+### Step 2 — Stills across the mesh ✅
 
 - A node asked for an object it doesn't hold asks its peers, checks the bytes against the id, keeps them, and serves
   them. Objects are capped at 1 MiB.
 
 *Done when:* ops-2, which never received a `PutObject`, shows the same stills.
+
+*As built:* every node answers `c2/<group>/obj/*` from what it holds itself, never by fetching on another's behalf,
+so there are no loops. `Node::object` serves its own copy, or asks every reachable node (`Mesh::fetch_object`, a
+Zenoh query to all), takes the first answer whose bytes hash to the id, keeps it and serves it. An answer that
+doesn't match counts as a rejected peer message. Zenoh's routers carry the query through relays, so ops-2 reaches
+asset-1 through ops-1. Nothing moves until someone looks: objects aren't part of anti-entropy. A cut link fetches
+nothing. A miss takes the command timeout before the 404.
+
+*Verified:* mesh test `an_object_is_fetched_through_a_relay_and_kept` (asset-1 — ops-1 — ops-2: ops-2 gets it,
+keeps it, and a missing id comes back empty). In headless browsers TRK-006's still from ECHO-5 loaded at 480 px on
+ops-1 (7070) and on ops-2 (7072), and opened large on both.
 
 ### Step 3 — The video path
 
