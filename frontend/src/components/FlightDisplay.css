@@ -2,16 +2,14 @@
    symbols, the sky and ground muted. No colour means anything here but the instruments' own. */
 .pfd {
   display: block;
-  /* Scaled evenly to the width it has, its height following from its proportions, up to a size past
-     which a bigger display would only be bigger. */
-  width: 100%;
-  max-width: 440px;
-  height: auto;
+  /* Laid out at its own pixel size (FlightDisplay.tsx), centred when the panel is wider. Font sizes are
+     set per figure there, in whole pixels, so none are set here. */
   margin: 0 auto;
   background: #0d0d0f;
   font-family: var(--font-sans);
-  font-size: 10px;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  shape-rendering: geometricPrecision;
 }
 .pfd text {
   fill: var(--text-value);
@@ -34,8 +32,7 @@
   stroke: rgba(245, 245, 247, 0.75);
 }
 .pfd__ladder text {
-  font-size: 9px;
-  fill: rgba(245, 245, 247, 0.75);
+  fill: rgba(245, 245, 247, 0.8);
 }
 .pfd__bank line {
   stroke: var(--text-value);
@@ -48,7 +45,7 @@
 .pfd__aircraft rect {
   fill: #0d0d0f;
   stroke: var(--text);
-  stroke-width: 1.5;
+  stroke-width: 1;
 }
 .pfd__frame {
   fill: none;
@@ -56,7 +53,7 @@
 }
 
 .pfd__tape-bg {
-  fill: #18181b;
+  fill: #161618;
 }
 .pfd__tape line,
 .pfd__hdg line {
@@ -73,7 +70,6 @@
 }
 .pfd .pfd__readout-text {
   fill: var(--text);
-  font-size: 11px;
 }
 
 .pfd__vsi line {

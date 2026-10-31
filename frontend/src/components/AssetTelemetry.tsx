@@ -171,12 +171,14 @@ function format(r: Reading): string {
   return text.replace('-', '−')
 }
 
-/** The flight display across the panel, at an instrument's proportions. */
+/** The flight display across the panel, at an instrument's proportions, laid out at the width it has. */
 function FlightPicture({ asset }: { asset: Asset }) {
-  if (!asset.telemetry) return null
+  const [box, width] = useWidth()
   return (
-    <div className="tele__pfd">
-      <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} />
+    <div className="tele__pfd" ref={box}>
+      {width > 0 && asset.telemetry && (
+        <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} width={width} />
+      )}
     </div>
   )
 }
