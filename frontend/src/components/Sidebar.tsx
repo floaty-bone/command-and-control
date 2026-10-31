@@ -1,5 +1,6 @@
 import { isActive, needsAttention, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
+import { assetMatches, trackMatches, words, zoneMatches } from '../data/search'
 import type { Task } from '../data/tasks'
 import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
@@ -34,7 +35,20 @@ interface Props {
   onStop: (assetId: string) => void
   /** Right-click on a row. */
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
+  /** What's typed in the open tab's search field. */
+  query: string
+  onQuery: (query: string) => void
 }
+
+/** The tabs whose lists are things in the world, and so can be searched. */
+const SEARCHABLE: RailTab[] = ['assets', 'tracks', 'zones']
+
+const Magnifier = () => (
+  <svg className="sidebar__search-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+    <circle cx="5" cy="5" r="3.9" fill="none" stroke="currentColor" strokeWidth="1.3" />
+    <path d="M8 8l3 3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+  </svg>
+)
 
 const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks' }
 
@@ -57,7 +71,19 @@ export default function Sidebar({
   onCancelDraw,
   onStop,
   onMenu,
+  query,
+  onQuery,
 }: Props) {
+  const terms = words(query)
+  const shown = {
+    assets: assets.filter((a) => assetMatches(a, terms, zones)),
+    tracks: tracks.filter((t) => trackMatches(t, terms, zones)),
+    zones: zones.filter((z) => zoneMatches(z, terms)),
+  }
+  const searchable = SEARCHABLE.includes(tab)
+  const filtering = searchable && terms.length > 0
+  const total = searchable ? { assets, tracks, zones }[tab as 'assets' | 'tracks' | 'zones'].length : 0
+  const found = searchable ? shown[tab as 'assets' | 'tracks' | 'zones'].length : 0
   // Alerts count what's going on now; cleared ones below are history, not a number to act on.
   const count = {
     assets: assets.length,
@@ -77,29 +103,57 @@ export default function Sidebar({
             Ack all
           </button>
         ) : (
-          <span className="mono sidebar__count">{count}</span>
+          // Filtered, the count says how much is hidden, so nothing goes missing without a trace.
+          <span className="mono sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
         )}
       </div>
-      {tab === 'assets' && <AssetPanel assets={assets} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
-      {tab === 'tracks' && <TrackPanel tracks={tracks} suggestions={suggestions} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
-      {tab === 'zones' && (
-        <ZonePanel
-          zones={zones}
-          assets={assets}
-          tracks={tracks}
-          alerts={alerts}
-          selectedId={selectedId}
-          onSelect={onSelect}
-          drawing={drawing}
-          onNewZone={onNewZone}
-          onCancelDraw={onCancelDraw}
-          onMenu={onMenu}
-        />
+      {searchable && (
+        <div className="sidebar__search">
+          <Magnifier />
+          <input
+            className="field sidebar__search-field"
+            value={query}
+            placeholder={`Search ${TITLE[tab].toLowerCase()}`}
+            aria-label={`Search ${TITLE[tab].toLowerCase()}`}
+            spellCheck={false}
+            onChange={(e) => onQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && onQuery('')}
+          />
+          {query && (
+            <button className="sidebar__search-clear" aria-label="Clear search" onClick={() => onQuery('')}>
+              <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+                <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
       )}
-      {tab === 'alerts' && (
-        <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
+      {filtering && found === 0 ? (
+        <p className="sidebar__empty">Nothing matches “{query.trim()}”.</p>
+      ) : (
+        <>
+          {tab === 'assets' && <AssetPanel assets={shown.assets} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
+          {tab === 'tracks' && <TrackPanel tracks={shown.tracks} suggestions={suggestions} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
+          {tab === 'zones' && (
+            <ZonePanel
+              zones={shown.zones}
+              assets={assets}
+              tracks={tracks}
+              alerts={alerts}
+              selectedId={selectedId}
+              onSelect={onSelect}
+              drawing={drawing}
+              onNewZone={onNewZone}
+              onCancelDraw={onCancelDraw}
+              onMenu={onMenu}
+            />
+          )}
+          {tab === 'alerts' && (
+            <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
+          )}
+          {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
+        </>
       )}
-      {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
     </aside>
   )
 }

@@ -7,6 +7,7 @@ import type { MapHandle, MapTrail } from './components/MapView'
 import MapStylePicker from './components/MapStylePicker'
 import ResizeHandle from './components/ResizeHandle'
 import Sidebar from './components/Sidebar'
+import { trackMatches, words } from './data/search'
 import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
@@ -55,6 +56,9 @@ export default function App() {
   // takes one kind of click at a time, so this and `tasking` are never both set.
   const [drawing, setDrawing] = useState<DrawShape | null>(null)
   const [railTab, setRailTab] = useState<RailTab>('assets')
+  // What's typed in each tab's search field, kept per tab so switching tabs doesn't carry one list's
+  // search over to another's.
+  const [queries, setQueries] = useState<Partial<Record<RailTab, string>>>({})
   // The open right-click menu, and the last rename or delete it asked of a zone panel.
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   // The asset or track under the pointer, for the hover card.
@@ -400,6 +404,17 @@ export default function App() {
     [],
   )
 
+  // The track search filters the map too, but only while its list is open: a filter the operator
+  // can't see would just look like tracks gone missing.
+  const trackTerms = useMemo(() => words(queries.tracks ?? ''), [queries.tracks])
+  const mapTracks = useMemo(
+    () =>
+      railTab === 'tracks' && left.width > 0 && trackTerms.length
+        ? tracks.filter((t) => trackMatches(t, trackTerms, zones))
+        : tracks,
+    [railTab, left.width, trackTerms, tracks, zones],
+  )
+
   const attention = alerts.filter(needsAttention)
   const attentionLevel = worstLevel(attention)
 
@@ -457,7 +472,7 @@ export default function App() {
             ref={map}
             assets={assets}
             tasks={tasks}
-            tracks={tracks}
+            tracks={mapTracks}
             zones={zones}
             alerts={alerts}
             time={time}
@@ -521,6 +536,8 @@ export default function App() {
             onCancelDraw={cancelDrawing}
             onStop={stopAsset}
             onMenu={openRowMenu}
+            query={queries[railTab] ?? ''}
+            onQuery={(q) => setQueries((all) => ({ ...all, [railTab]: q }))}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>

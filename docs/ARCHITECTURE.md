@@ -155,7 +155,8 @@ CRDTs only go where people genuinely co-edit. Everything else has a single owner
   sensor made it. An asset belongs to itself. No one else writes its components.
 - **Overrides are a separate layer** on top of published state: an operator re-classifying a track, attaching a
   thumbnail, merging or splitting tracks. They carry who/when/why, survive the owner's next republish and survive
-  expiry (Lattice's `OverrideEntity` and `POST_EXPIRY_OVERRIDE`). Our track `classifiedAt` is the first instance of this.
+  expiry (Lattice's `OverrideEntity` and `POST_EXPIRY_OVERRIDE`). Ours carry a track's classification, its threat
+  and high-value flags, and merges and splits (`correlation` on the secondary), each with who and when (item 5).
 - **Hybrid logical clocks, not wall clocks.** Every update is stamped with an HLC (physical time plus a logical counter
   plus the node ID). Wall clocks drift without GPS, and with Lattice-style last-write-wins on `sourceUpdateTime`, a node
   with a fast clock wins every tie. An HLC is ordered across nodes and stays close to real time when GPS is available.

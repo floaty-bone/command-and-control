@@ -469,10 +469,10 @@ These are the operator-facing behaviours the guides show or imply:
 | E18 | Location uncertainty ellipses | `locationUncertainty` | ❌ |
 | E19 | Velocity / attitude vectors | `velocityEnu`, `attitudeEnu` | 🟡 heading only |
 | E20 | Track quality, sensor hits, RCS, strength | `tracked` | 🟡 quality + hits |
-| E21 | Track correlation / decorrelation (manual and automated) | `correlation` | ❌ |
+| E21 | Track correlation / decorrelation (manual and automated) | `correlation` | 🟡 manual merge and split, suggested merges; no automatic correlator |
 | E22 | Relationships: tracked-by, active target, groups | `relationships` | 🟡 tracked-by |
 | E23 | Teams / echelons (task a group) | `groupDetails` | ❌ |
-| E24 | Threat and high-value-target flags | `targetPriority` | ❌ |
+| E24 | Threat and high-value-target flags | `targetPriority` | ✅ threat and high value, on the list, panel and map; no priority numbers or HVT lists |
 | E25 | Simulated / exercise / emergency / starred indicators | `indicators` | ❌ |
 | E26 | Classification banners and per-field markings | `dataClassification` | ❌ |
 | E27 | Activity and role text ("RECONNAISSANCE", "RTB") | `status` | 🟡 free-text `task` string |
@@ -482,10 +482,10 @@ These are the operator-facing behaviours the guides show or imply:
 | E31 | Route / destination / ETA | `routeDetails` | 🟡 task target + remaining distance; no ETA |
 | E32 | Scheduled zones (cron windows) | `schedules` | ❌ |
 | E33 | Orbital objects (TLE / Keplerian) | `orbit` | ❌ |
-| E34 | Operator overrides of others' entities (e.g. re-classify) | Override API | 🟡 classify tracks |
+| E34 | Operator overrides of others' entities (e.g. re-classify) | Override API | ✅ classify, flag, merge and split tracks, each showing who and when |
 | E35 | Provenance shown (source, last update) | `provenance` | 🟡 source on entities from TAK and Lattice |
-| E36 | Entity search / explorer | Entity Explorer | ❌ |
-| E37 | Filtered views (e.g. hostile air only, inside an area) | `Statement` filter | ❌ |
+| E36 | Entity search / explorer | Entity Explorer | 🟡 search in the asset, track and zone lists; no explorer table of everything |
+| E37 | Filtered views (e.g. hostile air only, inside an area) | `Statement` filter | ✅ words that all must match, zone names for inside; the track filter applies to the map |
 | E38 | Multiple altitude references (HAE / AGL / MSL) | `position`, `kinematics` | 🟡 a single alt, terrain-sampled |
 
 ### Tasks
@@ -525,7 +525,7 @@ These are the operator-facing behaviours the guides show or imply:
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | 🟡 the gateway mirrors the picture to Lattice; tried only against a stand-in |
 | P4 | Auth, TLS, retries, schema registry | §6 | — (not counted; the mesh has mTLS, signed commands and revocation) |
 
-**Tally:** ✅ 19 · 🟡 18 · ❌ 27 of 64 operator-relevant features, after the node core (✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
+**Tally:** ✅ 22 · 🟡 19 · ❌ 23 of 64 operator-relevant features, after item 5 (✅ 19 · 🟡 18 · ❌ 27 after the node core; ✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 
@@ -540,7 +540,7 @@ Grouped so each step builds on the last, and ordered by how much each makes the 
    search and Return to base; cancel with accept/reject; failure reasons. Done, see [TASKING_PLAN.md](../plans/TASKING_PLAN.md).
 4. ✅ **Asset health done properly** (E10–E13, E15, E16, P2) — done, see [HEALTH_PLAN.md](../plans/HEALTH_PLAN.md). Online/offline, component health, three-level alerts,
    power runtime, and real sensor FOV cones on the map.
-5. **Operator decisions on tracks** (E24, E34, E21, E36, E37). Mark as threat or re-classify, merge/split tracks,
+5. ✅ **Operator decisions on tracks** (E24, E34, E21, E36, E37) — done, see [TRACK_DECISIONS_PLAN.md](../plans/TRACK_DECISIONS_PLAN.md). Mark as threat or re-classify, merge/split tracks,
    search and filter the picture.
 6. **Media** (O1, V1). Thumbnails on tracks, then a live video tile for camera assets.
 7. **Connect to Lattice Sandboxes** (P1, P3). Swap the local simulator for the TypeScript REST SDK so the same UI runs

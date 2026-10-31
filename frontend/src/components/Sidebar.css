@@ -56,3 +56,47 @@
   text-align: center;
   line-height: 1.5;
 }
+
+/* Search, under the header: a magnifier inside the field's left edge, a clear button at its right
+   once something is typed. */
+.sidebar__search {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: var(--s2) var(--s2) var(--s1);
+}
+/* Doubled class: ui.css loads after this file, and its `.field` padding would otherwise win. */
+.field.sidebar__search-field {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 24px 0 26px;
+  font-size: 12px;
+}
+.sidebar__search-field::placeholder {
+  color: var(--text-tertiary);
+}
+.sidebar__search-icon {
+  position: absolute;
+  left: calc(var(--s2) + 9px);
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+.sidebar__search-clear {
+  position: absolute;
+  right: calc(var(--s2) + 5px);
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-control-hover);
+  color: var(--text-secondary);
+}
+.sidebar__search-clear:hover {
+  background: var(--bg-control-active);
+  color: var(--text);
+}

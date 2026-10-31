@@ -142,7 +142,7 @@ pictures first held the same vehicle; the panel offered the merge at 50 m; Merge
 including TRK-013. After Split, 12 s on, both rows read "Vehicle · Unknown" and neither panel offered it again.
 Screenshots of the list and panel looked right.
 
-### Step 6 — Search and filter
+### Step 6 — Search and filter ✅
 
 - A search field at the top of the sidebar. Words match names, kinds, dispositions, `threat`, `high value`, and zone
   names (meaning inside that zone); several words must all match. It searches the open tab's list.
@@ -151,6 +151,21 @@ Screenshots of the list and panel looked right.
 - Docs, benchmark scorecard (E21, E24, E34, E36, E37) and PROGRESS.md.
 
 *Done when:* `hostile uav` leaves only hostile UAV tracks in the list and on the map, and clearing brings them all back.
+
+*As built:* `data/search.ts`: a query is words, each of which must appear in what the row says (name, kind,
+disposition or health, `air` or `ground`, flags, source, merged members) or in the names of the zones it's inside.
+The Assets, Tracks and Zones tabs have a field under the header with a magnifier and a clear button (Escape clears
+too); each tab keeps its own query. Filtering, the header count reads "1 of 5", and a list with no matches says
+"Nothing matches “zzz”." The track query also filters the map's tracks, but only while the Tracks list is open, so a
+hidden filter never looks like missing tracks. Docs: the benchmark's E21 🟡, E24 ✅, E34 ✅, E36 🟡 and E37 ✅;
+ARCHITECTURE.md §4.3 names the overrides we carry.
+
+*Verified:* in a headless browser, after classifying TRK-009 (a UAV) hostile: `hostile uav` → "1 of 5", TRK-009
+only, and the map lost the other tracks' symbols; `zzz` → "Nothing matches"; `ground unknown` → the other four;
+clearing → all five. On Assets, the field was empty after switching and `air` left ALPHA-1 and BRAVO-2. A zone's
+name (`ao`) found the tracks inside it. Screenshots: the magnifier first sat on the text (ui.css's `.field` padding
+won on load order); with the doubled class it reads cleanly. All node tests, `npm run build`, the schema round trip,
+lint, `buf lint` and `buf breaking` pass.
 
 ---
 
