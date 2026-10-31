@@ -58,12 +58,21 @@ ops-1 showed both marks on ops-1 and ops-2 after the sim had republished it, and
 ops-1 while High value stayed. Both corrections were in all four nodes' databases, which `Store::restore` reads at
 start. Screenshots of the list, panel and map mark looked right.
 
-### Step 2 — Who decided
+### Step 2 — Who decided ✅
 
 - The panel's Classified row becomes "Hostile · ops-1, 2 min ago", and the flags say who set them, from the
   overrides' provenance. Every decision on a track is accounted for (E34).
 
 *Done when:* a classification made on ops-2 reads as ops-2's on ops-1.
+
+*As built:* `Track.classifiedAt` became `decisions`, who and when per decision (disposition, threat, high value),
+read from the entity's overrides. Who is the override's node, or for a TAK or Lattice user the name after the colon
+in its integration (`gw-1/tak:VIPER` reads as VIPER). The panel's Classified row reads "ops-2 · 5 s ago", and each
+flag that is on gets its own row the same way; a flag that is off has no row.
+
+*Verified:* schema round trip with a classification and a flag decision; in two headless browsers TRK-003
+classified Suspicious on ops-2 and flagged Threat on ops-1 read "Classified ops-2 · 5 s ago" and "Threat ops-1 ·
+2 s ago" on both. Screenshot of the panel looked right.
 
 ### Step 3 — Two pictures, and Merge
 

@@ -4,7 +4,7 @@ import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/d
 import FrameIcon from './FrameIcon'
 import { canEngage, canInvestigate } from '../data/tasks'
 import { metresBetween } from '../data/geo'
-import { ago, FLAG_LABEL, isHeld, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
+import { ago, decidedText, FLAG_LABEL, isHeld, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import './DetailPanel.css'
 
@@ -38,9 +38,14 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
   const rows: [string, string][] = [
     ['Disposition', DISPOSITION_LABEL[t.disposition]],
-    // When an operator decided it, Lattice-override style. Sensing never classifies, so there's no
-    // "by whom" to show: it was the operator, or it hasn't happened.
-    ['Classified', t.classifiedAt === null ? 'Not yet' : ago(time, t.classifiedAt)],
+    // Who decided it and when, Lattice-override style. Sensing never classifies, so it was an
+    // operator, or it hasn't happened.
+    ['Classified', t.decisions.disposition ? decidedText(t.decisions.disposition, time) : 'Not yet'],
+    // A flag that's on says who raised it; one that's off has nothing to account for.
+    ...TRACK_FLAGS.flatMap((f): [string, string][] => {
+      const d = t.decisions[f]
+      return t[f] && d ? [[FLAG_LABEL[f], decidedText(d, time)]] : []
+    }),
     ['Platform', PLATFORM_LABEL[t.platform]],
     ['Position', `${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`],
   ]

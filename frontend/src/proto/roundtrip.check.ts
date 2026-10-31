@@ -85,7 +85,7 @@ for (let t = 1; t <= 600; t++) {
     if (track) w = assignTask(w, 'g4', { type: 'engage', trackId: track.id, trackName: track.name })
     w = assignTask(w, 'g5', { type: 'moveTo', point: { lat: 31.05, lon: -7.92 } }) // refused: low battery
     if (track) w = { ...w, tracks: classify(w.tracks, track.id, 'hostile', w.time) }
-    if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, threat: true, highValue: true } : t)) }
+    if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, threat: true, highValue: true, decisions: { ...t.decisions, threat: { by: 'ops-2', at: w.time } } } : t)) }
   }
   if (t === 100) w = stopTask(w, 'g3')
   if (t === 120) w = assignTask(w, 'g6', { type: 'hold' }) // refused: link down

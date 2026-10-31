@@ -1,7 +1,7 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromMs, timestampMs, type Timestamp } from '@bufbuild/protobuf/wkt'
 import { AlertLevel as PbAlertLevel, AlertSchema, type Alert as PbAlert } from '../gen/c2/v1alpha/alert_pb'
-import { HlcSchema, type Hlc } from '../gen/c2/v1alpha/common_pb'
+import { HlcSchema, type Hlc, type Provenance } from '../gen/c2/v1alpha/common_pb'
 import {
   ConnectionStatus,
   ContingencyAction,
@@ -33,7 +33,7 @@ import { KNOT_MS } from '../data/geo'
 import { componentsOf, healthOf, type Health } from '../data/health'
 import { sensorOf, type SensorState } from '../data/sensors'
 import { catalogFor, type Task, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
-import type { Track } from '../data/tracks'
+import type { Decision, Track } from '../data/tracks'
 import type { Zone, ZoneKind } from '../data/zones'
 
 /**
@@ -140,6 +140,21 @@ export const DISPOSITION_PATH = 'mil_view.disposition'
 /** The fields an operator's flags override, one each so two operators' flags don't collide. */
 export const THREAT_PATH = 'target_priority.threat'
 export const HIGH_VALUE_PATH = 'target_priority.high_value_target'
+/** The field each operator decision on a track overrides. */
+const DECISION_PATH: Record<Decision, string> = {
+  disposition: DISPOSITION_PATH,
+  threat: THREAT_PATH,
+  highValue: HIGH_VALUE_PATH,
+}
+
+/**
+ * Who made an override, for people: a TAK or Lattice user by the name after the colon
+ * ("gw-1/tak:VIPER"), anyone else by their node.
+ */
+const deciderOf = (p: Provenance | undefined) => {
+  const user = p?.integrationName.split(':')[1]
+  return user || p?.sourceNodeId || 'unknown'
+}
 
 // --- Assets ------------------------------------------------------------------------------------
 
@@ -257,20 +272,24 @@ export function trackToEntity(t: Track, now: number): Entity {
       trackedBy: t.trackedBy,
     },
     targetPriority: t.threat || t.highValue ? { threat: t.threat, highValueTarget: t.highValue } : undefined,
-    overrides:
-      t.classifiedAt === null
-        ? undefined
-        : {
-            overrides: [
-              { fieldPath: DISPOSITION_PATH, provenance: { sourceNodeId: 'operator', sourceUpdateTime: toHlc(t.classifiedAt, 'operator') } },
-            ],
-          },
+    overrides: Object.keys(t.decisions).length
+      ? {
+          overrides: Object.entries(t.decisions).map(([k, d]) => ({
+            fieldPath: DECISION_PATH[k as Decision],
+            provenance: { sourceNodeId: d.by, sourceUpdateTime: toHlc(d.at, d.by) },
+          })),
+        }
+      : undefined,
   })
 }
 
 export function entityToTrack(e: Entity): Track {
   const p = e.location?.position
-  const classified = e.overrides?.overrides.find((o) => o.fieldPath === DISPOSITION_PATH)
+  const decisions: Track['decisions'] = {}
+  for (const [k, path] of Object.entries(DECISION_PATH)) {
+    const o = e.overrides?.overrides.find((x) => x.fieldPath === path)
+    if (o) decisions[k as Decision] = { by: deciderOf(o.provenance), at: fromHlc(o.provenance?.sourceUpdateTime) }
+  }
   return {
     id: e.entityId,
     name: e.aliases?.name ?? '',
@@ -278,7 +297,7 @@ export function entityToTrack(e: Entity): Track {
     contactId: '',
     platform: PLATFORM.from(e.ontology?.platformType ?? 0, 'vehicle'),
     disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'unknown'),
-    classifiedAt: classified ? fromHlc(classified.provenance?.sourceUpdateTime) : null,
+    decisions,
     threat: e.targetPriority?.threat ?? false,
     highValue: e.targetPriority?.highValueTarget ?? false,
     lat: p?.latDeg ?? 0,

@@ -17,10 +17,10 @@ export interface Track {
   platform: Platform
   disposition: Disposition
   /**
-   * Simulation seconds when an operator last set `disposition`, or null if never — the record of a
-   * Lattice override. Sensing never touches disposition, so a classification always stands.
+   * Who made each operator decision on it and when — the record of a Lattice override. Sensing never
+   * touches these fields, so a decision always stands. Absent until someone decides.
    */
-  classifiedAt: number | null
+  decisions: Partial<Record<Decision, Decided>>
   /** Operators' flags (`targetPriority`): it means us harm, and it's worth more than the rest. */
   threat: boolean
   highValue: boolean
@@ -49,6 +49,13 @@ export interface Track {
 
 /** The yes/no calls an operator can make on a track besides its disposition. */
 export type TrackFlag = 'threat' | 'highValue'
+/** Everything an operator can decide about a track. */
+export type Decision = 'disposition' | TrackFlag
+/** An operator's decision: by whom (a node, or a TAK user's callsign), at what simulation second. */
+export interface Decided {
+  by: string
+  at: number
+}
 export const FLAG_LABEL: Record<TrackFlag, string> = { threat: 'Threat', highValue: 'High value' }
 export const TRACK_FLAGS: TrackFlag[] = ['threat', 'highValue']
 /** The flags set on a track, as their labels. */
@@ -74,8 +81,11 @@ export const ago = (now: number, then: number) => {
 }
 
 /** An operator's call on who a track belongs to. */
-export const classify = (tracks: Track[], id: string, disposition: Disposition, time: number) =>
-  tracks.map((t) => (t.id === id ? { ...t, disposition, classifiedAt: time } : t))
+export const classify = (tracks: Track[], id: string, disposition: Disposition, time: number, by = 'operator') =>
+  tracks.map((t) => (t.id === id ? { ...t, disposition, decisions: { ...t.decisions, disposition: { by, at: time } } } : t))
+
+/** Who decided and how long ago, the way the panel says it: "ops-1 · 2 min ago". */
+export const decidedText = (d: Decided, now: number) => `${d.by} · ${ago(now, d.at)}`
 
 /**
  * One sensor sweep: every contact inside some asset's sensor range opens or refreshes its track.
@@ -126,7 +136,7 @@ export function sense(
       contactId: c.id,
       platform: c.platform,
       disposition: 'unknown',
-      classifiedAt: null,
+      decisions: {},
       threat: false,
       highValue: false,
       firstSeen: time,
