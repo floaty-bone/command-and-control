@@ -5,41 +5,119 @@
   min-height: 0;
 }
 
-/* Panel header: the same height and hairline as every other panel header, so the
-   left and right panels line up across the map. */
-.sidebar__head {
+/* The tab strip, the panel's header: the same 30 px and hairline as every other panel header, so the
+   left and right panels line up across the map. The open tab is cut out of the strip in the panel's
+   own grey, as a Photoshop panel group's is; the rest sit on the chrome grey. */
+.sidebar__tabs {
   flex: none;
   height: 30px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--s3);
+  align-items: stretch;
+  background: var(--bg-elevated);
   border-bottom: 1px solid var(--separator);
+}
+.sidebar__tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--separator);
+  border-radius: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.sidebar__tab:hover {
+  color: var(--text);
+}
+/* Covers the strip's hairline under it, so the tab opens into the list. */
+.sidebar__tab[aria-selected='true'] {
+  margin-bottom: -1px;
+  background: var(--bg-sidebar);
+  color: var(--text);
+}
+.sidebar__tab:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.sidebar__tab-count {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+/* An alert count needing attention: a small tag in its level's colour, as the rail's badge. */
+.sidebar__tab-count--warning,
+.sidebar__tab-count--caution,
+.sidebar__tab-count--advisory {
+  min-width: 12px;
+  height: 12px;
+  padding: 0 3px;
+  border-radius: var(--r-sm);
+  color: #1c1c1e;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 12px;
+  text-align: center;
+}
+.sidebar__tab-count--warning { background: var(--warning); color: var(--text); }
+.sidebar__tab-count--caution { background: var(--caution); }
+.sidebar__tab-count--advisory { background: var(--advisory); }
+
+/* Fold to the icon rail: a small chevron at the strip's far end. */
+.sidebar__fold {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-tertiary);
+}
+.sidebar__fold:hover {
+  color: var(--text);
+}
+.sidebar__fold:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* The open tab's own tools, under the tabs in one strip: search, then the count it leaves, then tools. */
+.sidebar__toolbar {
+  flex: none;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--s2);
 }
 
 .sidebar__count {
   color: var(--text-tertiary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-/* The header's right end: the count, then the panel's own tools, as a VS Code view title holds them. */
-.sidebar__tools {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
 .sidebar__tool {
   display: grid;
   place-items: center;
   width: 20px;
   height: 20px;
-  margin-right: -4px;
+  margin-left: auto;
   padding: 0;
   border: 0;
   border-radius: var(--r-sm);
   background: none;
   color: var(--text-secondary);
+}
+/* Beside the search field, the field takes the room and the tool sits at its end. */
+.sidebar__search ~ .sidebar__tool {
+  margin-left: 0;
 }
 .sidebar__tool[aria-pressed='true'] {
   background: var(--bg-control-active);
@@ -54,9 +132,10 @@
   outline-offset: -1px;
 }
 
-/* A header action in place of the count: a hairline-framed box, as the inspector's row buttons.
-   Doubled class: ui.css loads after this file. */
+/* A toolbar action: a hairline-framed box, as the inspector's row buttons. Doubled class: ui.css loads
+   after this file. */
 .btn.sidebar__action {
+  margin-left: auto;
   height: 18px;
   padding: 0 6px;
   border: 1px solid var(--separator);
@@ -66,7 +145,11 @@
   font-weight: 400;
   color: var(--text-secondary);
 }
-.btn.sidebar__action:hover {
+.btn.sidebar__action:disabled {
+  color: var(--text-tertiary);
+  background: transparent;
+}
+.btn.sidebar__action:hover:not(:disabled) {
   background: var(--bg-control);
   color: var(--text);
 }
@@ -99,14 +182,13 @@
   line-height: 1.5;
 }
 
-/* Search, under the header: a magnifier inside the field's left edge, a clear button at its right
-   once something is typed. */
+/* Search: a magnifier inside the field's left edge, a clear button at its right once something is typed. */
 .sidebar__search {
-  flex: none;
+  flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
-  padding: var(--s1) var(--s2);
 }
 /* A recessed well, as the inspector's fields: no outline until pointed at. Doubled class: ui.css
    loads after this file, and its `.field` padding would otherwise win. */
@@ -131,13 +213,13 @@
 }
 .sidebar__search-icon {
   position: absolute;
-  left: calc(var(--s2) + 6px);
+  left: 6px;
   color: var(--text-tertiary);
   pointer-events: none;
 }
 .sidebar__search-clear {
   position: absolute;
-  right: calc(var(--s2) + 3px);
+  right: 3px;
   display: grid;
   place-items: center;
   width: 14px;

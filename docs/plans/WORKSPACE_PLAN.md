@@ -84,7 +84,7 @@ was tried and undone: the user liked the popover better.
 it after switching tabs, and return to newest-first on the third click; the Zones + starts drawing, shows
 pressed, and cancels it on a second press, with no footer button left.
 
-### Step 3 — Panel tabs
+### Step 3 — Panel tabs ✅
 
 - The left panel gets tabs across its top (Assets, Tracks, Zones, Alerts, Tasks), each showing its count, and
   alert-coloured when it needs attention.
@@ -93,6 +93,20 @@ pressed, and cancels it on a second press, with no footer button left.
 - The panel's own toolbar (search, New zone, Ack all) sits under the tabs, in one consistent strip.
 
 *Done when:* the tabs switch panels, folding the panel leaves the icon strip, and both remember their state.
+
+*As built:* the left panel's header is a 30 px tab strip (`Sidebar.tsx`): Assets · Tracks · Zones · Alerts · Tasks,
+each with its count in the quiet grey; the open tab is cut out of the strip in the panel's grey. The Alerts count
+becomes a small tag in its worst level's colour while any alert needs attention. A chevron at the strip's end folds
+the panel. Under the tabs, one 28 px toolbar holds the open tab's tools: search, then "3 of 12" while filtering,
+then New zone on Zones; on Alerts, Ack all (dim when nothing needs it); Tasks has no tools, so no strip. The icon
+rail renders only while the panel is folded, and `--rail-w` drops to 0 while it is open, so the resize handle and
+the zone draft follow. The tab is remembered (`lib/usePanelTab.ts`), as the width and the fold already were.
+Issuing an order still switches to Tasks, but now from the order itself: before, any rise in the task count did
+it, so tasks arriving on load (or another operator's) took the tab.
+
+*Verified:* in headless Chrome, each tab switches the table and its toolbar; folding leaves the rail with its
+badges and the panel at the rail's edge; a reload comes back folded on the same tab, a rail icon unfolds on its
+tab, and a reload with the panel open comes back on the tab last open.
 
 ### Step 4 — The status bar
 

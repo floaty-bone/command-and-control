@@ -1,4 +1,4 @@
-import { isActive, needsAttention, type Alert } from '../data/alerts'
+import { isActive, needsAttention, type Alert, type AlertLevel } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import { assetMatches, trackMatches, words, zoneMatches } from '../data/search'
 import { isActive as isTaskActive, type Task } from '../data/tasks'
@@ -15,6 +15,11 @@ import './Sidebar.css'
 
 interface Props {
   tab: RailTab
+  onTab: (tab: RailTab) => void
+  /** Fold the panel to the icon rail. */
+  onFold: () => void
+  /** The most severe level among alerts needing attention, which colours the Alerts tab's count. */
+  alertLevel: AlertLevel | null
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
@@ -51,10 +56,14 @@ const Magnifier = () => (
 )
 
 const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks' }
+const TABS = Object.keys(TITLE) as RailTab[]
 
-/** The left panel: a track list, driven by the icon rail rather than its own tabs. */
+/** The left panel: its lists as tabs across the top, as a Photoshop panel group, with the open tab's tools under them. */
 export default function Sidebar({
   tab,
+  onTab,
+  onFold,
+  alertLevel,
   assets,
   tasks,
   tracks,
@@ -85,61 +94,82 @@ export default function Sidebar({
   const total = searchable ? { assets, tracks, zones }[tab as 'assets' | 'tracks' | 'zones'].length : 0
   const found = searchable ? shown[tab as 'assets' | 'tracks' | 'zones'].length : 0
   // Alerts and tasks count what's going on now; finished ones below are history, not a number to act on.
-  const count = {
+  const count: Record<RailTab, number> = {
     assets: assets.length,
     tracks: tracks.length,
     zones: zones.length,
     alerts: alerts.filter(isActive).length,
     tasks: tasks.filter(isTaskActive).length,
-  }[tab]
+  }
   const unacknowledged = alerts.some(needsAttention)
+  const hasTools = searchable || tab === 'alerts'
 
   return (
     <aside className="sidebar">
-      <div className="sidebar__head">
-        <span className="section-label">{TITLE[tab]}</span>
-        {tab === 'alerts' && unacknowledged ? (
-          <button className="btn btn--quiet sidebar__action" onClick={onAcknowledgeAll}>
-            Ack all
+      <div className="sidebar__tabs" role="tablist">
+        {TABS.map((key) => (
+          <button
+            key={key}
+            className="sidebar__tab"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => onTab(key)}
+          >
+            {TITLE[key]}
+            {/* Only an alert count takes a colour, its most severe level's, and only while one needs attention. */}
+            <span className={`sidebar__tab-count${key === 'alerts' && unacknowledged && alertLevel ? ` sidebar__tab-count--${alertLevel}` : ''}`}>
+              {count[key]}
+            </span>
           </button>
-        ) : (
-          <span className="sidebar__tools">
-            {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. */}
-            <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
-            {/* A tool, as in a toolbar: pressed while a zone is being drawn, and pressing it again abandons it. */}
-            {tab === 'zones' && (
-              <button
-                className="sidebar__tool"
-                aria-label="New zone"
-                aria-pressed={drawing}
-                title={drawing ? 'Cancel drawing' : 'New zone'}
-                onClick={drawing ? onCancelDraw : onNewZone}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                </svg>
-              </button>
-            )}
-          </span>
-        )}
+        ))}
+        <button className="sidebar__fold" aria-label="Fold panel" title="Fold panel" onClick={onFold}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M6.5 2 3.5 5l3 3" fill="none" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
       </div>
-      {searchable && (
-        <div className="sidebar__search">
-          <Magnifier />
-          <input
-            className="field sidebar__search-field"
-            value={query}
-            placeholder={`Search ${TITLE[tab].toLowerCase()}`}
-            aria-label={`Search ${TITLE[tab].toLowerCase()}`}
-            spellCheck={false}
-            onChange={(e) => onQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && onQuery('')}
-          />
-          {query && (
-            <button className="sidebar__search-clear" aria-label="Clear search" onClick={() => onQuery('')}>
-              <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      {hasTools && (
+        <div className="sidebar__toolbar">
+          {searchable && (
+            <div className="sidebar__search">
+              <Magnifier />
+              <input
+                className="field sidebar__search-field"
+                value={query}
+                placeholder={`Search ${TITLE[tab].toLowerCase()}`}
+                aria-label={`Search ${TITLE[tab].toLowerCase()}`}
+                spellCheck={false}
+                onChange={(e) => onQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && onQuery('')}
+              />
+              {query && (
+                <button className="sidebar__search-clear" aria-label="Clear search" onClick={() => onQuery('')}>
+                  <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+                    <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
+          {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. */}
+          {filtering && <span className="sidebar__count">{`${found} of ${total}`}</span>}
+          {/* A tool, as in a toolbar: pressed while a zone is being drawn, and pressing it again abandons it. */}
+          {tab === 'zones' && (
+            <button
+              className="sidebar__tool"
+              aria-label="New zone"
+              aria-pressed={drawing}
+              title={drawing ? 'Cancel drawing' : 'New zone'}
+              onClick={drawing ? onCancelDraw : onNewZone}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
               </svg>
+            </button>
+          )}
+          {tab === 'alerts' && (
+            <button className="btn btn--quiet sidebar__action" disabled={!unacknowledged} onClick={onAcknowledgeAll}>
+              Ack all
             </button>
           )}
         </div>
