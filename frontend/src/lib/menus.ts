@@ -7,7 +7,7 @@ import { CONTINGENCIES, CONTINGENCY_LABEL, type Asset, type Contingency } from '
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import { metresBetween } from '../data/geo'
 import { canEngage, canInvestigate, catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
-import { FLAG_LABEL, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
+import { distanceText, FLAG_LABEL, mergeCandidates, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
 
 /** What a right-click can set going. App owns the state; the menus only name the call. */
@@ -17,6 +17,8 @@ export interface MenuActions {
   stop: (assetId: string) => void
   classify: (trackId: string, disposition: Disposition) => void
   flag: (trackId: string, flag: TrackFlag, on: boolean) => void
+  /** `otherId` is the same thing as `primaryId`. */
+  merge: (primaryId: string, otherId: string) => void
   orderOnTrack: (type: 'investigate' | 'engage', assetId: string, trackId: string) => void
   renameZone: (zoneId: string) => void
   setZoneKind: (zoneId: string, kind: ZoneKind) => void
@@ -70,7 +72,7 @@ export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): Menu
   return [...items, ...ifLost]
 }
 
-export function trackMenu(track: Track, assets: Asset[], a: MenuActions): MenuItem[] {
+export function trackMenu(track: Track, assets: Asset[], tracks: Track[], a: MenuActions): MenuItem[] {
   // A few rows however big the fleet: what it is and what it means, then who could go and look, then who could engage.
   const items: MenuItem[] = [
     {
@@ -89,6 +91,12 @@ export function trackMenu(track: Track, assets: Asset[], a: MenuActions): MenuIt
       onSelect: () => a.flag(track.id, f, !track[f]),
     })),
   ]
+  const nearby = mergeCandidates(track, tracks)
+  if (nearby.length)
+    items.push({
+      label: 'Merge with',
+      submenu: nearby.map(({ track: o, m }) => ({ label: o.name, meta: distanceText(m), onSelect: () => a.merge(track.id, o.id) })),
+    })
   // The assets that could go, nearest first. Nothing is offered against a track believed ours.
   const sections = [
     { type: 'investigate' as const, label: 'Investigate', can: canInvestigate },

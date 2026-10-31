@@ -140,11 +140,14 @@ export const DISPOSITION_PATH = 'mil_view.disposition'
 /** The fields an operator's flags override, one each so two operators' flags don't collide. */
 export const THREAT_PATH = 'target_priority.threat'
 export const HIGH_VALUE_PATH = 'target_priority.high_value_target'
+/** The field a merge or split overrides, on the secondary. */
+export const CORRELATION_PATH = 'correlation'
 /** The field each operator decision on a track overrides. */
 const DECISION_PATH: Record<Decision, string> = {
   disposition: DISPOSITION_PATH,
   threat: THREAT_PATH,
   highValue: HIGH_VALUE_PATH,
+  correlation: CORRELATION_PATH,
 }
 
 /**
@@ -272,6 +275,10 @@ export function trackToEntity(t: Track, now: number): Entity {
       trackedBy: t.trackedBy,
     },
     targetPriority: t.threat || t.highValue ? { threat: t.threat, highValueTarget: t.highValue } : undefined,
+    correlation:
+      t.primaryId || t.decorrelatedFrom
+        ? { primaryEntityId: t.primaryId ?? '', decorrelatedFrom: t.decorrelatedFrom ?? '' }
+        : undefined,
     overrides: Object.keys(t.decisions).length
       ? {
           overrides: Object.entries(t.decisions).map(([k, d]) => ({
@@ -298,6 +305,8 @@ export function entityToTrack(e: Entity): Track {
     platform: PLATFORM.from(e.ontology?.platformType ?? 0, 'vehicle'),
     disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'unknown'),
     decisions,
+    primaryId: e.correlation?.primaryEntityId || null,
+    decorrelatedFrom: e.correlation?.decorrelatedFrom || null,
     threat: e.targetPriority?.threat ?? false,
     highValue: e.targetPriority?.highValueTarget ?? false,
     lat: p?.latDeg ?? 0,

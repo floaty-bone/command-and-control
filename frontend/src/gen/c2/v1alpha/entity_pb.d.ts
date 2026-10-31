@@ -138,6 +138,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.TargetPriority target_priority = 23;
    */
   targetPriority?: TargetPriority | undefined;
+
+  /**
+   * An operator's word that this track is the same thing as another.
+   *
+   * @generated from field: c2.v1alpha.Correlation correlation = 24;
+   */
+  correlation?: Correlation | undefined;
 };
 
 /**
@@ -501,6 +508,35 @@ export declare type TargetPriority = Message<"c2.v1alpha.TargetPriority"> & {
  * Use `create(TargetPrioritySchema)` to create a new message.
  */
 export declare const TargetPrioritySchema: GenMessage<TargetPriority>;
+
+/**
+ * Two tracks of one thing, as an operator has said: set on the secondary, which then shows as part of its
+ * primary. Lattice also lists the secondaries on the primary; here whoever reads the picture works that list
+ * out, so there is one fact to keep and not two to keep in step.
+ *
+ * @generated from message c2.v1alpha.Correlation
+ */
+export declare type Correlation = Message<"c2.v1alpha.Correlation"> & {
+  /**
+   * The track this one is part of. Empty when it stands on its own.
+   *
+   * @generated from field: string primary_entity_id = 1;
+   */
+  primaryEntityId: string;
+
+  /**
+   * The primary an operator split it from, so nothing suggests putting them back together.
+   *
+   * @generated from field: string decorrelated_from = 2;
+   */
+  decorrelatedFrom: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Correlation.
+ * Use `create(CorrelationSchema)` to create a new message.
+ */
+export declare const CorrelationSchema: GenMessage<Correlation>;
 
 /**
  * @generated from message c2.v1alpha.Overrides

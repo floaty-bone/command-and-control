@@ -40,6 +40,8 @@ message Entity {
   Autopilot autopilot = 22;
   // What an operator has decided a track means, beyond its disposition.
   TargetPriority target_priority = 23;
+  // An operator's word that this track is the same thing as another.
+  Correlation correlation = 24;
 }
 
 // What kind of thing it is.
@@ -208,6 +210,16 @@ message TargetPriority {
   bool threat = 1;
   // Worth more than the rest: what to watch, follow or go after first.
   bool high_value_target = 2;
+}
+
+// Two tracks of one thing, as an operator has said: set on the secondary, which then shows as part of its
+// primary. Lattice also lists the secondaries on the primary; here whoever reads the picture works that list
+// out, so there is one fact to keep and not two to keep in step.
+message Correlation {
+  // The track this one is part of. Empty when it stands on its own.
+  string primary_entity_id = 1;
+  // The primary an operator split it from, so nothing suggests putting them back together.
+  string decorrelated_from = 2;
 }
 
 message Overrides {

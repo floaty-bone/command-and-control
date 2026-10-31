@@ -21,10 +21,10 @@ import { useNodePicture } from './lib/useNodePicture'
 import { useTrail } from './lib/useTrail'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, THREAT_PATH, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, THREAT_PATH, zoneToEntity } from './proto/convert'
 import type { DrawShape } from './map/ZoneDrawer'
 import { canTarget, isActive, lastFailure, ORBIT_RADIUS_M, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
-import { isHeld, type TrackFlag } from './data/tracks'
+import { fuse, isHeld, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
@@ -36,7 +36,9 @@ const MapView = lazy(() => import('./components/MapView'))
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  // Merged tracks shown as one: everything on screen works from this.
+  const tracks = useMemo(() => fuse(sensed), [sensed])
   // The node's own refusal of a request (role, validation), until the next selection.
   const [notice, setNotice] = useState<string | null>(null)
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
@@ -109,6 +111,25 @@ export default function App() {
         },
       }),
     [act],
+  )
+
+  // Says `otherId` is the same thing as `primaryId`: it, and anything already merged into it, become
+  // part of the primary. Each is an override on the secondary.
+  const mergeTracks = useCallback(
+    (primaryId: string, otherId: string) => {
+      const other = tracks.find((t) => t.id === otherId)
+      if (!other) return
+      for (const id of [other.id, ...(other.members ?? []).map((m) => m.id)])
+        act({
+          case: 'overrideEntity',
+          value: {
+            entityId: id,
+            fieldPath: CORRELATION_PATH,
+            value: create(EntitySchema, { correlation: { primaryEntityId: primaryId } }),
+          },
+        })
+    },
+    [act, tracks],
   )
 
   // Issuing an order switches the rail to the tab that shows it running, so the operator sees
@@ -291,6 +312,7 @@ export default function App() {
     stop: stopAsset,
     classify: classifyTrack,
     flag: flagTrack,
+    merge: mergeTracks,
     orderOnTrack: (type, assetId, trackId) => {
       const track = tracks.find((t) => t.id === trackId)
       if (track) order(assetId, { type, trackId: track.id, trackName: track.name })
@@ -311,7 +333,7 @@ export default function App() {
       subjectId = target.id
     } else if (target.type === 'track') {
       const track = tracks.find((t) => t.id === target.id)
-      if (track) items = trackMenu(track, assets, menuActions)
+      if (track) items = trackMenu(track, assets, tracks, menuActions)
       subjectId = target.id
     } else if (target.type === 'zone') {
       const zone = zones.find((z) => z.id === target.id)
@@ -493,6 +515,8 @@ export default function App() {
               trail={trailLabel}
               onClassify={classifySelected}
               onFlag={(flag, on) => flagTrack(selectedTrack.id, flag, on)}
+              tracks={tracks}
+              onMerge={(otherId) => mergeTracks(selectedTrack.id, otherId)}
               onOrder={orderOnSelectedTrack}
             />
           ) : (

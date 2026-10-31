@@ -74,7 +74,7 @@ flag that is on gets its own row the same way; a flag that is off has no row.
 classified Suspicious on ops-2 and flagged Threat on ops-1 read "Classified ops-2 · 5 s ago" and "Threat ops-1 ·
 2 s ago" on both. Screenshot of the panel looked right.
 
-### Step 3 — Two pictures, and Merge
+### Step 3 — Two pictures, and Merge ✅
 
 - The sim fuses the air and ground pictures separately (above), so duplicates appear.
 - Schema: `Correlation { primary_entity_id; decorrelated_from }`; the node accepts the `correlation` override and
@@ -85,6 +85,26 @@ classified Suspicious on ops-2 and flagged Threat on ops-1 read "Classified ops-
 
 *Done when:* a contact seen from the air and the ground shows as two tracks, and merging them leaves one, on both
 operators.
+
+*As built:* `sense` in `data/tracks.ts` keys tracks by contact and picture (`air` for aircraft, `ground` for the
+rest), and each picture has a steady 25 m error in a direction of its own, so the two tracks of one contact sit about
+50 m apart instead of exactly on top of each other. `Correlation` is entity field 24, overridden whole on the
+secondary; the node refuses a track merged into itself or into a track it doesn't hold. `fuse` builds the picture the
+operator sees: `rootOf` follows primaries (a missing primary leaves the secondary standing; a loop from two operators
+merging each way settles on the lowest id), and each group shows as its primary with the freshest member's position
+and every member's sensors, listing the rest in `members`. App runs everything on screen from `fuse`. The panel's
+*Merge with* lists up to four tracks within 1 km, nearest first; the right-click menu has the same as a submenu.
+Merging a track that already has members moves them all. The panel's Includes row names the members.
+
+Also fixed here: the sim set its epoch when the process started but only began ticking once it reached the node, so
+the minute spent waiting for the cargo build left it that far behind the node's clock for good and every track read
+"46 s ago" and stale. It now sets the epoch on connecting.
+
+*Verified:* store test `a_merge_points_one_track_at_another_and_a_split_takes_it_back`; the schema round trip
+carries a merge and a split. In two headless browsers TRK-002 (seen by ECHO-5) was offered under TRK-006 (seen by
+ALPHA-1) at 50 m, both animals; merging left only TRK-006 on ops-1 and ops-2, with "Includes TRK-002" and "Tracked
+by ALPHA-1, ECHO-5", and one symbol on the map where there had been two. After the epoch fix, a fresh run's tracks
+read "now".
 
 ### Step 4 — Split
 

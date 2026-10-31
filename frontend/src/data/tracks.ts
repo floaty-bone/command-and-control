@@ -1,6 +1,7 @@
 import type { Asset } from './assets'
 import type { Contact, Platform } from './contacts'
 import type { Disposition } from './disposition'
+import { advance, metresBetween } from './geo'
 import { covers } from './sensors'
 
 /**
@@ -12,8 +13,10 @@ export interface Track {
   id: string
   /** TRK-001 and so on: what the operator calls it. */
   name: string
-  /** The contact this track is of. One contact is always one track here (no correlation yet). */
+  /** The contact this track is of: ground truth, which only the simulator knows. */
   contactId: string
+  /** Which sensor network fused it; only the simulator knows. A contact both see is two tracks. */
+  picture?: Picture
   platform: Platform
   disposition: Disposition
   /**
@@ -45,12 +48,37 @@ export interface Track {
   trackedBy: string[]
   /** Where it came from when not from our own sensors, such as "Lattice": that source holds it. */
   source?: string
+  /** The track an operator has said this one is part of (`correlation.primaryEntityId`), or null. */
+  primaryId: string | null
+  /** The track an operator split this one from, never to be suggested again; null if none. */
+  decorrelatedFrom: string | null
+  /**
+   * On a merged track as the operator sees it (`fuse`), the tracks merged into it. Worked out by
+   * whoever reads the picture, never published.
+   */
+  members?: { id: string; name: string }[]
 }
+
+/**
+ * The two sensor networks, fused apart as two separate systems would be: the aircraft's turrets
+ * make the air picture, the vehicles' cameras the ground picture.
+ */
+export type Picture = 'air' | 'ground'
+const PICTURES: Picture[] = ['air', 'ground']
+const pictureOf = (a: Asset): Picture => (a.kind === 'air' ? 'air' : 'ground')
+const keyOf = (contactId: string, picture: Picture = 'air') => `${contactId}/${picture}`
+
+/**
+ * Each picture's steady error on a contact: 25 m in a direction of its own, so two tracks of one
+ * contact sit apart on the map, as real sensors' would, instead of hiding one under the other.
+ */
+const BIAS_M = 25
+const biasDeg = (key: string) => [...key].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7)
 
 /** The yes/no calls an operator can make on a track besides its disposition. */
 export type TrackFlag = 'threat' | 'highValue'
 /** Everything an operator can decide about a track. */
-export type Decision = 'disposition' | TrackFlag
+export type Decision = 'disposition' | TrackFlag | 'correlation'
 /** An operator's decision: by whom (a node, or a TAK user's callsign), at what simulation second. */
 export interface Decided {
   by: string
@@ -92,6 +120,9 @@ export const decidedText = (d: Decided, now: number) => `${d.by} · ${ago(now, d
  * Tracks of contacts nobody can see keep their last known position, with `trackedBy` emptied and
  * quality draining, until they go unseen for `DROP_S` and are dropped.
  *
+ * The air and ground pictures are fused apart (`Picture`): a contact seen from both is two
+ * tracks, a few tens of metres apart, until an operator says they are one.
+ *
  * Each asset sees what its sensor's field of view covers (`covers`): a disc under an aircraft, a
  * wedge ahead of a vehicle, shorter when degraded and nothing when off. Range is horizontal
  * distance only: every contact here is within a few hundred metres of the ground, so slant range
@@ -104,49 +135,127 @@ export function sense(
   assets: Asset[],
   time: number,
 ): { tracks: Track[]; tracksOpened: number } {
-  const byContact = new Map(tracks.map((t) => [t.contactId, t]))
+  const byKey = new Map(tracks.map((t) => [keyOf(t.contactId, t.picture), t]))
   const next = new Map<string, Track>()
   let count = opened
 
   for (const c of contacts) {
-    const trackedBy = assets
-      .filter((a) => covers(a, c.lat, c.lon))
-      .map((a) => a.id)
-    const existing = byContact.get(c.id)
-    if (!trackedBy.length) {
-      if (existing && time - existing.lastSeen <= DROP_S) {
-        next.set(c.id, { ...existing, trackedBy: [], quality: Math.max(0, existing.quality - 1) })
+    for (const picture of PICTURES) {
+      const key = keyOf(c.id, picture)
+      const trackedBy = assets
+        .filter((a) => pictureOf(a) === picture && covers(a, c.lat, c.lon))
+        .map((a) => a.id)
+      const existing = byKey.get(key)
+      if (!trackedBy.length) {
+        if (existing && time - existing.lastSeen <= DROP_S) {
+          next.set(key, { ...existing, trackedBy: [], quality: Math.max(0, existing.quality - 1) })
+        }
+        continue
       }
-      continue
-    }
-    const seen = { lat: c.lat, lon: c.lon, alt: c.alt, heading: c.heading, speed: c.speed, lastSeen: time, trackedBy }
-    if (existing) {
-      next.set(c.id, {
-        ...existing,
+      const at = advance(c.lat, c.lon, biasDeg(key), BIAS_M)
+      const seen = { lat: at.lat, lon: at.lon, alt: c.alt, heading: c.heading, speed: c.speed, lastSeen: time, trackedBy }
+      if (existing) {
+        next.set(key, {
+          ...existing,
+          ...seen,
+          hits: existing.hits + 1,
+          quality: Math.min(MAX_QUALITY, existing.quality + 1),
+        })
+        continue
+      }
+      count += 1
+      next.set(key, {
+        id: `trk-${count}`,
+        name: `TRK-${String(count).padStart(3, '0')}`,
+        contactId: c.id,
+        picture,
+        platform: c.platform,
+        disposition: 'unknown',
+        decisions: {},
+        threat: false,
+        highValue: false,
+        primaryId: null,
+        decorrelatedFrom: null,
+        firstSeen: time,
+        hits: 1,
+        quality: 1,
         ...seen,
-        hits: existing.hits + 1,
-        quality: Math.min(MAX_QUALITY, existing.quality + 1),
       })
-      continue
     }
-    count += 1
-    next.set(c.id, {
-      id: `trk-${count}`,
-      name: `TRK-${String(count).padStart(3, '0')}`,
-      contactId: c.id,
-      platform: c.platform,
-      disposition: 'unknown',
-      decisions: {},
-      threat: false,
-      highValue: false,
-      firstSeen: time,
-      hits: 1,
-      quality: 1,
-      ...seen,
-    })
   }
   // Keep the order tracks were opened in, so lists built from this don't reshuffle every tick.
-  const ordered = tracks.flatMap((t) => next.get(t.contactId) ?? [])
-  for (const t of next.values()) if (!byContact.has(t.contactId)) ordered.push(t)
+  const ordered = tracks.flatMap((t) => next.get(keyOf(t.contactId, t.picture)) ?? [])
+  for (const [key, t] of next) if (!byKey.has(key)) ordered.push(t)
   return { tracks: ordered, tracksOpened: count }
 }
+
+/**
+ * The track a merged group is shown as. Follows primaries to the end; a primary that isn't held
+ * any more leaves its secondaries standing on their own, and a loop (two operators merging each
+ * way at once) settles on the lowest id in it, the same on every screen.
+ */
+export function rootOf(t: Track, byId: Map<string, Track>): Track {
+  const path = [t]
+  let at = t
+  while (at.primaryId) {
+    const next = byId.get(at.primaryId)
+    if (!next) break
+    const loop = path.indexOf(next)
+    if (loop >= 0) return path.slice(loop).reduce((a, b) => (b.id < a.id ? b : a))
+    path.push(next)
+    at = next
+  }
+  return at
+}
+
+/**
+ * The picture as the operator sees it: every merged group as one track, under its primary's name,
+ * disposition and flags, where its freshest member last saw it, held by every member's sensors.
+ * Secondaries leave the list and the map; the primary lists them in `members`.
+ */
+export function fuse(tracks: Track[]): Track[] {
+  const byId = new Map(tracks.map((t) => [t.id, t]))
+  const groups = new Map<string, Track[]>()
+  for (const t of tracks) {
+    const root = rootOf(t, byId).id
+    groups.set(root, [...(groups.get(root) ?? []), t])
+  }
+  return tracks.flatMap((t) => {
+    const group = groups.get(t.id)
+    if (!group) return []
+    if (group.length === 1) return [t]
+    const freshest = group.reduce((a, b) => (b.lastSeen > a.lastSeen ? b : a))
+    return [
+      {
+        ...t,
+        lat: freshest.lat,
+        lon: freshest.lon,
+        alt: freshest.alt,
+        heading: freshest.heading,
+        speed: freshest.speed,
+        lastSeen: freshest.lastSeen,
+        firstSeen: Math.min(...group.map((m) => m.firstSeen)),
+        // Ticks on which some member was seen: at least the most any one member has.
+        hits: Math.max(...group.map((m) => m.hits)),
+        quality: Math.max(...group.map((m) => m.quality)),
+        trackedBy: [...new Set(group.flatMap((m) => m.trackedBy))],
+        members: group.filter((m) => m.id !== t.id).map((m) => ({ id: m.id, name: m.name })),
+      },
+    ]
+  })
+}
+
+/** How far apart two tracks can be and still be offered for merging. */
+export const MERGE_RANGE_M = 1000
+
+/** The tracks an operator might say are the same as this one: the nearest few within range. */
+export const mergeCandidates = (t: Track, tracks: Track[]) =>
+  tracks
+    .filter((o) => o.id !== t.id)
+    .map((o) => ({ track: o, m: metresBetween(t.lat, t.lon, o.lat, o.lon) }))
+    .filter((c) => c.m <= MERGE_RANGE_M)
+    .sort((a, b) => a.m - b.m)
+    .slice(0, 4)
+
+/** Metres, the way a list row says them: "40 m", "1.2 km". */
+export const distanceText = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`)

@@ -4,7 +4,7 @@ import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/d
 import FrameIcon from './FrameIcon'
 import { canEngage, canInvestigate } from '../data/tasks'
 import { metresBetween } from '../data/geo'
-import { ago, decidedText, FLAG_LABEL, isHeld, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
+import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import './DetailPanel.css'
 
@@ -18,12 +18,17 @@ interface Props {
   trail: string | null
   onClassify: (disposition: Disposition) => void
   onFlag: (flag: TrackFlag, on: boolean) => void
+  /** Every track on screen, for the ones near enough to merge with. */
+  tracks: Track[]
+  /** Say this other track is the same thing as this one. */
+  onMerge: (otherId: string) => void
   /** Send this asset to investigate or engage the track. */
   onOrder: (type: 'investigate' | 'engage', assetId: string) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onOrder }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onOrder }: Props) {
+  const nearby = mergeCandidates(t, tracks)
   // The assets that could go and look, nearest first.
   const nearest = (can: typeof canInvestigate) =>
     assets
@@ -46,6 +51,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
       const d = t.decisions[f]
       return t[f] && d ? [[FLAG_LABEL[f], decidedText(d, time)]] : []
     }),
+    ...(t.members?.length ? [['Includes', t.members.map((m) => m.name).join(', ')] as [string, string]] : []),
     ['Platform', PLATFORM_LABEL[t.platform]],
     ['Position', `${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`],
   ]
@@ -108,6 +114,19 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
             </button>
           ))}
         </div>
+        {nearby.length > 0 && (
+          <div className="inspector__order-section">
+            <span className="section-label">Merge with</span>
+            <div className="order-menu">
+              {nearby.map(({ track: o, m }) => (
+                <button key={o.id} className="order-menu__item" onClick={() => onMerge(o.id)}>
+                  {o.name}
+                  <span className="mono order-menu__meta">{distanceText(m)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {sections.map((s) => (
           <div key={s.type} className="inspector__order-section">
             <span className="section-label">{s.label}</span>

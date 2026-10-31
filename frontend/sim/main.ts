@@ -181,6 +181,10 @@ client.onStatus = (up) => {
 
 async function start() {
   await client.connect()
+  // Simulation second 0 is now, not when the process started: waiting for the node (a cargo build
+  // takes a minute) would otherwise leave the simulation that far behind the node's clock for good,
+  // and every track would read as stale.
+  setEpoch(Date.now() - world.time * 1000)
   console.log(`sim: connected to ${URL} as "${NAME}" (run ${run})`)
   // Tracks are subscribed to only to read operators' overrides back.
   // Assets only for those a flight controller flies: where they really are.
@@ -258,7 +262,7 @@ function tick() {
   const now = new Set<string>()
   for (const t of world.tracks) {
     now.add(t.id)
-    const entity = trackToEntity({ ...t, disposition: 'unknown', decisions: {}, threat: false, highValue: false }, world.time)
+    const entity = trackToEntity({ ...t, disposition: 'unknown', decisions: {}, threat: false, highValue: false, primaryId: null, decorrelatedFrom: null }, world.time)
     entity.entityId = wire(t.id)
     publish(`track ${t.name}`, { case: 'publishEntity', value: { entity } })
   }

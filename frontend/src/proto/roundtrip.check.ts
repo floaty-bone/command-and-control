@@ -19,7 +19,7 @@ import { acknowledge } from '../data/alerts'
 /** Fields only the simulator has, which the wire deliberately doesn't carry. */
 const SIM_ONLY: Record<string, string[]> = {
   asset: ['status', 'anchor'],
-  track: ['contactId'],
+  track: ['contactId', 'picture'],
   task: ['route', 'routeIndex', 'routeLengthM'],
   zone: [],
   alert: [],
@@ -86,6 +86,15 @@ for (let t = 1; t <= 600; t++) {
     w = assignTask(w, 'g5', { type: 'moveTo', point: { lat: 31.05, lon: -7.92 } }) // refused: low battery
     if (track) w = { ...w, tracks: classify(w.tracks, track.id, 'hostile', w.time) }
     if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, threat: true, highValue: true, decisions: { ...t.decisions, threat: { by: 'ops-2', at: w.time } } } : t)) }
+    // A merge, and a split: the second and third tracks name the first as primary, and were split from it.
+    const [, merged, split] = w.tracks
+    if (track && merged && split)
+      w = {
+        ...w,
+        tracks: w.tracks.map((t) =>
+          t === merged ? { ...t, primaryId: track.id } : t === split ? { ...t, decorrelatedFrom: track.id } : t,
+        ),
+      }
   }
   if (t === 100) w = stopTask(w, 'g3')
   if (t === 120) w = assignTask(w, 'g6', { type: 'hold' }) // refused: link down

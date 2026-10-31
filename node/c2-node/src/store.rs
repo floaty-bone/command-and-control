@@ -81,7 +81,9 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
     }),
     ("target_priority.threat", |to, from| {
         let threat = from.target_priority.as_ref().is_some_and(|t| t.threat);
-        to.target_priority.get_or_insert_with(Default::default).threat = threat;
+        to.target_priority
+            .get_or_insert_with(Default::default)
+            .threat = threat;
     }),
     ("target_priority.high_value_target", |to, from| {
         let hvt = from
@@ -91,6 +93,10 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
         to.target_priority
             .get_or_insert_with(Default::default)
             .high_value_target = hvt;
+    }),
+    // Merge and split: the whole component, so a split's record of what it was split from goes with it.
+    ("correlation", |to, from| {
+        to.correlation = from.correlation.clone();
     }),
 ];
 
@@ -368,6 +374,19 @@ impl Store {
         let Some((_, held)) = self.published.get(id) else {
             return Err(Rejection::UnknownEntity);
         };
+        if field_path == "correlation" {
+            let primary = value
+                .correlation
+                .as_ref()
+                .map(|c| c.primary_entity_id.as_str())
+                .unwrap_or_default();
+            if primary == id {
+                return Err(Rejection::Invalid("a track can't be merged into itself"));
+            }
+            if !primary.is_empty() && !self.published.contains_key(primary) {
+                return Err(Rejection::UnknownEntity);
+            }
+        }
         let held = held.clone();
         let list = self.corrections.entry(id.to_string()).or_default();
         list.retain(|c| c.field_path != field_path);
@@ -588,8 +607,13 @@ mod tests {
         s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
             .unwrap();
         // Two operators, one flag each: neither value carries the other's, and both stand.
-        s.override_field("t1", "target_priority.threat", flag(true, false), operator())
-            .unwrap();
+        s.override_field(
+            "t1",
+            "target_priority.threat",
+            flag(true, false),
+            operator(),
+        )
+        .unwrap();
         s.override_field(
             "t1",
             "target_priority.high_value_target",
@@ -602,10 +626,55 @@ mod tests {
         let p = s.get("t1").unwrap().target_priority.unwrap();
         assert!(p.threat && p.high_value_target);
 
-        s.override_field("t1", "target_priority.threat", flag(false, false), operator())
-            .unwrap();
+        s.override_field(
+            "t1",
+            "target_priority.threat",
+            flag(false, false),
+            operator(),
+        )
+        .unwrap();
         let p = s.get("t1").unwrap().target_priority.unwrap();
         assert!(!p.threat && p.high_value_target);
+    }
+
+    #[test]
+    fn a_merge_points_one_track_at_another_and_a_split_takes_it_back() {
+        use crate::pb::Correlation;
+        let into = |primary: &str, from: &str| Entity {
+            correlation: Some(Correlation {
+                primary_entity_id: primary.into(),
+                decorrelated_from: from.into(),
+            }),
+            ..Default::default()
+        };
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        s.publish("sim", track("t2", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        assert_eq!(
+            s.override_field("t2", "correlation", into("t2", ""), operator()),
+            Err(Rejection::Invalid("a track can't be merged into itself"))
+        );
+        assert_eq!(
+            s.override_field("t2", "correlation", into("t9", ""), operator()),
+            Err(Rejection::UnknownEntity)
+        );
+        s.override_field("t2", "correlation", into("t1", ""), operator())
+            .unwrap();
+        // The sensor keeps publishing t2 as its own; the merge stands.
+        s.publish("sim", track("t2", 2, Disposition::Unknown), at(2))
+            .unwrap();
+        let c = s.get("t2").unwrap().correlation.unwrap();
+        assert_eq!(c.primary_entity_id, "t1");
+
+        s.override_field("t2", "correlation", into("", "t1"), operator())
+            .unwrap();
+        let c = s.get("t2").unwrap().correlation.unwrap();
+        assert_eq!(
+            (c.primary_entity_id.as_str(), c.decorrelated_from.as_str()),
+            ("", "t1")
+        );
     }
 
     #[test]
