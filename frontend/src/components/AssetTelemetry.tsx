@@ -3,7 +3,9 @@ import { CONTINGENCY_ACTIVITY, CONTINGENCY_LABEL, drainRate, formatRuntime, POWE
 import { HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
 import { ago } from '../data/tracks'
+import type { Reading } from '../data/vehicleTelemetry'
 import { climbRate, reportInterval, spanLabel, windowStart, type Sample } from '../lib/useTelemetry'
+import EngineDial from './EngineDial'
 import FlightDisplay from './FlightDisplay'
 import { Prop, Section } from './Inspector'
 import { Compass, Meter, PowerBar, SignalBars, Sparkline } from './Telemetry'
@@ -29,6 +31,8 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
     <>
       {/* The flight picture first, as a cockpit puts it in front of the pilot. */}
       {asset.telemetry && <FlightPicture asset={asset} />}
+      {/* Then the engine's or motors' primary gauges, as the engine display sits beside the flight display. */}
+      {asset.telemetry && <PrimaryGauges readings={asset.telemetry.readings} />}
       <Section title="Flight" tools={window}>
         <Chart label="Altitude" value={`${Math.round(asset.alt)} m`} points={series((s) => s.alt)} from={from} to={time} unit="m" />
         <Chart label="Speed" value={`${Math.round(asset.speed)} kn`} points={series((s) => s.speed)} from={from} to={time} unit="kn" />
@@ -113,6 +117,23 @@ function FlightPicture({ asset }: { asset: Asset }) {
         <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} width={width} />
       )}
     </div>
+  )
+}
+
+/** The readings marked primary, as dials two to a row, under their system's name. */
+function PrimaryGauges({ readings }: { readings: Reading[] }) {
+  const box = useRef<HTMLDivElement>(null)
+  const width = useWidth(box)
+  const primary = readings.filter((r) => r.primary)
+  if (!primary.length) return null
+  // Two dials to a row: the row's width less its 12px sides and the 8px gap between them.
+  const each = Math.floor((width - 24 - 8) / 2)
+  return (
+    <Section title={primary[0].group}>
+      <div className="tele__dials" ref={box}>
+        {width > 0 && primary.map((r) => <EngineDial key={r.id} reading={r} width={each} />)}
+      </div>
+    </Section>
   )
 }
 

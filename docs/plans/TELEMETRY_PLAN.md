@@ -31,7 +31,7 @@ movable to any screen. Inside a window the layout stays docked; nothing floats o
 | ---- | ---- | ------ | ------ |
 | 1 | `Telemetry` on the wire: attitude and readings, from the simulator | ✅ | |
 | 2 | The flight display: attitude, speed and altitude tapes, heading, vertical speed | ✅ | |
-| 3 | Primary gauges: N1 and EGT, or motor and battery, as EICAS dials | | |
+| 3 | Primary gauges: N1 and EGT, or motor and battery, as EICAS dials | ✅ | |
 | 4 | Every reading, grouped and folded, with its caution and warning bands | | |
 | 5 | Telemetry in its own window, for a second screen | | |
 | 6 | Docs and progress | | |

@@ -253,3 +253,73 @@
   background: #0d0d0f;
   border-bottom: 1px solid var(--separator);
 }
+
+/* Primary gauges, as an EICAS draws them: a white scale, the sweep up to the value faintly shaded, the
+   needle and boxed figure bright; amber from the caution limit, a red line at the warning limit. Past
+   a limit the needle and figure take its colour. */
+.tele__dials {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2);
+  padding: 6px var(--s3) 4px var(--s3);
+}
+.dial {
+  display: block;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.dial__sweep {
+  fill: rgba(255, 255, 255, 0.08);
+}
+.dial__scale {
+  fill: none;
+  stroke: var(--text-secondary);
+  stroke-width: 1.5;
+}
+.dial__caution {
+  fill: none;
+  stroke: var(--orange);
+  stroke-width: 1.5;
+}
+.dial__redline {
+  stroke: var(--red);
+  stroke-width: 2;
+}
+.dial__needle {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+.dial__box {
+  fill: #0d0d0f;
+  stroke: var(--text-tertiary);
+}
+.dial__value {
+  fill: var(--text);
+  font-size: 12px;
+}
+.dial__label {
+  fill: var(--text-secondary);
+  font-size: 11px;
+}
+.dial__unit {
+  fill: var(--text-tertiary);
+  font-size: 9px;
+}
+.dial--caution .dial__needle {
+  stroke: var(--orange);
+}
+.dial--caution .dial__value {
+  fill: var(--orange);
+}
+.dial--caution .dial__box {
+  stroke: var(--orange);
+}
+.dial--warning .dial__needle {
+  stroke: var(--red);
+}
+.dial--warning .dial__value {
+  fill: var(--red);
+}
+.dial--warning .dial__box {
+  stroke: var(--red);
+}

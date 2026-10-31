@@ -117,7 +117,7 @@ export function simulateTelemetry(a: Asset, prev: Previous | undefined, time: nu
     const cell = 3.3 + 0.9 * (level / 100) - 0.08 * load + drift(0.005, 13)
     readings.push(
       r(what, 'motor.power', 'Power', a.speed === 0 ? (a.kind === 'air' ? 32 : 0) : 35 + 45 * load + drift(1, 3), '%', 0, 100, { cautionAbove: 95, primary: true }),
-      r(what, 'motor.temp', 'Motor temp', 38 + 35 * load + drift(1.5, 4), '°C', 0, 130, { cautionAbove: 90, warningAbove: 110, primary: true }),
+      r(what, 'motor.temp', 'Temp', 38 + 35 * load + drift(1.5, 4), '°C', 0, 130, { cautionAbove: 90, warningAbove: 110, primary: true }),
       r(what, 'motor.esc', 'ESC temp', 34 + 25 * load + drift(1, 5), '°C', 0, 120, { cautionAbove: 85, warningAbove: 100 }),
       r(what, 'motor.current', 'Current', 4 + 40 * load + drift(1, 6), 'A', 0, 80, { cautionAbove: 65 }),
       r('Battery', 'batt.voltage', 'Voltage', cell * cells, 'V', 3.0 * cells, 4.2 * cells, { cautionBelow: 3.5 * cells, warningBelow: 3.4 * cells }),
