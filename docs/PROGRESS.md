@@ -50,6 +50,7 @@ The gateway mirrors the picture to a Lattice environment with `--lattice-url <ur
 lattice_mock` in `node/` serves a stand-in on `127.0.0.1:8100` (token `demo`) with three entities of its own, and
 prints what it holds from us every 5 s.
 
+`npm run sim:audit` gives an order from ops-2, stops it from ops-1, and checks both operators hold the same history.
 `npm run sim:delivery` gives FOXTROT-6 orders while it is silent: one due in 8 s ends Not delivered, a Move to waits
 as Pending and is delivered as soon as it is heard again (run it in the demo's first 90 s).
 `npm run sim:partition -- --three` cuts ops-2 off, edits the same zone from both operators, reconnects, and checks all
@@ -77,9 +78,9 @@ it, delete `node/pki` and the nodes' databases.
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | [TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md) | ✅ Done (6/6) |
 | 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 2/6 |
-| 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | 🟡 1/6 |
+| 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | 🟡 2/6 |
 
-Benchmark scorecard: **✅ 25 · 🟡 20 · ❌ 19** of 64 (after item 8 step 1: orders that wait for the link).
+Benchmark scorecard: **✅ 26 · 🟡 20 · ❌ 18** of 64 (after item 8 step 2: who did what to each order).
 
 ---
 
@@ -91,7 +92,7 @@ Tasking for real operations: orders that wait for the link, who did what, teams,
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Orders that wait for the link | ✅ | `277d678` |
-| 2 | Who did what: the audit trail | | |
+| 2 | Who did what: the audit trail | ✅ | `87e4f0e` |
 | 3 | Teams | | |
 | 4 | Orders to a team | | |
 | 5 | Orders for later | | |
