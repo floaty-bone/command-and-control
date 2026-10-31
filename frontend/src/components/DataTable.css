@@ -1,11 +1,12 @@
-/* A table in a panel: one header, groups that fold, one-line rows on a shared column grid. */
+/* A table in a panel: one header, groups that fold, one-line rows on a shared column grid. Everything is
+   11px regular, the type of the header, as in VS Code's and Adobe's panels. */
 .table {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
   padding-bottom: var(--s2);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .table__head,
@@ -67,7 +68,7 @@
 }
 
 .table__row {
-  height: 24px;
+  height: 22px;
   color: var(--text-secondary);
   cursor: default;
   transition: background 0.1s ease;
@@ -77,8 +78,7 @@
 }
 .table__row--selected,
 .table__row--selected:hover {
-  background: var(--accent);
-  color: rgba(255, 255, 255, 0.85);
+  background: var(--bg-selected);
 }
 
 /* One line per cell: a row is a fixed height, so a value too long for its column ends in an ellipsis. */
@@ -104,11 +104,8 @@
 .table__cell--primary {
   color: var(--text);
 }
-.table__cell.mono {
-  font-size: 11px;
-}
-.table__row--selected .table__cell--primary {
-  color: #fff;
+.table__cell--num {
+  font-variant-numeric: tabular-nums;
 }
 
 /* History: listed, but receding. */
@@ -118,19 +115,19 @@
 .table__row.row--stale .dot {
   opacity: 0.45;
 }
-.table__row--selected .dot {
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
-}
 
-/* A control in a cell (Ack, Stop): small enough to sit in a 24px row. */
-.table__action {
+/* A control in a cell (Ack, Stop): small and quiet, sized to the 22px row it sits in. */
+.btn.table__action {
   flex: none;
-  height: 18px;
-  padding: 0 7px;
-  font-size: 10.5px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-secondary);
 }
-.table__row--selected .table__action {
-  background: rgba(255, 255, 255, 0.2);
+.btn.table__action:hover {
+  color: var(--text);
 }
 
 /* A value that says something went wrong: amber, or quiet for something merely cancelled. */
@@ -139,8 +136,4 @@
 }
 .table__quiet {
   color: var(--text-tertiary);
-}
-.table__row--selected .table__warn,
-.table__row--selected .table__quiet {
-  color: rgba(255, 255, 255, 0.85);
 }

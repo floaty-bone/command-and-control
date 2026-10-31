@@ -41,7 +41,7 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
   const newest = [...tasks].reverse()
 
   const columns: Column<Task>[] = [
-    { label: 'ID', width: '30px', mono: true, cell: (t) => t.name.replace(/^TASK-/, '') },
+    { label: 'ID', width: '30px', numeric: true, cell: (t) => t.name.replace(/^TASK-/, '') },
     { label: 'Order', width: 'minmax(0, 1fr)', primary: true, cell: (t) => <span>{TASK_DEFS[t.spec.type].label}</span> },
     { label: 'Asset', width: '74px', cell: (t) => <span>{assets.find((a) => a.id === t.assetId)?.callsign ?? '—'}</span> },
     {
@@ -61,7 +61,7 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
       label: 'Left',
       width: '54px',
       align: 'right',
-      mono: true,
+      numeric: true,
       cell: (t) => {
         if (!isActive(t)) return null
         // Offered on the selected row only, and not while a stop is already awaiting the asset's answer.

@@ -50,6 +50,11 @@ a width saved under the old 240 px default comes back at the new 300 px minimum.
 DELTA-4's Hold shows Stop and the asset's details; right-clicking a row opens its menu; both groups fold. Alerts
 shows Active 2 and Cleared 20, with Ack on the unacknowledged and level-coloured dots.
 
+*Then restyled:* the look moved from Apple's to VS Code's and Adobe's (`CLAUDE.md`, UI Design Reference). Rows
+are 11px regular like the header, 22 px tall; figures use tabular digits in the interface font, not monospace;
+selection is a quiet neutral fill (`--bg-selected`) instead of the accent; Stop and Ack are 16 px, quiet grey.
+Later steps carry this look to the rest of the app.
+
 ### Step 2 — Tables everywhere, and sorting
 
 - Assets, Tracks and Zones move to `DataTable`. Columns per kind, for example Assets: Callsign · Kind · Activity ·

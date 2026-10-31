@@ -48,7 +48,7 @@ export default function AlertPanel({ alerts, time, selectedId, onSelect, onAckno
       label: 'Age',
       width: '44px',
       align: 'right',
-      mono: true,
+      numeric: true,
       cell: (a) =>
         isActive(a) && !a.acknowledged ? (
           <button

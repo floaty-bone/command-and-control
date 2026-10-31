@@ -9,7 +9,8 @@ export interface Column<T> {
   align?: 'right'
   /** The row's primary column reads brighter than the rest, as the name does in a list. */
   primary?: boolean
-  mono?: boolean
+  /** Figures that should line up down the column. */
+  numeric?: boolean
   cell: (row: T) => ReactNode
 }
 
@@ -46,7 +47,7 @@ export default function DataTable<T>({ columns, groups, rowKey, isSelected, rowC
     })
   const style = { '--cols': columns.map((c) => c.width).join(' ') } as CSSProperties
   const cellClass = (c: Column<T>) =>
-    ['table__cell', c.align === 'right' && 'table__cell--right', c.primary && 'table__cell--primary', c.mono && 'mono']
+    ['table__cell', c.align === 'right' && 'table__cell--right', c.primary && 'table__cell--primary', c.numeric && 'table__cell--num']
       .filter(Boolean)
       .join(' ')
 

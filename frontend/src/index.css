@@ -11,6 +11,8 @@
   --bg-control: rgba(255, 255, 255, 0.07);
   --bg-control-hover: rgba(255, 255, 255, 0.12);
   --bg-control-active: rgba(255, 255, 255, 0.17);
+  /* A selected row: a quiet neutral fill, as in VS Code's lists, not a block of accent colour. */
+  --bg-selected: rgba(255, 255, 255, 0.1);
   /* One hairline weight everywhere, drawn solid so it stays crisp over any surface. */
   --separator: #38383a;
 
