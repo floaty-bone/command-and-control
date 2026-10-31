@@ -5,6 +5,9 @@ import type { MenuTarget } from '../lib/menus'
 import { ALERT_VAR } from '../lib/tokens'
 import './AlertPanel.css'
 
+/** Cleared alerts shown beneath the active ones. The node keeps them all; the panel needn't. */
+const HISTORY = 20
+
 interface Props {
   alerts: Alert[]
   /** Simulation clock, for alert ages. */
@@ -25,9 +28,11 @@ export default function AlertPanel({ alerts, time, selectedId, onSelect, onAckno
   if (!alerts.length) {
     return <p className="sidebar__empty">No alerts. Zone breaches and asset health will show here.</p>
   }
+  const sorted = [...alerts].sort(byUrgency)
+  const shown = [...sorted.filter(isActive), ...sorted.filter((a) => !isActive(a)).slice(0, HISTORY)]
   return (
     <div className="sidebar__list">
-      {[...alerts].sort(byUrgency).map((a) => {
+      {shown.map((a) => {
         const active = isActive(a)
         const classes = [
           'row',
