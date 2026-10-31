@@ -125,3 +125,96 @@ export declare type ZoneShape = Message<"c2.v1alpha.ZoneShape"> & {
  */
 export declare const ZoneShapeSchema: GenMessage<ZoneShape>;
 
+/**
+ * A team as nodes replicate it: collaborative like a zone. Any operator may rename it or change its
+ * members. Each member is in or out by its own newest stamp, so two operators adding different
+ * assets at once both get theirs. Clients see a team as a TEMPLATE_TEAM entity.
+ *
+ * @generated from message c2.v1alpha.TeamDoc
+ */
+export declare type TeamDoc = Message<"c2.v1alpha.TeamDoc"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: c2.v1alpha.TeamName name = 2;
+   */
+  name?: TeamName | undefined;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.TeamMember members = 3;
+   */
+  members: TeamMember[];
+
+  /**
+   * When it was disbanded; unset while it stands. An edit stamped after this brings it back.
+   *
+   * @generated from field: c2.v1alpha.Hlc deleted = 4;
+   */
+  deleted?: Hlc | undefined;
+
+  /**
+   * The operator who made it, "<node>/<client>".
+   *
+   * @generated from field: string created_by = 5;
+   */
+  createdBy: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.TeamDoc.
+ * Use `create(TeamDocSchema)` to create a new message.
+ */
+export declare const TeamDocSchema: GenMessage<TeamDoc>;
+
+/**
+ * @generated from message c2.v1alpha.TeamName
+ */
+export declare type TeamName = Message<"c2.v1alpha.TeamName"> & {
+  /**
+   * @generated from field: string value = 1;
+   */
+  value: string;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.TeamName.
+ * Use `create(TeamNameSchema)` to create a new message.
+ */
+export declare const TeamNameSchema: GenMessage<TeamName>;
+
+/**
+ * One asset's place in a team: in, or taken out, as of `stamp`.
+ *
+ * @generated from message c2.v1alpha.TeamMember
+ */
+export declare type TeamMember = Message<"c2.v1alpha.TeamMember"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * @generated from field: bool member = 2;
+   */
+  member: boolean;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 3;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.TeamMember.
+ * Use `create(TeamMemberSchema)` to create a new message.
+ */
+export declare const TeamMemberSchema: GenMessage<TeamMember>;
+

@@ -108,6 +108,8 @@ interface Props {
   /** Simulation clock, for which tracks have gone stale. */
   time: number
   selectedId: string | null
+  /** A selected team's members: lit as selected with it, and framed together. */
+  selectedGroup?: string[] | null
   onSelect: (id: string | null) => void
   /** Right-click: the id under the pointer (or null) and where it was, in window pixels. */
   onContextMenu?: (id: string | null, x: number, y: number) => void
@@ -230,6 +232,7 @@ export default function MapView({
   alerts,
   time,
   selectedId,
+  selectedGroup = null,
   onSelect,
   onContextMenu,
   onHover,
@@ -262,7 +265,7 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
+  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -271,7 +274,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
+    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId) return
     synced.current = { assets, tasks, tracks, zones, selectedId }
@@ -601,7 +604,7 @@ export default function MapView({
     let projected: { id: string; x: number; y: number }[] = []
     const t0 = performance.now()
     const draw = () => {
-      const { assets, selectedId } = live.current
+      const { assets, selectedId, selectedGroup } = live.current
       occluder.cameraPosition = camera.positionWC
       const items: ProjectedMarker[] = []
       projected = []
@@ -638,7 +641,7 @@ export default function MapView({
           // however the camera is turned.
           heading: a.heading - CesiumMath.toDegrees(camera.heading),
           color: assetColor(a),
-          selected: a.id === selectedId,
+          selected: a.id === selectedId || !!selectedGroup?.includes(a.id),
           fovX: groundWin?.x ?? x,
           fovY: groundWin?.y ?? y,
           rangePx: metersPerPixel > 0 && !quiet && !a.source ? sensor.rangeM / metersPerPixel : 0,
@@ -1863,6 +1866,17 @@ export default function MapView({
       const sphere = BoundingSphere.fromPoints(ring)
       viewer.camera.flyToBoundingSphere(sphere, {
         offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(4_000, sphere.radius * 3)),
+        duration: 1.2,
+      })
+      return
+    }
+    // A team: frame its members together, close enough to tell them apart.
+    const group = live.current.selectedGroup
+    const members = group ? live.current.assets.filter((x) => group.includes(x.id)) : []
+    if (viewer && members.length) {
+      const sphere = BoundingSphere.fromPoints(members.map((m) => Cartesian3.fromDegrees(m.lon, m.lat, m.alt * EXAGGERATION)))
+      viewer.camera.flyToBoundingSphere(sphere, {
+        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(9_000, sphere.radius * 3)),
         duration: 1.2,
       })
       return

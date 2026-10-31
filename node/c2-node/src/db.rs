@@ -14,7 +14,7 @@ use prost::Message;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::pb::{
-    Alert, Entity, Hlc, Provenance, SignedRevocations, Task, Template, ZoneDoc, geo_shape,
+    Alert, Entity, Hlc, Provenance, SignedRevocations, Task, TeamDoc, Template, ZoneDoc, geo_shape,
 };
 use crate::zones;
 
@@ -37,6 +37,8 @@ pub struct Restored {
     pub clock: Option<Hlc>,
     /// Every zone, deleted ones included.
     pub zones: Vec<ZoneDoc>,
+    /// Every team, disbanded ones included.
+    pub teams: Vec<TeamDoc>,
     /// For each record held for another node, by (kind, id): its owner's sealed message.
     pub seals: Vec<((i32, String), Vec<u8>)>,
     /// The CA's newest revocation list this node has taken up.
@@ -52,6 +54,7 @@ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, byte
 CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, bytes BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS zones(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS seals(kind INTEGER NOT NULL, id TEXT NOT NULL, bytes BLOB NOT NULL,
     PRIMARY KEY(kind, id));
 CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon);
@@ -73,7 +76,9 @@ impl Db {
     /// A value a component keeps for itself across restarts, such as a bridge's cursor.
     pub fn meta(&self, key: &str) -> Result<Option<Vec<u8>>> {
         self.conn
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| row.get(0))
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
             .optional()
     }
 
@@ -156,6 +161,13 @@ impl Db {
             let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
             for bytes in rows {
                 r.zones.push(decode(&bytes?)?);
+            }
+        }
+        {
+            let mut q = self.conn.prepare("SELECT bytes FROM teams ORDER BY id")?;
+            let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+            for bytes in rows {
+                r.teams.push(decode(&bytes?)?);
             }
         }
         {
@@ -286,6 +298,14 @@ impl Writer<'_> {
             "INSERT INTO seals(kind, id, bytes) VALUES(?1, ?2, ?3)
              ON CONFLICT(kind, id) DO UPDATE SET bytes = ?3",
             params![kind, id, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn put_team(&self, t: &TeamDoc) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO teams(id, bytes) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET bytes = ?2",
+            params![t.id, t.encode_to_vec()],
         )?;
         Ok(())
     }
@@ -480,7 +500,8 @@ mod tests {
     fn objects_are_kept_by_id_and_the_oldest_go_first() {
         let db = Db::open(":memory:").unwrap();
         for i in 0..5u8 {
-            db.put_object(&format!("{i}"), "image/png", &[i], 3).unwrap();
+            db.put_object(&format!("{i}"), "image/png", &[i], 3)
+                .unwrap();
         }
         // The same object again is no change, and doesn't count as newer.
         db.put_object("2", "image/png", &[2], 3).unwrap();

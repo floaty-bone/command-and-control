@@ -35,6 +35,8 @@ interface Props<T> {
   rowTitle?: (row: T) => string | undefined
   onSelect: (row: T) => void
   onMenu: (e: React.MouseEvent, row: T) => void
+  /** Rows listed under this one, which folds them, as a team's members under the team. Null for a plain row. */
+  childrenOf?: (row: T) => T[] | null
 }
 
 type Sort ={ label: string; desc: boolean } | null
@@ -50,7 +52,7 @@ const sorts = new Map<string, Sort>()
  * A header click sorts by that column, again reverses it, and a third time goes back to the order the
  * rows came in, which is the one each panel chose for an operator. Rows sort within their group.
  */
-export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onMenu }: Props<T>) {
+export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onMenu, childrenOf }: Props<T>) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   const [sort, setSortState] = useState<Sort>(() => sorts.get(id) ?? null)
   const setSort = (s: Sort) => {
@@ -78,23 +80,50 @@ export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, 
       .filter(Boolean)
       .join(' ')
 
-  const rows = (list: T[]) =>
-    order(list).map((r) => (
+  // A parent row's chevron, or a child's indent, sits at the start of the primary cell.
+  const row = (r: T, depth: 0 | 1, kids: T[] | null) => {
+    const key = rowKey(r)
+    const open = !folded.has(`row:${key}`)
+    return (
       <div
-        key={rowKey(r)}
+        key={key}
         role="row"
-        className={['table__row', isSelected(r) && 'table__row--selected', rowClass?.(r)].filter(Boolean).join(' ')}
+        aria-expanded={kids ? open : undefined}
+        className={['table__row', depth && 'table__row--child', kids && 'table__row--parent', isSelected(r) && 'table__row--selected', rowClass?.(r)]
+          .filter(Boolean)
+          .join(' ')}
         title={rowTitle?.(r)}
         onClick={() => onSelect(r)}
         onContextMenu={(e) => onMenu(e, r)}
       >
         {columns.map((c, i) => (
           <span key={i} className={cellClass(c)} role="cell">
+            {c.primary && kids && (
+              <button
+                className="table__fold"
+                aria-label={open ? 'Fold' : 'Unfold'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggle(`row:${key}`)
+                }}
+              >
+                <svg className="table__chevron" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
+                  <path d="M2 1.5 5 4 2 6.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
             {c.cell(r)}
           </span>
         ))}
       </div>
-    ))
+    )
+  }
+  const rows = (list: T[]) =>
+    order(list).flatMap((r) => {
+      const kids = childrenOf?.(r) ?? null
+      const shown = kids && !folded.has(`row:${rowKey(r)}`) ? order(kids).map((k) => row(k, 1, null)) : []
+      return [row(r, 0, kids), ...shown]
+    })
 
   return (
     <div className="table" role="table" style={style}>

@@ -46,6 +46,13 @@ message Entity {
   Media media = 25;
   // The vehicle's own detail beyond what an operator works from: attitude and each system's gauges.
   Telemetry telemetry = 26;
+  // A team's members, for a TEMPLATE_TEAM entity.
+  Team team = 27;
+}
+
+// A team's assets, by entity id.
+message Team {
+  repeated string member_ids = 1;
 }
 
 // What kind of thing it is.
@@ -65,6 +72,8 @@ enum Template {
   TEMPLATE_TRACK = 2;
   // A shape on the map that means something.
   TEMPLATE_GEO = 3;
+  // Assets that work together and can be given one order.
+  TEMPLATE_TEAM = 4;
 }
 
 // What the thing physically is. Drives the icon.

@@ -2,6 +2,7 @@ import { isActive, needsAttention, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import { assetMatches, taskMatches, trackMatches, words, zoneMatches } from '../data/search'
 import { isActive as isTaskActive, type Task } from '../data/tasks'
+import { teamOf, type Team } from '../data/teams'
 import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
@@ -21,6 +22,7 @@ interface Props {
   /** For each track, the one it is probably the same as. */
   suggestions: Map<string, Track>
   zones: Zone[]
+  teams: Team[]
   alerts: Alert[]
   /** Simulation clock, for track ages. */
   time: number
@@ -31,6 +33,7 @@ interface Props {
   drawing: boolean
   onNewZone: () => void
   onCancelDraw: () => void
+  onNewTeam: () => void
   /** Stop an asset's live order. */
   onStop: (assetId: string) => void
   /** Right-click on a row. */
@@ -60,6 +63,7 @@ export default function Sidebar({
   tracks,
   suggestions,
   zones,
+  teams,
   alerts,
   time,
   selectedId,
@@ -69,6 +73,7 @@ export default function Sidebar({
   drawing,
   onNewZone,
   onCancelDraw,
+  onNewTeam,
   onStop,
   onMenu,
   query,
@@ -76,11 +81,13 @@ export default function Sidebar({
 }: Props) {
   const terms = words(query)
   const shown = {
-    assets: assets.filter((a) => assetMatches(a, terms, zones)),
+    assets: assets.filter((a) => assetMatches(a, terms, zones, teamOf(teams, a.id)?.name)),
     tracks: tracks.filter((t) => trackMatches(t, terms, zones)),
     zones: zones.filter((z) => zoneMatches(z, terms)),
     tasks: tasks.filter((t) => taskMatches(t, terms, assets)),
   }
+  // A team is listed while any of its members is.
+  const shownTeams = teams.filter((t) => t.memberIds.some((id) => shown.assets.some((a) => a.id === id)) || (!terms.length && !t.memberIds.length))
   const searchable = SEARCHABLE.includes(tab)
   const filtering = searchable && terms.length > 0
   const total = searchable ? { assets, tracks, zones, tasks }[tab as keyof typeof shown].length : 0
@@ -108,6 +115,13 @@ export default function Sidebar({
             {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. */}
             <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
             {/* A tool, as in a toolbar: pressed while a zone is being drawn, and pressing it again abandons it. */}
+            {tab === 'assets' && (
+              <button className="sidebar__tool" aria-label="New team" title="New team" onClick={onNewTeam}>
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                </svg>
+              </button>
+            )}
             {tab === 'zones' && (
               <button
                 className="sidebar__tool"
@@ -149,7 +163,7 @@ export default function Sidebar({
         <p className="sidebar__empty">Nothing matches “{query.trim()}”.</p>
       ) : (
         <>
-          {tab === 'assets' && <AssetPanel assets={shown.assets} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
+          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
           {tab === 'tracks' && <TrackPanel tracks={shown.tracks} suggestions={suggestions} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
           {tab === 'zones' && (
             <ZonePanel

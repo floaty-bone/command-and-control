@@ -13,7 +13,7 @@ use crate::pb::{
     ZoneName, ZoneShape,
 };
 
-fn newer(a: Option<&Hlc>, b: Option<&Hlc>) -> bool {
+pub(crate) fn newer(a: Option<&Hlc>, b: Option<&Hlc>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => hlc::compare(a, b) == Ordering::Greater,
         (Some(_), None) => true,
@@ -21,7 +21,7 @@ fn newer(a: Option<&Hlc>, b: Option<&Hlc>) -> bool {
     }
 }
 
-fn latest<'a>(stamps: impl IntoIterator<Item = Option<&'a Hlc>>) -> Option<&'a Hlc> {
+pub(crate) fn latest<'a>(stamps: impl IntoIterator<Item = Option<&'a Hlc>>) -> Option<&'a Hlc> {
     stamps
         .into_iter()
         .flatten()

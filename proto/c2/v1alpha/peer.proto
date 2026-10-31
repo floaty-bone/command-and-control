@@ -34,6 +34,7 @@ message PeerMessage {
     NodeLink node_link = 14;
     // The CA's newest revocation list, as this node holds it.
     SignedRevocations revocations = 15;
+    TeamDoc team = 16;
   }
   // No longer used: a record passed on travels in its owner's own Sealed message, so the sender
   // is always the owner. A message with this set is refused.
@@ -102,6 +103,8 @@ enum RecordKind {
   RECORD_KIND_ZONE = 5;
   // The revocation list: one record, id "revocations", stamped with its serial.
   RECORD_KIND_REVOCATIONS = 6;
+  // Teams, collaborative like zones.
+  RECORD_KIND_TEAM = 7;
 }
 
 // What one node holds of one kind: the receiver asks for whatever it lacks or holds older.

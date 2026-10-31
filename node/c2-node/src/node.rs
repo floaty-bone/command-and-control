@@ -21,11 +21,12 @@ use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, CreateTask, DeliveryState, Entity, HistoryReply, Hlc,
     LinkImpairment, LinkStatus, NodeLink, PeerCorrection, PeerDelete, PeerEntity, Provenance,
-    QueryHistory, RecordKind, SignedRevocations, Task, TaskErrorCode, TaskStatus, Template,
-    ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody,
+    QueryHistory, RecordKind, SignedRevocations, Task, TaskErrorCode, TaskStatus, TeamDoc,
+    Template, ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
+use crate::teams::{self, Teams};
 use crate::zones::{self, Zones};
 
 /// How far a client may fall behind before it is cut off and must resubscribe.
@@ -78,6 +79,8 @@ pub struct State {
     pub node_links: BTreeMap<String, LinkImpairment>,
     /// Every zone, as a doc any operator may edit. The store holds each standing one as an entity.
     pub zones: Zones,
+    /// Every team, collaborative like zones. The store holds each standing one as an entity.
+    pub teams: Teams,
     /// What this node needs to know about; `None` for everything.
     pub scope: Option<Scope>,
     /// For each record held for another node, by (kind, id): the sealed message its owner sent
@@ -101,6 +104,8 @@ struct Outcome {
     dropped_alerts: Vec<String>,
     /// A zone that changed, to store.
     zone: Option<ZoneDoc>,
+    /// A team that changed, to store.
+    team: Option<TeamDoc>,
 }
 
 impl Outcome {
@@ -111,6 +116,7 @@ impl Outcome {
             correction: None,
             dropped_alerts: Vec::new(),
             zone: None,
+            team: None,
         }
     }
 }
@@ -180,6 +186,12 @@ impl Node {
                 .filter(|z| zones::is_live(z))
                 .map(|z| (ZONE_OWNER.to_string(), zones::entity(z))),
         );
+        entities.extend(
+            kept.teams
+                .iter()
+                .filter(|t| teams::is_live(t))
+                .map(|t| (TEAM_OWNER.to_string(), teams::entity(t))),
+        );
         let state = State {
             clock,
             store: Store::restore(entities, kept.corrections),
@@ -192,6 +204,7 @@ impl Node {
             link: LinkImpairment::default(),
             node_links: BTreeMap::new(),
             zones: Zones::restore(kept.zones),
+            teams: Teams::restore(kept.teams),
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
@@ -291,7 +304,10 @@ impl Node {
         let (content_type, data) = self.mesh.get()?.fetch_object(id).await?;
         // Checked against its id by the fetch; kept, so the next asker here is answered at once.
         let st = self.state.lock().await;
-        if let Err(e) = st.db.put_object(id, &content_type, &data, crate::objects::KEEP) {
+        if let Err(e) = st
+            .db
+            .put_object(id, &content_type, &data, crate::objects::KEEP)
+        {
             tracing::warn!(error = %e, "couldn't keep a fetched object");
         }
         Some((content_type, data))
@@ -312,12 +328,18 @@ impl Node {
         let held = {
             let st = self.state.lock().await;
             let Some(mcu) = &st.mcu else { return };
-            st.store.published(&mcu.asset_id).map(|(o, e)| (o.to_string(), e.clone()))
+            st.store
+                .published(&mcu.asset_id)
+                .map(|(o, e)| (o.to_string(), e.clone()))
         };
-        let Some((owner, mut entity)) = held else { return };
+        let Some((owner, mut entity)) = held else {
+            return;
+        };
         // A fresh stamp: this is a newer report of the same asset.
         entity.provenance = None;
-        let body = Request::PublishEntity(crate::pb::PublishEntity { entity: Some(entity) });
+        let body = Request::PublishEntity(crate::pb::PublishEntity {
+            entity: Some(entity),
+        });
         if let Err(why) = self.apply_here(ClientRole::Workload, &owner, body).await {
             tracing::debug!(why, "couldn't republish the flown asset");
         }
@@ -566,7 +588,7 @@ impl Node {
         };
         let mut out = Vec::new();
         for (owner, entity) in st.store.all_published() {
-            if !entity.no_expiry || owner == ZONE_OWNER {
+            if !entity.no_expiry || is_derived(owner) {
                 continue;
             }
             let owner = owner_key(me, owner);
@@ -620,6 +642,15 @@ impl Node {
                 // Anyone's to edit.
                 home: String::new(),
                 body: PeerBody::Zone(doc.clone()),
+            });
+        }
+        for doc in st.teams.all() {
+            out.push(Record {
+                kind: RecordKind::Team,
+                id: doc.id.clone(),
+                stamp: teams::stamp(doc),
+                home: String::new(),
+                body: PeerBody::Team(doc.clone()),
             });
         }
         if let Some(signed) = &st.revocations {
@@ -751,6 +782,18 @@ impl State {
                     let doc = zones::edit(self.zones.get(&entity.entity_id), &entity, &by, now);
                     return Ok(self.apply_zone(doc, true));
                 }
+                if template == Some(Template::Team) {
+                    if !operator {
+                        return Err(denied());
+                    }
+                    if entity.entity_id.is_empty() {
+                        return Err("entity_id is empty".into());
+                    }
+                    let now = self.clock.now();
+                    let by = owner_key(self.clock.node_id(), owner);
+                    let doc = teams::edit(self.teams.get(&entity.entity_id), &entity, &by, now);
+                    return Ok(self.apply_team(doc, true));
+                }
                 if operator && template != Some(Template::Geo) {
                     return Err(denied());
                 }
@@ -796,7 +839,8 @@ impl State {
                     return Err(denied());
                 }
                 let mcu = self.flown(&c.entity_id)?;
-                let action = crate::mcu::contingency_from_pb(c.action()).ok_or("No contingency chosen")?;
+                let action =
+                    crate::mcu::contingency_from_pb(c.action()).ok_or("No contingency chosen")?;
                 mcu.send(crate::mcu::Command::Arm(action))?;
                 Ok(Outcome::new(c.entity_id, Vec::new()))
             }
@@ -818,6 +862,14 @@ impl State {
                 let mut doc = self.zones.get(&d.entity_id).cloned().expect("checked");
                 doc.deleted = Some(self.clock.now());
                 Ok(self.apply_zone(doc, true))
+            }
+            Request::DeleteEntity(d) if self.teams.get(&d.entity_id).is_some() => {
+                if !operator {
+                    return Err(denied());
+                }
+                let mut doc = self.teams.get(&d.entity_id).cloned().expect("checked");
+                doc.deleted = Some(self.clock.now());
+                Ok(self.apply_team(doc, true))
             }
             Request::DeleteEntity(d) => {
                 let change = self
@@ -853,7 +905,10 @@ impl State {
                 }
                 let spec = c.spec.ok_or("no order")?;
                 // Its flight controller has taken over: an order would only wait behind the contingency.
-                if self.flown(&c.assignee_id).is_ok_and(|m| m.contingency() != crate::mcu::wire::Contingency::None) {
+                if self
+                    .flown(&c.assignee_id)
+                    .is_ok_and(|m| m.contingency() != crate::mcu::wire::Contingency::None)
+                {
                     return Err("Contingency active: resume first".into());
                 }
                 let by = provenance(&mut self.clock, owner);
@@ -900,10 +955,7 @@ impl State {
                 }
                 let task = u.task.ok_or("no task")?;
                 let stamp = self.stamp(owner);
-                let changes = self
-                    .tasks
-                    .update(task, &stamp)
-                    .map_err(|e| e.to_string())?;
+                let changes = self.tasks.update(task, &stamp).map_err(|e| e.to_string())?;
                 self.share_tasks(changes.iter().map(|c| &c.task));
                 // The task the agent reported on, or the one the node named for it, is last.
                 let id = changes
@@ -1001,6 +1053,25 @@ impl State {
         done
     }
 
+    /// Merges a team doc in, as `apply_zone` does a zone's.
+    fn apply_team(&mut self, doc: TeamDoc, local: bool) -> Outcome {
+        let id = doc.id.clone();
+        let Some(merged) = self.teams.merge(doc) else {
+            return Outcome::new(id, Vec::new());
+        };
+        let change = if teams::is_live(&merged) {
+            Some(self.store.set_derived(TEAM_OWNER, teams::entity(&merged)))
+        } else {
+            self.store.remove_derived(&id)
+        };
+        if local {
+            self.outbound.push(PeerBody::Team(merged.clone()));
+        }
+        let mut done = Outcome::new(id, change.into_iter().map(Event::Entity).collect());
+        done.team = Some(merged);
+        done
+    }
+
     /// The link setting a node works under: its own if it has one, else the group's.
     pub fn link_for(&self, node: &str) -> LinkImpairment {
         self.node_links.get(node).copied().unwrap_or(self.link)
@@ -1057,7 +1128,7 @@ impl State {
         let gone: Vec<String> = self
             .store
             .all_published()
-            .filter(|(owner, e)| !is_local(&me, owner) && *owner != ZONE_OWNER && !self.in_scope(e))
+            .filter(|(owner, e)| !is_local(&me, owner) && !is_derived(owner) && !self.in_scope(e))
             .map(|(_, e)| e.entity_id.clone())
             .collect();
         gone.iter()
@@ -1235,6 +1306,7 @@ impl State {
                 Ok(done)
             }
             PeerBody::Zone(doc) => Ok(self.apply_zone(doc, false)),
+            PeerBody::Team(doc) => Ok(self.apply_team(doc, false)),
             PeerBody::Impairment(link) => {
                 self.link = link;
                 Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
@@ -1258,6 +1330,7 @@ impl State {
             done.correction.as_ref(),
             &done.dropped_alerts,
             done.zone.as_ref(),
+            done.team.as_ref(),
         );
     }
 
@@ -1267,6 +1340,7 @@ impl State {
         correction: Option<&Correction>,
         dropped_alerts: &[String],
         zone: Option<&ZoneDoc>,
+        team: Option<&TeamDoc>,
     ) {
         let State {
             clock,
@@ -1285,7 +1359,7 @@ impl State {
                         w.index_area(&c.entity)?;
                         if let Some((owner, raw)) = store.published(&c.entity.entity_id)
                             && raw.no_expiry
-                            && owner != ZONE_OWNER
+                            && !is_derived(owner)
                         {
                             w.put_entity(owner, raw)?;
                         }
@@ -1300,6 +1374,9 @@ impl State {
             }
             if let Some(z) = zone {
                 w.put_zone(z)?;
+            }
+            if let Some(t) = team {
+                w.put_team(t)?;
             }
             if let Some((id, path, value, by)) = correction {
                 w.put_correction(id, path, value, by)?;
@@ -1332,6 +1409,14 @@ fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 
 /// The owner the store files zones under: they are derived from docs anyone may edit.
 pub const ZONE_OWNER: &str = "*/zones";
+
+/// The owner the store files teams under, as zones.
+pub const TEAM_OWNER: &str = "*/teams";
+
+/// Whether the store's entity under `owner` is derived from a collaborative doc, not published.
+pub fn is_derived(owner: &str) -> bool {
+    owner == ZONE_OWNER || owner == TEAM_OWNER
+}
 
 /// Whether `owner` is a client of this node. Owners without a node prefix predate the mesh and
 /// are local too.
@@ -1426,7 +1511,7 @@ pub fn spawn_expiry(node: Arc<Node>) {
             if events.is_empty() {
                 continue;
             }
-            st.write(&events, None, &[], None);
+            st.write(&events, None, &[], None, None);
             for event in events {
                 let _ = node.events.send(Arc::new(event));
             }

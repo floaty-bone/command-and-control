@@ -8,7 +8,7 @@ import type { Hlc, Provenance } from "./common_pb";
 import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
 import type { ClientMessage, LinkImpairment } from "./api_pb";
-import type { ZoneDoc } from "./zone_pb";
+import type { TeamDoc, ZoneDoc } from "./zone_pb";
 import type { SignedCertificate, SignedRevocations } from "./security_pb";
 import type { Entity } from "./entity_pb";
 
@@ -116,6 +116,12 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: SignedRevocations;
     case: "revocations";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.TeamDoc team = 16;
+     */
+    value: TeamDoc;
+    case: "team";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -471,6 +477,13 @@ export enum RecordKind {
    * @generated from enum value: RECORD_KIND_REVOCATIONS = 6;
    */
   REVOCATIONS = 6,
+
+  /**
+   * Teams, collaborative like zones.
+   *
+   * @generated from enum value: RECORD_KIND_TEAM = 7;
+   */
+  TEAM = 7,
 }
 
 /**

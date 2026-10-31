@@ -9,12 +9,13 @@ import ResizeHandle from './components/ResizeHandle'
 import Sidebar from './components/Sidebar'
 import { trackMatches, words } from './data/search'
 import TopBar from './components/TopBar'
+import TeamDetail from './components/TeamDetail'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
 import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
 import { addZone, contains, renameZone, setZoneKind, zoneCenter, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
-import { alertMenu, assetMenu, taskMenu, trackMenu, zoneMenu, type MenuActions, type MenuTarget } from './lib/menus'
+import { alertMenu, assetMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
@@ -25,7 +26,8 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, THREAT_PATH, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, teamToEntity, THREAT_PATH, zoneToEntity } from './proto/convert'
+import { nextTeamName, teamOf, type Team } from './data/teams'
 import type { DrawShape } from './map/ZoneDrawer'
 import { canTarget, isActive, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
 import { fuse, isHeld, type TrackFlag } from './data/tracks'
@@ -43,7 +45,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, zones, teams, alerts, nodeOffline, peers, link, client } = useNodePicture()
   const telemetry = useTelemetry(assets)
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
@@ -109,6 +111,18 @@ export default function App() {
       if (zone) act({ case: 'publishEntity', value: { entity: zoneToEntity(edit(zone)) } })
     },
     [act, zones],
+  )
+  const publishTeam = useCallback((team: Team) => act({ case: 'publishEntity', value: { entity: teamToEntity(team) } }), [act])
+  // An asset is in one team at a time: putting it in one takes it out of the one it was in.
+  const setTeam = useCallback(
+    (assetId: string, teamId: string | null) => {
+      const from = teamOf(teams, assetId)
+      if (from?.id === teamId) return
+      if (from) publishTeam({ ...from, memberIds: from.memberIds.filter((id) => id !== assetId) })
+      const to = teams.find((t) => t.id === teamId)
+      if (to) publishTeam({ ...to, memberIds: [...to.memberIds, assetId] })
+    },
+    [teams, publishTeam],
   )
   const classifyTrack = useCallback(
     (trackId: string, disposition: Disposition) =>
@@ -350,8 +364,17 @@ export default function App() {
     setSelectedId(null)
   }, [selectedId, act, setSelectedId])
 
+  // A new team, with the given asset in it (out of its old team), selected with its name ready to type.
+  const newTeam = (assetId: string | null) => {
+    const from = assetId ? teamOf(teams, assetId) : null
+    if (from && assetId) publishTeam({ ...from, memberIds: from.memberIds.filter((id) => id !== assetId) })
+    const id = `t-${crypto.randomUUID()}`
+    publishTeam({ id, name: nextTeamName(teams), memberIds: assetId ? [assetId] : [] })
+    askZone(id, 'rename')
+  }
+
   // Right-click menus. Each names the same calls the panels use, aimed at an id rather than at
-  // whatever happens to be selected.
+  // whatever happens to be selected. A zone's or a team's rename and delete open its panel to ask.
   const askZone = (id: string, type: 'rename' | 'delete') => {
     setSelectedId(id)
     if (right.width === 0) right.toggle()
@@ -379,13 +402,17 @@ export default function App() {
     acknowledge: acknowledgeAlert,
     resume: resumeAsset,
     armContingency: (id, c) => act({ case: 'setContingency', value: { entityId: id, action: CONTINGENCY.to(c) } }),
+    setTeam,
+    newTeam,
+    renameTeam: (id) => askZone(id, 'rename'),
+    disbandTeam: (id) => askZone(id, 'delete'),
   }
   const showMenu = (target: MenuTarget, x: number, y: number) => {
     let items: MenuItem[] = []
     let subjectId: string | null = null
     if (target.type === 'asset') {
       const asset = assets.find((a) => a.id === target.id)
-      if (asset) items = assetMenu(asset, taskFor(tasks, asset.id), menuActions)
+      if (asset) items = assetMenu(asset, taskFor(tasks, asset.id), teams, menuActions)
       subjectId = target.id
     } else if (target.type === 'track') {
       const track = tracks.find((t) => t.id === target.id)
@@ -394,6 +421,10 @@ export default function App() {
     } else if (target.type === 'zone') {
       const zone = zones.find((z) => z.id === target.id)
       if (zone) items = zoneMenu(zone, menuActions)
+      subjectId = target.id
+    } else if (target.type === 'team') {
+      const team = teams.find((t) => t.id === target.id)
+      if (team) items = teamMenu(team, menuActions)
       subjectId = target.id
     } else if (target.type === 'alert') {
       const alert = alerts.find((a) => a.id === target.id)
@@ -446,6 +477,7 @@ export default function App() {
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
+  const selectedTeam = teams.find((t) => t.id === selectedId) ?? null
   // Where the selected asset or track has been, from the group's gateway.
   const mover = selected ?? selectedTrack
   const trail = useTrail(client, mover?.id ?? null, mover)
@@ -499,6 +531,7 @@ export default function App() {
             alerts={alerts}
             time={time}
             selectedId={selectedId}
+            selectedGroup={selectedTeam?.memberIds ?? null}
             trail={mapTrail}
             onSelect={select}
             onContextMenu={openMapMenu}
@@ -539,10 +572,12 @@ export default function App() {
             tracks={tracks}
             suggestions={suggestions}
             zones={zones}
+            teams={teams}
             alerts={alerts}
             time={time}
             selectedId={selectedId}
             onSelect={select}
+            onNewTeam={() => newTeam(selected?.id ?? null)}
             onAcknowledge={acknowledgeAlert}
             onAcknowledgeAll={acknowledgeAllAlerts}
             drawing={drawing !== null}
@@ -556,7 +591,24 @@ export default function App() {
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
           {notice && <p className="app__notice">{notice}</p>}
-          {selectedZone ? (
+          {selectedTeam ? (
+            <TeamDetail
+              key={`${selectedTeam.id}:${zoneIntent?.id === selectedTeam.id ? zoneIntent.n : 0}`}
+              team={selectedTeam}
+              teams={teams}
+              assets={assets}
+              tasks={tasks}
+              time={time}
+              onSelect={select}
+              onRename={(name) => publishTeam({ ...selectedTeam, name })}
+              onSetMembers={(memberIds) => publishTeam({ ...selectedTeam, memberIds })}
+              onDisband={() => {
+                act({ case: 'deleteEntity', value: { entityId: selectedTeam.id } })
+                setSelectedId(null)
+              }}
+              intent={zoneIntent?.id === selectedTeam.id ? zoneIntent : null}
+            />
+          ) : selectedZone ? (
             <ZoneDetail
               key={`${selectedZone.id}:${zoneIntent?.id === selectedZone.id ? zoneIntent.n : 0}`}
               zone={selectedZone}

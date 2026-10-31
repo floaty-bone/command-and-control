@@ -7,6 +7,7 @@ import { CONTINGENCIES, CONTINGENCY_LABEL, type Asset, type Contingency } from '
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import { metresBetween } from '../data/geo'
 import { canEngage, canInvestigate, catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
+import { teamOf, type Team } from '../data/teams'
 import { distanceText, FLAG_LABEL, mergeCandidates, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
 
@@ -28,13 +29,40 @@ export interface MenuActions {
   acknowledge: (alertId: string) => void
   resume: (assetId: string) => void
   armContingency: (assetId: string, contingency: Contingency) => void
+  /** Puts the asset in the team, out of any other; null takes it out of its team. */
+  setTeam: (assetId: string, teamId: string | null) => void
+  /** A new team with this asset in it, named and selected. */
+  newTeam: (assetId: string) => void
+  renameTeam: (teamId: string) => void
+  disbandTeam: (teamId: string) => void
 }
 
-export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task'; id: string }
+export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task' | 'team'; id: string }
 
 const ZONE_KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
 
-export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): MenuItem[] {
+/** Which team it is in, as a flyout: each team, checked where it is now, and a new one. */
+function teamItems(asset: Asset, teams: Team[], a: MenuActions): MenuItem[] {
+  const current = teamOf(teams, asset.id)
+  return [
+    { separator: true },
+    {
+      label: 'Team',
+      meta: current?.name ?? 'None',
+      submenu: [
+        ...teams.map((t) => ({
+          label: t.name,
+          checked: t.id === current?.id,
+          onSelect: () => a.setTeam(asset.id, t.id === current?.id ? null : t.id),
+        })),
+        ...(current ? [{ label: `Take out of ${current.name}`, onSelect: () => a.setTeam(asset.id, null) }] : []),
+        { label: 'New Team…', onSelect: () => a.newTeam(asset.id) },
+      ],
+    },
+  ]
+}
+
+export function assetMenu(asset: Asset, task: Task | null, teams: Team[], a: MenuActions): MenuItem[] {
   // Nothing to order, so no menu: a heading over an empty list would offer what isn't there.
   if (!catalogFor(asset).length) return []
   const ap = asset.autopilot
@@ -57,7 +85,7 @@ export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): Menu
   // Flying its contingency, it takes no orders until resumed: that is the one thing to offer.
   if (ap?.contingency) {
     const resume: MenuItem[] = ap.connected ? [{ label: 'Resume', onSelect: () => a.resume(asset.id) }] : []
-    return [{ heading: 'Link was lost' }, ...resume, ...ifLost]
+    return [{ heading: 'Link was lost' }, ...resume, ...ifLost, ...teamItems(asset, teams, a)]
   }
   const items: MenuItem[] = [
     { heading: task ? 'Retask' : 'New Task' },
@@ -71,7 +99,15 @@ export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): Menu
   if (task && !task.cancelRequested) {
     items.push({ separator: true }, { label: `Stop ${TASK_DEFS[task.spec.type].label}`, onSelect: () => a.stop(asset.id) })
   }
-  return [...items, ...ifLost]
+  return [...items, ...ifLost, ...teamItems(asset, teams, a)]
+}
+
+export function teamMenu(team: Team, a: MenuActions): MenuItem[] {
+  return [
+    { label: 'Rename…', onSelect: () => a.renameTeam(team.id) },
+    { separator: true },
+    { label: 'Disband Team…', destructive: true, onSelect: () => a.disbandTeam(team.id) },
+  ]
 }
 
 export function trackMenu(track: Track, assets: Asset[], tracks: Track[], a: MenuActions): MenuItem[] {

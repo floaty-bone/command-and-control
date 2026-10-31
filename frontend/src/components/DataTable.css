@@ -163,3 +163,27 @@
 .table__hint {
   color: var(--text-value);
 }
+
+/* A row with rows under it, such as a team over its members: a fold control before its name, and the
+   rows under it set in by the control's width, so their names line up with the parent's. */
+.table__fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 16px;
+  margin-right: -2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+}
+.table__fold:hover {
+  color: var(--text);
+}
+.table__row--parent[aria-expanded='false'] .table__chevron {
+  transform: none;
+}
+.table__row--child .table__cell--primary {
+  padding-left: 16px;
+}

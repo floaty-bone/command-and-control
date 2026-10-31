@@ -10,7 +10,7 @@ import { file_c2_v1alpha_entity } from "./entity_pb";
  * Describes the file c2/v1alpha/zone.proto.
  */
 export const file_c2_v1alpha_zone = /*@__PURE__*/
-  fileDesc("ChVjMi92MWFscGhhL3pvbmUucHJvdG8SCmMyLnYxYWxwaGEivgEKB1pvbmVEb2MSCgoCaWQYASABKAkSIgoEbmFtZRgCIAEoCzIULmMyLnYxYWxwaGEuWm9uZU5hbWUSJwoEa2luZBgDIAEoCzIZLmMyLnYxYWxwaGEuWm9uZUtpbmRGaWVsZBIkCgVzaGFwZRgEIAEoCzIVLmMyLnYxYWxwaGEuWm9uZVNoYXBlEiAKB2RlbGV0ZWQYBSABKAsyDy5jMi52MWFscGhhLkhsYxISCgpjcmVhdGVkX2J5GAYgASgJIjkKCFpvbmVOYW1lEg0KBXZhbHVlGAEgASgJEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMiVAoNWm9uZUtpbmRGaWVsZBIjCgV2YWx1ZRgBIAEoDjIULmMyLnYxYWxwaGEuWm9uZUtpbmQSHgoFc3RhbXAYAiABKAsyDy5jMi52MWFscGhhLkhsYyJQCglab25lU2hhcGUSIwoFdmFsdWUYASABKAsyFC5jMi52MWFscGhhLkdlb1NoYXBlEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGNiBnByb3RvMw", [file_c2_v1alpha_common, file_c2_v1alpha_entity]);
+  fileDesc("ChVjMi92MWFscGhhL3pvbmUucHJvdG8SCmMyLnYxYWxwaGEivgEKB1pvbmVEb2MSCgoCaWQYASABKAkSIgoEbmFtZRgCIAEoCzIULmMyLnYxYWxwaGEuWm9uZU5hbWUSJwoEa2luZBgDIAEoCzIZLmMyLnYxYWxwaGEuWm9uZUtpbmRGaWVsZBIkCgVzaGFwZRgEIAEoCzIVLmMyLnYxYWxwaGEuWm9uZVNoYXBlEiAKB2RlbGV0ZWQYBSABKAsyDy5jMi52MWFscGhhLkhsYxISCgpjcmVhdGVkX2J5GAYgASgJIjkKCFpvbmVOYW1lEg0KBXZhbHVlGAEgASgJEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMiVAoNWm9uZUtpbmRGaWVsZBIjCgV2YWx1ZRgBIAEoDjIULmMyLnYxYWxwaGEuWm9uZUtpbmQSHgoFc3RhbXAYAiABKAsyDy5jMi52MWFscGhhLkhsYyJQCglab25lU2hhcGUSIwoFdmFsdWUYASABKAsyFC5jMi52MWFscGhhLkdlb1NoYXBlEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMimAEKB1RlYW1Eb2MSCgoCaWQYASABKAkSIgoEbmFtZRgCIAEoCzIULmMyLnYxYWxwaGEuVGVhbU5hbWUSJwoHbWVtYmVycxgDIAMoCzIWLmMyLnYxYWxwaGEuVGVhbU1lbWJlchIgCgdkZWxldGVkGAQgASgLMg8uYzIudjFhbHBoYS5IbGMSEgoKY3JlYXRlZF9ieRgFIAEoCSI5CghUZWFtTmFtZRINCgV2YWx1ZRgBIAEoCRIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjIk4KClRlYW1NZW1iZXISEAoIYXNzZXRfaWQYASABKAkSDgoGbWVtYmVyGAIgASgIEh4KBXN0YW1wGAMgASgLMg8uYzIudjFhbHBoYS5IbGNiBnByb3RvMw", [file_c2_v1alpha_common, file_c2_v1alpha_entity]);
 
 /**
  * Describes the message c2.v1alpha.ZoneDoc.
@@ -39,4 +39,25 @@ export const ZoneKindFieldSchema = /*@__PURE__*/
  */
 export const ZoneShapeSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_zone, 3);
+
+/**
+ * Describes the message c2.v1alpha.TeamDoc.
+ * Use `create(TeamDocSchema)` to create a new message.
+ */
+export const TeamDocSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_zone, 4);
+
+/**
+ * Describes the message c2.v1alpha.TeamName.
+ * Use `create(TeamNameSchema)` to create a new message.
+ */
+export const TeamNameSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_zone, 5);
+
+/**
+ * Describes the message c2.v1alpha.TeamMember.
+ * Use `create(TeamMemberSchema)` to create a new message.
+ */
+export const TeamMemberSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_zone, 6);
 

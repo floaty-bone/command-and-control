@@ -83,7 +83,7 @@ operators, in clock order (given by ops-2, sent, wilco, executing by the asset, 
 `sim:delivery` and `sim:partition` still pass; in headless Chrome the Tasks table shows *By*, a search for
 `ops-2` finds that order, and DELTA-4's Activity reads "Hold · Stop asked · ops-1".
 
-### Step 3 — Teams (E23, T13)
+### Step 3 — Teams (E23, T13) ✅
 
 - A team is an entity with members (BRAVO-2 and GOLF-7 as "Hawk", say), made, renamed and changed from the
   Assets list. It replicates like zones do.
@@ -93,6 +93,27 @@ operators, in clock order (given by ops-2, sent, wilco, executing by the asset, 
 
 *Done when:* a team can be made from two assets, shows on both operators' screens, and reads its members'
 problems in one place.
+
+*As built:* a `TeamDoc` (`zone.proto`) replicated like a zone: any operator's to edit, merged rather than
+replaced (`teams.rs`). The name keeps its newest value; each member is in or out by its own stamp, so two
+operators adding different assets while cut off both keep theirs, and a later removal beats an earlier add.
+Disbanding is a delete stamp, as a zone's. It travels as `PeerBody::Team` / `RECORD_KIND_TEAM` (taken only from
+operators, exchanged by anti-entropy whenever stamps differ), is kept in a `teams` table, and clients see it as a
+`TEMPLATE_TEAM` entity with a `Team` component (its member ids); only operators may publish one. In the browser
+(`data/teams.ts`, `TeamDetail.tsx`): the Assets list puts each team first as a row of its own, its members folded
+under it (`DataTable`'s new `childrenOf`), with its health rolled up: Offline only when no member is heard, a
+member out of contact otherwise counting as Failed, and the Health column saying what is wrong with how many
+("1 offline · 1 warning"). A team is made with the + in the Assets header (with the selected asset in it) or
+from an asset's menu (*Team* ▸ a team, or *New Team…*); an asset is in one team at a time. Its panel lists every
+member's problems with whose they are, then its name, then its members with what each is doing (one click to
+the asset, × to take it out) and an *Add* list. Selecting a team lights its members on the map and frames them.
+Searching a team's name lists the team.
+
+*Verified:* node tests (133: merge in `teams.rs`, two operators across a cut in `mesh.rs`, a restart in
+`persistence.rs`); in headless Chrome against a test mesh of its own (asset-1, ops-1, ops-2 on other ports, the
+demo's untouched): HAWK made on ops-1 from BRAVO-2, named in place, GOLF-7 added from the panel, shown with both
+members on ops-2; ECHO-5 added from its menu, and the team reads "1 warning" with ECHO-5's battery and sensor in
+its panel; a search for `hawk` lists the team; disbanding it on ops-2 takes it off ops-1.
 
 ### Step 4 — Orders to a team (T12, T13)
 

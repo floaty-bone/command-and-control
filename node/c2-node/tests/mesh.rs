@@ -9,8 +9,8 @@ use c2_node::pb::ClientRole::{Operator, Workload};
 use c2_node::pb::{AcknowledgeAlert, Alert, Disposition, MilView, OverrideEntity, PublishAlert};
 use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, DeliveryState, Entity, Hold, Ontology,
-    PublishEntity, Task, TaskLogKind,
-    TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
+    PublishEntity, Task, TaskLogKind, TaskSpec, TaskStatus, Template, UpdateTask,
+    client_message::Body, task_spec,
 };
 use c2_node::pb::{ClientMessage, PeerCommand, PublishRevocations, ServerMessage, server_message};
 use c2_node::pb::{GeoDetails, LinkImpairment, Location, Position, SetLinkImpairment, ZoneKind};
@@ -910,7 +910,10 @@ async fn a_cut_link_heals_and_a_slow_one_still_carries_orders() {
     assert!(eventually(3, async || a.state.lock().await.link.cut).await);
     assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
     let held = b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
-    assert_eq!(task(&b, &held).await.unwrap().delivery_state(), DeliveryState::Pending);
+    assert_eq!(
+        task(&b, &held).await.unwrap().delivery_state(),
+        DeliveryState::Pending
+    );
     assert!(task(&a, &held).await.is_none());
 
     // Healed onto a 9.6 kbps radio: back up.
@@ -1335,7 +1338,11 @@ async fn an_object_is_fetched_through_a_relay_and_kept() {
     let (a, _ma) = node("asset-1", "asset", 17631, &[]).await;
     let (b, _mb) = node("ops-1", "operator", 17632, &[17631]).await;
     let (c, _mc) = node("ops-2", "operator", 17633, &[17632]).await;
-    assert!(eventually(6, async || peer_up(&b, "asset-1").await && peer_up(&c, "ops-1").await).await);
+    assert!(
+        eventually(6, async || peer_up(&b, "asset-1").await
+            && peer_up(&c, "ops-1").await)
+        .await
+    );
 
     let jpeg = b"\xff\xd8\xff a picture".to_vec();
     let id = a.put_object(&jpeg, "image/jpeg").await.unwrap();
@@ -1346,4 +1353,94 @@ async fn an_object_is_fetched_through_a_relay_and_kept() {
     assert!(c.local_object(&id).await.is_some());
     // Nobody holds this one: no answer, after the wait.
     assert_eq!(c.object(&"0".repeat(64)).await, None);
+}
+
+fn team(id: &str, name: &str, members: &[&str]) -> Entity {
+    Entity {
+        entity_id: id.into(),
+        ontology: Some(Ontology {
+            template: Template::Team as i32,
+            ..Default::default()
+        }),
+        aliases: Some(Aliases { name: name.into() }),
+        team: Some(c2_node::pb::Team {
+            member_ids: members.iter().map(|m| m.to_string()).collect(),
+        }),
+        ..Default::default()
+    }
+}
+
+fn members_of(e: &Entity) -> Vec<String> {
+    e.team
+        .as_ref()
+        .map(|t| t.member_ids.clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_team_made_on_one_operator_reaches_the_other_and_both_keep_their_additions() {
+    let (a, _ma) = node("ops-1", "operator", 17641, &[]).await;
+    let (b, _mb) = node("ops-2", "operator", 17642, &[17641]).await;
+    assert!(eventually(6, async || peer_up(&b, "ops-1").await).await);
+    a.apply(
+        Operator,
+        "ops-1/browser",
+        publish(team("t-1", "HAWK", &["a2", "a7"])),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&b, "t-1").await.is_some()).await);
+
+    // A workload may not make teams.
+    let refused = a
+        .apply(Workload, "ops-1/sim", publish(team("t-2", "X", &["a1"])))
+        .await;
+    assert!(refused.is_err());
+
+    let cut = LinkImpairment {
+        cut: true,
+        ..Default::default()
+    };
+    a.apply(Operator, "ops-1/browser", set_link(cut))
+        .await
+        .unwrap();
+    assert!(eventually(3, async || b.state.lock().await.link.cut).await);
+    // Each adds an asset of their own while apart, and ops-2 renames it.
+    a.apply(
+        Operator,
+        "ops-1/browser",
+        publish(team("t-1", "HAWK", &["a2", "a7", "a3"])),
+    )
+    .await
+    .unwrap();
+    b.apply(
+        Operator,
+        "ops-2/browser",
+        publish(team("t-1", "FALCON", &["a2", "a7", "a4"])),
+    )
+    .await
+    .unwrap();
+    b.apply(
+        Operator,
+        "ops-2/browser",
+        set_link(LinkImpairment::default()),
+    )
+    .await
+    .unwrap();
+    for n in [&a, &b] {
+        let both = async || {
+            get(n, "t-1").await.is_some_and(|(_, e)| {
+                e.aliases.as_ref().unwrap().name == "FALCON"
+                    && members_of(&e) == ["a2", "a3", "a4", "a7"]
+            })
+        };
+        assert!(eventually(10, both).await, "{} lacks an edit", n.node_id);
+    }
+
+    // Disbanding it on one side takes it off the other.
+    let delete = Body::DeleteEntity(DeleteEntity {
+        entity_id: "t-1".into(),
+    });
+    a.apply(Operator, "ops-1/browser", delete).await.unwrap();
+    assert!(eventually(5, async || get(&b, "t-1").await.is_none()).await);
 }

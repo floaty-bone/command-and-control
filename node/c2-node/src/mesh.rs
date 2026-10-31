@@ -217,7 +217,12 @@ impl Mesh {
             while let Ok(query) = objects.recv_async().await {
                 let m = m.clone();
                 tokio::spawn(async move {
-                    let id = query.key_expr().as_str().rsplit('/').next().unwrap_or_default();
+                    let id = query
+                        .key_expr()
+                        .as_str()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default();
                     // Only what this node holds: a miss here is no answer, never a fetch of its own.
                     let Some((content_type, data)) = m.node.local_object(id).await else {
                         return;
@@ -725,9 +730,10 @@ impl Mesh {
     fn permitted(role: &str, body: &PeerBody) -> bool {
         match body {
             PeerBody::Correction(_) => role == "operator" || role == "gateway",
-            PeerBody::Zone(_) | PeerBody::Impairment(_) | PeerBody::NodeLink(_) => {
-                role == "operator"
-            }
+            PeerBody::Zone(_)
+            | PeerBody::Team(_)
+            | PeerBody::Impairment(_)
+            | PeerBody::NodeLink(_) => role == "operator",
             _ => true,
         }
     }
@@ -803,6 +809,7 @@ impl Mesh {
             RecordKind::Task,
             RecordKind::Alert,
             RecordKind::Zone,
+            RecordKind::Team,
             RecordKind::Revocations,
         ] {
             let entries = records
@@ -838,7 +845,7 @@ impl Mesh {
         // A zone is anyone's to edit: two copies may each hold an edit the other lacks, so any
         // difference is worth a merge, not only a newer stamp. Zones are only taken from
         // operators, so there's no asking anyone else for them.
-        let collaborative = digest.kind == RecordKind::Zone as i32;
+        let collaborative = is_collaborative(digest.kind);
         if collaborative && role != "operator" {
             return;
         }
@@ -968,7 +975,7 @@ impl Mesh {
                 // Keep the owner's seal to pass the record on. Zones are anyone's, so they go
                 // out signed by whoever passes them on.
                 let seal = record_key(&body)
-                    .filter(|(kind, _)| *kind != RecordKind::Zone as i32)
+                    .filter(|(kind, _)| !is_collaborative(*kind))
                     .map(|key| (key, sealed.to_vec()));
                 self.node.apply_peer(&origin, body, seal).await;
                 if setting {
@@ -1079,7 +1086,7 @@ fn tier_of(body: &PeerBody) -> Option<Tier> {
         PeerBody::Impairment(_) | PeerBody::NodeLink(_) => None,
         PeerBody::Presence(_) | PeerBody::Task(_) | PeerBody::Revocations(_) => Some(Tier::Command),
         PeerBody::Alert(_) => Some(Tier::Alert),
-        PeerBody::Zone(_) => Some(Tier::Durable),
+        PeerBody::Zone(_) | PeerBody::Team(_) => Some(Tier::Durable),
         PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
             Some(Tier::Ephemeral)
         }
@@ -1100,6 +1107,7 @@ fn rest_of(body: &PeerBody) -> Option<String> {
         PeerBody::Alert(a) => format!("dur/alert/{}", a.alert_id),
         PeerBody::Impairment(_) | PeerBody::NodeLink(_) => "link".to_string(),
         PeerBody::Zone(z) => format!("crdt/{}", z.id),
+        PeerBody::Team(t) => format!("crdt/team/{}", t.id),
         PeerBody::Revocations(_) => "dur/revocations".to_string(),
         PeerBody::Digest(d) => format!("sync/{}", d.to_node),
         PeerBody::Want(w) => format!("sync/{}", w.to_node),
@@ -1113,6 +1121,11 @@ fn signed_by(key: &VerifyingKey, sealed: &Sealed) -> bool {
         .is_ok_and(|s| key.verify_strict(&sealed.message, &s).is_ok())
 }
 
+/// Whether records of `kind` are anyone's to edit, merged rather than replaced: zones and teams.
+fn is_collaborative(kind: i32) -> bool {
+    kind == RecordKind::Zone as i32 || kind == RecordKind::Team as i32
+}
+
 /// The kind and id anti-entropy knows a record by.
 fn record_key(body: &PeerBody) -> Option<(i32, String)> {
     let key = match body {
@@ -1124,6 +1137,7 @@ fn record_key(body: &PeerBody) -> Option<(i32, String)> {
         PeerBody::Task(t) => (RecordKind::Task, t.task_id.clone()),
         PeerBody::Alert(a) => (RecordKind::Alert, a.alert_id.clone()),
         PeerBody::Zone(z) => (RecordKind::Zone, z.id.clone()),
+        PeerBody::Team(t) => (RecordKind::Team, t.id.clone()),
         _ => return None,
     };
     Some((key.0 as i32, key.1))

@@ -262,3 +262,42 @@ async fn within_finds_what_is_in_the_box() {
     let db = &st.db;
     assert_eq!(db.within(0.0, 0.0, 50.0, 50.0).unwrap(), ["zone-1"]);
 }
+
+#[tokio::test]
+async fn a_team_and_a_disbanded_one_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("n.db");
+    let team = |id: &str, name: &str, members: &[&str]| Entity {
+        entity_id: id.into(),
+        ontology: Some(Ontology {
+            template: Template::Team as i32,
+            ..Default::default()
+        }),
+        aliases: Some(c2_node::pb::Aliases { name: name.into() }),
+        team: Some(c2_node::pb::Team {
+            member_ids: members.iter().map(|m| m.to_string()).collect(),
+        }),
+        ..Default::default()
+    };
+    {
+        let node = Node::open("n1", &path).unwrap();
+        for e in [
+            team("t-1", "HAWK", &["a2", "a7"]),
+            team("t-2", "GONE", &["a1"]),
+        ] {
+            let publish = Body::PublishEntity(PublishEntity { entity: Some(e) });
+            node.apply(Operator, "n1/browser", publish).await.unwrap();
+        }
+        let delete = Body::DeleteEntity(DeleteEntity {
+            entity_id: "t-2".into(),
+        });
+        node.apply(Operator, "n1/browser", delete).await.unwrap();
+    }
+    let node = Node::open("n1", &path).unwrap();
+    let st = node.state.lock().await;
+    let hawk = st.store.get("t-1").expect("the team is back");
+    assert_eq!(hawk.team.as_ref().unwrap().member_ids, ["a2", "a7"]);
+    assert!(st.store.get("t-2").is_none());
+    // The disbanded one's doc is kept, so its delete still travels.
+    assert!(st.teams.get("t-2").is_some());
+}

@@ -36,6 +36,7 @@ import type { Disposition } from '../data/disposition'
 import { KNOT_MS } from '../data/geo'
 import { componentsOf, healthOf, type Health } from '../data/health'
 import { sensorOf, type SensorState } from '../data/sensors'
+import type { Team } from '../data/teams'
 import { catalogFor, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
@@ -400,6 +401,23 @@ export function zoneToEntity(z: Zone): Entity {
     },
     geoDetails: { zoneKind: ZONE_KIND.to(z.kind) },
   })
+}
+
+// --- Teams -------------------------------------------------------------------------------------
+
+export function teamToEntity(t: Team): Entity {
+  return create(EntitySchema, {
+    entityId: t.id,
+    isLive: true,
+    noExpiry: true,
+    ontology: { template: Template.TEAM },
+    aliases: { name: t.name },
+    team: { memberIds: t.memberIds },
+  })
+}
+
+export function entityToTeam(e: Entity): Team {
+  return { id: e.entityId, name: e.aliases?.name ?? '', memberIds: e.team?.memberIds ?? [] }
 }
 
 export function entityToZone(e: Entity): Zone {

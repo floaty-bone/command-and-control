@@ -34,8 +34,9 @@ export const trackMatches = (t: Track, terms: string[], zones: Zone[]) =>
     ...zonesAt(zones, t.lat, t.lon),
   ])
 
-export const assetMatches = (a: Asset, terms: string[], zones: Zone[]) =>
-  !terms.length || matches(terms, [a.callsign, kindLabel(a), HEALTH_LABEL[healthOf(a)], ...zonesAt(zones, a.lat, a.lon)])
+/** `team` is the name of the team it is in, so typing a team's name lists the team. */
+export const assetMatches = (a: Asset, terms: string[], zones: Zone[], team?: string) =>
+  !terms.length || matches(terms, [a.callsign, kindLabel(a), HEALTH_LABEL[healthOf(a)], team, ...zonesAt(zones, a.lat, a.lon)])
 
 export const zoneMatches = (z: Zone, terms: string[]) => !terms.length || matches(terms, [z.name, ZONE_KIND_LABEL[z.kind]])
 

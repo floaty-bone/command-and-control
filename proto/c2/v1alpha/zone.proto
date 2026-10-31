@@ -34,3 +34,28 @@ message ZoneShape {
   GeoShape value = 1;
   Hlc stamp = 2;
 }
+
+// A team as nodes replicate it: collaborative like a zone. Any operator may rename it or change its
+// members. Each member is in or out by its own newest stamp, so two operators adding different
+// assets at once both get theirs. Clients see a team as a TEMPLATE_TEAM entity.
+message TeamDoc {
+  string id = 1;
+  TeamName name = 2;
+  repeated TeamMember members = 3;
+  // When it was disbanded; unset while it stands. An edit stamped after this brings it back.
+  Hlc deleted = 4;
+  // The operator who made it, "<node>/<client>".
+  string created_by = 5;
+}
+
+message TeamName {
+  string value = 1;
+  Hlc stamp = 2;
+}
+
+// One asset's place in a team: in, or taken out, as of `stamp`.
+message TeamMember {
+  string asset_id = 1;
+  bool member = 2;
+  Hlc stamp = 3;
+}

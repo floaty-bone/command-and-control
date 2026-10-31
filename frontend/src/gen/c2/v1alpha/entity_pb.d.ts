@@ -159,6 +159,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Telemetry telemetry = 26;
    */
   telemetry?: Telemetry | undefined;
+
+  /**
+   * A team's members, for a TEMPLATE_TEAM entity.
+   *
+   * @generated from field: c2.v1alpha.Team team = 27;
+   */
+  team?: Team | undefined;
 };
 
 /**
@@ -166,6 +173,24 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * A team's assets, by entity id.
+ *
+ * @generated from message c2.v1alpha.Team
+ */
+export declare type Team = Message<"c2.v1alpha.Team"> & {
+  /**
+   * @generated from field: repeated string member_ids = 1;
+   */
+  memberIds: string[];
+};
+
+/**
+ * Describes the message c2.v1alpha.Team.
+ * Use `create(TeamSchema)` to create a new message.
+ */
+export declare const TeamSchema: GenMessage<Team>;
 
 /**
  * What kind of thing it is.
@@ -1011,6 +1036,13 @@ export enum Template {
    * @generated from enum value: TEMPLATE_GEO = 3;
    */
   GEO = 3,
+
+  /**
+   * Assets that work together and can be given one order.
+   *
+   * @generated from enum value: TEMPLATE_TEAM = 4;
+   */
+  TEAM = 4,
 }
 
 /**

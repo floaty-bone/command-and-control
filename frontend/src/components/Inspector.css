@@ -505,3 +505,36 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* A team's member: a row to pick it by, with a small control at its end to take it out, seen on hover. */
+.team-member {
+  display: flex;
+  align-items: center;
+}
+.team-member__pick {
+  flex: 1;
+  min-width: 0;
+}
+.team-member__remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: calc(var(--s3) - 6px);
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  opacity: 0;
+}
+.team-member:hover .team-member__remove,
+.team-member__remove:focus-visible {
+  opacity: 1;
+}
+.team-member__remove:hover {
+  color: var(--text);
+}
+/* Whose problem it is reads brightest; what it is, quieter after it. */
+.attention__sub {
+  color: var(--text-secondary);
+}
