@@ -1,7 +1,7 @@
 import { isActive, needsAttention, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import { assetMatches, trackMatches, words, zoneMatches } from '../data/search'
-import type { Task } from '../data/tasks'
+import { isActive as isTaskActive, type Task } from '../data/tasks'
 import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
@@ -84,13 +84,13 @@ export default function Sidebar({
   const filtering = searchable && terms.length > 0
   const total = searchable ? { assets, tracks, zones }[tab as 'assets' | 'tracks' | 'zones'].length : 0
   const found = searchable ? shown[tab as 'assets' | 'tracks' | 'zones'].length : 0
-  // Alerts count what's going on now; cleared ones below are history, not a number to act on.
+  // Alerts and tasks count what's going on now; finished ones below are history, not a number to act on.
   const count = {
     assets: assets.length,
     tracks: tracks.length,
     zones: zones.length,
     alerts: alerts.filter(isActive).length,
-    tasks: tasks.length,
+    tasks: tasks.filter(isTaskActive).length,
   }[tab]
   const unacknowledged = alerts.some(needsAttention)
 

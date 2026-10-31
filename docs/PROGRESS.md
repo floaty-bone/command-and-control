@@ -273,6 +273,10 @@ scorecard update (`603e265`).
 
 ## Known issues and notes
 
+- **Fixed: the Tasks header read 511 with one order running.** It counted every task the node had ever held, while
+  the rail badge and top bar counted live ones. It now counts live ones too, like Alerts, and the panel lists the
+  live orders and then only the 20 latest finished. **Still to do:** the node keeps every task forever, and each
+  client is sent all of them on connecting; give it a retention rule (say, drop finished tasks after an hour).
 - **Fixed (item 5 step 3): every track read "50 s ago" and stale.** The sim set its epoch when the process started
   and began ticking only once it reached the node, so the time `npm run dev` spent building the node became a
   permanent lag behind the node's clock. The epoch is now set on connecting.

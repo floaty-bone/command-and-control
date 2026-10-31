@@ -16,6 +16,9 @@ const DOT: Record<TaskStatus, string> = {
   replaced: 'done',
 }
 
+/** Finished orders shown beneath the live ones. The node keeps them all; the panel needn't. */
+const HISTORY = 20
+
 const distance = (metres: number) =>
   metres >= 1000 ? `${(metres / 1000).toFixed(1)} km` : `${Math.round(metres)} m`
 
@@ -33,8 +36,10 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
   if (!tasks.length) {
     return <p className="sidebar__empty">Select an asset, then New Task.</p>
   }
-  // Live orders first, newest at the top of each group: what is running matters more than history.
-  const ordered = [...tasks].reverse().sort((a, b) => Number(isActive(b)) - Number(isActive(a)))
+  // Live orders first, newest at the top of each group: what is running matters more than history,
+  // and only the latest of that history, so the list shows what just happened.
+  const newest = [...tasks].reverse()
+  const ordered = [...newest.filter(isActive), ...newest.filter((t) => !isActive(t)).slice(0, HISTORY)]
 
   return (
     <div className="sidebar__list">
