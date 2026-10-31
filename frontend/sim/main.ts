@@ -4,7 +4,7 @@ import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Template } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus as PbTaskStatus } from '../src/gen/c2/v1alpha/task_pb'
 import { acknowledge } from '../src/data/alerts'
-import { INITIAL_ASSETS, isSilent, type Asset, type Video } from '../src/data/assets'
+import { isSilent, type Asset, type Video } from '../src/data/assets'
 import { sensorOf } from '../src/data/sensors'
 import { classify } from '../src/data/tracks'
 import {
@@ -34,7 +34,8 @@ import {
   taskToProto,
   trackToEntity,
 } from '../src/proto/convert'
-import { simulateTelemetry, type Previous } from '../src/data/vehicleTelemetry'
+import { simulateTelemetry, type Previous } from '../src/vehicles'
+import { INITIAL_ASSETS } from '../src/vehicles/fleet'
 
 /**
  * The simulation as a workload on a node: it publishes assets, tracks and alerts, carries out the

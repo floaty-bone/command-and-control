@@ -26,7 +26,7 @@ import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, THREAT_PATH, zoneToEntity } from './proto/convert'
 import type { DrawShape } from './map/ZoneDrawer'
-import { canTarget, isActive, lastFailure, ORBIT_RADIUS_M, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
+import { canTarget, isActive, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
 import { fuse, isHeld, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -261,9 +261,9 @@ export default function App() {
       if (tasking?.type === 'orbit') {
         // A click inside a loiter zone orbits its centre: that's what loiter zones are for.
         const loiter = zones.find((z) => z.kind === 'loiter' && contains(z, lat, lon))
-        const kind = assets.find((x) => x.id === tasking.assetId)?.kind
+        const asset = assets.find((x) => x.id === tasking.assetId)
         const center = loiter ? zoneCenter(loiter) : { lat, lon }
-        order(tasking.assetId, { type: 'orbit', center, radiusM: (kind && ORBIT_RADIUS_M[kind]) || 800 })
+        order(tasking.assetId, { type: 'orbit', center, radiusM: asset ? orbitRadiusOf(asset) : 800 })
       }
       setTasking(null)
     },

@@ -37,6 +37,7 @@ import { sensorOf, type SensorState } from '../data/sensors'
 import { catalogFor, type Task, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
+import { isVehicleTypeId } from '../vehicles'
 import type { Zone, ZoneKind } from '../data/zones'
 
 /**
@@ -173,7 +174,8 @@ export function assetToEntity(a: Asset): Entity {
     expiryTime: toTime(a.lastHeard + EXPIRY_S),
     // An asset's figures are as of its last report, so that is when the entity last changed.
     provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(a.lastHeard) },
-    ontology: { template: Template.ASSET, platformType: ASSET_PLATFORM[a.kind] },
+    // Its vehicle type, so every node and window knows what it is: Lattice's free-text exact model.
+    ontology: { template: Template.ASSET, platformType: ASSET_PLATFORM[a.kind], specificType: a.type ?? '' },
     aliases: { name: a.callsign },
     milView: { disposition: DISPOSITION.to(a.disposition), environment: ENVIRONMENT.to(a.kind) },
     location: {
@@ -239,6 +241,7 @@ export function entityToAsset(e: Entity): Asset {
   return {
     id: e.entityId,
     callsign: e.aliases?.name ?? '',
+    ...(e.ontology && isVehicleTypeId(e.ontology.specificType) ? { type: e.ontology.specificType } : {}),
     kind,
     disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'friendly'),
     // Simulator state: what it was doing is the planner's business, not the wire's.

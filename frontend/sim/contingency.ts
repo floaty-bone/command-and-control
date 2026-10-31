@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { ContingencyAction, Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
-import { INITIAL_ASSETS } from '../src/data/assets'
+import { INITIAL_ASSETS } from '../src/vehicles/fleet'
 import { metresBetween } from '../src/data/geo'
 import { NodeClient } from '../src/lib/nodeClient'
 

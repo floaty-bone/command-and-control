@@ -1,5 +1,6 @@
-import { LOW_BATTERY, type Asset, type AssetKind } from './assets'
+import { LOW_BATTERY, type Asset } from './assets'
 import { bearingTo, metresBetween } from './geo'
+import { vehicleOf } from '../vehicles'
 
 /**
  * Lattice's `sensors[].operationalState`, without the states nothing here can reach: working,
@@ -28,17 +29,6 @@ export interface Sensor {
   heading: number
 }
 
-/**
- * What each kind carries. Aircraft look straight down, so their footprint is the disc of ground
- * under them; vehicles carry a forward camera that sees a 90° wedge ahead; vessels a mast radar
- * that sees all round.
- */
-const FIT: Record<AssetKind, { name: string; halfAngleDeg: number }> = {
-  air: { name: 'EO/IR turret', halfAngleDeg: 180 },
-  sea: { name: 'Surface radar', halfAngleDeg: 180 },
-  ground: { name: 'Forward camera', halfAngleDeg: 45 },
-}
-
 /** What a degraded sensor still reaches, as a share of its full range. */
 const DEGRADED_RANGE = 0.6
 
@@ -47,7 +37,8 @@ const DEGRADED_RANGE = 0.6
  * reaches us, which for the picture is the same as not seeing.
  */
 export function sensorOf(asset: Asset): Sensor {
-  const { name, halfAngleDeg } = FIT[asset.kind]
+  // What it carries is its vehicle type's: a turret looking straight down, a forward camera, a radar.
+  const { name, halfAngleDeg } = vehicleOf(asset).sensor
   const state: SensorState =
     asset.link === 'offline' ? 'off' : asset.battery < LOW_BATTERY ? 'degraded' : 'operational'
   const rangeM = state === 'off' ? 0 : state === 'degraded' ? asset.sensorRange * DEGRADED_RANGE : asset.sensorRange

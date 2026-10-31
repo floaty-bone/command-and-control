@@ -1,6 +1,7 @@
 import type { Disposition } from './disposition'
 import { advance, KNOT_MS } from './geo'
 import type { VehicleTelemetry } from './vehicleTelemetry'
+import { vehicleOf, type VehicleTypeId } from '../vehicles'
 
 export type AssetKind = 'air' | 'sea' | 'ground'
 export type AssetStatus = 'active' | 'idle' | 'alert'
@@ -17,6 +18,9 @@ export type Link = 'online' | 'offline'
 export interface Asset {
   id: string
   callsign: string
+  /** What vehicle it is (`vehicles/`), which says everything particular to it; none for one from outside. */
+  type?: VehicleTypeId
+  /** Its domain, which decides how it moves and is drawn. */
   kind: AssetKind
   /** Always friendly today: an asset is ours by definition. Kept on the asset so the map colours it
    * the same way it colours tracks. */
@@ -80,23 +84,8 @@ export interface Autopilot {
   message: string
 }
 
-// Cluster near Imlil, in the High Atlas south of Marrakech — all within ~1 km of each other.
-// Ground altitudes match the terrain there (~3000-3950 m on the slopes of the Toubkal massif);
-// the map re-samples them from the elevation data as the vehicles move, so these are a starting
-// point rather than the source of truth.
-export const INITIAL_ASSETS: Asset[] = [
-  { id: 'a1', callsign: 'ALPHA-1', kind: 'air', disposition: 'friendly', status: 'active', lat: 31.0509, lon: -7.9123, alt: 5800, heading: 70, speed: 90, battery: 82, power: 'fuel', sensorRange: 2000, lastHeard: 0, link: 'online' },
-  { id: 'a2', callsign: 'BRAVO-2', kind: 'air', disposition: 'friendly', status: 'active', lat: 31.0536, lon: -7.9018, alt: 5300, heading: 200, speed: 110, battery: 64, power: 'battery', sensorRange: 1800, lastHeard: 0, link: 'online' },
-  { id: 'g3', callsign: 'CHARLIE-3', kind: 'ground', disposition: 'friendly', status: 'active', lat: 31.0599, lon: -7.9070, alt: 3597, heading: 130, speed: 14, battery: 91, power: 'battery', sensorRange: 800, lastHeard: 0, link: 'online' },
-  { id: 'g4', callsign: 'DELTA-4', kind: 'ground', disposition: 'friendly', status: 'idle', lat: 31.0563, lon: -7.9196, alt: 3939, heading: 0, speed: 0, battery: 76, power: 'battery', sensorRange: 500, lastHeard: 0, link: 'online' },
-  { id: 'g5', callsign: 'ECHO-5', kind: 'ground', disposition: 'friendly', status: 'alert', lat: 31.0464, lon: -7.9228, alt: 3095, heading: 310, speed: 9, battery: 23, power: 'battery', sensorRange: 600, lastHeard: 0, link: 'online' },
-  { id: 'g6', callsign: 'FOXTROT-6', kind: 'ground', disposition: 'friendly', status: 'active', lat: 31.0419, lon: -7.9091, alt: 3062, heading: 250, speed: 28, battery: 58, power: 'battery', sensorRange: 700, lastHeard: 0, link: 'online' },
-]
-
-export const KIND_LABEL: Record<AssetKind, string> = { air: 'Air', sea: 'Sea', ground: 'Ground' }
-
-/** What an asset is, in a word or two: its kind, or "TAK user" for one from outside. */
-export const kindLabel = (a: Asset) => (a.source ? `${a.source} user` : KIND_LABEL[a.kind])
+/** What an asset is, in a word or two: its vehicle ("Quadcopter"), or "TAK user" for one from outside. */
+export const kindLabel = (a: Asset) => (a.source ? `${a.source} user` : vehicleOf(a).name)
 export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idle: 'Idle', alert: 'Alert' }
 
 /**
@@ -105,21 +94,14 @@ export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idl
  */
 export const LOW_BATTERY = 25
 
-/** Speed to get a standing asset moving when it is given somewhere to be. */
-export const CRUISE_KNOTS: Record<AssetKind, number> = { air: 100, sea: 20, ground: 25 }
-
 /**
- * Battery used per second, as a percentage, while moving: demo-scale, so a full aircraft battery
- * lasts 90 minutes and a ground vehicle's six hours. Quick enough to watch, slow enough that a
- * session doesn't empty the fleet.
+ * Percent of its charge or fuel per second the asset is using right now: its endurance at cruise, less
+ * when standing still by as much as its type says (a hover costs nearly as much as flight).
  */
-const DRAIN_PCT_PER_S: Record<AssetKind, number> = { air: 100 / (90 * 60), sea: 100 / (240 * 60), ground: 100 / (360 * 60) }
-
-/** A vehicle standing still draws a third of what it does moving. */
-const STILL_DRAIN = 1 / 3
-
-/** Percent per second the asset is using right now. */
-export const drainRate = (a: Asset) => DRAIN_PCT_PER_S[a.kind] * (a.speed === 0 ? STILL_DRAIN : 1)
+export function drainRate(a: Asset): number {
+  const { enduranceMin, idleDraw } = vehicleOf(a).power
+  return (100 / (enduranceMin * 60)) * (a.speed === 0 ? idleDraw : 1)
+}
 
 /** Seconds of battery left at the rate it's using now (Lattice's `remainingRuntimeS`). */
 export const runtimeS = (a: Asset) => a.battery / drainRate(a)

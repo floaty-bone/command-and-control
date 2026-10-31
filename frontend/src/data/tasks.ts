@@ -1,5 +1,7 @@
 import { evaluate, type Alert } from './alerts'
-import { CONTINGENCY_ACTIVITY, CRUISE_KNOTS, INITIAL_ASSETS, isSilent, LOW_BATTERY, POWER_LABEL, stepAssets, type Asset, type AssetKind } from './assets'
+import { CONTINGENCY_ACTIVITY, isSilent, LOW_BATTERY, POWER_LABEL, stepAssets, type Asset } from './assets'
+import { vehicleOf } from '../vehicles'
+import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { isAirborne } from './contacts'
@@ -25,32 +27,31 @@ export type TaskType = TaskSpec['type']
 /**
  * The task definitions: Lattice's schema registry in miniature. `target` is the one thing an order
  * of this type needs from the operator; `continuous` orders run until stopped rather than ending by
- * themselves; `kinds` are the assets that advertise it in their catalog.
+ * themselves. Which assets take each is their vehicle type's (`VehicleType.orders`).
  */
 export const TASK_DEFS: Record<
   TaskType,
-  { label: string; activity: string; target: 'point' | 'track' | 'zone' | null; ask?: string; continuous: boolean; kinds: AssetKind[] }
+  { label: string; activity: string; target: 'point' | 'track' | 'zone' | null; ask?: string; continuous: boolean }
 > = {
   // `ask` finishes the map hint "Click where <callsign> …" for an order that needs a point.
-  moveTo: { label: 'Move to', activity: 'En route', target: 'point', ask: 'should go', continuous: false, kinds: ['air', 'sea', 'ground'] },
-  // An aircraft can't stand still, so holding is something only vehicles on the ground do.
-  hold: { label: 'Hold', activity: 'Holding', target: null, continuous: true, kinds: ['sea', 'ground'] },
-  orbit: { label: 'Orbit', activity: 'Orbiting', target: 'point', ask: 'should orbit', continuous: true, kinds: ['air'] },
-  investigate: { label: 'Investigate', activity: 'Investigating', target: 'track', continuous: true, kinds: ['air', 'ground'] },
-  search: { label: 'Search', activity: 'Searching', target: 'zone', continuous: false, kinds: ['air'] },
+  moveTo: { label: 'Move to', activity: 'En route', target: 'point', ask: 'should go', continuous: false },
+  // Standing still: a ground vehicle, or an aircraft that can hover.
+  hold: { label: 'Hold', activity: 'Holding', target: null, continuous: true },
+  orbit: { label: 'Orbit', activity: 'Orbiting', target: 'point', ask: 'should orbit', continuous: true },
+  investigate: { label: 'Investigate', activity: 'Investigating', target: 'track', continuous: true },
+  search: { label: 'Search', activity: 'Searching', target: 'zone', continuous: false },
   // Closer in than Investigate, and only against something that isn't ours (see canEngage).
-  engage: { label: 'Engage', activity: 'Engaging', target: 'track', continuous: true, kinds: ['air', 'ground'] },
-  returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false, kinds: ['air', 'sea', 'ground'] },
+  engage: { label: 'Engage', activity: 'Engaging', target: 'track', continuous: true },
+  returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false },
 }
 
 const TASK_TYPES = Object.keys(TASK_DEFS) as TaskType[]
 
 /** The asset's task catalog — Lattice's `taskCatalog`: the only orders it can be given. */
-export const catalogFor = (asset: Asset) =>
-  asset.source ? [] : TASK_TYPES.filter((t) => TASK_DEFS[t].kinds.includes(asset.kind))
+export const catalogFor = (asset: Asset) => (asset.source ? [] : TASK_TYPES.filter((t) => vehicleOf(asset).orders.includes(t)))
 
-/** How wide an ordered orbit is. One per kind, with no form: only aircraft orbit, and the operator picks where. */
-export const ORBIT_RADIUS_M: Partial<Record<AssetKind, number>> = { air: 800 }
+/** How wide an ordered orbit is: its vehicle type's, with no form; the operator picks only where. */
+export const orbitRadiusOf = (asset: Asset) => vehicleOf(asset).orbitRadiusM ?? 800
 
 /** Whether an asset can be sent to investigate a track: ground vehicles can't reach an airborne one. */
 export const canInvestigate = (asset: Asset, track: Track) =>
@@ -388,7 +389,7 @@ export function stepWorld(world: World, dt: number): World {
       // Aircraft circle it as it moves; vehicles close to stand-off and stop, keeping it in sensor.
       // Engaging stands in closer than investigating.
       const closer = task.spec.type === 'engage'
-      if (asset.kind === 'air') steering.set(asset.id, orbitHeading(asset.lat, asset.lon, to, closer ? 400 : (ORBIT_RADIUS_M.air ?? 800)))
+      if (asset.kind === 'air') steering.set(asset.id, orbitHeading(asset.lat, asset.lon, to, closer ? 400 : orbitRadiusOf(asset)))
       else steering.set(asset.id, remainingM > (closer ? 120 : STANDOFF_M) ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
       return { ...task, remainingM }
     }
@@ -415,7 +416,7 @@ export function stepWorld(world: World, dt: number): World {
         ...asset,
         heading,
         // A standing asset has to be given a speed to go anywhere.
-        speed: asset.speed || CRUISE_KNOTS[asset.kind],
+        speed: asset.speed || vehicleOf(asset).cruiseKnots,
         status: 'active',
         anchor: undefined,
       }
@@ -427,7 +428,7 @@ export function stepWorld(world: World, dt: number): World {
       ...asset,
       anchor,
       heading: orbitHeading(asset.lat, asset.lon, anchor, IDLE_ORBIT_M),
-      speed: asset.speed || CRUISE_KNOTS.air,
+      speed: asset.speed || vehicleOf(asset).cruiseKnots,
       status: 'idle',
     }
   })
