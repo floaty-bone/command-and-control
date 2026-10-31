@@ -1,8 +1,13 @@
 import { useState } from 'react'
 import { CONTINGENCY_ACTIVITY, kindLabel, type Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
+import { DISPOSITION_LABEL } from '../data/disposition'
+import { metresBetween } from '../data/geo'
+import { ago, type Track } from '../data/tracks'
+import { contains, type Zone } from '../data/zones'
+import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskType } from '../data/tasks'
+import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskSpec, type TaskType } from '../data/tasks'
 import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
 import AssetTelemetry from './AssetTelemetry'
@@ -31,7 +36,21 @@ interface Props {
   onResume: () => void
   /** Its recent reports, for the telemetry view. */
   samples: readonly Sample[]
+  /** For what it is among: the zones it is in, the tracks around it. */
+  zones: Zone[]
+  tracks: Track[]
+  /** Selects a zone or track it is linked to. */
+  onSelect: (id: string) => void
+  /** What has happened to it lately, newest first. */
+  activity: ActivityEvent[]
+  /** An engage order for it, waiting for the operator to confirm. */
+  engage: Extract<TaskSpec, { type: 'engage' }> | null
+  onConfirmEngage: () => void
+  onCancelEngage: () => void
 }
+
+/** How far around it a track counts as near, in metres. */
+const NEAR_M = 1000
 
 /**
  * An asset's panel. The system runs itself, so what an operator works from is short: what the asset is
@@ -39,7 +58,9 @@ interface Props {
  * telemetry is there on request, behind the gauge in the header, and opens on another screen from
  * there; every asset opens on the panel, not the telemetry.
  */
-export default function DetailPanel({ asset, time, task, failure, trail, picking, onOrder, onStop, onCancel, onResume, samples }: Props) {
+export default function DetailPanel(props: Props) {
+  const { asset, time, task, failure, trail, picking, onOrder, onStop, onCancel, onResume, samples } = props
+  const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage } = props
   const [telemetry, setTelemetry] = useState(false)
   if (!asset) {
     return (
@@ -86,6 +107,9 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
               ))}
             </div>
           )}
+
+          {/* An engage waits here for the operator's word: what, at whom, how far. */}
+          {engage && <EngageReview asset={asset} spec={engage} tracks={tracks} onConfirm={onConfirmEngage} onCancel={onCancelEngage} />}
 
           {/* What it can be told to do comes first. One from outside takes no orders. */}
           {!asset.source && (
@@ -156,15 +180,94 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
             </Section>
           )}
 
+          <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
+
           {/* What it sees, which is what an operator decides on. */}
           {asset.video && (
             <Section title="Video">
               <VideoTile key={asset.id} video={asset.video} name={asset.callsign} />
             </Section>
           )}
+
+          {/* What happened while no one was looking: on request. */}
+          {events.length > 0 && (
+            <Section title="Activity" closed>
+              {events.map((e, i) => (
+                <Prop key={`${e.t}-${i}`} label={ago(time, e.t)} tone={e.warn ? 'warn' : undefined} wrap>
+                  {e.text}
+                </Prop>
+              ))}
+            </Section>
+          )}
         </>
       )}
     </aside>
+  )
+}
+
+/**
+ * An engage, held for the operator's word: the target, what it is and how far, and the two answers.
+ * Enter is not bound: a strike is a click on purpose. Esc abandons it.
+ */
+function EngageReview(props: { asset: Asset; spec: Extract<TaskSpec, { type: 'engage' }>; tracks: Track[]; onConfirm: () => void; onCancel: () => void }) {
+  const { asset, spec, tracks, onConfirm, onCancel } = props
+  const track = tracks.find((t) => t.id === spec.trackId)
+  const km = track ? (metresBetween(asset.lat, asset.lon, track.lat, track.lon) / 1000).toFixed(1) : null
+  return (
+    <div className="inspector__strip inspector__strip--danger" role="alertdialog" aria-label="Confirm engage">
+      <span className="inspector__strip-text">
+        Engage <strong>{spec.trackName}</strong>
+        {track && ` · ${DISPOSITION_LABEL[track.disposition]} · ${km} km`}
+      </span>
+      <RowButton onClick={onCancel} title="Cancel (Esc)">
+        Cancel
+      </RowButton>
+      <button className="btn prop-button prop-button--danger" onClick={onConfirm}>
+        Engage
+      </button>
+    </div>
+  )
+}
+
+/**
+ * What it is among, fused to a few links, as an object's linked objects are listed beside it: the zones
+ * it is in, the track its order is about, and the tracks near it. Shown only when there is any.
+ */
+function AssetContext(props: { asset: Asset; task: Task | null; zones: Zone[]; tracks: Track[]; onSelect: (id: string) => void }) {
+  const { asset, task, zones, tracks, onSelect } = props
+  const inside = zones.filter((z) => contains(z, asset.lat, asset.lon))
+  const targetId = task && 'trackId' in task.spec ? task.spec.trackId : null
+  const target = targetId ? tracks.find((t) => t.id === targetId) : undefined
+  const near = tracks
+    .filter((t) => t.id !== targetId)
+    .map((t) => ({ t, m: metresBetween(asset.lat, asset.lon, t.lat, t.lon) }))
+    .filter((n) => n.m <= NEAR_M)
+    .sort((a, b) => a.m - b.m)
+  if (!inside.length && !target && !near.length) return null
+  const link = (id: string, name: string) => (
+    <button key={id} className="prop-link" onClick={() => onSelect(id)}>
+      {name}
+    </button>
+  )
+  return (
+    <Section title="Context">
+      {inside.length > 0 && (
+        <Prop label={inside.length > 1 ? 'Zones' : 'Zone'} wrap>
+          {inside.map((z) => link(z.id, z.name))}
+        </Prop>
+      )}
+      {target && <Prop label="Target">{link(target.id, target.name)}</Prop>}
+      {near.length > 0 && (
+        <Prop label="Near" wrap>
+          {near.slice(0, 3).map(({ t, m }) => (
+            <span key={t.id}>
+              {link(t.id, t.name)} <span className="prop-meta">{(m / 1000).toFixed(1)} km</span>
+            </span>
+          ))}
+          {near.length > 3 && <span className="prop-meta">+{near.length - 3}</span>}
+        </Prop>
+      )}
+    </Section>
   )
 }
 

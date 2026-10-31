@@ -20,6 +20,7 @@ import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
 import { useNodePicture } from './lib/useNodePicture'
 import { useTelemetry, type Sample } from './lib/useTelemetry'
+import { useActivity } from './lib/useActivity'
 import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
@@ -44,6 +45,7 @@ export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
   const { time, assets, tasks, tracks: sensed, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
   const telemetry = useTelemetry(assets)
+  const activityOf = useActivity(tasks, alerts, time)
   // Merged tracks shown as one: everything on screen works from this.
   const tracks = useMemo(() => fuse(sensed), [sensed])
   const suggestions = useMergeSuggestions(tracks, time)
@@ -85,10 +87,21 @@ export default function App() {
     },
     [client],
   )
-  const order = useCallback(
+  const send = useCallback(
     (assetId: string, spec: TaskSpec) =>
       act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) } } }),
     [act],
+  )
+  // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
+  // asset's panel, until confirmed or abandoned. Every other order goes at once.
+  const [pendingEngage, setPendingEngage] = useState<{ assetId: string; spec: Extract<TaskSpec, { type: 'engage' }> } | null>(null)
+  const order = useCallback(
+    (assetId: string, spec: TaskSpec) => {
+      if (spec.type !== 'engage') return send(assetId, spec)
+      setPendingEngage({ assetId, spec })
+      setSelectedId(assetId)
+    },
+    [send, setSelectedId],
   )
   const publishZone = useCallback(
     (id: string, edit: (z: Zone) => Zone) => {
@@ -188,13 +201,17 @@ export default function App() {
 
   const cancelTasking = useCallback(() => setTasking(null), [])
 
-  // Esc backs out of tasking, the one modal state in the app.
+  // Esc backs out of tasking, the one modal state in the app, and of an engage waiting to be confirmed.
   useEffect(() => {
-    if (!tasking) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setTasking(null)
+    if (!tasking && !pendingEngage) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setTasking(null)
+      setPendingEngage(null)
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [tasking])
+  }, [tasking, pendingEngage])
 
   const select = useCallback(
     (id: string | null) => {
@@ -581,6 +598,16 @@ export default function App() {
               onCancel={cancelTasking}
               onResume={() => selectedId && resumeAsset(selectedId)}
               samples={(selected && telemetry.get(selected.id)) ?? NO_SAMPLES}
+              zones={zones}
+              tracks={tracks}
+              onSelect={select}
+              activity={selected ? activityOf(selected.id) : []}
+              engage={selected && pendingEngage?.assetId === selected.id ? pendingEngage.spec : null}
+              onConfirmEngage={() => {
+                if (pendingEngage) send(pendingEngage.assetId, pendingEngage.spec)
+                setPendingEngage(null)
+              }}
+              onCancelEngage={() => setPendingEngage(null)}
             />
           )}
         </div>
