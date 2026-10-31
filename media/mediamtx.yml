@@ -8,7 +8,9 @@
 # To plug in a real camera, add its path above the placeholder; an exact name always wins over the pattern:
 #
 #   ALPHA-1:
-#     source: rtsp://192.168.1.20:554/stream1      # MediaMTX pulls it
+#     source: rtsp://192.168.1.20:554/stream1      # MediaMTX pulls it,
+#     sourceOnDemand: true                         # while someone watches,
+#     rtspTransport: tcp                           # over TCP
 #
 # or leave the path out and have the camera push to rtsp://<this host>:8554/ALPHA-1 (or SRT, with `srt: true`).
 

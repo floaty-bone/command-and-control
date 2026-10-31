@@ -515,9 +515,9 @@ These are the operator-facing behaviours the guides show or imply:
 
 | # | Feature | Lattice reference | Ours |
 | - | ------- | ----------------- | ---- |
-| V1 | Live video feed per camera asset | Video ingress + `media` | ❌ |
-| V2 | Stream status (live / inactive / archived) | `StreamStatus` | ❌ |
-| O1 | Entity thumbnails (click to expand) | Objects + `MEDIA_TYPE_IMAGE` | ❌ |
+| V1 | Live video feed per camera asset | Video ingress + `media` | ✅ WebRTC from MediaMTX, any RTSP camera plugs in; placeholder feeds until then |
+| V2 | Stream status (live / inactive / archived) | `StreamStatus` | 🟡 live and inactive; no archive |
+| O1 | Entity thumbnails (click to expand) | Objects + `MEDIA_TYPE_IMAGE` | ✅ stills on tracks from the object store, fetched across the mesh; placeholder camera |
 | O2 | File attachments on entities (manifests, plans) | Objects + `media` | ❌ |
 | O3 | Object explorer | Object Explorer | ❌ |
 | P1 | Real-time push updates (stream with heartbeat, reconnect) | StreamEntities / StreamTasks | ✅ the node's WebSocket stream, 5 s heartbeat, reconnects |
@@ -525,7 +525,7 @@ These are the operator-facing behaviours the guides show or imply:
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | 🟡 the gateway mirrors the picture to Lattice; tried only against a stand-in |
 | P4 | Auth, TLS, retries, schema registry | §6 | — (not counted; the mesh has mTLS, signed commands and revocation) |
 
-**Tally:** ✅ 22 · 🟡 19 · ❌ 23 of 64 operator-relevant features, after item 5 (✅ 19 · 🟡 18 · ❌ 27 after the node core; ✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
+**Tally:** ✅ 24 · 🟡 20 · ❌ 20 of 64 operator-relevant features, after item 6 (✅ 22 · 🟡 19 · ❌ 23 after item 5; ✅ 19 · 🟡 18 · ❌ 27 after the node core; ✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 
@@ -542,7 +542,7 @@ Grouped so each step builds on the last, and ordered by how much each makes the 
    power runtime, and real sensor FOV cones on the map.
 5. ✅ **Operator decisions on tracks** (E24, E34, E21, E36, E37) — done, see [TRACK_DECISIONS_PLAN.md](../plans/TRACK_DECISIONS_PLAN.md). Mark as threat or re-classify, merge/split tracks,
    search and filter the picture.
-6. **Media** (O1, V1). Thumbnails on tracks, then a live video tile for camera assets.
+6. ✅ **Media** (O1, V1) — done, see [MEDIA_PLAN.md](../plans/MEDIA_PLAN.md). Thumbnails on tracks, then a live video tile for camera assets.
 7. **Connect to Lattice Sandboxes** (P1, P3). Swap the local simulator for the TypeScript REST SDK so the same UI runs
    against `Demo-Sim-Asset1` and simulated ADS-B traffic.
 

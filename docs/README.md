@@ -18,6 +18,8 @@ One per roadmap item, with step-by-step detail. Status lives in [PROGRESS.md](./
 | 2a. Zone drawing tool | [ZONE_DRAFT_PLAN.md](./plans/ZONE_DRAFT_PLAN.md) |
 | 3. Tasking vocabulary | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) |
 | 4. Asset health | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) |
+| 5. Operator decisions on tracks | [TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md) |
+| 6. Media | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) |
 | Node core 1. Schemas | [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) |
 | Node core 2. One node | [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md) |
 | Node core 3. Two nodes | [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md) |

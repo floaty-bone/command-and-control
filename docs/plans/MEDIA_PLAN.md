@@ -138,11 +138,23 @@ a fresh run, FOXTROT-6's tile read Live from 2 s, "Camera off" at 146 s with the
 at 209 s by itself. With MediaMTX stopped, ALPHA-1's tile read "No video" within 2 s, and went Live 15 s after
 MediaMTX was started again, without touching the page.
 
-### Step 6 — A real camera, documented
+### Step 6 — A real camera, documented ✅
 
 - How to plug one in (RTSP source, or a camera pushing), docs, the scorecard (O1, V1, V2) and PROGRESS.md.
 
 *Done when:* the instructions, followed with ffmpeg playing a video file as the "camera", show it in the tile.
+
+*As built:* [`media/README.md`](../../media/README.md): the ports, how an asset says where its video is, the
+placeholder, and the two ways a real camera plugs in: an RTSP camera as a path's `source` (on demand, over TCP), or
+a camera pushing to `rtsp://<host>:8554/<CALLSIGN>`, which takes over from the placeholder with no configuration.
+H.264 is what browsers play; an H.265-only camera needs transcoding. Browsers on another machine need
+`C2_MEDIA_URL` set to an address they can reach. The benchmark's O1 ✅, V1 ✅ and V2 🟡 (no archive).
+
+*Verified:* pushing an 8 s Mandelbrot clip in a loop to `ALPHA-1`, exactly as the README says, put it in ALPHA-1's
+tile at 1280 px in place of the placeholder. Pulling it as a path's `source` from a stand-in RTSP camera played the
+same, started on demand; over UDP MediaMTX logged lost packets, so the README's example pulls over TCP, which played
+with none. All node tests, clippy (no new findings beyond two size lints from entities growing), `npm run build`,
+the schema round trip, lint, `buf lint` and `buf breaking` pass.
 
 ---
 
