@@ -1,5 +1,5 @@
 import type { Asset } from '../data/assets'
-import { isActive, statusLabel, TASK_DEFS, type Task, type TaskStatus } from '../data/tasks'
+import { isActive, statusLabel, TASK_DEFS, whoOf, type Task, type TaskStatus } from '../data/tasks'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
@@ -45,11 +45,12 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
   const status = (t: Task) => (t.error ? t.error.message : statusLabel(t))
   const columns: Column<Task>[] = [
     { label: 'ID', width: '30px', numeric: true, cell: (t) => t.name.replace(/^TASK-/, '') || '—', sort: (a, b) => byText(a.name, b.name) },
-    { label: 'Order', width: 'minmax(0, 1fr)', primary: true, cell: (t) => <span>{TASK_DEFS[t.spec.type].label}</span>, sort: (a, b) => byText(TASK_DEFS[a.spec.type].label, TASK_DEFS[b.spec.type].label) },
-    { label: 'Asset', width: '74px', cell: (t) => <span>{callsign(t)}</span>, sort: (a, b) => byText(callsign(a), callsign(b)) },
+    { label: 'Order', width: 'minmax(0, 0.8fr)', primary: true, cell: (t) => <span>{TASK_DEFS[t.spec.type].label}</span>, sort: (a, b) => byText(TASK_DEFS[a.spec.type].label, TASK_DEFS[b.spec.type].label) },
+    { label: 'Asset', width: '62px', cell: (t) => <span>{callsign(t)}</span>, sort: (a, b) => byText(callsign(a), callsign(b)) },
+    { label: 'By', width: '40px', cell: (t) => <span>{whoOf(t.by)}</span>, sort: (a, b) => byText(whoOf(a.by), whoOf(b.by)) },
     {
       label: 'Status',
-      width: 'minmax(0, 1fr)',
+      width: 'minmax(0, 1.2fr)',
       cell: (t) => {
         const tone = t.error ? (t.error.code === 'cancelled' ? 'quiet' : 'warn') : null
         return (
@@ -63,7 +64,7 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
     },
     {
       label: 'Left',
-      width: '54px',
+      width: '46px',
       align: 'right',
       numeric: true,
       cell: (t) => {

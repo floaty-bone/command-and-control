@@ -172,6 +172,10 @@ export interface Task {
   note?: string
   /** Waiting to reach the asset, which is out of contact or whose node is out of reach. */
   pending?: boolean
+  /** Who gave it, as "<node>/<client>"; see `whoOf`. */
+  by?: string
+  /** What happened to it and who did it, oldest first, as the node that owns it recorded it. */
+  history?: TaskLogEntry[]
   /** A search's legs, in order, and which one the asset is flying to. */
   route?: LatLon[]
   routeIndex?: number
@@ -180,6 +184,37 @@ export interface Task {
   /** Total metres of the search, from where the asset started, for working out progress. */
   routeLengthM?: number
 }
+
+/** One entry in an order's history. */
+export interface TaskLogEntry {
+  kind: 'created' | 'held' | 'delivered' | 'status' | 'cancelRequested'
+  /** "<node>/<client>" for an operator or agent, a node id for a node acting itself. */
+  by: string
+  /** Simulation seconds. */
+  at: number
+  /** The status it moved to, for a status entry. */
+  status?: TaskStatus
+  /** Why: a refusal's or failure's reason, or what replaced it. */
+  detail?: string
+}
+
+/** Who someone is, for people: a TAK user by the name after the colon, anyone else by their node. */
+export const whoOf = (by: string | undefined) => (by ? by.split(':')[1] || by.split('/')[0] : '—')
+
+/** What a history entry says happened, in a few words: "Given", "Executing", "Stop asked". */
+export function logText(e: TaskLogEntry): string {
+  if (e.kind === 'created') return 'Given'
+  if (e.kind === 'held') return 'Held: its node out of reach'
+  if (e.kind === 'delivered') return 'Delivered'
+  if (e.kind === 'cancelRequested') return 'Stop asked'
+  const status = e.status ?? 'created'
+  // An ended order's reason says more than "Failed"; a live one's note says why it carries on.
+  if (e.detail && (status === 'failed' || status === 'rejected' || status === 'cancelled')) return e.detail
+  return e.detail && status !== 'replaced' ? `${TASK_STATUS_LABEL[status]} · ${e.detail}` : TASK_STATUS_LABEL[status]
+}
+
+/** Whether an entry is someone deciding: given, held, stopped or overruled by an operator, as against the asset's own steps. */
+export const isDecision = (e: TaskLogEntry) => e.kind === 'created' || e.kind === 'held' || e.kind === 'cancelRequested' || e.status === 'replaced'
 
 export interface World {
   /** Simulation clock, in seconds since start. */

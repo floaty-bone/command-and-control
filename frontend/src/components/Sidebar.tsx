@@ -1,6 +1,6 @@
 import { isActive, needsAttention, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
-import { assetMatches, trackMatches, words, zoneMatches } from '../data/search'
+import { assetMatches, taskMatches, trackMatches, words, zoneMatches } from '../data/search'
 import { isActive as isTaskActive, type Task } from '../data/tasks'
 import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
@@ -41,7 +41,7 @@ interface Props {
 }
 
 /** The tabs whose lists are things in the world, and so can be searched. */
-const SEARCHABLE: RailTab[] = ['assets', 'tracks', 'zones']
+const SEARCHABLE: RailTab[] = ['assets', 'tracks', 'zones', 'tasks']
 
 const Magnifier = () => (
   <svg className="sidebar__search-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
@@ -79,11 +79,12 @@ export default function Sidebar({
     assets: assets.filter((a) => assetMatches(a, terms, zones)),
     tracks: tracks.filter((t) => trackMatches(t, terms, zones)),
     zones: zones.filter((z) => zoneMatches(z, terms)),
+    tasks: tasks.filter((t) => taskMatches(t, terms, assets)),
   }
   const searchable = SEARCHABLE.includes(tab)
   const filtering = searchable && terms.length > 0
-  const total = searchable ? { assets, tracks, zones }[tab as 'assets' | 'tracks' | 'zones'].length : 0
-  const found = searchable ? shown[tab as 'assets' | 'tracks' | 'zones'].length : 0
+  const total = searchable ? { assets, tracks, zones, tasks }[tab as keyof typeof shown].length : 0
+  const found = searchable ? shown[tab as keyof typeof shown].length : 0
   // Alerts and tasks count what's going on now; finished ones below are history, not a number to act on.
   const count = {
     assets: assets.length,
@@ -164,7 +165,7 @@ export default function Sidebar({
           {tab === 'alerts' && (
             <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
           )}
-          {tab === 'tasks' && <TaskPanel tasks={tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
+          {tab === 'tasks' && <TaskPanel tasks={shown.tasks} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
         </>
       )}
     </aside>

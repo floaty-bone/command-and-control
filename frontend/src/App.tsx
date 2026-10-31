@@ -45,7 +45,7 @@ export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
   const { time, assets, tasks, tracks: sensed, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
   const telemetry = useTelemetry(assets)
-  const activityOf = useActivity(tasks, alerts, time)
+  const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
   const tracks = useMemo(() => fuse(sensed), [sensed])
   const suggestions = useMergeSuggestions(tracks, time)

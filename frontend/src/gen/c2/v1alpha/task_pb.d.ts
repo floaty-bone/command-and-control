@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
-import type { LatLon, Provenance } from "./common_pb";
+import type { Hlc, LatLon, Provenance } from "./common_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 
 /**
@@ -113,6 +113,14 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
    * @generated from field: c2.v1alpha.DeliveryState delivery_state = 15;
    */
   deliveryState: DeliveryState;
+
+  /**
+   * What happened to it and who did it, oldest first. Written only by the node that owns the
+   * order; what an agent sends here is ignored.
+   *
+   * @generated from field: repeated c2.v1alpha.TaskLogEntry history = 16;
+   */
+  history: TaskLogEntry[];
 };
 
 /**
@@ -120,6 +128,50 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
  * Use `create(TaskSchema)` to create a new message.
  */
 export declare const TaskSchema: GenMessage<Task>;
+
+/**
+ * One entry in an order's history.
+ *
+ * @generated from message c2.v1alpha.TaskLogEntry
+ */
+export declare type TaskLogEntry = Message<"c2.v1alpha.TaskLogEntry"> & {
+  /**
+   * @generated from field: c2.v1alpha.TaskLogKind kind = 1;
+   */
+  kind: TaskLogKind;
+
+  /**
+   * Who did it: "<node>/<client>" for an operator or agent, a node id for a node acting itself.
+   *
+   * @generated from field: string by = 2;
+   */
+  by: string;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc time = 3;
+   */
+  time?: Hlc | undefined;
+
+  /**
+   * The status it moved to. Set with TASK_LOG_KIND_STATUS.
+   *
+   * @generated from field: c2.v1alpha.TaskStatus status = 4;
+   */
+  status: TaskStatus;
+
+  /**
+   * Why: a refusal's or failure's reason, or what replaced it.
+   *
+   * @generated from field: string detail = 5;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.TaskLogEntry.
+ * Use `create(TaskLogEntrySchema)` to create a new message.
+ */
+export declare const TaskLogEntrySchema: GenMessage<TaskLogEntry>;
 
 /**
  * What the order is. One message per order type, so each carries exactly what it needs.
@@ -360,6 +412,54 @@ export declare type TaskProgress = Message<"c2.v1alpha.TaskProgress"> & {
  * Use `create(TaskProgressSchema)` to create a new message.
  */
 export declare const TaskProgressSchema: GenMessage<TaskProgress>;
+
+/**
+ * @generated from enum c2.v1alpha.TaskLogKind
+ */
+export enum TaskLogKind {
+  /**
+   * @generated from enum value: TASK_LOG_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Given: by an operator, or brought by its agent.
+   *
+   * @generated from enum value: TASK_LOG_KIND_CREATED = 1;
+   */
+  CREATED = 1,
+
+  /**
+   * Kept by an operator's node while the asset's node was out of reach.
+   *
+   * @generated from enum value: TASK_LOG_KIND_HELD = 2;
+   */
+  HELD = 2,
+
+  /**
+   * Reached the asset, after waiting for it.
+   *
+   * @generated from enum value: TASK_LOG_KIND_DELIVERED = 3;
+   */
+  DELIVERED = 3,
+
+  /**
+   * Moved to a new status: reported by the agent, or ended by the node or an operator.
+   *
+   * @generated from enum value: TASK_LOG_KIND_STATUS = 4;
+   */
+  STATUS = 4,
+
+  /**
+   * @generated from enum value: TASK_LOG_KIND_CANCEL_REQUESTED = 5;
+   */
+  CANCEL_REQUESTED = 5,
+}
+
+/**
+ * Describes the enum c2.v1alpha.TaskLogKind.
+ */
+export declare const TaskLogKindSchema: GenEnum<TaskLogKind>;
 
 /**
  * The order types, for an asset's catalog: the only orders it can be given.

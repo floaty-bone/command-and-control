@@ -9,7 +9,7 @@ use c2_node::pb::ClientRole::{Operator, Workload};
 use c2_node::pb::{AcknowledgeAlert, Alert, Disposition, MilView, OverrideEntity, PublishAlert};
 use c2_node::pb::{
     Aliases, CancelTask, CreateTask, DeleteEntity, DeliveryState, Entity, Hold, Ontology,
-    PublishEntity, Task,
+    PublishEntity, Task, TaskLogKind,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
 use c2_node::pb::{ClientMessage, PeerCommand, PublishRevocations, ServerMessage, server_message};
@@ -753,6 +753,21 @@ async fn orders_go_to_the_assets_node_and_come_back_as_mirrors() {
     assert!(task(&a, &id).await.unwrap().cancel_requested);
     let flagged = async || task(&b, &id).await.unwrap().cancel_requested;
     assert!(eventually(5, flagged).await);
+
+    // Both nodes hold the same history: who gave it, the agent's step, who asked it to stop.
+    let read = |t: Task| {
+        t.history
+            .iter()
+            .map(|e| (e.kind(), e.by.clone()))
+            .collect::<Vec<_>>()
+    };
+    let want = vec![
+        (TaskLogKind::Created, "ops-1/browser".to_string()),
+        (TaskLogKind::Status, "asset-1/sim".to_string()),
+        (TaskLogKind::CancelRequested, "ops-1/browser".to_string()),
+    ];
+    assert_eq!(read(task(&a, &id).await.unwrap()), want);
+    assert_eq!(read(task(&b, &id).await.unwrap()), want);
 
     // With A gone, an order is held on B as pending, under B's own id, rather than refused.
     ma.close().await;

@@ -33,6 +33,34 @@ message Task {
   google.protobuf.Timestamp complete_before = 14;
   // Whether it has reached the asset, tracked apart from whether the asset is carrying it out.
   DeliveryState delivery_state = 15;
+  // What happened to it and who did it, oldest first. Written only by the node that owns the
+  // order; what an agent sends here is ignored.
+  repeated TaskLogEntry history = 16;
+}
+
+// One entry in an order's history.
+message TaskLogEntry {
+  TaskLogKind kind = 1;
+  // Who did it: "<node>/<client>" for an operator or agent, a node id for a node acting itself.
+  string by = 2;
+  Hlc time = 3;
+  // The status it moved to. Set with TASK_LOG_KIND_STATUS.
+  TaskStatus status = 4;
+  // Why: a refusal's or failure's reason, or what replaced it.
+  string detail = 5;
+}
+
+enum TaskLogKind {
+  TASK_LOG_KIND_UNSPECIFIED = 0;
+  // Given: by an operator, or brought by its agent.
+  TASK_LOG_KIND_CREATED = 1;
+  // Kept by an operator's node while the asset's node was out of reach.
+  TASK_LOG_KIND_HELD = 2;
+  // Reached the asset, after waiting for it.
+  TASK_LOG_KIND_DELIVERED = 3;
+  // Moved to a new status: reported by the agent, or ended by the node or an operator.
+  TASK_LOG_KIND_STATUS = 4;
+  TASK_LOG_KIND_CANCEL_REQUESTED = 5;
 }
 
 // What the order is. One message per order type, so each carries exactly what it needs.

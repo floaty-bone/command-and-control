@@ -8,8 +8,38 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use crate::pb::{
-    DeliveryState, Provenance, Task, TaskError, TaskErrorCode, TaskSpec, TaskStatus, task_spec,
+    DeliveryState, Hlc, Provenance, Task, TaskError, TaskErrorCode, TaskLogEntry, TaskLogKind,
+    TaskSpec, TaskStatus, task_spec,
 };
+
+/// How many entries an order's history keeps: the first (who gave it) and the latest.
+const HISTORY_KEPT: usize = 32;
+
+/// Who is acting on an order, and when, for its history.
+#[derive(Debug, Clone, Default)]
+pub struct Stamp {
+    /// "<node>/<client>" for an operator or agent, a node id for the node acting itself.
+    pub by: String,
+    pub at: Hlc,
+}
+
+/// Adds an entry to an order's history, keeping the first and the latest.
+fn log(task: &mut Task, kind: TaskLogKind, stamp: &Stamp, detail: impl Into<String>) {
+    let status = match kind {
+        TaskLogKind::Status => task.status,
+        _ => TaskStatus::Unspecified as i32,
+    };
+    task.history.push(TaskLogEntry {
+        kind: kind as i32,
+        by: stamp.by.clone(),
+        time: Some(stamp.at.clone()),
+        status,
+        detail: detail.into(),
+    });
+    if task.history.len() > HISTORY_KEPT {
+        task.history.remove(1);
+    }
+}
 
 /// How long a finished order is kept before the node forgets it.
 pub const RETENTION: Duration = Duration::from_secs(60 * 60);
@@ -157,6 +187,7 @@ impl Tasks {
         spec: TaskSpec,
         by: Provenance,
         order: NewOrder,
+        stamp: &Stamp,
     ) -> Result<Vec<TaskChange>, TaskRejection> {
         if spec.spec.is_none() {
             return Err(TaskRejection::NoSpec);
@@ -164,12 +195,12 @@ impl Tasks {
         if self.by_id.contains_key(&order.id) {
             return Ok(Vec::new());
         }
-        let mut changes: Vec<TaskChange> = self.replace_live(assignee_id).into_iter().collect();
+        let mut changes: Vec<TaskChange> = self.replace_live(assignee_id, stamp).into_iter().collect();
         let delivery = match order.delivered {
             true => DeliveryState::Delivered,
             false => DeliveryState::Pending,
         };
-        let task = Task {
+        let mut task = Task {
             task_id: order.id,
             assignee_id: assignee_id.to_string(),
             spec: Some(spec),
@@ -181,18 +212,20 @@ impl Tasks {
             delivery_state: delivery as i32,
             ..Default::default()
         };
+        log(&mut task, TaskLogKind::Created, stamp, "");
         changes.push(self.number_and_insert(task));
         Ok(changes)
     }
 
     /// An order an operator's node holds for an asset whose node it can't reach. It replaces
     /// nothing: the asset doesn't have it yet. Version 0, so the asset node's copy supersedes it.
-    pub fn hold(&mut self, task: Task) -> TaskChange {
+    pub fn hold(&mut self, mut task: Task, stamp: &Stamp) -> TaskChange {
+        log(&mut task, TaskLogKind::Held, stamp, "");
         self.insert(task, true)
     }
 
     /// Hands an asset the orders that were waiting for it, now that it has been heard.
-    pub fn deliver(&mut self, assignee_id: &str) -> Vec<TaskChange> {
+    pub fn deliver(&mut self, assignee_id: &str, stamp: &Stamp) -> Vec<TaskChange> {
         if self.pending.is_empty() {
             return Vec::new();
         }
@@ -212,6 +245,7 @@ impl Tasks {
             let mut task = self.by_id[&id].clone();
             task.set_delivery_state(DeliveryState::Delivered);
             task.status_version += 1;
+            log(&mut task, TaskLogKind::Delivered, stamp, "");
             changes.push(self.insert(task, false));
         }
         changes
@@ -235,12 +269,14 @@ impl Tasks {
         id: &str,
         code: TaskErrorCode,
         message: String,
+        stamp: &Stamp,
     ) -> Option<TaskChange> {
         let mut task = self.by_id.get(id).filter(|t| is_pending(t))?.clone();
         task.status = TaskStatus::DoneNotOk as i32;
         if code == TaskErrorCode::Timeout {
             task.set_delivery_state(DeliveryState::Timeout);
         }
+        log(&mut task, TaskLogKind::Status, stamp, message.clone());
         task.error = Some(TaskError {
             code: code as i32,
             message,
@@ -276,28 +312,31 @@ impl Tasks {
     /// An order an agent brings with it, such as the sim's opening orders. The node names it
     /// like any other and it replaces the assignee's live order, exactly as `create` does, so
     /// ids never collide with tasks restored from before a restart.
-    pub fn register(&mut self, task: Task) -> Result<Vec<TaskChange>, TaskRejection> {
+    pub fn register(&mut self, task: Task, stamp: &Stamp) -> Result<Vec<TaskChange>, TaskRejection> {
         if task.spec.as_ref().and_then(|s| s.spec.as_ref()).is_none() {
             return Err(TaskRejection::NoSpec);
         }
         let mut changes = Vec::new();
         if !is_terminal(task.status()) {
-            changes.extend(self.replace_live(&task.assignee_id));
+            changes.extend(self.replace_live(&task.assignee_id, stamp));
         }
         let mut task = task;
         task.status_version = task.status_version.max(1);
         // The agent's own id is replaced by one of the node's.
         task.task_id.clear();
+        task.history.clear();
+        log(&mut task, TaskLogKind::Created, stamp, "");
         changes.push(self.number_and_insert(task));
         Ok(changes)
     }
 
     /// Ends the assignee's live order, if any, as replaced.
-    fn replace_live(&mut self, assignee_id: &str) -> Option<TaskChange> {
+    fn replace_live(&mut self, assignee_id: &str, stamp: &Stamp) -> Option<TaskChange> {
         let live = self.live_for(assignee_id).map(|t| t.task_id.clone())?;
         let task = self.by_id.get_mut(&live).expect("live task exists");
         task.status = TaskStatus::Replaced as i32;
         task.status_version += 1;
+        log(task, TaskLogKind::Status, stamp, "A newer order");
         Some(TaskChange {
             created: false,
             task: task.clone(),
@@ -315,7 +354,7 @@ impl Tasks {
 
     /// Asks the assignee to stop. An order not yet sent is cancelled on the spot; one the asset
     /// has is flagged, and the asset answers through `update`.
-    pub fn cancel(&mut self, id: &str) -> Result<TaskChange, TaskRejection> {
+    pub fn cancel(&mut self, id: &str, stamp: &Stamp) -> Result<TaskChange, TaskRejection> {
         let task = self.by_id.get_mut(id).ok_or(TaskRejection::UnknownTask)?;
         if is_terminal(task.status()) {
             return Err(TaskRejection::Ended);
@@ -326,8 +365,10 @@ impl Tasks {
                 code: TaskErrorCode::Cancelled as i32,
                 message: "Cancelled before it was sent".into(),
             });
+            log(task, TaskLogKind::Status, stamp, "Cancelled before it was sent");
         } else {
             task.cancel_requested = true;
+            log(task, TaskLogKind::CancelRequested, stamp, "");
         }
         task.status_version += 1;
         Ok(TaskChange {
@@ -340,9 +381,9 @@ impl Tasks {
     /// it connected: an unknown id is taken as new.
     /// An agent's report. An id the node doesn't know is an order the agent brought: it is
     /// registered (see `register`), so this returns the changes it caused, the new task last.
-    pub fn update(&mut self, task: Task) -> Result<Vec<TaskChange>, TaskRejection> {
+    pub fn update(&mut self, task: Task, stamp: &Stamp) -> Result<Vec<TaskChange>, TaskRejection> {
         let Some(held) = self.by_id.get(&task.task_id) else {
-            return self.register(task);
+            return self.register(task, stamp);
         };
         if is_terminal(held.status()) {
             return Err(TaskRejection::Ended);
@@ -363,6 +404,16 @@ impl Tasks {
         task.deliver_before = task.deliver_before.or(held.deliver_before);
         if task.delivery_state() == DeliveryState::Unspecified {
             task.delivery_state = held.delivery_state;
+        }
+        // The history is the node's to write: the agent's report adds to it only by what changed.
+        task.history = held.history.clone();
+        if task.status != held.status {
+            let why = task.error.as_ref().map(|e| e.message.clone()).unwrap_or_default();
+            log(&mut task, TaskLogKind::Status, stamp, why);
+        } else if held.cancel_requested && !task.cancel_requested && !task.note.is_empty() {
+            // The agent refused to stop, and says why in its note.
+            let why = task.note.clone();
+            log(&mut task, TaskLogKind::Status, stamp, why);
         }
         Ok(vec![self.insert(task, false)])
     }
@@ -416,6 +467,76 @@ mod tests {
         }
     }
 
+    /// Someone acting on an order, for its history.
+    fn at() -> Stamp {
+        stamp("ops-1/browser")
+    }
+
+    fn stamp(by: &str) -> Stamp {
+        Stamp {
+            by: by.into(),
+            at: Hlc::default(),
+        }
+    }
+
+    #[test]
+    fn the_history_says_who_did_what() {
+        let mut t = Tasks::new();
+        let id = t
+            .create("a1", hold(), by(), waiting(1_000), &stamp("ops-2/browser"))
+            .unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        t.deliver("a1", &stamp("asset-1"));
+        t.update(step(&t, &id, TaskStatus::Executing), &stamp("asset-1/sim"))
+            .unwrap();
+        // A progress report with no change of status adds nothing.
+        t.update(step(&t, &id, TaskStatus::Executing), &stamp("asset-1/sim"))
+            .unwrap();
+        t.cancel(&id, &stamp("ops-1/browser")).unwrap();
+        let mut done = step(&t, &id, TaskStatus::DoneNotOk);
+        done.error = Some(TaskError {
+            code: TaskErrorCode::Cancelled as i32,
+            message: "Stopped by the operator".into(),
+        });
+        // Whatever history the agent sends is ignored.
+        done.history.clear();
+        t.update(done, &stamp("asset-1/sim")).unwrap();
+
+        let history = &t.get(&id).unwrap().history;
+        let read: Vec<(TaskLogKind, &str, &str)> = history
+            .iter()
+            .map(|e| (e.kind(), e.by.as_str(), e.detail.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            vec![
+                (TaskLogKind::Created, "ops-2/browser", ""),
+                (TaskLogKind::Delivered, "asset-1", ""),
+                (TaskLogKind::Status, "asset-1/sim", ""),
+                (TaskLogKind::CancelRequested, "ops-1/browser", ""),
+                (TaskLogKind::Status, "asset-1/sim", "Stopped by the operator"),
+            ]
+        );
+        assert_eq!(history[2].status(), TaskStatus::Executing);
+        assert_eq!(history[4].status(), TaskStatus::DoneNotOk);
+    }
+
+    #[test]
+    fn a_replaced_order_says_by_whom() {
+        let mut t = Tasks::new();
+        let first = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        t.create("a1", rtb(), by(), sent(), &stamp("ops-2/browser"))
+            .unwrap();
+        let last = t.get(&first).unwrap().history.last().unwrap().clone();
+        assert_eq!(last.status(), TaskStatus::Replaced);
+        assert_eq!(last.by, "ops-2/browser");
+    }
+
     /// An order for an asset in contact.
     fn sent() -> NewOrder {
         NewOrder {
@@ -435,34 +556,34 @@ mod tests {
     #[test]
     fn an_order_for_a_silent_asset_waits_and_is_delivered_when_it_is_heard() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by(), waiting(1_000)).unwrap()[0]
+        let id = t.create("a1", hold(), by(), waiting(1_000), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
         assert!(is_pending(t.get(&id).unwrap()));
-        assert!(t.deliver("a2").is_empty());
-        let delivered = t.deliver("a1");
+        assert!(t.deliver("a2", &at()).is_empty());
+        let delivered = t.deliver("a1", &at());
         assert_eq!(delivered.len(), 1);
         assert_eq!(delivered[0].task.delivery_state(), DeliveryState::Delivered);
         assert_eq!(delivered[0].task.status_version, 2);
-        assert!(t.deliver("a1").is_empty());
+        assert!(t.deliver("a1", &at()).is_empty());
     }
 
     #[test]
     fn an_order_past_its_deadline_ends_not_delivered() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by(), waiting(1_000)).unwrap()[0]
+        let id = t.create("a1", hold(), by(), waiting(1_000), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
         let ended = t
-            .undelivered(&id, TaskErrorCode::Timeout, "Not delivered".into())
+            .undelivered(&id, TaskErrorCode::Timeout, "Not delivered".into(), &at())
             .unwrap();
         assert_eq!(ended.task.status(), TaskStatus::DoneNotOk);
         assert_eq!(ended.task.delivery_state(), DeliveryState::Timeout);
-        assert!(t.deliver("a1").is_empty());
+        assert!(t.deliver("a1", &at()).is_empty());
         assert!(
-            t.undelivered(&id, TaskErrorCode::Timeout, String::new())
+            t.undelivered(&id, TaskErrorCode::Timeout, String::new(), &at())
                 .is_none()
         );
     }
@@ -474,21 +595,21 @@ mod tests {
             id: "ops-1~1".into(),
             ..sent()
         };
-        let made = t.create("a1", hold(), by(), order.clone()).unwrap();
+        let made = t.create("a1", hold(), by(), order.clone(), &at()).unwrap();
         assert_eq!(made[0].task.task_id, "ops-1~1");
         assert_eq!(made[0].task.name, "TASK-001");
-        assert!(t.create("a1", hold(), by(), order).unwrap().is_empty());
+        assert!(t.create("a1", hold(), by(), order, &at()).unwrap().is_empty());
         assert_eq!(t.all().len(), 1);
     }
 
     #[test]
     fn finished_orders_are_forgotten_after_the_retention() {
         let mut t = Tasks::new();
-        let first = t.create("a1", hold(), by(), sent()).unwrap()[0]
+        let first = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
-        t.create("a1", rtb(), by(), sent()).unwrap();
+        t.create("a1", rtb(), by(), sent(), &at()).unwrap();
         // The first is replaced, so ended; the second is live.
         assert!(t.drop_finished(0, 0).is_empty());
         assert_eq!(t.drop_finished(10, 5), vec![first]);
@@ -506,7 +627,7 @@ mod tests {
     #[test]
     fn walks_the_handshake_to_done() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
@@ -517,7 +638,7 @@ mod tests {
             TaskStatus::Executing,
             TaskStatus::DoneOk,
         ] {
-            t.update(step(&t, &id, status)).unwrap();
+            t.update(step(&t, &id, status), &at()).unwrap();
         }
         assert_eq!(t.get(&id).unwrap().status(), TaskStatus::DoneOk);
         assert_eq!(t.get(&id).unwrap().status_version, 5);
@@ -526,11 +647,11 @@ mod tests {
     #[test]
     fn a_new_order_replaces_the_live_one() {
         let mut t = Tasks::new();
-        let first = t.create("a1", hold(), by(), sent()).unwrap()[0]
+        let first = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
-        let changes = t.create("a1", rtb(), by(), sent()).unwrap();
+        let changes = t.create("a1", rtb(), by(), sent(), &at()).unwrap();
         assert_eq!(changes.len(), 2);
         assert_eq!(t.get(&first).unwrap().status(), TaskStatus::Replaced);
         assert_eq!(t.live_for("a1").unwrap().name, "TASK-002");
@@ -539,22 +660,22 @@ mod tests {
     #[test]
     fn stale_and_post_terminal_updates_are_refused() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
         let sent = step(&t, &id, TaskStatus::Sent);
-        t.update(sent.clone()).unwrap();
-        assert_eq!(t.update(sent), Err(TaskRejection::StaleVersion { held: 2 }));
+        t.update(sent.clone(), &at()).unwrap();
+        assert_eq!(t.update(sent, &at()), Err(TaskRejection::StaleVersion { held: 2 }));
 
         let mut done = step(&t, &id, TaskStatus::DoneNotOk);
         done.error = Some(TaskError {
             code: TaskErrorCode::Rejected as i32,
             message: "Battery low".into(),
         });
-        t.update(done).unwrap();
+        t.update(done, &at()).unwrap();
         assert_eq!(
-            t.update(step(&t, &id, TaskStatus::Executing)),
+            t.update(step(&t, &id, TaskStatus::Executing), &at()),
             Err(TaskRejection::Ended)
         );
     }
@@ -562,11 +683,11 @@ mod tests {
     #[test]
     fn cancelling_before_sending_ends_it_at_once() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
-        let change = t.cancel(&id).unwrap();
+        let change = t.cancel(&id, &at()).unwrap();
         assert_eq!(change.task.status(), TaskStatus::DoneNotOk);
         assert_eq!(change.task.error.unwrap().code(), TaskErrorCode::Cancelled);
     }
@@ -574,18 +695,18 @@ mod tests {
     #[test]
     fn cancelling_a_sent_order_asks_the_agent_which_may_refuse() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
-        t.update(step(&t, &id, TaskStatus::Executing)).unwrap();
-        assert!(t.cancel(&id).unwrap().task.cancel_requested);
+        t.update(step(&t, &id, TaskStatus::Executing), &at()).unwrap();
+        assert!(t.cancel(&id, &at()).unwrap().task.cancel_requested);
 
         // The agent refuses: still executing, with a note, and the flag cleared.
         let mut refused = step(&t, &id, TaskStatus::Executing);
         refused.cancel_requested = false;
         refused.note = "Refused to stop: committed".into();
-        t.update(refused).unwrap();
+        t.update(refused, &at()).unwrap();
         assert_eq!(t.get(&id).unwrap().status(), TaskStatus::Executing);
     }
 
@@ -602,7 +723,7 @@ mod tests {
             ..Default::default()
         };
         // The node names it itself, so it can't collide with what it already holds.
-        let changes = t.update(brought).unwrap();
+        let changes = t.update(brought, &at()).unwrap();
         let named = &changes.last().unwrap().task;
         assert!(changes.last().unwrap().created);
         assert_eq!(
@@ -612,7 +733,7 @@ mod tests {
         assert_eq!(named.status(), TaskStatus::Executing);
         assert_eq!(named.status_version, 3);
         assert_eq!(
-            t.create("a1", hold(), by(), sent()).unwrap()[0].task.name,
+            t.create("a1", hold(), by(), sent(), &at()).unwrap()[0].task.name,
             "TASK-002"
         );
     }
@@ -620,7 +741,7 @@ mod tests {
     #[test]
     fn registering_replaces_the_assignees_live_order() {
         let mut t = Tasks::new();
-        let first = t.create("g4", hold(), by(), sent()).unwrap()[0]
+        let first = t.create("g4", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
@@ -631,7 +752,7 @@ mod tests {
             status: TaskStatus::Created as i32,
             ..Default::default()
         };
-        let changes = t.register(brought).unwrap();
+        let changes = t.register(brought, &at()).unwrap();
         assert_eq!(changes.len(), 2);
         assert_eq!(t.get(&first).unwrap().status(), TaskStatus::Replaced);
         assert_eq!(changes[1].task.task_id, "task-2");
@@ -643,15 +764,15 @@ mod tests {
     fn an_order_needs_a_spec_and_keeps_its_assignee() {
         let mut t = Tasks::new();
         assert_eq!(
-            t.create("a1", TaskSpec::default(), by(), sent()),
+            t.create("a1", TaskSpec::default(), by(), sent(), &at()),
             Err(TaskRejection::NoSpec)
         );
-        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent(), &at()).unwrap()[0]
             .task
             .task_id
             .clone();
         let mut moved = step(&t, &id, TaskStatus::Sent);
         moved.assignee_id = "a2".into();
-        assert_eq!(t.update(moved), Err(TaskRejection::NotAssignee));
+        assert_eq!(t.update(moved, &at()), Err(TaskRejection::NotAssignee));
     }
 }

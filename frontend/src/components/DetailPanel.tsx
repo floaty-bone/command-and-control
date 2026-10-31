@@ -7,7 +7,7 @@ import { ago, type Track } from '../data/tracks'
 import { contains, type Zone } from '../data/zones'
 import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, type Task, type TaskSpec, type TaskType } from '../data/tasks'
+import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
 import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
 import AssetTelemetry from './AssetTelemetry'
@@ -157,6 +157,7 @@ export default function DetailPanel(props: Props) {
               <Prop label={task.name}>{TASK_DEFS[task.spec.type].label}</Prop>
               {targetLabel(task.spec) && <Prop label="Target">{targetLabel(task.spec)}</Prop>}
               <Prop label="Status">{statusLabel(task)}</Prop>
+              {task.by && <Prop label="By">{whoOf(task.by)}</Prop>}
               {task.progress !== undefined && <Prop label="Progress">{Math.round(task.progress * 100)}%</Prop>}
               {task.remainingM !== null && <Prop label="Remaining">{(task.remainingM / 1000).toFixed(1)} km</Prop>}
               {task.note && (

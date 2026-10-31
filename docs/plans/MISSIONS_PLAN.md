@@ -56,7 +56,7 @@ and is delivered and executing as soon as it is heard; `npm run sim:partition`: 
 reaches the asset node under the same id after the heal, and both nodes agree; in headless Chrome the Tasks
 table and FOXTROT-6's panel show the pending Move to.
 
-### Step 2 — Who did what: the audit trail (T17, T16)
+### Step 2 — Who did what: the audit trail (T17, T16) ✅
 
 - Each task keeps a short log: created (by whom, from which node), delivered, each status change, cancel asked
   (by whom), refused or accepted, ended. Every entry carries who and when, ordered by the hybrid clock, so two
@@ -65,6 +65,23 @@ table and FOXTROT-6's panel show the pending Move to.
   filtered by status, asset and who gave it.
 
 *Done when:* an order given from ops-2 and stopped from ops-1 shows both, with names and times, on both nodes.
+
+*As built:* `Task.history` (`TaskLogEntry`: kind, who, hybrid-clock time, status, why), written only by the node
+that owns the order (`tasks.rs`, each change takes a `Stamp`): Created or Held by the operator
+("<node>/<client>"), Delivered by the node, each status change the agent reports (progress reports with no
+change add nothing), Cancel requested by whoever asked, a refused stop with the asset's reason, Replaced by
+whoever gave the newer order, Not delivered by the node. What an agent sends in `history` is ignored, and the
+list keeps the first entry and the latest 31. It replicates with the task, so every node reads the same list.
+In the browser: a *By* column in the Tasks table (the giver's node, or a TAK user's name), a *By* row in the
+asset's Order section, search on the Tasks tab (number, order, asset, status, reason, who: `ops-2 failed`), and
+the asset's Activity now built from the histories, with real times on every operator's screen: how each order
+ended, who asked it to stop, and who replaced it, named only for people's decisions.
+
+*Verified:* node tests (128, with the history in `tasks.rs` and across two nodes in `mesh.rs`);
+`npm run sim:audit` (new): a Hold given from ops-2 and stopped from ops-1 ends with the same history on both
+operators, in clock order (given by ops-2, sent, wilco, executing by the asset, stop asked by ops-1, done);
+`sim:delivery` and `sim:partition` still pass; in headless Chrome the Tasks table shows *By*, a search for
+`ops-2` finds that order, and DELTA-4's Activity reads "Hold · Stop asked · ops-1".
 
 ### Step 3 — Teams (E23, T13)
 

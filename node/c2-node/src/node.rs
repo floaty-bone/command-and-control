@@ -424,7 +424,11 @@ impl Node {
             delivery_state: DeliveryState::Pending as i32,
             ..Default::default()
         };
-        let change = st.tasks.hold(task);
+        let stamp = tasks::Stamp {
+            by: owner_key(&self.node_id, owner),
+            at: st.clock.now(),
+        };
+        let change = st.tasks.hold(task, &stamp);
         self.announce(&mut st, Outcome::new(id.clone(), vec![Event::Task(change)]));
         Ok(id)
     }
@@ -453,9 +457,10 @@ impl Node {
                         true => "Not delivered: the asset's node was out of reach".to_string(),
                         false => "Not delivered: no contact with the asset".to_string(),
                     };
+                    let stamp = st.node_stamp();
                     if let Some(change) =
                         st.tasks
-                            .undelivered(&task.task_id, TaskErrorCode::Timeout, why)
+                            .undelivered(&task.task_id, TaskErrorCode::Timeout, why, &stamp)
                     {
                         if !held {
                             st.share_tasks([&change.task]);
@@ -501,9 +506,10 @@ impl Node {
                 // It got there and was refused, such as for a contingency the asset is flying.
                 Err(why) => {
                     let mut st = self.state.lock().await;
+                    let stamp = st.node_stamp();
                     if let Some(change) =
                         st.tasks
-                            .undelivered(&task.task_id, TaskErrorCode::Rejected, why)
+                            .undelivered(&task.task_id, TaskErrorCode::Rejected, why, &stamp)
                     {
                         self.announce(&mut st, Outcome::new("", vec![Event::Task(change)]));
                     }
@@ -767,7 +773,8 @@ impl State {
                 self.share_entity(owner, &change);
                 let mut events = vec![Event::Entity(change)];
                 // Heard from: the orders that were waiting for it reach it now.
-                let delivered = self.tasks.deliver(&id);
+                let stamp = self.node_stamp();
+                let delivered = self.tasks.deliver(&id, &stamp);
                 self.share_tasks(delivered.iter().map(|c| &c.task));
                 events.extend(delivered.into_iter().map(Event::Task));
                 Ok(Outcome::new(id, events))
@@ -859,9 +866,10 @@ impl State {
                     deliver_before_ms: c.deliver_before.as_ref().map_or(now + window, tasks::ms),
                     delivered: self.store.heard_since(&c.assignee_id, now - IN_CONTACT_MS),
                 };
+                let stamp = self.stamp(owner);
                 let changes = self
                     .tasks
-                    .create(&c.assignee_id, spec, by, order)
+                    .create(&c.assignee_id, spec, by, order, &stamp)
                     .map_err(|e| e.to_string())?;
                 self.share_tasks(changes.iter().map(|c| &c.task));
                 // A resend of an order already here changes nothing, and answers with its id.
@@ -876,7 +884,11 @@ impl State {
                     return Err(denied());
                 }
                 let held = self.held_here(&c.task_id);
-                let change = self.tasks.cancel(&c.task_id).map_err(|e| e.to_string())?;
+                let stamp = self.stamp(owner);
+                let change = self
+                    .tasks
+                    .cancel(&c.task_id, &stamp)
+                    .map_err(|e| e.to_string())?;
                 if !held {
                     self.share_tasks([&change.task]);
                 }
@@ -887,7 +899,11 @@ impl State {
                     return Err(denied());
                 }
                 let task = u.task.ok_or("no task")?;
-                let changes = self.tasks.update(task).map_err(|e| e.to_string())?;
+                let stamp = self.stamp(owner);
+                let changes = self
+                    .tasks
+                    .update(task, &stamp)
+                    .map_err(|e| e.to_string())?;
                 self.share_tasks(changes.iter().map(|c| &c.task));
                 // The task the agent reported on, or the one the node named for it, is last.
                 let id = changes
@@ -1079,6 +1095,22 @@ impl State {
             return Some(home.clone());
         }
         self.entity_home(node_id, &task.assignee_id)
+    }
+
+    /// A client of this node, or an operator a command came from, acting on an order now.
+    fn stamp(&mut self, owner: &str) -> tasks::Stamp {
+        tasks::Stamp {
+            by: owner_key(self.clock.node_id(), owner),
+            at: self.clock.now(),
+        }
+    }
+
+    /// This node acting on an order itself: delivering it, or ending it undelivered.
+    fn node_stamp(&mut self) -> tasks::Stamp {
+        tasks::Stamp {
+            by: self.clock.node_id().to_string(),
+            at: self.clock.now(),
+        }
     }
 
     /// Whether this node holds the order for an asset node it couldn't reach, and that node

@@ -2,6 +2,7 @@ import { kindLabel, type Asset } from './assets'
 import { isAirborne, PLATFORM_LABEL } from './contacts'
 import { DISPOSITION_LABEL } from './disposition'
 import { HEALTH_LABEL, healthOf } from './health'
+import { statusLabel, TASK_DEFS, whoOf, type Task } from './tasks'
 import { flagsOf, type Track } from './tracks'
 import { contains, ZONE_KIND_LABEL, type Zone } from './zones'
 
@@ -37,3 +38,15 @@ export const assetMatches = (a: Asset, terms: string[], zones: Zone[]) =>
   !terms.length || matches(terms, [a.callsign, kindLabel(a), HEALTH_LABEL[healthOf(a)], ...zonesAt(zones, a.lat, a.lon)])
 
 export const zoneMatches = (z: Zone, terms: string[]) => !terms.length || matches(terms, [z.name, ZONE_KIND_LABEL[z.kind]])
+
+/** An order by its number, what it is, its asset, where it has got to and who gave it: `ops-2 failed`. */
+export const taskMatches = (t: Task, terms: string[], assets: Asset[]) =>
+  !terms.length ||
+  matches(terms, [
+    t.name,
+    TASK_DEFS[t.spec.type].label,
+    assets.find((a) => a.id === t.assetId)?.callsign,
+    statusLabel(t),
+    t.error?.message,
+    whoOf(t.by),
+  ])

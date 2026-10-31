@@ -21,6 +21,7 @@ import {
 import {
   DeliveryState,
   TaskErrorCode,
+  TaskLogKind,
   TaskSchema,
   TaskSpecSchema,
   TaskStatus as PbTaskStatus,
@@ -35,7 +36,7 @@ import type { Disposition } from '../data/disposition'
 import { KNOT_MS } from '../data/geo'
 import { componentsOf, healthOf, type Health } from '../data/health'
 import { sensorOf, type SensorState } from '../data/sensors'
-import { catalogFor, type Task, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
+import { catalogFor, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { isVehicleTypeId } from '../vehicles'
@@ -510,7 +511,27 @@ export function protoToTask(p: PbTask): Task {
   if (p.note) task.note = p.note
   if (p.progress?.fraction !== undefined) task.progress = p.progress.fraction
   if (p.deliveryState === DeliveryState.PENDING && p.status === PbTaskStatus.CREATED) task.pending = true
+  if (p.history.length) {
+    task.history = p.history.map((e): TaskLogEntry => {
+      const entry: TaskLogEntry = { kind: LOG_KIND[e.kind] ?? 'status', by: e.by, at: fromHlc(e.time) }
+      if (e.kind === TaskLogKind.STATUS) {
+        entry.status = e.status === PbTaskStatus.DONE_NOT_OK ? 'failed' : STATUS.from(e.status, 'created')
+      }
+      if (e.detail) entry.detail = e.detail
+      return entry
+    })
+    const given = task.history.find((e) => e.kind === 'created' || e.kind === 'held')
+    if (given) task.by = given.by
+  }
   return task
+}
+
+const LOG_KIND: Partial<Record<TaskLogKind, TaskLogEntry['kind']>> = {
+  [TaskLogKind.CREATED]: 'created',
+  [TaskLogKind.HELD]: 'held',
+  [TaskLogKind.DELIVERED]: 'delivered',
+  [TaskLogKind.STATUS]: 'status',
+  [TaskLogKind.CANCEL_REQUESTED]: 'cancelRequested',
 }
 
 // --- Alerts ------------------------------------------------------------------------------------

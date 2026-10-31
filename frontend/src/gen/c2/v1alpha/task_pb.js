@@ -10,7 +10,7 @@ import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
  * Describes the file c2/v1alpha/task.proto.
  */
 export const file_c2_v1alpha_task = /*@__PURE__*/
-  fileDesc("ChVjMi92MWFscGhhL3Rhc2sucHJvdG8SCmMyLnYxYWxwaGEikQQKBFRhc2sSDwoHdGFza19pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Fzc2lnbmVlX2lkGAMgASgJEiIKBHNwZWMYBCABKAsyFC5jMi52MWFscGhhLlRhc2tTcGVjEiYKBnN0YXR1cxgFIAEoDjIWLmMyLnYxYWxwaGEuVGFza1N0YXR1cxIWCg5zdGF0dXNfdmVyc2lvbhgGIAEoBBIkCgVlcnJvchgHIAEoCzIVLmMyLnYxYWxwaGEuVGFza0Vycm9yEhgKEGNhbmNlbF9yZXF1ZXN0ZWQYCCABKAgSDAoEbm90ZRgJIAEoCRIqCghwcm9ncmVzcxgKIAEoCzIYLmMyLnYxYWxwaGEuVGFza1Byb2dyZXNzEioKCnByb3ZlbmFuY2UYCyABKAsyFi5jMi52MWFscGhhLlByb3ZlbmFuY2USLwoLY3JlYXRlX3RpbWUYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjIKDmRlbGl2ZXJfYmVmb3JlGA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIzCg9jb21wbGV0ZV9iZWZvcmUYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjEKDmRlbGl2ZXJ5X3N0YXRlGA8gASgOMhkuYzIudjFhbHBoYS5EZWxpdmVyeVN0YXRlIq8CCghUYXNrU3BlYxIlCgdtb3ZlX3RvGAEgASgLMhIuYzIudjFhbHBoYS5Nb3ZlVG9IABIgCgRob2xkGAIgASgLMhAuYzIudjFhbHBoYS5Ib2xkSAASIgoFb3JiaXQYAyABKAsyES5jMi52MWFscGhhLk9yYml0SAASLgoLaW52ZXN0aWdhdGUYBCABKAsyFy5jMi52MWFscGhhLkludmVzdGlnYXRlSAASJAoGZW5nYWdlGAUgASgLMhIuYzIudjFhbHBoYS5FbmdhZ2VIABIkCgZzZWFyY2gYBiABKAsyEi5jMi52MWFscGhhLlNlYXJjaEgAEjIKDnJldHVybl90b19iYXNlGAcgASgLMhguYzIudjFhbHBoYS5SZXR1cm5Ub0Jhc2VIAEIGCgRzcGVjIisKBk1vdmVUbxIhCgVwb2ludBgBIAEoCzISLmMyLnYxYWxwaGEuTGF0TG9uIgYKBEhvbGQiPQoFT3JiaXQSIgoGY2VudGVyGAEgASgLMhIuYzIudjFhbHBoYS5MYXRMb24SEAoIcmFkaXVzX20YAiABKAEiMwoLSW52ZXN0aWdhdGUSEAoIdHJhY2tfaWQYASABKAkSEgoKdHJhY2tfbmFtZRgCIAEoCSIuCgZFbmdhZ2USEAoIdHJhY2tfaWQYASABKAkSEgoKdHJhY2tfbmFtZRgCIAEoCSIsCgZTZWFyY2gSDwoHem9uZV9pZBgBIAEoCRIRCgl6b25lX25hbWUYAiABKAkiDgoMUmV0dXJuVG9CYXNlIkUKCVRhc2tFcnJvchInCgRjb2RlGAEgASgOMhkuYzIudjFhbHBoYS5UYXNrRXJyb3JDb2RlEg8KB21lc3NhZ2UYAiABKAkiXAoMVGFza1Byb2dyZXNzEhgKC3JlbWFpbmluZ19tGAEgASgBSACIAQESFQoIZnJhY3Rpb24YAiABKAFIAYgBAUIOCgxfcmVtYWluaW5nX21CCwoJX2ZyYWN0aW9uKsoBCghUYXNrVHlwZRIZChVUQVNLX1RZUEVfVU5TUEVDSUZJRUQQABIVChFUQVNLX1RZUEVfTU9WRV9UTxABEhIKDlRBU0tfVFlQRV9IT0xEEAISEwoPVEFTS19UWVBFX09SQklUEAMSGQoVVEFTS19UWVBFX0lOVkVTVElHQVRFEAQSFAoQVEFTS19UWVBFX0VOR0FHRRAFEhQKEFRBU0tfVFlQRV9TRUFSQ0gQBhIcChhUQVNLX1RZUEVfUkVUVVJOX1RPX0JBU0UQByrPAgoKVGFza1N0YXR1cxIbChdUQVNLX1NUQVRVU19VTlNQRUNJRklFRBAAEhcKE1RBU0tfU1RBVFVTX0NSRUFURUQQARIZChVUQVNLX1NUQVRVU19TQ0hFRFVMRUQQAhIUChBUQVNLX1NUQVRVU19TRU5UEAMSHwobVEFTS19TVEFUVVNfTUFDSElORV9SRUNFSVBUEAQSEwoPVEFTS19TVEFUVVNfQUNLEAUSFQoRVEFTS19TVEFUVVNfV0lMQ08QBhIZChVUQVNLX1NUQVRVU19FWEVDVVRJTkcQBxIiCh5UQVNLX1NUQVRVU19XQUlUSU5HX0ZPUl9VUERBVEUQCBIXChNUQVNLX1NUQVRVU19ET05FX09LEAkSGwoXVEFTS19TVEFUVVNfRE9ORV9OT1RfT0sQChIYChRUQVNLX1NUQVRVU19SRVBMQUNFRBALKqYBCg1UYXNrRXJyb3JDb2RlEh8KG1RBU0tfRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEh0KGVRBU0tfRVJST1JfQ09ERV9DQU5DRUxMRUQQARIcChhUQVNLX0VSUk9SX0NPREVfUkVKRUNURUQQAhIbChdUQVNLX0VSUk9SX0NPREVfVElNRU9VVBADEhoKFlRBU0tfRVJST1JfQ09ERV9GQUlMRUQQBCqqAQoNRGVsaXZlcnlTdGF0ZRIeChpERUxJVkVSWV9TVEFURV9VTlNQRUNJRklFRBAAEhoKFkRFTElWRVJZX1NUQVRFX1BFTkRJTkcQARIcChhERUxJVkVSWV9TVEFURV9ERUxJVkVSRUQQAhIjCh9ERUxJVkVSWV9TVEFURV9OT1RfQUNLTk9XTEVER0VEEAMSGgoWREVMSVZFUllfU1RBVEVfVElNRU9VVBAEYgZwcm90bzM", [file_c2_v1alpha_common, file_google_protobuf_timestamp]);
+  fileDesc("ChVjMi92MWFscGhhL3Rhc2sucHJvdG8SCmMyLnYxYWxwaGEivAQKBFRhc2sSDwoHdGFza19pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Fzc2lnbmVlX2lkGAMgASgJEiIKBHNwZWMYBCABKAsyFC5jMi52MWFscGhhLlRhc2tTcGVjEiYKBnN0YXR1cxgFIAEoDjIWLmMyLnYxYWxwaGEuVGFza1N0YXR1cxIWCg5zdGF0dXNfdmVyc2lvbhgGIAEoBBIkCgVlcnJvchgHIAEoCzIVLmMyLnYxYWxwaGEuVGFza0Vycm9yEhgKEGNhbmNlbF9yZXF1ZXN0ZWQYCCABKAgSDAoEbm90ZRgJIAEoCRIqCghwcm9ncmVzcxgKIAEoCzIYLmMyLnYxYWxwaGEuVGFza1Byb2dyZXNzEioKCnByb3ZlbmFuY2UYCyABKAsyFi5jMi52MWFscGhhLlByb3ZlbmFuY2USLwoLY3JlYXRlX3RpbWUYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjIKDmRlbGl2ZXJfYmVmb3JlGA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIzCg9jb21wbGV0ZV9iZWZvcmUYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjEKDmRlbGl2ZXJ5X3N0YXRlGA8gASgOMhkuYzIudjFhbHBoYS5EZWxpdmVyeVN0YXRlEikKB2hpc3RvcnkYECADKAsyGC5jMi52MWFscGhhLlRhc2tMb2dFbnRyeSKYAQoMVGFza0xvZ0VudHJ5EiUKBGtpbmQYASABKA4yFy5jMi52MWFscGhhLlRhc2tMb2dLaW5kEgoKAmJ5GAIgASgJEh0KBHRpbWUYAyABKAsyDy5jMi52MWFscGhhLkhsYxImCgZzdGF0dXMYBCABKA4yFi5jMi52MWFscGhhLlRhc2tTdGF0dXMSDgoGZGV0YWlsGAUgASgJIq8CCghUYXNrU3BlYxIlCgdtb3ZlX3RvGAEgASgLMhIuYzIudjFhbHBoYS5Nb3ZlVG9IABIgCgRob2xkGAIgASgLMhAuYzIudjFhbHBoYS5Ib2xkSAASIgoFb3JiaXQYAyABKAsyES5jMi52MWFscGhhLk9yYml0SAASLgoLaW52ZXN0aWdhdGUYBCABKAsyFy5jMi52MWFscGhhLkludmVzdGlnYXRlSAASJAoGZW5nYWdlGAUgASgLMhIuYzIudjFhbHBoYS5FbmdhZ2VIABIkCgZzZWFyY2gYBiABKAsyEi5jMi52MWFscGhhLlNlYXJjaEgAEjIKDnJldHVybl90b19iYXNlGAcgASgLMhguYzIudjFhbHBoYS5SZXR1cm5Ub0Jhc2VIAEIGCgRzcGVjIisKBk1vdmVUbxIhCgVwb2ludBgBIAEoCzISLmMyLnYxYWxwaGEuTGF0TG9uIgYKBEhvbGQiPQoFT3JiaXQSIgoGY2VudGVyGAEgASgLMhIuYzIudjFhbHBoYS5MYXRMb24SEAoIcmFkaXVzX20YAiABKAEiMwoLSW52ZXN0aWdhdGUSEAoIdHJhY2tfaWQYASABKAkSEgoKdHJhY2tfbmFtZRgCIAEoCSIuCgZFbmdhZ2USEAoIdHJhY2tfaWQYASABKAkSEgoKdHJhY2tfbmFtZRgCIAEoCSIsCgZTZWFyY2gSDwoHem9uZV9pZBgBIAEoCRIRCgl6b25lX25hbWUYAiABKAkiDgoMUmV0dXJuVG9CYXNlIkUKCVRhc2tFcnJvchInCgRjb2RlGAEgASgOMhkuYzIudjFhbHBoYS5UYXNrRXJyb3JDb2RlEg8KB21lc3NhZ2UYAiABKAkiXAoMVGFza1Byb2dyZXNzEhgKC3JlbWFpbmluZ19tGAEgASgBSACIAQESFQoIZnJhY3Rpb24YAiABKAFIAYgBAUIOCgxfcmVtYWluaW5nX21CCwoJX2ZyYWN0aW9uKroBCgtUYXNrTG9nS2luZBIdChlUQVNLX0xPR19LSU5EX1VOU1BFQ0lGSUVEEAASGQoVVEFTS19MT0dfS0lORF9DUkVBVEVEEAESFgoSVEFTS19MT0dfS0lORF9IRUxEEAISGwoXVEFTS19MT0dfS0lORF9ERUxJVkVSRUQQAxIYChRUQVNLX0xPR19LSU5EX1NUQVRVUxAEEiIKHlRBU0tfTE9HX0tJTkRfQ0FOQ0VMX1JFUVVFU1RFRBAFKsoBCghUYXNrVHlwZRIZChVUQVNLX1RZUEVfVU5TUEVDSUZJRUQQABIVChFUQVNLX1RZUEVfTU9WRV9UTxABEhIKDlRBU0tfVFlQRV9IT0xEEAISEwoPVEFTS19UWVBFX09SQklUEAMSGQoVVEFTS19UWVBFX0lOVkVTVElHQVRFEAQSFAoQVEFTS19UWVBFX0VOR0FHRRAFEhQKEFRBU0tfVFlQRV9TRUFSQ0gQBhIcChhUQVNLX1RZUEVfUkVUVVJOX1RPX0JBU0UQByrPAgoKVGFza1N0YXR1cxIbChdUQVNLX1NUQVRVU19VTlNQRUNJRklFRBAAEhcKE1RBU0tfU1RBVFVTX0NSRUFURUQQARIZChVUQVNLX1NUQVRVU19TQ0hFRFVMRUQQAhIUChBUQVNLX1NUQVRVU19TRU5UEAMSHwobVEFTS19TVEFUVVNfTUFDSElORV9SRUNFSVBUEAQSEwoPVEFTS19TVEFUVVNfQUNLEAUSFQoRVEFTS19TVEFUVVNfV0lMQ08QBhIZChVUQVNLX1NUQVRVU19FWEVDVVRJTkcQBxIiCh5UQVNLX1NUQVRVU19XQUlUSU5HX0ZPUl9VUERBVEUQCBIXChNUQVNLX1NUQVRVU19ET05FX09LEAkSGwoXVEFTS19TVEFUVVNfRE9ORV9OT1RfT0sQChIYChRUQVNLX1NUQVRVU19SRVBMQUNFRBALKqYBCg1UYXNrRXJyb3JDb2RlEh8KG1RBU0tfRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEh0KGVRBU0tfRVJST1JfQ09ERV9DQU5DRUxMRUQQARIcChhUQVNLX0VSUk9SX0NPREVfUkVKRUNURUQQAhIbChdUQVNLX0VSUk9SX0NPREVfVElNRU9VVBADEhoKFlRBU0tfRVJST1JfQ09ERV9GQUlMRUQQBCqqAQoNRGVsaXZlcnlTdGF0ZRIeChpERUxJVkVSWV9TVEFURV9VTlNQRUNJRklFRBAAEhoKFkRFTElWRVJZX1NUQVRFX1BFTkRJTkcQARIcChhERUxJVkVSWV9TVEFURV9ERUxJVkVSRUQQAhIjCh9ERUxJVkVSWV9TVEFURV9OT1RfQUNLTk9XTEVER0VEEAMSGgoWREVMSVZFUllfU1RBVEVfVElNRU9VVBAEYgZwcm90bzM", [file_c2_v1alpha_common, file_google_protobuf_timestamp]);
 
 /**
  * Describes the message c2.v1alpha.Task.
@@ -20,80 +20,99 @@ export const TaskSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_task, 0);
 
 /**
+ * Describes the message c2.v1alpha.TaskLogEntry.
+ * Use `create(TaskLogEntrySchema)` to create a new message.
+ */
+export const TaskLogEntrySchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_task, 1);
+
+/**
  * Describes the message c2.v1alpha.TaskSpec.
  * Use `create(TaskSpecSchema)` to create a new message.
  */
 export const TaskSpecSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 1);
+  messageDesc(file_c2_v1alpha_task, 2);
 
 /**
  * Describes the message c2.v1alpha.MoveTo.
  * Use `create(MoveToSchema)` to create a new message.
  */
 export const MoveToSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 2);
+  messageDesc(file_c2_v1alpha_task, 3);
 
 /**
  * Describes the message c2.v1alpha.Hold.
  * Use `create(HoldSchema)` to create a new message.
  */
 export const HoldSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 3);
+  messageDesc(file_c2_v1alpha_task, 4);
 
 /**
  * Describes the message c2.v1alpha.Orbit.
  * Use `create(OrbitSchema)` to create a new message.
  */
 export const OrbitSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 4);
+  messageDesc(file_c2_v1alpha_task, 5);
 
 /**
  * Describes the message c2.v1alpha.Investigate.
  * Use `create(InvestigateSchema)` to create a new message.
  */
 export const InvestigateSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 5);
+  messageDesc(file_c2_v1alpha_task, 6);
 
 /**
  * Describes the message c2.v1alpha.Engage.
  * Use `create(EngageSchema)` to create a new message.
  */
 export const EngageSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 6);
+  messageDesc(file_c2_v1alpha_task, 7);
 
 /**
  * Describes the message c2.v1alpha.Search.
  * Use `create(SearchSchema)` to create a new message.
  */
 export const SearchSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 7);
+  messageDesc(file_c2_v1alpha_task, 8);
 
 /**
  * Describes the message c2.v1alpha.ReturnToBase.
  * Use `create(ReturnToBaseSchema)` to create a new message.
  */
 export const ReturnToBaseSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 8);
+  messageDesc(file_c2_v1alpha_task, 9);
 
 /**
  * Describes the message c2.v1alpha.TaskError.
  * Use `create(TaskErrorSchema)` to create a new message.
  */
 export const TaskErrorSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 9);
+  messageDesc(file_c2_v1alpha_task, 10);
 
 /**
  * Describes the message c2.v1alpha.TaskProgress.
  * Use `create(TaskProgressSchema)` to create a new message.
  */
 export const TaskProgressSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_task, 10);
+  messageDesc(file_c2_v1alpha_task, 11);
+
+/**
+ * Describes the enum c2.v1alpha.TaskLogKind.
+ */
+export const TaskLogKindSchema = /*@__PURE__*/
+  enumDesc(file_c2_v1alpha_task, 0);
+
+/**
+ * @generated from enum c2.v1alpha.TaskLogKind
+ */
+export const TaskLogKind = /*@__PURE__*/
+  tsEnum(TaskLogKindSchema);
 
 /**
  * Describes the enum c2.v1alpha.TaskType.
  */
 export const TaskTypeSchema = /*@__PURE__*/
-  enumDesc(file_c2_v1alpha_task, 0);
+  enumDesc(file_c2_v1alpha_task, 1);
 
 /**
  * The order types, for an asset's catalog: the only orders it can be given.
@@ -107,7 +126,7 @@ export const TaskType = /*@__PURE__*/
  * Describes the enum c2.v1alpha.TaskStatus.
  */
 export const TaskStatusSchema = /*@__PURE__*/
-  enumDesc(file_c2_v1alpha_task, 1);
+  enumDesc(file_c2_v1alpha_task, 2);
 
 /**
  * Lattice's lifecycle. The asset moves it from MACHINE_RECEIPT on; terminal states never change.
@@ -121,7 +140,7 @@ export const TaskStatus = /*@__PURE__*/
  * Describes the enum c2.v1alpha.TaskErrorCode.
  */
 export const TaskErrorCodeSchema = /*@__PURE__*/
-  enumDesc(file_c2_v1alpha_task, 2);
+  enumDesc(file_c2_v1alpha_task, 3);
 
 /**
  * @generated from enum c2.v1alpha.TaskErrorCode
@@ -133,7 +152,7 @@ export const TaskErrorCode = /*@__PURE__*/
  * Describes the enum c2.v1alpha.DeliveryState.
  */
 export const DeliveryStateSchema = /*@__PURE__*/
-  enumDesc(file_c2_v1alpha_task, 3);
+  enumDesc(file_c2_v1alpha_task, 4);
 
 /**
  * @generated from enum c2.v1alpha.DeliveryState
