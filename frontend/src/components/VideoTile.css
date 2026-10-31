@@ -1,0 +1,102 @@
+/* An asset's camera under its panel's header: 16:9, with its state in a small pill in the corner. */
+.video-tile {
+  position: relative;
+  flex: none;
+  display: block;
+  aspect-ratio: 16 / 9;
+  margin: var(--s2) var(--s3) 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: #111113;
+  cursor: zoom-in;
+}
+.video-tile video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.video-tile:not(.video-tile--playing) {
+  cursor: default;
+}
+.video-tile:not(.video-tile--playing) video {
+  visibility: hidden;
+}
+.video-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Live: a red dot and the word, bottom left, clear of what cameras burn in along the top. Otherwise the state, in
+   the middle, quietly. */
+.video-tile__state {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 590;
+  line-height: 14px;
+}
+.video-tile--playing .video-tile__state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.video-tile:not(.video-tile--playing) .video-tile__state {
+  top: 50%;
+  bottom: auto;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: none;
+  color: var(--text-tertiary);
+  font-weight: 500;
+  font-size: 11.5px;
+}
+
+/* Enlarged: the same picture over everything, as the stills open. */
+.video-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 48px;
+  background: rgba(0, 0, 0, 0.72);
+  cursor: zoom-out;
+  animation: video-viewer-in 140ms ease-out;
+}
+.video-viewer__figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  width: min(1100px, 100%);
+  margin: 0;
+}
+.video-viewer__figure video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md);
+  background: #111113;
+  box-shadow: var(--shadow-float);
+}
+.video-viewer__figure figcaption {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+@keyframes video-viewer-in {
+  from {
+    opacity: 0;
+  }
+}

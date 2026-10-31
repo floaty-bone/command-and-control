@@ -5,6 +5,7 @@ import { componentsOf, HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
 import { ago } from '../data/tracks'
 import TaskGlyph from './TaskGlyph'
+import VideoTile from './VideoTile'
 import './DetailPanel.css'
 
 interface Props {
@@ -83,6 +84,7 @@ export default function DetailPanel({ asset, time, task, failure, trail, picking
           </p>
         </div>
       </div>
+      {asset.video && <VideoTile key={asset.id} video={asset.video} name={asset.callsign} />}
       <dl className="inspector__rows">
         {rows.map(([k, v, tone]) => (
           <div key={k} className="inspector__row">

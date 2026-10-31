@@ -102,12 +102,23 @@ the viewer went (its WebRTC session timed out about 40 s later) MediaMTX stopped
 running. A client on ops-1 saw all six camera assets with `http://localhost:8889/<CALLSIGN>/whep`, live. The first
 launch showed the fallback working: unpacking failed and it said so, and everything else ran.
 
-### Step 4 — The video tile
+### Step 4 — The video tile ✅
 
 - The asset panel opens with the camera's picture for an asset that has one: a 16:9 tile, "Live" or "Off" in its
   corner, click to enlarge. WHEP in the browser, no library.
 
 *Done when:* selecting ALPHA-1 shows its pattern moving, and the time in it keeps up.
+
+*As built:* `lib/whep.ts` plays any WHEP endpoint with the browser's own WebRTC: a receive-only video offer, sent
+once its ICE candidates are gathered (at most 1.5 s), the answer applied, and the session's URL deleted on close.
+`VideoTile.tsx` sits under the asset panel's header for any asset with a camera: 16:9, "Live" with a red dot in the
+bottom-left corner (the top is where cameras burn in their own text), "Connecting…", "No signal" or "Camera off" in
+the middle otherwise. A dropped picture is asked for again every 5 s. Click enlarges it over the app with the same
+stream; Escape or a click puts it back.
+
+*Verified:* in headless Chrome, selecting ALPHA-1 went from "Connecting…" to "Live" within 2 s, playing 960 px video
+whose time advanced 2 s every 2 s; enlarged it played too, and Escape closed it; DELTA-4's played the same way.
+Screenshots of the tile and the enlarged view looked right after moving the pill off the burned-in callsign.
 
 ### Step 5 — When the picture goes
 
