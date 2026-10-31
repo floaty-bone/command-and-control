@@ -279,7 +279,8 @@ fn trim(e: &mut Entity, keep: &[String]) {
         overrides,
         geo_shape,
         geo_details,
-        task_catalog
+        task_catalog,
+        telemetry
     );
 }
 

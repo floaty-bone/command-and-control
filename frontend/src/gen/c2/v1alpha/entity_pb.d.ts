@@ -152,6 +152,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Media media = 25;
    */
   media?: Media | undefined;
+
+  /**
+   * The vehicle's own detail beyond what an operator works from: attitude and each system's gauges.
+   *
+   * @generated from field: c2.v1alpha.Telemetry telemetry = 26;
+   */
+  telemetry?: Telemetry | undefined;
 };
 
 /**
@@ -359,6 +366,148 @@ export declare type PowerState = Message<"c2.v1alpha.PowerState"> & {
  * Use `create(PowerStateSchema)` to create a new message.
  */
 export declare const PowerStateSchema: GenMessage<PowerState>;
+
+/**
+ * What a vehicle reports about itself in detail, shown on request. Nothing acts on it: health, alerts
+ * and tasking read the components above.
+ *
+ * @generated from message c2.v1alpha.Telemetry
+ */
+export declare type Telemetry = Message<"c2.v1alpha.Telemetry"> & {
+  /**
+   * @generated from field: c2.v1alpha.Attitude attitude = 1;
+   */
+  attitude?: Attitude | undefined;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.Reading readings = 2;
+   */
+  readings: Reading[];
+};
+
+/**
+ * Describes the message c2.v1alpha.Telemetry.
+ * Use `create(TelemetrySchema)` to create a new message.
+ */
+export declare const TelemetrySchema: GenMessage<Telemetry>;
+
+/**
+ * @generated from message c2.v1alpha.Attitude
+ */
+export declare type Attitude = Message<"c2.v1alpha.Attitude"> & {
+  /**
+   * Nose up is positive.
+   *
+   * @generated from field: double pitch_deg = 1;
+   */
+  pitchDeg: number;
+
+  /**
+   * Right wing down is positive.
+   *
+   * @generated from field: double roll_deg = 2;
+   */
+  rollDeg: number;
+
+  /**
+   * Climbing is positive.
+   *
+   * @generated from field: double vertical_speed_mps = 3;
+   */
+  verticalSpeedMps: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.Attitude.
+ * Use `create(AttitudeSchema)` to create a new message.
+ */
+export declare const AttitudeSchema: GenMessage<Attitude>;
+
+/**
+ * One gauge, as a cockpit shows it: its value on a scale, amber past its caution limit and red past
+ * its warning limit. A vehicle sends whatever gauges it has; a display draws any of them.
+ *
+ * @generated from message c2.v1alpha.Reading
+ */
+export declare type Reading = Message<"c2.v1alpha.Reading"> & {
+  /**
+   * Stable, such as "engine.egt".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * The system it belongs to, such as "Engine" or "Electrical".
+   *
+   * @generated from field: string group = 2;
+   */
+  group: string;
+
+  /**
+   * As labelled on the gauge, such as "EGT".
+   *
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * @generated from field: double value = 4;
+   */
+  value: number;
+
+  /**
+   * Such as "°C" or "%".
+   *
+   * @generated from field: string unit = 5;
+   */
+  unit: string;
+
+  /**
+   * The gauge's scale.
+   *
+   * @generated from field: double min = 6;
+   */
+  min: number;
+
+  /**
+   * @generated from field: double max = 7;
+   */
+  max: number;
+
+  /**
+   * @generated from field: optional double caution_above = 8;
+   */
+  cautionAbove?: number | undefined;
+
+  /**
+   * @generated from field: optional double warning_above = 9;
+   */
+  warningAbove?: number | undefined;
+
+  /**
+   * @generated from field: optional double caution_below = 10;
+   */
+  cautionBelow?: number | undefined;
+
+  /**
+   * @generated from field: optional double warning_below = 11;
+   */
+  warningBelow?: number | undefined;
+
+  /**
+   * One of the few gauges drawn as dials, as an EICAS draws N1 and EGT.
+   *
+   * @generated from field: bool primary = 12;
+   */
+  primary: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.Reading.
+ * Use `create(ReadingSchema)` to create a new message.
+ */
+export declare const ReadingSchema: GenMessage<Reading>;
 
 /**
  * @generated from message c2.v1alpha.Sensors

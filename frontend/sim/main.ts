@@ -33,6 +33,7 @@ import {
   taskToProto,
   trackToEntity,
 } from '../src/proto/convert'
+import { simulateTelemetry, type Previous } from '../src/data/vehicleTelemetry'
 
 /**
  * The simulation as a workload on a node: it publishes assets, tracks and alerts, carries out the
@@ -303,6 +304,9 @@ async function takeStill(t: Track) {
 
 // --- The tick -----------------------------------------------------------------------------------
 
+/** Each asset's heading and altitude as last published, for the turn and climb its attitude follows from. */
+const previous = new Map<string, Previous>()
+
 function tick() {
   // Flown assets are where their flight controllers say, before and after the step: the step decides where
   // they should head, and the planner turns that into setpoints.
@@ -316,7 +320,9 @@ function tick() {
   // Assets. One that is silent sends nothing: the node marks it offline once it has gone quiet.
   for (const a of world.assets) {
     if (isSilent(a.id, world.time)) continue
-    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity({ ...a, video: videoOf(a) }) } })
+    const telemetry = simulateTelemetry(a, previous.get(a.id), world.time)
+    previous.set(a.id, { heading: a.heading, alt: a.alt, time: world.time })
+    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity({ ...a, video: videoOf(a), telemetry }) } })
   }
 
   // Tracks. What is published is what the sensors saw: a classification lives in the node's

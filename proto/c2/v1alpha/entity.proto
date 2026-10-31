@@ -44,6 +44,8 @@ message Entity {
   Correlation correlation = 24;
   // Pictures of it, newest last.
   Media media = 25;
+  // The vehicle's own detail beyond what an operator works from: attitude and each system's gauges.
+  Telemetry telemetry = 26;
 }
 
 // What kind of thing it is.
@@ -155,6 +157,45 @@ message PowerState {
   double runtime_s = 2;
   // What it runs on. Unspecified reads as a battery, which is what every source sent before this field.
   PowerType type = 3;
+}
+
+// What a vehicle reports about itself in detail, shown on request. Nothing acts on it: health, alerts
+// and tasking read the components above.
+message Telemetry {
+  Attitude attitude = 1;
+  repeated Reading readings = 2;
+}
+
+message Attitude {
+  // Nose up is positive.
+  double pitch_deg = 1;
+  // Right wing down is positive.
+  double roll_deg = 2;
+  // Climbing is positive.
+  double vertical_speed_mps = 3;
+}
+
+// One gauge, as a cockpit shows it: its value on a scale, amber past its caution limit and red past
+// its warning limit. A vehicle sends whatever gauges it has; a display draws any of them.
+message Reading {
+  // Stable, such as "engine.egt".
+  string id = 1;
+  // The system it belongs to, such as "Engine" or "Electrical".
+  string group = 2;
+  // As labelled on the gauge, such as "EGT".
+  string name = 3;
+  double value = 4;
+  // Such as "°C" or "%".
+  string unit = 5;
+  // The gauge's scale.
+  double min = 6;
+  double max = 7;
+  optional double caution_above = 8;
+  optional double warning_above = 9;
+  optional double caution_below = 10;
+  optional double warning_below = 11;
+  // One of the few gauges drawn as dials, as an EICAS draws N1 and EGT.
+  bool primary = 12;
 }
 
 enum PowerType {

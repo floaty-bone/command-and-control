@@ -1,5 +1,6 @@
 import type { Disposition } from './disposition'
 import { advance, KNOT_MS } from './geo'
+import type { VehicleTelemetry } from './vehicleTelemetry'
 
 export type AssetKind = 'air' | 'sea' | 'ground'
 export type AssetStatus = 'active' | 'idle' | 'alert'
@@ -47,6 +48,8 @@ export interface Asset {
   autopilot?: Autopilot
   /** Live video from its camera, when it streams one (`sensors[].video`). */
   video?: Video
+  /** Its attitude and gauges, when it reports them (`telemetry`): shown on request, read by nothing else. */
+  telemetry?: VehicleTelemetry
 }
 
 /** Where a browser plays an asset's camera, and whether there is anything to see. */

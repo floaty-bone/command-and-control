@@ -36,6 +36,7 @@ import { componentsOf, healthOf, type Health } from '../data/health'
 import { sensorOf, type SensorState } from '../data/sensors'
 import { catalogFor, type Task, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
+import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import type { Zone, ZoneKind } from '../data/zones'
 
 /**
@@ -199,7 +200,35 @@ export function assetToEntity(a: Asset): Entity {
       ],
     },
     taskCatalog: { taskTypes: catalogFor(a).map(TASK_TYPE.to) },
+    telemetry: a.telemetry && {
+      attitude: { pitchDeg: a.telemetry.attitude.pitch, rollDeg: a.telemetry.attitude.roll, verticalSpeedMps: a.telemetry.attitude.verticalSpeed },
+      readings: a.telemetry.readings,
+    },
   })
+}
+
+/** The entity's telemetry, if it reports any. */
+function telemetryOf(e: Entity): VehicleTelemetry | undefined {
+  const t = e.telemetry
+  if (!t) return undefined
+  const at = t.attitude
+  return {
+    attitude: { pitch: at?.pitchDeg ?? 0, roll: at?.rollDeg ?? 0, verticalSpeed: at?.verticalSpeedMps ?? 0 },
+    readings: t.readings.map((r) => ({
+      id: r.id,
+      group: r.group,
+      name: r.name,
+      value: r.value,
+      unit: r.unit,
+      min: r.min,
+      max: r.max,
+      cautionAbove: r.cautionAbove,
+      warningAbove: r.warningAbove,
+      cautionBelow: r.cautionBelow,
+      warningBelow: r.warningBelow,
+      primary: r.primary,
+    })),
+  }
 }
 
 export function entityToAsset(e: Entity): Asset {
@@ -229,6 +258,7 @@ export function entityToAsset(e: Entity): Asset {
     ...(e.provenance?.integrationName.split('/').pop() === 'cot' ? { source: 'TAK' } : {}),
     ...(e.autopilot ? { autopilot: autopilotOf(e) } : {}),
     ...(video?.url ? { video: { url: video.url, live: video.status === StreamStatus.LIVE } } : {}),
+    ...(e.telemetry ? { telemetry: telemetryOf(e) } : {}),
   }
 }
 
