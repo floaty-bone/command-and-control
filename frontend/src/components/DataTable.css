@@ -1,0 +1,146 @@
+/* A table in a panel: one header, groups that fold, one-line rows on a shared column grid. */
+.table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--s2);
+  font-size: 12px;
+}
+
+.table__head,
+.table__row {
+  display: grid;
+  grid-template-columns: var(--cols);
+  column-gap: var(--s2);
+  align-items: center;
+  padding: 0 var(--s3);
+}
+
+/* Stays in view while the rows scroll under it. */
+.table__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
+  height: 22px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--separator);
+}
+
+.table__group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  padding: 0 var(--s3);
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 590;
+  color: var(--text-secondary);
+  text-align: left;
+}
+.table__group:hover {
+  color: var(--text);
+}
+.table__group:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.table__chevron {
+  flex: none;
+  transform: rotate(90deg);
+  transition: transform 0.14s ease;
+}
+.table__group[aria-expanded='false'] .table__chevron {
+  transform: none;
+}
+.table__group-count {
+  font-weight: 400;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.table__row {
+  height: 24px;
+  color: var(--text-secondary);
+  cursor: default;
+  transition: background 0.1s ease;
+}
+.table__row:hover {
+  background: var(--bg-control);
+}
+.table__row--selected,
+.table__row--selected:hover {
+  background: var(--accent);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* One line per cell: a row is a fixed height, so a value too long for its column ends in an ellipsis. */
+.table__cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* Text inside a flex cell ellipsizes only in its own box. */
+.table__cell > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table__cell--right {
+  justify-content: flex-end;
+  text-align: right;
+}
+.table__cell--primary {
+  color: var(--text);
+}
+.table__cell.mono {
+  font-size: 11px;
+}
+.table__row--selected .table__cell--primary {
+  color: #fff;
+}
+
+/* History: listed, but receding. */
+.table__row.row--stale:not(.table__row--selected) .table__cell--primary {
+  color: var(--text-secondary);
+}
+.table__row.row--stale .dot {
+  opacity: 0.45;
+}
+.table__row--selected .dot {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+}
+
+/* A control in a cell (Ack, Stop): small enough to sit in a 24px row. */
+.table__action {
+  flex: none;
+  height: 18px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+.table__row--selected .table__action {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* A value that says something went wrong: amber, or quiet for something merely cancelled. */
+.table__warn {
+  color: var(--orange);
+}
+.table__quiet {
+  color: var(--text-tertiary);
+}
+.table__row--selected .table__warn,
+.table__row--selected .table__quiet {
+  color: rgba(255, 255, 255, 0.85);
+}

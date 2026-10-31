@@ -120,6 +120,13 @@ export const ago = (now: number, then: number) => {
   return s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ago`
 }
 
+/** The same, short enough for a table column: "now", "12s", "4m", "2h". */
+export const agoShort = (now: number, then: number) => {
+  const s = Math.max(0, Math.round(now - then))
+  if (s < 2) return 'now'
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`
+}
+
 /** An operator's call on who a track belongs to. */
 export const classify = (tracks: Track[], id: string, disposition: Disposition, time: number, by = 'operator') =>
   tracks.map((t) => (t.id === id ? { ...t, disposition, decisions: { ...t.decisions, disposition: { by, at: time } } } : t))

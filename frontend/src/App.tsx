@@ -66,7 +66,7 @@ export default function App() {
   const [zoneIntent, setZoneIntent] = useState<{ id: string; type: 'rename' | 'delete'; n: number } | null>(null)
   const map = useRef<MapHandle>(null)
   const [mapStyle, setMapStyle] = useMapStyle()
-  const left = usePanelWidth('panel-left', 240, 180, 520)
+  const left = usePanelWidth('panel-left', 360, 300, 640)
   const right = usePanelWidth('panel-right', 264, 200, 520)
 
   /** Sends a request; the node's refusal shows in the inspector. `onAccepted` gets the reply's id. */

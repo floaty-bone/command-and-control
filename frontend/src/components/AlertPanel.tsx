@@ -1,8 +1,9 @@
 import type { CSSProperties } from 'react'
 import { ALERT_LEVEL_LABEL, byUrgency, isActive, type Alert } from '../data/alerts'
-import { ago } from '../data/tracks'
+import { agoShort } from '../data/tracks'
 import type { MenuTarget } from '../lib/menus'
 import { ALERT_VAR } from '../lib/tokens'
+import DataTable, { type Column } from './DataTable'
 import './AlertPanel.css'
 
 /** Cleared alerts shown beneath the active ones. The node keeps them all; the panel needn't. */
@@ -29,45 +30,56 @@ export default function AlertPanel({ alerts, time, selectedId, onSelect, onAckno
     return <p className="sidebar__empty">No alerts. Zone breaches and asset health will show here.</p>
   }
   const sorted = [...alerts].sort(byUrgency)
-  const shown = [...sorted.filter(isActive), ...sorted.filter((a) => !isActive(a)).slice(0, HISTORY)]
-  return (
-    <div className="sidebar__list">
-      {shown.map((a) => {
-        const active = isActive(a)
-        const classes = [
-          'row',
-          'alert-row',
-          a.subjectId === selectedId && 'row--selected',
-          !active && 'row--stale',
-          a.acknowledged && 'alert-row--acknowledged',
-        ]
-        return (
-          <div
-            key={a.id}
-            className={classes.filter(Boolean).join(' ')}
-            onContextMenu={(e) => onMenu(e, { type: 'alert', id: a.id })}
+
+  const columns: Column<Alert>[] = [
+    {
+      label: '',
+      width: '6px',
+      cell: (a) => (
+        <span
+          className={`dot alert-dot${a.acknowledged && isActive(a) ? ' alert-dot--acknowledged' : ''}`}
+          style={{ '--level': ALERT_VAR[a.level] } as CSSProperties}
+        />
+      ),
+    },
+    { label: 'Subject', width: '84px', primary: true, cell: (a) => <span>{a.subject}</span> },
+    { label: 'Alert', width: 'minmax(0, 1fr)', cell: (a) => <span>{a.rule}</span> },
+    {
+      label: 'Age',
+      width: '44px',
+      align: 'right',
+      mono: true,
+      cell: (a) =>
+        isActive(a) && !a.acknowledged ? (
+          <button
+            className="btn table__action"
+            onClick={(e) => {
+              e.stopPropagation()
+              onAcknowledge(a.id)
+            }}
           >
-            <button
-              className="alert-row__select"
-              title={`${ALERT_LEVEL_LABEL[a.level]}: ${a.subject} ${a.detail}`}
-              onClick={() => onSelect(a.subjectId)}
-            >
-              <span className="dot alert-row__dot" style={{ '--level': ALERT_VAR[a.level] } as CSSProperties} />
-              <span className="row__main">
-                <span className="row__name">{a.subject}</span>
-                <span className="row__meta">{a.rule}</span>
-              </span>
-            </button>
-            {active && !a.acknowledged ? (
-              <button className="btn alert-row__ack" onClick={() => onAcknowledge(a.id)}>
-                Ack
-              </button>
-            ) : (
-              <span className="mono row__value">{active ? ago(time, a.raisedAt) : 'cleared'}</span>
-            )}
-          </div>
-        )
-      })}
-    </div>
+            Ack
+          </button>
+        ) : (
+          // A cleared alert's age is how long ago it cleared: the history reads as "what just happened".
+          agoShort(time, isActive(a) ? a.raisedAt : a.clearedAt ?? a.raisedAt)
+        ),
+    },
+  ]
+
+  return (
+    <DataTable
+      columns={columns}
+      groups={[
+        { key: 'active', label: 'Active', rows: sorted.filter(isActive) },
+        { key: 'recent', label: 'Cleared', rows: sorted.filter((a) => !isActive(a)).slice(0, HISTORY) },
+      ]}
+      rowKey={(a) => a.id}
+      isSelected={(a) => a.subjectId === selectedId}
+      rowClass={(a) => !isActive(a) && 'row--stale'}
+      rowTitle={(a) => `${ALERT_LEVEL_LABEL[a.level]}: ${a.subject} ${a.detail}`}
+      onSelect={(a) => onSelect(a.subjectId)}
+      onMenu={(e, a) => onMenu(e, { type: 'alert', id: a.id })}
+    />
   )
 }

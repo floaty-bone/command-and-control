@@ -14,7 +14,11 @@ function load(key: string, fallback: number) {
 
 /** Width state for a resizable side panel: drag past the minimum to collapse it, toggle to restore. */
 export function usePanelWidth(key: string, initial: number, min: number, max: number) {
-  const [width, setWidthRaw] = useState(() => load(key, initial))
+  // A width saved under an older minimum is brought up to the current one; a folded panel stays folded.
+  const [width, setWidthRaw] = useState(() => {
+    const w = load(key, initial)
+    return w > 0 ? Math.min(max, Math.max(min, w)) : 0
+  })
   const lastOpen = useRef(width > 0 ? width : initial)
 
   useEffect(() => {
