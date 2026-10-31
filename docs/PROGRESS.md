@@ -95,6 +95,15 @@ bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
 | 5 | The keyboard | | |
 | 6 | The inspector as a property grid | 🟡 grid done; persistence to do | |
 
+**Detailed telemetry** ([TELEMETRY_PLAN.md](./plans/TELEMETRY_PLAN.md)) ✅. Entities carry a `Telemetry` component:
+attitude and a list of gauges (`Reading`: value, scale, caution and warning limits), which the simulator works out
+from each asset's state. The Telemetry tab reads it as a glass cockpit does: a primary flight display (attitude,
+speed and altitude tapes, vertical speed, heading), then the engine's or motors' primary gauges as EICAS dials,
+then the charts and the rest, and last every reading by system, folded until opened, amber or red past its
+limits with the count in a folded group's header. A pop-out tool opens it as a window of its own
+(`?view=telemetry&asset=<id>`) for a second screen. The simulator now steps by real elapsed time, so its clock no
+longer falls behind the node's over a long run.
+
 **Restyle after Ableton Live and Cubase (uncommitted).** `CLAUDE.md` now names Ableton Live (every pixel
 intentional) and Cubase (depth without clutter) as the references for feel, never their music-specific parts.
 Across the frontend: flat surfaces in hairline frames; 3 px corners on controls and 4 px on what floats; buttons
