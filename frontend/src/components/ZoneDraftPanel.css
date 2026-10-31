@@ -1,119 +1,127 @@
-/* The zone draft: one floating card over the map, top-left, opposite the map controls.
-   Same translucent treatment as every other thing that rests over the map. */
+/* The zone draft, in the right panel: the properties of the zone being drawn, where its details open
+   once it is finished. In the side panels' 11px type. */
 .draft {
-  position: absolute;
-  top: var(--s3);
-  left: var(--s3);
-  z-index: 6;
-  width: 272px;
   display: flex;
   flex-direction: column;
-  gap: var(--s3);
-  padding: var(--s3);
-  border-radius: var(--r-lg);
-  background: rgba(40, 40, 41, 0.78);
-  backdrop-filter: saturate(180%) blur(20px);
-  box-shadow: var(--shadow-float);
-  pointer-events: auto;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 11px;
 }
 
+/* Title and shape on one line, the height and hairline of every panel header. */
 .draft__head {
+  flex: none;
   display: flex;
-  justify-content: center;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding: 0 var(--s2) 0 var(--s3);
+  border-bottom: 1px solid var(--separator);
+}
+.segmented.draft__shape {
+  padding: 1px;
+  border-radius: 3px;
+}
+.segmented.draft__shape .btn {
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 2px;
+  font-size: 11px;
+}
+.segmented.draft__shape .btn[aria-pressed='true'] {
+  font-weight: 400;
 }
 
 .draft__empty {
   margin: 0;
+  padding: var(--s3);
   color: var(--text-secondary);
-  font-size: 12.5px;
-  text-align: center;
 }
 
 /* Node list: number, latitude, longitude, remove. One grid so every column lines up
    however many corners there are. */
 .draft__grid {
   display: grid;
-  grid-template-columns: 20px 1fr 1fr 22px;
-  gap: 5px var(--s1);
+  grid-template-columns: 16px 1fr 1fr 16px;
+  gap: 2px var(--s1);
   align-items: center;
-  /* Twelve corners is plenty to see at once; past that the list scrolls rather than the card
-     growing past the top bar. */
-  max-height: 268px;
+  padding: var(--s2) var(--s3) 0;
   overflow-y: auto;
   /* Room for the scrollbar without the fields shifting when it appears. */
   scrollbar-gutter: stable;
 }
 
+/* Column labels, as a table header writes them. */
 .draft__col {
-  font-size: 10px;
-  font-weight: 590;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-tertiary);
-  /* Headers sit above the first field, left-aligned with it. */
-  padding-left: 2px;
+  padding-left: 1px;
 }
 
 /* The node's number: also the way to point at it, so it's a button, quiet until it is the one. */
 .draft__n {
-  height: 20px;
+  height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 9999px;
+  border-radius: 2px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font: inherit;
-  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  transition: background 0.14s ease, color 0.14s ease;
 }
 .draft__n:hover {
-  background: var(--bg-control);
   color: var(--text);
 }
 .draft__n--selected {
-  background: var(--accent);
-  color: #fff;
-  font-weight: 590;
+  background: var(--bg-selected);
+  color: var(--text);
 }
 
-.draft__deg {
+/* Doubled class: ui.css loads after this file, and its `.field` sizes would otherwise win. */
+.field.draft__deg {
   width: 100%;
   min-width: 0;
-  height: 25px;
-  padding: 0 6px;
-  font-size: 11.5px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 2px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The remove button only colours on hover: a column of red minus signs would read as a warning. */
-.draft__drop {
-  width: 22px;
-  height: 22px;
-  font-size: 14px;
+.btn.draft__drop {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 2px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--text-tertiary);
+  background: none;
 }
-.draft__drop:hover {
+.btn.draft__drop:hover {
   color: var(--red);
-  background: rgba(255, 69, 58, 0.12);
 }
 
-.draft__add {
+.btn.draft__add {
   justify-content: flex-start;
-  height: 24px;
-  padding-left: 2px;
-  font-size: 11.5px;
-  color: var(--accent);
+  height: 20px;
+  margin: 2px var(--s3) 0;
+  padding: 0 1px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  background: none;
 }
-.draft__add:hover {
-  color: var(--accent-hover);
+.btn.draft__add:hover {
+  color: var(--text);
 }
 
-/* One inline row, indented to start where the latitude column does. */
+/* One inline row, starting where the latitude column does. */
 .draft__radius {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  padding-left: 24px;
+  padding: var(--s2) var(--s3) 0 calc(var(--s3) + 20px);
 }
 .draft__radius .draft__col {
   padding: 0;
@@ -122,39 +130,45 @@
   flex: 1;
 }
 .draft__unit {
-  font-size: 11px;
   color: var(--text-tertiary);
 }
 
 .draft__foot {
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
-  padding-top: var(--s3);
+  gap: var(--s1);
+  margin-top: var(--s2);
+  padding: var(--s2) var(--s3);
   border-top: 1px solid var(--separator);
 }
 
 .draft__stats {
   margin: 0;
-  font-size: 11.5px;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .draft__hint {
   margin: 0;
-  font-size: 11.5px;
   color: var(--text-tertiary);
 }
 .draft__hint--error {
   color: var(--caution);
 }
 
+/* Small and to the right, as a tool panel's buttons are. */
 .draft__actions {
   display: flex;
-  gap: var(--s2);
+  justify-content: flex-end;
+  gap: var(--s1);
+  margin-top: var(--s1);
 }
 .draft__actions .btn {
-  flex: 1;
+  height: 20px;
+  padding: 0 10px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 400;
 }
 .draft__actions .btn:disabled {
   opacity: 0.4;

@@ -54,7 +54,7 @@ function DegreeField({
   }
   return (
     <input
-      className="field draft__deg mono"
+      className="field draft__deg"
       aria-label={label}
       inputMode="decimal"
       value={text}
@@ -84,7 +84,7 @@ function DegreeField({
 
 /**
  * The draft being drawn, by the numbers: every node's exact coordinates, what the shape measures,
- * and the two ways out. It sits over the map while drawing and nowhere else.
+ * and the two ways out. It takes the right panel while drawing, and the zone's details take it after.
  *
  * Deliberately a view of `DraftState` only: it holds no copy of the shape, so a corner clicked on
  * the map and one typed here are the same edit through the same validation.
@@ -106,7 +106,8 @@ export default function ZoneDraftPanel({
   return (
     <section className="draft" aria-label="Zone draft">
       <header className="draft__head">
-        <div className="segmented" role="group" aria-label="Zone shape">
+        <span className="section-label">New zone</span>
+        <div className="segmented draft__shape" role="group" aria-label="Zone shape">
           <button className="btn" aria-pressed={shape === 'polygon'} onClick={() => onShape('polygon')}>
             Polygon
           </button>
@@ -157,7 +158,7 @@ export default function ZoneDraftPanel({
       )}
 
       <footer className="draft__foot">
-        <p className="draft__stats mono">
+        <p className="draft__stats">
           {shape === 'circle'
             ? draft.radiusM
               ? `${km2(draft.areaM2)} · ${km(draft.perimeterM)} around`
@@ -173,10 +174,10 @@ export default function ZoneDraftPanel({
           <p className={`draft__hint${draft.status.error ? ' draft__hint--error' : ''}`}>{draft.status.text}</p>
         )}
         <div className="draft__actions">
-          <button className="btn" onClick={onCancel}>
+          <button className="btn" title="Cancel (Esc)" onClick={onCancel}>
             Cancel
           </button>
-          <button className="btn btn--primary" disabled={!draft.canFinish} onClick={onFinish}>
+          <button className="btn btn--primary" title="Finish (Enter)" disabled={!draft.canFinish} onClick={onFinish}>
             Finish
           </button>
         </div>
@@ -244,7 +245,7 @@ function RadiusField({ value, onCommit }: { value: number | null; onCommit: (m: 
   }
   return (
     <input
-      className="field draft__deg mono"
+      className="field draft__deg"
       aria-label="Radius in metres"
       inputMode="numeric"
       value={text}

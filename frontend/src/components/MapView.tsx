@@ -86,7 +86,6 @@ import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
 import { ZoneLineMaterialProperty } from '../map/zoneLine'
-import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
 import { ALERT_COLOR, DISPOSITION_COLOR, OFFLINE_COLOR } from '../lib/tokens'
 import './MapView.css'
@@ -95,6 +94,8 @@ export interface MapHandle {
   zoomIn: () => void
   zoomOut: () => void
   reset: () => void
+  /** The zone being drawn, for the draft panel's edits: the same drawer a click on the map edits. */
+  drawer: () => ZoneDrawer | null
 }
 
 interface Props {
@@ -119,7 +120,8 @@ interface Props {
   onPickObjective: (lat: number, lon: number) => void
   /** While set, clicks draw a zone of this shape instead of selecting. */
   drawing: DrawShape | null
-  onDrawShape: (shape: DrawShape) => void
+  /** The draft as it changes while a zone is drawn, null when none is: App shows it in the right panel. */
+  onDraft: (draft: DraftState | null) => void
   onDrawn: (shape: ZoneShape) => void
   onCancelDraw: () => void
   mapStyle: MapStyle
@@ -236,7 +238,7 @@ export default function MapView({
   pickPrompt,
   onPickObjective,
   drawing,
-  onDrawShape,
+  onDraft,
   onDrawn,
   onCancelDraw,
   mapStyle,
@@ -283,6 +285,7 @@ export default function MapView({
     zoomIn: () => viewerRef.current?.camera.zoomIn(viewerRef.current.camera.positionCartographic.height * 0.4),
     zoomOut: () => viewerRef.current?.camera.zoomOut(viewerRef.current.camera.positionCartographic.height * 0.6),
     reset: () => viewerRef.current?.camera.flyTo({ ...HOME_VIEW, duration: 1.2 }),
+    drawer: () => drawer.current,
   }))
 
   useEffect(() => {
@@ -1826,6 +1829,8 @@ export default function MapView({
     viewer.scene.requestRender()
   }, [trail])
 
+  useEffect(() => onDraft(drawing ? draft : null), [drawing, draft, onDraft])
+
   // Start or end drawing with the mode; switching shape starts the draft over.
   useEffect(() => {
     if (drawing) drawer.current?.start(drawing)
@@ -1895,21 +1900,6 @@ export default function MapView({
           <p className="map__hint">{pickPrompt} · Esc to cancel</p>
         ))}
       {!picking && pickPrompt && <p className="map__hint">{pickPrompt} · Esc to cancel</p>}
-      {/* Drawing a zone: the draft's own panel carries the shape picker, the coordinates and the
-          hint, so there is nothing left for the hint pill to say. */}
-      {drawing && draft && (
-        <ZoneDraftPanel
-          draft={draft}
-          onShape={onDrawShape}
-          onSetNode={(i, lat, lon) => drawer.current?.setNode(i, lat, lon)}
-          onInsertAfter={(i) => drawer.current?.insertNodeAfter(i)}
-          onRemove={(i) => drawer.current?.removeNode(i)}
-          onSelect={(i) => drawer.current?.select(i)}
-          onSetRadius={(m) => drawer.current?.setRadius(m)}
-          onFinish={() => drawer.current?.finish()}
-          onCancel={onCancelDraw}
-        />
-      )}
     </div>
   )
 }
