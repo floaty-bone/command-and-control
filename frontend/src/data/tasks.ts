@@ -205,7 +205,9 @@ export const isActive = (t: Task) => t.status === 'created' || t.status === 'sen
 /** Where an order sends its asset, or null if it doesn't send it anywhere (an orbit is a ring, not a place). */
 export function destination(spec: TaskSpec, tracks: Track[] = []): LatLon | null {
   if (spec.type === 'moveTo') return spec.point
-  if (spec.type === 'investigate' || spec.type === 'engage') return tracks.find((t) => t.id === spec.trackId) ?? null
+  // Aimed at a track since merged into another, it follows the merged track.
+  if (spec.type === 'investigate' || spec.type === 'engage')
+    return tracks.find((t) => t.id === spec.trackId || t.members?.some((m) => m.id === spec.trackId)) ?? null
   if (spec.type === 'returnToBase') return BASE
   return null
 }

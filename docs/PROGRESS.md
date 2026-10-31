@@ -261,8 +261,8 @@ scorecard update (`603e265`).
 - **Fixed (item 5 step 3): every track read "50 s ago" and stale.** The sim set its epoch when the process started
   and began ticking only once it reached the node, so the time `npm run dev` spent building the node became a
   permanent lag behind the node's clock. The epoch is now set on connecting.
-- **A task aimed at a track that is later merged away** keeps the secondary's id; the map draws its line only while
-  that id is on screen, so the line goes with the merge. The order itself still runs.
+- **A task aimed at a track that is later merged away** keeps the secondary's id; its line on the map follows the
+  merged track (`destination` looks through `members`).
 
 - **Fixed: a node would die at start with nothing logged** (ops-1, in about one run in five, 1–3 s after asset-1
   joined; `npm run dev` then stopped every node). A data race in Zenoh's TLS link, `zenoh-link-tls` 1.10.1: it let
