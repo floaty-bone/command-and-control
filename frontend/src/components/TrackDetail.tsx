@@ -24,13 +24,17 @@ interface Props {
   onMerge: (otherId: string) => void
   /** Take a merged track back out of this one. */
   onSplit: (memberId: string) => void
+  /** The track this one is probably the same as, if any, and taking that suggestion. */
+  suggested: Track | null
+  onAcceptSuggestion: () => void
   /** Send this asset to investigate or engage the track. */
   onOrder: (type: 'investigate' | 'engage', assetId: string) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onSplit, onOrder }: Props) {
-  const nearby = mergeCandidates(t, tracks)
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder }: Props) {
+  // The suggestion has its own button above; it isn't offered twice.
+  const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
   // The assets that could go and look, nearest first.
   const nearest = (can: typeof canInvestigate) =>
     assets
@@ -88,6 +92,19 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         ))}
       </dl>
       <div className="inspector__actions inspector__actions--stacked">
+        {suggested && (
+          <div className="suggestion">
+            <span className="suggestion__text">
+              Probably the same as <strong>{suggested.name}</strong>
+              <span className="mono suggestion__meta">
+                {distanceText(metresBetween(t.lat, t.lon, suggested.lat, suggested.lon))} apart
+              </span>
+            </span>
+            <button className="btn btn--primary" onClick={onAcceptSuggestion}>
+              Merge
+            </button>
+          </div>
+        )}
         <span className="section-label">Classify</span>
         <div className="segmented segmented--fill" role="group" aria-label="Classify track">
           {CLASSIFY_OPTIONS.map((d) => (

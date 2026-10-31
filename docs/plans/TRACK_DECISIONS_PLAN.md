@@ -122,13 +122,25 @@ split track can still be merged again by hand; only suggestions (step 5) leave t
 3 s ago Split"; Split on ops-2 brought TRK-002 back on both lists, ops-1's TRK-010 lost its Includes section, and
 TRK-002's own panel offered Merge with again. Screenshot of the section looked right.
 
-### Step 5 — Suggested merges
+### Step 5 — Suggested merges ✅
 
 - Two tracks of the same kind within 150 m, heading within 30° of each other, for 5 s or more: the newer track's
   panel says "Probably the same as TRK-004" with a Merge button, and its list row gets a quiet hint.
 - Never for a pair an operator has split.
 
 *Done when:* a contact both pictures see is suggested within a few seconds, and after a split it isn't again.
+
+*As built:* `looksSame` and `suggestMerges` in `data/tracks.ts` (same platform, neither from outside, both fresh,
+within 150 m, headings within 30° unless both are standing still, never a split pair), held for 5 s by
+`useMergeSuggestions`, which keeps when each pair started looking alike in state. The row's second line becomes
+"Same as TRK-012?" in the accent; the panel opens with a tinted box, "Probably the same as TRK-012 · 50 m apart", and
+a Merge button, and that track leaves the Merge with list below it so it isn't offered twice. Taking it merges the
+newer track into the older and keeps the older selected.
+
+*Verified:* in a headless browser, TRK-013 (ECHO-5's) read "Same as TRK-012?" 74 s into a fresh run, when the two
+pictures first held the same vehicle; the panel offered the merge at 50 m; Merge left TRK-012 selected, listed alone,
+including TRK-013. After Split, 12 s on, both rows read "Vehicle · Unknown" and neither panel offered it again.
+Screenshots of the list and panel looked right.
 
 ### Step 6 — Search and filter
 

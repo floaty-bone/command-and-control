@@ -84,3 +84,10 @@
 .row--selected .flag-mark--threat {
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
 }
+/* A track that is probably another one: said in place of its kind, in the accent, until merged or apart. */
+.row__meta--hint {
+  color: var(--accent-hover);
+}
+.row--selected .row__meta--hint {
+  color: #fff;
+}

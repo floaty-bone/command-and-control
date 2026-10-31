@@ -261,3 +261,48 @@ export const mergeCandidates = (t: Track, tracks: Track[]) =>
 
 /** Metres, the way a list row says them: "40 m", "1.2 km". */
 export const distanceText = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`)
+
+/** Two tracks this close, of one kind and going the same way, are probably one thing… */
+export const SUGGEST_RANGE_M = 150
+const SUGGEST_HEADING_DEG = 30
+/** …once they have stayed that way this long, so contacts crossing paths aren't offered. */
+export const SUGGEST_AFTER_S = 5
+
+/** Whether two tracks look like one thing right now. Never a pair an operator has split. */
+export function looksSame(a: Track, b: Track, time: number) {
+  if (a.platform !== b.platform || a.source || b.source) return false
+  if (a.decorrelatedFrom === b.id || b.decorrelatedFrom === a.id) return false
+  if (isStale(a, time) || isStale(b, time)) return false
+  if (metresBetween(a.lat, a.lon, b.lat, b.lon) > SUGGEST_RANGE_M) return false
+  // A contact standing still has no heading worth comparing.
+  if (a.speed < 1 && b.speed < 1) return true
+  return Math.abs(((a.heading - b.heading + 540) % 360) - 180) <= SUGGEST_HEADING_DEG
+}
+
+/**
+ * The merges worth suggesting: for each track, the one it has looked the same as for
+ * `SUGGEST_AFTER_S` (the nearest, if several). `since` holds when each pair started looking alike,
+ * from the last call; the new one comes back with the answer.
+ */
+export function suggestMerges(tracks: Track[], time: number, since: Map<string, number>) {
+  const next = new Map<string, number>()
+  const byTrack = new Map<string, { track: Track; m: number }>()
+  const offer = (from: Track, to: Track, m: number) => {
+    const held = byTrack.get(from.id)
+    if (!held || m < held.m) byTrack.set(from.id, { track: to, m })
+  }
+  for (let i = 0; i < tracks.length; i++) {
+    for (let j = i + 1; j < tracks.length; j++) {
+      const [a, b] = [tracks[i], tracks[j]]
+      if (!looksSame(a, b, time)) continue
+      const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`
+      const start = since.get(key) ?? time
+      next.set(key, start)
+      if (time - start < SUGGEST_AFTER_S) continue
+      const m = metresBetween(a.lat, a.lon, b.lat, b.lon)
+      offer(a, b, m)
+      offer(b, a, m)
+    }
+  }
+  return { byTrack: new Map([...byTrack].map(([id, s]) => [id, s.track])), since: next }
+}

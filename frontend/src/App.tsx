@@ -19,6 +19,7 @@ import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
 import { useNodePicture } from './lib/useNodePicture'
 import { useTrail } from './lib/useTrail'
+import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, THREAT_PATH, zoneToEntity } from './proto/convert'
@@ -39,6 +40,7 @@ export default function App() {
   const { time, assets, tasks, tracks: sensed, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
   // Merged tracks shown as one: everything on screen works from this.
   const tracks = useMemo(() => fuse(sensed), [sensed])
+  const suggestions = useMergeSuggestions(tracks, time)
   // The node's own refusal of a request (role, validation), until the next selection.
   const [notice, setNotice] = useState<string | null>(null)
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
@@ -144,6 +146,19 @@ export default function App() {
         },
       }),
     [act],
+  )
+
+  // Taking a suggested merge: the newer track joins the older, whose name the operator already knows,
+  // and the older stays selected.
+  const acceptSuggestion = useCallback(
+    (trackId: string) => {
+      const [a, b] = [tracks.find((t) => t.id === trackId), suggestions.get(trackId)]
+      if (!a || !b) return
+      const [primary, secondary] = a.firstSeen <= b.firstSeen ? [a, b] : [b, a]
+      mergeTracks(primary.id, secondary.id)
+      setSelectedId(primary.id)
+    },
+    [tracks, suggestions, mergeTracks, setSelectedId],
   )
 
   // Issuing an order switches the rail to the tab that shows it running, so the operator sees
@@ -493,6 +508,7 @@ export default function App() {
             assets={assets}
             tasks={tasks}
             tracks={tracks}
+            suggestions={suggestions}
             zones={zones}
             alerts={alerts}
             time={time}
@@ -533,6 +549,8 @@ export default function App() {
               tracks={tracks}
               onMerge={(otherId) => mergeTracks(selectedTrack.id, otherId)}
               onSplit={(memberId) => splitTrack(selectedTrack.id, memberId)}
+              suggested={suggestions.get(selectedTrack.id) ?? null}
+              onAcceptSuggestion={() => acceptSuggestion(selectedTrack.id)}
               onOrder={orderOnSelectedTrack}
             />
           ) : (

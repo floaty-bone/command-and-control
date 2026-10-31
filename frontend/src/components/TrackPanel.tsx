@@ -6,6 +6,8 @@ import { DISPOSITION_VAR } from '../lib/tokens'
 
 interface Props {
   tracks: Track[]
+  /** For each track, the one it is probably the same as: a quiet hint on its row. */
+  suggestions: Map<string, Track>
   /** Simulation clock, for how long ago each track was last seen. */
   time: number
   selectedId: string | null
@@ -14,7 +16,7 @@ interface Props {
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
 }
 
-export default function TrackPanel({ tracks, time, selectedId, onSelect, onMenu }: Props) {
+export default function TrackPanel({ tracks, suggestions, time, selectedId, onSelect, onMenu }: Props) {
   if (!tracks.length) {
     return <p className="sidebar__empty">Nothing sensed yet.</p>
   }
@@ -36,10 +38,14 @@ export default function TrackPanel({ tracks, time, selectedId, onSelect, onMenu 
               {t.threat && <span className="flag-mark flag-mark--threat" title="Threat" />}
               {t.highValue && <span className="flag-mark flag-mark--hvt" title="High value">★</span>}
             </span>
-            <span className="row__meta">
-              {PLATFORM_LABEL[t.platform]} · {DISPOSITION_LABEL[t.disposition]}
-              {t.source && ` · ${t.source}`}
-            </span>
+            {suggestions.has(t.id) ? (
+              <span className="row__meta row__meta--hint">Same as {suggestions.get(t.id)?.name}?</span>
+            ) : (
+              <span className="row__meta">
+                {PLATFORM_LABEL[t.platform]} · {DISPOSITION_LABEL[t.disposition]}
+                {t.source && ` · ${t.source}`}
+              </span>
+            )}
           </span>
           <span className="mono row__value">{ago(time, t.lastSeen)}</span>
         </button>

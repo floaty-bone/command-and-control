@@ -17,6 +17,8 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  /** For each track, the one it is probably the same as. */
+  suggestions: Map<string, Track>
   zones: Zone[]
   alerts: Alert[]
   /** Simulation clock, for track ages. */
@@ -42,6 +44,7 @@ export default function Sidebar({
   assets,
   tasks,
   tracks,
+  suggestions,
   zones,
   alerts,
   time,
@@ -78,7 +81,7 @@ export default function Sidebar({
         )}
       </div>
       {tab === 'assets' && <AssetPanel assets={assets} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
-      {tab === 'tracks' && <TrackPanel tracks={tracks} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
+      {tab === 'tracks' && <TrackPanel tracks={tracks} suggestions={suggestions} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
       {tab === 'zones' && (
         <ZonePanel
           zones={zones}
