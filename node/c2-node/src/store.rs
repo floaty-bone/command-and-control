@@ -11,7 +11,8 @@ use prost_types::Timestamp;
 
 use crate::hlc;
 use crate::pb::{
-    ConnectionStatus, Entity, Health, HealthStatus, Hlc, Override, Overrides, Provenance, Template,
+    ConnectionStatus, Entity, Health, HealthStatus, Hlc, Override, Overrides, Provenance, StreamStatus,
+    Template,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +167,11 @@ impl Store {
         health.set_connection_status(status);
         if offline {
             health.set_status(HealthStatus::Offline);
+            // Nothing from its cameras reaches us either: inactive until it reports again and says otherwise.
+            let sensors = held.sensors.iter_mut().flat_map(|s| s.sensors.iter_mut());
+            for video in sensors.filter_map(|s| s.video.as_mut()) {
+                video.set_status(StreamStatus::Inactive);
+            }
         }
         let held = held.clone();
         Some(Change {
@@ -749,14 +755,25 @@ mod tests {
                 status: HealthStatus::Healthy as i32,
                 ..Default::default()
             });
+            e.sensors = Some(crate::pb::Sensors {
+                sensors: vec![crate::pb::Sensor {
+                    video: Some(crate::pb::VideoStream {
+                        url: "http://media/A-1/whep".into(),
+                        status: StreamStatus::Live as i32,
+                    }),
+                    ..Default::default()
+                }],
+            });
             e
         };
+        let video = |e: &Entity| e.sensors.as_ref().unwrap().sensors[0].video.as_ref().unwrap().status();
         let mut s = Store::new();
         s.publish("sim", asset(5), at(5)).unwrap();
         assert_eq!(s.silent_assets(10), ["a1"]);
         assert!(s.silent_assets(5).is_empty());
 
         let change = s.set_connection("a1", ConnectionStatus::Offline).unwrap();
+        assert_eq!(video(&change.entity), StreamStatus::Inactive);
         let health = change.entity.health.unwrap();
         assert_eq!(health.connection_status(), ConnectionStatus::Offline);
         assert_eq!(health.status(), HealthStatus::Offline);
@@ -770,6 +787,7 @@ mod tests {
 
         // The owner's next publish, newer than the stamp, is accepted and online again.
         s.publish("sim", asset(6), at(6)).unwrap();
+        assert_eq!(video(&s.get("a1").unwrap()), StreamStatus::Live);
         let back = s.get("a1").unwrap().health.unwrap();
         assert_eq!(back.connection_status(), ConnectionStatus::Online);
         assert_eq!(back.status(), HealthStatus::Healthy);

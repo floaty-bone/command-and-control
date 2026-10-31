@@ -75,7 +75,7 @@ export default function VideoTile({ video, name }: Props) {
 
   // Off is the asset's word, so it wins over whatever the last connection did.
   const shown = !video.live ? 'off' : stream ? view : view === 'lost' ? 'lost' : 'connecting'
-  const label = { connecting: 'Connecting…', playing: 'Live', lost: 'No signal', off: 'Camera off' }[shown]
+  const label = { connecting: 'Connecting…', playing: 'Live', lost: 'No video', off: 'Camera off' }[shown]
 
   return (
     <>

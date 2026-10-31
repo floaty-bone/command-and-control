@@ -120,12 +120,23 @@ stream; Escape or a click puts it back.
 whose time advanced 2 s every 2 s; enlarged it played too, and Escape closed it; DELTA-4's played the same way.
 Screenshots of the tile and the enlarged view looked right after moving the pill off the burned-in callsign.
 
-### Step 5 — When the picture goes
+### Step 5 — When the picture goes ✅
 
 - The stream goes inactive when the camera is off (the asset's link timed out); the tile says so and reconnects on
   its own when it comes back. No ffmpeg or MediaMTX: "No video", and nothing else breaks.
 
 *Done when:* an asset going quiet turns its tile to "Off", and it comes back by itself.
+
+*As built:* the sim stops publishing an asset that goes quiet, so its last word was still "live". The node, which
+already marks such an asset offline (`Store::set_connection`), now also marks its cameras' streams inactive; the
+asset's next publish says what they are again. The tile follows the stream's status: "Camera off" with the
+connection closed, and a fresh connection when it is live again. Any failure to get a picture (no media server, no
+ffmpeg, a dropped session) reads "No video" and is retried every 5 s.
+
+*Verified:* the store test now checks the stream goes inactive with the link and live again on the next publish. In
+a fresh run, FOXTROT-6's tile read Live from 2 s, "Camera off" at 146 s with the panel saying Offline, and Live again
+at 209 s by itself. With MediaMTX stopped, ALPHA-1's tile read "No video" within 2 s, and went Live 15 s after
+MediaMTX was started again, without touching the page.
 
 ### Step 6 — A real camera, documented
 
