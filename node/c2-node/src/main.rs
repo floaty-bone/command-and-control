@@ -252,6 +252,7 @@ async fn main() -> std::io::Result<()> {
         c2_node::mcu::link::spawn(node.clone(), endpoint, commands);
     }
     node::spawn_expiry(node.clone());
+    node::spawn_delivery(node.clone());
     node::spawn_link_watch(node.clone(), node::LINK_TIMEOUT);
     let mesh = MeshConfig {
         group: args.group,

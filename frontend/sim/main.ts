@@ -139,9 +139,10 @@ client.onTask = (type, pb) => {
   const held = world.tasks.find((x) => x.id === t.id)
 
   if (!held) {
-    // A new order for one of ours.
+    // A new order for one of ours, once it has reached the asset: at once if it was in contact,
+    // or when the node delivers it after the asset is heard again.
     const ours = world.assets.some((a) => a.id === t.assetId)
-    if (type === EventType.CREATED && pb.status === PbTaskStatus.CREATED && ours) {
+    if (pb.status === PbTaskStatus.CREATED && !t.pending && ours) {
       world = adoptTask(world, t)
       versions.set(t.id, Number(pb.statusVersion))
       // The node's view of it is "created"; if the asset refused, that differs and goes out.

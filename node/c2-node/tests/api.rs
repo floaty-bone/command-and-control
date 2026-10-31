@@ -205,6 +205,8 @@ async fn orders_reach_the_agent_and_stale_updates_are_refused() {
 
     let id = op
         .request(Body::CreateTask(CreateTask {
+        task_id: String::new(),
+        deliver_before: None,
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -258,6 +260,8 @@ async fn workloads_cannot_give_orders_or_acknowledge() {
     let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
     let order = sim
         .request(Body::CreateTask(CreateTask {
+        task_id: String::new(),
+        deliver_before: None,
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))

@@ -220,6 +220,8 @@ async fn in_a_contingency_only_resume_gets_through() {
     assert_eq!(why, "Contingency active: resume first");
     // Nor does an order.
     let order = Request::CreateTask(c2_node::pb::CreateTask {
+        task_id: String::new(),
+        deliver_before: None,
         assignee_id: "a2".into(),
         spec: Some(c2_node::pb::TaskSpec {
             spec: Some(c2_node::pb::task_spec::Spec::ReturnToBase(Default::default())),

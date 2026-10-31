@@ -540,7 +540,7 @@ impl Mesh {
         owner: &str,
         body: Request,
     ) -> Result<server_message::Body, String> {
-        let unreachable = || format!("{home} is unreachable");
+        let unreachable = || crate::node::unreachable(home);
         let known_down = {
             let peers = self.peers.lock().await;
             peers.get(home).is_none_or(|p| !p.up)

@@ -324,6 +324,12 @@ impl Writer<'_> {
         self.put_ordered("tasks", &t.task_id, t.encode_to_vec())
     }
 
+    pub fn delete_task(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
     pub fn delete_alert(&self, id: &str) -> Result<()> {
         self.0
             .execute("DELETE FROM alerts WHERE id = ?1", params![id])?;

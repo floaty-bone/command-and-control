@@ -19,10 +19,10 @@ use crate::history::Recorder;
 use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
-    Alert, ClientRole, ConnectionStatus, Entity, HistoryReply, Hlc, LinkImpairment, LinkStatus,
-    NodeLink, PeerCorrection, PeerDelete, PeerEntity, Provenance, QueryHistory, RecordKind,
-    SignedRevocations, Template, ZoneDoc, client_message::Body as Request,
-    peer_message::Body as PeerBody,
+    Alert, ClientRole, ConnectionStatus, CreateTask, DeliveryState, Entity, HistoryReply, Hlc,
+    LinkImpairment, LinkStatus, NodeLink, PeerCorrection, PeerDelete, PeerEntity, Provenance,
+    QueryHistory, RecordKind, SignedRevocations, Task, TaskErrorCode, TaskStatus, Template,
+    ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody,
 };
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
@@ -30,6 +30,17 @@ use crate::zones::{self, Zones};
 
 /// How far a client may fall behind before it is cut off and must resubscribe.
 pub const EVENT_CAPACITY: usize = 4096;
+
+/// An asset heard from within this long has a new order at once; any other waits for it.
+const IN_CONTACT_MS: i64 = 5_000;
+
+/// Between a node's id and a number: the id of an order it holds for an unreachable node.
+const HELD: char = '~';
+
+/// Why a request for another node failed without reaching it.
+pub fn unreachable(home: &str) -> String {
+    format!("{home} is unreachable")
+}
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -237,10 +248,22 @@ impl Node {
             let home = self.state.lock().await.home_of(&self.node_id, &body);
             if let Some(home) = home {
                 let Some(mesh) = self.mesh.get() else {
-                    return Err(format!("{home} is unreachable"));
+                    return Err(unreachable(&home));
                 };
-                let owner = owner_key(&self.node_id, owner);
-                return mesh.command(&home, &owner, body).await;
+                // An order that can't get through now is held here and resent, not refused.
+                let order = match &body {
+                    Request::CreateTask(c) => Some(c.clone()),
+                    _ => None,
+                };
+                let result = mesh
+                    .command(&home, &owner_key(&self.node_id, owner), body)
+                    .await;
+                return match (result, order) {
+                    (Err(why), Some(order)) if why == unreachable(&home) => {
+                        self.hold_order(owner, order).await
+                    }
+                    (result, _) => result,
+                };
             }
         }
         self.apply_here(role, owner, body).await
@@ -350,10 +373,17 @@ impl Node {
     ) -> Result<String, String> {
         let mut st = self.state.lock().await;
         let done = st.handle(role, owner, body)?;
+        let id = done.id.clone();
+        self.announce(&mut st, done);
+        Ok(id)
+    }
+
+    /// Writes what a change did, tells clients, and sends the mesh what it owes it.
+    fn announce(&self, st: &mut State, done: Outcome) {
         st.persist(&done);
         for mut event in done.events {
             if let Event::Link(status) = &mut event {
-                *status = self.link_status(&st);
+                *status = self.link_status(st);
             }
             // No receivers is fine.
             let _ = self.events.send(Arc::new(event));
@@ -361,7 +391,125 @@ impl Node {
         for body in std::mem::take(&mut st.outbound) {
             let _ = self.replicate.send(Arc::new(body));
         }
-        Ok(done.id)
+    }
+
+    /// Keeps an order whose asset's node can't be reached, under an id of this node's making, for
+    /// `spawn_delivery` to resend. Only this node shows it until the asset's node has it.
+    async fn hold_order(&self, owner: &str, order: CreateTask) -> Result<String, String> {
+        let spec = order.spec.ok_or("no order")?;
+        let mut st = self.state.lock().await;
+        let now = Node::now_ms();
+        let mut n = now;
+        let id = loop {
+            let id = format!("{}{HELD}{n}", self.node_id);
+            if st.tasks.get(&id).is_none() {
+                break id;
+            }
+            n += 1;
+        };
+        let deliver_before = order
+            .deliver_before
+            .as_ref()
+            .map(tasks::ms)
+            .unwrap_or_else(|| now + tasks::delivery_window(&spec).as_millis() as i64);
+        let task = Task {
+            task_id: id.clone(),
+            assignee_id: order.assignee_id,
+            spec: Some(spec),
+            status: TaskStatus::Created as i32,
+            status_version: 0,
+            provenance: Some(provenance(&mut st.clock, owner)),
+            create_time: Some(tasks::timestamp(now)),
+            deliver_before: Some(tasks::timestamp(deliver_before)),
+            delivery_state: DeliveryState::Pending as i32,
+            ..Default::default()
+        };
+        let change = st.tasks.hold(task);
+        self.announce(&mut st, Outcome::new(id.clone(), vec![Event::Task(change)]));
+        Ok(id)
+    }
+
+    /// Ends orders that missed their delivery deadline, forgets long-finished ones, and resends
+    /// the orders this node holds for nodes it couldn't reach.
+    pub async fn deliver_waiting(&self) {
+        let now = Node::now_ms();
+        let resend = {
+            let mut st = self.state.lock().await;
+            let me = self.node_id.as_str();
+            // Due here: orders for this node's own assets, and those it holds for unreachable nodes.
+            let due = st.tasks.waiting(|t| {
+                st.entity_home(me, &t.assignee_id).is_none() || st.held_here(&t.task_id)
+            });
+            let mut events = Vec::new();
+            let mut resend = Vec::new();
+            for task in due {
+                let held = st.held_here(&task.task_id);
+                let late = task
+                    .deliver_before
+                    .as_ref()
+                    .is_some_and(|t| tasks::ms(t) < now);
+                if late {
+                    let why = match held {
+                        true => "Not delivered: the asset's node was out of reach".to_string(),
+                        false => "Not delivered: no contact with the asset".to_string(),
+                    };
+                    if let Some(change) =
+                        st.tasks
+                            .undelivered(&task.task_id, TaskErrorCode::Timeout, why)
+                    {
+                        if !held {
+                            st.share_tasks([&change.task]);
+                        }
+                        events.push(Event::Task(change));
+                    }
+                } else if held && let Some(home) = st.entity_home(me, &task.assignee_id) {
+                    resend.push((home, task));
+                }
+            }
+            let gone = st
+                .tasks
+                .drop_finished(now, now - tasks::RETENTION.as_millis() as i64);
+            if !gone.is_empty()
+                && let Err(e) = st
+                    .db
+                    .batch(|w| gone.iter().try_for_each(|id| w.delete_task(id)))
+            {
+                tracing::error!(error = %e, "could not forget finished tasks");
+            }
+            if !events.is_empty() {
+                self.announce(&mut st, Outcome::new("", events));
+            }
+            resend
+        };
+        let Some(mesh) = self.mesh.get() else { return };
+        for (home, task) in resend {
+            let by = task.provenance.clone().unwrap_or_default();
+            let order = CreateTask {
+                assignee_id: task.assignee_id.clone(),
+                spec: task.spec.clone(),
+                task_id: task.task_id.clone(),
+                deliver_before: task.deliver_before,
+            };
+            let owner = owner_key(&self.node_id, &by.integration_name);
+            match mesh
+                .command(&home, &owner, Request::CreateTask(order))
+                .await
+            {
+                // The asset's node has it; its copy, at a higher version, replaces this one.
+                Ok(_) => {}
+                Err(why) if why == unreachable(&home) => {}
+                // It got there and was refused, such as for a contingency the asset is flying.
+                Err(why) => {
+                    let mut st = self.state.lock().await;
+                    if let Some(change) =
+                        st.tasks
+                            .undelivered(&task.task_id, TaskErrorCode::Rejected, why)
+                    {
+                        self.announce(&mut st, Outcome::new("", vec![Event::Task(change)]));
+                    }
+                }
+            }
+        }
     }
 
     /// Applies a record from the mesh, owned by `home` (the sender, or the node it was passed on
@@ -441,7 +589,12 @@ impl Node {
                 }),
             });
         }
-        for task in st.tasks.all() {
+        for task in st
+            .tasks
+            .all()
+            .into_iter()
+            .filter(|t| !st.held_here(&t.task_id))
+        {
             out.push(Record {
                 kind: RecordKind::Task,
                 id: task.task_id.clone(),
@@ -612,7 +765,12 @@ impl State {
                     .publish(owner, entity, now)
                     .map_err(|e| e.to_string())?;
                 self.share_entity(owner, &change);
-                Ok(Outcome::new(id, vec![Event::Entity(change)]))
+                let mut events = vec![Event::Entity(change)];
+                // Heard from: the orders that were waiting for it reach it now.
+                let delivered = self.tasks.deliver(&id);
+                self.share_tasks(delivered.iter().map(|c| &c.task));
+                events.extend(delivered.into_iter().map(Event::Task));
+                Ok(Outcome::new(id, events))
             }
             Request::SendSetpoint(s) => {
                 if operator {
@@ -692,15 +850,22 @@ impl State {
                     return Err("Contingency active: resume first".into());
                 }
                 let by = provenance(&mut self.clock, owner);
+                let now = Node::now_ms();
+                let window = tasks::delivery_window(&spec).as_millis() as i64;
+                // An asset heard from just now has it at once; any other waits until it is heard.
+                let order = tasks::NewOrder {
+                    id: c.task_id.clone(),
+                    now_ms: now,
+                    deliver_before_ms: c.deliver_before.as_ref().map_or(now + window, tasks::ms),
+                    delivered: self.store.heard_since(&c.assignee_id, now - IN_CONTACT_MS),
+                };
                 let changes = self
                     .tasks
-                    .create(&c.assignee_id, spec, by)
+                    .create(&c.assignee_id, spec, by, order)
                     .map_err(|e| e.to_string())?;
                 self.share_tasks(changes.iter().map(|c| &c.task));
-                let id = changes
-                    .last()
-                    .map(|c| c.task.task_id.clone())
-                    .unwrap_or_default();
+                // A resend of an order already here changes nothing, and answers with its id.
+                let id = changes.last().map_or(c.task_id, |c| c.task.task_id.clone());
                 Ok(Outcome::new(
                     id,
                     changes.into_iter().map(Event::Task).collect(),
@@ -710,8 +875,11 @@ impl State {
                 if !operator {
                     return Err(denied());
                 }
+                let held = self.held_here(&c.task_id);
                 let change = self.tasks.cancel(&c.task_id).map_err(|e| e.to_string())?;
-                self.share_tasks([&change.task]);
+                if !held {
+                    self.share_tasks([&change.task]);
+                }
                 Ok(Outcome::new(c.task_id, vec![Event::Task(change)]))
             }
             Request::UpdateTask(u) => {
@@ -913,11 +1081,24 @@ impl State {
         self.entity_home(node_id, &task.assignee_id)
     }
 
+    /// Whether this node holds the order for an asset node it couldn't reach, and that node
+    /// hasn't taken it yet. Such an order is this node's alone: never shared or passed on.
+    fn held_here(&self, task_id: &str) -> bool {
+        task_id
+            .strip_prefix(self.clock.node_id())
+            .is_some_and(|rest| rest.starts_with(HELD))
+            && !self.homes.contains_key(task_id)
+    }
+
     /// Where a request must be carried out, if not on this node.
     fn home_of(&self, node_id: &str, body: &Request) -> Option<String> {
         match body {
             Request::CreateTask(c) => self.entity_home(node_id, &c.assignee_id),
             Request::CancelTask(c) => {
+                // One held here never left: stopping it is this node's business.
+                if self.held_here(&c.task_id) {
+                    return None;
+                }
                 let task = self.tasks.get(&c.task_id)?;
                 self.task_home(node_id, task)
             }
@@ -977,6 +1158,17 @@ impl State {
                 };
                 if writer.is_some_and(|w| w != home) {
                     return Err("not the task's node");
+                }
+                // Already forgotten here, or about to be: a peer that hasn't caught up mustn't bring it back.
+                let cutoff = Node::now_ms() - tasks::RETENTION.as_millis() as i64;
+                if self.tasks.get(&id).is_none()
+                    && tasks::is_terminal(task.status())
+                    && task
+                        .create_time
+                        .as_ref()
+                        .is_some_and(|t| tasks::ms(t) < cutoff)
+                {
+                    return Err("finished long ago");
                 }
                 let change = self.tasks.mirror(task).ok_or("not newer")?;
                 self.homes.insert(id.clone(), home.to_string());
@@ -1206,6 +1398,18 @@ pub fn spawn_expiry(node: Arc<Node>) {
             for event in events {
                 let _ = node.events.send(Arc::new(event));
             }
+        }
+    });
+}
+
+/// Every two seconds: orders past their delivery deadline end, held ones are resent, and finished
+/// ones past the retention are forgotten.
+pub fn spawn_delivery(node: Arc<Node>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tick.tick().await;
+            node.deliver_waiting().await;
         }
     });
 }

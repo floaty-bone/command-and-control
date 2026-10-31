@@ -8,7 +8,8 @@ use c2_node::hlc;
 use c2_node::pb::ClientRole::{Operator, Workload};
 use c2_node::pb::{AcknowledgeAlert, Alert, Disposition, MilView, OverrideEntity, PublishAlert};
 use c2_node::pb::{
-    Aliases, CancelTask, CreateTask, DeleteEntity, Entity, Hold, Ontology, PublishEntity, Task,
+    Aliases, CancelTask, CreateTask, DeleteEntity, DeliveryState, Entity, Hold, Ontology,
+    PublishEntity, Task,
     TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body, task_spec,
 };
 use c2_node::pb::{ClientMessage, PeerCommand, PublishRevocations, ServerMessage, server_message};
@@ -300,6 +301,8 @@ async fn a_peer_that_comes_up_late_is_sent_what_exists() {
 
 fn hold() -> Body {
     Body::CreateTask(CreateTask {
+        task_id: String::new(),
+        deliver_before: None,
         assignee_id: "alpha-1".into(),
         spec: Some(TaskSpec {
             spec: Some(task_spec::Spec::Hold(Hold {})),
@@ -751,11 +754,15 @@ async fn orders_go_to_the_assets_node_and_come_back_as_mirrors() {
     let flagged = async || task(&b, &id).await.unwrap().cancel_requested;
     assert!(eventually(5, flagged).await);
 
-    // With A gone, an order is refused at once rather than left hanging.
+    // With A gone, an order is held on B as pending, under B's own id, rather than refused.
     ma.close().await;
     assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
-    let refused = b.apply(Operator, "ops-1/browser", hold()).await;
-    assert_eq!(refused.unwrap_err(), "asset-1 is unreachable");
+    let held = b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
+    assert!(held.starts_with("ops-1~"));
+    let on_b = task(&b, &held).await.unwrap();
+    assert_eq!(on_b.delivery_state(), DeliveryState::Pending);
+    assert_eq!(on_b.status_version, 0);
+    assert!(task(&a, &held).await.is_none());
 }
 
 fn track(id: &str) -> Entity {
@@ -887,10 +894,11 @@ async fn a_cut_link_heals_and_a_slow_one_still_carries_orders() {
         .unwrap();
     assert!(eventually(3, async || a.state.lock().await.link.cut).await);
     assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
-    let refused = b.apply(Operator, "ops-1/browser", hold()).await;
-    assert_eq!(refused.unwrap_err(), "asset-1 is unreachable");
+    let held = b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
+    assert_eq!(task(&b, &held).await.unwrap().delivery_state(), DeliveryState::Pending);
+    assert!(task(&a, &held).await.is_none());
 
-    // Healed onto a 9.6 kbps radio: back up, and an order still goes through at once.
+    // Healed onto a 9.6 kbps radio: back up.
     let radio = LinkImpairment {
         rate_bytes_per_s: 1200,
         latency_ms: 150,
@@ -900,6 +908,14 @@ async fn a_cut_link_heals_and_a_slow_one_still_carries_orders() {
         .await
         .unwrap();
     assert!(eventually(10, async || peer_up(&b, "asset-1").await).await);
+
+    // The held order is resent and A takes it under the same id; its copy replaces B's.
+    b.deliver_waiting().await;
+    assert!(task(&a, &held).await.is_some());
+    let mirrored = async || task(&b, &held).await.is_some_and(|t| t.status_version >= 1);
+    assert!(eventually(10, mirrored).await);
+
+    // And a new order still goes through at once.
     let started = tokio::time::Instant::now();
     b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));

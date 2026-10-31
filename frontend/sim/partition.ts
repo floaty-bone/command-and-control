@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Disposition, EntitySchema, GeoDetailsSchema, Template, ZoneKind, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import type { Zone } from '../src/data/zones'
+import { DeliveryState } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { zoneToEntity } from '../src/proto/convert'
 
@@ -9,8 +10,8 @@ import { zoneToEntity } from '../src/proto/convert'
  * Splits the mesh and heals it, checking that both sides settle on one picture. With both nodes
  * and the sim running (`npm run dev`), `npm run sim:partition` connects to each node as an
  * operator, cuts the link, draws a zone and classifies a track on the operator's side, checks an
- * order to the far side is refused, heals, and waits for both nodes to hold the same zones,
- * classifications, tasks and alerts. `--seconds N` sets how long the cut lasts (default 60).
+ * order to the far side is held as pending rather than refused, heals, and waits for the order to
+ * reach the asset's node and for both nodes to hold the same zones, classifications, tasks and alerts. `--seconds N` sets how long the cut lasts (default 60).
  *
  * `--three` runs it on three nodes instead: ops-1 cuts ops-2 off on its own, both operators edit the
  * same zone (a rename on one side, a new kind on the other) and classify the same track, and after
@@ -35,6 +36,7 @@ class View {
   tracks = new Set<string>()
   assets = new Map<string, string>()
   tasks = new Map<string, bigint>()
+  pending = new Set<string>()
   alerts = new Map<string, string>()
   peersUp = new Set<string>()
   readonly client: NodeClient
@@ -61,7 +63,11 @@ class View {
         if (e.overrides?.overrides.length) this.dispositions.set(e.entityId, e.milView?.disposition ?? 0)
       }
     }
-    this.client.onTask = (_type, t) => this.tasks.set(t.taskId, t.statusVersion)
+    this.client.onTask = (_type, t) => {
+      this.tasks.set(t.taskId, t.statusVersion)
+      if (t.deliveryState === DeliveryState.PENDING) this.pending.add(t.taskId)
+      else this.pending.delete(t.taskId)
+    }
     this.client.onAlert = (_type, a) => this.alerts.set(a.alertId, `${a.acknowledged}/${a.clearedTime ? 'cleared' : 'active'}`)
     this.client.onPeer = (p) => (p.up ? this.peersUp.add(p.nodeId) : this.peersUp.delete(p.nodeId))
   }
@@ -200,15 +206,11 @@ async function main() {
     },
   })
   const assetId = [...ops.assets.keys()][0]
-  const refused = await ops.client
-    .request({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: { case: 'hold', value: {} } } } })
-    .then(
-      () => '',
-      (e: Error) => e.message,
-    )
-  if (!refused.includes('unreachable')) throw new Error(`an order across the cut was not refused (${refused || 'accepted'})`)
+  const held = await ops.client.request({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: { case: 'hold', value: {} } } } })
+  await until('the held order pending on the operator side', 5_000, () => ops.pending.has(held))
+  if (asset.tasks.has(held)) throw new Error('the held order crossed a cut link')
   if (asset.zones.has(zone.id)) throw new Error('the zone crossed a cut link')
-  pass(`zone drawn and ${trackId} classified on the operator side; an order across the cut refused`)
+  pass(`zone drawn and ${trackId} classified on the operator side; an order across the cut held as pending (${held})`)
 
   console.log(`     holding the cut for ${CUT_SECONDS}s`)
   await sleep(CUT_SECONDS * 1000)
@@ -217,6 +219,9 @@ async function main() {
   await ops.client.request({ case: 'setLinkImpairment', value: { impairment: NO_IMPAIRMENT } })
   await until('the nodes seeing each other again', 15_000, () => ops.peersUp.size > 0 && asset.peersUp.size > 0)
   pass('link healed')
+
+  await until('the held order reaching the asset node', 15_000, () => asset.tasks.has(held) && (ops.tasks.get(held) ?? 0n) >= 1n)
+  pass(`the held order reached the asset node under the same id, and the operator side took its copy`)
 
   let last: string[] = []
   await until('both nodes agreeing', 20_000, () => {

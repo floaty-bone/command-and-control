@@ -44,7 +44,7 @@ export default function TaskPanel({ tasks, assets, selectedId, onSelect, onStop,
   const callsign = (t: Task) => assets.find((a) => a.id === t.assetId)?.callsign ?? '—'
   const status = (t: Task) => (t.error ? t.error.message : statusLabel(t))
   const columns: Column<Task>[] = [
-    { label: 'ID', width: '30px', numeric: true, cell: (t) => t.name.replace(/^TASK-/, ''), sort: (a, b) => byText(a.name, b.name) },
+    { label: 'ID', width: '30px', numeric: true, cell: (t) => t.name.replace(/^TASK-/, '') || '—', sort: (a, b) => byText(a.name, b.name) },
     { label: 'Order', width: 'minmax(0, 1fr)', primary: true, cell: (t) => <span>{TASK_DEFS[t.spec.type].label}</span>, sort: (a, b) => byText(TASK_DEFS[a.spec.type].label, TASK_DEFS[b.spec.type].label) },
     { label: 'Asset', width: '74px', cell: (t) => <span>{callsign(t)}</span>, sort: (a, b) => byText(callsign(a), callsign(b)) },
     {

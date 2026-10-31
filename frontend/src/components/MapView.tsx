@@ -63,7 +63,7 @@ import { isAirborne } from '../data/contacts'
 import { isStale, type Track } from '../data/tracks'
 import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
 import { advance, metresBetween } from '../data/geo'
-import { destination, isActive, TASK_DEFS, TASK_STATUS_LABEL, type Task } from '../data/tasks'
+import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle } from '../map/basemap'
@@ -826,7 +826,7 @@ export default function MapView({
           }
           const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
           const line = path.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, (groundAt(p.lat, p.lon) ?? fallback) + drawHeight(8)))
-          const text = `Search ${Math.round((task.progress ?? 0) * 100)}% · ${TASK_STATUS_LABEL[task.status]}`
+          const text = `Search ${Math.round((task.progress ?? 0) * 100)}% · ${statusLabel(task)}`
           const signature = `${asset.lon} ${asset.lat} ${task.status} ${index} ${text}`
           const existing = taskEntities.get(task.id)
           if (existing?.signature === signature) continue
@@ -877,7 +877,7 @@ export default function MapView({
           changed = true
           const fallback = grounds.get(asset.id) ?? drawHeight(asset.alt)
           const ring = ringPoints.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, (heights[i] ?? fallback) + drawHeight(8)))
-          const text = `Orbit · ${TASK_STATUS_LABEL[task.status]}`
+          const text = `Orbit · ${statusLabel(task)}`
           if (!existing) {
             const stake = viewer.entities.add({
               id: `objective-${task.id}`,
@@ -922,7 +922,7 @@ export default function MapView({
         const foot = Cartesian3.fromDegrees(to.lon, to.lat, base)
         const head = Cartesian3.fromDegrees(to.lon, to.lat, base + drawHeight(STAKE_M))
         const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
-        const text = `${TASK_DEFS[task.spec.type].label} · ${TASK_STATUS_LABEL[task.status]}`
+        const text = `${TASK_DEFS[task.spec.type].label} · ${statusLabel(task)}`
 
         if (!existing) {
           const stake = viewer.entities.add({

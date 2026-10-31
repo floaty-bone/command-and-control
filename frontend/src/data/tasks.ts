@@ -112,17 +112,16 @@ const STANDOFF_M = 250
 
 /** Why an asset won't take this order, or null if it will. Judged by the asset, not the planner. */
 export function refusal(asset: Asset, spec: TaskSpec): string | null {
-  // Nothing can be sent to an asset we aren't in contact with, whatever the order is: the refusal
-  // is the ground station's, not the asset's, and it comes back at once.
-  if (asset.link === 'offline') return 'Link down: no contact with the asset'
+  // An asset out of contact isn't refused here: its node holds the order until it is heard again.
   if (asset.battery < LOW_BATTERY && spec.type !== 'returnToBase') {
     return `${POWER_LABEL[asset.power]} ${Math.round(asset.battery)}%: returning to base only`
   }
   return null
 }
 
-/** What an order's state reads as: "Cancelling" while a stop is awaiting the asset's answer. */
-export const statusLabel = (t: Task) => (t.cancelRequested && isActive(t) ? 'Cancelling' : TASK_STATUS_LABEL[t.status])
+/** What an order's state reads as: "Pending" while it waits to reach the asset, "Cancelling" while a stop awaits its answer. */
+export const statusLabel = (t: Task) =>
+  t.pending ? 'Pending' : t.cancelRequested && isActive(t) ? 'Cancelling' : TASK_STATUS_LABEL[t.status]
 
 /** Where the fleet returns to: one shared point inside AO, near the bottom of the valley. */
 export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
@@ -171,6 +170,8 @@ export interface Task {
   cancelRequested?: boolean
   /** Something the operator should know about a live order, such as a refused cancel. */
   note?: string
+  /** Waiting to reach the asset, which is out of contact or whose node is out of reach. */
+  pending?: boolean
   /** A search's legs, in order, and which one the asset is flying to. */
   route?: LatLon[]
   routeIndex?: number
@@ -328,6 +329,8 @@ export function activity(asset: Asset, task: Task | null): string {
   // Its flight controller has taken over: that is what it is doing, whatever it was ordered.
   const contingency = asset.autopilot?.contingency
   if (contingency) return CONTINGENCY_ACTIVITY[contingency]
+  // An order that hasn't reached it yet says nothing about what it is doing.
+  if (task?.pending) return 'Order pending'
   if (task) return TASK_DEFS[task.spec.type].activity
   return asset.kind === 'air' ? 'Circling' : 'Standing by'
 }

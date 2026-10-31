@@ -19,6 +19,7 @@ import {
   type Entity,
 } from '../gen/c2/v1alpha/entity_pb'
 import {
+  DeliveryState,
   TaskErrorCode,
   TaskSchema,
   TaskSpecSchema,
@@ -508,6 +509,7 @@ export function protoToTask(p: PbTask): Task {
   if (p.cancelRequested) task.cancelRequested = true
   if (p.note) task.note = p.note
   if (p.progress?.fraction !== undefined) task.progress = p.progress.fraction
+  if (p.deliveryState === DeliveryState.PENDING && p.status === PbTaskStatus.CREATED) task.pending = true
   return task
 }
 

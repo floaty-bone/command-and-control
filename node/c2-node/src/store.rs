@@ -180,6 +180,14 @@ impl Store {
         })
     }
 
+    /// Whether an asset is online and its owner has published it since `cutoff_ms`.
+    pub fn heard_since(&self, id: &str, cutoff_ms: i64) -> bool {
+        self.published.get(id).is_some_and(|(_, e)| {
+            e.health.as_ref().map(|h| h.connection_status()) != Some(ConnectionStatus::Offline)
+                && source_time(e).is_some_and(|t| t.physical_ms as i64 >= cutoff_ms)
+        })
+    }
+
     /// Ids of assets whose last stamp is older than `cutoff_ms` and that aren't marked offline yet.
     pub fn silent_assets(&self, cutoff_ms: u64) -> Vec<String> {
         let mut ids: Vec<String> = self

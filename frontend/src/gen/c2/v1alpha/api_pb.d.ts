@@ -6,6 +6,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import type { Message } from "@bufbuild/protobuf";
 import type { ContingencyAction, Entity, SetpointMode, Template } from "./entity_pb";
 import type { Task, TaskSpec } from "./task_pb";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Alert } from "./alert_pb";
 import type { Hlc, Position } from "./common_pb";
 import type { SignedRevocations } from "./security_pb";
@@ -362,6 +363,21 @@ export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
    * @generated from field: c2.v1alpha.TaskSpec spec = 2;
    */
   spec?: TaskSpec | undefined;
+
+  /**
+   * Set by an operator's node resending an order it held while the asset's node was out of reach:
+   * the id it showed the order under, so a resend is recognised rather than taken as a new order.
+   *
+   * @generated from field: string task_id = 3;
+   */
+  taskId: string;
+
+  /**
+   * When the order stops being worth delivering. Unset, the asset's node sets it by order type.
+   *
+   * @generated from field: google.protobuf.Timestamp deliver_before = 4;
+   */
+  deliverBefore?: Timestamp | undefined;
 };
 
 /**

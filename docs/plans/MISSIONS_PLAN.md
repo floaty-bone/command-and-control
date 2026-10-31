@@ -20,7 +20,7 @@ It's split into six steps. Each ships something visible and leaves the app worki
 
 ## Steps
 
-### Step 1 — Orders that wait for the link (T15)
+### Step 1 — Orders that wait for the link (T15) ✅
 
 - An order to an asset that is offline, or whose link drops before the order arrives, is kept by the operator's
   node as *Pending* instead of being refused. It is resent when the asset is heard again, with backoff while it
@@ -36,6 +36,25 @@ It's split into six steps. Each ships something visible and leaves the app worki
 *Done when:* in the demo, an order to FOXTROT-6 during its silent window shows Pending, goes through when it is
 heard again, and one given with a short deadline ends Not delivered. `npm run sim:partition` checks the same
 across a cut mesh link.
+
+*As built:* two places hold an order. **The asset's node**, when the asset hasn't been heard for 5 s, creates the
+task with `delivery_state` Pending and hands it over (Delivered, version up) on the asset's next publish; the
+simulator takes an order up only once it is delivered. **The operator's node**, when the asset's node is
+unreachable, keeps the order under an id of its own (`ops-1~<ms>`, version 0, never shared or offered to
+anti-entropy) and resends it every 2 s (`spawn_delivery`); `CreateTask` now carries that id and the deadline,
+so a resend is the same order and the asset node's copy, at version 1, replaces the held one. Deadlines are by
+order type (`tasks::delivery_window`: Engage 1 min, Investigate 2 min, the rest 5 min); past it the order ends
+DONE_NOT_OK with error TIMEOUT, "Not delivered: …". Stopping a held order ends it on the spot. Agent reports no
+longer wipe the node's fields (who gave the order, when, its deadline and delivery). Finished orders are dropped
+after an hour (`RETENTION`), from memory and the database, and a peer that hasn't caught up can't bring one back.
+The browser reads Pending in the Tasks table, the asset's Order section and the map label, and the asset reads
+"Order pending" rather than the order's activity; the "Link down" refusal is gone.
+
+*Verified:* node tests (126, including new ones in `tasks.rs` and the mesh tests now expecting a held order);
+`npm run sim:delivery` (new): FOXTROT-6 silent, an order due in 8 s ends Not delivered, a Move to waits Pending
+and is delivered and executing as soon as it is heard; `npm run sim:partition`: an order across the cut is held,
+reaches the asset node under the same id after the heal, and both nodes agree; in headless Chrome the Tasks
+table and FOXTROT-6's panel show the pending Move to.
 
 ### Step 2 — Who did what: the audit trail (T17, T16)
 

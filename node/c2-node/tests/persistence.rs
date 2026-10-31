@@ -85,6 +85,8 @@ fn publish(e: Entity) -> Body {
 
 fn order() -> Body {
     Body::CreateTask(CreateTask {
+        task_id: String::new(),
+        deliver_before: None,
         assignee_id: "a1".into(),
         spec: Some(hold()),
     })

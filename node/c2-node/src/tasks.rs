@@ -4,9 +4,52 @@
 //! stop request. From then on the asset, as the agent, reports each step back with a higher
 //! `status_version`; anything older is refused, and an order that has ended never changes again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
-use crate::pb::{Provenance, Task, TaskError, TaskErrorCode, TaskSpec, TaskStatus};
+use crate::pb::{
+    DeliveryState, Provenance, Task, TaskError, TaskErrorCode, TaskSpec, TaskStatus, task_spec,
+};
+
+/// How long a finished order is kept before the node forgets it.
+pub const RETENTION: Duration = Duration::from_secs(60 * 60);
+
+/// How long an order stays worth delivering to an asset that can't be reached, by what it asks.
+/// A move is still worth making late; an engage against a track that has since moved on is not.
+pub fn delivery_window(spec: &TaskSpec) -> Duration {
+    match spec.spec {
+        Some(task_spec::Spec::Engage(_)) => Duration::from_secs(60),
+        Some(task_spec::Spec::Investigate(_)) => Duration::from_secs(120),
+        _ => Duration::from_secs(5 * 60),
+    }
+}
+
+pub fn timestamp(ms: i64) -> prost_types::Timestamp {
+    prost_types::Timestamp {
+        seconds: ms.div_euclid(1_000),
+        nanos: (ms.rem_euclid(1_000) * 1_000_000) as i32,
+    }
+}
+
+pub fn ms(t: &prost_types::Timestamp) -> i64 {
+    t.seconds * 1_000 + i64::from(t.nanos) / 1_000_000
+}
+
+/// Whether an order is waiting to reach its asset.
+pub fn is_pending(task: &Task) -> bool {
+    task.delivery_state() == DeliveryState::Pending && !is_terminal(task.status())
+}
+
+/// What a new order says about itself, beyond its asset and spec.
+#[derive(Debug, Clone, Default)]
+pub struct NewOrder {
+    /// The id it was shown under while an operator's node held it; empty to number it here.
+    pub id: String,
+    pub now_ms: i64,
+    pub deliver_before_ms: i64,
+    /// Whether the asset is in contact, so it has the order at once.
+    pub delivered: bool,
+}
 
 /// Something that changed, as subscribers should now see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +96,10 @@ pub struct Tasks {
     order: Vec<String>,
     /// Orders created so far, for TASK-001 numbering.
     issued: u64,
+    /// Orders waiting to reach their asset, so checking for them costs nothing when there are none.
+    pending: HashSet<String>,
+    /// When each order ended, as this node saw it, for forgetting it later.
+    ended_ms: HashMap<String, i64>,
 }
 
 impl Tasks {
@@ -67,6 +114,9 @@ impl Tasks {
             ..Default::default()
         };
         for task in tasks {
+            if is_pending(&task) {
+                t.pending.insert(task.task_id.clone());
+            }
             t.order.push(task.task_id.clone());
             t.by_id.insert(task.task_id.clone(), task);
         }
@@ -99,27 +149,128 @@ impl Tasks {
             .find(|t| t.assignee_id == assignee_id && !is_terminal(t.status()))
     }
 
-    /// A new order for an asset. Its live order, if it has one, is replaced.
+    /// A new order for an asset. Its live order, if it has one, is replaced. An order resent under
+    /// an id already held is the same order again: nothing changes.
     pub fn create(
         &mut self,
         assignee_id: &str,
         spec: TaskSpec,
         by: Provenance,
+        order: NewOrder,
     ) -> Result<Vec<TaskChange>, TaskRejection> {
         if spec.spec.is_none() {
             return Err(TaskRejection::NoSpec);
         }
+        if self.by_id.contains_key(&order.id) {
+            return Ok(Vec::new());
+        }
         let mut changes: Vec<TaskChange> = self.replace_live(assignee_id).into_iter().collect();
+        let delivery = match order.delivered {
+            true => DeliveryState::Delivered,
+            false => DeliveryState::Pending,
+        };
         let task = Task {
+            task_id: order.id,
             assignee_id: assignee_id.to_string(),
             spec: Some(spec),
             status: TaskStatus::Created as i32,
             status_version: 1,
             provenance: Some(by),
+            create_time: Some(timestamp(order.now_ms)),
+            deliver_before: Some(timestamp(order.deliver_before_ms)),
+            delivery_state: delivery as i32,
             ..Default::default()
         };
         changes.push(self.number_and_insert(task));
         Ok(changes)
+    }
+
+    /// An order an operator's node holds for an asset whose node it can't reach. It replaces
+    /// nothing: the asset doesn't have it yet. Version 0, so the asset node's copy supersedes it.
+    pub fn hold(&mut self, task: Task) -> TaskChange {
+        self.insert(task, true)
+    }
+
+    /// Hands an asset the orders that were waiting for it, now that it has been heard.
+    pub fn deliver(&mut self, assignee_id: &str) -> Vec<TaskChange> {
+        if self.pending.is_empty() {
+            return Vec::new();
+        }
+        let mut ids: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|id| {
+                self.by_id
+                    .get(*id)
+                    .is_some_and(|t| t.assignee_id == assignee_id)
+            })
+            .cloned()
+            .collect();
+        ids.sort();
+        let mut changes = Vec::new();
+        for id in ids {
+            let mut task = self.by_id[&id].clone();
+            task.set_delivery_state(DeliveryState::Delivered);
+            task.status_version += 1;
+            changes.push(self.insert(task, false));
+        }
+        changes
+    }
+
+    /// Orders waiting to be delivered, oldest first, that `mine` says this node delivers.
+    pub fn waiting(&self, mine: impl Fn(&Task) -> bool) -> Vec<Task> {
+        self.order
+            .iter()
+            .filter(|id| self.pending.contains(*id))
+            .filter_map(|id| self.by_id.get(id))
+            .filter(|t| mine(t))
+            .cloned()
+            .collect()
+    }
+
+    /// Ends an order that never reached its asset: past its deadline, or refused by the asset's
+    /// node when it finally got there.
+    pub fn undelivered(
+        &mut self,
+        id: &str,
+        code: TaskErrorCode,
+        message: String,
+    ) -> Option<TaskChange> {
+        let mut task = self.by_id.get(id).filter(|t| is_pending(t))?.clone();
+        task.status = TaskStatus::DoneNotOk as i32;
+        if code == TaskErrorCode::Timeout {
+            task.set_delivery_state(DeliveryState::Timeout);
+        }
+        task.error = Some(TaskError {
+            code: code as i32,
+            message,
+        });
+        task.status_version += 1;
+        Some(self.insert(task, false))
+    }
+
+    /// Forgets orders that ended before `cutoff_ms`. Returns their ids.
+    pub fn drop_finished(&mut self, now_ms: i64, cutoff_ms: i64) -> Vec<String> {
+        // One restored from storage has no end time here: it counts from now.
+        for id in &self.order {
+            if self.by_id.get(id).is_some_and(|t| is_terminal(t.status())) {
+                self.ended_ms.entry(id.clone()).or_insert(now_ms);
+            }
+        }
+        let gone: Vec<String> = self
+            .ended_ms
+            .iter()
+            .filter(|&(_, &at)| at < cutoff_ms)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &gone {
+            self.ended_ms.remove(id);
+            self.by_id.remove(id);
+        }
+        if !gone.is_empty() {
+            self.order.retain(|id| self.by_id.contains_key(id));
+        }
+        gone
     }
 
     /// An order an agent brings with it, such as the sim's opening orders. The node names it
@@ -135,6 +286,8 @@ impl Tasks {
         }
         let mut task = task;
         task.status_version = task.status_version.max(1);
+        // The agent's own id is replaced by one of the node's.
+        task.task_id.clear();
         changes.push(self.number_and_insert(task));
         Ok(changes)
     }
@@ -153,7 +306,9 @@ impl Tasks {
 
     fn number_and_insert(&mut self, mut task: Task) -> TaskChange {
         self.issued += 1;
-        task.task_id = format!("task-{}", self.issued);
+        if task.task_id.is_empty() {
+            task.task_id = format!("task-{}", self.issued);
+        }
         task.name = format!("TASK-{:03}", self.issued);
         self.insert(task, true)
     }
@@ -200,6 +355,15 @@ impl Tasks {
         if task.assignee_id != held.assignee_id {
             return Err(TaskRejection::NotAssignee);
         }
+        // What the node knows of the order and the agent doesn't report: who gave it, when, and
+        // how it got there.
+        let mut task = task;
+        task.provenance = task.provenance.or_else(|| held.provenance.clone());
+        task.create_time = task.create_time.or(held.create_time);
+        task.deliver_before = task.deliver_before.or(held.deliver_before);
+        if task.delivery_state() == DeliveryState::Unspecified {
+            task.delivery_state = held.delivery_state;
+        }
         Ok(vec![self.insert(task, false)])
     }
 
@@ -217,6 +381,11 @@ impl Tasks {
     fn insert(&mut self, task: Task, created: bool) -> TaskChange {
         if !self.by_id.contains_key(&task.task_id) {
             self.order.push(task.task_id.clone());
+        }
+        if is_pending(&task) {
+            self.pending.insert(task.task_id.clone());
+        } else {
+            self.pending.remove(&task.task_id);
         }
         self.by_id.insert(task.task_id.clone(), task.clone());
         TaskChange { created, task }
@@ -247,6 +416,85 @@ mod tests {
         }
     }
 
+    /// An order for an asset in contact.
+    fn sent() -> NewOrder {
+        NewOrder {
+            delivered: true,
+            ..Default::default()
+        }
+    }
+
+    /// An order for an asset out of contact, due by `deliver_before_ms`.
+    fn waiting(deliver_before_ms: i64) -> NewOrder {
+        NewOrder {
+            deliver_before_ms,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_order_for_a_silent_asset_waits_and_is_delivered_when_it_is_heard() {
+        let mut t = Tasks::new();
+        let id = t.create("a1", hold(), by(), waiting(1_000)).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        assert!(is_pending(t.get(&id).unwrap()));
+        assert!(t.deliver("a2").is_empty());
+        let delivered = t.deliver("a1");
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].task.delivery_state(), DeliveryState::Delivered);
+        assert_eq!(delivered[0].task.status_version, 2);
+        assert!(t.deliver("a1").is_empty());
+    }
+
+    #[test]
+    fn an_order_past_its_deadline_ends_not_delivered() {
+        let mut t = Tasks::new();
+        let id = t.create("a1", hold(), by(), waiting(1_000)).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        let ended = t
+            .undelivered(&id, TaskErrorCode::Timeout, "Not delivered".into())
+            .unwrap();
+        assert_eq!(ended.task.status(), TaskStatus::DoneNotOk);
+        assert_eq!(ended.task.delivery_state(), DeliveryState::Timeout);
+        assert!(t.deliver("a1").is_empty());
+        assert!(
+            t.undelivered(&id, TaskErrorCode::Timeout, String::new())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_resent_order_is_the_same_order() {
+        let mut t = Tasks::new();
+        let order = NewOrder {
+            id: "ops-1~1".into(),
+            ..sent()
+        };
+        let made = t.create("a1", hold(), by(), order.clone()).unwrap();
+        assert_eq!(made[0].task.task_id, "ops-1~1");
+        assert_eq!(made[0].task.name, "TASK-001");
+        assert!(t.create("a1", hold(), by(), order).unwrap().is_empty());
+        assert_eq!(t.all().len(), 1);
+    }
+
+    #[test]
+    fn finished_orders_are_forgotten_after_the_retention() {
+        let mut t = Tasks::new();
+        let first = t.create("a1", hold(), by(), sent()).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        t.create("a1", rtb(), by(), sent()).unwrap();
+        // The first is replaced, so ended; the second is live.
+        assert!(t.drop_finished(0, 0).is_empty());
+        assert_eq!(t.drop_finished(10, 5), vec![first]);
+        assert_eq!(t.all().len(), 1);
+    }
+
     /// The agent's next report: the held task with a new status and the version bumped.
     fn step(t: &Tasks, id: &str, status: TaskStatus) -> Task {
         let mut next = t.get(id).unwrap().clone();
@@ -258,7 +506,7 @@ mod tests {
     #[test]
     fn walks_the_handshake_to_done() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
             .task
             .task_id
             .clone();
@@ -278,11 +526,11 @@ mod tests {
     #[test]
     fn a_new_order_replaces_the_live_one() {
         let mut t = Tasks::new();
-        let first = t.create("a1", hold(), by()).unwrap()[0]
+        let first = t.create("a1", hold(), by(), sent()).unwrap()[0]
             .task
             .task_id
             .clone();
-        let changes = t.create("a1", rtb(), by()).unwrap();
+        let changes = t.create("a1", rtb(), by(), sent()).unwrap();
         assert_eq!(changes.len(), 2);
         assert_eq!(t.get(&first).unwrap().status(), TaskStatus::Replaced);
         assert_eq!(t.live_for("a1").unwrap().name, "TASK-002");
@@ -291,7 +539,7 @@ mod tests {
     #[test]
     fn stale_and_post_terminal_updates_are_refused() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
             .task
             .task_id
             .clone();
@@ -314,7 +562,7 @@ mod tests {
     #[test]
     fn cancelling_before_sending_ends_it_at_once() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
             .task
             .task_id
             .clone();
@@ -326,7 +574,7 @@ mod tests {
     #[test]
     fn cancelling_a_sent_order_asks_the_agent_which_may_refuse() {
         let mut t = Tasks::new();
-        let id = t.create("a1", hold(), by()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
             .task
             .task_id
             .clone();
@@ -364,7 +612,7 @@ mod tests {
         assert_eq!(named.status(), TaskStatus::Executing);
         assert_eq!(named.status_version, 3);
         assert_eq!(
-            t.create("a1", hold(), by()).unwrap()[0].task.name,
+            t.create("a1", hold(), by(), sent()).unwrap()[0].task.name,
             "TASK-002"
         );
     }
@@ -372,7 +620,7 @@ mod tests {
     #[test]
     fn registering_replaces_the_assignees_live_order() {
         let mut t = Tasks::new();
-        let first = t.create("g4", hold(), by()).unwrap()[0]
+        let first = t.create("g4", hold(), by(), sent()).unwrap()[0]
             .task
             .task_id
             .clone();
@@ -395,10 +643,10 @@ mod tests {
     fn an_order_needs_a_spec_and_keeps_its_assignee() {
         let mut t = Tasks::new();
         assert_eq!(
-            t.create("a1", TaskSpec::default(), by()),
+            t.create("a1", TaskSpec::default(), by(), sent()),
             Err(TaskRejection::NoSpec)
         );
-        let id = t.create("a1", hold(), by()).unwrap()[0]
+        let id = t.create("a1", hold(), by(), sent()).unwrap()[0]
             .task
             .task_id
             .clone();
