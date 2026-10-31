@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Firmware per vehicle is done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
+**Now:** Roadmap item 5, operator decisions on tracks ([TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md)): step 1, threat and high-value flags, is done. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
 
 ### Running it
 
@@ -71,13 +71,27 @@ it, delete `node/pki` and the nodes' databases.
 | 2 | Zones and breach alerts | [ZONES_PLAN.md](./plans/ZONES_PLAN.md) | ✅ Done (6/6) |
 | 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) | ✅ Done (6/6) |
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) | ✅ Done (6/6) |
-| 5 | Operator decisions on tracks (threat, merge/split, search/filter) | — | Not started |
+| 5 | Operator decisions on tracks (threat, merge/split, search/filter) | [TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md) | 1/6 |
 | 6 | Media (thumbnails, live video) | — | Not started |
 | 7 | Connect to Lattice Sandboxes | — | Not started |
 
 Benchmark scorecard: **✅ 19 · 🟡 18 · ❌ 27** of 64 (after the node core: the stream API, the Lattice adapter, sources on bridged entities).
 
 ---
+
+## Item 5 — Operator decisions on tracks
+
+Flags, merge and split, search and filter, each a node override with who and when. See
+[TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Threat and high-value flags | ✅ | |
+| 2 | Who decided | | |
+| 3 | Two pictures, and Merge | | |
+| 4 | Split | | |
+| 5 | Suggested merges | | |
+| 6 | Search and filter | | |
 
 ## Firmware per vehicle
 
@@ -243,6 +257,10 @@ scorecard update (`603e265`).
 ---
 
 ## Known issues and notes
+
+- **The sim's clock falls behind under load.** It steps one second per `setInterval(tick, 1000)`, and timers run
+  late on a busy machine: in a 17-minute run during a cargo build it was 52 s behind, so every track read "52 s ago"
+  and drew stale. Restarting `npm run dev` resets it. Not fixed yet.
 
 - **Fixed: a node would die at start with nothing logged** (ops-1, in about one run in five, 1–3 s after asset-1
   joined; `npm run dev` then stopped every node). A data race in Zenoh's TLS link, `zenoh-link-tls` 1.10.1: it let

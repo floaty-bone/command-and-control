@@ -31,7 +31,11 @@ export default function TrackPanel({ tracks, time, selectedId, onSelect, onMenu 
         >
           <span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />
           <span className="row__main">
-            <span className="row__name">{t.name}</span>
+            <span className="row__name">
+              {t.name}
+              {t.threat && <span className="flag-mark flag-mark--threat" title="Threat" />}
+              {t.highValue && <span className="flag-mark flag-mark--hvt" title="High value">★</span>}
+            </span>
             <span className="row__meta">
               {PLATFORM_LABEL[t.platform]} · {DISPOSITION_LABEL[t.disposition]}
               {t.source && ` · ${t.source}`}

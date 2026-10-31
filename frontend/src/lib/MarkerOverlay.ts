@@ -13,6 +13,9 @@ export interface ProjectedTrack {
   /** Unseen for a while: drawn faded at its last known position, with no heading. */
   stale: boolean
   selected: boolean
+  /** Operators' flags: a red dot off the frame's top right for a threat, a star off its top left for high value. */
+  threat: boolean
+  highValue: boolean
 }
 
 const TRACK_R = 9 // px: nominal frame radius
@@ -54,6 +57,9 @@ interface TrackObjects {
   frame: THREE.Mesh
   tick: THREE.Mesh
   cage: THREE.Mesh
+  /** The flags, each a mark over a dark disc that parts it from the frame and the ground. */
+  threat: THREE.Group
+  highValue: THREE.Group
   disposition: Disposition | null
 }
 
@@ -148,6 +154,18 @@ export class MarkerOverlay {
   ) as Record<Frame, THREE.ShapeGeometry>
   // Heading tick: a short stroke standing off the frame, pointing the way the contact is moving.
   private tickGeo = new THREE.PlaneGeometry(STROKE, TRACK_R * 0.9).translate(0, TRACK_R * 1.75, 0)
+  // Flag marks, off the frame's upper corners, where the heading tick only passes on a diagonal.
+  private flagBackGeo = new THREE.CircleGeometry(5.5, 24)
+  private threatGeo = new THREE.CircleGeometry(3.5, 24)
+  private starGeo = new THREE.ShapeGeometry(
+    new THREE.Shape(
+      Array.from({ length: 10 }, (_, i) => {
+        const a = Math.PI / 2 + (i * Math.PI) / 5
+        const r = i % 2 ? 1.9 : 4.6
+        return new THREE.Vector2(Math.cos(a) * r, Math.sin(a) * r)
+      }),
+    ),
+  )
 
   constructor(canvas: HTMLCanvasElement) {
     // Same GPU as Cesium (which asks for high-performance), so dual-GPU laptops don't split the work.
@@ -245,10 +263,19 @@ export class MarkerOverlay {
       this.cageGeo,
       new THREE.MeshBasicMaterial({ color: COLORS.accent, wireframe: true, transparent: true }),
     )
-    group.add(fill, frame, tick, cage)
-    for (const child of group.children) child.renderOrder = 1
+    const flag = (geo: THREE.BufferGeometry, color: number, x: number) => {
+      const mark = new THREE.Group()
+      const back = new THREE.Mesh(this.flagBackGeo, new THREE.MeshBasicMaterial({ color: COLORS.bg, transparent: true, opacity: 0.85 }))
+      mark.add(back, new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true })))
+      mark.position.set(x, TRACK_R * 1.05, 0)
+      return mark
+    }
+    const threat = flag(this.threatGeo, COLORS.red, TRACK_R * 1.05)
+    const highValue = flag(this.starGeo, COLORS.text, -TRACK_R * 1.05)
+    group.add(fill, frame, tick, cage, threat, highValue)
+    group.traverse((child) => (child.renderOrder = 1))
     this.scene.add(group)
-    return { group, fill, frame, tick, cage, disposition: null }
+    return { group, fill, frame, tick, cage, threat, highValue, disposition: null }
   }
 
   updateTracks(items: ProjectedTrack[], time: number) {
@@ -276,6 +303,8 @@ export class MarkerOverlay {
       o.cage.visible = t.selected
       o.cage.rotation.x = time * 0.8
       o.cage.rotation.y = time * 1.1
+      o.threat.visible = t.threat
+      o.highValue.visible = t.highValue
       o.group.visible = true
     }
     for (const [id, o] of this.tracks) {
@@ -295,6 +324,7 @@ export class MarkerOverlay {
     }
     this.cageGeo.dispose()
     this.tickGeo.dispose()
+    for (const g of [this.flagBackGeo, this.threatGeo, this.starGeo]) g.dispose()
     for (const g of [...Object.values(this.frameGeo), ...Object.values(this.fillGeo)]) g.dispose()
     this.renderer.dispose()
   }

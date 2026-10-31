@@ -4,7 +4,7 @@ import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL } from '../data/disposition'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, type Task } from '../data/tasks'
-import { ago, isStale, type Track } from '../data/tracks'
+import { ago, flagsOf, isStale, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import './HoverCard.css'
 
@@ -81,7 +81,7 @@ export default function HoverCard({ asset, task, track, time, x, y }: Props) {
           {track.name}
         </div>
         <div className="hover-card__meta">
-          {PLATFORM_LABEL[track.platform]} · {DISPOSITION_LABEL[track.disposition]}
+          {[PLATFORM_LABEL[track.platform], DISPOSITION_LABEL[track.disposition], ...flagsOf(track)].join(' · ')}
           {track.source && ` · ${track.source}`}
         </div>
         <div className="mono hover-card__values">

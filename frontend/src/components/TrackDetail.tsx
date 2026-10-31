@@ -4,7 +4,7 @@ import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/d
 import FrameIcon from './FrameIcon'
 import { canEngage, canInvestigate } from '../data/tasks'
 import { metresBetween } from '../data/geo'
-import { ago, isHeld, MAX_QUALITY, type Track } from '../data/tracks'
+import { ago, FLAG_LABEL, isHeld, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import './DetailPanel.css'
 
@@ -17,12 +17,13 @@ interface Props {
   /** How far back its trail on the map reaches, "Unavailable" with no gateway; null until known. */
   trail: string | null
   onClassify: (disposition: Disposition) => void
+  onFlag: (flag: TrackFlag, on: boolean) => void
   /** Send this asset to investigate or engage the track. */
   onOrder: (type: 'investigate' | 'engage', assetId: string) => void
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onOrder }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onOrder }: Props) {
   // The assets that could go and look, nearest first.
   const nearest = (can: typeof canInvestigate) =>
     assets
@@ -87,6 +88,18 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
               onClick={() => onClassify(d)}
             >
               <FrameIcon disposition={d} />
+            </button>
+          ))}
+        </div>
+        <div className="flag-toggles" role="group" aria-label="Flag track">
+          {TRACK_FLAGS.map((f) => (
+            <button
+              key={f}
+              className={`btn flag-toggle flag-toggle--${f}`}
+              aria-pressed={t[f]}
+              onClick={() => onFlag(f, !t[f])}
+            >
+              {FLAG_LABEL[f]}
             </button>
           ))}
         </div>

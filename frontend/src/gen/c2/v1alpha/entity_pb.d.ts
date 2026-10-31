@@ -131,6 +131,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Autopilot autopilot = 22;
    */
   autopilot?: Autopilot | undefined;
+
+  /**
+   * What an operator has decided a track means, beyond its disposition.
+   *
+   * @generated from field: c2.v1alpha.TargetPriority target_priority = 23;
+   */
+  targetPriority?: TargetPriority | undefined;
 };
 
 /**
@@ -466,6 +473,34 @@ export declare type Tracked = Message<"c2.v1alpha.Tracked"> & {
  * Use `create(TrackedSchema)` to create a new message.
  */
 export declare const TrackedSchema: GenMessage<Tracked>;
+
+/**
+ * Operators' flags on a track. Each is its own override path, so two operators setting one each don't
+ * undo each other.
+ *
+ * @generated from message c2.v1alpha.TargetPriority
+ */
+export declare type TargetPriority = Message<"c2.v1alpha.TargetPriority"> & {
+  /**
+   * It means us harm, whatever its disposition says.
+   *
+   * @generated from field: bool threat = 1;
+   */
+  threat: boolean;
+
+  /**
+   * Worth more than the rest: what to watch, follow or go after first.
+   *
+   * @generated from field: bool high_value_target = 2;
+   */
+  highValueTarget: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.TargetPriority.
+ * Use `create(TargetPrioritySchema)` to create a new message.
+ */
+export declare const TargetPrioritySchema: GenMessage<TargetPriority>;
 
 /**
  * @generated from message c2.v1alpha.Overrides

@@ -663,6 +663,8 @@ export default function MapView({
           disposition: t.disposition,
           stale: isStale(t, live.current.time),
           selected: t.id === selectedId,
+          threat: t.threat,
+          highValue: t.highValue,
         })
         projected.push({ id: t.id, x: win.x, y: win.y })
       }

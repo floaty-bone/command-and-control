@@ -63,3 +63,24 @@
 .row--selected .dot {
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
 }
+/* A track's flags beside its name, drawn as on the map: a red dot for a threat, a star for high value. */
+.flag-mark {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+.flag-mark--threat {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.flag-mark--hvt {
+  font-size: 9px;
+  line-height: 1;
+  color: var(--text);
+  vertical-align: 0;
+}
+.row--selected .flag-mark--threat {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+}

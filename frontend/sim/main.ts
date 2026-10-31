@@ -258,7 +258,7 @@ function tick() {
   const now = new Set<string>()
   for (const t of world.tracks) {
     now.add(t.id)
-    const entity = trackToEntity({ ...t, disposition: 'unknown', classifiedAt: null }, world.time)
+    const entity = trackToEntity({ ...t, disposition: 'unknown', classifiedAt: null, threat: false, highValue: false }, world.time)
     entity.entityId = wire(t.id)
     publish(`track ${t.name}`, { case: 'publishEntity', value: { entity } })
   }

@@ -21,6 +21,9 @@ export interface Track {
    * Lattice override. Sensing never touches disposition, so a classification always stands.
    */
   classifiedAt: number | null
+  /** Operators' flags (`targetPriority`): it means us harm, and it's worth more than the rest. */
+  threat: boolean
+  highValue: boolean
   /** Last sensed position and motion; frozen while nothing holds the track. */
   lat: number
   lon: number
@@ -43,6 +46,13 @@ export interface Track {
   /** Where it came from when not from our own sensors, such as "Lattice": that source holds it. */
   source?: string
 }
+
+/** The yes/no calls an operator can make on a track besides its disposition. */
+export type TrackFlag = 'threat' | 'highValue'
+export const FLAG_LABEL: Record<TrackFlag, string> = { threat: 'Threat', highValue: 'High value' }
+export const TRACK_FLAGS: TrackFlag[] = ['threat', 'highValue']
+/** The flags set on a track, as their labels. */
+export const flagsOf = (t: Track) => TRACK_FLAGS.filter((f) => t[f]).map((f) => FLAG_LABEL[f])
 
 export const MAX_QUALITY = 15
 /** Unseen this long, a track is stale: still shown, dimmed, at its last known position. */
@@ -117,6 +127,8 @@ export function sense(
       platform: c.platform,
       disposition: 'unknown',
       classifiedAt: null,
+      threat: false,
+      highValue: false,
       firstSeen: time,
       hits: 1,
       quality: 1,

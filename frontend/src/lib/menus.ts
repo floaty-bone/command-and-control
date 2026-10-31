@@ -7,7 +7,7 @@ import { CONTINGENCIES, CONTINGENCY_LABEL, type Asset, type Contingency } from '
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import { metresBetween } from '../data/geo'
 import { canEngage, canInvestigate, catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
-import type { Track } from '../data/tracks'
+import { FLAG_LABEL, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
 
 /** What a right-click can set going. App owns the state; the menus only name the call. */
@@ -16,6 +16,7 @@ export interface MenuActions {
   order: (assetId: string, type: TaskType) => void
   stop: (assetId: string) => void
   classify: (trackId: string, disposition: Disposition) => void
+  flag: (trackId: string, flag: TrackFlag, on: boolean) => void
   orderOnTrack: (type: 'investigate' | 'engage', assetId: string, trackId: string) => void
   renameZone: (zoneId: string) => void
   setZoneKind: (zoneId: string, kind: ZoneKind) => void
@@ -70,7 +71,7 @@ export function assetMenu(asset: Asset, task: Task | null, a: MenuActions): Menu
 }
 
 export function trackMenu(track: Track, assets: Asset[], a: MenuActions): MenuItem[] {
-  // Three rows however big the fleet: what it is, then who could go and look, then who could engage.
+  // A few rows however big the fleet: what it is and what it means, then who could go and look, then who could engage.
   const items: MenuItem[] = [
     {
       label: 'Classify',
@@ -82,6 +83,11 @@ export function trackMenu(track: Track, assets: Asset[], a: MenuActions): MenuIt
         onSelect: () => a.classify(track.id, d),
       })),
     },
+    ...TRACK_FLAGS.map<MenuItem>((f) => ({
+      label: FLAG_LABEL[f],
+      checked: track[f],
+      onSelect: () => a.flag(track.id, f, !track[f]),
+    })),
   ]
   // The assets that could go, nearest first. Nothing is offered against a track believed ours.
   const sections = [

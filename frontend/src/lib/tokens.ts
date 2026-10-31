@@ -8,6 +8,7 @@ export const COLORS = {
   accent: 0x0a84ff,
   green: 0x30d158,
   red: 0xff453a,
+  bg: 0x19191b,
 } as const
 
 /** The index.css custom property each disposition is drawn in, for DOM (non-canvas) UI. */

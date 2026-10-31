@@ -137,6 +137,9 @@ export const dispositionToProto = (d: Disposition): PbDisposition => DISPOSITION
 
 /** The field an operator's classification overrides. */
 export const DISPOSITION_PATH = 'mil_view.disposition'
+/** The fields an operator's flags override, one each so two operators' flags don't collide. */
+export const THREAT_PATH = 'target_priority.threat'
+export const HIGH_VALUE_PATH = 'target_priority.high_value_target'
 
 // --- Assets ------------------------------------------------------------------------------------
 
@@ -253,6 +256,7 @@ export function trackToEntity(t: Track, now: number): Entity {
       lastMeasurementTime: toTime(t.lastSeen),
       trackedBy: t.trackedBy,
     },
+    targetPriority: t.threat || t.highValue ? { threat: t.threat, highValueTarget: t.highValue } : undefined,
     overrides:
       t.classifiedAt === null
         ? undefined
@@ -275,6 +279,8 @@ export function entityToTrack(e: Entity): Track {
     platform: PLATFORM.from(e.ontology?.platformType ?? 0, 'vehicle'),
     disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'unknown'),
     classifiedAt: classified ? fromHlc(classified.provenance?.sourceUpdateTime) : null,
+    threat: e.targetPriority?.threat ?? false,
+    highValue: e.targetPriority?.highValueTarget ?? false,
     lat: p?.latDeg ?? 0,
     lon: p?.lonDeg ?? 0,
     alt: p?.altHaeM ?? 0,

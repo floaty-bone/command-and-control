@@ -21,10 +21,10 @@ import { useNodePicture } from './lib/useNodePicture'
 import { useTrail } from './lib/useTrail'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, dispositionToProto, DISPOSITION_PATH, specToProto, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, THREAT_PATH, zoneToEntity } from './proto/convert'
 import type { DrawShape } from './map/ZoneDrawer'
 import { canTarget, isActive, lastFailure, ORBIT_RADIUS_M, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
-import { isHeld } from './data/tracks'
+import { isHeld, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
@@ -92,6 +92,20 @@ export default function App() {
           entityId: trackId,
           fieldPath: DISPOSITION_PATH,
           value: create(EntitySchema, { milView: { disposition: dispositionToProto(disposition) } }),
+        },
+      }),
+    [act],
+  )
+  const flagTrack = useCallback(
+    (trackId: string, flag: TrackFlag, on: boolean) =>
+      act({
+        case: 'overrideEntity',
+        value: {
+          entityId: trackId,
+          fieldPath: flag === 'threat' ? THREAT_PATH : HIGH_VALUE_PATH,
+          value: create(EntitySchema, {
+            targetPriority: flag === 'threat' ? { threat: on } : { highValueTarget: on },
+          }),
         },
       }),
     [act],
@@ -276,6 +290,7 @@ export default function App() {
     order: startOrderFor,
     stop: stopAsset,
     classify: classifyTrack,
+    flag: flagTrack,
     orderOnTrack: (type, assetId, trackId) => {
       const track = tracks.find((t) => t.id === trackId)
       if (track) order(assetId, { type, trackId: track.id, trackName: track.name })
@@ -477,6 +492,7 @@ export default function App() {
               time={time}
               trail={trailLabel}
               onClassify={classifySelected}
+              onFlag={(flag, on) => flagTrack(selectedTrack.id, flag, on)}
               onOrder={orderOnSelectedTrack}
             />
           ) : (

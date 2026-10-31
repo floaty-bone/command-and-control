@@ -79,6 +79,19 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .unwrap_or_default();
         to.aliases.get_or_insert_with(Default::default).name = name;
     }),
+    ("target_priority.threat", |to, from| {
+        let threat = from.target_priority.as_ref().is_some_and(|t| t.threat);
+        to.target_priority.get_or_insert_with(Default::default).threat = threat;
+    }),
+    ("target_priority.high_value_target", |to, from| {
+        let hvt = from
+            .target_priority
+            .as_ref()
+            .is_some_and(|t| t.high_value_target);
+        to.target_priority
+            .get_or_insert_with(Default::default)
+            .high_value_target = hvt;
+    }),
 ];
 
 #[derive(Default)]
@@ -559,6 +572,40 @@ mod tests {
             seen.overrides.unwrap().overrides[0].field_path,
             "mil_view.disposition"
         );
+    }
+
+    #[test]
+    fn the_two_flags_are_set_apart() {
+        use crate::pb::TargetPriority;
+        let flag = |threat, high_value_target| Entity {
+            target_priority: Some(TargetPriority {
+                threat,
+                high_value_target,
+            }),
+            ..Default::default()
+        };
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        // Two operators, one flag each: neither value carries the other's, and both stand.
+        s.override_field("t1", "target_priority.threat", flag(true, false), operator())
+            .unwrap();
+        s.override_field(
+            "t1",
+            "target_priority.high_value_target",
+            flag(false, true),
+            operator(),
+        )
+        .unwrap();
+        s.publish("sim", track("t1", 2, Disposition::Unknown), at(2))
+            .unwrap();
+        let p = s.get("t1").unwrap().target_priority.unwrap();
+        assert!(p.threat && p.high_value_target);
+
+        s.override_field("t1", "target_priority.threat", flag(false, false), operator())
+            .unwrap();
+        let p = s.get("t1").unwrap().target_priority.unwrap();
+        assert!(!p.threat && p.high_value_target);
     }
 
     #[test]

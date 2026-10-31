@@ -238,3 +238,29 @@
   flex-direction: column;
   gap: var(--s2);
 }
+
+/* A track's flags: two independent toggles under Classify, each lit in its own meaning when on. */
+.flag-toggles {
+  display: flex;
+  gap: var(--s2);
+}
+.flag-toggles .btn {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-control);
+  color: var(--text-secondary);
+}
+.flag-toggles .btn:hover {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+.flag-toggle--threat[aria-pressed='true'],
+.flag-toggle--threat[aria-pressed='true']:hover {
+  background: rgba(255, 69, 58, 0.18);
+  color: var(--red);
+}
+.flag-toggle--highValue[aria-pressed='true'],
+.flag-toggle--highValue[aria-pressed='true']:hover {
+  background: var(--bg-control-active);
+  color: var(--text);
+}

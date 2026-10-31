@@ -38,6 +38,8 @@ message Entity {
   GeoDetails geo_details = 20;
   TaskCatalog task_catalog = 21;
   Autopilot autopilot = 22;
+  // What an operator has decided a track means, beyond its disposition.
+  TargetPriority target_priority = 23;
 }
 
 // What kind of thing it is.
@@ -197,6 +199,15 @@ message Tracked {
   google.protobuf.Timestamp last_measurement_time = 4;
   // Entity ids of the assets whose sensors hold it now. Empty when lost.
   repeated string tracked_by = 5;
+}
+
+// Operators' flags on a track. Each is its own override path, so two operators setting one each don't
+// undo each other.
+message TargetPriority {
+  // It means us harm, whatever its disposition says.
+  bool threat = 1;
+  // Worth more than the rest: what to watch, follow or go after first.
+  bool high_value_target = 2;
 }
 
 message Overrides {
