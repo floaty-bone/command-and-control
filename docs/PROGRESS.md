@@ -50,10 +50,12 @@ The gateway mirrors the picture to a Lattice environment with `--lattice-url <ur
 lattice_mock` in `node/` serves a stand-in on `127.0.0.1:8100` (token `demo`) with three entities of its own, and
 prints what it holds from us every 5 s.
 
+`npm run sim:delivery` gives FOXTROT-6 orders while it is silent: one due in 8 s ends Not delivered, a Move to waits
+as Pending and is delivered as soon as it is heard again (run it in the demo's first 90 s).
 `npm run sim:partition -- --three` cuts ops-2 off, edits the same zone from both operators, reconnects, and checks all
 three nodes agree (`C2_OPS2_URL` points it at ops-2).
-`npm run sim:partition` cuts the mesh link for 60 s (`-- --seconds N`), edits on the operator side, heals, and checks
-both nodes agree. `C2_ASSET_URL` points it at the asset node.
+`npm run sim:partition` cuts the mesh link for 60 s (`-- --seconds N`), edits on the operator side, gives an order
+that is held as pending, heals, and checks the order arrives and both nodes agree. `C2_ASSET_URL` points it at the asset node.
 `npm run sim:smoke` (add `-- --long` for the 4-minute offline check) tests a running node and simulator from outside.
 `cargo run --example rogue -- --connect tcp/127.0.0.1:7450` (in `node/`) sends forged and oversized messages. Against
 the demo's TLS links it can't open a session at all; give ops-1 an extra `--listen tcp/127.0.0.1:7450` to watch the
@@ -75,9 +77,25 @@ it, delete `node/pki` and the nodes' databases.
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | [TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md) | ✅ Done (6/6) |
 | 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 2/6 |
-| 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | Planned (0/6) |
+| 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | 🟡 1/6 |
 
-Benchmark scorecard: **✅ 24 · 🟡 20 · ❌ 20** of 64 (after item 6: stills on tracks, live video, stream status).
+Benchmark scorecard: **✅ 25 · 🟡 20 · ❌ 19** of 64 (after item 8 step 1: orders that wait for the link).
+
+---
+
+## Item 8 — Missions
+
+Tasking for real operations: orders that wait for the link, who did what, teams, orders for later, rules. See
+[MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Orders that wait for the link | ✅ | `277d678` |
+| 2 | Who did what: the audit trail | | |
+| 3 | Teams | | |
+| 4 | Orders to a team | | |
+| 5 | Orders for later | | |
+| 6 | Rules: the picture gives routine orders | | |
 
 ---
 
@@ -331,8 +349,8 @@ scorecard update (`603e265`).
 
 - **Fixed: the Tasks header read 511 with one order running.** It counted every task the node had ever held, while
   the rail badge and top bar counted live ones. It now counts live ones too, like Alerts, and the panel lists the
-  live orders and then only the 20 latest finished. **Still to do:** the node keeps every task forever, and each
-  client is sent all of them on connecting; give it a retention rule (say, drop finished tasks after an hour).
+  live orders and then only the 20 latest finished. **Since done (item 8 step 1):** the node kept every task forever, and each
+  client was sent all of them on connecting; finished tasks are now dropped after an hour.
 - **Fixed (item 5 step 3): every track read "50 s ago" and stale.** The sim set its epoch when the process started
   and began ticking only once it reached the node, so the time `npm run dev` spent building the node became a
   permanent lag behind the node's clock. The epoch is now set on connecting.
