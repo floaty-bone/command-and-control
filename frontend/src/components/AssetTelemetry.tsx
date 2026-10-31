@@ -3,12 +3,12 @@ import { CONTINGENCY_ACTIVITY, CONTINGENCY_LABEL, drainRate, formatRuntime, POWE
 import { HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
 import { ago } from '../data/tracks'
-import type { Reading } from '../data/vehicleTelemetry'
+import { bandOf, type Reading } from '../data/vehicleTelemetry'
 import { climbRate, reportInterval, spanLabel, windowStart, type Sample } from '../lib/useTelemetry'
 import EngineDial from './EngineDial'
 import FlightDisplay from './FlightDisplay'
 import { Prop, Section } from './Inspector'
-import { Compass, Meter, PowerBar, SignalBars, Sparkline } from './Telemetry'
+import { Compass, Meter, PowerBar, ReadingGauge, SignalBars, Sparkline } from './Telemetry'
 
 /** Height of a chart's plot, in pixels. */
 const PLOT_H = 28
@@ -103,8 +103,56 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
           </Prop>
         </Section>
       )}
+
+      {/* Every reading, by system, folded until asked for: the detail an operator rarely needs. */}
+      {asset.telemetry && <ReadingGroups readings={asset.telemetry.readings} />}
     </>
   )
+}
+
+/** The readings by group, in the order the vehicle sends them, each group a section folded at first. */
+function ReadingGroups({ readings }: { readings: Reading[] }) {
+  // The primary gauges' system already has a section of its own above; its full list is its detail.
+  const primary = new Set(readings.filter((r) => r.primary).map((r) => r.group))
+  const groups = new Map<string, Reading[]>()
+  for (const r of readings) groups.set(r.group, [...(groups.get(r.group) ?? []), r])
+  return (
+    <>
+      {[...groups].map(([group, rows]) => {
+        const warning = rows.filter((r) => bandOf(r) === 'warning').length
+        const caution = rows.filter((r) => bandOf(r) === 'caution').length
+        const flag = warning ? (
+          <span className="tele__flag tele__flag--warning">{warning} warning</span>
+        ) : caution ? (
+          <span className="tele__flag">{caution} caution</span>
+        ) : null
+        return (
+          <Section key={group} title={primary.has(group) ? `${group} detail` : group} tools={flag} closed>
+            {rows.map((r) => (
+              <Prop key={r.id} label={r.name}>
+                <span className={`reading reading--${bandOf(r)}`}>
+                  <ReadingGauge reading={r} />
+                  <span className="reading__value">
+                    {format(r)}
+                    <span className="reading__unit">{r.unit}</span>
+                  </span>
+                </span>
+              </Prop>
+            ))}
+          </Section>
+        )
+      })}
+    </>
+  )
+}
+
+/** A reading's figure to the precision its gauge reads: two decimals on a narrow scale, whole numbers on a wide one. */
+function format(r: Reading): string {
+  const span = r.max - r.min
+  const text =
+    span <= 10 ? r.value.toFixed(r.unit === 'V' || r.unit === 'ips' ? 2 : 1) : span <= 60 && r.unit === 'V' ? r.value.toFixed(1) : Math.round(r.value).toString()
+  // A true minus, the width of a figure, rather than a hyphen.
+  return text.replace('-', '−')
 }
 
 /** The flight display across the panel's width, measured so its lines fall on whole pixels. */

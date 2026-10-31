@@ -52,15 +52,24 @@ export function Tool({ label, onClick, pressed, danger, children }: { label: str
   )
 }
 
-/** Which sections are folded, by title: kept while the page is open, so every asset opens the same way. */
+/** Which sections the operator has folded or opened, by title: kept while the page is open, so every asset opens the same way. */
 const folded = new Set<string>()
+const unfolded = new Set<string>()
 
-/** A titled group of rows that folds; `tools` sit at the right of its title, such as Stop on an order. */
-export function Section({ title, tools, children }: { title: string; tools?: ReactNode; children: ReactNode }) {
-  const [open, setOpen] = useState(!folded.has(title))
+/**
+ * A titled group of rows that folds; `tools` sit at the right of its title, such as Stop on an order.
+ * A detail section starts `closed` until the operator opens it.
+ */
+export function Section({ title, tools, closed, children }: { title: string; tools?: ReactNode; closed?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(closed ? unfolded.has(title) : !folded.has(title))
   const toggle = () => {
-    if (open) folded.add(title)
-    else folded.delete(title)
+    if (open) {
+      folded.add(title)
+      unfolded.delete(title)
+    } else {
+      folded.delete(title)
+      unfolded.add(title)
+    }
     setOpen(!open)
   }
   return (

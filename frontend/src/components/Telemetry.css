@@ -323,3 +323,68 @@
 .dial--warning .dial__box {
   stroke: var(--red);
 }
+
+/* A reading's bar: a hairline frame, its limit zones faint amber and red where they lie, the fill to the
+   value over them. */
+.gauge {
+  position: relative;
+  flex: none;
+  display: inline-block;
+  height: 7px;
+  border: 1px solid var(--text-tertiary);
+  border-radius: 1px;
+}
+.gauge__zone,
+.gauge__fill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+}
+.gauge__zone--caution {
+  background: rgba(255, 159, 10, 0.3);
+}
+.gauge__zone--warning {
+  background: rgba(255, 69, 58, 0.4);
+}
+.gauge__fill {
+  left: 1px;
+  background: var(--text-secondary);
+}
+.gauge--caution .gauge__fill {
+  background: var(--orange);
+}
+.gauge--warning .gauge__fill {
+  background: var(--red);
+}
+
+/* A detail row: the gauge, then the figure right-aligned with its unit at a fixed width, so units line up. */
+.reading {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+}
+.reading__value {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.reading__unit {
+  display: inline-block;
+  min-width: 26px;
+  margin-left: 3px;
+  color: var(--text-tertiary);
+}
+.reading--caution .reading__value {
+  color: var(--orange);
+}
+.reading--warning .reading__value {
+  color: var(--red);
+}
+
+/* In a folded group's header, what in it is past a limit, so nothing abnormal hides in a closed group. */
+.tele__flag {
+  color: var(--orange);
+}
+.tele__flag--warning {
+  color: var(--red);
+}

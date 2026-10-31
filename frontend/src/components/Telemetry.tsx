@@ -1,4 +1,5 @@
 import type { PowerSource } from '../data/assets'
+import { bandOf, type Reading } from '../data/vehicleTelemetry'
 import { BATTERY_FAIL, BATTERY_WARN } from '../data/health'
 import './Telemetry.css'
 
@@ -131,6 +132,33 @@ export function Meter({ value, max, width = 40, warn }: { value: number; max: nu
   return (
     <span className={`meter${warn ? ' meter--warn' : ''}`} style={{ width }} aria-hidden="true">
       <span className="meter__fill" style={{ width: px }} />
+    </span>
+  )
+}
+
+/** Width of a reading's bar gauge, in pixels. */
+const GAUGE_W = 56
+
+/**
+ * A reading on a slim bar, as a cockpit's secondary engine gauges are: its scale across the bar, the
+ * caution and warning zones faintly marked where they lie, and the fill to the value in the quiet grey,
+ * or amber or red once it is past a limit.
+ */
+export function ReadingGauge({ reading }: { reading: Reading }) {
+  const { min, max } = reading
+  const inner = GAUGE_W - 4
+  const x = (v: number) => Math.round(((Math.max(min, Math.min(max, v)) - min) / Math.max(1e-9, max - min)) * inner)
+  const zones: { from: number; to: number; level: 'caution' | 'warning' }[] = []
+  if (reading.cautionAbove !== undefined) zones.push({ from: x(reading.cautionAbove), to: x(reading.warningAbove ?? max), level: 'caution' })
+  if (reading.warningAbove !== undefined) zones.push({ from: x(reading.warningAbove), to: inner, level: 'warning' })
+  if (reading.cautionBelow !== undefined) zones.push({ from: x(reading.warningBelow ?? min), to: x(reading.cautionBelow), level: 'caution' })
+  if (reading.warningBelow !== undefined) zones.push({ from: 0, to: x(reading.warningBelow), level: 'warning' })
+  return (
+    <span className={`gauge gauge--${bandOf(reading)}`} style={{ width: GAUGE_W }} aria-hidden="true">
+      {zones.map((z) => (
+        <span key={z.level + z.from} className={`gauge__zone gauge__zone--${z.level}`} style={{ left: 1 + z.from, width: Math.max(0, z.to - z.from) }} />
+      ))}
+      <span className="gauge__fill" style={{ width: x(reading.value) }} />
     </span>
   )
 }
