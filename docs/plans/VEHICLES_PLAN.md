@@ -28,6 +28,6 @@ outside (a TAK user) all have.
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | Vehicle types: one file each, the fleet built from them, the type on the wire, the per-domain tables gone | | |
-| 2 | Telemetry per type: each reports only what it has | | |
-| 3 | Docs: adding a vehicle, and progress | | |
+| 1 | Vehicle types: one file each, the fleet built from them, the type on the wire, the per-domain tables gone | ✅ | `3a8e37b` |
+| 2 | Telemetry per type: each reports only what it has | ✅ | `3a8e37b` |
+| 3 | Docs: adding a vehicle ([vehicles/README.md](../../frontend/src/vehicles/README.md)), and progress | ✅ | |

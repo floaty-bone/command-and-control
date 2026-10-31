@@ -105,6 +105,12 @@ display keeps an instrument's proportions at any width. A pop-out tool opens it 
 (`?view=telemetry&asset=<id>`) for a second screen. The simulator now steps by real elapsed time, so its clock no
 longer falls behind the node's over a long run.
 
+**Vehicle types** ([VEHICLES_PLAN.md](./plans/VEHICLES_PLAN.md)) ✅. Everything particular to a kind of vehicle is
+one file in `frontend/src/vehicles/` (name, domain, power and endurance, cruise, sensor, orders, telemetry), built
+from shared telemetry blocks, so adding a vehicle is writing one file ([vehicles/README.md](../frontend/src/vehicles/README.md)).
+The fleet: ALPHA-1 the turbojet delta wing, BRAVO-2 the quadcopter, GOLF-7 an electric helicopter, and the ground
+robots. Each reports only the systems it has; the type travels as `ontology.specific_type`.
+
 **Restyle after Ableton Live and Cubase (uncommitted).** `CLAUDE.md` now names Ableton Live (every pixel
 intentional) and Cubase (depth without clutter) as the references for feel, never their music-specific parts.
 Across the frontend: flat surfaces in hairline frames; 3 px corners on controls and 4 px on what floats; buttons
