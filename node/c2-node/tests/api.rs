@@ -426,3 +426,48 @@ async fn an_order_the_agent_brings_is_named_by_the_node() {
         .unwrap();
     assert_eq!(second, "task-2");
 }
+
+/// A plain HTTP GET, for the object route: the status line and the body.
+async fn http_get(addr: SocketAddr, path: &str) -> (String, Vec<u8>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    s.write_all(format!("GET {path} HTTP/1.0\r\nHost: test\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut all = Vec::new();
+    s.read_to_end(&mut all).await.unwrap();
+    let split = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&all[..split]).to_string();
+    (head, all[split + 4..].to_vec())
+}
+
+#[tokio::test]
+async fn a_picture_put_over_the_api_is_served_by_its_hash() {
+    use c2_node::pb::PutObject;
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    let jpeg = b"\xff\xd8\xff\xe0 not really a jpeg".to_vec();
+    let id = sim
+        .request(Body::PutObject(PutObject {
+            data: jpeg.clone(),
+            content_type: "image/jpeg".into(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(id, c2_node::objects::id_of(&jpeg));
+
+    let (head, body) = http_get(addr, &format!("/objects/{id}")).await;
+    assert!(head.starts_with("HTTP/1.0 200") || head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.to_lowercase().contains("content-type: image/jpeg"), "{head}");
+    assert_eq!(body, jpeg);
+
+    let (head, _) = http_get(addr, &format!("/objects/{}", "0".repeat(64))).await;
+    assert!(head.contains(" 404"), "{head}");
+    let refused = sim
+        .request(Body::PutObject(PutObject {
+            data: b"<svg/>".to_vec(),
+            content_type: "image/svg+xml".into(),
+        }))
+        .await;
+    assert!(refused.is_err());
+}

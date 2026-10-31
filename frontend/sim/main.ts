@@ -20,6 +20,8 @@ import {
 import type { Zone } from '../src/data/zones'
 import { NodeClient } from '../src/lib/nodeClient'
 import { flownOf, setpointFor, withFlown, type Flown } from './flown'
+import { canCapture, capture } from './stills'
+import type { Still, Track } from '../src/data/tracks'
 import {
   alertToProto,
   assetToEntity,
@@ -239,6 +241,54 @@ function plan() {
   }
 }
 
+// --- Stills -------------------------------------------------------------------------------------
+
+/** A track is pictured once it is held this well… */
+const STILL_QUALITY = 10
+/** …and again this often while it stays held, keeping the last few. */
+const STILL_EVERY_S = 60
+const STILLS_KEPT = 3
+/** ffmpeg runs at most this many at once, so a crowd of new tracks doesn't stall the tick. */
+const STILLS_AT_ONCE = 2
+
+const stills = new Map<string, { items: Still[]; last: number }>()
+const capturing = new Set<string>()
+if (!canCapture) console.warn('sim: no ffmpeg, so no stills of tracks')
+
+/** Pictures the tracks that are due one, through the stand-in camera of an asset that holds each. */
+function takeStills() {
+  if (!canCapture) return
+  for (const t of world.tracks) {
+    if (capturing.size >= STILLS_AT_ONCE) return
+    const held = stills.get(t.id)
+    const due = !held || world.time - held.last >= STILL_EVERY_S
+    if (!due || capturing.has(t.id) || t.quality < STILL_QUALITY || !t.trackedBy.length) continue
+    void takeStill(t)
+  }
+  // A dropped track's pictures stay in the store; the sim stops remembering them.
+  for (const id of stills.keys()) if (!world.tracks.some((t) => t.id === id)) stills.delete(id)
+}
+
+async function takeStill(t: Track) {
+  capturing.add(t.id)
+  const by = world.assets.find((a) => a.id === t.trackedBy[0])?.callsign ?? t.trackedBy[0]
+  const at = world.time
+  // Due again in a minute whether or not this one works, so a failing camera isn't asked every tick.
+  stills.set(t.id, { items: stills.get(t.id)?.items ?? [], last: at })
+  try {
+    const time = new Date().toISOString().slice(11, 19)
+    const jpeg = await capture(`${t.name} · ${t.platform[0].toUpperCase()}${t.platform.slice(1)}`, `From ${by} · ${time}Z`)
+    if (!jpeg || !client.connected) return
+    const objectId = await client.request({ case: 'putObject', value: { data: jpeg, contentType: 'image/jpeg' } })
+    const items = [...(stills.get(t.id)?.items ?? []), { objectId, contentType: 'image/jpeg', at, caption: `From ${by}` }]
+    stills.set(t.id, { items: items.slice(-STILLS_KEPT), last: at })
+  } catch (e) {
+    console.warn(`sim: couldn't keep a still of ${t.name}: ${e instanceof Error ? e.message : e}`)
+  } finally {
+    capturing.delete(t.id)
+  }
+}
+
 // --- The tick -----------------------------------------------------------------------------------
 
 function tick() {
@@ -262,7 +312,8 @@ function tick() {
   const now = new Set<string>()
   for (const t of world.tracks) {
     now.add(t.id)
-    const entity = trackToEntity({ ...t, disposition: 'unknown', decisions: {}, threat: false, highValue: false, primaryId: null, decorrelatedFrom: null }, world.time)
+    const media = stills.get(t.id)?.items
+    const entity = trackToEntity({ ...t, disposition: 'unknown', decisions: {}, threat: false, highValue: false, primaryId: null, decorrelatedFrom: null, media }, world.time)
     entity.entityId = wire(t.id)
     publish(`track ${t.name}`, { case: 'publishEntity', value: { entity } })
   }
@@ -270,6 +321,7 @@ function tick() {
     if (!now.has(id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: wire(id) } })
   }
   publishedTracks = now
+  takeStills()
 
   // Alerts, when they have changed.
   for (const a of world.alerts) {

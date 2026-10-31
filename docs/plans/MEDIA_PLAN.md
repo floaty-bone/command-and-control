@@ -1,0 +1,103 @@
+# Media: thumbnails and live video
+
+Roadmap item 6 from [LATTICE_BENCHMARK.md](../reference/LATTICE_BENCHMARK.md#9-suggested-roadmap), covering benchmark rows
+**O1** (entity thumbnails), **V1** (live video per camera asset) and **V2** (stream status).
+
+**Goal:** an operator sees what the cameras see: a few stills on each track, and live video from any camera asset.
+There is no real camera yet, so a placeholder stands in at the very edge, where a camera plugs in. Everything behind
+it is the real path, so a real camera is configuration, not code.
+
+It's split into six steps. Each ships something visible and leaves the app working.
+
+---
+
+## How Lattice models it (what we're copying)
+
+| Lattice | Here |
+| ------- | ---- |
+| Objects API: upload a blob, get a path; `media` on an entity lists `MEDIA_TYPE_IMAGE` items by object path | The node's object store: `PutObject` on the client API, `GET /objects/<id>` over HTTP. An object's id is the SHA-256 of its bytes, so any copy checks itself. `Media` on an entity lists images by id |
+| Objects replicated through a tiered CDN lookup | A node that is asked for an object it lacks fetches it from its peers over the mesh (a Zenoh query), checks the hash, and keeps it. Nothing moves until someone wants it |
+| Video ingress (RTSP, SRT, …) re-served to the UI; `media` lists the stream | A media server, [MediaMTX](https://github.com/bluenviron/mediamtx), takes the camera's stream and serves it to browsers over WebRTC (WHEP). `VideoStream` on the camera asset gives the address |
+| `StreamStatus` live / inactive / archived | Live while the asset's camera is working and its link is up, inactive otherwise. No archive |
+
+## The placeholders, and what replaces them
+
+| Placeholder now | Real later |
+| --------------- | ---------- |
+| ffmpeg draws a test pattern with the asset's callsign and the time, started by MediaMTX only while someone watches | The camera's RTSP or SRT stream as that path's `source` in `mediamtx.yml`, or the camera pushing to it |
+| The sim takes a still from ffmpeg when a track is first held well and every minute after, labelled "SIMULATED" | A frame grabbed from the camera holding the track, uploaded the same way |
+
+Both need ffmpeg (installed here through winget). `npm run dev` fetches MediaMTX v1.21.2 into `node/tools/` once.
+Without either, the app runs on: tracks have no stills and the video tile says "No video".
+
+---
+
+## Steps
+
+### Step 1 — Stills on tracks ✅
+
+- Schema: `Media { repeated MediaItem items }` on `Entity`; `MediaItem { object_id, content_type, captured_time,
+  caption }`; `PutObject { bytes, content_type }` on the client API, answered with the object's id.
+- The node keeps objects in its database and serves `GET /objects/<id>`.
+- The sim takes stills with ffmpeg and puts them on its tracks: when a track first reaches quality 10, then once a
+  minute while held, keeping the last three.
+- The track panel shows them as a strip; clicking one opens it large.
+
+*Done when:* a track held for a minute has stills in its panel on ops-1, and a still opens large.
+
+*As built:* `Media` (entity field 25) and `MediaItem`; `PutObject` (client message 18), answered with the id.
+`objects.rs` holds the rules: the id is the SHA-256 in hex, images only (JPEG, PNG, WebP; never SVG, which can carry
+script), at most 768 KiB. The node keeps objects in its database's `objects` table, the newest 2,000, and serves
+`GET /objects/<id>` with a year's immutable cache. `sim/stills.ts` is the stand-in camera: ffmpeg draws a 480×270
+JPEG, a dark frame with a crosshair, the track, who took it and the time, marked SIMULATED. The sim pictures a track
+once it reaches quality 10 and every minute after while held, two at a time at most, keeping the last three; a
+failed capture waits its minute too. `Track.media`; a merged track shows every member's. `Stills.tsx`: the panel's
+strip under the header, newest first, and the viewer over the app (arrow keys step, Escape or a click closes).
+
+*Verified:* node tests for the hash, the checks and the keep limit, and an API test putting a picture over the
+WebSocket and reading it back over HTTP (a missing id is a 404, SVG is refused); the schema round trip carries two
+stills. In a headless browser on asset-1, TRK-006 had a still from ECHO-5 within a minute, the image loaded at 480
+px, and it opened large with "From ECHO-5 · 28 s ago". On ops-1 the same still was listed but its image was a 404:
+the object is only on asset-1 until step 2.
+
+### Step 2 — Stills across the mesh
+
+- A node asked for an object it doesn't hold asks its peers, checks the bytes against the id, keeps them, and serves
+  them. Objects are capped at 1 MiB.
+
+*Done when:* ops-2, which never received a `PutObject`, shows the same stills.
+
+### Step 3 — The video path
+
+- `npm run dev` starts MediaMTX with one path per camera asset, each running ffmpeg's test pattern on demand.
+- Schema: `VideoStream { url, status }` on the camera asset's sensor; the sim publishes it.
+
+*Done when:* the WHEP address on ALPHA-1 plays the pattern in a plain WebRTC page.
+
+### Step 4 — The video tile
+
+- The asset panel opens with the camera's picture for an asset that has one: a 16:9 tile, "Live" or "Off" in its
+  corner, click to enlarge. WHEP in the browser, no library.
+
+*Done when:* selecting ALPHA-1 shows its pattern moving, and the time in it keeps up.
+
+### Step 5 — When the picture goes
+
+- The stream goes inactive when the camera is off (the asset's link timed out); the tile says so and reconnects on
+  its own when it comes back. No ffmpeg or MediaMTX: "No video", and nothing else breaks.
+
+*Done when:* an asset going quiet turns its tile to "Off", and it comes back by itself.
+
+### Step 6 — A real camera, documented
+
+- How to plug one in (RTSP source, or a camera pushing), docs, the scorecard (O1, V1, V2) and PROGRESS.md.
+
+*Done when:* the instructions, followed with ffmpeg playing a video file as the "camera", show it in the tile.
+
+---
+
+## Out of scope for this item
+
+- Recording and archive (`STREAM_STATUS_ARCHIVED`), file attachments (O2) and an object explorer (O3).
+- Video across the mesh: the browser reaches the media server directly, as video normally rides its own link.
+- Transcoding or adapting the bit rate to the link.

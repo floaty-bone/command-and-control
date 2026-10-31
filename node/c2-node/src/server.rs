@@ -1,11 +1,14 @@
-//! The axum app: one route, `/api`, upgrading to the client WebSocket.
+//! The axum app: `/api`, upgrading to the client WebSocket, and `/objects/<id>`, the object store over plain HTTP so
+//! an `<img>` can show a picture.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::get;
@@ -26,7 +29,26 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 const FLUSH: Duration = Duration::from_millis(100);
 
 pub fn router(node: Arc<Node>) -> Router {
-    Router::new().route("/api", get(upgrade)).with_state(node)
+    Router::new()
+        .route("/api", get(upgrade))
+        .route("/objects/{id}", get(object))
+        .with_state(node)
+}
+
+/// An object by id. Its bytes never change, so the browser may keep it for good.
+async fn object(Path(id): Path<String>, State(node): State<Arc<Node>>) -> Response {
+    match node.object(&id).await {
+        Some((content_type, data)) => (
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable".to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            ],
+            data,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 pub async fn serve(listener: TcpListener, node: Arc<Node>) -> std::io::Result<()> {

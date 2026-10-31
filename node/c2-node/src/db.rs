@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS seals(kind INTEGER NOT NULL, id TEXT NOT NULL, bytes 
     PRIMARY KEY(kind, id));
 CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon);
 CREATE TABLE IF NOT EXISTS entity_area_id(id TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY, content_type TEXT NOT NULL, bytes BLOB NOT NULL,
+    stored INTEGER NOT NULL);
 ";
 
 impl Db {
@@ -206,6 +208,31 @@ impl Db {
             .prepare(&format!("SELECT bytes FROM {table} ORDER BY seq"))?;
         let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
         rows.map(|b| decode(&b?)).collect()
+    }
+
+    /// Keeps an object by its id, and lets the oldest go beyond `keep`. Storing one already held changes nothing.
+    pub fn put_object(&self, id: &str, content_type: &str, data: &[u8], keep: usize) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO objects(id, content_type, bytes, stored)
+             VALUES(?1, ?2, ?3, (SELECT IFNULL(MAX(stored), 0) + 1 FROM objects))",
+            params![id, content_type, data],
+        )?;
+        self.conn.execute(
+            "DELETE FROM objects WHERE stored <= (SELECT MAX(stored) FROM objects) - ?1",
+            params![keep as i64],
+        )?;
+        Ok(())
+    }
+
+    /// An object's content type and bytes, if held.
+    pub fn object(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
+        self.conn
+            .query_row(
+                "SELECT content_type, bytes FROM objects WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
     }
 
     /// Runs `f` in one transaction.
@@ -442,6 +469,20 @@ fn bounds(e: &Entity) -> Option<(f64, f64, f64, f64)> {
 mod tests {
     use super::*;
     use crate::pb::{Circle, GeoShape, LatLon, Location, Polygon, Position};
+
+    #[test]
+    fn objects_are_kept_by_id_and_the_oldest_go_first() {
+        let db = Db::open(":memory:").unwrap();
+        for i in 0..5u8 {
+            db.put_object(&format!("{i}"), "image/png", &[i], 3).unwrap();
+        }
+        // The same object again is no change, and doesn't count as newer.
+        db.put_object("2", "image/png", &[2], 3).unwrap();
+        assert_eq!(db.object("0").unwrap(), None);
+        assert_eq!(db.object("1").unwrap(), None);
+        assert_eq!(db.object("2").unwrap(), Some(("image/png".into(), vec![2])));
+        assert_eq!(db.object("4").unwrap(), Some(("image/png".into(), vec![4])));
+    }
 
     #[test]
     fn zones_kept_as_entities_become_docs_once() {

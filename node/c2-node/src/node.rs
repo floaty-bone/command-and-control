@@ -220,6 +220,9 @@ impl Node {
         owner: &str,
         body: Request,
     ) -> Result<String, String> {
+        if let Request::PutObject(p) = &body {
+            return self.put_object(&p.data, &p.content_type).await;
+        }
         if let Request::PublishRevocations(p) = &body {
             if role != ClientRole::Operator {
                 return Err("only operators may publish revocations".into());
@@ -241,6 +244,29 @@ impl Node {
             }
         }
         self.apply_here(role, owner, body).await
+    }
+
+    /// Keeps a picture in the object store, from any client. Returns its id.
+    pub async fn put_object(&self, data: &[u8], content_type: &str) -> Result<String, String> {
+        crate::objects::check(data, content_type)?;
+        let id = crate::objects::id_of(data);
+        let st = self.state.lock().await;
+        st.db
+            .put_object(&id, content_type, data, crate::objects::KEEP)
+            .map_err(|e| {
+                tracing::warn!(error = %e, "couldn't store an object");
+                "couldn't store it".to_string()
+            })?;
+        Ok(id)
+    }
+
+    /// An object this node holds: its content type and bytes.
+    pub async fn object(&self, id: &str) -> Option<(String, Vec<u8>)> {
+        if !crate::objects::is_id(id) {
+            return None;
+        }
+        let st = self.state.lock().await;
+        st.db.object(id).ok().flatten()
     }
 
     /// Republishes the asset this node's flight controller flies, as its owner last published it, with what the
@@ -735,6 +761,7 @@ impl State {
             Request::Hello(_) | Request::Subscribe(_) => Err("not a request".into()),
             Request::PublishRevocations(_) => Err("revocations are the mesh's".into()),
             Request::QueryHistory(_) => Err("not a request".into()),
+            Request::PutObject(_) => Err("not a request".into()),
         }
     }
 

@@ -125,6 +125,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: ResumeMission;
     case: "resumeMission";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.PutObject put_object = 18;
+     */
+    value: PutObject;
+    case: "putObject";
   } | { case: undefined; value?: undefined };
 };
 
@@ -983,6 +989,32 @@ export declare type ResumeMission = Message<"c2.v1alpha.ResumeMission"> & {
  * Use `create(ResumeMissionSchema)` to create a new message.
  */
 export declare const ResumeMissionSchema: GenMessage<ResumeMission>;
+
+/**
+ * Keeps a picture in the node's object store, for an entity's media to point at. Accepted with the object's id, the
+ * SHA-256 of `data` in hex; storing the same bytes twice is the same object. Images only, at most 768 KiB.
+ *
+ * @generated from message c2.v1alpha.PutObject
+ */
+export declare type PutObject = Message<"c2.v1alpha.PutObject"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+
+  /**
+   * "image/jpeg", "image/png" or "image/webp".
+   *
+   * @generated from field: string content_type = 2;
+   */
+  contentType: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.PutObject.
+ * Use `create(PutObjectSchema)` to create a new message.
+ */
+export declare const PutObjectSchema: GenMessage<PutObject>;
 
 /**
  * @generated from enum c2.v1alpha.ClientRole

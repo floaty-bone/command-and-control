@@ -86,6 +86,8 @@ for (let t = 1; t <= 600; t++) {
     w = assignTask(w, 'g5', { type: 'moveTo', point: { lat: 31.05, lon: -7.92 } }) // refused: low battery
     if (track) w = { ...w, tracks: classify(w.tracks, track.id, 'hostile', w.time) }
     if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, threat: true, highValue: true, decisions: { ...t.decisions, threat: { by: 'ops-2', at: w.time } } } : t)) }
+    // Two stills on the first track.
+    if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, media: [1, 2].map((n) => ({ objectId: String(n).repeat(64), contentType: 'image/jpeg', at: w.time - n, caption: 'From ALPHA-1' })) } : t)) }
     // A merge, and a split: the second and third tracks name the first as primary, and were split from it.
     const [, merged, split] = w.tracks
     if (track && merged && split)

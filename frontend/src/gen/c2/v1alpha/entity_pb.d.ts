@@ -145,6 +145,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Correlation correlation = 24;
    */
   correlation?: Correlation | undefined;
+
+  /**
+   * Pictures of it, newest last.
+   *
+   * @generated from field: c2.v1alpha.Media media = 25;
+   */
+  media?: Media | undefined;
 };
 
 /**
@@ -537,6 +544,62 @@ export declare type Correlation = Message<"c2.v1alpha.Correlation"> & {
  * Use `create(CorrelationSchema)` to create a new message.
  */
 export declare const CorrelationSchema: GenMessage<Correlation>;
+
+/**
+ * Lattice's `media`: what has been captured of an entity, each item an object in the node's object store.
+ *
+ * @generated from message c2.v1alpha.Media
+ */
+export declare type Media = Message<"c2.v1alpha.Media"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.MediaItem items = 1;
+   */
+  items: MediaItem[];
+};
+
+/**
+ * Describes the message c2.v1alpha.Media.
+ * Use `create(MediaSchema)` to create a new message.
+ */
+export declare const MediaSchema: GenMessage<Media>;
+
+/**
+ * @generated from message c2.v1alpha.MediaItem
+ */
+export declare type MediaItem = Message<"c2.v1alpha.MediaItem"> & {
+  /**
+   * The object's id: the SHA-256 of its bytes, in hex. Served at /objects/<id> by any node, which fetches it from a
+   * peer if it doesn't hold it, and checks it against the id.
+   *
+   * @generated from field: string object_id = 1;
+   */
+  objectId: string;
+
+  /**
+   * "image/jpeg", "image/png" or "image/webp".
+   *
+   * @generated from field: string content_type = 2;
+   */
+  contentType: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp captured_time = 3;
+   */
+  capturedTime?: Timestamp | undefined;
+
+  /**
+   * What it shows, short enough for a tooltip: "From ALPHA-1".
+   *
+   * @generated from field: string caption = 4;
+   */
+  caption: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.MediaItem.
+ * Use `create(MediaItemSchema)` to create a new message.
+ */
+export declare const MediaItemSchema: GenMessage<MediaItem>;
 
 /**
  * @generated from message c2.v1alpha.Overrides

@@ -435,6 +435,7 @@ dependencies = [
  "rusqlite",
  "rustls",
  "serde_json",
+ "sha2",
  "tempfile",
  "time",
  "tokio",

@@ -13,6 +13,7 @@ pub mod lattice;
 pub mod mcu;
 pub mod mesh;
 pub mod node;
+pub mod objects;
 pub mod pki;
 pub mod server;
 pub mod store;

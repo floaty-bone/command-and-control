@@ -32,6 +32,7 @@ message ClientMessage {
     SendSetpoint send_setpoint = 15;
     SetContingency set_contingency = 16;
     ResumeMission resume_mission = 17;
+    PutObject put_object = 18;
   }
 }
 
@@ -281,4 +282,12 @@ message SetContingency {
 // the asset's node, which must be hearing it.
 message ResumeMission {
   string entity_id = 1;
+}
+
+// Keeps a picture in the node's object store, for an entity's media to point at. Accepted with the object's id, the
+// SHA-256 of `data` in hex; storing the same bytes twice is the same object. Images only, at most 768 KiB.
+message PutObject {
+  bytes data = 1;
+  // "image/jpeg", "image/png" or "image/webp".
+  string content_type = 2;
 }

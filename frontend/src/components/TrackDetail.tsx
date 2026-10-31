@@ -2,6 +2,7 @@ import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import FrameIcon from './FrameIcon'
+import Stills from './Stills'
 import { canEngage, canInvestigate } from '../data/tasks'
 import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
@@ -83,6 +84,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
           </p>
         </div>
       </div>
+      {!!t.media?.length && <Stills stills={t.media} time={time} />}
       <dl className="inspector__rows">
         {rows.map(([k, v]) => (
           <div key={k} className="inspector__row">

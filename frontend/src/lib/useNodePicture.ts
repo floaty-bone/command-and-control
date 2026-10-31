@@ -71,6 +71,9 @@ const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, c
 const NODE_PORT = new URLSearchParams(location.search).get('node') ?? '7070'
 const URL = import.meta.env.VITE_C2_NODE_URL ?? `ws://${location.hostname}:${NODE_PORT}/api`
 
+/** Where the browser's node serves an object: it fetches it from a peer if it doesn't hold it. */
+export const objectUrl = (id: string) => `${URL.replace(/^ws/, 'http').replace(/\/api$/, '')}/objects/${id}`
+
 /** How often what arrived is copied into React state: many events a second would render the map each time. */
 const FLUSH_MS = 100
 

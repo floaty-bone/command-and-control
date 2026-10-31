@@ -57,6 +57,18 @@ export interface Track {
    * whoever reads the picture, never published.
    */
   members?: { id: string; name: string; merged?: Decided }[]
+  /** Pictures taken of it, oldest first (`media`). Absent when there are none. */
+  media?: Still[]
+}
+
+/** A picture of something, held in the nodes' object store under the SHA-256 of its bytes. */
+export interface Still {
+  objectId: string
+  contentType: string
+  /** Simulation seconds when it was taken. */
+  at: number
+  /** Who took it: "From ALPHA-1". */
+  caption: string
 }
 
 /**
@@ -239,6 +251,10 @@ export function fuse(tracks: Track[]): Track[] {
         hits: Math.max(...group.map((m) => m.hits)),
         quality: Math.max(...group.map((m) => m.quality)),
         trackedBy: [...new Set(group.flatMap((m) => m.trackedBy))],
+        // Every member's pictures, in the order they were taken.
+        ...(group.some((m) => m.media?.length)
+          ? { media: group.flatMap((m) => m.media ?? []).sort((a, b) => a.at - b.at) }
+          : {}),
         members: group
           .filter((m) => m.id !== t.id)
           .map((m) => ({ id: m.id, name: m.name, merged: m.decisions.correlation })),

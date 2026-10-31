@@ -275,6 +275,11 @@ export function trackToEntity(t: Track, now: number): Entity {
       trackedBy: t.trackedBy,
     },
     targetPriority: t.threat || t.highValue ? { threat: t.threat, highValueTarget: t.highValue } : undefined,
+    media: t.media?.length
+      ? {
+          items: t.media.map((m) => ({ objectId: m.objectId, contentType: m.contentType, capturedTime: toTime(m.at), caption: m.caption })),
+        }
+      : undefined,
     correlation:
       t.primaryId || t.decorrelatedFrom
         ? { primaryEntityId: t.primaryId ?? '', decorrelatedFrom: t.decorrelatedFrom ?? '' }
@@ -305,6 +310,16 @@ export function entityToTrack(e: Entity): Track {
     platform: PLATFORM.from(e.ontology?.platformType ?? 0, 'vehicle'),
     disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'unknown'),
     decisions,
+    ...(e.media?.items.length
+      ? {
+          media: e.media.items.map((m) => ({
+            objectId: m.objectId,
+            contentType: m.contentType,
+            at: fromTime(m.capturedTime),
+            caption: m.caption,
+          })),
+        }
+      : {}),
     primaryId: e.correlation?.primaryEntityId || null,
     decorrelatedFrom: e.correlation?.decorrelatedFrom || null,
     threat: e.targetPriority?.threat ?? false,

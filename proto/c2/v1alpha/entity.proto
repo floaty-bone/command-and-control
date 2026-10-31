@@ -42,6 +42,8 @@ message Entity {
   TargetPriority target_priority = 23;
   // An operator's word that this track is the same thing as another.
   Correlation correlation = 24;
+  // Pictures of it, newest last.
+  Media media = 25;
 }
 
 // What kind of thing it is.
@@ -220,6 +222,22 @@ message Correlation {
   string primary_entity_id = 1;
   // The primary an operator split it from, so nothing suggests putting them back together.
   string decorrelated_from = 2;
+}
+
+// Lattice's `media`: what has been captured of an entity, each item an object in the node's object store.
+message Media {
+  repeated MediaItem items = 1;
+}
+
+message MediaItem {
+  // The object's id: the SHA-256 of its bytes, in hex. Served at /objects/<id> by any node, which fetches it from a
+  // peer if it doesn't hold it, and checks it against the id.
+  string object_id = 1;
+  // "image/jpeg", "image/png" or "image/webp".
+  string content_type = 2;
+  google.protobuf.Timestamp captured_time = 3;
+  // What it shows, short enough for a tooltip: "From ALPHA-1".
+  string caption = 4;
 }
 
 message Overrides {
