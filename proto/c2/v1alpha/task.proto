@@ -41,6 +41,9 @@ message Task {
   string parent_task_id = 17;
   // The team the order was given to, with parent_task_id.
   string team_id = 18;
+  // An order for later: the asset's node keeps it SCHEDULED until then, and then gives it as any
+  // other order. Unset for an order to carry out now.
+  google.protobuf.Timestamp start_time = 19;
 }
 
 // One entry in an order's history.

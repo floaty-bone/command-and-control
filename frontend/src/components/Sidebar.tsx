@@ -37,6 +37,7 @@ interface Props {
   onNewTeam: () => void
   /** Stop an asset's live order. */
   onStop: (assetId: string) => void
+  onCancelTask: (taskId: string) => void
   /** Orders given to teams, read from their shares. */
   teamOrders: TeamOrder[]
   /** Right-click on a row. */
@@ -78,6 +79,7 @@ export default function Sidebar({
   onCancelDraw,
   onNewTeam,
   onStop,
+  onCancelTask,
   teamOrders,
   onMenu,
   query,
@@ -183,7 +185,7 @@ export default function Sidebar({
           {tab === 'alerts' && (
             <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
           )}
-          {tab === 'tasks' && <TaskPanel tasks={shown.tasks} teamOrders={teamOrders} teams={teams} assets={assets} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
+          {tab === 'tasks' && <TaskPanel tasks={shown.tasks} teamOrders={teamOrders} teams={teams} assets={assets} time={time} onCancelTask={onCancelTask} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
         </>
       )}
     </aside>

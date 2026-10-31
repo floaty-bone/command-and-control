@@ -429,11 +429,16 @@ impl Node {
             }
             n += 1;
         };
+        // An order for later is worth delivering until a while after it starts.
+        let from = order
+            .start_time
+            .as_ref()
+            .map_or(now, |s| tasks::ms(s).max(now));
         let deliver_before = order
             .deliver_before
             .as_ref()
             .map(tasks::ms)
-            .unwrap_or_else(|| now + tasks::delivery_window(&spec).as_millis() as i64);
+            .unwrap_or_else(|| from + tasks::delivery_window(&spec).as_millis() as i64);
         let task = Task {
             task_id: id.clone(),
             assignee_id: order.assignee_id,
@@ -446,6 +451,8 @@ impl Node {
             delivery_state: DeliveryState::Pending as i32,
             parent_task_id: order.parent_task_id,
             team_id: order.team_id,
+            start_time: order.start_time,
+            complete_before: order.complete_before,
             ..Default::default()
         };
         let stamp = tasks::Stamp {
@@ -470,6 +477,42 @@ impl Node {
             });
             let mut events = Vec::new();
             let mut resend = Vec::new();
+            // Orders for later whose time has come, and orders past their end, for this node's own assets.
+            let stamp = st.node_stamp();
+            let own = |t: &Task| {
+                st.entity_home(me, &t.assignee_id).is_none() && !st.held_here(&t.task_id)
+            };
+            let mut timed = Vec::new();
+            let started = {
+                let heard: std::collections::HashSet<String> = st
+                    .tasks
+                    .all()
+                    .into_iter()
+                    .filter(|t| t.status() == TaskStatus::Scheduled)
+                    .filter(|t| st.store.heard_since(&t.assignee_id, now - IN_CONTACT_MS))
+                    .map(|t| t.assignee_id.clone())
+                    .collect();
+                let mine: std::collections::HashSet<String> = st
+                    .tasks
+                    .all()
+                    .into_iter()
+                    .filter(|t| own(t))
+                    .map(|t| t.task_id.clone())
+                    .collect();
+                let mut c = st.tasks.due(
+                    now,
+                    |t| mine.contains(&t.task_id),
+                    |a| heard.contains(a),
+                    &stamp,
+                );
+                c.extend(st.tasks.overrun(now, |t| mine.contains(&t.task_id), &stamp));
+                c
+            };
+            timed.extend(started);
+            if !timed.is_empty() {
+                st.share_tasks(timed.iter().map(|c| &c.task));
+                events.extend(timed.into_iter().map(Event::Task));
+            }
             for task in due {
                 let held = st.held_here(&task.task_id);
                 let late = task
@@ -520,6 +563,8 @@ impl Node {
                 deliver_before: task.deliver_before,
                 parent_task_id: task.parent_task_id.clone(),
                 team_id: task.team_id.clone(),
+                start_time: task.start_time,
+                complete_before: task.complete_before,
             };
             let owner = owner_key(&self.node_id, &by.integration_name);
             match mesh
@@ -918,11 +963,17 @@ impl State {
                 let by = provenance(&mut self.clock, owner);
                 let now = Node::now_ms();
                 let window = tasks::delivery_window(&spec).as_millis() as i64;
+                // An order for later waits here, on the asset's node, until it starts: then it is
+                // given as any other, so it goes out on time whatever became of the operator's node.
+                let start_ms = c.start_time.as_ref().map(tasks::ms);
+                let from = start_ms.map_or(now, |s| s.max(now));
                 // An asset heard from just now has it at once; any other waits until it is heard.
                 let order = tasks::NewOrder {
                     id: c.task_id.clone(),
                     now_ms: now,
-                    deliver_before_ms: c.deliver_before.as_ref().map_or(now + window, tasks::ms),
+                    start_ms,
+                    complete_before_ms: c.complete_before.as_ref().map(tasks::ms),
+                    deliver_before_ms: c.deliver_before.as_ref().map_or(from + window, tasks::ms),
                     delivered: self.store.heard_since(&c.assignee_id, now - IN_CONTACT_MS),
                     parent_task_id: c.parent_task_id.clone(),
                     team_id: c.team_id.clone(),

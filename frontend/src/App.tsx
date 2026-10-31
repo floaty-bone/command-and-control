@@ -30,7 +30,8 @@ import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HI
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, splitOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
-import { canTarget, isActive, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
+import { canTarget, isActive, isScheduled, lastFailure, NOW, orbitRadiusOf, TASK_DEFS, taskFor, whenLabel, type Task, type TaskSpec, type TaskType, type When } from './data/tasks'
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { fuse, isHeld, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -90,10 +91,22 @@ export default function App() {
     },
     [client],
   )
+  // When the next order goes: now, or later and for how long. The order given next takes it, and it goes back to now.
+  const [when, setWhen] = useState<When>(NOW)
+  const timing = useCallback(
+    (w: When) => {
+      const at = (s: number) => timestampFromMs(Math.round((time + s) * 1000))
+      return {
+        ...(w.startIn ? { startTime: at(w.startIn) } : {}),
+        ...(w.runFor ? { completeBefore: at(w.startIn + w.runFor) } : {}),
+      }
+    },
+    [time],
+  )
   const send = useCallback(
-    (assetId: string, spec: TaskSpec) =>
-      act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) } } }),
-    [act],
+    (assetId: string, spec: TaskSpec, w: When = NOW) =>
+      act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w) } }),
+    [act, timing],
   )
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
@@ -105,23 +118,28 @@ export default function App() {
       const { shares, left } = splitOrder(spec, membersOf(team, assets), tracks)
       const name = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
       const parentTaskId = `team-${crypto.randomUUID()}`
+      const t = timing(when)
       for (const s of shares)
-        act({ case: 'createTask', value: { assigneeId: s.assetId, spec: { spec: specToProto(s.spec) }, parentTaskId, teamId: team.id } })
+        act({ case: 'createTask', value: { assigneeId: s.assetId, spec: { spec: specToProto(s.spec) }, parentTaskId, teamId: team.id, ...t } })
+      setWhen(NOW)
       const out = left.map((l) => `${name(l.assetId)} (${l.why})`).join(', ')
       if (!shares.length) setNotice(`No one in ${team.name} can take this order: ${out}`)
       else if (left.length) setNotice(`Left out of ${team.name}'s order: ${out}`)
     },
-    [assets, tracks, act],
+    [assets, tracks, act, timing, when],
   )
   const order = useCallback(
     (assetId: string, spec: TaskSpec) => {
       const team = teams.find((t) => t.id === assetId)
       if (team) return sendTeam(team, spec)
-      if (spec.type !== 'engage') return send(assetId, spec)
+      if (spec.type !== 'engage') {
+        setWhen(NOW)
+        return send(assetId, spec, when)
+      }
       setPendingEngage({ assetId, spec })
       setSelectedId(assetId)
     },
-    [teams, sendTeam, send, setSelectedId],
+    [teams, sendTeam, send, when, setSelectedId],
   )
   const publishZone = useCallback(
     (id: string, edit: (z: Zone) => Zone) => {
@@ -358,7 +376,9 @@ export default function App() {
   const stopAsset = useCallback(
     (id: string) => {
       const team = teams.find((t) => t.id === id)
-      const shares = team ? (liveTeamOrder(ordersOfTeams, team)?.shares ?? []).filter(isActive) : [taskFor(tasks, id)]
+      // A team's latest order, running or still to start.
+      const latest = team ? ordersOfTeams.find((o) => o.teamId === team.id && (o.status === 'scheduled' || isActive({ status: o.status } as Task))) : null
+      const shares = team ? (latest?.shares ?? []).filter((t) => isActive(t) || isScheduled(t)) : [taskFor(tasks, id)]
       for (const t of shares) if (t && !t.cancelRequested) act({ case: 'cancelTask', value: { taskId: t.id } })
     },
     [teams, ordersOfTeams, tasks, act],
@@ -415,6 +435,16 @@ export default function App() {
     setZoneIntent({ id, type, n: Date.now() })
   }
   const resumeAsset = (id: string) => act({ case: 'resumeMission', value: { entityId: id } })
+  const cancelTask = (id: string) => act({ case: 'cancelTask', value: { taskId: id } })
+  // Changing when an order for later starts: stopped, and given again for the new time, as the same share of the same team order.
+  const reschedule = (task: Task, startIn: number) => {
+    cancelTask(task.id)
+    const runFor = task.endAt && task.startAt ? task.endAt - task.startAt : 0
+    act({
+      case: 'createTask',
+      value: { assigneeId: task.assetId, spec: { spec: specToProto(task.spec) }, parentTaskId: task.parentId ?? '', teamId: task.teamId ?? '', ...timing({ startIn, runFor }) },
+    })
+  }
   const menuActions: MenuActions = {
     show: (id) => {
       setTasking(null)
@@ -438,6 +468,8 @@ export default function App() {
     armContingency: (id, c) => act({ case: 'setContingency', value: { entityId: id, action: CONTINGENCY.to(c) } }),
     setTeam,
     newTeam,
+    cancelTask,
+    reschedule,
     renameTeam: (id) => askZone(id, 'rename'),
     disbandTeam: (id) => askZone(id, 'delete'),
   }
@@ -575,6 +607,7 @@ export default function App() {
             pickPrompt={
               tasking && (
                 <PickPrompt
+                  when={when}
                   type={tasking.type}
                   callsign={assets.find((a) => a.id === tasking.assetId)?.callsign ?? teams.find((t) => t.id === tasking.assetId)?.name}
                 />
@@ -625,6 +658,7 @@ export default function App() {
             onNewZone={startDrawing}
             onCancelDraw={cancelDrawing}
             onStop={stopAsset}
+            onCancelTask={cancelTask}
             teamOrders={ordersOfTeams}
             onMenu={openRowMenu}
             query={queries[railTab] ?? ''}
@@ -653,6 +687,8 @@ export default function App() {
               onOrder={startOrder}
               onCancel={cancelTasking}
               onStop={() => stopAsset(selectedTeam.id)}
+              when={when}
+              onWhen={setWhen}
               intent={zoneIntent?.id === selectedTeam.id ? zoneIntent : null}
             />
           ) : selectedZone ? (
@@ -696,6 +732,8 @@ export default function App() {
               onStop={() => selectedId && stopAsset(selectedId)}
               onCancel={cancelTasking}
               onResume={() => selectedId && resumeAsset(selectedId)}
+              when={when}
+              onWhen={setWhen}
               samples={(selected && telemetry.get(selected.id)) ?? NO_SAMPLES}
               zones={zones}
               tracks={tracks}
@@ -703,7 +741,8 @@ export default function App() {
               activity={selected ? activityOf(selected.id) : []}
               engage={selected && pendingEngage?.assetId === selected.id ? pendingEngage.spec : null}
               onConfirmEngage={() => {
-                if (pendingEngage) send(pendingEngage.assetId, pendingEngage.spec)
+                if (pendingEngage) send(pendingEngage.assetId, pendingEngage.spec, when)
+                setWhen(NOW)
                 setPendingEngage(null)
               }}
               onCancelEngage={() => setPendingEngage(null)}
@@ -725,10 +764,12 @@ export default function App() {
 }
 
 /** What the operator is picking on the map, with the asset's name the bright part: "Click the track CHARLIE-3 should engage". */
-function PickPrompt({ type, callsign }: { type: TaskType; callsign: string | undefined }) {
+function PickPrompt({ type, callsign, when }: { type: TaskType; callsign: string | undefined; when: When }) {
   const name = <strong>{callsign ?? 'the asset'}</strong>
   const target = TASK_DEFS[type].target
-  if (target === 'track') return <>Click the track {name} should {type === 'engage' ? 'engage' : 'investigate'}</>
-  if (target === 'zone') return <>Click the zone {name} should search</>
-  return <>Click where {name} {TASK_DEFS[type].ask ?? 'should go'}</>
+  // An order for later says so, so the click isn't mistaken for one that goes now.
+  const later = when.startIn || when.runFor ? <> · {whenLabel(when)}</> : null
+  if (target === 'track') return <>Click the track {name} should {type === 'engage' ? 'engage' : 'investigate'}{later}</>
+  if (target === 'zone') return <>Click the zone {name} should search{later}</>
+  return <>Click where {name} {TASK_DEFS[type].ask ?? 'should go'}{later}</>
 }

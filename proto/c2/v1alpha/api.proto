@@ -108,6 +108,10 @@ message CreateTask {
   // For one member's share of an order to a team: the team's order, as Task.parent_task_id, and the team.
   string parent_task_id = 5;
   string team_id = 6;
+  // An order for later: when it starts. Unset, it starts now.
+  google.protobuf.Timestamp start_time = 7;
+  // When it ends if it hasn't by itself: a continuous order stops, any other is given up.
+  google.protobuf.Timestamp complete_before = 8;
 }
 
 // Ask the assignee to stop. It may accept or refuse, and answers through UpdateTask.

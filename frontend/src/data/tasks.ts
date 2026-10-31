@@ -139,9 +139,10 @@ export const BASE: LatLon = { lat: 31.04, lon: -7.93 }
  * that handshake an operator actually reads; "wilco" is the agent answering "will comply". An order
  * ends complete, or replaced when a newer one for the same asset supersedes it.
  */
-export type TaskStatus = 'created' | 'sent' | 'wilco' | 'executing' | 'complete' | 'failed' | 'rejected' | 'cancelled' | 'replaced'
+export type TaskStatus = 'scheduled' | 'created' | 'sent' | 'wilco' | 'executing' | 'complete' | 'failed' | 'rejected' | 'cancelled' | 'replaced'
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  scheduled: 'Scheduled',
   created: 'Created',
   sent: 'Sent',
   wilco: 'Wilco',
@@ -192,6 +193,10 @@ export interface Task {
   /** For a member's share of an order to a team: that order's id, and the team. */
   parentId?: string
   teamId?: string
+  /** An order for later: when it starts, in seconds on the node's clock. It waits as Scheduled until then. */
+  startAt?: number
+  /** When it ends if it hasn't by itself. */
+  endAt?: number
 }
 
 /** One entry in an order's history. */
@@ -244,6 +249,34 @@ export interface World {
   alerts: Alert[]
   /** Alerts raised so far, for unique ids, on the same pattern as `issued`. */
   alertsRaised: number
+}
+
+/** Waiting for its start time, on the asset's node: given, but not yet gone to the asset. */
+export const isScheduled = (t: Task) => t.status === 'scheduled'
+
+/** Time to go, as a countdown: "4:05", "1:02:30". */
+export function countdown(s: number): string {
+  const t = Math.max(0, Math.round(s))
+  const [h, m, sec] = [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60]
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`
+}
+
+/** When an order goes, as chosen before giving it: seconds from now to its start, and how long it runs. 0 is now, and until done. */
+export interface When {
+  startIn: number
+  runFor: number
+}
+
+export const NOW: When = { startIn: 0, runFor: 0 }
+
+/** A whole number of minutes or hours: "5 min", "1 h". */
+export const span = (s: number) => (s < 3600 ? `${s / 60} min` : `${s / 3600} h`)
+
+/** When the next order goes, in a few words: "Now", or when it starts and for how long. */
+export function whenLabel(w: When): string {
+  const start = w.startIn ? `In ${span(w.startIn)}` : 'Now'
+  return w.runFor ? `${start} · ${span(w.runFor)}` : start
 }
 
 export const isActive = (t: Task) => t.status === 'created' || t.status === 'sent' || t.status === 'wilco' || t.status === 'executing'

@@ -34,6 +34,10 @@ export interface MenuActions {
   setTeam: (assetId: string, teamId: string | null) => void
   /** A new team with this asset in it, named and selected. */
   newTeam: (assetId: string) => void
+  /** Stops one order by its id, such as an order for later before it starts. */
+  cancelTask: (taskId: string) => void
+  /** Moves an order for later to start this many seconds from now. */
+  reschedule: (task: Task, startIn: number) => void
   renameTeam: (teamId: string) => void
   disbandTeam: (teamId: string) => void
 }
@@ -206,6 +210,15 @@ export function alertMenu(alert: Alert, a: MenuActions): MenuItem[] {
 export function taskMenu(task: Task, assets: Asset[], a: MenuActions): MenuItem[] {
   const assignee = assets.find((x) => x.id === task.assetId)
   const items: MenuItem[] = []
+  // An order for later can be brought forward, put back, or stopped before it starts.
+  if (task.status === 'scheduled') {
+    const left = (task.startAt ?? 0) - Date.now() / 1000
+    items.push(
+      { label: 'Start Now', onSelect: () => a.reschedule(task, 0) },
+      { label: 'Delay 5 min', onSelect: () => a.reschedule(task, Math.max(0, left) + 300) },
+      { label: 'Stop', onSelect: () => a.cancelTask(task.id) },
+    )
+  }
   if (isActive(task) && !task.cancelRequested) items.push({ label: 'Stop', onSelect: () => a.stop(task.assetId) })
   if (assignee) items.push({ label: `Show ${assignee.callsign}`, onSelect: () => a.show(assignee.id) })
   return items

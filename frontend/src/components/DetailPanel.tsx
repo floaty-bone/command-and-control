@@ -7,13 +7,14 @@ import { ago, type Track } from '../data/tracks'
 import { contains, type Zone } from '../data/zones'
 import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
+import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType, type When } from '../data/tasks'
 import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
 import AssetTelemetry from './AssetTelemetry'
 import { InspectorHead, Prop, RowButton, Section, Tool } from './Inspector'
 import TaskGlyph from './TaskGlyph'
 import VideoTile from './VideoTile'
+import WhenTool from './WhenTool'
 
 interface Props {
   asset: Asset | null
@@ -47,6 +48,9 @@ interface Props {
   engage: Extract<TaskSpec, { type: 'engage' }> | null
   onConfirmEngage: () => void
   onCancelEngage: () => void
+  /** When the next order goes. */
+  when: When
+  onWhen: (w: When) => void
 }
 
 /** How far around it a track counts as near, in metres. */
@@ -60,7 +64,7 @@ const NEAR_M = 1000
  */
 export default function DetailPanel(props: Props) {
   const { asset, time, task, failure, trail, picking, onOrder, onStop, onCancel, onResume, samples } = props
-  const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage } = props
+  const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage, when, onWhen } = props
   const [telemetry, setTelemetry] = useState(false)
   if (!asset) {
     return (
@@ -113,7 +117,7 @@ export default function DetailPanel(props: Props) {
 
           {/* What it can be told to do comes first. One from outside takes no orders. */}
           {!asset.source && (
-            <Section title={task ? 'Retask' : 'Orders'}>
+            <Section title={task ? 'Retask' : 'Orders'} tools={!ap?.contingency && <WhenTool when={when} onChange={onWhen} />}>
               {ap?.contingency ? (
                 // Its flight controller has taken over and takes no orders: resuming is the only thing to do.
                 <Prop label="Autopilot" tone="warn">

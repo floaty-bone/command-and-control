@@ -1,5 +1,5 @@
 import type { Asset } from '../data/assets'
-import { isActive, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
+import { countdown, isActive, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
 import type { TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
 import type { MenuTarget } from '../lib/menus'
@@ -8,6 +8,7 @@ import DataTable, { type Column } from './DataTable'
 
 /** Status dot: amber through the handshake and for refusals and failures, green once running, grey once over. */
 const DOT: Record<TaskStatus, string> = {
+  scheduled: 'idle',
   created: 'pending',
   sent: 'pending',
   wilco: 'pending',
@@ -31,9 +32,13 @@ interface Props {
   teamOrders: TeamOrder[]
   teams: Team[]
   assets: Asset[]
+  /** The node's clock, for how long an order for later has to go. */
+  time: number
   selectedId: string | null
   onSelect: (id: string) => void
   onStop: (assetId: string) => void
+  /** Stop one order by its id: an order for later, before it starts. */
+  onCancelTask: (taskId: string) => void
   /** Right-click on a row: App decides what that row's menu holds. */
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
 }
@@ -41,7 +46,7 @@ interface Props {
 /** A row: an order to one asset, or a team's order with its shares under it. */
 type Row = { task: Task } | { order: TeamOrder }
 
-export default function TaskPanel({ tasks, teamOrders, teams, assets, selectedId, onSelect, onStop, onMenu }: Props) {
+export default function TaskPanel({ tasks, teamOrders, teams, assets, time, selectedId, onSelect, onStop, onCancelTask, onMenu }: Props) {
   if (!tasks.length) {
     return <p className="sidebar__empty">Select an asset, then New Task.</p>
   }
@@ -59,6 +64,8 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, selectedId
   const typeOf = (r: Row) => ('task' in r ? r.task.spec.type : r.order.type)
   const assigned = (r: Row) => ('task' in r ? callsign(r.task) : teamName(r.order))
   const live = (r: Row) => isActive({ status: stateOf(r) } as Task)
+  const later = (r: Row) => stateOf(r) === 'scheduled'
+  const startAt = (r: Row) => ('task' in r ? r.task : r.order.shares[0]).startAt ?? 0
   const selected = (r: Row) => ('task' in r ? r.task.assetId === selectedId : r.order.teamId === selectedId)
   const remaining = (r: Row) => ('task' in r ? r.task.remainingM : null)
   const stoppable = (r: Row) => ('task' in r ? !r.task.cancelRequested : r.order.shares.some((t) => isActive(t) && !t.cancelRequested))
@@ -89,6 +96,22 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, selectedId
       align: 'right',
       numeric: true,
       cell: (r) => {
+        // An order for later counts down to its start, and can be stopped before it.
+        if (later(r)) {
+          if (!selected(r)) return `in ${countdown(startAt(r) - time)}`
+          return (
+            <button
+              className="btn table__action"
+              onClick={(e) => {
+                e.stopPropagation()
+                if ('task' in r) onCancelTask(r.task.id)
+                else onStop(r.order.teamId)
+              }}
+            >
+              Stop
+            </button>
+          )
+        }
         if (!live(r)) return null
         // Offered on the selected row only, and not while a stop is already awaiting the asset's answer.
         if (stoppable(r) && selected(r)) {
@@ -125,13 +148,14 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, selectedId
       id="tasks"
       columns={columns}
       groups={[
+        { key: 'scheduled', label: 'Scheduled', rows: rows.filter(later).sort((a, b) => startAt(a) - startAt(b)) },
         { key: 'active', label: 'Active', rows: rows.filter(live).sort(byNewest) },
-        { key: 'recent', label: 'Recent', rows: rows.filter((r) => !live(r)).sort(byNewest).slice(0, HISTORY) },
+        { key: 'recent', label: 'Recent', rows: rows.filter((r) => !live(r) && !later(r)).sort(byNewest).slice(0, HISTORY) },
       ]}
       rowKey={idOf}
       childrenOf={(r) => ('order' in r ? r.order.shares.map((task) => ({ task })) : null)}
       isSelected={selected}
-      rowClass={(r) => !live(r) && 'row--stale'}
+      rowClass={(r) => !live(r) && !later(r) && 'row--stale'}
       rowTitle={(r) => ('task' in r ? r.task.error?.message : r.order.why)}
       onSelect={(r) => onSelect('task' in r ? r.task.assetId : r.order.teamId)}
       onMenu={(e, r) => onMenu(e, 'task' in r ? { type: 'task', id: r.task.id } : { type: 'team', id: r.order.teamId })}

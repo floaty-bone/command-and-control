@@ -89,6 +89,8 @@ fn order() -> Body {
         deliver_before: None,
         parent_task_id: String::new(),
         team_id: String::new(),
+        start_time: None,
+        complete_before: None,
         assignee_id: "a1".into(),
         spec: Some(hold()),
     })

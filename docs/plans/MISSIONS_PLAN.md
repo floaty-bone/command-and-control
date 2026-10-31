@@ -152,7 +152,7 @@ have; then orbits AO's centre at 204 s a lap, the two drawing from 126° to 180�
 Chrome: HAWK (BRAVO-2, GOLF-7, DELTA-4) told to search AO leaves DELTA-4 out ("Can't search"), the panel shows
 "Strip 1 of 2 · Executing" and "Strip 2 of 2", and the Tasks table shows the team's row over its two shares.
 
-### Step 5 — Orders for later (T14)
+### Step 5 — Orders for later (T14) ✅
 
 - An order can be given a start time ("at 14:30", "in 10 min") and an end time. Until it starts, it waits on the
   node as *Scheduled*, then goes out as an ordinary order, through step 1's delivery.
@@ -161,6 +161,27 @@ Chrome: HAWK (BRAVO-2, GOLF-7, DELTA-4) told to search AO leaves DELTA-4 out ("C
 
 *Done when:* an order scheduled two minutes ahead waits, then goes out on time, also when given by an operator
 whose node is cut off at the time it starts.
+
+*As built:* an order for later carries its start (`CreateTask.start_time`, kept as `Task.start_time`) and, if
+given one, its end (`complete_before`). It goes to the asset's node at once, which keeps it as `SCHEDULED`: it
+replaces nothing and the asset isn't given it. The node's sweep (every 2 s) starts it when due. It replaces the
+asset's live order and goes out as a new one, at once if the asset is heard, otherwise waiting for it as in step 1
+(its delivery deadline counts from the start). The history says "Its start time". So it goes out on time whatever
+became of the operator's node. An order held by an operator's node for an asset node out of reach keeps its times
+and is scheduled when it gets there. Past its end time an order still running is ended by the node: a continuous
+one (hold, orbit, investigate, engage) as done, any other as failed, "Not done by its end time". Stopping it
+before it starts cancels it on the spot ("Cancelled before it started"). In the browser, a small clock tool in the
+Orders header of an asset's and a team's panel sets when the next order goes (now, or in 1 min to 1 h) and for how
+long (until done, or 5 min to 1 h). It is lit in the accent while set, the map's prompt says it ("… · In 5 min"),
+and the next order takes it, team orders too, and sets it back to Now. The Tasks table has a Scheduled group above
+Active, soonest first, with a countdown and Stop; its right-click menu has Start Now, Delay 5 min and Stop. A
+change is the order stopped and given again for the new time, as the same share of the same team order.
+
+*Verified:* node tests (138: scheduling, starting, stopping and the end time in `tasks.rs`; in `mesh.rs`, an order
+for later given from ops-1, then ops-1 cut off, started on asset-1 at its time, delivered). In headless Chrome
+against a test mesh: ALPHA-1 told to return to base in 1 min sits under Scheduled and the tool goes back to Now;
+Delay 5 min and Start Now each stop it ("Cancelled before it started") and give it again, the second at once; one
+left alone counted down from 2:43 and started on its own when due, and the simulator flew it to Complete.
 
 ### Step 6 — Rules: the picture gives routine orders (T18)
 

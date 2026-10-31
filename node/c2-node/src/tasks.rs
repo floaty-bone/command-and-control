@@ -82,6 +82,10 @@ pub struct NewOrder {
     /// For a member's share of an order to a team: that order, and the team.
     pub parent_task_id: String,
     pub team_id: String,
+    /// An order for later: when it starts. It waits as Scheduled until then.
+    pub start_ms: Option<i64>,
+    /// When it ends if it hasn't by itself.
+    pub complete_before_ms: Option<i64>,
 }
 
 /// Something that changed, as subscribers should now see it.
@@ -179,7 +183,93 @@ impl Tasks {
             .iter()
             .rev()
             .filter_map(|id| self.by_id.get(id))
-            .find(|t| t.assignee_id == assignee_id && !is_terminal(t.status()))
+            .find(|t| {
+                t.assignee_id == assignee_id
+                    && !is_terminal(t.status())
+                    && t.status() != TaskStatus::Scheduled
+            })
+    }
+
+    /// Starts the orders for later whose time has come, as `mine` picks them: each replaces its
+    /// asset's live order and goes out as a new one, at once if `in_contact` says the asset is
+    /// heard, otherwise waiting for it as any order does.
+    pub fn due(
+        &mut self,
+        now_ms: i64,
+        mine: impl Fn(&Task) -> bool,
+        in_contact: impl Fn(&str) -> bool,
+        stamp: &Stamp,
+    ) -> Vec<TaskChange> {
+        let mut ids: Vec<String> = self
+            .order
+            .iter()
+            .filter_map(|id| self.by_id.get(id))
+            .filter(|t| t.status() == TaskStatus::Scheduled && mine(t))
+            .filter(|t| t.start_time.as_ref().is_none_or(|s| ms(s) <= now_ms))
+            .map(|t| t.task_id.clone())
+            .collect();
+        ids.sort();
+        let mut changes = Vec::new();
+        for id in ids {
+            let mut task = self.by_id[&id].clone();
+            changes.extend(self.replace_live(&task.assignee_id, stamp));
+            task.status = TaskStatus::Created as i32;
+            task.status_version += 1;
+            let delivery = match in_contact(&task.assignee_id) {
+                true => DeliveryState::Delivered,
+                false => DeliveryState::Pending,
+            };
+            task.set_delivery_state(delivery);
+            log(&mut task, TaskLogKind::Status, stamp, "Its start time");
+            changes.push(self.insert(task, false));
+        }
+        changes
+    }
+
+    /// Ends the orders, as `mine` picks them, still running past the end time they were given:
+    /// one that runs until stopped is done, any other has failed for want of time.
+    pub fn overrun(
+        &mut self,
+        now_ms: i64,
+        mine: impl Fn(&Task) -> bool,
+        stamp: &Stamp,
+    ) -> Vec<TaskChange> {
+        let ids: Vec<String> = self
+            .by_id
+            .values()
+            .filter(|t| !is_terminal(t.status()) && t.status() != TaskStatus::Scheduled && mine(t))
+            .filter(|t| t.complete_before.as_ref().is_some_and(|c| ms(c) <= now_ms))
+            .map(|t| t.task_id.clone())
+            .collect();
+        let mut changes = Vec::new();
+        for id in ids {
+            let mut task = self.by_id[&id].clone();
+            let continuous = matches!(
+                task.spec.as_ref().and_then(|s| s.spec.as_ref()),
+                Some(
+                    task_spec::Spec::Hold(_)
+                        | task_spec::Spec::Orbit(_)
+                        | task_spec::Spec::Investigate(_)
+                        | task_spec::Spec::Engage(_)
+                )
+            );
+            task.status_version += 1;
+            task.cancel_requested = false;
+            if continuous {
+                task.status = TaskStatus::DoneOk as i32;
+                log(&mut task, TaskLogKind::Status, stamp, "Its end time");
+            } else {
+                let why = "Not done by its end time";
+                task.status = TaskStatus::DoneNotOk as i32;
+                task.error = Some(TaskError {
+                    code: TaskErrorCode::Timeout as i32,
+                    message: why.into(),
+                });
+                log(&mut task, TaskLogKind::Status, stamp, why);
+            }
+            changes.push(self.insert(task, false));
+        }
+        changes
     }
 
     /// A new order for an asset. Its live order, if it has one, is replaced. An order resent under
@@ -198,19 +288,26 @@ impl Tasks {
         if self.by_id.contains_key(&order.id) {
             return Ok(Vec::new());
         }
-        let mut changes: Vec<TaskChange> =
-            self.replace_live(assignee_id, stamp).into_iter().collect();
-        let delivery = match order.delivered {
-            true => DeliveryState::Delivered,
-            false => DeliveryState::Pending,
+        // An order for later replaces nothing yet, and doesn't go to the asset until it starts.
+        let later = order.start_ms.is_some_and(|s| s > order.now_ms);
+        let mut changes: Vec<TaskChange> = match later {
+            true => Vec::new(),
+            false => self.replace_live(assignee_id, stamp).into_iter().collect(),
+        };
+        let (status, delivery) = match (later, order.delivered) {
+            (true, _) => (TaskStatus::Scheduled, DeliveryState::Unspecified),
+            (false, true) => (TaskStatus::Created, DeliveryState::Delivered),
+            (false, false) => (TaskStatus::Created, DeliveryState::Pending),
         };
         let mut task = Task {
             task_id: order.id,
             assignee_id: assignee_id.to_string(),
             spec: Some(spec),
-            status: TaskStatus::Created as i32,
+            status: status as i32,
             status_version: 1,
             provenance: Some(by),
+            start_time: order.start_ms.map(timestamp),
+            complete_before: order.complete_before_ms.map(timestamp),
             create_time: Some(timestamp(order.now_ms)),
             deliver_before: Some(timestamp(order.deliver_before_ms)),
             delivery_state: delivery as i32,
@@ -369,18 +466,17 @@ impl Tasks {
         if is_terminal(task.status()) {
             return Err(TaskRejection::Ended);
         }
-        if task.status() == TaskStatus::Created {
+        if matches!(task.status(), TaskStatus::Created | TaskStatus::Scheduled) {
+            let why = match task.status() {
+                TaskStatus::Scheduled => "Cancelled before it started",
+                _ => "Cancelled before it was sent",
+            };
             task.status = TaskStatus::DoneNotOk as i32;
             task.error = Some(TaskError {
                 code: TaskErrorCode::Cancelled as i32,
-                message: "Cancelled before it was sent".into(),
+                message: why.into(),
             });
-            log(
-                task,
-                TaskLogKind::Status,
-                stamp,
-                "Cancelled before it was sent",
-            );
+            log(task, TaskLogKind::Status, stamp, why);
         } else {
             task.cancel_requested = true;
             log(task, TaskLogKind::CancelRequested, stamp, "");
@@ -830,5 +926,81 @@ mod tests {
         let held = t.get(&id).unwrap();
         assert_eq!(held.parent_task_id, "team-1");
         assert_eq!(held.team_id, "t-hawk");
+    }
+
+    #[test]
+    fn an_order_for_later_waits_then_replaces_the_live_one_when_it_starts() {
+        let mut t = Tasks::new();
+        t.create("a1", hold(), by(), sent(), &at()).unwrap();
+        let later = NewOrder {
+            now_ms: 1_000,
+            start_ms: Some(61_000),
+            ..sent()
+        };
+        let made = t.create("a1", rtb(), by(), later, &at()).unwrap();
+        // Nothing replaced yet, and it isn't the asset's live order.
+        assert_eq!(made.len(), 1);
+        let id = made[0].task.task_id.clone();
+        assert_eq!(made[0].task.status(), TaskStatus::Scheduled);
+        assert_eq!(t.live_for("a1").unwrap().name, "TASK-001");
+        assert!(t.due(60_000, |_| true, |_| true, &at()).is_empty());
+
+        let started = t.due(61_000, |_| true, |_| true, &at());
+        assert_eq!(started.len(), 2, "the hold replaced, the return started");
+        assert_eq!(started[0].task.status(), TaskStatus::Replaced);
+        let now = t.get(&id).unwrap();
+        assert_eq!(now.status(), TaskStatus::Created);
+        assert_eq!(now.delivery_state(), DeliveryState::Delivered);
+        assert_eq!(t.live_for("a1").unwrap().task_id, id);
+    }
+
+    #[test]
+    fn an_order_for_later_out_of_contact_waits_for_the_asset_and_can_be_stopped_before() {
+        let mut t = Tasks::new();
+        let later = |start| NewOrder {
+            start_ms: Some(start),
+            ..sent()
+        };
+        let a = t.create("a1", hold(), by(), later(10_000), &at()).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        let b = t.create("a2", hold(), by(), later(10_000), &at()).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        let stopped = t.cancel(&b, &at()).unwrap();
+        assert_eq!(
+            stopped.task.error.unwrap().message,
+            "Cancelled before it started"
+        );
+        t.due(10_000, |_| true, |_| false, &at());
+        assert!(is_pending(t.get(&a).unwrap()));
+    }
+
+    #[test]
+    fn past_its_end_time_a_continuous_order_is_done_and_any_other_failed() {
+        let mut t = Tasks::new();
+        let until = |end| NewOrder {
+            complete_before_ms: Some(end),
+            ..sent()
+        };
+        let orbit = t.create("a1", hold(), by(), until(5_000), &at()).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        let rtb_id = t.create("a2", rtb(), by(), until(5_000), &at()).unwrap()[0]
+            .task
+            .task_id
+            .clone();
+        assert!(t.overrun(4_999, |_| true, &at()).is_empty());
+        t.overrun(5_000, |_| true, &at());
+        assert_eq!(t.get(&orbit).unwrap().status(), TaskStatus::DoneOk);
+        let failed = t.get(&rtb_id).unwrap();
+        assert_eq!(failed.status(), TaskStatus::DoneNotOk);
+        assert_eq!(
+            failed.error.as_ref().unwrap().message,
+            "Not done by its end time"
+        );
     }
 }

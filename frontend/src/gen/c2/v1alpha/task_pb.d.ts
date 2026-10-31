@@ -136,6 +136,14 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
    * @generated from field: string team_id = 18;
    */
   teamId: string;
+
+  /**
+   * An order for later: the asset's node keeps it SCHEDULED until then, and then gives it as any
+   * other order. Unset for an order to carry out now.
+   *
+   * @generated from field: google.protobuf.Timestamp start_time = 19;
+   */
+  startTime?: Timestamp | undefined;
 };
 
 /**

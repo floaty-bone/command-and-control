@@ -112,6 +112,8 @@ async fn main() -> zenoh::Result<()> {
                 deliver_before: None,
                 parent_task_id: String::new(),
                 team_id: String::new(),
+                start_time: None,
+                complete_before: None,
                 assignee_id: "any".into(),
                 spec: Some(TaskSpec {
                     spec: Some(task_spec::Spec::Hold(Hold {})),

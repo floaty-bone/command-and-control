@@ -209,6 +209,8 @@ async fn orders_reach_the_agent_and_stale_updates_are_refused() {
             deliver_before: None,
             parent_task_id: String::new(),
             team_id: String::new(),
+            start_time: None,
+            complete_before: None,
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -266,6 +268,8 @@ async fn workloads_cannot_give_orders_or_acknowledge() {
             deliver_before: None,
             parent_task_id: String::new(),
             team_id: String::new(),
+            start_time: None,
+            complete_before: None,
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))

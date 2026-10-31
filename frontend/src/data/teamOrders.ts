@@ -99,6 +99,7 @@ const STAGE: TaskStatus[] = ['created', 'sent', 'wilco', 'executing']
 export function rollUp(shares: Task[], callsign: (id: string) => string): Pick<TeamOrder, 'status' | 'why'> {
   const live = shares.filter(isActive)
   if (live.length) return { status: live.some((t) => t.status === 'executing') ? 'executing' : STAGE[Math.min(...live.map((t) => STAGE.indexOf(t.status)))] }
+  if (shares.some((t) => t.status === 'scheduled')) return { status: 'scheduled' }
   const failed = shares.find((t) => t.status === 'failed' || t.status === 'rejected')
   if (failed) return { status: 'failed', why: `${callsign(failed.assetId)}: ${failed.error?.message ?? 'Failed'}` }
   if (shares.every((t) => t.status === 'complete')) return { status: 'complete' }

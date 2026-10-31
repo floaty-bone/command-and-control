@@ -538,3 +538,14 @@
 .attention__sub {
   color: var(--text-secondary);
 }
+
+/* When the next order goes: quiet at Now, lit in the accent once set for later. */
+.btn.prop-button.when {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.btn.prop-button.when--set {
+  color: var(--accent);
+  border-color: var(--accent);
+}

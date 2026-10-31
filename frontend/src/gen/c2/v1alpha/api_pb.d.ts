@@ -390,6 +390,20 @@ export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
    * @generated from field: string team_id = 6;
    */
   teamId: string;
+
+  /**
+   * An order for later: when it starts. Unset, it starts now.
+   *
+   * @generated from field: google.protobuf.Timestamp start_time = 7;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * When it ends if it hasn't by itself: a continuous order stops, any other is given up.
+   *
+   * @generated from field: google.protobuf.Timestamp complete_before = 8;
+   */
+  completeBefore?: Timestamp | undefined;
 };
 
 /**

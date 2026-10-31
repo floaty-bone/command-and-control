@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, isActive, statusLabel, targetLabel, TASK_DEFS, TASK_STATUS_LABEL, taskFor, whoOf, type Task, type TaskType } from '../data/tasks'
+import { activity, isActive, statusLabel, targetLabel, TASK_DEFS, TASK_STATUS_LABEL, taskFor, whoOf, type Task, type TaskType, type When } from '../data/tasks'
 import { teamCatalog, type TeamOrder } from '../data/teamOrders'
 import { membersOf, TEAM_NAME_MAX, teamHealth, teamOf, type Team } from '../data/teams'
 import { InspectorHead, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
 import Select from './Select'
 import TaskGlyph from './TaskGlyph'
+import WhenTool from './WhenTool'
 
 interface Props {
   team: Team
@@ -27,6 +28,9 @@ interface Props {
   onOrder: (type: TaskType) => void
   onCancel: () => void
   onStop: () => void
+  /** When the next order goes. */
+  when: When
+  onWhen: (w: When) => void
   /** Set by a context-menu pick or a new team: focus the name, or open the disband confirmation. */
   intent: { type: 'rename' | 'delete'; n: number } | null
 }
@@ -40,7 +44,7 @@ const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.t
  */
 export default function TeamDetail(props: Props) {
   const { team, teams, assets, tasks, time, onSelect, onRename, onSetMembers, onDisband, intent } = props
-  const { order, picking, onOrder, onCancel, onStop } = props
+  const { order, picking, onOrder, onCancel, onStop, when, onWhen } = props
   const [name, setName] = useState(team.name)
   const [confirming, setConfirming] = useState(intent?.type === 'delete')
   const nameField = useRef<HTMLInputElement>(null)
@@ -71,6 +75,7 @@ export default function TeamDetail(props: Props) {
   // Assets it could take: any not already in a team. Taking one from another team is the asset's own menu.
   const free = assets.filter((a) => !teamOf(teams, a.id) && !a.source)
   const live = order && isActive({ status: order.status } as Task) ? order : null
+  const later = order?.status === 'scheduled'
   const catalog = teamCatalog(members)
   const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? '—'
 
@@ -121,7 +126,7 @@ export default function TeamDetail(props: Props) {
 
       {/* One order for the whole team, split between its members: what any of them can do, but Engage. */}
       {catalog.length > 0 && (
-        <Section title={live ? 'Retask' : 'Orders'}>
+        <Section title={live ? 'Retask' : 'Orders'} tools={<WhenTool when={when} onChange={onWhen} />}>
           <div className="order-grid" role="group" aria-label="Team orders">
             {catalog.map((type) => (
               <button
@@ -141,9 +146,9 @@ export default function TeamDetail(props: Props) {
 
       {order && (
         <Section
-          title={live ? 'Order' : 'Last order'}
+          title={live ? 'Order' : later ? 'Scheduled' : 'Last order'}
           tools={
-            live && (
+            (live || later) && (
               <RowButton onClick={onStop} title="Stop every member's share">
                 Stop
               </RowButton>

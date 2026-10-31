@@ -329,6 +329,8 @@ async fn in_a_contingency_only_resume_gets_through() {
         deliver_before: None,
         parent_task_id: String::new(),
         team_id: String::new(),
+        start_time: None,
+        complete_before: None,
         assignee_id: "a2".into(),
         spec: Some(c2_node::pb::TaskSpec {
             spec: Some(c2_node::pb::task_spec::Spec::ReturnToBase(

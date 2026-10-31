@@ -444,6 +444,7 @@ const DONE_NOT_OK: Partial<Record<TaskStatus, TaskErrorCode>> = {
   cancelled: TaskErrorCode.CANCELLED,
 }
 const STATUS = table<Exclude<TaskStatus, NotOk>, PbTaskStatus>({
+  scheduled: PbTaskStatus.SCHEDULED,
   created: PbTaskStatus.CREATED,
   sent: PbTaskStatus.SENT,
   wilco: PbTaskStatus.WILCO,
@@ -537,6 +538,8 @@ export function protoToTask(p: PbTask): Task {
   if (p.deliveryState === DeliveryState.PENDING && p.status === PbTaskStatus.CREATED) task.pending = true
   if (p.parentTaskId) task.parentId = p.parentTaskId
   if (p.teamId) task.teamId = p.teamId
+  if (p.startTime) task.startAt = fromTime(p.startTime)
+  if (p.completeBefore) task.endAt = fromTime(p.completeBefore)
   if (p.history.length) {
     task.history = p.history.map((e): TaskLogEntry => {
       const entry: TaskLogEntry = { kind: LOG_KIND[e.kind] ?? 'status', by: e.by, at: fromHlc(e.time) }
