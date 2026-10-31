@@ -18,11 +18,14 @@ interface Props {
  * it is wide, as on a 737's display, never stretched.
  */
 const WIDTH = 264
-const HEIGHT = 192
-const SPEED_W = 40
+const HEIGHT = 176
+const SPEED_W = 46
 const ALT_W = 46
 const VSI_W = 12
 const GAP = 4
+/** Left of the speed tape, as wide as the vertical speed scale right of the altitude tape: the two sides
+    match, so the attitude indicator sits at the display's centre. */
+const PAD = VSI_W
 const HDG_H = 22
 const TOP = 6
 
@@ -43,8 +46,8 @@ const VSI_MAX = 10
 export default function FlightDisplay({ attitude, speed, alt, heading }: Props) {
   const width = WIDTH
   const id = useId().replace(/:/g, '')
-  const adiX = SPEED_W + GAP
-  const adiW = width - SPEED_W - ALT_W - VSI_W - GAP * 3
+  const adiX = PAD + SPEED_W + GAP
+  const adiW = width - 2 * adiX
   const adiH = HEIGHT - TOP - HDG_H - GAP
   const cx = adiX + adiW / 2
   const cy = TOP + adiH / 2
@@ -59,7 +62,7 @@ export default function FlightDisplay({ attitude, speed, alt, heading }: Props) 
           <rect x={adiX} y={TOP} width={adiW} height={adiH} rx="3" />
         </clipPath>
         <clipPath id={`${id}-spd`}>
-          <rect x={0} y={TOP} width={SPEED_W} height={adiH} />
+          <rect x={PAD} y={TOP} width={SPEED_W} height={adiH} />
         </clipPath>
         <clipPath id={`${id}-alt`}>
           <rect x={altX} y={TOP} width={ALT_W} height={adiH} />
@@ -70,7 +73,7 @@ export default function FlightDisplay({ attitude, speed, alt, heading }: Props) 
       </defs>
 
       <Adi clip={`url(#${id}-adi)`} attitude={attitude} x={adiX} w={adiW} cx={cx} cy={cy} h={adiH} />
-      <Tape clip={`url(#${id}-spd)`} x={0} w={SPEED_W} cy={cy} h={adiH} value={speed} pxPer={PX_PER_KN} tick={10} label={20} side="left" floor={0} />
+      <Tape clip={`url(#${id}-spd)`} x={PAD} w={SPEED_W} cy={cy} h={adiH} value={speed} pxPer={PX_PER_KN} tick={10} label={20} side="left" floor={0} />
       <Tape clip={`url(#${id}-alt)`} x={altX} w={ALT_W} cy={cy} h={adiH} value={alt} pxPer={PX_PER_M} tick={20} label={100} side="right" />
       <Vsi x={vsiX} cy={cy} h={adiH} vs={attitude.verticalSpeed} />
       <HeadingTape clip={`url(#${id}-hdg)`} x={adiX} y={hdgY} w={adiW} heading={heading} />
