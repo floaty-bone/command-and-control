@@ -114,7 +114,10 @@ robots. Each reports only the systems it has; the type travels as `ontology.spec
 **The asset panel for an automated system.** The operator doesn't watch telemetry, so an asset's panel shows only
 what a decision needs: its orders first, its current order, its camera, and, only when the machine has a problem,
 one line per problem fused from its link, health and any reading past a limit (`data/attention.ts`). Its telemetry
-is behind a gauge icon in the header, where the pop-out to its own window is too.
+is behind a gauge icon in the header, where the pop-out to its own window is too. After Lattice's and Palantir's documented
+patterns, it also lists its context (the zones it is in, its target, the tracks within 1 km, as links), holds an
+engage for the operator's confirmation in a review strip whichever way it was ordered, and keeps a folded log of
+its recent activity (its orders' handshake, alerts raised and cleared).
 
 **Restyle after Ableton Live and Cubase (uncommitted).** `CLAUDE.md` now names Ableton Live (every pixel
 intentional) and Cubase (depth without clutter) as the references for feel, never their music-specific parts.
