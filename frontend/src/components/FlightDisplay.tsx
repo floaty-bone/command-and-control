@@ -33,6 +33,11 @@ const PAD = VSI_W
 const HDG_H = 22
 const TOP = 6
 
+/** Type sizes at the reference width: scale labels, and the boxed readouts. Small and light, as a glass
+    cockpit's are. */
+const LABEL_PX = 9
+const READOUT_PX = 11
+
 /** Units per reference pixel on each scale. */
 const PX_PER_DEG_PITCH = 3.2
 const PX_PER_KN = 2.2
@@ -110,7 +115,7 @@ function Adi(props: { g: Grid; clip: string; attitude: Attitude; x: number; y: n
   const { g, clip, attitude, x, y, w, h, cx, cy } = props
   const perDeg = PX_PER_DEG_PITCH * g.k
   const big = Math.max(w, h) * 3
-  const label = g.font(10)
+  const label = g.font(LABEL_PX)
   const rungs = []
   for (let p = -30; p <= 30; p += 5) {
     if (p === 0) continue
@@ -184,7 +189,7 @@ function Tape(props: {
   const { g, clip, x, y, w, h, cy, value, pxPer, tick, label, side, floor } = props
   const perUnit = pxPer * g.k
   const span = h / 2 / perUnit
-  const font = g.font(10)
+  const font = g.font(LABEL_PX)
   const marks = []
   for (let v = Math.ceil((value - span) / tick) * tick; v <= value + span; v += tick) {
     if (floor !== undefined && v < floor) continue
@@ -205,7 +210,7 @@ function Tape(props: {
     )
   }
   const boxH = g.n(17) + (g.n(17) % 2)
-  const readout = g.font(12)
+  const readout = g.font(READOUT_PX)
   return (
     <g className="pfd__tape">
       <rect className="pfd__tape-bg" x={x} y={y} width={w} height={h} />
@@ -244,7 +249,7 @@ function HeadingTape({ g, clip, x, y, w, h, heading }: { g: Grid; clip: string; 
   const cx = x + Math.round(w / 2)
   const perDeg = PX_PER_DEG_HDG * g.k
   const span = w / 2 / perDeg
-  const font = g.font(10)
+  const font = g.font(LABEL_PX)
   const marks = []
   for (let d = Math.ceil((heading - span) / 5) * 5; d <= heading + span; d += 5) {
     const deg = ((d % 360) + 360) % 360
@@ -263,7 +268,7 @@ function HeadingTape({ g, clip, x, y, w, h, heading }: { g: Grid; clip: string; 
     )
   }
   const boxW = g.n(36) + (g.n(36) % 2)
-  const readout = g.font(12)
+  const readout = g.font(READOUT_PX)
   return (
     <g className="pfd__hdg">
       <rect className="pfd__tape-bg" x={x} y={y} width={w} height={h} />
