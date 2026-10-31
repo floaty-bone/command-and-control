@@ -84,7 +84,10 @@ was tried and undone: the user liked the popover better.
 it after switching tabs, and return to newest-first on the third click; the Zones + starts drawing, shows
 pressed, and cancels it on a second press, with no footer button left.
 
-### Step 3 — Panel tabs
+### Step 3 — Panel tabs ✖ dropped
+
+*Tried and undone at the user's call:* text tabs across the panel's top, with the rail shown only while folded,
+looked worse than the icon rail and the panel's own title. The rail stays as it is; don't bring tabs back.
 
 - The left panel gets tabs across its top (Assets, Tracks, Zones, Alerts, Tasks), each showing its count, and
   alert-coloured when it needs attention.
