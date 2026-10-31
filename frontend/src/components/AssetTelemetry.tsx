@@ -4,6 +4,7 @@ import { HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
 import { ago } from '../data/tracks'
 import { climbRate, reportInterval, spanLabel, windowStart, type Sample } from '../lib/useTelemetry'
+import FlightDisplay from './FlightDisplay'
 import { Prop, Section } from './Inspector'
 import { Compass, Meter, PowerBar, SignalBars, Sparkline } from './Telemetry'
 
@@ -26,6 +27,8 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
 
   return (
     <>
+      {/* The flight picture first, as a cockpit puts it in front of the pilot. */}
+      {asset.telemetry && <FlightPicture asset={asset} />}
       <Section title="Flight" tools={window}>
         <Chart label="Altitude" value={`${Math.round(asset.alt)} m`} points={series((s) => s.alt)} from={from} to={time} unit="m" />
         <Chart label="Speed" value={`${Math.round(asset.speed)} kn`} points={series((s) => s.speed)} from={from} to={time} unit="kn" />
@@ -35,9 +38,9 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
           <div className="tele__nav-props">
             <Prop label="Heading">{Math.round(asset.heading)}°</Prop>
             <Prop label="Climb">{climb === null ? '—' : `${climb > 0 ? '+' : ''}${Math.round(climb)} m/min`}</Prop>
-            <Prop label="Position">{`${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`}</Prop>
           </div>
         </div>
+        <Prop label="Position">{`${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`}</Prop>
       </Section>
 
       {!asset.source && (
@@ -97,6 +100,19 @@ export default function AssetTelemetry({ asset, samples, time }: { asset: Asset;
         </Section>
       )}
     </>
+  )
+}
+
+/** The flight display across the panel's width, measured so its lines fall on whole pixels. */
+function FlightPicture({ asset }: { asset: Asset }) {
+  const box = useRef<HTMLDivElement>(null)
+  const width = useWidth(box)
+  return (
+    <div className="tele__pfd" ref={box}>
+      {width > 0 && asset.telemetry && (
+        <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} width={width} />
+      )}
+    </div>
   )
 }
 

@@ -1,0 +1,80 @@
+/* The flight display, in a glass cockpit's colours toned to the app's: a near-black field, thin white
+   symbols, the sky and ground muted. No colour means anything here but the instruments' own. */
+.pfd {
+  display: block;
+  background: #0d0d0f;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.pfd text {
+  fill: var(--text-value);
+}
+.pfd line,
+.pfd path {
+  stroke-width: 1;
+}
+
+.pfd__sky {
+  fill: #27384c;
+}
+.pfd__ground {
+  fill: #3d3125;
+}
+.pfd__horizon {
+  stroke: var(--text-value);
+}
+.pfd__ladder line {
+  stroke: rgba(245, 245, 247, 0.75);
+}
+.pfd__ladder text {
+  font-size: 9px;
+  fill: rgba(245, 245, 247, 0.75);
+}
+.pfd__bank line {
+  stroke: var(--text-value);
+}
+.pfd__bank-pointer {
+  fill: var(--text-value);
+  stroke: none;
+}
+.pfd__aircraft path,
+.pfd__aircraft rect {
+  fill: #0d0d0f;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+.pfd__frame {
+  fill: none;
+  stroke: var(--separator);
+}
+
+.pfd__tape-bg {
+  fill: #18181b;
+}
+.pfd__tape line,
+.pfd__hdg line {
+  stroke: var(--text-secondary);
+}
+.pfd__tape text,
+.pfd__hdg text {
+  fill: var(--text-secondary);
+}
+/* The current value, boxed: the brightest figure on the tape. */
+.pfd__readout {
+  fill: #0d0d0f;
+  stroke: var(--text-value);
+}
+.pfd .pfd__readout-text {
+  fill: var(--text);
+  font-size: 11px;
+}
+
+.pfd__vsi line {
+  stroke: var(--text-tertiary);
+}
+.pfd__vsi .pfd__vsi-needle {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
