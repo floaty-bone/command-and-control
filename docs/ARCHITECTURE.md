@@ -462,3 +462,45 @@ conflict, so the set of samples is grow-only and converges by union, in any orde
 - How a lost-forever gap is shown versus a not-yet-synced one.
 - Relationship to the existing HLC sync, which is state replication. Telemetry needs a separate delivery path.
 - Whether the volume ever exceeds what SQLite handles comfortably, and what replaces it then.
+
+---
+
+## 17. Agents: every node thinks
+
+> **Status: the direction, agreed 2026-11-01.** Item 9 ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)) builds the first
+> piece, beside the operator's node.
+
+Links drop, so a node that can only act when someone talks to it is useless at exactly the moment it matters. Each
+node should be able to think for itself: understand what it was asked, look at what it holds, and act within the
+authority it was given. Today that takes a large model behind an internet link; edge chips are closing the gap fast,
+and in months to years a capable vision-language model will run on a vehicle's companion computer. The design
+assumes that future and works today.
+
+**One agent program, beside every node.** `c2-agent` runs as a workload next to its node (§2.3): on the operator's
+laptop, the gateway, and later each asset. Never inside the node core: inference runs out of memory, faults on the
+GPU and takes seconds, and the core holds the picture and the links (§1 principle 4). The node supervises it and
+gives it the tools its role allows; it talks to the node only through the client API (§9), like any other client.
+
+**The model sits in a slot,** as the MPC does in the firmware: a cloud model now, a local one when it qualifies.
+Each vehicle's model is sized to its power budget the way its controller is sized to its chip. A small quadcopter
+may carry a tiny model or none and rely on its team's lead; a delta wing or helicopter can carry a capable one.
+Qualification scenarios score a model, and the score sets what it may do.
+
+**Never in the control loop.** A model is too slow, too variable and too hard to certify to fly a vehicle. The
+agent works at the mission layer: it chooses tasks, where to go and what to look at, and reads the scene. Its output
+is tasks and setpoint intents, checked by the node core and then by the MCU's envelope like any planner's (§2.1).
+A vision-language-action model that drives actuators directly is not part of this design.
+
+**Authority in layers, enforced from the bottom.** The node enforces hard limits whatever any agent asks: roles,
+signatures, never Engage. The agent program enforces the operator's mode and the job's limits. The model only
+proposes. An asset's agent controls its own asset, and other nodes only by explicit delegation, so a captured
+vehicle, or a model fooled by something in its camera view, stops at that vehicle.
+
+**Mission command.** A commander gives intent, limits and authority; nodes act on their own within them. Intent
+travels as orders and rules; each task has one assignee and one owner; agents create tasks and never go around
+them, so independent agents don't race each other for the same track or work against an operator. Agents prefer
+what the nodes run by themselves (rules, team orders, orders for later) to watching and reacting.
+
+**Hierarchy is delegation, not a tree.** A fixed parent node orphans its children when it is lost. Instead a team
+has a lead its operator delegates to ("split this order between your team"), and when the lead is lost another
+member takes over. Teams and team orders (item 8) are the base for it.

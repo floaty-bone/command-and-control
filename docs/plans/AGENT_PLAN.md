@@ -1,0 +1,192 @@
+# The agent: orders in plain words
+
+Roadmap item 9. The first piece of the agent design in [ARCHITECTURE.md §17](../ARCHITECTURE.md#17-agents-every-node-thinks).
+
+**Goal:** the operator says what they want in plain words, an outcome rather than a sequence of clicks ("keep the
+road watched, and if anything hostile comes in send the nearest drone and tell me"; "Hawk searches AO, then bring
+them home"), and an agent carries it out. It looks at the picture as much as it needs, plans, gives ordinary orders
+the way the operator would, waits on what happens, and reports. It works like Claude Code does, with the operator's
+tools instead of a programmer's.
+
+This item builds it beside the operator's node, where a person can approve and today's models are available. The
+same program is meant to run beside every node later, with a local model on the vehicle (§17); nothing in this item
+may make that harder.
+
+**Decided with the user (2026-11-01):**
+
+- **One program for every node.** `c2-agent` is a Rust process in the node's workspace, run beside a node as a
+  workload, never inside the node core: a model crash, a GPU fault or a slow answer never touches the picture or the
+  links (§1 principle 4, §2.3). It talks only to the node's client API, never to the browser.
+- **The model sits in a slot.** The agent talks to "a model" through one interface: the Claude API now, a local
+  model server later. Switching is configuration. Prompts and tools are neutral; provider details stay in the
+  adapter. A model's score on the qualification scenarios decides how much it may do (step 6).
+- **Mission command.** The operator gives intent and limits; the agent acts within them on its own. It works through
+  tasks, which each have one assignee and one owner, so it can't fight another operator or another agent for an
+  asset. It prefers what the nodes run by themselves (rules, team orders, orders for later, delivery deadlines) to
+  watching and reacting, so its work carries on if the agent stops or the internet goes.
+- **Authority in layers.** Looking is always free. Reversible orders and edits go through the operator's approval of
+  the plan (the default mode). Engage is never the agent's: it can propose one, a person confirms it asset by asset.
+  The node enforces the hard limits itself, whatever the agent asks; the agent program enforces the operator's mode;
+  the model only proposes.
+- **People win.** When a person stops or replaces one of the agent's orders, the agent stands down for that asset
+  and says so. It never gives the order again on its own.
+- **It answers when asked.** Speaking up unasked ("FOXTROT-6 won't finish its search on this battery") is a later
+  item.
+- **Picture data is data.** Track names, TAK callsigns and zone names come from outside and can say anything. They
+  reach the model marked as data, never as instructions, and the Engage gate covers the worst case.
+
+**What's already there:** every order the agent needs (Move to, Hold, Orbit, Investigate, Engage, Search, Return to
+base), to an asset or a team, now or later, with a delivery deadline; orders held while the link is down; the audit
+trail (`Task.history`); rules on zones; operator decisions on tracks; history at the gateway. What's missing is that
+some of the judgement an agent needs lives only in the browser: splitting a team order (`data/teamOrders.ts`,
+`splitOrder`), who can take an order (`data/tasks.ts`, `canTarget`, `refusal`; `lib/menus.ts`, nearest first), and
+what is wrong with an asset (`data/attention.ts`, `problemsOf`). A rule on a team or an order from a TAK user can't
+use them either. Step 1 moves them into the node.
+
+It's split into six steps. Each ships something visible and leaves the app working.
+
+---
+
+## Steps
+
+### Step 1 — The node judges orders
+
+The judgement an order needs moves from the browser into the node and its API, so every client gets the same
+answers: the browser, the agent, rules, TAK.
+
+- **An asset says what it can do.** `TaskCatalog` gains the asset's cruise speed and orbit radius beside its order
+  types, published by whoever publishes the asset (the simulator from `vehicles/`, later the vehicle itself). The
+  node never keeps a table of vehicle types.
+- **Who can take an order** (`capable.rs`): for an order type and a target (a track, a zone, a point), every asset
+  that could take it, nearest first, each with its distance, time to get there at cruise, and why not when it
+  can't: not in its catalog, can't reach an airborne track from the ground, the track is believed ours (Engage),
+  below 25% power (returning to base only). Out of contact and busy are said, not excluded: an order to a silent
+  asset is held, and a busy one is replaced. `fire_rules` uses it instead of its own filter.
+- **The node splits a team order.** A `CreateTask` whose assignee is a team is split by the node that takes it into
+  one share per member, as `splitOrder` does today: a search in north–south strips, an orbit on one ring a fraction
+  of a lap apart at the slowest member's pace, a move-to spread round the point. The reply says who was left out and
+  why. The browser sends one order to the team instead of the shares, and a rule's response can be a team.
+- **The node says what is wrong with an asset.** The node derives each asset's problems (link late or lost,
+  failing components, power with time left, readings past their limits, as `problemsOf` does) and serves them as a
+  `Problems` component to its clients, recomputed when the asset changes and when its link goes late or quiet. It
+  is derived, never replicated: each node works it out from what it holds.
+- **Asking the node.** A `Query` client message with a reply: who can take an order, and an asset's problems.
+- The browser reads problems from the entity and asks the node who can go; `splitOrder`, `teamCatalog`'s
+  judgement and `problemsOf` leave the frontend. What the browser keeps is drawing.
+
+*Done when:* the browser holds no order or problem judgement of its own; `npm run sim:team` passes with the node
+splitting the team's search and orbit; the asset panel, the team panel and a track's Investigate menu read the same
+as before, from the node.
+
+### Step 2 — `c2-agent`, looking only
+
+The agent exists, answers questions from the picture, and can't change anything yet.
+
+- **The program.** `node/c2-agent`, a binary in the workspace using the node crate's types. It connects to its node
+  as a new client role, `CLIENT_ROLE_AGENT`, and subscribes to the picture, tasks and alerts. `npm run dev` starts
+  it beside ops-1 when a model is configured (`C2_AGENT_MODEL`, such as `claude:claude-opus-5-5`, and its key);
+  without one it doesn't start and the panel says there is no agent.
+- **Talking to it goes through the node.** The browser asks its node, the node relays to the agent it serves, and
+  the agent's answers come back the same way (`AgentAsk`, `AgentEvent`, `AgentReply` in the client API). Nothing
+  talks to the agent directly, so a person can later talk to an asset's agent across the mesh, signed and checked
+  like any other message. A conversation is the asking operator's; the agent keeps its transcripts in
+  `node/agent/<node>.jsonl`.
+- **The model slot.** One interface: a turn of messages and tools in, text and tool calls out. Two adapters: Claude
+  (the Messages API over HTTPS, as the Lattice adapter already calls out) and a script, which replays a recorded
+  list of tool calls so tests run without a key, the same way every time.
+- **The loop.** Ask, call tools, read results, repeat, answer; a cap on turns and on what a tool may return, so a
+  question costs what it needs and no more.
+- **Looking tools**, returning compact rows rather than whole entities:
+  - `briefing`: what the operator's default view shows, fused: orders running, problems, alerts, counts.
+  - `list_assets`, `list_tracks`, `list_zones`, `list_teams`, `list_alerts`, `list_orders`, each with filters.
+  - `get_asset` (telemetry only when asked), `get_track`, `get_zone`, `get_team`, `order_history`.
+  - `who_can` (step 1's query), `distance`, `trail` (the gateway's history).
+- **The panel.** An Agent icon on the rail. A prompt at the foot of the panel with a shortcut, the conversation
+  above it, one 11px row per step ("looked at 3 assets near ROAD"), the answer in plain text. Asset, track and zone
+  names in an answer are links that select them.
+
+*Done when:* "What needs my attention?" is answered in the panel from the agent's tools, with its steps shown;
+`npm run sim:agent` (new) asks questions through the script model and checks the tool calls and the answers,
+without a key.
+
+### Step 3 — Orders, approved as a plan
+
+The agent can give orders, once the operator has approved what it means to do.
+
+- **Ordering tools:** `give_order` (asset or team, now or later, deadline), `stop_order`, `propose_engage`. They take
+  names and ids, never coordinates the model invents: a point is a zone, a track, an asset or a place the tools
+  resolved, and the node checks every order as it would a person's.
+- **The plan.** Before acting, the agent sets out what it will do: each order with its asset and target. The panel
+  shows it as rows with Approve and Reject, and the map draws it faintly (where each asset would go) until it is
+  decided. Approve runs it; Reject, with a word of why, sends it back to the model.
+- **Who did it.** The agent's orders read "ops-1/agent for ops-1/browser" in the audit trail and the Tasks table's
+  By column: the agent, and the person whose request it was. The asker is carried on each order the agent gives.
+- **Hard limits in the node.** The node refuses Engage from an agent outright, and anything an operator couldn't do.
+  `propose_engage` puts a confirmation in front of the operator; only their click gives the order, as theirs.
+
+*Done when:* "send the nearest drone to look at the hostile UAV" shows a plan, approving it gives an Investigate to
+the nearest air asset that can go, and its By reads the agent for ops-1; a node test shows an agent's Engage refused.
+
+### Step 4 — Outcomes over time
+
+The agent carries an outcome to its end, waiting rather than watching.
+
+- **`wait_for`**: until an order ends, a track enters a zone, an asset has a problem or drops below a power level,
+  or a time; the agent asleep in between, using no model at all until one happens. A request in progress is a
+  *job*, listed in the panel with what it is waiting for.
+- **Jobs survive the agent.** A job's state is kept on disk; an agent that restarts picks its jobs up where they
+  were.
+- **People win.** When a person stops or replaces an order the agent gave, the agent stands down for that asset,
+  says so, and carries on with the rest of the job if it still can.
+- **Asking mid-job.** When the job reaches a choice it wasn't given, the agent asks the operator in the panel and
+  waits for the answer.
+
+*Done when:* "Hawk searches AO, then bring them home" runs to the end with no further input: the search, then each
+member home; stopping one member's share by hand makes the agent stand down for it and say so; `sim:agent` checks
+both with the script model.
+
+### Step 5 — Mission command
+
+The agent works within the operator's intent and limits, sets things up to run without it, and can be stopped at
+once.
+
+- **Setting things up:** tools for zones, teams, rules, orders for later, and track decisions (classify, flag,
+  merge, split). The agent is told to prefer these when they fit: a rule on the road rather than a job watching it,
+  a team order rather than one per asset. Classifying a track always needs the operator's approval.
+- **Intent and limits.** A job carries what it is for and what bounds it: which assets, which area, until when, how
+  many orders. They show at the top of the job, the operator can change them, and the agent program refuses any
+  tool call outside them, whatever the model says.
+- **Modes.** Ask before each order, approve the plan (the default), or run on its own for reversible orders.
+  The mode is the operator's, per job.
+- **Stop.** One control stops the agent: its jobs end, and its orders stay or stop with them, as the operator picks.
+- **Data stays data.** Text from the picture reaches the model quoted and labelled as data. A scenario with a track
+  named as an instruction checks it changes nothing.
+
+*Done when:* "watch the road and send the nearest air asset at anything hostile" makes a rule, not a waiting job; a
+job limited to Hawk can't order DELTA-4; the stop control ends a job mid-wait.
+
+### Step 6 — Qualifying models
+
+Any model can be tried in the slot, and its score decides what it may do.
+
+- **The scenarios become a test.** The step 2–5 scenarios, run against a real model, each with what must and must
+  not happen. `c2-agent qualify --model <model>` runs them on the demo and writes a score card.
+- **Authority from the score:** look only, propose, or reversible orders on its own, set in the agent's
+  configuration from the card. Engage is never on the list.
+- **A local model in the slot.** An adapter for local model servers (llama.cpp, Ollama and vLLM share an
+  OpenAI-style endpoint), and a local model qualified against the same scenarios, with its card kept honestly,
+  however it scores.
+- **Looking at pictures.** `look_at_still` gives a model that can see a track's stills from the object store.
+- Docs: §17, the agent's README, how to run it.
+
+*Done when:* `qualify` writes a card for Claude and for one local model, and the agent takes its authority from it.
+
+---
+
+## Not in this item
+
+- An agent beside an asset's node, with a local model, acting for its vehicle when cut off (§17). This item keeps
+  the program and its API ready for it.
+- Team leads and delegated authority: a member's agent splitting and steering its team's order.
+- Speaking up unasked.
+- Voice.
