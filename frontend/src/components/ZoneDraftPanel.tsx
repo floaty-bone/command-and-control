@@ -84,7 +84,7 @@ function DegreeField({
 
 /**
  * The draft being drawn, by the numbers: every node's exact coordinates, what the shape measures,
- * and the two ways out. It takes the right panel while drawing, and the zone's details take it after.
+ * and the two ways out. It sits over the map while drawing and nowhere else.
  *
  * Deliberately a view of `DraftState` only: it holds no copy of the shape, so a corner clicked on
  * the map and one typed here are the same edit through the same validation.

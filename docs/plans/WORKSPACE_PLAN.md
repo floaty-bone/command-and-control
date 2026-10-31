@@ -74,12 +74,11 @@ in the Zones header starts a zone and stays pressed while one is drawn, and pres
 toolbar tool does. `CLAUDE.md` now says why: design for the operator who uses it every day.
 
 *Then the zone draft:* it floated over the map's top-left corner, a frosted card with big buttons, and the map
-runs under the side panels, so it covered the zone list. It now takes the right panel, as the properties of the
-zone being drawn: the panel the zone's details open in once it is finished, so Finish hands over in place. It is
-in the panels' type (11px, a 30 px header with the shape beside the title, fields 20 px, no monospace), with
-small Cancel and Finish at the right, their keys (Esc, Enter) in their tooltips. Starting a zone unfolds the
-right panel if it was folded. Verified in headless Chrome: the draft is in the right panel and not over the map,
-three clicks list three corners, Enter finishes and the panel becomes the new zone's details.
+runs under the side panels, so it covered the zone list. It stays a popover over the map, the way the user prefers
+it, now placed just past the left panel (following it as it is resized or folded) and in the panels' look: solid
+with a hairline edge, 11px type, a 28 px header with the shape beside the title, 20 px fields without monospace,
+small Cancel and Finish at the right with their keys (Esc, Enter) in their tooltips. Putting it in the right panel
+was tried and undone: the user liked the popover better.
 
 *Verified:* in headless Chrome, each tab shows its columns; tracks sort by name ascending and descending, keep
 it after switching tabs, and return to newest-first on the third click; the Zones + starts drawing, shows

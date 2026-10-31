@@ -1,21 +1,30 @@
-/* The zone draft, in the right panel: the properties of the zone being drawn, where its details open
-   once it is finished. In the side panels' 11px type. */
+/* The zone draft: a small tool panel over the map, top-left, opposite the map controls. A panel
+   like the side panels, solid with a hairline edge, in their 11px type: a tool, not a dialog.
+   The map runs under the side panels, so it sits past the rail and the left panel, as the map
+   controls sit clear of the right one, and follows the left panel as it is resized or folded. */
 .draft {
+  position: absolute;
+  top: var(--s3);
+  left: calc(var(--rail-w) + var(--left) + var(--s3));
+  z-index: 6;
+  width: 240px;
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
+  border: 1px solid var(--separator);
+  border-radius: 4px;
+  background: var(--bg-sidebar);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   font-size: 11px;
+  pointer-events: auto;
 }
 
-/* Title and shape on one line, the height and hairline of every panel header. */
+/* Title and shape on one line, the height of a panel header. */
 .draft__head {
-  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 30px;
-  padding: 0 var(--s2) 0 var(--s3);
+  height: 28px;
+  padding: 0 4px 0 var(--s2);
   border-bottom: 1px solid var(--separator);
 }
 .segmented.draft__shape {
@@ -34,7 +43,7 @@
 
 .draft__empty {
   margin: 0;
-  padding: var(--s3);
+  padding: var(--s2);
   color: var(--text-secondary);
 }
 
@@ -45,7 +54,10 @@
   grid-template-columns: 16px 1fr 1fr 16px;
   gap: 2px var(--s1);
   align-items: center;
-  padding: var(--s2) var(--s3) 0;
+  padding: var(--s1) var(--s2) 0;
+  /* Twelve corners is plenty to see at once; past that the list scrolls rather than the panel
+     growing past the top bar. */
+  max-height: 268px;
   overflow-y: auto;
   /* Room for the scrollbar without the fields shifting when it appears. */
   scrollbar-gutter: stable;
@@ -105,7 +117,7 @@
 .btn.draft__add {
   justify-content: flex-start;
   height: 20px;
-  margin: 2px var(--s3) 0;
+  margin: 2px var(--s2) 0;
   padding: 0 1px;
   font-size: 11px;
   font-weight: 400;
@@ -121,7 +133,7 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
-  padding: var(--s2) var(--s3) 0 calc(var(--s3) + 20px);
+  padding: var(--s1) var(--s2) 0 calc(var(--s2) + 20px);
 }
 .draft__radius .draft__col {
   padding: 0;
@@ -138,7 +150,7 @@
   flex-direction: column;
   gap: var(--s1);
   margin-top: var(--s2);
-  padding: var(--s2) var(--s3);
+  padding: var(--s2);
   border-top: 1px solid var(--separator);
 }
 

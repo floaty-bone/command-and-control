@@ -11,7 +11,6 @@ import { trackMatches, words } from './data/search'
 import TopBar from './components/TopBar'
 import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
-import ZoneDraftPanel from './components/ZoneDraftPanel'
 import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
 import { addZone, contains, renameZone, setZoneKind, zoneCenter, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
@@ -25,7 +24,7 @@ import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, THREAT_PATH, zoneToEntity } from './proto/convert'
-import type { DraftState, DrawShape } from './map/ZoneDrawer'
+import type { DrawShape } from './map/ZoneDrawer'
 import { canTarget, isActive, lastFailure, ORBIT_RADIUS_M, TASK_DEFS, taskFor, type TaskSpec, type TaskType } from './data/tasks'
 import { fuse, isHeld, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
@@ -56,7 +55,6 @@ export default function App() {
   // Set while the operator is drawing a new zone on the map, to the shape being drawn. The map
   // takes one kind of click at a time, so this and `tasking` are never both set.
   const [drawing, setDrawing] = useState<DrawShape | null>(null)
-  const [draft, setDraft] = useState<DraftState | null>(null)
   const [railTab, setRailTab] = useState<RailTab>('assets')
   // What's typed in each tab's search field, kept per tab so switching tabs doesn't carry one list's
   // search over to another's.
@@ -232,12 +230,10 @@ export default function App() {
     [selectedId, tracks, order],
   )
 
-  // The draft is edited in the right panel, where the zone's details open once it is drawn.
   const startDrawing = useCallback(() => {
     setTasking(null)
     setDrawing('polygon')
-    if (right.width === 0) right.toggle()
-  }, [right])
+  }, [])
   const cancelDrawing = useCallback(() => setDrawing(null), [])
   // A finished drawing becomes a keep-out zone, selected with its panel open, ready to name and
   // re-type: draw first, configure after.
@@ -498,7 +494,7 @@ export default function App() {
             }
             onPickObjective={pickObjective}
             drawing={drawing}
-            onDraft={setDraft}
+            onDrawShape={setDrawing}
             onDrawn={zoneDrawn}
             onCancelDraw={cancelDrawing}
             mapStyle={mapStyle}
@@ -546,19 +542,7 @@ export default function App() {
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
           {notice && <p className="app__notice">{notice}</p>}
-          {drawing && draft ? (
-            <ZoneDraftPanel
-              draft={draft}
-              onShape={setDrawing}
-              onSetNode={(i, lat, lon) => map.current?.drawer()?.setNode(i, lat, lon)}
-              onInsertAfter={(i) => map.current?.drawer()?.insertNodeAfter(i)}
-              onRemove={(i) => map.current?.drawer()?.removeNode(i)}
-              onSelect={(i) => map.current?.drawer()?.select(i)}
-              onSetRadius={(m) => map.current?.drawer()?.setRadius(m)}
-              onFinish={() => map.current?.drawer()?.finish()}
-              onCancel={cancelDrawing}
-            />
-          ) : selectedZone ? (
+          {selectedZone ? (
             <ZoneDetail
               key={`${selectedZone.id}:${zoneIntent?.id === selectedZone.id ? zoneIntent.n : 0}`}
               zone={selectedZone}
