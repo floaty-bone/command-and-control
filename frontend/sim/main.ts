@@ -28,6 +28,7 @@ import {
   assetToEntity,
   entityToTrack,
   entityToZone,
+  epoch,
   protoToTask,
   setEpoch,
   taskToProto,
@@ -310,7 +311,11 @@ const previous = new Map<string, Previous>()
 function tick() {
   // Flown assets are where their flight controllers say, before and after the step: the step decides where
   // they should head, and the planner turns that into setpoints.
-  world = withFlown(stepWorld(withFlown(world, flown), 1), flown)
+  // Stepped by the time that has really passed, not a nominal second: an interval is never exactly
+  // 1000 ms, and a clock that counted ticks would drift behind the node's and make every asset read
+  // as stale. After a stall it catches up a few seconds a tick rather than jumping.
+  const dt = Math.max(0.25, Math.min(5, (Date.now() - epoch()) / 1000 - world.time))
+  world = withFlown(stepWorld(withFlown(world, flown), dt), flown)
   if (!client.connected) return
   const sends: Promise<unknown>[] = []
   const publish = (what: string, body: Parameters<NodeClient['request']>[0]) => {
