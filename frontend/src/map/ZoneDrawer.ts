@@ -5,7 +5,6 @@ import {
   Color,
   ColorMaterialProperty,
   Math as CesiumMath,
-  PolylineDashMaterialProperty,
   SceneTransforms,
   type Cartesian2,
   type Entity,
@@ -33,6 +32,23 @@ export interface DraftLeg {
  * The draft as the coordinate panel sees it. Published on every change, so the panel is a plain
  * view of the drawer's state rather than a second copy of it.
  */
+/**
+ * What the draft overlay draws over the map, in the world: the corners, the cursor on screen, and the
+ * ring of a circle being sized. Projected to the screen by the overlay each frame, so it stays put as
+ * the camera moves, and drawn from the cursor's own screen position, so the band never trails it.
+ */
+export interface DraftView {
+  shape: DrawShape
+  nodes: Cartesian3[]
+  selected: number | null
+  /** Where the cursor is on screen, if over the map. */
+  cursor: Cartesian2 | null
+  /** A circle's ring while its radius follows the cursor. */
+  ring: Cartesian3[] | null
+  /** How close, in pixels, the cursor must be to the first corner for a click to close the ring. */
+  closePx: number
+}
+
 export interface DraftState {
   shape: DrawShape
   /** Polygon corners in order, or the single centre of a circle. */
@@ -54,7 +70,8 @@ const MIN_RADIUS_M = 50
 /** How close, in screen pixels, a click must land to the first corner to close the polygon. */
 const CLOSE_PX = 12
 
-const DRAFT = Color.fromCssColorString('#0a84ff') // the accent: this is the operator's own action in progress
+/** The draft's edges: the interface's bright neutral, not a colour, as the rest of the app draws what is being made. */
+const DRAFT = Color.fromCssColorString('#f5f5f7').withAlpha(0.9)
 
 /** Draft edges are sampled this often, so they follow the ground the zone will actually cover. */
 const DRAPE_M = 40
@@ -65,7 +82,7 @@ const DRAFT_LIFT_M = 8
  * 50 km costs the same to drape as one across 500 m. Spacing is widened to fit.
  */
 const SAMPLE_BUDGET = 900
-/** The rubber band is redrawn on every mouse move, so it gets a much smaller budget of its own. */
+/** A circle being sized is redrawn on every mouse move, so its ring gets a much smaller budget of its own. */
 const BAND_BUDGET = 120
 /**
  * How long after terrain stops streaming the draft is re-draped. Tile loading reaches zero pending
@@ -97,9 +114,11 @@ function ringAreaM2(ring: LatLon[]): number {
 }
 
 /**
- * Drawing a zone on the map. Owns the draft (nodes, a rubber-band edge to the cursor, the edge
- * that would close the ring) as Cesium entities, validates as it goes, and reports a finished
- * shape. Depth testing is off, like the finished zone outlines, so it never hides behind a ridge.
+ * Drawing a zone on the map. Owns the draft, validates as it goes, and reports a finished shape. The
+ * placed edges are a Cesium polyline draped on the ground; the corners, the rubber band to the cursor
+ * and a circle being sized are drawn by the draft overlay from `view()`, so they follow the cursor
+ * without waiting on Cesium. Depth testing is off, like the finished zone outlines, so the draft never
+ * hides behind a ridge.
  *
  * The draft is **draped**: every edge is sampled along the ground between its nodes, like the
  * finished outline. Drawn as straight 3D chords between nodes at very different heights, edges
@@ -109,9 +128,8 @@ function ringAreaM2(ring: LatLon[]): number {
  * Nothing here is drawn from a `CallbackProperty`. A non-constant property is re-read every frame,
  * and assigning a polyline's positions rebuilds its geometry whether or not the value changed — so
  * the draft used to re-upload a few thousand points on every frame the camera moved, which is what
- * froze the map while sketching. Instead the line is written only when the draft actually changes,
- * and it is split in two: the placed edges (rare, dense) and the rubber band (every mouse move,
- * deliberately coarse).
+ * froze the map while sketching. Instead the line is written only when the draft actually changes; the
+ * rubber band, which changes on every mouse move, isn't a Cesium entity at all.
  */
 export class ZoneDrawer {
   private shape: DrawShape | null = null
@@ -124,10 +142,10 @@ export class ZoneDrawer {
 
   /** The placed edges: solid, dense, rewritten only when the nodes or the terrain change. */
   private placedLine: Entity | null = null
-  /** The legs touching the cursor: dashed, coarse, rewritten on every mouse move. */
-  private bandLine: Entity | null = null
-  private dots: Entity[] = []
-  private tags: Entity[] = []
+  /** Where the cursor is on screen, for the rubber band. */
+  private cursorAt: Cartesian2 | null = null
+  /** A circle's ring as last sampled, kept until its radius changes. */
+  private ring: { radiusM: number; positions: Cartesian3[] } | null = null
 
   /** Set when the placed edges need re-draping; cleared by `syncPlaced`. */
   private placedDirty = true
@@ -153,20 +171,12 @@ export class ZoneDrawer {
   private onDone: (shape: ZoneShape) => void
   /** The only thing published: the panel is a view of this, hint text included. */
   private onDraft: (draft: DraftState | null) => void
-  private tag: (fill: Color, lift?: number) => Record<string, unknown>
 
-  constructor(
-    viewer: Viewer,
-    ground: GroundHeight,
-    onDone: (shape: ZoneShape) => void,
-    onDraft: (draft: DraftState | null) => void,
-    tag: (fill: Color, lift?: number) => Record<string, unknown>,
-  ) {
+  constructor(viewer: Viewer, ground: GroundHeight, onDone: (shape: ZoneShape) => void, onDraft: (draft: DraftState | null) => void) {
     this.viewer = viewer
     this.ground = ground
     this.onDone = onDone
     this.onDraft = onDraft
-    this.tag = tag
   }
 
   get active() {
@@ -184,20 +194,9 @@ export class ZoneDrawer {
     this.placedLine = this.viewer.entities.add({
       polyline: {
         positions: [],
-        width: 1.75,
-        arcType: ArcType.NONE,
-        material: new ColorMaterialProperty(DRAFT),
-        // @ts-expect-error -- supported at runtime, missing from Cesium's PolylineGraphics typings
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
-      },
-    })
-    // Dashed: what the shape *would* be, as against the edges already committed.
-    this.bandLine = this.viewer.entities.add({
-      polyline: {
-        positions: [],
         width: 1.5,
         arcType: ArcType.NONE,
-        material: new PolylineDashMaterialProperty({ color: DRAFT.withAlpha(0.85), dashLength: 9 }),
+        material: new ColorMaterialProperty(DRAFT),
         // @ts-expect-error -- supported at runtime, missing from Cesium's PolylineGraphics typings
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
@@ -212,15 +211,12 @@ export class ZoneDrawer {
     scene.camera.moveEnd.removeEventListener(this.onMoveEnd)
     clearTimeout(this.resampleTimer)
     this.resampleTimer = undefined
-    for (const e of [this.placedLine, this.bandLine, ...this.dots, ...this.tags]) {
-      if (e) this.viewer.entities.remove(e)
-    }
+    if (this.placedLine) this.viewer.entities.remove(this.placedLine)
     this.placedLine = null
-    this.bandLine = null
-    this.dots = []
-    this.tags = []
     this.nodes = []
     this.cursor = null
+    this.cursorAt = null
+    this.ring = null
     this.typedRadiusM = null
     this.selected = null
     this.shape = null
@@ -260,13 +256,31 @@ export class ZoneDrawer {
     this.complete({ circle: { center: this.latLon(c), radiusM } })
   }
 
-  /** The cursor moved over the ground (or off it, `null`): the rubber band follows. */
-  move(hit: Cartesian3 | null) {
+  /**
+   * The cursor moved to `at` on screen, over the ground at `hit` (or off it, `null`). The overlay draws
+   * the rubber band from `at`; the ground point sizes a circle and is what a click would place.
+   */
+  move(at: Cartesian2 | null, hit: Cartesian3 | null) {
     if (!this.shape) return
+    this.cursorAt = at
     this.cursor = hit ? asNode(hit) : null
-    this.syncBand()
     if (this.shape === 'circle' && this.nodes.length && this.typedRadiusM === null) this.publish()
-    this.viewer.scene.requestRender()
+  }
+
+  /** The draft as the overlay draws it, or null when nothing is being drawn. */
+  view(): DraftView | null {
+    if (!this.shape) return null
+    const r = this.shape === 'circle' && this.nodes.length && this.typedRadiusM === null ? this.radius() : null
+    if (r === null) this.ring = null
+    else if (!this.ring || this.ring.radiusM !== r) this.ring = { radiusM: r, positions: this.circlePositions(r, BAND_BUDGET) }
+    return {
+      shape: this.shape,
+      nodes: this.nodes.map((_, i) => this.positionOf(i)!),
+      selected: this.selected,
+      cursor: this.cursorAt,
+      ring: this.ring?.positions ?? null,
+      closePx: CLOSE_PX,
+    }
   }
 
   // --- Editing the draft by the numbers -----------------------------------
@@ -325,7 +339,6 @@ export class ZoneDrawer {
   /** Which node the panel is pointing at; the map draws it larger. */
   select(i: number | null) {
     this.selected = i !== null && this.nodes[i] ? i : null
-    this.syncDots()
     this.publish()
     this.viewer.scene.requestRender()
   }
@@ -365,8 +378,6 @@ export class ZoneDrawer {
   private changed() {
     this.placedDirty = true
     this.syncPlaced()
-    this.syncBand()
-    this.syncDots()
     this.report()
     this.viewer.scene.requestRender()
   }
@@ -439,9 +450,8 @@ export class ZoneDrawer {
       this.resampleTimer = undefined
       if (!this.shape || this.cameraMoving) return
       this.placedDirty = true
+      this.ring = null
       this.syncPlaced()
-      this.syncBand()
-      this.syncDots()
       this.viewer.scene.requestRender()
     }, RESAMPLE_IDLE_MS)
   }
@@ -522,79 +532,5 @@ export class ZoneDrawer {
       const p = advance(c.lat, c.lon, (i * 360) / n, radiusM)
       return Cartesian3.fromDegrees(p.lon, p.lat, this.heightOf(p, c.h))
     })
-  }
-
-  /**
-   * The dashed part: for a polygon the two legs joining the cursor to the draft, for a circle the
-   * ring the cursor is sizing. Rewritten on every mouse move, so it is deliberately coarse.
-   */
-  private syncBand() {
-    const polyline = this.bandLine?.polyline
-    if (!polyline) return
-    if (this.shape === 'circle') {
-      // A typed radius replaces the cursor's: the committed ring is already drawn solid.
-      const r = this.typedRadiusM === null ? this.radius() : null
-      polyline.positions = (this.nodes.length && r !== null ? this.circlePositions(r, BAND_BUDGET) : []) as never
-      return
-    }
-    if (!this.cursor || !this.nodes.length) {
-      polyline.positions = [] as never
-      return
-    }
-    const last = this.nodes[this.nodes.length - 1]
-    const legs: [Node, Node][] = [[last, this.cursor]]
-    // With two corners placed the cursor already closes a triangle, so show that edge too.
-    if (this.nodes.length >= 2) legs.push([this.cursor, this.nodes[0]])
-    const lengthM = legs.reduce((s, [a, b]) => s + metresBetween(a.lat, a.lon, b.lat, b.lon), 0)
-    const spacing = this.spacingFor(lengthM, BAND_BUDGET)
-    const out: Cartesian3[] = []
-    for (const [a, b] of legs) {
-      out.push(...this.drape(a, b, spacing, BAND_BUDGET))
-      out.push(Cartesian3.fromDegrees(b.lon, b.lat, this.heightOf(b, b.h)))
-    }
-    polyline.positions = out as never
-  }
-
-  /**
-   * A dot per node, numbered, with the selected one and the ring's closing target drawn larger.
-   * Positions are reassigned in place; entities are only added or removed when the count changes.
-   */
-  private syncDots() {
-    const n = this.nodes.length
-    while (this.dots.length > n) {
-      const dot = this.dots.pop()
-      const tag = this.tags.pop()
-      for (const e of [dot, tag]) if (e) this.viewer.entities.remove(e)
-    }
-    for (let i = 0; i < n; i++) {
-      const at = this.positionOf(i)!
-      const first = this.shape === 'polygon' && i === 0
-      // The first corner is the close target and the selected one is what the panel points at:
-      // both read as "this one", so both are drawn bigger.
-      const size = this.selected === i ? 11 : first ? 9 : 6.5
-      // A circle has one node; numbering it "1" says nothing.
-      const text = this.shape === 'circle' ? '' : String(i + 1)
-      if (!this.dots[i]) {
-        this.dots[i] = this.viewer.entities.add({
-          position: at,
-          point: {
-            pixelSize: size,
-            color: Color.WHITE,
-            outlineColor: DRAFT,
-            outlineWidth: 2,
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-          },
-        })
-        this.tags[i] = this.viewer.entities.add({
-          position: at,
-          label: { text, ...this.tag(DRAFT.brighten(0.5, new Color()), 11) },
-        })
-      } else {
-        this.dots[i].position = at as never
-        this.dots[i].point!.pixelSize = size as never
-        this.tags[i].position = at as never
-        this.tags[i].label!.text = text as never
-      }
-    }
   }
 }

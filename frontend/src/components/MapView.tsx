@@ -84,6 +84,7 @@ import {
 } from '../map/features'
 import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
+import { DraftOverlay } from '../map/DraftOverlay'
 import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
 import { ZoneLineMaterialProperty } from '../map/zoneLine'
 import ZoneDraftPanel from './ZoneDraftPanel'
@@ -245,6 +246,7 @@ export default function MapView({
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
+  const draftRef = useRef<HTMLCanvasElement>(null)
   const fpsRef = useRef<HTMLSpanElement>(null)
   const viewerRef = useRef<Viewer | null>(null)
   const drawOverlay = useRef<(() => void) | null>(null)
@@ -523,13 +525,10 @@ export default function MapView({
     scene.fog.screenSpaceErrorFactor = 4
     camera.setView(HOME_VIEW)
 
-    drawer.current = new ZoneDrawer(
-      viewer,
-      groundAt,
-      (shape) => live.current.onDrawn(shape),
-      setDraft,
-      tag,
-    )
+    drawer.current = new ZoneDrawer(viewer, groundAt, (shape) => live.current.onDrawn(shape), setDraft)
+    // The draft's corners and rubber band, over the map: drawn after each frame and on each mouse move.
+    const draftOverlay = new DraftOverlay(draftRef.current!)
+    const drawDraft = () => draftOverlay.draw(scene, drawer.current?.view() ?? null)
 
     // --- Three.js overlay -------------------------------------------------
     const overlay = new MarkerOverlay(overlayRef.current!)
@@ -537,6 +536,7 @@ export default function MapView({
       const { clientWidth: w, clientHeight: h } = mapRef.current!
       viewer.resize()
       overlay.resize(w, h)
+      draftOverlay.resize(w, h)
       scene.requestRender()
     }
     resize()
@@ -1622,6 +1622,7 @@ export default function MapView({
     })
     const removePostRender = scene.postRender.addEventListener(() => {
       if (!live.current.selectedId) draw()
+      drawDraft()
       swapRoads()
     })
 
@@ -1711,7 +1712,11 @@ export default function MapView({
       const ray = camera.getPickRay(e.endPosition)
       const hit = ray && groundPick(scene, ray, groundAt)
       // The same pick drives the draft's rubber band, so drawing costs no extra terrain picks.
-      if (drawing) drawer.current?.move(hit ?? null)
+      // The band is drawn from the cursor's screen position straight away, not on the next frame.
+      if (drawing) {
+        drawer.current?.move(e.endPosition, hit ?? null)
+        drawDraft()
+      }
       // The coordinate readout re-renders React, which the rubber band doesn't need: keep it at
       // the hover rate even while drawing.
       if (now - lastReadout < 60) return
@@ -1884,6 +1889,7 @@ export default function MapView({
     <div className={`map${picking || drawing ? ' map--picking' : ''}`}>
       <div ref={mapRef} className="map__cesium" />
       <canvas ref={overlayRef} className="map__overlay" />
+      <canvas ref={draftRef} className="map__overlay" />
       <span ref={fpsRef} className="map__fps" />
       {picking &&
         (pickWarning ? (
