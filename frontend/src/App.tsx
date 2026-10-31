@@ -19,6 +19,7 @@ import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
 import { useNodePicture } from './lib/useNodePicture'
+import { useTelemetry, type Sample } from './lib/useTelemetry'
 import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
@@ -36,9 +37,13 @@ import './App.css'
 // Cesium and Three.js are heavy: load them after the shell has painted.
 const MapView = lazy(() => import('./components/MapView'))
 
+/** An asset with nothing recorded yet. */
+const NO_SAMPLES: readonly Sample[] = []
+
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
   const { time, assets, tasks, tracks: sensed, zones, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  const telemetry = useTelemetry(assets)
   // Merged tracks shown as one: everything on screen works from this.
   const tracks = useMemo(() => fuse(sensed), [sensed])
   const suggestions = useMergeSuggestions(tracks, time)
@@ -483,15 +488,7 @@ export default function App() {
             onHover={onHover}
             // A ground click only while the order needs a point; an Investigate waits on a track marker.
             picking={tasking !== null && TASK_DEFS[tasking.type].target === 'point'}
-            pickPrompt={
-              tasking
-                ? TASK_DEFS[tasking.type].target === 'track'
-                  ? `Click the track ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} should ${tasking.type === 'engage' ? 'engage' : 'investigate'}`
-                  : TASK_DEFS[tasking.type].target === 'zone'
-                    ? `Click the zone ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} should search`
-                    : `Click where ${assets.find((a) => a.id === tasking.assetId)?.callsign ?? 'the asset'} ${TASK_DEFS[tasking.type].ask ?? 'should go'}`
-                : ''
-            }
+            pickPrompt={tasking && <PickPrompt type={tasking.type} callsign={assets.find((a) => a.id === tasking.assetId)?.callsign} />}
             onPickObjective={pickObjective}
             drawing={drawing}
             onDrawShape={setDrawing}
@@ -583,6 +580,7 @@ export default function App() {
               onStop={() => selectedId && stopAsset(selectedId)}
               onCancel={cancelTasking}
               onResume={() => selectedId && resumeAsset(selectedId)}
+              samples={(selected && telemetry.get(selected.id)) ?? NO_SAMPLES}
             />
           )}
         </div>
@@ -598,4 +596,13 @@ export default function App() {
       )}
     </div>
   )
+}
+
+/** What the operator is picking on the map, with the asset's name the bright part: "Click the track CHARLIE-3 should engage". */
+function PickPrompt({ type, callsign }: { type: TaskType; callsign: string | undefined }) {
+  const name = <strong>{callsign ?? 'the asset'}</strong>
+  const target = TASK_DEFS[type].target
+  if (target === 'track') return <>Click the track {name} should {type === 'engage' ? 'engage' : 'investigate'}</>
+  if (target === 'zone') return <>Click the zone {name} should search</>
+  return <>Click where {name} {TASK_DEFS[type].ask ?? 'should go'}</>
 }

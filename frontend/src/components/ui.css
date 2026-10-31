@@ -1,43 +1,49 @@
-/* Shared primitives. One control height, one radius, one transition. */
+/* Shared primitives. One control height, one radius, one transition. A button is a flat box in a
+   hairline frame, 11px regular, that only fills when pointed at; nothing is a coloured block. */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 26px;
-  padding: 0 11px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--separator);
   border-radius: var(--r-sm);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 400;
   line-height: 1;
-  border: 0;
   white-space: nowrap;
-  background: var(--bg-control);
-  color: var(--text);
-  transition: background 0.14s ease, color 0.14s ease;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background 0.1s ease, color 0.1s ease;
 }
 .btn:hover {
-  background: var(--bg-control-hover);
+  background: var(--bg-control);
+  color: var(--text);
 }
 .btn:active {
   background: var(--bg-control-active);
 }
+.btn:disabled {
+  opacity: 0.4;
+  background: transparent;
+  color: var(--text-secondary);
+}
 
+/* The action a panel leads to (Finish, Resume, Merge): not blue, just a step forward — filled and
+   bright where the others are framed and quiet. */
 .btn--primary {
-  background: var(--accent);
-  color: #fff;
-  font-weight: 590;
+  border-color: transparent;
+  background: var(--bg-control-hover);
+  color: var(--text);
 }
 .btn--primary:hover {
-  background: var(--accent-hover);
-}
-.btn--primary:active {
-  background: var(--accent);
-  filter: brightness(0.92);
+  background: var(--bg-control-active);
 }
 
-/* Quiet button: no fill until pointed at. Used where several sit in a row and a
-   field of grey chips would be louder than the map behind them. */
+/* Quiet button: no frame or fill until pointed at. Used where several sit in a row and a
+   field of boxes would be louder than the map behind them. */
 .btn--quiet {
+  border-color: transparent;
   background: transparent;
   color: var(--text-secondary);
 }
@@ -51,68 +57,74 @@
 }
 
 .btn--icon {
-  width: 26px;
+  width: 20px;
   padding: 0;
-  font-size: 15px;
+  font-size: 13px;
 }
 
 .btn:focus-visible,
 .row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
-/* Segmented control, macOS-style: options share one recessed track. */
+/* Segmented control: joined cells in one hairline frame, as the top bar's status strip. The chosen
+   one is filled and bright; the rest are quiet. */
 .segmented {
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+  /* The chosen cell's fill keeps to the rounded corners. */
+  overflow: hidden;
 }
 .segmented .btn {
-  height: 22px;
-  padding: 0 10px;
+  height: 18px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
+}
+.segmented .btn + .btn {
+  border-left: 1px solid var(--separator);
 }
 .segmented .btn:hover {
+  background: var(--bg-control);
   color: var(--text);
-  background: rgba(255, 255, 255, 0.07);
 }
 .segmented .btn[aria-pressed='true'] {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--bg-control-hover);
   color: var(--text);
-  font-weight: 590;
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 9px;
-  border-radius: 9999px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
   background: var(--bg-control);
   color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 400;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
 
-/* Destructive: a solid red button for the confirming press, and a quiet red-text one that
+/* Destructive: red text in a red hairline for the confirming press, and a quiet red-text one that
    only fills on hover, for the first. */
 .btn--destructive {
-  background: var(--red);
-  color: #fff;
-  font-weight: 590;
+  border-color: var(--red);
+  background: transparent;
+  color: var(--red);
 }
 .btn--destructive:hover {
-  background: var(--red);
-  filter: brightness(1.1);
+  background: rgba(255, 69, 58, 0.14);
+  color: var(--red);
 }
 .btn--quiet-destructive {
+  border-color: transparent;
   background: transparent;
   color: var(--red);
 }
@@ -120,20 +132,21 @@
   background: rgba(255, 69, 58, 0.12);
 }
 
-/* Single-line text input, the same height and radius as a button. */
+/* Single-line text input, the same height and radius as a button: a recessed well, outlined only
+   when pointed at, in the accent while typing into it. */
 .field {
-  height: 28px;
-  padding: 0 9px;
-  border: 1px solid var(--separator);
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid transparent;
   border-radius: var(--r-sm);
-  background: rgba(0, 0, 0, 0.18);
-  color: var(--text);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text-value);
   font: inherit;
-  font-size: 12.5px;
-  transition: border-color 0.14s ease;
+  font-size: 11px;
+  transition: border-color 0.1s ease;
 }
 .field:hover {
-  border-color: rgba(255, 255, 255, 0.16);
+  border-color: var(--separator);
 }
 .field:focus {
   outline: none;
@@ -157,26 +170,33 @@
   position: fixed;
   z-index: 100;
   margin: 0;
-  padding: 2px;
+  padding: 1px;
   list-style: none;
-  border-radius: 4px;
+  border-radius: var(--r-md);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
 }
+/* Compact rows, smaller than the panel's: a list to glance down and pick from. The text starts where
+   the field's own does (its 1px frame and 6px padding), so the choice doesn't jump sideways. */
 .select__option {
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 16px;
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: 0;
   font-size: 11px;
+  /* The tables' quiet grey, a step up when pointed at or chosen: never the brightest white, which at
+     11px on dark grey reads heavier than the text around it. */
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .select__option:hover {
   background: var(--bg-control-hover);
+  color: var(--text-value);
 }
 .select__option[aria-selected='true'] {
   background: var(--bg-selected);
+  color: var(--text-value);
 }
 
 /* A badge that does something when pressed: same look, a hover to say so. */
@@ -190,7 +210,7 @@
   color: var(--text);
 }
 .badge--button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 1px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -203,7 +223,7 @@
 
 .mono {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }
@@ -213,7 +233,8 @@
   flex: none;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  /* Square, an indicator light: the same mark everywhere a state is shown. */
+  border-radius: 1px;
   background: var(--text-tertiary);
 }
 .dot--active { background: var(--green); }
@@ -222,13 +243,15 @@
 .dot--pending { background: var(--orange); }
 .dot--done { background: var(--text-tertiary); }
 
-/* Context menu: the same floating surface as the Select's list. */
+/* Context menu: the same floating surface as the Select's list. A flat panel of flush rows; the row
+   under the pointer takes the neutral selection fill, never a saturated block. */
 .menu {
   position: fixed;
   z-index: 100;
   min-width: 132px;
-  padding: 3px;
-  border-radius: var(--r-sm);
+  /* 1px in from the sides, so a highlighted row stops at the frame's hairline instead of covering it. */
+  padding: 2px 1px;
+  border-radius: var(--r-md);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
 }
@@ -237,12 +260,13 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 22px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: 0;
   background: transparent;
-  color: var(--text);
+  /* As the dropdown's options: the quiet grey, a step up under the pointer, never the brightest white. */
+  color: var(--text-secondary);
   font-size: 11px;
   text-align: left;
   white-space: nowrap;
@@ -250,11 +274,12 @@
 .menu__item:hover,
 .menu__item:focus-visible {
   outline: none;
-  background: var(--accent);
+  background: var(--bg-control-hover);
+  color: var(--text-value);
 }
 /* A submenu's row keeps its highlight while its flyout is open. */
 .menu__item--open {
-  background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+  background: var(--bg-control-hover);
 }
 .menu__host {
   position: relative;
@@ -265,12 +290,12 @@
 }
 .menu--sub {
   position: absolute;
-  top: -4px;
-  left: calc(100% + 2px);
+  top: -2px;
+  left: 100%;
 }
 .menu--flip {
   left: auto;
-  right: calc(100% + 2px);
+  right: 100%;
 }
 .menu__item:disabled {
   color: var(--text-tertiary);
@@ -281,8 +306,8 @@
 }
 .menu__item--destructive:hover,
 .menu__item--destructive:focus-visible {
-  color: #fff;
-  background: var(--red);
+  color: var(--red);
+  background: rgba(255, 69, 58, 0.14);
 }
 .menu__lead {
   flex: none;
@@ -300,20 +325,18 @@
   min-width: 0;
 }
 .menu__meta {
-  color: var(--text-secondary);
-  font-size: 10px;
+  color: var(--text-tertiary);
 }
-.menu__item:hover .menu__meta,
-.menu__item:focus-visible .menu__meta {
-  color: rgba(255, 255, 255, 0.8);
-}
-.menu__heading {
-  padding: 5px 6px 1px;
+/* Doubled class: the section-label rule further down would otherwise make it semibold and tracked. */
+.menu__heading.menu__heading {
+  padding: 4px 8px 1px;
+  font-weight: 400;
+  letter-spacing: inherit;
   color: var(--text-tertiary);
 }
 .menu__separator {
   height: 1px;
-  margin: 3px 4px;
+  margin: 2px 0;
   background: var(--separator);
 }
 

@@ -4,6 +4,12 @@ import { advance, KNOT_MS } from './geo'
 export type AssetKind = 'air' | 'sea' | 'ground'
 export type AssetStatus = 'active' | 'idle' | 'alert'
 
+/** What it runs on (Lattice's `powerState` type): a battery's charge or a tank of fuel. */
+export type PowerSource = 'battery' | 'fuel'
+
+/** As a row is labelled: "Battery 82%", "Fuel 64%". */
+export const POWER_LABEL: Record<PowerSource, string> = { battery: 'Battery', fuel: 'Fuel' }
+
 /** Lattice's `health.connectionStatus`: whether the platform is still hearing from the asset. */
 export type Link = 'online' | 'offline'
 
@@ -20,7 +26,8 @@ export interface Asset {
   alt: number // metres, above the ellipsoid
   heading: number // degrees clockwise from north
   speed: number // knots
-  battery: number // percent, falling as it's used
+  battery: number // percent of charge or of fuel, as `power` says, falling as it's used
+  power: PowerSource
   sensorRange: number // metres, sensor pickup radius
   /**
    * Simulation seconds when an update was last received. Everything else on the asset is as of this
@@ -75,12 +82,12 @@ export interface Autopilot {
 // the map re-samples them from the elevation data as the vehicles move, so these are a starting
 // point rather than the source of truth.
 export const INITIAL_ASSETS: Asset[] = [
-  { id: 'a1', callsign: 'ALPHA-1', kind: 'air', disposition: 'friendly', status: 'active', lat: 31.0509, lon: -7.9123, alt: 5800, heading: 70, speed: 90, battery: 82, sensorRange: 2000, lastHeard: 0, link: 'online' },
-  { id: 'a2', callsign: 'BRAVO-2', kind: 'air', disposition: 'friendly', status: 'active', lat: 31.0536, lon: -7.9018, alt: 5300, heading: 200, speed: 110, battery: 64, sensorRange: 1800, lastHeard: 0, link: 'online' },
-  { id: 'g3', callsign: 'CHARLIE-3', kind: 'ground', disposition: 'friendly', status: 'active', lat: 31.0599, lon: -7.9070, alt: 3597, heading: 130, speed: 14, battery: 91, sensorRange: 800, lastHeard: 0, link: 'online' },
-  { id: 'g4', callsign: 'DELTA-4', kind: 'ground', disposition: 'friendly', status: 'idle', lat: 31.0563, lon: -7.9196, alt: 3939, heading: 0, speed: 0, battery: 76, sensorRange: 500, lastHeard: 0, link: 'online' },
-  { id: 'g5', callsign: 'ECHO-5', kind: 'ground', disposition: 'friendly', status: 'alert', lat: 31.0464, lon: -7.9228, alt: 3095, heading: 310, speed: 9, battery: 23, sensorRange: 600, lastHeard: 0, link: 'online' },
-  { id: 'g6', callsign: 'FOXTROT-6', kind: 'ground', disposition: 'friendly', status: 'active', lat: 31.0419, lon: -7.9091, alt: 3062, heading: 250, speed: 28, battery: 58, sensorRange: 700, lastHeard: 0, link: 'online' },
+  { id: 'a1', callsign: 'ALPHA-1', kind: 'air', disposition: 'friendly', status: 'active', lat: 31.0509, lon: -7.9123, alt: 5800, heading: 70, speed: 90, battery: 82, power: 'fuel', sensorRange: 2000, lastHeard: 0, link: 'online' },
+  { id: 'a2', callsign: 'BRAVO-2', kind: 'air', disposition: 'friendly', status: 'active', lat: 31.0536, lon: -7.9018, alt: 5300, heading: 200, speed: 110, battery: 64, power: 'battery', sensorRange: 1800, lastHeard: 0, link: 'online' },
+  { id: 'g3', callsign: 'CHARLIE-3', kind: 'ground', disposition: 'friendly', status: 'active', lat: 31.0599, lon: -7.9070, alt: 3597, heading: 130, speed: 14, battery: 91, power: 'battery', sensorRange: 800, lastHeard: 0, link: 'online' },
+  { id: 'g4', callsign: 'DELTA-4', kind: 'ground', disposition: 'friendly', status: 'idle', lat: 31.0563, lon: -7.9196, alt: 3939, heading: 0, speed: 0, battery: 76, power: 'battery', sensorRange: 500, lastHeard: 0, link: 'online' },
+  { id: 'g5', callsign: 'ECHO-5', kind: 'ground', disposition: 'friendly', status: 'alert', lat: 31.0464, lon: -7.9228, alt: 3095, heading: 310, speed: 9, battery: 23, power: 'battery', sensorRange: 600, lastHeard: 0, link: 'online' },
+  { id: 'g6', callsign: 'FOXTROT-6', kind: 'ground', disposition: 'friendly', status: 'active', lat: 31.0419, lon: -7.9091, alt: 3062, heading: 250, speed: 28, battery: 58, power: 'battery', sensorRange: 700, lastHeard: 0, link: 'online' },
 ]
 
 export const KIND_LABEL: Record<AssetKind, string> = { air: 'Air', sea: 'Sea', ground: 'Ground' }

@@ -1,4 +1,4 @@
-import type { Asset } from './assets'
+import { POWER_LABEL, type Asset } from './assets'
 import { sensorOf } from './sensors'
 
 /**
@@ -24,7 +24,7 @@ export interface Component {
   message: string
 }
 
-/** Battery falls into warn here and fail here, as percentages. */
+/** Charge or fuel falls into warn here and fail here, as percentages. */
 export const BATTERY_WARN = 40
 export const BATTERY_FAIL = 15
 
@@ -46,12 +46,13 @@ export function componentsOf(asset: Asset): Component[] {
   // One from outside reports where it is and nothing about itself.
   if (asset.source) return [datalink]
   const pct = Math.round(asset.battery)
+  const name = POWER_LABEL[asset.power]
   const battery: Component =
     asset.battery < BATTERY_FAIL
-      ? { id: 'battery', name: 'Battery', health: 'fail', message: `Critical: ${pct}%` }
+      ? { id: 'battery', name, health: 'fail', message: `Critical: ${pct}%` }
       : asset.battery < BATTERY_WARN
-        ? { id: 'battery', name: 'Battery', health: 'warn', message: `Low: ${pct}%` }
-        : { id: 'battery', name: 'Battery', health: 'healthy', message: '' }
+        ? { id: 'battery', name, health: 'warn', message: `Low: ${pct}%` }
+        : { id: 'battery', name, health: 'healthy', message: '' }
   const autopilot: Component[] = asset.autopilot
     ? [{ id: 'autopilot', name: 'Autopilot', health: asset.autopilot.health, message: asset.autopilot.message }]
     : []

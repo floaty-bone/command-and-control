@@ -1,0 +1,166 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { CONTINGENCY_ACTIVITY, CONTINGENCY_LABEL, drainRate, formatRuntime, POWER_LABEL, runtimeS, type Asset } from '../data/assets'
+import { HEALTH_LABEL, healthOf } from '../data/health'
+import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
+import { ago } from '../data/tracks'
+import { climbRate, reportInterval, spanLabel, windowStart, type Sample } from '../lib/useTelemetry'
+import { Prop, Section } from './Inspector'
+import { Compass, Meter, PowerBar, SignalBars, Sparkline } from './Telemetry'
+
+/** Height of a chart's plot, in pixels. */
+const PLOT_H = 28
+
+/**
+ * An asset's telemetry in full, the Telemetry tab of its panel: each figure with its last ten minutes
+ * as a chart, and the readings the Overview leaves out (climb, use rate, how often it reports).
+ */
+export default function AssetTelemetry({ asset, samples, time }: { asset: Asset; samples: readonly Sample[]; time: number }) {
+  const offline = healthOf(asset) === 'offline'
+  const from = windowStart(samples, time)
+  const series = (pick: (s: Sample) => number) => samples.map((s) => ({ t: s.t, v: pick(s) }))
+  const climb = climbRate(samples)
+  const interval = reportInterval(samples)
+  const sensor = asset.source ? null : sensorOf(asset)
+  const ap = asset.autopilot
+  const window = <span className="tele__window">{spanLabel(time - from)}</span>
+
+  return (
+    <>
+      <Section title="Flight" tools={window}>
+        <Chart label="Altitude" value={`${Math.round(asset.alt)} m`} points={series((s) => s.alt)} from={from} to={time} unit="m" />
+        <Chart label="Speed" value={`${Math.round(asset.speed)} kn`} points={series((s) => s.speed)} from={from} to={time} unit="kn" />
+        {/* The heading on a dial, with the figures that go with where it is going beside it. */}
+        <div className="tele__nav">
+          <Compass deg={asset.heading} />
+          <div className="tele__nav-props">
+            <Prop label="Heading">{Math.round(asset.heading)}°</Prop>
+            <Prop label="Climb">{climb === null ? '—' : `${climb > 0 ? '+' : ''}${Math.round(climb)} m/min`}</Prop>
+            <Prop label="Position">{`${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`}</Prop>
+          </div>
+        </div>
+      </Section>
+
+      {!asset.source && (
+        <Section title="Power">
+          <Chart
+            label={POWER_LABEL[asset.power]}
+            mark={<PowerBar source={asset.power} pct={asset.battery} stale={offline} />}
+            value={`${Math.round(asset.battery)}%`}
+            points={series((s) => s.level)}
+            from={from}
+            to={time}
+            min={0}
+            max={100}
+            unit="%"
+          />
+          {/* Projected from a reading we stopped receiving, an endurance would be a guess stated as a figure. */}
+          <Prop label="Endurance" tone={offline ? 'quiet' : undefined}>
+            {offline ? '—' : formatRuntime(runtimeS(asset))}
+          </Prop>
+          <Prop label="Use">{`${(drainRate(asset) * 60).toFixed(2)}% / min`}</Prop>
+        </Section>
+      )}
+
+      <Section title="Link">
+        <Prop label="Last heard" tone={offline ? 'warn' : undefined}>
+          <SignalBars age={time - asset.lastHeard} offline={offline} />
+          {ago(time, asset.lastHeard)}
+        </Prop>
+        <Prop label="Reports">{interval === null ? '—' : `Every ${interval < 10 ? interval.toFixed(1) : Math.round(interval)} s`}</Prop>
+        <Prop label="Received">{`${samples.length} in ${spanLabel(time - from).replace('Last ', '')}`}</Prop>
+        <Prop label="Datalink" tone={offline ? 'warn' : undefined}>
+          {offline ? HEALTH_LABEL.offline : 'Online'}
+        </Prop>
+      </Section>
+
+      {ap && (
+        <Section title="Autopilot">
+          <Prop label="Controller" tone={ap.connected ? undefined : 'warn'}>
+            {ap.connected ? 'Connected' : 'No contact'}
+          </Prop>
+          <Prop label="Flying" tone={ap.contingency ? 'warn' : undefined}>
+            {ap.contingency ? CONTINGENCY_ACTIVITY[ap.contingency] : 'Orders'}
+          </Prop>
+          <Prop label="If link lost">{ap.armed ? CONTINGENCY_LABEL[ap.armed] : '—'}</Prop>
+        </Section>
+      )}
+
+      {sensor && (
+        <Section title="Sensor">
+          <Prop label={sensor.name} tone={sensor.state === 'operational' ? undefined : 'warn'}>
+            {SENSOR_STATE_LABEL[sensor.state]}
+          </Prop>
+          <Prop label="Range" tone={sensor.state === 'off' ? 'quiet' : undefined}>
+            <Meter value={sensor.state === 'off' ? 0 : sensor.rangeM} max={asset.sensorRange} warn={sensor.state === 'degraded'} />
+            {`${(sensor.rangeM / 1000).toFixed(1)} of ${(asset.sensorRange / 1000).toFixed(1)} km`}
+          </Prop>
+        </Section>
+      )}
+    </>
+  )
+}
+
+/** One figure and its history: label, range and value on a line, the chart under them. */
+function Chart({
+  label,
+  value,
+  mark,
+  points,
+  from,
+  to,
+  min,
+  max,
+  unit,
+}: {
+  label: string
+  value: string
+  mark?: ReactNode
+  points: { t: number; v: number }[]
+  from: number
+  to: number
+  min?: number
+  max?: number
+  unit: string
+}) {
+  const plot = useRef<HTMLDivElement>(null)
+  const width = useWidth(plot)
+  const shown = points.filter((p) => p.t >= from).map((p) => p.v)
+  // The range the line spans, so its shape can be read as figures: "5,640 – 5,800 m".
+  const lo = Math.min(...shown)
+  const hi = Math.max(...shown)
+  const range =
+    shown.length > 1 && min === undefined && Math.round(lo) !== Math.round(hi)
+      ? `${Math.round(lo).toLocaleString()} – ${Math.round(hi).toLocaleString()} ${unit}`
+      : null
+  return (
+    <div className="tchart">
+      <div className="tchart__head">
+        <span className="tchart__label">{label}</span>
+        {range && <span className="tchart__range">{range}</span>}
+        <span className="tchart__value">
+          {mark}
+          {value}
+        </span>
+      </div>
+      <div className="tchart__plot" ref={plot}>
+        {width > 0 && <Sparkline className="spark--chart" points={points} from={from} to={to} width={width} height={PLOT_H} min={min} max={max} />}
+        {shown.length < 2 && <span className="tchart__empty">Collecting…</span>}
+      </div>
+    </div>
+  )
+}
+
+/** An element's width in whole pixels, kept up to date as the panel is resized. */
+function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => setWidth(Math.floor(el.clientWidth))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}

@@ -4,13 +4,15 @@
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: var(--s1);
-  padding: var(--s2) var(--s3) 0;
+  padding: var(--s2) var(--s3);
 }
 .stills__thumb {
-  aspect-ratio: 16 / 9;
+  /* 16:9 of a third of the row (the panel less its padding and gaps), rounded to a whole pixel so the
+     sections below stay on the pixel grid. */
+  height: round(down, calc((var(--right) - 1px - 2 * var(--s3) - 2 * var(--s1)) * 3 / 16), 1px);
   padding: 0;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--bg-control);
   cursor: zoom-in;
@@ -26,7 +28,7 @@
   opacity: 0.85;
 }
 .stills__thumb:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 1px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -52,14 +54,12 @@
 .still-viewer__figure img {
   display: block;
   width: 100%;
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-float);
 }
 .still-viewer__figure figcaption {
   display: flex;
   justify-content: space-between;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11px;
 }
 .still-viewer__count {
   color: var(--text-tertiary);

@@ -1,4 +1,4 @@
-import { LINK_TIMEOUT_S, LOW_BATTERY, type Asset } from './assets'
+import { LINK_TIMEOUT_S, LOW_BATTERY, POWER_LABEL, type Asset } from './assets'
 import { BATTERY_FAIL, BATTERY_WARN } from './health'
 import { DISPOSITION_LABEL, type Disposition } from './disposition'
 import type { Track } from './tracks'
@@ -121,9 +121,13 @@ function breaches(zones: Zone[], assets: Asset[], tracks: Track[]) {
     // A link down outranks whatever the battery last read: the figure is stale, and the thing the
     // operator has to deal with is that nobody is talking to it.
     if (a.link === 'offline') health('caution', 'Link down', `no contact for over ${LINK_TIMEOUT_S} s`)
-    else if (a.battery < BATTERY_FAIL) health('warning', 'Battery critical', `battery below ${BATTERY_FAIL}%: failed`)
-    else if (a.battery < LOW_BATTERY) health('caution', 'Battery low', `battery below ${LOW_BATTERY}%: return to base only, sensor degraded`)
-    else if (a.battery < BATTERY_WARN) health('advisory', 'Battery running down', `battery below ${BATTERY_WARN}%`)
+    else {
+      const power = POWER_LABEL[a.power]
+      const lower = power.toLowerCase()
+      if (a.battery < BATTERY_FAIL) health('warning', `${power} critical`, `${lower} below ${BATTERY_FAIL}%: failed`)
+      else if (a.battery < LOW_BATTERY) health('caution', `${power} low`, `${lower} below ${LOW_BATTERY}%: return to base only, sensor degraded`)
+      else if (a.battery < BATTERY_WARN) health('advisory', `${power} running down`, `${lower} below ${BATTERY_WARN}%`)
+    }
   }
   return found
 }

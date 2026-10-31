@@ -43,13 +43,14 @@
   --caution: #ff9f0a;
   --advisory: #f5f5f7;
 
-  /* Radii */
-  --r-sm: 5px;
-  --r-md: 7px;
-  --r-lg: 11px;
+  /* Radii: barely there. Just enough rounding to take the edge off; nothing reads as a pill or a card.
+     Controls take the small one, surfaces that float over the map (menus, strips, popovers) the larger. */
+  --r-sm: 3px;
+  --r-md: 4px;
+  --r-lg: 4px;
 
-  /* Elevation — one shadow for anything floating over the map. */
-  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+  /* Elevation: one tight shadow, only for what floats over the map (menus, popovers). */
+  --shadow-float: 0 2px 6px rgba(0, 0, 0, 0.35);
 
   /* Spacing */
   --s1: 4px;
@@ -107,6 +108,14 @@ summary {
   /* The hand says "this does something", on every control. */
   cursor: pointer;
 }
+/* Form controls don't inherit letter-spacing by default, so text in a field or button would set
+   a hair looser than the same text beside it. */
+button,
+input,
+select,
+textarea {
+  letter-spacing: inherit;
+}
 button:disabled,
 [aria-disabled='true'] {
   cursor: default;
@@ -120,7 +129,7 @@ button:disabled,
 }
 ::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 10px;
+  border-radius: 0;
   border: 3px solid transparent;
   background-clip: content-box;
 }
@@ -129,6 +138,34 @@ button:disabled,
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
+}
+
+/* A panel that scrolls (the inspector, the tables): its bands and selected rows run to the edge, so an
+   invisible gutter would read as a gap. There the scrollbar is a lane of its own instead, closed off by
+   a hairline, with its thumb faintly shown and brighter when pointed at. */
+.inspector::-webkit-scrollbar,
+.table::-webkit-scrollbar {
+  width: 9px;
+}
+.inspector::-webkit-scrollbar-track,
+.table::-webkit-scrollbar-track {
+  background: var(--bg-sidebar);
+  box-shadow: inset 1px 0 0 var(--separator);
+}
+.inspector::-webkit-scrollbar-thumb,
+.table::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-left-width: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  background-clip: content-box;
+}
+.inspector:hover::-webkit-scrollbar-thumb,
+.table:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+.inspector::-webkit-scrollbar-thumb:hover,
+.table::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
 }
 
 @media (prefers-reduced-motion: reduce) {

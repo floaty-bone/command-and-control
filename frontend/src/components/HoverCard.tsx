@@ -6,6 +6,7 @@ import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, type Task } from '../data/tasks'
 import { ago, flagsOf, isStale, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
+import { PowerBar } from './Telemetry'
 import './HoverCard.css'
 
 interface Props {
@@ -66,7 +67,14 @@ export default function HoverCard({ asset, task, track, time, x, y }: Props) {
         {/* A speed we aren't being told is worse than none, so an offline asset shows no figures. */}
         {!offline && (
           <div className="mono hover-card__values">
-            {Math.round(asset.speed)} kn{asset.source ? '' : ` · ${Math.round(asset.battery)}%`}
+            {Math.round(asset.speed)} kn
+            {!asset.source && (
+              <>
+                {' · '}
+                <PowerBar source={asset.power} pct={asset.battery} />
+                {Math.round(asset.battery)}%
+              </>
+            )}
           </div>
         )}
       </div>

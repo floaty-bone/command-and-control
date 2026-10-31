@@ -333,7 +333,7 @@ export declare const ComponentHealthSchema: GenMessage<ComponentHealth>;
  */
 export declare type PowerState = Message<"c2.v1alpha.PowerState"> & {
   /**
-   * 0 to 100.
+   * 0 to 100: charge for a battery, the tank for fuel.
    *
    * @generated from field: double percent_remaining = 1;
    */
@@ -345,6 +345,13 @@ export declare type PowerState = Message<"c2.v1alpha.PowerState"> & {
    * @generated from field: double runtime_s = 2;
    */
   runtimeS: number;
+
+  /**
+   * What it runs on. Unspecified reads as a battery, which is what every source sent before this field.
+   *
+   * @generated from field: c2.v1alpha.PowerType type = 3;
+   */
+  type: PowerType;
 };
 
 /**
@@ -1057,6 +1064,31 @@ export enum HealthStatus {
  * Describes the enum c2.v1alpha.HealthStatus.
  */
 export declare const HealthStatusSchema: GenEnum<HealthStatus>;
+
+/**
+ * @generated from enum c2.v1alpha.PowerType
+ */
+export enum PowerType {
+  /**
+   * @generated from enum value: POWER_TYPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: POWER_TYPE_BATTERY = 1;
+   */
+  BATTERY = 1,
+
+  /**
+   * @generated from enum value: POWER_TYPE_FUEL = 2;
+   */
+  FUEL = 2,
+}
+
+/**
+ * Describes the enum c2.v1alpha.PowerType.
+ */
+export declare const PowerTypeSchema: GenEnum<PowerType>;
 
 /**
  * Lattice's StreamStatus, without the archive.

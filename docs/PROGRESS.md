@@ -95,6 +95,21 @@ bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
 | 5 | The keyboard | | |
 | 6 | The inspector as a property grid | 🟡 grid done; persistence to do | |
 
+**Restyle after Ableton Live and Cubase (uncommitted).** `CLAUDE.md` now names Ableton Live (every pixel
+intentional) and Cubase (depth without clutter) as the references for feel, never their music-specific parts.
+Across the frontend: flat surfaces in hairline frames; 3 px corners on controls and 4 px on what floats; buttons
+framed, filling only on hover, with no blue or red blocks (primary is a brighter grey, destructive red text in a
+red frame); square indicator lights for every status dot; section and group headers as flat bands; joined
+cells for the top bar's status, the map controls and every segmented control; compact dropdowns and menus
+with neutral highlights; a crisp 1 px icon rail; heights rounded to whole pixels so text stays sharp. Asset
+telemetry draws as marks (`Telemetry.tsx`): a heading arrow, and what is left as a battery cell or, for an aircraft
+on jet fuel, a pump icon and its level. What it runs on is on the wire as `PowerState.type` (`PowerType`, unset meaning
+battery), and labels, health rows, alerts and refusals say Battery or Fuel to match. An asset's panel has two tabs,
+Overview and Telemetry. Overview adds link bars to Last heard and small trends to altitude and speed; Telemetry
+charts altitude, speed and power over the last ten minutes, with a heading dial, climb, endurance, use rate,
+how often it reports, its autopilot and its sensor's range. The history is recorded in the browser from the
+live picture (`lib/useTelemetry.ts`), so it starts when the page opens: the gateway keeps positions only.
+
 ---
 
 ## Item 6 — Media ✅

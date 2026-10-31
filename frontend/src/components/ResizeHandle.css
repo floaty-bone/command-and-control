@@ -19,15 +19,14 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
-  width: 3px;
-  border-radius: 2px;
+  left: 4px;
+  width: 1px;
   background: transparent;
   transition: background 0.12s 0.1s;
 }
 .resize-handle:hover::after,
 body.is-resizing .resize-handle::after {
-  background: var(--accent);
+  background: var(--text-tertiary);
 }
 
 body.is-resizing {

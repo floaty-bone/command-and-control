@@ -14,7 +14,7 @@ pub mod wire;
 use tokio::sync::mpsc;
 
 use crate::pb::{
-    Autopilot, ComponentHealth, ContingencyAction, Entity, Health, HealthStatus, Location, Position, PowerState,
+    Autopilot, ComponentHealth, ContingencyAction, Entity, Health, HealthStatus, Location, Position, PowerState, PowerType,
     SendSetpoint, SetpointMode,
 };
 
@@ -221,7 +221,12 @@ impl Mcu {
                 speed_mps: f64::from((v.e * v.e + v.n * v.n + v.u * v.u).sqrt()),
             });
             let runtime_s = e.power_state.as_ref().map_or(0.0, |p| p.runtime_s);
-            e.power_state = Some(PowerState { percent_remaining: f64::from(s.battery_pct), runtime_s });
+            e.power_state = Some(PowerState {
+                percent_remaining: f64::from(s.battery_pct),
+                runtime_s,
+                // A flight controller reports a battery.
+                r#type: PowerType::Battery as i32,
+            });
         }
         e.autopilot = Some(Autopilot {
             connected: self.connected,

@@ -57,8 +57,8 @@ export default function Select<T extends string>({ id, value, options, onChange 
         }}
       >
         <span>{options.find((o) => o.value === value)?.label}</span>
-        <svg className="select__chevron" width="10" height="6" viewBox="0 0 10 6" aria-hidden>
-          <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <svg className="select__chevron" width="7" height="4" viewBox="0 0 7 4" aria-hidden>
+          <path d="M0 0h7L3.5 4z" fill="currentColor" />
         </svg>
       </button>
       {/* On the page itself, as a desktop menu is: inside a panel, a row that clips its overflow cuts it off. */}

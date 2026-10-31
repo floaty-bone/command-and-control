@@ -4,7 +4,7 @@
   top: 0;
   left: 0;
   z-index: 90;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border-radius: var(--r-sm);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
@@ -19,19 +19,23 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--text);
+  color: var(--text-value);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
 }
 .hover-card__meta {
   margin-top: 1px;
-  color: var(--text-secondary);
-  font-size: 10px;
+  color: var(--text-tertiary);
+  font-size: 11px;
 }
 .hover-card__values {
-  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 11px;
+  white-space: pre;
 }
 @keyframes hover-card-in {
   from { opacity: 0; }

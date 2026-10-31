@@ -3,11 +3,15 @@
   position: relative;
   flex: none;
   display: block;
-  aspect-ratio: 16 / 9;
-  margin: var(--s2) var(--s3) 0;
+  /* 16:9 of the right panel's width (less its hairline), rounded down to a whole pixel: a fractional
+     height would push every row below it off the pixel grid, and its text and hairlines would render
+     soft. Not a container query: containment would clip the panel's dropdowns and menus. */
+  height: round(down, calc((var(--right) - 1px) * 9 / 16), 1px);
+  /* Flush to the panel's edges, as a flat surface rather than a card set into it. */
+  margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 0;
   overflow: hidden;
   background: #111113;
   cursor: zoom-in;
@@ -25,8 +29,8 @@
   visibility: hidden;
 }
 .video-tile:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 /* Live: a red dot and the word, bottom left, clear of what cameras burn in along the top. Otherwise the state, in
@@ -38,19 +42,19 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 7px;
-  border-radius: 9999px;
-  background: rgba(0, 0, 0, 0.55);
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.6);
   color: var(--text);
-  font-size: 10.5px;
-  font-weight: 590;
+  font-size: 11px;
+  font-weight: 400;
   line-height: 14px;
 }
 .video-tile--playing .video-tile__state::before {
   content: '';
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 1px;
   background: var(--red);
 }
 .video-tile:not(.video-tile--playing) .video-tile__state {
@@ -60,8 +64,8 @@
   transform: translate(-50%, -50%);
   background: none;
   color: var(--text-tertiary);
-  font-weight: 500;
-  font-size: 11.5px;
+  font-weight: 400;
+  font-size: 11px;
 }
 
 /* Enlarged: the same picture over everything, as the stills open. */
@@ -87,13 +91,11 @@
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: var(--r-md);
   background: #111113;
-  box-shadow: var(--shadow-float);
 }
 .video-viewer__figure figcaption {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11px;
 }
 @keyframes video-viewer-in {
   from {

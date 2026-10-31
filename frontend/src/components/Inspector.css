@@ -52,7 +52,7 @@
   height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--text-secondary);
 }
@@ -66,8 +66,42 @@
   color: var(--red);
 }
 .inspector__tool:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* Tabs under the header: a darker strip with the open tab in the panel's own grey, framed by hairlines
+   on its sides and open at the bottom, so it reads as joined to what is under it. */
+.inspector__tabs {
+  flex: none;
+  display: flex;
+  height: 22px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--separator);
+}
+.inspector__tab {
+  position: relative;
+  height: 22px;
+  padding: 0 var(--s3);
+  border: 0;
+  border-right: 1px solid var(--separator);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+}
+.inspector__tab:hover {
+  color: var(--text-secondary);
+}
+.inspector__tab[aria-selected='true'] {
+  background: var(--bg-sidebar);
+  color: var(--text-value);
+  /* Covers the strip's bottom hairline, so the open tab runs into the panel. */
+  margin-bottom: -1px;
+  height: 23px;
+}
+.inspector__tab:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 /* A one-line strip under the header for something to decide now: a delete to confirm, a likely merge. */
@@ -85,27 +119,38 @@
   flex: 1;
   min-width: 0;
 }
+/* The name in a strip stands out by brightness, not weight, as in the map's hint. */
 .inspector__strip-text strong {
-  font-weight: 590;
+  font-weight: 400;
   color: var(--text);
 }
 .inspector__strip--danger {
   background: rgba(255, 69, 58, 0.08);
 }
+/* A suggestion, not a warning: the neutral raised grey of a section band. */
 .inspector__strip--hint {
-  background: rgba(10, 132, 255, 0.08);
+  background: var(--bg-elevated);
 }
 
-/* A section: a title that folds, like the tables' groups, and its rows. */
+/* A section: a flat header band that folds, as an inspector's sections stack in a DAW, and its rows.
+   The band is one shade lighter than the panel and closed by a hairline, so sections read as a stack
+   without boxes or gaps. */
 .prop-section {
   flex: none;
 }
 .prop-section__head {
   display: flex;
   align-items: center;
-  height: 24px;
-  margin-top: var(--s1);
-  padding-right: var(--s2);
+  height: 20px;
+  padding-right: var(--s1);
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--separator);
+  border-bottom: 1px solid var(--separator);
+}
+/* Under the panel header or a strip, their own hairline already closes the band's top. */
+.inspector__head + .prop-section .prop-section__head,
+.inspector__strip + .prop-section .prop-section__head {
+  border-top: 0;
 }
 .prop-section__title {
   flex: 1;
@@ -117,7 +162,8 @@
   border: 0;
   background: none;
   font: inherit;
-  font-weight: 590;
+  /* Regular weight in the quiet grey: the band already marks it as a heading. */
+  font-weight: 400;
   color: var(--text-secondary);
   text-align: left;
 }
@@ -125,8 +171,8 @@
   color: var(--text);
 }
 .prop-section__title:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .prop-section__chevron {
   flex: none;
@@ -137,7 +183,7 @@
   transform: none;
 }
 .prop-section__body {
-  padding-bottom: var(--s1);
+  padding: 3px 0;
 }
 
 /* One property: label and value on a shared grid, so every value in the panel starts at one edge. */
@@ -207,38 +253,71 @@
   color: var(--text-tertiary);
 }
 
-/* Controls in a row, sized to it. Doubled classes: ui.css loads after this file. */
+/* Controls in a row, sized to it. Doubled classes: ui.css loads after this file. A text field is a
+   recessed well; a dropdown is a flat raised cell with a small solid arrow. Neither is outlined until
+   pointed at. */
 .prop .field.field,
 .prop .select.select {
   width: 100%;
-  height: 20px;
+  height: 18px;
   padding: 0 6px;
-  border-radius: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
   font-size: 11px;
+  /* Names, not figures: tabular spacing would set "ZONE-01" loose. */
+  font-variant-numeric: normal;
+  color: var(--text-value);
 }
+.prop .field.field {
+  background: rgba(0, 0, 0, 0.22);
+}
+.prop .select.select {
+  background: var(--bg-control);
+}
+.prop .field.field:hover,
+.prop .select.select:hover {
+  border-color: var(--separator);
+}
+.prop .field.field:focus,
+.prop .select.select[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+/* Framed, not filled: a hairline box that only fills when pointed at. */
 .btn.prop-button {
   flex: none;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: 3px;
-  font-size: 10.5px;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-size: 11px;
   font-weight: 400;
+  line-height: 14px;
   color: var(--text-secondary);
 }
 .btn.prop-button:hover {
+  background: var(--bg-control);
   color: var(--text);
 }
+/* The row's action to take now (Resume, Merge): filled and bright, not blue. */
 .btn.prop-button--primary {
-  background: var(--accent);
-  color: #fff;
+  border-color: transparent;
+  background: var(--bg-control-hover);
+  color: var(--text);
 }
 .btn.prop-button--primary:hover {
-  background: var(--accent-hover);
-  color: #fff;
+  background: var(--bg-control-active);
+  color: var(--text);
 }
+/* The confirming press of a delete: red text in a red hairline. */
 .btn.prop-button--danger {
-  background: var(--red);
-  color: #fff;
+  border-color: var(--red);
+  background: transparent;
+  color: var(--red);
+}
+.btn.prop-button--danger:hover {
+  background: rgba(255, 69, 58, 0.14);
+  color: var(--red);
 }
 .btn.prop-button:disabled {
   opacity: 0.4;
@@ -266,8 +345,8 @@
   background: var(--bg-control);
 }
 .prop-pick:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .prop-pick .prop-meta {
   margin-left: auto;
@@ -282,39 +361,48 @@
   color: var(--text-tertiary);
 }
 
-/* An asset's orders: its whole catalog, one click each, two to a row as a tool palette lays them out. */
+/* An asset's orders: its whole catalog, one click each, as a matrix of flat cells joined by hairlines.
+   The frame is drawn by the cells themselves (each closes its right and bottom edge), so a half-empty
+   last row stays clean. */
 .order-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  padding: 0 var(--s3) 0 calc(var(--s3) + 14px);
+  margin: 2px var(--s3) 2px calc(var(--s3) + 14px);
+  border-top: 1px solid var(--separator);
+  border-left: 1px solid var(--separator);
 }
 .order-grid__item {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
+  min-width: 0;
+  height: 20px;
   padding: 0 6px;
   border: 0;
-  border-radius: 3px;
-  background: var(--bg-control);
+  border-right: 1px solid var(--separator);
+  border-bottom: 1px solid var(--separator);
+  background: transparent;
   color: var(--text-secondary);
   font: inherit;
   text-align: left;
   white-space: nowrap;
+  overflow: hidden;
 }
 .order-grid__item:hover {
-  background: var(--bg-control-hover);
+  background: var(--bg-control);
   color: var(--text);
 }
-/* The order whose objective is being picked on the map: pressed until it is placed or abandoned. */
+/* The order whose objective is being picked on the map: lit until it is placed or abandoned. */
 .order-grid__item[aria-pressed='true'] {
   background: var(--bg-control-active);
   color: var(--text);
 }
+.order-grid__item[aria-pressed='true'] .task-glyph {
+  stroke: var(--accent);
+}
 .order-grid__item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 /* A choice of symbols, as a tool options bar has them: bare until hovered, the chosen one framed. */
@@ -332,7 +420,7 @@
   height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: none;
 }
 .disp-strip__item:hover {
@@ -343,8 +431,8 @@
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 .disp-strip__item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 /* A checkbox and its label, VS Code's way: a small dark square, a light tick when on. */
@@ -363,7 +451,7 @@
   height: 12px;
   margin: 0;
   border: 1px solid #5a5a5f;
-  border-radius: 2px;
+  border-radius: var(--r-sm);
   background: rgba(0, 0, 0, 0.18);
 }
 .check input:hover {
@@ -374,7 +462,7 @@
   background: rgba(0, 0, 0, 0.18) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 5.2 4.2 7.4 8 2.8' fill='none' stroke='%23e6e6ea' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 10px no-repeat;
 }
 .check input:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 1px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -389,7 +477,7 @@
   width: 12px;
   height: 12px;
   fill: none;
-  stroke-width: 1.5;
+  stroke-width: 1;
 }
 .task-glyph {
   flex: none;

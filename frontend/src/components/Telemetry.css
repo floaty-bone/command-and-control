@@ -1,0 +1,247 @@
+/* Telemetry marks: small, hairline, on whole pixels, sized to sit inline with 11px text. */
+
+/* How much is left, in one colour: the quiet grey of the text beside it while there is plenty, so
+   colour only speaks when the level is low. A critical level also turns the frame red. */
+.batt--ok {
+  --power: var(--text-secondary);
+  --power-frame: var(--text-tertiary);
+}
+.batt--warn {
+  --power: var(--orange);
+  --power-frame: var(--text-tertiary);
+}
+.batt--fail {
+  --power: var(--red);
+  --power-frame: var(--red);
+}
+.batt--stale {
+  opacity: 0.45;
+}
+
+/* A battery: a 1px cell with a terminal nub, filled from the left. Both marks take the same 25px, so
+   a column mixing them keeps one edge. */
+.batt {
+  position: relative;
+  flex: none;
+  display: inline-block;
+  width: 22px;
+  height: 9px;
+  margin-right: 3px;
+  border: 1px solid var(--power-frame);
+  border-radius: 1px;
+}
+/* Doubled class: a table cell clips its spans for ellipsis, which would cut off the nub. */
+.batt.batt {
+  overflow: visible;
+}
+.batt::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: -3px;
+  width: 2px;
+  height: 3px;
+  background: var(--power-frame);
+}
+.batt__fill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  background: var(--power);
+}
+
+/* Fuel: a pump icon in the frame's colour, then a short bar like the battery's without its nub. Pump
+   (10px), gap and bar (12px) take the battery's 25px, so a column mixing them keeps one edge. */
+.fuel {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: 25px;
+}
+.fuel__pump {
+  flex: none;
+  width: 10px;
+  height: 11px;
+  fill: none;
+  /* In the level's colour, as the fill: the quiet grey while there is plenty. */
+  stroke: var(--power);
+  stroke-width: 1;
+}
+.fuel__bar {
+  position: relative;
+  flex: none;
+  width: 12px;
+  height: 9px;
+  border: 1px solid var(--power-frame);
+  border-radius: 1px;
+}
+.fuel__fill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  background: var(--power);
+}
+
+.heading-arrow {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  fill: var(--text-secondary);
+}
+
+/* The figure after a bar in a table column: a fixed width, so every bar starts at one edge. */
+.batt-pct {
+  width: 28px;
+  text-align: right;
+}
+
+/* A sparkline: one 1px line in the tertiary grey, its newest point a small square in the value's grey. */
+.spark {
+  flex: none;
+  display: block;
+  overflow: visible;
+}
+.spark polyline {
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.spark rect {
+  fill: var(--text-secondary);
+}
+/* Inline after a value, at the row's right end. */
+.prop__value .spark--inline {
+  margin-left: auto;
+}
+
+/* Link freshness: four bars, lit in the quiet grey, unlit faint; none lit and red once it times out. */
+.signal {
+  flex: none;
+  width: 11px;
+  height: 9px;
+}
+.signal rect {
+  fill: rgba(255, 255, 255, 0.12);
+}
+.signal rect.signal__on {
+  fill: var(--text-secondary);
+}
+.signal--off rect {
+  fill: rgba(255, 69, 58, 0.45);
+}
+
+/* A heading dial: a hairline ring, a brighter north tick, the arrow filled. */
+.compass {
+  flex: none;
+  display: block;
+}
+.compass circle {
+  fill: none;
+  stroke: var(--separator);
+}
+.compass line {
+  stroke: var(--text-tertiary);
+  stroke-width: 1;
+}
+.compass line.compass__north {
+  stroke: var(--text-value);
+}
+.compass__arrow {
+  fill: var(--text-secondary);
+}
+
+/* A plain level meter, as the battery's fill without the battery. */
+.meter {
+  position: relative;
+  flex: none;
+  display: inline-block;
+  height: 7px;
+  border: 1px solid var(--text-tertiary);
+  border-radius: 1px;
+}
+.meter__fill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  background: var(--text-secondary);
+}
+.meter--warn .meter__fill {
+  background: var(--orange);
+}
+
+/* The Telemetry tab. A chart: label, range and value on one 20px line, a 28px plot in a recessed well
+   under it, inset as the property rows are. */
+.tchart {
+  padding: 2px var(--s3) 4px calc(var(--s3) + 14px);
+}
+.tchart__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 20px;
+}
+.tchart__label {
+  color: var(--text-tertiary);
+}
+.tchart__range {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.tchart__value {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: auto;
+  color: var(--text-value);
+  font-variant-numeric: tabular-nums;
+}
+.tchart__plot {
+  position: relative;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.18);
+  /* A faint midline, so a line's height can be read against something. */
+  background-image: linear-gradient(rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.04));
+  background-size: 100% 1px;
+  background-position: 0 14px;
+  background-repeat: no-repeat;
+}
+.spark--chart polyline {
+  stroke: var(--text-secondary);
+}
+.spark--chart rect {
+  fill: var(--text-value);
+}
+.tchart__empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+}
+
+.tele__window {
+  color: var(--text-tertiary);
+}
+
+/* The heading dial with its figures beside it. */
+.tele__nav {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 4px 0 2px calc(var(--s3) + 14px);
+}
+.tele__nav-props {
+  flex: 1;
+  min-width: 0;
+}
+/* Beside the dial the rows start at its edge, not at the panel's indent. */
+.tele__nav-props .prop {
+  grid-template-columns: 52px minmax(0, 1fr);
+  padding-left: 0;
+}

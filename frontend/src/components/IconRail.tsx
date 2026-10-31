@@ -16,37 +16,38 @@ interface Props {
   onSelect: (tab: RailTab) => void
 }
 
-/* Drawn rather than typed: a text glyph inherits a font's own weight and metrics and
-   lands off-centre at small sizes. These share one stroke weight and one 20px box. */
+/* Drawn rather than typed: a text glyph inherits a font's own weight and metrics and lands off-centre
+   at small sizes. One 15px box and a 1px stroke, every straight line on a half-pixel so it lands on
+   exactly one row of pixels: crisp, not antialiased across two. */
 const ICON: Record<RailTab, ReactElement> = {
   assets: (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M10 2.6 17.4 10 10 17.4 2.6 10z" />
+    <svg viewBox="0 0 15 15" aria-hidden="true">
+      <path d="M7.5 1.5 13.5 7.5 7.5 13.5 1.5 7.5z" />
     </svg>
   ),
   // A reticle: what the fleet's sensors are looking at.
   tracks: (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="5" />
-      <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3" />
+    <svg viewBox="0 0 15 15" aria-hidden="true">
+      <circle cx="7.5" cy="7.5" r="4" />
+      <path d="M7.5 0v4M7.5 11v4M0 7.5h4M11 7.5h4" />
     </svg>
   ),
-  // A drawn area: an irregular polygon, like the zones themselves.
+  // A drawn area, dashed as the zones' own symbols are.
   zones: (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M4 5.5 12.5 3.5 16.5 10 13 16.5 4.5 14.5z" strokeLinejoin="round" strokeDasharray="2.6 1.6" />
+    <svg viewBox="0 0 15 15" aria-hidden="true">
+      <path d="M1.5 2.5h12v10h-12z" strokeDasharray="2 2" />
     </svg>
   ),
   // A warning triangle.
   alerts: (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M10 3 17.5 16.5h-15z" strokeLinejoin="round" />
-      <path d="M10 8.25v3.75M10 14.4v.1" />
+    <svg viewBox="0 0 15 15" aria-hidden="true">
+      <path d="M7.5 1.5 14 13.5H1z" />
+      <path d="M7.5 5v4M7.5 10v1.5" />
     </svg>
   ),
   tasks: (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M3.5 6h13M3.5 10h13M3.5 14h8" />
+    <svg viewBox="0 0 15 15" aria-hidden="true">
+      <path d="M1 3.5h13M1 7.5h13M1 11.5h8" />
     </svg>
   ),
 }

@@ -61,46 +61,48 @@
   visibility: hidden;
 }
 
-/* Floating control cluster: one slim card in the same chrome as the bars, resting over
-   the map rather than welded to the chrome. */
+/* Floating control cluster: one strip of joined cells in a hairline frame, the top bar's status strip
+   over the map. */
 .app__map-controls {
   position: absolute;
   top: var(--s3);
   right: calc(var(--right) + var(--s3));
   z-index: 3;
   display: flex;
-  align-items: center;
-  gap: var(--s1);
-  padding: 2px;
-  border-radius: var(--r-md);
-  /* Same solid chrome and hairline as the top bar and side panels, not frosted glass. */
-  background: var(--bg-elevated);
+  align-items: stretch;
+  height: 22px;
   border: 1px solid var(--separator);
+  border-radius: var(--r-md);
+  /* The cells' fills keep to the rounded corners. */
+  overflow: hidden;
+  background: var(--bg-elevated);
 }
 .app__map-controls .btn {
-  height: 22px;
+  height: 100%;
   padding: 0 8px;
-  font-size: 11.5px;
+  border: 0;
+  border-radius: 0;
+  font-size: 11px;
 }
 .app__map-controls .btn--icon {
   width: 22px;
   padding: 0;
-  font-size: 14px;
+  font-size: 13px;
+}
+.app__map-controls > .btn + .btn {
+  border-left: 1px solid var(--separator);
 }
 .app__map-controls-divider {
   width: 1px;
-  height: 14px;
-  margin: 0 2px;
   background: var(--separator);
 }
-/* The style picker sits flat in the cluster (no second recessed track), so every
-   control is the same 22px and the card stays slim. */
+/* The style picker's cells join the strip's own: no second frame. */
 .app__map-controls .segmented {
-  padding: 0;
-  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 .app__map-controls .segmented .btn {
-  padding: 0 8px;
+  height: 100%;
 }
 
 /* The node's refusal of a request, over the top of the inspector until the next selection. */
@@ -111,9 +113,9 @@
   right: 0;
   z-index: 1;
   margin: 0;
-  padding: 8px 12px;
+  padding: 4px 12px;
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--separator);
   color: var(--orange);
-  font-size: 12px;
+  font-size: 11px;
 }

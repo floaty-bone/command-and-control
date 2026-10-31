@@ -11,6 +11,7 @@ import {
   HealthStatus,
   OperationalState,
   PlatformType,
+  PowerType,
   SensorType,
   StreamStatus,
   Template,
@@ -27,7 +28,7 @@ import {
   type TaskSpec as PbTaskSpec,
 } from '../gen/c2/v1alpha/task_pb'
 import type { Alert, AlertLevel } from '../data/alerts'
-import { runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency } from '../data/assets'
+import { runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
 import type { Disposition } from '../data/disposition'
 import { KNOT_MS } from '../data/geo'
@@ -88,6 +89,7 @@ const DISPOSITION = table<Disposition, PbDisposition>({
   pending: PbDisposition.PENDING,
 })
 /** An asset's kind is its domain. */
+const POWER = table<PowerSource, PowerType>({ battery: PowerType.BATTERY, fuel: PowerType.FUEL })
 const ENVIRONMENT = table<AssetKind, Environment>({ air: Environment.AIR, sea: Environment.SURFACE, ground: Environment.LAND })
 const ASSET_PLATFORM: Record<AssetKind, PlatformType> = {
   air: PlatformType.UAV,
@@ -183,7 +185,7 @@ export function assetToEntity(a: Asset): Entity {
       status: HEALTH.to(healthOf(a)),
       components: componentsOf(a).map((c) => ({ id: c.id, name: c.name, health: HEALTH.to(c.health), message: c.message })),
     },
-    powerState: { percentRemaining: a.battery, runtimeS: runtimeS(a) },
+    powerState: { percentRemaining: a.battery, runtimeS: runtimeS(a), type: POWER.to(a.power) },
     sensors: {
       sensors: [
         {
@@ -218,6 +220,8 @@ export function entityToAsset(e: Entity): Asset {
     heading: e.location?.headingDeg ?? 0,
     speed,
     battery: e.powerState?.percentRemaining ?? 0,
+    // Unspecified is a battery: every source sent one before the type was on the wire.
+    power: POWER.from(e.powerState?.type ?? 0, 'battery'),
     sensorRange: e.sensors?.sensors[0]?.fieldOfView?.maxRangeM ?? 0,
     lastHeard: fromHlc(e.provenance?.sourceUpdateTime),
     link: e.health?.connectionStatus === ConnectionStatus.OFFLINE ? 'offline' : 'online',

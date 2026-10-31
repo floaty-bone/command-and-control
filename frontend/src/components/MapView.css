@@ -31,7 +31,7 @@
   /* Solid colour, no opacity: translucent text is composited over the canvas and softens. */
   color: var(--text-secondary);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   pointer-events: none;
@@ -43,15 +43,30 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 5;
-  padding: 6px 14px;
-  border-radius: 9999px;
-  /* Same floating-card treatment as the map control cluster. */
-  background: rgba(40, 40, 41, 0.72);
-  backdrop-filter: saturate(180%) blur(20px);
-  color: var(--text);
+  height: 22px;
+  margin: 0;
+  padding: 0 8px;
+  /* The map controls' chrome: solid, a hairline frame, square. */
+  border: 1px solid var(--separator);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 20px;
   white-space: nowrap;
   pointer-events: none;
-  box-shadow: var(--shadow-float);
+}
+/* What the hint is about (the asset's name) reads brighter than the instruction around it. */
+.map__hint strong {
+  font-weight: 400;
+  color: var(--text);
+}
+.map__hint kbd {
+  padding: 0 3px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+  font: inherit;
+  color: var(--text-value);
 }
 
 .map__hint-error {

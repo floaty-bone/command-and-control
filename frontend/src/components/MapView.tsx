@@ -55,7 +55,7 @@ import {
   Viewer,
 } from 'cesium'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
 import { QUIET_S, type Asset } from '../data/assets'
 import { sensorOf } from '../data/sensors'
@@ -115,7 +115,7 @@ interface Props {
   /** While true a click picks an objective on the ground instead of selecting an asset. */
   picking: boolean
   /** The hint shown while picking, naming the order and the asset ("Click where ALPHA-1 should go"). */
-  pickPrompt: string
+  pickPrompt: ReactNode
   onPickObjective: (lat: number, lon: number) => void
   /** While set, clicks draw a zone of this shape instead of selecting. */
   drawing: DrawShape | null
@@ -1889,12 +1889,18 @@ export default function MapView({
         (pickWarning ? (
           // A warning, not a block: the operator may mean to send it there.
           <p className="map__hint">
-            <span className="map__hint-error">{pickWarning}</span> · click to send anyway · Esc to cancel
+            <span className="map__hint-error">{pickWarning}</span> · click to send anyway · <kbd>Esc</kbd> to cancel
           </p>
         ) : (
-          <p className="map__hint">{pickPrompt} · Esc to cancel</p>
+          <p className="map__hint">
+            {pickPrompt} · <kbd>Esc</kbd> to cancel
+          </p>
         ))}
-      {!picking && pickPrompt && <p className="map__hint">{pickPrompt} · Esc to cancel</p>}
+      {!picking && pickPrompt && (
+        <p className="map__hint">
+          {pickPrompt} · <kbd>Esc</kbd> to cancel
+        </p>
+      )}
       {/* Drawing a zone: the draft's own panel carries the shape picker, the coordinates and the
           hint, so there is nothing left for the hint pill to say. */}
       {drawing && draft && (

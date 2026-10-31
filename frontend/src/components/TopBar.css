@@ -9,8 +9,7 @@
   border-bottom: 1px solid var(--separator);
 }
 
-.topbar__left,
-.topbar__right {
+.topbar__left {
   display: flex;
   align-items: center;
   gap: var(--s3);
@@ -39,7 +38,76 @@
   display: block;
 }
 
-/* The node badge and the link popover hanging from it. */
+/* The status strip: flat cells joined edge to edge inside one hairline frame, like the
+   boxes of Live's control bar. No pills, no fills at rest; a hairline divides each cell. */
+.topbar__status {
+  display: flex;
+  align-items: stretch;
+  height: 20px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+}
+.topbar__status > * + *,
+.topbar__status > * + .topbar__cell {
+  border-left: 1px solid var(--separator);
+}
+
+.topbar__cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.topbar__cell--button {
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+.topbar__cell--button:hover {
+  background: var(--bg-control);
+}
+.topbar__cell--button[aria-expanded='true'] {
+  background: var(--bg-control-active);
+}
+.topbar__cell--button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* The count is what the operator reads; the noun after it stays quiet. */
+.topbar__count {
+  color: var(--text);
+}
+
+/* A square LED, as on Live's track and transport toggles: lit means on. */
+.topbar__led {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--text-tertiary);
+}
+.topbar__led--active { background: var(--green); }
+.topbar__led--pending { background: var(--orange); }
+
+/* A hairline inside a cell, between Live and the node count. */
+.topbar__sep {
+  align-self: center;
+  width: 1px;
+  height: 10px;
+  background: var(--separator);
+}
+
+/* The node cell and the link popover hanging from it. */
 .topbar__link {
   position: relative;
   display: inline-flex;
@@ -58,7 +126,7 @@
   border-radius: var(--r-md);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
-  font-size: 12px;
+  font-size: 11px;
   animation: link-popover-in 0.14s ease-out;
 }
 
@@ -71,7 +139,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
+  height: 20px;
+  color: var(--text-value);
 }
 .link-popover__status {
   margin-left: auto;
@@ -79,17 +148,20 @@
 
 /* Cut or Reconnect, in each peer row: quiet until pointed at. */
 .link-popover__action {
-  border: 0;
-  padding: 1px 6px;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--separator);
   border-radius: var(--r-sm);
   background: transparent;
-  color: var(--accent);
+  color: var(--text-secondary);
   font: inherit;
   font-size: 11px;
-  transition: background 0.14s ease;
+  line-height: 14px;
+  transition: background 0.1s ease;
 }
 .link-popover__action:hover {
-  background: var(--bg-control-hover);
+  background: var(--bg-control);
+  color: var(--text);
 }
 
 .link-popover__muted {

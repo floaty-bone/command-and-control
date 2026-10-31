@@ -37,62 +37,86 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
           <img className="topbar__logo" src={logo} alt="" />
         </span>
       </div>
-      <div className="topbar__right">
+      {/* The status strip: one joined row of flat cells, Live's transport bar in miniature. Each
+          cell's LED carries its state; the count is the bright text, the noun stays quiet. */}
+      <div className="topbar__status">
         {/* Visible from any tab, and one click from the list: an alert shouldn't depend on the
             operator happening to have the right panel open. */}
         {alerts > 0 && alertLevel && (
-          <button className="badge badge--button" onClick={onOpenAlerts}>
-            <span className="dot" style={{ background: ALERT_VAR[alertLevel] } as CSSProperties} />
-            {alerts} {alerts === 1 ? 'Alert' : 'Alerts'}
+          <button className="topbar__cell topbar__cell--button" onClick={onOpenAlerts}>
+            <span className="topbar__led" style={{ background: ALERT_VAR[alertLevel] } as CSSProperties} />
+            <Count n={alerts} one="Alert" many="Alerts" />
           </button>
         )}
         {tasks > 0 && (
-          <span className="badge">
-            {tasks} {tasks === 1 ? 'Task' : 'Tasks'}
+          <span className="topbar__cell">
+            <Count n={tasks} one="Task" many="Tasks" />
           </span>
         )}
-        {/* One badge for the fleet's links: green and silent while everything is reporting, amber
-            and counting while anything has gone quiet. */}
-        {/* With other nodes in the mesh, the badge opens the link: who is reachable, and how the link is set. */}
+        {/* One cell for the fleet's links: green and silent while everything is reporting, amber
+            and counting while anything has gone quiet. With other nodes in the mesh, it opens the
+            link: who is reachable, and how the link is set. */}
         {!nodeOffline && peers.length > 0 ? (
           <span className="topbar__link">
-            <button className="badge badge--button" aria-expanded={linkOpen} onClick={() => setLinkOpen((o) => !o)}>
+            <button
+              className="topbar__cell topbar__cell--button"
+              aria-expanded={linkOpen}
+              onClick={() => setLinkOpen((o) => !o)}
+            >
               {unreachable.length > 0 || link.impairment.cut ? (
                 <>
-                  <span className="dot dot--pending" />{' '}
-                  {unreachable.length === 1
-                    ? `${capitalise(unreachable[0].role)} node unreachable`
-                    : unreachable.length > 1
-                      ? `${unreachable.length} nodes unreachable`
-                      : 'Link cut'}
+                  <span className="topbar__led topbar__led--pending" />
+                  {unreachable.length === 1 ? (
+                    `${capitalise(unreachable[0].role)} node unreachable`
+                  ) : unreachable.length > 1 ? (
+                    <Count n={unreachable.length} one="node" many="nodes unreachable" />
+                  ) : (
+                    'Link cut'
+                  )}
                 </>
               ) : linksDown > 0 ? (
                 <>
-                  <span className="dot dot--pending" /> {linksDown} {linksDown === 1 ? 'link' : 'links'} down
+                  <span className="topbar__led topbar__led--pending" />
+                  <Count n={linksDown} one="link down" many="links down" />
                 </>
               ) : (
                 <>
-                  <span className="dot dot--active" /> Live · {nodes} nodes
+                  <span className="topbar__led topbar__led--active" />
+                  Live
+                  <span className="topbar__sep" />
+                  <Count n={nodes} one="node" many="nodes" />
                 </>
               )}
             </button>
             {linkOpen && <LinkPopover peers={peers} link={link} onSet={onSetLink} onClose={() => setLinkOpen(false)} />}
           </span>
         ) : nodeOffline ? (
-          <span className="badge">
-            <span className="dot dot--pending" /> Node offline
+          <span className="topbar__cell">
+            <span className="topbar__led topbar__led--pending" />
+            Node offline
           </span>
         ) : linksDown > 0 ? (
-          <span className="badge">
-            <span className="dot dot--pending" /> {linksDown} {linksDown === 1 ? 'link' : 'links'} down
+          <span className="topbar__cell">
+            <span className="topbar__led topbar__led--pending" />
+            <Count n={linksDown} one="link down" many="links down" />
           </span>
         ) : (
-          <span className="badge">
-            <span className="dot dot--active" /> Live
+          <span className="topbar__cell">
+            <span className="topbar__led topbar__led--active" />
+            Live
           </span>
         )}
       </div>
     </header>
+  )
+}
+
+/** A count and its noun: the number bright, the word quiet. */
+function Count({ n, one, many }: { n: number; one: string; many: string }) {
+  return (
+    <span>
+      <span className="topbar__count">{n}</span> {n === 1 ? one : many}
+    </span>
   )
 }
 

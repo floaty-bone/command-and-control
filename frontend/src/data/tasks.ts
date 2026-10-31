@@ -1,5 +1,5 @@
 import { evaluate, type Alert } from './alerts'
-import { CONTINGENCY_ACTIVITY, CRUISE_KNOTS, INITIAL_ASSETS, isSilent, LOW_BATTERY, stepAssets, type Asset, type AssetKind } from './assets'
+import { CONTINGENCY_ACTIVITY, CRUISE_KNOTS, INITIAL_ASSETS, isSilent, LOW_BATTERY, POWER_LABEL, stepAssets, type Asset, type AssetKind } from './assets'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { isAirborne } from './contacts'
@@ -115,7 +115,7 @@ export function refusal(asset: Asset, spec: TaskSpec): string | null {
   // is the ground station's, not the asset's, and it comes back at once.
   if (asset.link === 'offline') return 'Link down: no contact with the asset'
   if (asset.battery < LOW_BATTERY && spec.type !== 'returnToBase') {
-    return `Battery ${Math.round(asset.battery)}%: returning to base only`
+    return `${POWER_LABEL[asset.power]} ${Math.round(asset.battery)}%: returning to base only`
   }
   return null
 }

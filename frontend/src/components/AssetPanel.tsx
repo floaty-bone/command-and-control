@@ -3,6 +3,7 @@ import { HEALTH_DOT, HEALTH_LABEL, HEALTH_RANK, healthOf } from '../data/health'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
+import { PowerBar } from './Telemetry'
 
 interface Props {
   assets: Asset[]
@@ -23,12 +24,22 @@ const columns: Column<Asset>[] = [
     sort: (a, b) => HEALTH_RANK[healthOf(a)] - HEALTH_RANK[healthOf(b)],
   },
   {
-    label: 'Batt',
-    width: '34px',
+    // Charge or fuel, whichever it runs on: the mark's shape says which.
+    label: 'Power',
+    width: '62px',
     align: 'right',
     numeric: true,
-    // Someone else's asset, such as a TAK user, has no battery we know of.
-    cell: (a) => (a.source ? '—' : `${Math.round(a.battery)}%`),
+    // Someone else's asset, such as a TAK user, has no battery we know of. The bar is read at a glance
+    // down the column; the figure after it, right-aligned, is for when the exact number matters.
+    cell: (a) =>
+      a.source ? (
+        '—'
+      ) : (
+        <>
+          <PowerBar source={a.power} pct={a.battery} stale={healthOf(a) === 'offline'} />
+          <span className="batt-pct">{Math.round(a.battery)}%</span>
+        </>
+      ),
     sort: (a, b) => a.battery - b.battery,
   },
   {

@@ -34,13 +34,13 @@ const FLYOUT_W = 190
 
 const Check = () => (
   <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
-    <path d="M1 4.2 3.8 7 9 1" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M1 4.2 3.8 7 9 1" fill="none" stroke="currentColor" strokeWidth="1.2" />
   </svg>
 )
 
 const Chevron = () => (
-  <svg className="menu__chevron" width="6" height="9" viewBox="0 0 6 9" aria-hidden="true">
-    <path d="M1 1l3.5 3.5L1 8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+  <svg className="menu__chevron" width="4" height="7" viewBox="0 0 4 7" aria-hidden="true">
+    <path d="M0 0v7l4-3.5z" fill="currentColor" />
   </svg>
 )
 
