@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Roadmap item 7, the workspace, is under way ([WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md)): steps 1–2 put every list in a sortable table, step 3 puts the lists in tabs across the left panel (the icon rail only while it is folded), and the inspector is a property grid. Next is step 4, the status bar. Before it, item 6, media, was done ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md), [media/README.md](../media/README.md)): stills on tracks, kept in the node's object store by their SHA-256 and fetched from peers on demand; live video from every camera asset over WebRTC from MediaMTX, which `npm run dev` fetches and starts; the stream's status following the asset's link. Both use placeholders (ffmpeg) where a real camera plugs in; a camera is configuration, not code. Next on the roadmap is item 7, connecting to Lattice Sandboxes. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
+**Now:** Roadmap item 7, the workspace, is under way ([WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md)): steps 1–2 put every list in a sortable table, in the VS Code / Adobe look. Before it, item 6, media, was done ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md), [media/README.md](../media/README.md)): stills on tracks, kept in the node's object store by their SHA-256 and fetched from peers on demand; live video from every camera asset over WebRTC from MediaMTX, which `npm run dev` fetches and starts; the stream's status following the asset's link. Both use placeholders (ffmpeg) where a real camera plugs in; a camera is configuration, not code. Next on the roadmap is item 7, connecting to Lattice Sandboxes. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
 
 ### Running it
 
@@ -74,7 +74,7 @@ it, delete `node/pki` and the nodes' databases.
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) | ✅ Done (6/6) |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | [TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md) | ✅ Done (6/6) |
 | 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
-| 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 3/6 |
+| 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 2/6 |
 | 8 | Connect to Lattice Sandboxes | — | Not started |
 
 Benchmark scorecard: **✅ 24 · 🟡 20 · ❌ 20** of 64 (after item 6: stills on tracks, live video, stream status).
@@ -90,7 +90,7 @@ bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
 | ---- | ---- | ------ | ------ |
 | 1 | Tables for Tasks and Alerts | ✅ | `01b7f05`, `de15c6f` |
 | 2 | Tables everywhere, and sorting | ✅ | `077c534`, `79f133c` |
-| 3 | Panel tabs | ✅ | |
+| 3 | Panel tabs | | |
 | 4 | The status bar | | |
 | 5 | The keyboard | | |
 | 6 | The inspector as a property grid | 🟡 grid done; persistence to do | |
@@ -119,7 +119,7 @@ patterns, it also lists its context (the zones it is in, its target, the tracks 
 engage for the operator's confirmation in a review strip whichever way it was ordered, and keeps a folded log of
 its recent activity (its orders' handshake, alerts raised and cleared).
 
-**Restyle after Ableton Live and Cubase** (`290346c`). `CLAUDE.md` now names Ableton Live (every pixel
+**Restyle after Ableton Live and Cubase (uncommitted).** `CLAUDE.md` now names Ableton Live (every pixel
 intentional) and Cubase (depth without clutter) as the references for feel, never their music-specific parts.
 Across the frontend: flat surfaces in hairline frames; 3 px corners on controls and 4 px on what floats; buttons
 framed, filling only on hover, with no blue or red blocks (primary is a brighter grey, destructive red text in a

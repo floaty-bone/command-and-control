@@ -31,7 +31,6 @@ import { canTarget, isActive, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, ty
 import { fuse, isHeld, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
-import { usePanelTab } from './lib/usePanelTab'
 import { usePanelWidth } from './lib/usePanelWidth'
 import './components/ui.css'
 import './App.css'
@@ -63,7 +62,7 @@ export default function App() {
   // Set while the operator is drawing a new zone on the map, to the shape being drawn. The map
   // takes one kind of click at a time, so this and `tasking` are never both set.
   const [drawing, setDrawing] = useState<DrawShape | null>(null)
-  const [railTab, setRailTab] = usePanelTab()
+  const [railTab, setRailTab] = useState<RailTab>('assets')
   // What's typed in each tab's search field, kept per tab so switching tabs doesn't carry one list's
   // search over to another's.
   const [queries, setQueries] = useState<Partial<Record<RailTab, string>>>({})
@@ -88,15 +87,10 @@ export default function App() {
     },
     [client],
   )
-  // Issuing an order switches the panel to Tasks, so the operator sees the acknowledgement handshake
-  // they just set off rather than having to go looking for it. Only their own orders do: tasks arriving
-  // from the node on load, or another operator's, leave the tab alone.
   const send = useCallback(
-    (assetId: string, spec: TaskSpec) => {
-      setRailTab('tasks')
-      return act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) } } })
-    },
-    [act, setRailTab],
+    (assetId: string, spec: TaskSpec) =>
+      act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) } } }),
+    [act],
   )
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
@@ -189,12 +183,20 @@ export default function App() {
     [tracks, suggestions, mergeTracks, setSelectedId],
   )
 
+  // Issuing an order switches the rail to the tab that shows it running, so the operator sees
+  // the acknowledgement handshake they just set off rather than having to go looking for it.
+  const issuedTasks = useRef(tasks.length)
+  useEffect(() => {
+    if (tasks.length > issuedTasks.current) setRailTab('tasks')
+    issuedTasks.current = tasks.length
+  }, [tasks.length])
+
   const selectRailTab = useCallback(
     (next: RailTab) => {
       setRailTab(next)
       if (left.width === 0) left.toggle()
     },
-    [left, setRailTab],
+    [left],
   )
 
   const cancelTasking = useCallback(() => setTasking(null), [])
@@ -484,14 +486,7 @@ export default function App() {
       />
       <main
         className="app__main"
-        style={
-          {
-            '--left': `${left.width}px`,
-            '--right': `${right.width}px`,
-            // The rail takes room only while it shows, so everything placed past it follows.
-            ...(left.width > 0 && { '--rail-w': '0px' }),
-          } as CSSProperties
-        }
+        style={{ '--left': `${left.width}px`, '--right': `${right.width}px` } as CSSProperties}
       >
         <div className="app__map">
           <Suspense fallback={null}>
@@ -527,23 +522,18 @@ export default function App() {
           <button className="btn btn--quiet btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
           <button className="btn btn--quiet" onClick={() => map.current?.reset()}>Reset</button>
         </div>
-        {/* The rail stands in for the panel only while it is folded, as Photoshop's "collapse to icons". */}
-        {left.width === 0 && (
         <IconRail
           tab={railTab}
+          collapsed={left.width === 0}
           trackCount={tracks.filter(isHeld).length}
           alertCount={attention.length}
           alertLevel={attentionLevel}
           taskCount={tasks.filter(isActive).length}
           onSelect={selectRailTab}
         />
-        )}
         <div className={`overlay overlay--left${left.width === 0 ? ' overlay--collapsed' : ''}`}>
           <Sidebar
             tab={railTab}
-            onTab={setRailTab}
-            onFold={left.toggle}
-            alertLevel={attentionLevel}
             assets={assets}
             tasks={tasks}
             tracks={tracks}

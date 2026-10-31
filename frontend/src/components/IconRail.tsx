@@ -5,8 +5,8 @@ import './IconRail.css'
 export type RailTab = 'assets' | 'tracks' | 'zones' | 'alerts' | 'tasks'
 
 interface Props {
-  /** The tab the panel opens on. */
   tab: RailTab
+  collapsed: boolean
   /** Tracks some sensor holds right now. */
   trackCount: number
   /** Alerts needing attention, and the most severe of their levels for the badge colour. */
@@ -52,14 +52,14 @@ const ICON: Record<RailTab, ReactElement> = {
   ),
 }
 
-/** The folded left panel: one icon per tab, and clicking one unfolds the panel on it. */
-export default function IconRail({ tab, trackCount, alertCount, alertLevel, taskCount, onSelect }: Props) {
+/** Left nav dock: icon buttons pick what the track-list panel shows. */
+export default function IconRail({ tab, collapsed, trackCount, alertCount, alertLevel, taskCount, onSelect }: Props) {
   const item = (key: RailTab, label: string, badge?: number, tone?: AlertLevel | null) => (
     <button
       key={key}
       className="rail__btn"
       aria-label={label}
-      aria-pressed={tab === key}
+      aria-pressed={!collapsed && tab === key}
       title={label}
       onClick={() => onSelect(key)}
     >
