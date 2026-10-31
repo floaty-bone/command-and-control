@@ -36,6 +36,7 @@ import type { Disposition } from '../data/disposition'
 import { KNOT_MS } from '../data/geo'
 import { componentsOf, healthOf, type Health } from '../data/health'
 import { sensorOf, type SensorState } from '../data/sensors'
+import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
 import { catalogFor, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
@@ -418,6 +419,23 @@ export function teamToEntity(t: Team): Entity {
 
 export function entityToTeam(e: Entity): Team {
   return { id: e.entityId, name: e.aliases?.name ?? '', memberIds: e.team?.memberIds ?? [] }
+}
+
+// --- Rules -------------------------------------------------------------------------------------
+
+export function ruleToEntity(r: Rule): Entity {
+  return create(EntitySchema, {
+    entityId: r.id,
+    isLive: true,
+    noExpiry: true,
+    ontology: { template: Template.RULE },
+    rule: { zoneId: r.zoneId, hostileOnly: r.hostileOnly, airOnly: r.airOnly, enabled: r.enabled, response: PbTaskType.INVESTIGATE },
+  })
+}
+
+export function entityToRule(e: Entity): Rule {
+  const r = e.rule
+  return { id: e.entityId, zoneId: r?.zoneId ?? '', hostileOnly: r?.hostileOnly ?? false, airOnly: r?.airOnly ?? false, enabled: r?.enabled ?? false }
 }
 
 export function entityToZone(e: Entity): Zone {

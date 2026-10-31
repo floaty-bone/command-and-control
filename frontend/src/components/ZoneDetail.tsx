@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ALERT_LEVEL_LABEL, isActive, worstLevel, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
-import type { Track } from '../data/tracks'
+import { ruleOf, ruleWatches, type Rule } from '../data/rules'
+import type { Task } from '../data/tasks'
+import { ago, type Track } from '../data/tracks'
 import {
   areaKm2,
   contains,
@@ -27,6 +29,12 @@ interface Props {
   onRename: (name: string) => void
   onSetKind: (kind: ZoneKind) => void
   onDelete: () => void
+  /** The rules on this zone, and the orders they have given. */
+  rules: Rule[]
+  tasks: Task[]
+  time: number
+  onSetRule: (rule: Rule) => void
+  onDeleteRule: (id: string) => void
   /** Set by a context-menu pick: focus the name, or open the delete confirmation. */
   intent: { type: 'rename' | 'delete'; n: number } | null
 }
@@ -41,7 +49,9 @@ const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.t
  * Delete is a tool in the header, and the Delete key, as in any editor; either asks once in a strip
  * under the header, where Enter confirms and Esc keeps the zone.
  */
-export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onDelete, intent }: Props) {
+export default function ZoneDetail(props: Props) {
+  const { zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onDelete, intent } = props
+  const { rules, tasks, time, onSetRule, onDeleteRule } = props
   const [name, setName] = useState(zone.name)
   const [confirming, setConfirming] = useState(intent?.type === 'delete')
   const nameField = useRef<HTMLInputElement>(null)
@@ -67,6 +77,15 @@ export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onR
     ...assets.filter((a) => contains(zone, a.lat, a.lon)).map((a) => ({ id: a.id, name: a.callsign })),
     ...tracks.filter((t) => contains(zone, t.lat, t.lon)).map((t) => ({ id: t.id, name: t.name })),
   ]
+
+  // What its rules have sent, newest first: the firings, each one click from the asset it sent.
+  const ids = new Set(rules.map((r) => r.id))
+  const fired = tasks
+    .filter((t) => ids.has(ruleOf(t) ?? ''))
+    .reverse()
+    .slice(0, 6)
+  const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? '—'
+  const addRule = () => onSetRule({ id: `r-${crypto.randomUUID()}`, zoneId: zone.id, hostileOnly: false, airOnly: false, enabled: true })
 
   // Committed on Enter or leaving the field; Esc puts it back. An empty name isn't a name.
   const commit = () => {
@@ -122,6 +141,52 @@ export default function ZoneDetail({ zone, assets, tracks, alerts, onSelect, onR
         </Prop>
         <Prop label="Shape">{shapeSummary(zone)}</Prop>
         <Prop label="Area">{areaKm2(zone).toFixed(2)} km²</Prop>
+      </Section>
+
+      {/* Standing orders: a track entering sends the nearest asset that can to investigate it. */}
+      <Section
+        title="Rules"
+        tools={
+          <RowButton onClick={addRule} title="When a track enters, send the nearest asset to investigate">
+            Add
+          </RowButton>
+        }
+      >
+        {rules.length ? (
+          rules.map((r) => (
+            <div key={r.id} className="rule">
+              <button
+                className="rule__light"
+                aria-pressed={r.enabled}
+                aria-label={r.enabled ? 'Switch rule off' : 'Switch rule on'}
+                title={r.enabled ? 'On: switch off' : 'Off: switch on'}
+                onClick={() => onSetRule({ ...r, enabled: !r.enabled })}
+              />
+              <span className={`rule__text${r.enabled ? '' : ' rule__text--off'}`} title={`${ruleWatches(r)} entering send the nearest asset that can to investigate`}>
+                {ruleWatches(r)}
+              </span>
+              <button className="rule__filter" aria-pressed={r.hostileOnly} title="Only tracks classified hostile" onClick={() => onSetRule({ ...r, hostileOnly: !r.hostileOnly })}>
+                Hostile
+              </button>
+              <button className="rule__filter" aria-pressed={r.airOnly} title="Only tracks in the air" onClick={() => onSetRule({ ...r, airOnly: !r.airOnly })}>
+                Air
+              </button>
+              <button className="team-member__remove rule__remove" aria-label="Delete rule" title="Delete rule" onClick={() => onDeleteRule(r.id)}>
+                <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+                  <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          ))
+        ) : (
+          <p className="prop-empty">None</p>
+        )}
+        {fired.map((t) => (
+          <button key={t.id} className="prop-pick" onClick={() => onSelect(t.assetId)} title={`${t.name}, given by a rule`}>
+            {t.spec.type === 'investigate' ? t.spec.trackName : ''} <span className="prop-meta">→</span> {callsign(t.assetId)}
+            <span className="prop-meta">{t.history?.[0] ? ago(time, t.history[0].at) : ''}</span>
+          </button>
+        ))}
       </Section>
 
       {/* What's in it and what it's raising, each one click from being selected. */}

@@ -183,7 +183,7 @@ against a test mesh: ALPHA-1 told to return to base in 1 min sits under Schedule
 Delay 5 min and Start Now each stop it ("Cancelled before it started") and give it again, the second at once; one
 left alone counted down from 2:43 and started on its own when due, and the simulator flew it to Complete.
 
-### Step 6 — Rules: the picture gives routine orders (T18)
+### Step 6 — Rules: the picture gives routine orders (T18) ✅
 
 - A rule is a trigger and a response: *a track enters zone X* (optionally only hostile, or only air) → *the
   nearest capable asset investigates it*. Rules are entities, made from a zone's panel, and replicate.
@@ -194,6 +194,32 @@ left alone counted down from 2:43 and started on its own when due, and the simul
 
 *Done when:* with a rule on AO, a track crossing into it gets an asset sent to investigate without anyone
 clicking, and the task says which rule sent it.
+
+*As built:* a rule (`Rule` on a `TEMPLATE_RULE` entity; `RuleDoc` between nodes, `rules.rs`) is collaborative
+like a zone. What it does (zone, hostile only, air only) and whether it is on are separate fields, so one operator
+switching it off never undoes another's edit. It is kept in a `rules` table and travels as `RECORD_KIND_RULE`.
+Its only response is Investigate: an Engage is never a rule's to give, rather than one held for confirmation as
+the plan had it. **It runs on the node that owns the track** (in the demo, asset-1, where the simulator publishes
+tracks), so a crossing sends one asset, not one per operator. Each time a local workload publishes a track, the
+node checks it against every rule on: inside the rule's zone (polygon or circle), past its filters, and not
+already fired for since it entered. It then sends the nearest of its own assets that has Investigate in its
+catalog, is in contact, can reach it (only aircraft for a track in the air) and isn't already on a track. The
+order goes through the same task store as an operator's, its author "<node>/rule:<id>", which the Tasks table
+and the asset's activity read as *Rule*. A track leaving the zone, or dropped, re-arms the rule for it. A rule
+just made or switched on counts the tracks already inside as fired for, so it reacts to what comes in, not
+everything already there. In the browser, a zone's panel has a Rules section: *Add* makes one; each rule is a
+line with a square light as its on/off switch, what it watches for, *Hostile* and *Air* switches, and delete on
+hover. Under the rules are the zone's recent firings ("TRK-003 → GOLF-7 · 25 s ago"), each one click from the
+asset. Deleting a zone deletes its rules. The fired-for list is in memory: after a restart, a track already
+inside could set its rule off once more.
+
+*Verified:* node tests (145: merge, firing once a visit and again after leaving, polygon containment in
+`rules.rs`; nearest capable asset, ground and air reach, switched off, filters, workloads refused, tracks already
+inside left alone in `tests/rules.rs`; a rule made on ops-1 reaching asset-1 in `mesh.rs`). `npm run sim:rule`
+(new) against a test mesh: a 500 m watch zone ahead of the hostile UAV with an air-only rule. When TRK-003 flew
+in, ALPHA-1 was sent to investigate it, "given by asset-1/rule:…", once for the visit (a second run sent
+GOLF-7). In headless Chrome: a rule added to ROAD on ops-1, switched off and on, shows on ops-2. The rule
+check's zone on ops-2 lists "TRK-003 → GOLF-7 · 25 s ago", and the order reads By *Rule* in its Tasks table.
 
 ---
 

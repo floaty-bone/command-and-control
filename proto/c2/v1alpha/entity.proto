@@ -48,6 +48,23 @@ message Entity {
   Telemetry telemetry = 26;
   // A team's members, for a TEMPLATE_TEAM entity.
   Team team = 27;
+  // What a TEMPLATE_RULE entity watches for and does.
+  Rule rule = 28;
+}
+
+// A rule: a track entering a zone sends the nearest asset that can to deal with it. It fires once
+// per track until the track has left the zone again.
+message Rule {
+  // The zone it watches.
+  string zone_id = 1;
+  // Only tracks classified hostile.
+  bool hostile_only = 2;
+  // Only tracks in the air.
+  bool air_only = 3;
+  // The order given: Investigate. Engage is never a rule's to give.
+  TaskType response = 4;
+  // Switched off, it watches nothing.
+  bool enabled = 5;
 }
 
 // A team's assets, by entity id.
@@ -74,6 +91,8 @@ enum Template {
   TEMPLATE_GEO = 3;
   // Assets that work together and can be given one order.
   TEMPLATE_TEAM = 4;
+  // A standing order: when something happens in the picture, an order goes out by itself.
+  TEMPLATE_RULE = 5;
 }
 
 // What the thing physically is. Drives the icon.

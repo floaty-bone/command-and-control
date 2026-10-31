@@ -5,7 +5,7 @@
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { Hlc } from "./common_pb";
-import type { GeoShape, ZoneKind } from "./entity_pb";
+import type { GeoShape, Rule, ZoneKind } from "./entity_pb";
 
 /**
  * Describes the file c2/v1alpha/zone.proto.
@@ -217,4 +217,92 @@ export declare type TeamMember = Message<"c2.v1alpha.TeamMember"> & {
  * Use `create(TeamMemberSchema)` to create a new message.
  */
 export declare const TeamMemberSchema: GenMessage<TeamMember>;
+
+/**
+ * A rule as nodes replicate it: collaborative like a zone. What it does is one field, newest edit
+ * winning; whether it is on is another, so switching it off never undoes an edit to it, or the
+ * other way round. Clients see it as a TEMPLATE_RULE entity.
+ *
+ * @generated from message c2.v1alpha.RuleDoc
+ */
+export declare type RuleDoc = Message<"c2.v1alpha.RuleDoc"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: c2.v1alpha.RuleSpecField spec = 2;
+   */
+  spec?: RuleSpecField | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.RuleEnabledField enabled = 3;
+   */
+  enabled?: RuleEnabledField | undefined;
+
+  /**
+   * When it was deleted; unset while it stands.
+   *
+   * @generated from field: c2.v1alpha.Hlc deleted = 4;
+   */
+  deleted?: Hlc | undefined;
+
+  /**
+   * The operator who made it, "<node>/<client>".
+   *
+   * @generated from field: string created_by = 5;
+   */
+  createdBy: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.RuleDoc.
+ * Use `create(RuleDocSchema)` to create a new message.
+ */
+export declare const RuleDocSchema: GenMessage<RuleDoc>;
+
+/**
+ * @generated from message c2.v1alpha.RuleSpecField
+ */
+export declare type RuleSpecField = Message<"c2.v1alpha.RuleSpecField"> & {
+  /**
+   * Its zone, filters and response; `enabled` there is ignored.
+   *
+   * @generated from field: c2.v1alpha.Rule value = 1;
+   */
+  value?: Rule | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.RuleSpecField.
+ * Use `create(RuleSpecFieldSchema)` to create a new message.
+ */
+export declare const RuleSpecFieldSchema: GenMessage<RuleSpecField>;
+
+/**
+ * @generated from message c2.v1alpha.RuleEnabledField
+ */
+export declare type RuleEnabledField = Message<"c2.v1alpha.RuleEnabledField"> & {
+  /**
+   * @generated from field: bool value = 1;
+   */
+  value: boolean;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.RuleEnabledField.
+ * Use `create(RuleEnabledFieldSchema)` to create a new message.
+ */
+export declare const RuleEnabledFieldSchema: GenMessage<RuleEnabledField>;
 

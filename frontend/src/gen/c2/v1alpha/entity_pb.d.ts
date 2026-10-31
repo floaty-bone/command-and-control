@@ -166,6 +166,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Team team = 27;
    */
   team?: Team | undefined;
+
+  /**
+   * What a TEMPLATE_RULE entity watches for and does.
+   *
+   * @generated from field: c2.v1alpha.Rule rule = 28;
+   */
+  rule?: Rule | undefined;
 };
 
 /**
@@ -173,6 +180,55 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * A rule: a track entering a zone sends the nearest asset that can to deal with it. It fires once
+ * per track until the track has left the zone again.
+ *
+ * @generated from message c2.v1alpha.Rule
+ */
+export declare type Rule = Message<"c2.v1alpha.Rule"> & {
+  /**
+   * The zone it watches.
+   *
+   * @generated from field: string zone_id = 1;
+   */
+  zoneId: string;
+
+  /**
+   * Only tracks classified hostile.
+   *
+   * @generated from field: bool hostile_only = 2;
+   */
+  hostileOnly: boolean;
+
+  /**
+   * Only tracks in the air.
+   *
+   * @generated from field: bool air_only = 3;
+   */
+  airOnly: boolean;
+
+  /**
+   * The order given: Investigate. Engage is never a rule's to give.
+   *
+   * @generated from field: c2.v1alpha.TaskType response = 4;
+   */
+  response: TaskType;
+
+  /**
+   * Switched off, it watches nothing.
+   *
+   * @generated from field: bool enabled = 5;
+   */
+  enabled: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.Rule.
+ * Use `create(RuleSchema)` to create a new message.
+ */
+export declare const RuleSchema: GenMessage<Rule>;
 
 /**
  * A team's assets, by entity id.
@@ -1043,6 +1099,13 @@ export enum Template {
    * @generated from enum value: TEMPLATE_TEAM = 4;
    */
   TEAM = 4,
+
+  /**
+   * A standing order: when something happens in the picture, an order goes out by itself.
+   *
+   * @generated from enum value: TEMPLATE_RULE = 5;
+   */
+  RULE = 5,
 }
 
 /**

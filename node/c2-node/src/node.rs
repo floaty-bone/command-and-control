@@ -21,9 +21,10 @@ use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, CreateTask, DeliveryState, Entity, HistoryReply, Hlc,
     LinkImpairment, LinkStatus, NodeLink, PeerCorrection, PeerDelete, PeerEntity, Provenance,
-    QueryHistory, RecordKind, SignedRevocations, Task, TaskErrorCode, TaskStatus, TeamDoc,
-    Template, ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody,
+    QueryHistory, RecordKind, RuleDoc, SignedRevocations, Task, TaskErrorCode, TaskStatus, TeamDoc,
+    Template, ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody, task_spec,
 };
+use crate::rules::{self, Rules};
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
 use crate::teams::{self, Teams};
@@ -81,6 +82,8 @@ pub struct State {
     pub zones: Zones,
     /// Every team, collaborative like zones. The store holds each standing one as an entity.
     pub teams: Teams,
+    /// Every rule, collaborative like zones, and which tracks each has fired for.
+    pub rules: Rules,
     /// What this node needs to know about; `None` for everything.
     pub scope: Option<Scope>,
     /// For each record held for another node, by (kind, id): the sealed message its owner sent
@@ -106,6 +109,8 @@ struct Outcome {
     zone: Option<ZoneDoc>,
     /// A team that changed, to store.
     team: Option<TeamDoc>,
+    /// A rule that changed, to store.
+    rule: Option<RuleDoc>,
 }
 
 impl Outcome {
@@ -117,6 +122,7 @@ impl Outcome {
             dropped_alerts: Vec::new(),
             zone: None,
             team: None,
+            rule: None,
         }
     }
 }
@@ -192,6 +198,12 @@ impl Node {
                 .filter(|t| teams::is_live(t))
                 .map(|t| (TEAM_OWNER.to_string(), teams::entity(t))),
         );
+        entities.extend(
+            kept.rules
+                .iter()
+                .filter(|r| rules::is_live(r))
+                .map(|r| (RULE_OWNER.to_string(), rules::entity(r))),
+        );
         let state = State {
             clock,
             store: Store::restore(entities, kept.corrections),
@@ -205,6 +217,7 @@ impl Node {
             node_links: BTreeMap::new(),
             zones: Zones::restore(kept.zones),
             teams: Teams::restore(kept.teams),
+            rules: Rules::restore(kept.rules),
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
@@ -702,6 +715,15 @@ impl Node {
                 body: PeerBody::Team(doc.clone()),
             });
         }
+        for doc in st.rules.all() {
+            out.push(Record {
+                kind: RecordKind::Rule,
+                id: doc.id.clone(),
+                stamp: rules::stamp(doc),
+                home: String::new(),
+                body: PeerBody::Rule(doc.clone()),
+            });
+        }
         if let Some(signed) = &st.revocations {
             out.push(Record {
                 kind: RecordKind::Revocations,
@@ -843,6 +865,18 @@ impl State {
                     let doc = teams::edit(self.teams.get(&entity.entity_id), &entity, &by, now);
                     return Ok(self.apply_team(doc, true));
                 }
+                if template == Some(Template::Rule) {
+                    if !operator {
+                        return Err(denied());
+                    }
+                    if entity.entity_id.is_empty() {
+                        return Err("entity_id is empty".into());
+                    }
+                    let now = self.clock.now();
+                    let by = owner_key(self.clock.node_id(), owner);
+                    let doc = rules::edit(self.rules.get(&entity.entity_id), &entity, &by, now);
+                    return Ok(self.apply_rule(doc, true));
+                }
                 if operator && template != Some(Template::Geo) {
                     return Err(denied());
                 }
@@ -869,6 +903,10 @@ impl State {
                 let delivered = self.tasks.deliver(&id, &stamp);
                 self.share_tasks(delivered.iter().map(|c| &c.task));
                 events.extend(delivered.into_iter().map(Event::Task));
+                // A track of this node's moving into a watched zone sets its rules off.
+                if template == Some(Template::Track) {
+                    events.extend(self.fire_rules(&id));
+                }
                 Ok(Outcome::new(id, events))
             }
             Request::SendSetpoint(s) => {
@@ -912,6 +950,14 @@ impl State {
                 doc.deleted = Some(self.clock.now());
                 Ok(self.apply_zone(doc, true))
             }
+            Request::DeleteEntity(d) if self.rules.get(&d.entity_id).is_some() => {
+                if !operator {
+                    return Err(denied());
+                }
+                let mut doc = self.rules.get(&d.entity_id).cloned().expect("checked");
+                doc.deleted = Some(self.clock.now());
+                Ok(self.apply_rule(doc, true))
+            }
             Request::DeleteEntity(d) if self.teams.get(&d.entity_id).is_some() => {
                 if !operator {
                     return Err(denied());
@@ -921,6 +967,8 @@ impl State {
                 Ok(self.apply_team(doc, true))
             }
             Request::DeleteEntity(d) => {
+                // A track gone from the picture has left every zone.
+                self.rules.forget(&d.entity_id);
                 let change = self
                     .store
                     .delete(owner, &d.entity_id)
@@ -1108,6 +1156,150 @@ impl State {
         let mut done = Outcome::new(id, change.into_iter().map(Event::Entity).collect());
         done.zone = Some(merged);
         done
+    }
+
+    /// Merges a rule doc in, as `apply_zone` does a zone's.
+    fn apply_rule(&mut self, doc: RuleDoc, local: bool) -> Outcome {
+        let id = doc.id.clone();
+        let was_on = self
+            .rules
+            .get(&id)
+            .is_some_and(|d| rules::is_live(d) && rules::rule(d).enabled);
+        let Some(merged) = self.rules.merge(doc) else {
+            return Outcome::new(id, Vec::new());
+        };
+        let on = rules::is_live(&merged) && rules::rule(&merged).enabled;
+        if on && !was_on {
+            let zone = rules::rule(&merged).zone_id;
+            let shape = self
+                .zones
+                .get(&zone)
+                .and_then(|z| z.shape.as_ref())
+                .and_then(|f| f.value.clone());
+            let inside: Vec<String> = self
+                .store
+                .snapshot()
+                .into_iter()
+                .filter(|e| e.ontology.as_ref().map(|o| o.template()) == Some(Template::Track))
+                .filter(|e| {
+                    let p = e.location.as_ref().and_then(|l| l.position.as_ref());
+                    shape
+                        .as_ref()
+                        .zip(p)
+                        .is_some_and(|(s, p)| rules::contains(s, p.lat_deg, p.lon_deg))
+                })
+                .map(|e| e.entity_id)
+                .collect();
+            self.rules.arm(&id, inside.iter().map(String::as_str));
+        }
+        let change = if rules::is_live(&merged) {
+            Some(self.store.set_derived(RULE_OWNER, rules::entity(&merged)))
+        } else {
+            self.store.remove_derived(&id)
+        };
+        if local {
+            self.outbound.push(PeerBody::Rule(merged.clone()));
+        }
+        let mut done = Outcome::new(id, change.into_iter().map(Event::Entity).collect());
+        done.rule = Some(merged);
+        done
+    }
+
+    /// Runs the rules against one of this node's tracks as it now stands. Each rule it sets off
+    /// sends this node's nearest asset that can investigate it and isn't already on a track, with
+    /// the rule as the order's author.
+    fn fire_rules(&mut self, track_id: &str) -> Vec<Event> {
+        let Some(track) = self.store.get(track_id) else {
+            self.rules.forget(track_id);
+            return Vec::new();
+        };
+        let fired = {
+            let State { rules, zones, .. } = self;
+            rules.triggered(&track, |id| {
+                zones
+                    .get(id)
+                    .filter(|z| zones::is_live(z))
+                    .and_then(|z| z.shape.as_ref())
+                    .and_then(|f| f.value.as_ref())
+            })
+        };
+        let Some(at) = track.location.as_ref().and_then(|l| l.position.clone()) else {
+            return Vec::new();
+        };
+        let mut events = Vec::new();
+        for rule in fired {
+            let me = self.clock.node_id().to_string();
+            let air = rules::airborne(&track);
+            let busy = |id: &str| {
+                self.tasks.live_for(id).is_some_and(|t| {
+                    matches!(
+                        t.spec.as_ref().and_then(|s| s.spec.as_ref()),
+                        Some(task_spec::Spec::Investigate(_) | task_spec::Spec::Engage(_))
+                    )
+                })
+            };
+            let nearest = self
+                .store
+                .all_published()
+                .filter(|(owner, e)| {
+                    is_local(&me, owner)
+                        && e.ontology.as_ref().map(|o| o.template()) == Some(Template::Asset)
+                })
+                .filter(|(_, e)| {
+                    e.task_catalog.as_ref().is_some_and(|c| {
+                        c.task_types
+                            .contains(&(crate::pb::TaskType::Investigate as i32))
+                    })
+                })
+                .filter(|(_, e)| {
+                    e.health.as_ref().map(|h| h.connection_status())
+                        != Some(ConnectionStatus::Offline)
+                })
+                .filter(|(_, e)| {
+                    !air || e.mil_view.as_ref().map(|m| m.environment)
+                        == Some(crate::pb::Environment::Air as i32)
+                })
+                .filter(|(_, e)| !busy(&e.entity_id))
+                .filter_map(|(_, e)| {
+                    let p = e.location.as_ref()?.position.as_ref()?;
+                    let m = distance_m(p.lat_deg, p.lon_deg, at.lat_deg, at.lon_deg);
+                    Some((m, e.entity_id.clone()))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, asset)) = nearest else {
+                tracing::info!(rule = %rule.id, track = %track_id, "rule fired, but no asset can go");
+                continue;
+            };
+            let owner = format!("{me}/rule:{}", rule.id);
+            let spec = crate::pb::TaskSpec {
+                spec: Some(task_spec::Spec::Investigate(crate::pb::Investigate {
+                    track_id: track_id.to_string(),
+                    track_name: track
+                        .aliases
+                        .as_ref()
+                        .map(|a| a.name.clone())
+                        .unwrap_or_default(),
+                })),
+            };
+            let now = Node::now_ms();
+            let order = tasks::NewOrder {
+                now_ms: now,
+                deliver_before_ms: now + tasks::delivery_window(&spec).as_millis() as i64,
+                delivered: self.store.heard_since(&asset, now - IN_CONTACT_MS),
+                ..Default::default()
+            };
+            let by = provenance(&mut self.clock, &owner);
+            let stamp = self.stamp(&owner);
+            match self.tasks.create(&asset, spec, by, order, &stamp) {
+                Ok(changes) => {
+                    tracing::info!(rule = %rule.id, track = %track_id, asset = %asset, "rule fired");
+                    self.share_tasks(changes.iter().map(|c| &c.task));
+                    events.extend(changes.into_iter().map(Event::Task));
+                }
+                Err(e) => tracing::warn!(error = %e, "a rule's order was refused"),
+            }
+        }
+        events
     }
 
     /// Merges a team doc in, as `apply_zone` does a zone's.
@@ -1364,6 +1556,7 @@ impl State {
             }
             PeerBody::Zone(doc) => Ok(self.apply_zone(doc, false)),
             PeerBody::Team(doc) => Ok(self.apply_team(doc, false)),
+            PeerBody::Rule(doc) => Ok(self.apply_rule(doc, false)),
             PeerBody::Impairment(link) => {
                 self.link = link;
                 Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
@@ -1388,6 +1581,7 @@ impl State {
             &done.dropped_alerts,
             done.zone.as_ref(),
             done.team.as_ref(),
+            done.rule.as_ref(),
         );
     }
 
@@ -1398,6 +1592,7 @@ impl State {
         dropped_alerts: &[String],
         zone: Option<&ZoneDoc>,
         team: Option<&TeamDoc>,
+        rule: Option<&RuleDoc>,
     ) {
         let State {
             clock,
@@ -1435,6 +1630,9 @@ impl State {
             if let Some(t) = team {
                 w.put_team(t)?;
             }
+            if let Some(r) = rule {
+                w.put_rule(r)?;
+            }
             if let Some((id, path, value, by)) = correction {
                 w.put_correction(id, path, value, by)?;
             }
@@ -1470,9 +1668,12 @@ pub const ZONE_OWNER: &str = "*/zones";
 /// The owner the store files teams under, as zones.
 pub const TEAM_OWNER: &str = "*/teams";
 
+/// The owner the store files rules under, as zones.
+pub const RULE_OWNER: &str = "*/rules";
+
 /// Whether the store's entity under `owner` is derived from a collaborative doc, not published.
 pub fn is_derived(owner: &str) -> bool {
-    owner == ZONE_OWNER || owner == TEAM_OWNER
+    owner == ZONE_OWNER || owner == TEAM_OWNER || owner == RULE_OWNER
 }
 
 /// Whether `owner` is a client of this node. Owners without a node prefix predate the mesh and
@@ -1568,7 +1769,7 @@ pub fn spawn_expiry(node: Arc<Node>) {
             if events.is_empty() {
                 continue;
             }
-            st.write(&events, None, &[], None, None);
+            st.write(&events, None, &[], None, None, None);
             for event in events {
                 let _ = node.events.send(Arc::new(event));
             }

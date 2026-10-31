@@ -509,7 +509,7 @@ These are the operator-facing behaviours the guides show or imply:
 | T15 | Delivery state and retries for disconnected assets | `deliveryState`, `retryStrategy` | ✅ held as pending by the asset's node or the operator's, resent, deadline by order type |
 | T16 | Task history / query (by status, time) | QueryTasks | 🟡 task table searched by number, order, asset, status and who; no time range |
 | T17 | Author / audit trail (who created, last updated) | `createdBy`, `lastUpdatedBy` | ✅ each order's history: who gave, delivered, stopped, replaced it and each step, clock-ordered, same on every node |
-| T18 | Automation: watch the COP → auto-task | Auto-recon sample | ❌ |
+| T18 | Automation: watch the COP → auto-task | Auto-recon sample | ✅ rules on zones: a track entering sends the nearest asset to investigate |
 
 ### Video, objects and platform
 
@@ -525,7 +525,7 @@ These are the operator-facing behaviours the guides show or imply:
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | 🟡 the gateway mirrors the picture to Lattice; tried only against a stand-in |
 | P4 | Auth, TLS, retries, schema registry | §6 | — (not counted; the mesh has mTLS, signed commands and revocation) |
 
-**Tally:** ✅ 30 · 🟡 20 · ❌ 14 of 64 operator-relevant features, after item 8 step 5 (✅ 29 · 🟡 20 · ❌ 15 after item 8 step 4; ✅ 26 · 🟡 21 · ❌ 17 after item 8 step 3; ✅ 26 · 🟡 20 · ❌ 18 after item 8 step 2; ✅ 25 · 🟡 20 · ❌ 19 after item 8 step 1; ✅ 24 · 🟡 20 · ❌ 20 after item 6; ✅ 22 · 🟡 19 · ❌ 23 after item 5; ✅ 19 · 🟡 18 · ❌ 27 after the node core; ✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
+**Tally:** ✅ 31 · 🟡 20 · ❌ 13 of 64 operator-relevant features, after item 8 (✅ 30 · 🟡 20 · ❌ 14 after item 8 step 5; ✅ 29 · 🟡 20 · ❌ 15 after item 8 step 4; ✅ 26 · 🟡 21 · ❌ 17 after item 8 step 3; ✅ 26 · 🟡 20 · ❌ 18 after item 8 step 2; ✅ 25 · 🟡 20 · ❌ 19 after item 8 step 1; ✅ 24 · 🟡 20 · ❌ 20 after item 6; ✅ 22 · 🟡 19 · ❌ 23 after item 5; ✅ 19 · 🟡 18 · ❌ 27 after the node core; ✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 

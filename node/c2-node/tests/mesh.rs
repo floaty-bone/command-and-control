@@ -1498,3 +1498,33 @@ async fn an_order_for_later_starts_on_time_on_the_assets_node_with_the_operator_
         Some("Its start time")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_made_by_an_operator_reaches_the_asset_node_that_runs_it() {
+    let (a, _ma) = node("asset-1", "asset", 17645, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17646, &[17645]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    let rule = Entity {
+        entity_id: "r-1".into(),
+        ontology: Some(Ontology {
+            template: Template::Rule as i32,
+            ..Default::default()
+        }),
+        rule: Some(c2_node::pb::Rule {
+            zone_id: "z-1".into(),
+            enabled: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    b.apply(Operator, "ops-1/browser", publish(rule)).await.unwrap();
+    let there = async || {
+        a.state
+            .lock()
+            .await
+            .rules
+            .get("r-1")
+            .is_some_and(|d| c2_node::rules::rule(d).enabled)
+    };
+    assert!(eventually(5, there).await);
+}

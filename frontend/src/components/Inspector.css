@@ -549,3 +549,58 @@
   color: var(--accent);
   border-color: var(--accent);
 }
+
+/* A rule on one line: a square light that is its on/off switch, what it watches for, its two filters
+   as small switches that light when on, and delete at the end, seen on hover. */
+.rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 calc(var(--s3) - 6px) 0 var(--s3);
+}
+.rule__light {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 1px solid var(--text-tertiary);
+  border-radius: 1px;
+  background: transparent;
+}
+.rule__light[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.rule__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-value);
+}
+.rule__text--off {
+  color: var(--text-tertiary);
+}
+.rule__filter {
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.rule__filter:hover {
+  color: var(--text);
+}
+.rule__filter[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.rule:hover .rule__remove {
+  opacity: 1;
+}

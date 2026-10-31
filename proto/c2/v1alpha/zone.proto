@@ -59,3 +59,27 @@ message TeamMember {
   bool member = 2;
   Hlc stamp = 3;
 }
+
+// A rule as nodes replicate it: collaborative like a zone. What it does is one field, newest edit
+// winning; whether it is on is another, so switching it off never undoes an edit to it, or the
+// other way round. Clients see it as a TEMPLATE_RULE entity.
+message RuleDoc {
+  string id = 1;
+  RuleSpecField spec = 2;
+  RuleEnabledField enabled = 3;
+  // When it was deleted; unset while it stands.
+  Hlc deleted = 4;
+  // The operator who made it, "<node>/<client>".
+  string created_by = 5;
+}
+
+message RuleSpecField {
+  // Its zone, filters and response; `enabled` there is ignored.
+  Rule value = 1;
+  Hlc stamp = 2;
+}
+
+message RuleEnabledField {
+  bool value = 1;
+  Hlc stamp = 2;
+}

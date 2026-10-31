@@ -732,6 +732,7 @@ impl Mesh {
             PeerBody::Correction(_) => role == "operator" || role == "gateway",
             PeerBody::Zone(_)
             | PeerBody::Team(_)
+            | PeerBody::Rule(_)
             | PeerBody::Impairment(_)
             | PeerBody::NodeLink(_) => role == "operator",
             _ => true,
@@ -810,6 +811,7 @@ impl Mesh {
             RecordKind::Alert,
             RecordKind::Zone,
             RecordKind::Team,
+            RecordKind::Rule,
             RecordKind::Revocations,
         ] {
             let entries = records
@@ -1086,7 +1088,7 @@ fn tier_of(body: &PeerBody) -> Option<Tier> {
         PeerBody::Impairment(_) | PeerBody::NodeLink(_) => None,
         PeerBody::Presence(_) | PeerBody::Task(_) | PeerBody::Revocations(_) => Some(Tier::Command),
         PeerBody::Alert(_) => Some(Tier::Alert),
-        PeerBody::Zone(_) | PeerBody::Team(_) => Some(Tier::Durable),
+        PeerBody::Zone(_) | PeerBody::Team(_) | PeerBody::Rule(_) => Some(Tier::Durable),
         PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
             Some(Tier::Ephemeral)
         }
@@ -1108,6 +1110,7 @@ fn rest_of(body: &PeerBody) -> Option<String> {
         PeerBody::Impairment(_) | PeerBody::NodeLink(_) => "link".to_string(),
         PeerBody::Zone(z) => format!("crdt/{}", z.id),
         PeerBody::Team(t) => format!("crdt/team/{}", t.id),
+        PeerBody::Rule(r) => format!("crdt/rule/{}", r.id),
         PeerBody::Revocations(_) => "dur/revocations".to_string(),
         PeerBody::Digest(d) => format!("sync/{}", d.to_node),
         PeerBody::Want(w) => format!("sync/{}", w.to_node),
@@ -1123,7 +1126,9 @@ fn signed_by(key: &VerifyingKey, sealed: &Sealed) -> bool {
 
 /// Whether records of `kind` are anyone's to edit, merged rather than replaced: zones and teams.
 fn is_collaborative(kind: i32) -> bool {
-    kind == RecordKind::Zone as i32 || kind == RecordKind::Team as i32
+    kind == RecordKind::Zone as i32
+        || kind == RecordKind::Team as i32
+        || kind == RecordKind::Rule as i32
 }
 
 /// The kind and id anti-entropy knows a record by.
@@ -1138,6 +1143,7 @@ fn record_key(body: &PeerBody) -> Option<(i32, String)> {
         PeerBody::Alert(a) => (RecordKind::Alert, a.alert_id.clone()),
         PeerBody::Zone(z) => (RecordKind::Zone, z.id.clone()),
         PeerBody::Team(t) => (RecordKind::Team, t.id.clone()),
+        PeerBody::Rule(r) => (RecordKind::Rule, r.id.clone()),
         _ => return None,
     };
     Some((key.0 as i32, key.1))

@@ -26,7 +26,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, teamToEntity, THREAT_PATH, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, teamToEntity, THREAT_PATH, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, splitOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -47,7 +47,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, zones, teams, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, zones, teams, rules, alerts, nodeOffline, peers, link, client } = useNodePicture()
   const telemetry = useTelemetry(assets)
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
@@ -413,10 +413,14 @@ export default function App() {
     },
     [selectedId, publishZone],
   )
+  // A zone's rules go with it: they watch nothing without it.
   const deleteSelectedZone = useCallback(() => {
-    if (selectedId) act({ case: 'deleteEntity', value: { entityId: selectedId } })
+    if (selectedId) {
+      for (const r of rules.filter((x) => x.zoneId === selectedId)) act({ case: 'deleteEntity', value: { entityId: r.id } })
+      act({ case: 'deleteEntity', value: { entityId: selectedId } })
+    }
     setSelectedId(null)
-  }, [selectedId, act, setSelectedId])
+  }, [selectedId, rules, act, setSelectedId])
 
   // A new team, with the given asset in it (out of its old team), selected with its name ready to type.
   const newTeam = (assetId: string | null) => {
@@ -702,6 +706,11 @@ export default function App() {
               onRename={renameSelectedZone}
               onSetKind={setSelectedZoneKind}
               onDelete={deleteSelectedZone}
+              rules={rules.filter((r) => r.zoneId === selectedZone.id)}
+              tasks={tasks}
+              time={time}
+              onSetRule={(r) => act({ case: 'publishEntity', value: { entity: ruleToEntity(r) } })}
+              onDeleteRule={(id) => act({ case: 'deleteEntity', value: { entityId: id } })}
               intent={zoneIntent?.id === selectedZone.id ? zoneIntent : null}
             />
           ) : selectedTrack ? (

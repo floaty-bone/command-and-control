@@ -14,7 +14,8 @@ use prost::Message;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::pb::{
-    Alert, Entity, Hlc, Provenance, SignedRevocations, Task, TeamDoc, Template, ZoneDoc, geo_shape,
+    Alert, Entity, Hlc, Provenance, RuleDoc, SignedRevocations, Task, TeamDoc, Template, ZoneDoc,
+    geo_shape,
 };
 use crate::zones;
 
@@ -39,6 +40,8 @@ pub struct Restored {
     pub zones: Vec<ZoneDoc>,
     /// Every team, disbanded ones included.
     pub teams: Vec<TeamDoc>,
+    /// Every rule, deleted ones included.
+    pub rules: Vec<RuleDoc>,
     /// For each record held for another node, by (kind, id): its owner's sealed message.
     pub seals: Vec<((i32, String), Vec<u8>)>,
     /// The CA's newest revocation list this node has taken up.
@@ -55,6 +58,7 @@ CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY, seq INTEGER NOT NULL, byt
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS zones(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS seals(kind INTEGER NOT NULL, id TEXT NOT NULL, bytes BLOB NOT NULL,
     PRIMARY KEY(kind, id));
 CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_lat, min_lon, max_lon);
@@ -168,6 +172,13 @@ impl Db {
             let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
             for bytes in rows {
                 r.teams.push(decode(&bytes?)?);
+            }
+        }
+        {
+            let mut q = self.conn.prepare("SELECT bytes FROM rules ORDER BY id")?;
+            let rows = q.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+            for bytes in rows {
+                r.rules.push(decode(&bytes?)?);
             }
         }
         {
@@ -298,6 +309,14 @@ impl Writer<'_> {
             "INSERT INTO seals(kind, id, bytes) VALUES(?1, ?2, ?3)
              ON CONFLICT(kind, id) DO UPDATE SET bytes = ?3",
             params![kind, id, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn put_rule(&self, r: &RuleDoc) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO rules(id, bytes) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET bytes = ?2",
+            params![r.id, r.encode_to_vec()],
         )?;
         Ok(())
     }

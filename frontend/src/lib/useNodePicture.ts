@@ -4,10 +4,11 @@ import { Template } from '../gen/c2/v1alpha/entity_pb'
 import type { Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Task } from '../data/tasks'
+import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
 import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
-import { entityToAsset, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
+import { entityToAsset, entityToRule, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
 import { takeLegacyZones } from './legacyZones'
 import { NodeClient } from './nodeClient'
 
@@ -25,6 +26,7 @@ export interface NodePicture {
   tracks: Track[]
   zones: Zone[]
   teams: Team[]
+  rules: Rule[]
   alerts: Alert[]
   /** The socket is down or its heartbeats have stopped, and has been for a moment. The last picture stays. */
   nodeOffline: boolean
@@ -93,6 +95,7 @@ const EMPTY: NodePicture = {
   tracks: [],
   zones: [],
   teams: [],
+  rules: [],
   alerts: [],
   nodeOffline: false,
   peers: [],
@@ -110,6 +113,7 @@ export function useNodePicture(): NodePicture {
     const tracks = new Map<string, Track>()
     const zones = new Map<string, Zone>()
     const teams = new Map<string, Team>()
+    const rules = new Map<string, Rule>()
     const tasks = new Map<string, Task>()
     const alerts = new Map<string, Alert>()
     const peers = new Map<string, Peer>()
@@ -117,7 +121,7 @@ export function useNodePicture(): NodePicture {
     let dirty = true
     // Which collections changed since the last flush. An array whose contents haven't changed keeps
     // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
-    const changed = { assets: true, tracks: true, zones: true, teams: true, tasks: true, alerts: true }
+    const changed = { assets: true, tracks: true, zones: true, teams: true, rules: true, tasks: true, alerts: true }
     let offsetMs = 0
     let ready = false
     // When the link went down (or the page started), so that a first connection doesn't flash offline.
@@ -126,12 +130,13 @@ export function useNodePicture(): NodePicture {
 
     const publish = () => {
       const c = { ...changed }
-      changed.assets = changed.tracks = changed.zones = changed.teams = changed.tasks = changed.alerts = false
+      changed.assets = changed.tracks = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = false
       setPicture((p) => ({
         ...p,
         assets: c.assets ? [...assets.values()] : p.assets,
         tracks: c.tracks ? [...tracks.values()].sort((a, b) => a.firstSeen - b.firstSeen) : p.tracks,
         zones: c.zones ? [...zones.values()] : p.zones,
+        rules: c.rules ? [...rules.values()] : p.rules,
         teams: c.teams ? [...teams.values()].sort((a, b) => a.name.localeCompare(b.name)) : p.teams,
         tasks: c.tasks ? [...tasks.values()] : p.tasks,
         alerts: c.alerts ? [...alerts.values()] : p.alerts,
@@ -166,6 +171,11 @@ export function useNodePicture(): NodePicture {
           else teams.set(e.entityId, entityToTeam(e))
           changed.teams = true
           break
+        case Template.RULE:
+          if (gone) rules.delete(e.entityId)
+          else rules.set(e.entityId, entityToRule(e))
+          changed.rules = true
+          break
         default:
           // A deleted entity carries little more than its id, so remove it from wherever it is.
           if (gone) {
@@ -173,7 +183,8 @@ export function useNodePicture(): NodePicture {
             tracks.delete(e.entityId)
             zones.delete(e.entityId)
             teams.delete(e.entityId)
-            changed.assets = changed.tracks = changed.zones = changed.teams = true
+            rules.delete(e.entityId)
+            changed.assets = changed.tracks = changed.zones = changed.teams = changed.rules = true
           }
       }
       dirty = true

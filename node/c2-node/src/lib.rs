@@ -15,6 +15,7 @@ pub mod mesh;
 pub mod node;
 pub mod objects;
 pub mod pki;
+pub mod rules;
 pub mod server;
 pub mod store;
 pub mod tasks;
