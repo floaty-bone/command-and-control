@@ -165,6 +165,25 @@ message Sensor {
   SensorType type = 3;
   OperationalState operational_state = 4;
   FieldOfView field_of_view = 5;
+  // Live video from it, for a camera that streams.
+  VideoStream video = 6;
+}
+
+// Live video, as a media server serves it (MEDIA_PLAN.md). The video itself never crosses the mesh: a browser plays
+// it from the media server, as video usually rides a link of its own.
+message VideoStream {
+  // Where a browser plays it: a WHEP endpoint (WebRTC), such as http://10.0.0.5:8889/ALPHA-1/whep.
+  string url = 1;
+  StreamStatus status = 2;
+}
+
+// Lattice's StreamStatus, without the archive.
+enum StreamStatus {
+  STREAM_STATUS_UNSPECIFIED = 0;
+  // The camera is working and its asset is in touch.
+  STREAM_STATUS_LIVE = 1;
+  // Nothing to see: the camera is off, or its asset has gone quiet.
+  STREAM_STATUS_INACTIVE = 2;
 }
 
 enum SensorType {

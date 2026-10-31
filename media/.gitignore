@@ -1,0 +1,5 @@
+# MediaMTX, fetched by frontend/scripts/ensure-media.mjs.
+bin/
+# Certificates MediaMTX makes for itself if a TLS listener is ever turned on.
+auto.crt
+auto.key

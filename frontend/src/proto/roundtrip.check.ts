@@ -65,6 +65,8 @@ function check(w: World) {
       compared++
     }
   }
+  // Cameras that stream, one live and one not.
+  w = { ...w, assets: w.assets.map((a, i) => (i < 2 ? { ...a, video: { url: `http://media:8889/${a.callsign}/whep`, live: i === 0 } } : a)) }
   round('asset', w.assets, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
   round('track', w.tracks, (t) => C.trackToEntity(t, w.time), EntitySchema as never, C.entityToTrack, (t) => t.name)
   round('zone', w.zones, C.zoneToEntity, EntitySchema as never, C.entityToZone, (z) => z.name)

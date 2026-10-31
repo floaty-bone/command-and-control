@@ -6,14 +6,15 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Roadmap item 6, media ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md)): steps 1–2 are done: stills on tracks from a stand-in camera (ffmpeg), kept in the node's new object store and fetched from peers by any node that is asked for one. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
+**Now:** Roadmap item 6, media ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md)): steps 1–3 are done: stills on tracks from a stand-in camera (ffmpeg), kept in the node's new object store and fetched from peers by any node that is asked for one; and the video path, MediaMTX started by `npm run dev` serving each camera asset's placeholder feed over WebRTC, its address on the asset. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
 
 ### Running it
 
 One command, from `frontend/`: `npm run dev` starts four nodes, the simulator and the web app together
 (`concurrently`): `asset-1` (port 7071, where the simulator publishes), `ops-1` (port 7070, the browser's) and
 `ops-2` (port 7072, a second operator linked only to ops-1) and `gw-1` (port 7073, the group's gateway, linked to
-ops-1), joined by Zenoh on localhost ports 7447 to 7450. It also builds and starts `mcu-sitl-quadcopter`, BRAVO-2's
+ops-1), joined by Zenoh on localhost ports 7447 to 7450. It starts MediaMTX on port 8889 for the cameras' live video
+(downloaded into `media/bin` on first run; the pictures are ffmpeg placeholders, see `media/mediamtx.yml`). It also builds and starts `mcu-sitl-quadcopter`, BRAVO-2's
 flight controller firmware on this PC, on `127.0.0.1:5760`: asset-1 flies BRAVO-2 through it (`--mcu`), checks it
 is quadcopter's firmware and logs its controller to `node/logs/mcu-a2.csv`. Building it needs
 Visual Studio's Build Tools (or CMake and a compiler elsewhere); without them the rest runs and BRAVO-2's autopilot
@@ -72,7 +73,7 @@ it, delete `node/pki` and the nodes' databases.
 | 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) | ✅ Done (6/6) |
 | 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) | ✅ Done (6/6) |
 | 5 | Operator decisions on tracks (threat, merge/split, search/filter) | [TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md) | ✅ Done (6/6) |
-| 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | 2/6 |
+| 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | 3/6 |
 | 7 | Connect to Lattice Sandboxes | — | Not started |
 
 Benchmark scorecard: **✅ 22 · 🟡 19 · ❌ 23** of 64 (after item 5: flags, overrides with who and when, merge and split, search and filter).
@@ -87,8 +88,8 @@ Stills on tracks and live video from camera assets, with placeholders where the 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Stills on tracks | ✅ | `1f9cc8a` |
-| 2 | Stills across the mesh | ✅ | |
-| 3 | The video path | | |
+| 2 | Stills across the mesh | ✅ | `907e3e2` |
+| 3 | The video path | ✅ | |
 | 4 | The video tile | | |
 | 5 | When the picture goes | | |
 | 6 | A real camera, documented | | |

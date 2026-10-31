@@ -1,0 +1,50 @@
+# MediaMTX for the demo (docs/plans/MEDIA_PLAN.md): it takes each camera's stream and serves it to browsers over
+# WebRTC, at http://<host>:8889/<CALLSIGN>/whep. `npm run dev` starts it (frontend/scripts/ensure-media.mjs).
+#
+# Every camera asset's stream is named by its callsign. With no real camera, the placeholder at the bottom answers:
+# ffmpeg draws a dark feed with a crosshair, the callsign, the time and SIMULATED, started only while someone watches
+# and stopped 10 s after the last viewer leaves.
+#
+# To plug in a real camera, add its path above the placeholder; an exact name always wins over the pattern:
+#
+#   ALPHA-1:
+#     source: rtsp://192.168.1.20:554/stream1      # MediaMTX pulls it
+#
+# or leave the path out and have the camera push to rtsp://<this host>:8554/ALPHA-1 (or SRT, with `srt: true`).
+
+logLevel: info
+logDestinations: [stdout]
+
+api: false
+metrics: false
+pprof: false
+playback: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+rtspAddress: :8554
+webrtcAddress: :8889
+webrtcAllowOrigins: ["*"]
+webrtcLocalUDPAddress: :8189
+
+paths:
+  # Real cameras go here, by callsign.
+
+  # The placeholder, for any callsign without a camera of its own. fontfile names a Windows font; elsewhere drop it
+  # and ffmpeg finds one through fontconfig.
+  "~^[A-Z]+-[0-9]+$":
+    runOnDemand: >-
+      ffmpeg -hide_banner -loglevel error -re
+      -f lavfi -i color=c=0x2a2c30:s=960x540:r=25
+      -vf "noise=alls=8:allf=t,
+      drawbox=x=iw/2-40:y=ih/2:w=80:h=1:color=white@0.55:t=fill,
+      drawbox=x=iw/2:y=ih/2-40:w=1:h=80:color=white@0.55:t=fill,
+      drawbox=x='mod(t*90,iw+40)-40':y=ih*0.64:w=26:h=12:color=0xd8d8d8@0.8:t=fill,
+      drawtext=fontfile='C\:/Windows/Fonts/segoeui.ttf':text='$MTX_PATH':x=24:y=20:fontsize=28:fontcolor=white,
+      drawtext=fontfile='C\:/Windows/Fonts/consola.ttf':text='%{gmtime\:%X}Z':x=w-tw-24:y=22:fontsize=24:fontcolor=white@0.8,
+      drawtext=fontfile='C\:/Windows/Fonts/segoeui.ttf':text='SIMULATED':x=w-tw-22:y=h-th-18:fontsize=18:fontcolor=0xffd60a"
+      -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -pix_fmt yuv420p -g 25 -bf 0
+      -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH
+    runOnDemandCloseAfter: 10s

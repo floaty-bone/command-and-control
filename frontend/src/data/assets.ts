@@ -38,6 +38,15 @@ export interface Asset {
   source?: string
   /** The flight controller under it, when its node flies it through one (HARDWARE_PLAN.md). The node writes it. */
   autopilot?: Autopilot
+  /** Live video from its camera, when it streams one (`sensors[].video`). */
+  video?: Video
+}
+
+/** Where a browser plays an asset's camera, and whether there is anything to see. */
+export interface Video {
+  /** A WHEP endpoint on the media server. */
+  url: string
+  live: boolean
 }
 
 /** What a flight controller does on its own when its node goes quiet. */

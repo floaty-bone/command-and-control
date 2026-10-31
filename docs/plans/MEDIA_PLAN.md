@@ -78,12 +78,29 @@ nothing. A miss takes the command timeout before the 404.
 keeps it, and a missing id comes back empty). In headless browsers TRK-006's still from ECHO-5 loaded at 480 px on
 ops-1 (7070) and on ops-2 (7072), and opened large on both.
 
-### Step 3 — The video path
+### Step 3 — The video path ✅
 
 - `npm run dev` starts MediaMTX with one path per camera asset, each running ffmpeg's test pattern on demand.
 - Schema: `VideoStream { url, status }` on the camera asset's sensor; the sim publishes it.
 
 *Done when:* the WHEP address on ALPHA-1 plays the pattern in a plain WebRTC page.
+
+*As built:* `media/mediamtx.yml`: WebRTC on 8889 (ICE on UDP 8189), RTSP on 8554, everything else off. Streams are
+named by callsign, and one pattern path (`~^[A-Z]+-[0-9]+$`) is the placeholder for any camera without its own
+entry: ffmpeg draws a dark feed matching the stills (noise, crosshair, a marker crossing so motion shows, the
+callsign, a UTC clock, SIMULATED) at 960×540, 25 fps, H.264 baseline, pushed over RTSP/TCP. MediaMTX starts it on
+the first viewer and stops it 10 s after the last. `frontend/scripts/ensure-media.mjs` (the `media` lane of
+`npm run dev`) downloads MediaMTX v1.21.2 into `media/bin` (git-ignored) once, unpacking with Windows' own `tar.exe`
+since Git's GNU tar can't read zip, and runs it; it uses one already on 8889, and without it says so and lets the
+rest run. Schema: `VideoStream { url, status }` on `Sensor`, `StreamStatus` LIVE / INACTIVE. The sim gives every
+camera asset (not a vessel's radar) `C2_MEDIA_URL/<CALLSIGN>/whep` (default `http://localhost:8889`), live while
+its sensor isn't off. `Asset.video` in the browser.
+
+*Verified:* the schema round trip with one live and one inactive stream. MediaMTX came up from the launcher; in
+headless Chrome MediaMTX's own player at `/BRAVO-2` played 960 px video, its clock advancing 2 s every 2 s; after
+the viewer went (its WebRTC session timed out about 40 s later) MediaMTX stopped ffmpeg 10 s on and none was left
+running. A client on ops-1 saw all six camera assets with `http://localhost:8889/<CALLSIGN>/whep`, live. The first
+launch showed the fallback working: unpacking failed and it said so, and everything else ran.
 
 ### Step 4 — The video tile
 

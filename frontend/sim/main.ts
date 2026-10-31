@@ -4,7 +4,8 @@ import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Template } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus as PbTaskStatus } from '../src/gen/c2/v1alpha/task_pb'
 import { acknowledge } from '../src/data/alerts'
-import { INITIAL_ASSETS, isSilent } from '../src/data/assets'
+import { INITIAL_ASSETS, isSilent, type Asset, type Video } from '../src/data/assets'
+import { sensorOf } from '../src/data/sensors'
 import { classify } from '../src/data/tracks'
 import {
   adoptTask,
@@ -42,6 +43,8 @@ import {
 declare const process: { env: Record<string, string | undefined> }
 
 const URL = process.env.C2_NODE_URL ?? 'ws://localhost:7071/api'
+/** The media server the cameras' video is played from (media/mediamtx.yml), as browsers reach it. */
+const MEDIA_URL = process.env.C2_MEDIA_URL ?? 'http://localhost:8889'
 /** What the owner key must stay across restarts: the node keys ownership on it. */
 const NAME = 'sim'
 
@@ -241,6 +244,15 @@ function plan() {
   }
 }
 
+// --- Video --------------------------------------------------------------------------------------
+
+/**
+ * Each camera's stream, named by callsign on the media server. Live while the camera works and the asset is in
+ * touch; a vessel's radar has no picture.
+ */
+const videoOf = (a: Asset): Video | undefined =>
+  a.kind === 'sea' ? undefined : { url: `${MEDIA_URL}/${encodeURIComponent(a.callsign)}/whep`, live: sensorOf(a).state !== 'off' }
+
 // --- Stills -------------------------------------------------------------------------------------
 
 /** A track is pictured once it is held this well… */
@@ -304,7 +316,7 @@ function tick() {
   // Assets. One that is silent sends nothing: the node marks it offline once it has gone quiet.
   for (const a of world.assets) {
     if (isSilent(a.id, world.time)) continue
-    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity(a) } })
+    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity({ ...a, video: videoOf(a) }) } })
   }
 
   // Tracks. What is published is what the sensors saw: a classification lives in the node's

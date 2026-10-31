@@ -397,6 +397,13 @@ export declare type Sensor = Message<"c2.v1alpha.Sensor"> & {
    * @generated from field: c2.v1alpha.FieldOfView field_of_view = 5;
    */
   fieldOfView?: FieldOfView | undefined;
+
+  /**
+   * Live video from it, for a camera that streams.
+   *
+   * @generated from field: c2.v1alpha.VideoStream video = 6;
+   */
+  video?: VideoStream | undefined;
 };
 
 /**
@@ -404,6 +411,32 @@ export declare type Sensor = Message<"c2.v1alpha.Sensor"> & {
  * Use `create(SensorSchema)` to create a new message.
  */
 export declare const SensorSchema: GenMessage<Sensor>;
+
+/**
+ * Live video, as a media server serves it (MEDIA_PLAN.md). The video itself never crosses the mesh: a browser plays
+ * it from the media server, as video usually rides a link of its own.
+ *
+ * @generated from message c2.v1alpha.VideoStream
+ */
+export declare type VideoStream = Message<"c2.v1alpha.VideoStream"> & {
+  /**
+   * Where a browser plays it: a WHEP endpoint (WebRTC), such as http://10.0.0.5:8889/ALPHA-1/whep.
+   *
+   * @generated from field: string url = 1;
+   */
+  url: string;
+
+  /**
+   * @generated from field: c2.v1alpha.StreamStatus status = 2;
+   */
+  status: StreamStatus;
+};
+
+/**
+ * Describes the message c2.v1alpha.VideoStream.
+ * Use `create(VideoStreamSchema)` to create a new message.
+ */
+export declare const VideoStreamSchema: GenMessage<VideoStream>;
 
 /**
  * The ground a sensor covers: a wedge range_m out, half_angle_deg either side of heading_deg.
@@ -1024,6 +1057,37 @@ export enum HealthStatus {
  * Describes the enum c2.v1alpha.HealthStatus.
  */
 export declare const HealthStatusSchema: GenEnum<HealthStatus>;
+
+/**
+ * Lattice's StreamStatus, without the archive.
+ *
+ * @generated from enum c2.v1alpha.StreamStatus
+ */
+export enum StreamStatus {
+  /**
+   * @generated from enum value: STREAM_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The camera is working and its asset is in touch.
+   *
+   * @generated from enum value: STREAM_STATUS_LIVE = 1;
+   */
+  LIVE = 1,
+
+  /**
+   * Nothing to see: the camera is off, or its asset has gone quiet.
+   *
+   * @generated from enum value: STREAM_STATUS_INACTIVE = 2;
+   */
+  INACTIVE = 2,
+}
+
+/**
+ * Describes the enum c2.v1alpha.StreamStatus.
+ */
+export declare const StreamStatusSchema: GenEnum<StreamStatus>;
 
 /**
  * @generated from enum c2.v1alpha.SensorType

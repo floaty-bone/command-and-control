@@ -12,6 +12,7 @@ import {
   OperationalState,
   PlatformType,
   SensorType,
+  StreamStatus,
   Template,
   ZoneKind as PbZoneKind,
   type Entity,
@@ -191,6 +192,7 @@ export function assetToEntity(a: Asset): Entity {
           type: a.kind === 'sea' ? SensorType.RADAR : SensorType.CAMERA,
           operationalState: SENSOR_STATE.to(sensor.state),
           fieldOfView: { rangeM: sensor.rangeM, maxRangeM: a.sensorRange, halfAngleDeg: sensor.halfAngleDeg, headingDeg: sensor.heading },
+          video: a.video ? { url: a.video.url, status: a.video.live ? StreamStatus.LIVE : StreamStatus.INACTIVE } : undefined,
         },
       ],
     },
@@ -202,6 +204,7 @@ export function entityToAsset(e: Entity): Asset {
   const kind = ENVIRONMENT.from(e.milView?.environment ?? 0, 'ground')
   const p = e.location?.position
   const speed = (e.location?.speedMps ?? 0) / KNOT_MS
+  const video = e.sensors?.sensors[0]?.video
   return {
     id: e.entityId,
     callsign: e.aliases?.name ?? '',
@@ -221,6 +224,7 @@ export function entityToAsset(e: Entity): Asset {
     // Brought in by a gateway's Cursor-on-Target bridge, as "<gateway>/cot".
     ...(e.provenance?.integrationName.split('/').pop() === 'cot' ? { source: 'TAK' } : {}),
     ...(e.autopilot ? { autopilot: autopilotOf(e) } : {}),
+    ...(video?.url ? { video: { url: video.url, live: video.status === StreamStatus.LIVE } } : {}),
   }
 }
 
