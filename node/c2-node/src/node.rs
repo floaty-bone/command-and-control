@@ -69,6 +69,8 @@ pub enum Event {
     AgentEvent(crate::pb::AgentEvent),
     /// An agent took or left this node's seat.
     AgentPresence(crate::pb::AgentPresence),
+    /// The asker's decision on one of the agent's proposals, for the agent.
+    AgentDecision(crate::pb::AgentDecision),
 }
 
 /// The agent serving this node: who it is connected as, and its model.
@@ -295,9 +297,9 @@ impl Node {
         owner: &str,
         body: Request,
     ) -> Result<String, String> {
-        // An agent looks and asks the node's judgement; for now it changes nothing (AGENT_PLAN step 2).
+        // An agent's changes go through `agent_change`, for an operator; never straight in.
         if role == ClientRole::Agent {
-            return Err("An agent may only look".into());
+            return Err("An agent changes things only for an operator".into());
         }
         if let Request::PutObject(p) = &body {
             return self.put_object(&p.data, &p.content_type).await;
@@ -494,7 +496,7 @@ impl Node {
             kind: crate::pb::AgentEventKind::Asked as i32,
             text: text.clone(),
             time_ms: now,
-            tool: String::new(),
+            ..Default::default()
         };
         let _ = self.events.send(Arc::new(Event::AgentEvent(asked)));
         let request = crate::pb::AgentRequest {
@@ -504,6 +506,83 @@ impl Node {
         };
         let _ = self.events.send(Arc::new(Event::AgentRequest(request)));
         Ok(id)
+    }
+
+    /// An operator's decision on one of the agent's proposals, for the agent. The agent checks it
+    /// comes from the conversation's asker.
+    pub fn decide_for_agent(
+        &self,
+        decider: &str,
+        d: crate::pb::AgentDecide,
+    ) -> Result<String, String> {
+        if self.agent.lock().expect("agent seat").is_none() {
+            return Err("No agent serves this node".into());
+        }
+        let decision = crate::pb::AgentDecision {
+            conversation_id: d.conversation_id,
+            proposal_id: d.proposal_id.clone(),
+            approve: d.approve,
+            note: d.note,
+            decider: decider.to_string(),
+        };
+        let _ = self.events.send(Arc::new(Event::AgentDecision(decision)));
+        Ok(d.proposal_id)
+    }
+
+    /// A change the node's agent makes for an operator, once they approved it (AGENT_PLAN step 3).
+    /// Only for a named operator, only what an agent may do, and never an Engage: those limits are
+    /// the node's, whatever the agent asks. It is made as the operator's own request would be, under
+    /// "<agent> for <operator>", so every record says both.
+    pub async fn agent_change(
+        &self,
+        agent: &str,
+        asker: &str,
+        body: Request,
+    ) -> Result<(String, Vec<LeftOut>), String> {
+        if asker.is_empty() || !asker.contains('/') || asker.contains(" for ") {
+            return Err("An agent changes things only for an operator".into());
+        }
+        let collaborative = |t: Option<Template>| {
+            matches!(t, Some(Template::Geo | Template::Team | Template::Rule))
+        };
+        match &body {
+            Request::CreateTask(c) => {
+                let spec = c.spec.as_ref().ok_or("no order")?;
+                if team_orders::type_of(spec) == crate::pb::TaskType::Engage {
+                    return Err("Engage is the operator's alone".into());
+                }
+            }
+            Request::PublishEntity(p) => {
+                let template = p
+                    .entity
+                    .as_ref()
+                    .and_then(|e| e.ontology.as_ref())
+                    .map(|o| o.template());
+                if !collaborative(template) {
+                    return Err("An agent may only make zones, teams and rules".into());
+                }
+            }
+            Request::DeleteEntity(d) => {
+                let held = self.state.lock().await.store.get(&d.entity_id);
+                let template = held
+                    .as_ref()
+                    .and_then(|e| e.ontology.as_ref())
+                    .map(|o| o.template());
+                if !collaborative(template) {
+                    return Err("An agent may only delete zones, teams and rules".into());
+                }
+            }
+            Request::OverrideEntity(_) | Request::CancelTask(_) | Request::AcknowledgeAlert(_) => {}
+            _ => return Err("Not something an agent may do".into()),
+        }
+        let by = format!("{agent} for {asker}");
+        match body {
+            Request::CreateTask(c) => self.order(ClientRole::Operator, &by, c).await,
+            other => self
+                .apply(ClientRole::Operator, &by, other)
+                .await
+                .map(|id| (id, Vec::new())),
+        }
     }
 
     /// The agent's report of a step in a conversation, for the asker's clients.
@@ -1357,9 +1436,10 @@ impl State {
             Request::PublishRevocations(_) => Err("revocations are the mesh's".into()),
             Request::QueryHistory(_) => Err("not a request".into()),
             Request::PutObject(_) => Err("not a request".into()),
-            Request::Query(_) | Request::AgentAsk(_) | Request::AgentReport(_) => {
-                Err("not a request".into())
-            }
+            Request::Query(_)
+            | Request::AgentAsk(_)
+            | Request::AgentReport(_)
+            | Request::AgentDecide(_) => Err("not a request".into()),
         }
     }
 
@@ -1908,7 +1988,8 @@ impl State {
                     | Event::Link(_)
                     | Event::AgentRequest(_)
                     | Event::AgentEvent(_)
-                    | Event::AgentPresence(_) => {}
+                    | Event::AgentPresence(_)
+                    | Event::AgentDecision(_) => {}
                 }
             }
             for id in dropped_alerts {

@@ -325,6 +325,7 @@ fn sealed_hold(identity: &c2_node::pki::Identity, deliver_before_ms: i64, nonce:
         request: Some(ClientMessage {
             request_id: String::new(),
             body: Some(hold()),
+            on_behalf_of: String::new(),
         }),
         deliver_before_ms,
         nonce,

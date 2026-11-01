@@ -29,6 +29,8 @@ struct Client {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
     backlog: VecDeque<Down>,
     next: u32,
+    /// For an agent: the operator it acts for, sent with each request.
+    acting_for: String,
 }
 
 impl Client {
@@ -38,6 +40,7 @@ impl Client {
             ws,
             backlog: VecDeque::new(),
             next: 0,
+            acting_for: String::new(),
         };
         c.send(
             "",
@@ -60,6 +63,7 @@ impl Client {
         let m = ClientMessage {
             request_id: request_id.into(),
             body: Some(body),
+            on_behalf_of: self.acting_for.clone(),
         };
         self.ws
             .send(Message::Binary(m.encode_to_vec().into()))
@@ -537,6 +541,7 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
             name: "agent-2".into(),
             model: String::new(),
         })),
+        on_behalf_of: String::new(),
     };
     ws.send(Message::Binary(hello.encode_to_vec().into()))
         .await
@@ -593,8 +598,59 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
     let refused = agent
         .request(publish(entity("x", Template::Asset, "X")))
         .await;
-    assert_eq!(refused.unwrap_err(), "An agent may only look");
+    assert_eq!(
+        refused.unwrap_err(),
+        "An agent changes things only for an operator"
+    );
     assert!(agent.request(ask("hi")).await.is_err());
+
+    // For an operator, it may make a zone, recorded as both of them; not an asset, never an Engage.
+    agent.acting_for = "test/browser".into();
+    let zone = Entity {
+        no_expiry: true,
+        ..entity("z-1", Template::Geo, "NO-FLY")
+    };
+    agent.request(publish(zone)).await.unwrap();
+    let refused = agent
+        .request(publish(entity("x", Template::Asset, "X")))
+        .await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "An agent may only make zones, teams and rules"
+    );
+    let engage = Body::CreateTask(CreateTask {
+        assignee_id: "a1".into(),
+        spec: Some(TaskSpec {
+            spec: Some(task_spec::Spec::Engage(Default::default())),
+        }),
+        ..Default::default()
+    });
+    assert_eq!(
+        agent.request(engage).await.unwrap_err(),
+        "Engage is the operator's alone"
+    );
+
+    // The asker's decision on a proposal reaches the agent, saying who decided.
+    let decide = Body::AgentDecide(c2_node::pb::AgentDecide {
+        conversation_id: id.clone(),
+        proposal_id: "p-1".into(),
+        approve: true,
+        note: String::new(),
+    });
+    op.request(decide).await.unwrap();
+    let decision = loop {
+        if let Some(Down::AgentDecision(d)) = agent.recv_within(2000).await {
+            break d;
+        }
+    };
+    assert_eq!(
+        (
+            decision.proposal_id.as_str(),
+            decision.decider.as_str(),
+            decision.approve
+        ),
+        ("p-1", "test/browser", true)
+    );
 
     // When it leaves, operators hear so.
     drop(agent);

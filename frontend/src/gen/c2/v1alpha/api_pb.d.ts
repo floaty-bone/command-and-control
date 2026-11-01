@@ -150,7 +150,21 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: AgentReport;
     case: "agentReport";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentDecide agent_decide = 22;
+     */
+    value: AgentDecide;
+    case: "agentDecide";
   } | { case: undefined; value?: undefined };
+
+  /**
+   * From the node's agent only: the operator it acts for ("<node>/<client>"), whose ask led to this
+   * request. The node takes an agent's change only for an operator, and records it as both.
+   *
+   * @generated from field: string on_behalf_of = 50;
+   */
+  onBehalfOf: string;
 };
 
 /**
@@ -250,6 +264,12 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: AgentPresence;
     case: "agentPresence";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentDecision agent_decision = 15;
+     */
+    value: AgentDecision;
+    case: "agentDecision";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1025,6 +1045,13 @@ export declare type AgentEvent = Message<"c2.v1alpha.AgentEvent"> & {
    * @generated from field: string tool = 6;
    */
   tool: string;
+
+  /**
+   * For a proposal, and for the step that says how it was decided: which proposal.
+   *
+   * @generated from field: string proposal_id = 7;
+   */
+  proposalId: string;
 };
 
 /**
@@ -1032,6 +1059,79 @@ export declare type AgentEvent = Message<"c2.v1alpha.AgentEvent"> & {
  * Use `create(AgentEventSchema)` to create a new message.
  */
 export declare const AgentEventSchema: GenMessage<AgentEvent>;
+
+/**
+ * The asker's decision on one of the agent's proposals. Passed to the agent as an AgentDecision.
+ *
+ * @generated from message c2.v1alpha.AgentDecide
+ */
+export declare type AgentDecide = Message<"c2.v1alpha.AgentDecide"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string proposal_id = 2;
+   */
+  proposalId: string;
+
+  /**
+   * @generated from field: bool approve = 3;
+   */
+  approve: boolean;
+
+  /**
+   * Why, if they say: passed to the model with a rejection.
+   *
+   * @generated from field: string note = 4;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentDecide.
+ * Use `create(AgentDecideSchema)` to create a new message.
+ */
+export declare const AgentDecideSchema: GenMessage<AgentDecide>;
+
+/**
+ * To the agent: a decision on a proposal, and who made it.
+ *
+ * @generated from message c2.v1alpha.AgentDecision
+ */
+export declare type AgentDecision = Message<"c2.v1alpha.AgentDecision"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string proposal_id = 2;
+   */
+  proposalId: string;
+
+  /**
+   * @generated from field: bool approve = 3;
+   */
+  approve: boolean;
+
+  /**
+   * @generated from field: string note = 4;
+   */
+  note: string;
+
+  /**
+   * @generated from field: string decider = 5;
+   */
+  decider: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentDecision.
+ * Use `create(AgentDecisionSchema)` to create a new message.
+ */
+export declare const AgentDecisionSchema: GenMessage<AgentDecision>;
 
 /**
  * Whether an agent serves this node, and with what model. Sent when a client subscribes and when it changes.
@@ -1443,7 +1543,8 @@ export enum ClientRole {
 
   /**
    * The node's agent (AGENT_PLAN.md): carries out what an operator asks for in plain words. One per
-   * node. It looks at the picture and asks the node's judgement; for now it changes nothing.
+   * node. It looks at the picture and asks the node's judgement, and changes what an operator could,
+   * for the operator whose ask it is and only once they approve; never an Engage.
    *
    * @generated from enum value: CLIENT_ROLE_AGENT = 3;
    */
@@ -1537,6 +1638,13 @@ export enum AgentEventKind {
    * @generated from enum value: AGENT_EVENT_KIND_FAILED = 5;
    */
   FAILED = 5,
+
+  /**
+   * A change it means to make, waiting for the asker to approve or reject it.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_PROPOSAL = 6;
+   */
+  PROPOSAL = 6,
 }
 
 /**

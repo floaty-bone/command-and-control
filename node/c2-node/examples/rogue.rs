@@ -119,6 +119,7 @@ async fn main() -> zenoh::Result<()> {
                     spec: Some(task_spec::Spec::Hold(Hold {})),
                 }),
             })),
+            on_behalf_of: String::new(),
         }),
         deliver_before_ms: Node::now_ms() + 10_000,
         nonce: 1,

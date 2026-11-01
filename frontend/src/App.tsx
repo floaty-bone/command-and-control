@@ -238,7 +238,8 @@ export default function App() {
   // the acknowledgement handshake they just set off rather than having to go looking for it.
   const issuedTasks = useRef(tasks.length)
   useEffect(() => {
-    if (tasks.length > issuedTasks.current) setRailTab('tasks')
+    // Not while the agent's panel is open: its orders would pull the operator away from it.
+    if (tasks.length > issuedTasks.current) setRailTab((tab) => (tab === 'agent' ? tab : 'tasks'))
     issuedTasks.current = tasks.length
   }, [tasks.length])
 

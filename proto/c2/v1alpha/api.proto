@@ -37,7 +37,11 @@ message ClientMessage {
     Query query = 19;
     AgentAsk agent_ask = 20;
     AgentReport agent_report = 21;
+    AgentDecide agent_decide = 22;
   }
+  // From the node's agent only: the operator it acts for ("<node>/<client>"), whose ask led to this
+  // request. The node takes an agent's change only for an operator, and records it as both.
+  string on_behalf_of = 50;
 }
 
 message ServerMessage {
@@ -56,6 +60,7 @@ message ServerMessage {
     AgentRequest agent_request = 12;
     AgentEvent agent_event = 13;
     AgentPresence agent_presence = 14;
+    AgentDecision agent_decision = 15;
   }
 }
 
@@ -75,7 +80,8 @@ enum ClientRole {
   // A process on the node: publishes entities and alerts, and carries out tasks as the agent.
   CLIENT_ROLE_WORKLOAD = 2;
   // The node's agent (AGENT_PLAN.md): carries out what an operator asks for in plain words. One per
-  // node. It looks at the picture and asks the node's judgement; for now it changes nothing.
+  // node. It looks at the picture and asks the node's judgement, and changes what an operator could,
+  // for the operator whose ask it is and only once they approve; never an Engage.
   CLIENT_ROLE_AGENT = 3;
 }
 
@@ -294,6 +300,8 @@ message AgentEvent {
   int64 time_ms = 5;
   // For a step: the tool it used.
   string tool = 6;
+  // For a proposal, and for the step that says how it was decided: which proposal.
+  string proposal_id = 7;
 }
 
 enum AgentEventKind {
@@ -308,6 +316,26 @@ enum AgentEventKind {
   AGENT_EVENT_KIND_ANSWER = 4;
   // It couldn't go on, and why.
   AGENT_EVENT_KIND_FAILED = 5;
+  // A change it means to make, waiting for the asker to approve or reject it.
+  AGENT_EVENT_KIND_PROPOSAL = 6;
+}
+
+// The asker's decision on one of the agent's proposals. Passed to the agent as an AgentDecision.
+message AgentDecide {
+  string conversation_id = 1;
+  string proposal_id = 2;
+  bool approve = 3;
+  // Why, if they say: passed to the model with a rejection.
+  string note = 4;
+}
+
+// To the agent: a decision on a proposal, and who made it.
+message AgentDecision {
+  string conversation_id = 1;
+  string proposal_id = 2;
+  bool approve = 3;
+  string note = 4;
+  string decider = 5;
 }
 
 // Whether an agent serves this node, and with what model. Sent when a client subscribes and when it changes.

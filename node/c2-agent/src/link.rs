@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use c2_node::pb::{
-    AgentEvent, AgentReport, AgentRequest, ClientMessage, ClientRole, EventType, Hello,
-    ServerMessage, Subscribe, client_message::Body, server_message::Body as Down,
+    AgentDecision, AgentEvent, AgentReport, AgentRequest, ClientMessage, ClientRole, EventType,
+    Hello, ServerMessage, Subscribe, client_message::Body, server_message::Body as Down,
 };
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
@@ -51,6 +51,7 @@ impl Link {
                 name: "agent".into(),
                 model: model.into(),
             })),
+            on_behalf_of: String::new(),
         };
         sink.send(Message::Binary(hello.encode_to_vec().into()))
             .await
@@ -101,12 +102,19 @@ impl Link {
 
     /// Sends a request and waits for its answer: Accepted, a reply, or the reason it was refused.
     pub async fn request(&self, body: Body) -> Result<Down, String> {
+        self.request_for(body, "").await
+    }
+
+    /// As `request`, for the operator `asker`: how the agent makes a change, which the node takes
+    /// only for an operator and records as both.
+    pub async fn request_for(&self, body: Body, asker: &str) -> Result<Down, String> {
         let id = format!("a{}", self.next.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().expect("pending").insert(id.clone(), tx);
         let m = ClientMessage {
             request_id: id.clone(),
             body: Some(body),
+            on_behalf_of: asker.to_string(),
         };
         if self.out.send(m).is_err() {
             return Err("not connected to the node".into());
@@ -118,6 +126,33 @@ impl Link {
             Ok(Ok(d)) => Ok(d),
             Ok(Err(_)) => Err("not connected to the node".into()),
             Err(_) => Err("the node didn't answer".into()),
+        }
+    }
+
+    /// Starts listening for the asker's decision on a proposal: before the proposal goes out, so a
+    /// quick decision can't be missed.
+    pub fn expect_decision(&self, proposal_id: &str) -> oneshot::Receiver<Down> {
+        let (tx, rx) = oneshot::channel();
+        self.pending
+            .lock()
+            .expect("pending")
+            .insert(format!("decision:{proposal_id}"), tx);
+        rx
+    }
+
+    /// The decision listened for, or `None` after `within`.
+    pub async fn decision(
+        &self,
+        proposal_id: &str,
+        rx: oneshot::Receiver<Down>,
+        within: Duration,
+    ) -> Option<AgentDecision> {
+        let key = format!("decision:{proposal_id}");
+        let got = tokio::time::timeout(within, rx).await;
+        self.pending.lock().expect("pending").remove(&key);
+        match got {
+            Ok(Ok(Down::AgentDecision(d))) => Some(d),
+            _ => None,
         }
     }
 
@@ -194,6 +229,7 @@ fn take(
         Down::Rejected(ref r) => answer(&r.request_id.clone(), body),
         Down::QueryReply(ref q) => answer(&q.request_id.clone(), body),
         Down::HistoryReply(ref h) => answer(&h.request_id.clone(), body),
+        Down::AgentDecision(ref d) => answer(&format!("decision:{}", d.proposal_id), body),
         _ => {}
     }
 }

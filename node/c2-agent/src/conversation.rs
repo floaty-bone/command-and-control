@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use c2_node::pb::{AgentEvent, AgentEventKind, AgentRequest};
 use tokio::sync::Mutex as AsyncMutex;
 
+use crate::actions;
 use crate::link::Link;
 use crate::model::{Block, Model, Stop, ToolSpec, Turn};
 use crate::picture::now_ms;
@@ -20,6 +21,8 @@ use crate::tools;
 const MAX_TURNS: usize = 16;
 /// Longest tool answer passed to the model; past it, the model is told to narrow the question.
 const MAX_RESULT: usize = 8_000;
+/// How long a proposal waits for the operator before it lapses, unmade.
+const DECIDE_WITHIN: std::time::Duration = std::time::Duration::from_secs(600);
 
 pub struct Agent {
     pub link: Link,
@@ -35,7 +38,7 @@ impl Agent {
         Agent {
             link,
             model,
-            tools: tools::specs(),
+            tools: tools::specs().into_iter().chain(actions::specs()).collect(),
             conversations: Mutex::default(),
             transcript: transcript.map(Mutex::new),
         }
@@ -58,6 +61,7 @@ impl Agent {
             text,
             time_ms: now_ms(),
             tool: tool.to_string(),
+            proposal_id: String::new(),
         };
         self.keep(&say(AgentEventKind::Asked, ask.text.clone(), ""));
         turns.push(Turn::user(vec![Block::Text(ask.text.clone())]));
@@ -82,6 +86,14 @@ impl Agent {
                             Block::Text(t) if !t.trim().is_empty() => {
                                 self.tell(say(AgentEventKind::Note, t.trim().to_string(), ""))
                                     .await;
+                            }
+                            Block::Call { id, name, input } if actions::is_action(name) => {
+                                let (content, is_error) = self.propose(&ask, name, input).await;
+                                results.push(Block::Result {
+                                    id: id.clone(),
+                                    content,
+                                    is_error,
+                                });
                             }
                             Block::Call { id, name, input } => {
                                 self.tell(say(
@@ -133,6 +145,83 @@ impl Agent {
         }
         let why = format!("Stopped after {MAX_TURNS} steps without an answer.");
         self.tell(say(AgentEventKind::Failed, why, "")).await;
+    }
+
+    /// A change the model wants: prepared, put to the asker, and made only if they approve. What the
+    /// model is told back: what happened, and whether it counts as a failure.
+    async fn propose(
+        &self,
+        ask: &AgentRequest,
+        tool: &str,
+        input: &serde_json::Value,
+    ) -> (String, bool) {
+        let prepared = {
+            let p = self.link.picture.lock().expect("picture");
+            actions::prepare(&p, tool, input)
+        };
+        let action = match prepared {
+            Ok(a) => a,
+            Err(why) => return (why, true),
+        };
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let proposal_id = format!(
+            "p-{}-{}",
+            now_ms(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let event = |kind: AgentEventKind, text: String| AgentEvent {
+            conversation_id: ask.conversation_id.clone(),
+            asker: ask.asker.clone(),
+            kind: kind as i32,
+            text,
+            time_ms: now_ms(),
+            tool: tool.to_string(),
+            proposal_id: proposal_id.clone(),
+        };
+        // Listen before asking, so a quick decision isn't missed.
+        let listening = self.link.expect_decision(&proposal_id);
+        self.tell(event(AgentEventKind::Proposal, action.summary.clone()))
+            .await;
+        let decision = self
+            .link
+            .decision(&proposal_id, listening, DECIDE_WITHIN)
+            .await;
+        let (step, told, failed) = match decision {
+            Some(d) if d.approve && d.decider == ask.asker => {
+                match actions::carry_out(&self.link, &ask.asker, action).await {
+                    Ok(done) => (done.clone(), done, false),
+                    Err(why) => (
+                        format!("Failed: {why}"),
+                        format!("It was approved, but the node refused it: {why}"),
+                        true,
+                    ),
+                }
+            }
+            Some(d) if d.decider != ask.asker => (
+                "Not done: only the asker decides".into(),
+                "Nothing was done: only the operator who asked can approve it.".into(),
+                true,
+            ),
+            Some(d) => {
+                let why = if d.note.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", d.note.trim())
+                };
+                (
+                    format!("Rejected{why}"),
+                    format!("The operator rejected it{why}. Nothing was done."),
+                    true,
+                )
+            }
+            None => (
+                "Not done: no answer".into(),
+                "The operator didn't answer in time. Nothing was done.".into(),
+                true,
+            ),
+        };
+        self.tell(event(AgentEventKind::Step, step)).await;
+        (told, failed)
     }
 
     async fn tell(&self, event: AgentEvent) {

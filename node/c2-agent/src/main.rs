@@ -2,6 +2,7 @@
 //! never inside it: it connects to the node's client API as the node's one agent, keeps the picture,
 //! and carries out what operators ask for in plain words, with the model in its slot.
 
+mod actions;
 mod conversation;
 mod link;
 mod model;

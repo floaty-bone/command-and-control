@@ -564,6 +564,7 @@ impl Mesh {
             request: Some(ClientMessage {
                 request_id: String::new(),
                 body: Some(body),
+                on_behalf_of: String::new(),
             }),
             deliver_before_ms: Node::now_ms() + DELIVER_WITHIN.as_millis() as i64,
             nonce: u64::from_le_bytes(nonce),

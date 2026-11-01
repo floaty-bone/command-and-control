@@ -165,7 +165,7 @@ ask brightest with its time, steps and notes quiet beneath, the answer as text w
 that select them, and a prompt at the foot. Ctrl+K (⌘K) opens it from anywhere with the prompt focused; + starts
 a new conversation; the header names the model, or None.
 
-### Step 3 — Orders, approved as a plan
+### Step 3 — Orders, approved as a plan ✅ (approved change by change; the map preview is still to do)
 
 The agent can give orders, once the operator has approved what it means to do.
 
@@ -182,6 +182,31 @@ The agent can give orders, once the operator has approved what it means to do.
 
 *Done when:* "send the nearest drone to look at the hostile UAV" shows a plan, approving it gives an Investigate to
 the nearest air asset that can go, and its By reads the agent for ops-1; a node test shows an agent's Engage refused.
+
+*As built (2026-11-01, with step 5's "setting things up" brought forward at the user's request):* the agent has
+every change an operator can make from the panels, as sixteen tools in `actions.rs`: give and stop orders (to an
+asset or a team, now or later, for a while), draw, change and delete zones, classify, flag, merge and split
+tracks, make, change and disband teams, put, switch and delete rules, acknowledge alerts. Engage is not among
+them. A tool prepares the exact requests and one line saying what they do; the agent sends that line as a
+`PROPOSAL` event and waits up to 10 minutes for the asker's `AgentDecide`, which the node relays as an
+`AgentDecision` with who decided. Approved by the asker, the requests go to the node with `on_behalf_of` set to
+them. Rejected, or unanswered, nothing is sent, and the model is told so, with the operator's reason. **The node
+holds the limits**: an agent's change only for a named operator, only orders (never Engage), stops, zones, teams,
+rules, track corrections and acknowledgements; it is made as the operator's own request would be, under
+"ops-1/agent for ops-1/browser", so the history and audit trail say both, and the Tasks table's By reads
+"Agent". **Not as planned:** each change is approved by itself, not a whole plan at once, and nothing is drawn on
+the map before approval yet. **The panel** frames each proposal with Approve (the accent) and Reject, then says
+how it went; the operator's words sit on a shaded band, so whose words are whose reads at a glance; a new order
+no longer switches the rail to Tasks while the agent's panel is open.
+
+*Verified:* node tests (164; `api.rs` now covers an agent's change refused without an operator, a zone made for
+one, an asset refused, an Engage refused, and a decision relayed with its decider). `npm run sim:agent` 7/7: a
+keep-out zone proposed, absent until approved, made on approval and said done; a delete rejected with a reason,
+not made, and the model told why. Live, in headless Chrome against a test mesh with the local Qwen3.5 4B: "Create
+a keep-out zone called NO-FLY, 500 m around TRK-003" became the proposal "Draw a keep-out zone NO-FLY: a 500 m
+circle round 31.0509, -7.8939" (TRK-003's position), Approve made it, and NO-FLY is in the Zones list as
+Keep-out. It took 82 s to the proposal: with every tool, the prompt is long for a laptop GPU to read the first
+time; the turns after it were quick.
 
 ### Step 4 — Outcomes over time
 

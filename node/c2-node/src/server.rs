@@ -305,6 +305,20 @@ async fn send_all(socket: &mut WebSocket, out: Out) -> bool {
     true
 }
 
+/// Whether a request changes something, rather than asking or looking.
+fn is_change(body: &Body) -> bool {
+    !matches!(
+        body,
+        Body::Hello(_)
+            | Body::Subscribe(_)
+            | Body::Query(_)
+            | Body::QueryHistory(_)
+            | Body::AgentAsk(_)
+            | Body::AgentReport(_)
+            | Body::AgentDecide(_)
+    )
+}
+
 fn reject(request_id: &str, reason: &str) -> server_message::Body {
     server_message::Body::Rejected(Rejected {
         request_id: request_id.to_string(),
@@ -389,6 +403,21 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         }
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
+                    // An agent's change, for the operator whose ask it is (`agent_change` holds the limits).
+                    body if role == ClientRole::Agent && is_change(&body) => {
+                        match node.agent_change(&owner, &msg.on_behalf_of, body).await {
+                            Ok((id, left_out)) => vec![server_message::Body::Accepted(Accepted {
+                                request_id: msg.request_id,
+                                id,
+                                left_out,
+                            })],
+                            Err(reason) => vec![reject(&msg.request_id, &reason)],
+                        }
+                    }
+                    Body::AgentDecide(d) if role == ClientRole::Operator => match node.decide_for_agent(&owner, d) {
+                        Ok(id) => vec![accept(msg.request_id, id)],
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
                     Body::CreateTask(c) => match node.order(role, &owner, c).await {
                         Ok((id, left_out)) => vec![server_message::Body::Accepted(Accepted {
                             request_id: msg.request_id,
@@ -405,7 +434,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
-                    Body::AgentAsk(_) | Body::AgentReport(_) => {
+                    Body::AgentAsk(_) | Body::AgentReport(_) | Body::AgentDecide(_) => {
                         vec![reject(&msg.request_id, "not allowed for this role")]
                     }
                     Body::Query(q) => match node.query(q).await {
@@ -430,7 +459,10 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                     Event::AgentEvent(e) if e.asker == owner => {
                         vec![server_message::Body::AgentEvent(e.clone())]
                     }
-                    Event::AgentRequest(_) | Event::AgentEvent(_) => Vec::new(),
+                    Event::AgentDecision(d) if role == ClientRole::Agent => {
+                        vec![server_message::Body::AgentDecision(d.clone())]
+                    }
+                    Event::AgentRequest(_) | Event::AgentEvent(_) | Event::AgentDecision(_) => Vec::new(),
                     Event::AgentPresence(p) => vec![server_message::Body::AgentPresence(p.clone())],
                     _ => sub.as_mut().map(|s| s.on_event(&event)).unwrap_or_default(),
                 },

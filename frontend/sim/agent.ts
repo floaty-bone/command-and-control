@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentEventKind, ClientRole, type AgentEvent } from '../src/gen/c2/v1alpha/api_pb'
+import { AgentEventKind, ClientRole, EventType, type AgentEvent } from '../src/gen/c2/v1alpha/api_pb'
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 
@@ -38,12 +38,12 @@ async function main() {
   // An operator, to read the picture and ask; another, who should hear nothing.
   const entities = new Map<string, Entity>()
   const op = new NodeClient(URL, { role: ClientRole.OPERATOR, name: 'agent-check' })
-  op.onEntity = (_type, e) => entities.set(e.entityId, e)
+  op.onEntity = (type, e) => (type === EventType.DELETED ? entities.delete(e.entityId) : entities.set(e.entityId, e))
   const heard: AgentEvent[] = []
   let up = false
   op.listenAgent((e) => heard.push(e), (p) => (up = !!p?.up))
   await op.connect()
-  await op.subscribe({ templates: [Template.ASSET, Template.TRACK] })
+  await op.subscribe({ templates: [Template.ASSET, Template.TRACK, Template.GEO] })
   const other = new NodeClient(URL, { role: ClientRole.OPERATOR, name: 'agent-bystander' })
   const overheard: AgentEvent[] = []
   other.listenAgent((e) => overheard.push(e), () => {})
@@ -65,6 +65,11 @@ async function main() {
         { text: 'Briefing: {result}' },
         { note: 'Asking the node.', calls: [{ name: 'who_can', input: { order: 'investigate', target: trackName } }] },
         { text: 'The node says: {result}' },
+        // A change, approved: then one rejected.
+        { calls: [{ name: 'create_zone', input: { name: 'agent-check', kind: 'keep_out', centre: trackName, radius_m: 400 } }] },
+        { text: 'Zone: {result}' },
+        { calls: [{ name: 'delete_zone', input: { zone: 'AGENT-CHECK' } }] },
+        { text: 'Delete: {result}' },
       ],
     }),
   )
@@ -110,6 +115,34 @@ async function main() {
     await sleep(500)
     if (overheard.length) throw new Error(`another operator heard ${overheard.length} events`)
     pass('another operator heard none of it')
+
+    // A change: proposed, nothing done until approved, then made for the operator.
+    const proposal = (from: number) =>
+      until('a proposal', 15_000, () => heard.slice(from).find((e) => e.kind === AgentEventKind.PROPOSAL))
+    const zoneNamed = (n: string) => [...entities.values()].find((e) => e.ontology?.template === Template.GEO && e.aliases?.name === n)
+    let from = heard.length
+    const make = op.request({ case: 'agentAsk', value: { conversationId: first.id, text: 'Keep everyone out of there.' } })
+    await make
+    const p1 = await proposal(from)
+    console.log(`     proposed: ${p1.text}`)
+    await sleep(1000)
+    if (zoneNamed('AGENT-CHECK')) throw new Error('the zone was made before it was approved')
+    await op.request({ case: 'agentDecide', value: { conversationId: first.id, proposalId: p1.proposalId, approve: true } })
+    const zone = await until('the zone on the node', 10_000, () => zoneNamed('AGENT-CHECK'))
+    const done = await until('its outcome', 10_000, () => heard.slice(from).find((e) => e.kind === AgentEventKind.STEP && e.proposalId === p1.proposalId))
+    if (!done.text.startsWith('Done: Draw a keep-out zone AGENT-CHECK')) throw new Error(`outcome: ${done.text}`)
+    pass(`proposed, made only once approved, and said done: ${zone.aliases?.name}`)
+
+    from = heard.length
+    await op.request({ case: 'agentAsk', value: { conversationId: first.id, text: 'Actually, delete it.' } })
+    const p2 = await proposal(from)
+    await op.request({ case: 'agentDecide', value: { conversationId: first.id, proposalId: p2.proposalId, approve: false, note: 'keep it' } })
+    const answer = await until('its answer', 10_000, () => heard.slice(from).find((e) => e.kind === AgentEventKind.ANSWER))
+    await sleep(1000)
+    if (!zoneNamed('AGENT-CHECK')) throw new Error('the zone went though the delete was rejected')
+    if (!answer.text.includes('rejected it: keep it')) throw new Error(`answer: ${answer.text}`)
+    pass('a rejected change is not made, and the model is told why')
+    await op.request({ case: 'deleteEntity', value: { entityId: zone.entityId } })
   } finally {
     agent.kill()
   }

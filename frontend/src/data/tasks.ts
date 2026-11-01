@@ -200,7 +200,8 @@ export interface TaskLogEntry {
 }
 
 /** Who someone is, for people: a TAK user by the name after the colon, a rule as Rule, anyone else by their node. */
-export const whoOf = (by: string | undefined) => (!by ? '—' : by.includes('/rule:') ? 'Rule' : by.split(':')[1] || by.split('/')[0])
+export const whoOf = (by: string | undefined) =>
+  !by ? '—' : by.includes('/rule:') ? 'Rule' : by.includes(' for ') ? 'Agent' : by.split(':')[1] || by.split('/')[0]
 
 /** What a history entry says happened, in a few words: "Given", "Executing", "Stop asked". */
 export function logText(e: TaskLogEntry): string {

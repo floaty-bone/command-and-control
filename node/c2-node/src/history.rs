@@ -239,7 +239,8 @@ impl Recorder {
             | Event::Link(_)
             | Event::AgentRequest(_)
             | Event::AgentEvent(_)
-            | Event::AgentPresence(_) => {}
+            | Event::AgentPresence(_)
+            | Event::AgentDecision(_) => {}
         }
     }
 

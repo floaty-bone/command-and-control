@@ -58,7 +58,23 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
                     <span className="agent__time">{clock(l.time)}</span>
                   </div>
                 )}
-                {l.kind === AgentEventKind.STEP && <div className="agent__step">{l.text}</div>}
+                {l.kind === AgentEventKind.PROPOSAL && (
+                  <div className="agent__proposal">
+                    <span className="agent__proposal-text">{linked(l.text)}</span>
+                    {!agent.decided.has(l.proposalId) && (
+                      <span className="agent__proposal-actions">
+                        <button className="agent__decide agent__decide--yes" onClick={() => agent.decide(l, true)}>
+                          Approve
+                        </button>
+                        <button className="agent__decide" onClick={() => agent.decide(l, false)}>
+                          Reject
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
+                {l.kind === AgentEventKind.STEP && l.proposalId && <div className="agent__outcome">{l.text}</div>}
+                {l.kind === AgentEventKind.STEP && !l.proposalId && <div className="agent__step">{l.text}</div>}
                 {l.kind === AgentEventKind.NOTE && <div className="agent__note">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.ANSWER && <div className="agent__answer">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.FAILED && <div className="agent__failed">{l.text}</div>}
