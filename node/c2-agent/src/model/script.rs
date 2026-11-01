@@ -68,10 +68,19 @@ impl Script {
         });
         let (n, reply) = match job {
             Some((i, replies)) => {
-                let n = turns[i..]
-                    .iter()
-                    .filter(|t| t.role == Role::Assistant)
-                    .count();
+                // A job compacted to fit the model's context says how many replies its summary stands for.
+                let summarised = turns[i].blocks.iter().find_map(|b| match b {
+                    Block::Text(x) => x
+                        .strip_prefix(crate::compact::OPEN)
+                        .and_then(|n| n.split('"').next())
+                        .and_then(|n| n.parse::<usize>().ok()),
+                    _ => None,
+                });
+                let n = summarised.unwrap_or(0)
+                    + turns[i..]
+                        .iter()
+                        .filter(|t| t.role == Role::Assistant)
+                        .count();
                 (n, replies.get(n).cloned())
             }
             None => {

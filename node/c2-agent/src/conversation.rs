@@ -23,7 +23,7 @@ use crate::link::Link;
 use crate::model::{Block, Model, Role, Stop, ToolSpec, Turn};
 use crate::picture::{Found, is_live, now_ms, spec_text, template};
 use crate::prompt::SYSTEM;
-use crate::{actions, limits, tools, wait};
+use crate::{actions, compact, limits, tools, wait};
 
 /// Model turns a job may take between waking and its next wait, question or answer.
 const MAX_TURNS: usize = 16;
@@ -54,6 +54,10 @@ pub struct Agent {
     modes: Mutex<HashMap<String, i32>>,
     /// Limits the operator set on a running job, until the job takes them up.
     edits: Mutex<HashMap<String, AgentLimits>>,
+    /// What the model reads, in tokens, and what every turn costs before the conversation: the prompt
+    /// and the tools, in characters. A job is compacted to stay within it.
+    budget: usize,
+    fixed_chars: usize,
     store: Store,
     transcript: Option<Mutex<std::fs::File>>,
 }
@@ -66,14 +70,28 @@ enum Decided {
 
 impl Agent {
     pub fn new(link: Link, model: Model, store: Store, transcript: Option<std::fs::File>) -> Agent {
+        let tools: Vec<ToolSpec> = tools::specs()
+            .into_iter()
+            .chain(actions::specs())
+            .chain([limits::spec(), wait::spec(), ask_spec()])
+            .collect();
+        let fixed_chars = SYSTEM.len()
+            + tools
+                .iter()
+                .map(|t| t.name.len() + t.description.len() + t.schema.to_string().len())
+                .sum::<usize>();
+        let budget = compact::budget(&model.label());
+        tracing::info!(
+            budget,
+            prompt_and_tools = compact::size(fixed_chars, &[]),
+            "the model's context, in tokens"
+        );
         Agent {
             link,
+            budget,
+            fixed_chars,
             model,
-            tools: tools::specs()
-                .into_iter()
-                .chain(actions::specs())
-                .chain([limits::spec(), wait::spec(), ask_spec()])
-                .collect(),
+            tools,
             jobs: Mutex::default(),
             board: Mutex::default(),
             inbox: Mutex::default(),
@@ -361,6 +379,7 @@ impl Agent {
                 return self.end(job, AgentEventKind::Failed, why).await;
             }
             job.model_turns += 1;
+            self.fit(job);
             let reply = match self.model.turn(SYSTEM, &self.tools, &job.turns).await {
                 Ok(r) => r,
                 // Nothing from this turn joins the conversation; the ask can simply be made again.
@@ -947,6 +966,24 @@ impl Agent {
     }
 
     /// The job's mode as the operator last set it.
+    /// Keeps the job within what the model reads: past most of it, its earlier turns become a summary.
+    /// Only the transcript says so; the operator's panel has nothing to act on.
+    fn fit(&self, job: &mut Job) {
+        let replaced = {
+            let p = self.link.picture.lock().expect("picture");
+            compact::fit(job, &p, self.fixed_chars, self.budget)
+        };
+        let Some(n) = replaced else { return };
+        tracing::info!(conversation = %job.conversation_id, turns = n, "compacted a job to fit its model");
+        self.keep(&note(
+            &job.conversation_id,
+            &job.asker,
+            AgentEventKind::Step,
+            format!("Compacted {n} turns into a summary"),
+        ));
+        self.save(job);
+    }
+
     /// Takes up limits the operator set while the job ran: from now on it holds to them, the model is
     /// told with its next turn, and orders the new limits leave outside are named (they carry on:
     /// stopping them is the operator's). Limits the operator set count as approved, plan or not.

@@ -728,3 +728,27 @@ alert raised and cleared as the track leaves; a restart with the track inside se
 firing again); agent tests 16. `sim:rule` 4/4 against a test mesh, its rule now naming the second nearest
 aircraft that can investigate (GOLF-7), which was sent, once for the visit. In headless Chrome: a rule added on
 NO-GO, Who set to GOLF-7 from its dropdown and read back, both rules deleted.
+
+### 3.5 as built ✅
+
+- **Each model turn is sized first** (`compact.rs`): the prompt and tools (about 4,500 tokens, logged at start)
+  and the conversation, at 3.5 characters a token, against the model's budget (`C2_AGENT_CONTEXT`, else 150K
+  for a Claude model and 16K otherwise). Past 70% of it, the job **compacts** to about half: everything before
+  its latest turns becomes one summary turn the program writes, and the latest of the model's turns are kept
+  from one of its turns on, so no answer is left without its call. The summary: the ask; the plan, approved or
+  not, with its steps; the limits and the orders given against them; each order it gave and whether it still
+  runs; who it stood down for; the operator's words and its questions with their answers. Old picture data goes
+  with the dropped turns. The transcript keeps everything and says "Compacted 9 turns into a summary"; the panel
+  shows nothing, as it has nothing to act on.
+- **A job carries on whatever model it meets**: the summary is plain text, and the job store keeps it like any
+  turn. The script model reads from it how many of its replies the summary stands for, so a scripted job picks up
+  where it was.
+
+**Verified:** agent tests 18 (a 100-wake job, far over a 16K budget with 20,000 characters of prompt, compacted
+under it into a valid conversation, its summary holding the ask, the approved plan and steps, the limits, the
+count against them, its order, and the question it asked with the answer, and no old picture data; under budget,
+nothing changes; a compacted job, kept as the store keeps it, carried on under a different model reading its
+place from the summary). `sim:agent` 20/20 three times against a test mesh: at the default budget; at 7,000
+tokens, where the first conversation compacted once and went on; and at 6,000, where nearly every job compacted,
+repeatedly, mid-job, and each still ran to its end (the search woken, compacted, BRAVO-2 brought home; the held
+orbit compacted three times and stopped by the operator).

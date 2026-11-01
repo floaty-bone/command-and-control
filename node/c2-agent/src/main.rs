@@ -3,6 +3,7 @@
 //! and carries out what operators ask for in plain words, with the model in its slot.
 
 mod actions;
+mod compact;
 mod conversation;
 mod jobs;
 mod limits;
