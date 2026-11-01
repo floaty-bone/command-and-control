@@ -45,6 +45,9 @@ pub struct Job {
     /// The bounds the operator approved, which the agent program holds every change to.
     #[serde(default)]
     pub limits: Limits,
+    /// What the model is to be told with its next turn: the operator's changes to its limits.
+    #[serde(default)]
+    pub notices: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -57,6 +60,9 @@ pub struct Plan {
 /// A job's limits. Empty, a limit doesn't bound anything.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Limits {
+    /// The assets and teams as they were named, by id, for the operator to edit.
+    #[serde(default)]
+    pub picked: Vec<String>,
     /// The assets it may order, by id: a team named in the plan counts as itself and its members.
     pub assets: Vec<String>,
     /// The names they were given by, for the operator.

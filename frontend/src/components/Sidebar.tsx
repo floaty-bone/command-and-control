@@ -128,6 +128,11 @@ export default function Sidebar({
     ...zones.map((z) => [z.name, z.id] as const),
     ...teams.map((t) => [t.name, t.id] as const),
   ])
+  const limitOptions = {
+    assets: assets.filter((a) => !a.source).map((a) => ({ id: a.id, name: a.callsign })),
+    teams: teams.map((t) => ({ id: t.id, name: t.name })),
+    zones: zones.map((z) => ({ id: z.id, name: z.name })),
+  }
 
   return (
     <aside className="sidebar">
@@ -241,7 +246,17 @@ export default function Sidebar({
           {tab === 'alerts' && (
             <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
           )}
-          {tab === 'agent' && <AgentPanel agent={agent} names={names} onSelect={onSelect} focusKey={agentFocus} onPoint={onPointProposal} onFrame={onFrameProposal} />}
+          {tab === 'agent' && (
+            <AgentPanel
+              agent={agent}
+              names={names}
+              onSelect={onSelect}
+              focusKey={agentFocus}
+              onPoint={onPointProposal}
+              onFrame={onFrameProposal}
+              options={limitOptions}
+            />
+          )}
           {tab === 'tasks' && <TaskPanel tasks={shown.tasks} teamOrders={teamOrders} teams={teams} assets={assets} time={time} onCancelTask={onCancelTask} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
         </>
       )}

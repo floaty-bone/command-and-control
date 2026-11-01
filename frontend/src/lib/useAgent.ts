@@ -9,6 +9,7 @@ import {
   type AgentPresence,
 } from '../gen/c2/v1alpha/api_pb'
 import type { NodeClient } from './nodeClient'
+import type { Bounds } from '../components/LimitsPopover'
 
 export type AgentLine = Pick<AgentEvent, 'conversationId' | 'kind' | 'text' | 'tool' | 'proposalId' | 'changes'> & { time: number }
 
@@ -48,6 +49,8 @@ export interface AgentState {
   pending: Pending[]
   /** Changes a running job's mode. */
   setJobMode: (conversationId: string, mode: AgentMode) => void
+  /** Sets a running job's limits, all of them; empty or zero is no limit of that kind. */
+  setJobLimits: (conversationId: string, limits: Bounds) => void
   /** The stop waiting for the operator to say what becomes of the orders: a job's id, or '*' for all of them. */
   stopping: string | null
   askStop: (conversationId: string | null) => void
@@ -137,6 +140,12 @@ export function useAgent(client: NodeClient | null): AgentState {
     },
     [client],
   )
+  const setJobLimits = useCallback(
+    (id: string, limits: Bounds) => {
+      client?.request({ case: 'agentSteer', value: { conversationId: id, limits } }).catch(() => {})
+    },
+    [client],
+  )
   const stop = useCallback(
     (stopOrders: boolean) => {
       if (stopping === null) return
@@ -177,6 +186,7 @@ export function useAgent(client: NodeClient | null): AgentState {
     decided,
     pending,
     setJobMode,
+    setJobLimits,
     stopping: jobs.length ? stopping : null,
     askStop: setStopping,
     stop,

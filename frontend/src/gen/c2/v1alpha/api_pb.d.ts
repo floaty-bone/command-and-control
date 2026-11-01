@@ -1074,6 +1074,13 @@ export declare type AgentSteer = Message<"c2.v1alpha.AgentSteer"> & {
    * @generated from field: string by = 5;
    */
   by: string;
+
+  /**
+   * New limits for the job, replacing its own; unset leaves them.
+   *
+   * @generated from field: c2.v1alpha.AgentLimits limits = 6;
+   */
+  limits?: AgentLimits | undefined;
 };
 
 /**
@@ -1081,6 +1088,54 @@ export declare type AgentSteer = Message<"c2.v1alpha.AgentSteer"> & {
  * Use `create(AgentSteerSchema)` to create a new message.
  */
 export declare const AgentSteerSchema: GenMessage<AgentSteer>;
+
+/**
+ * A job's limits as the operator edits them. Empty or zero is no limit of that kind.
+ *
+ * @generated from message c2.v1alpha.AgentLimits
+ */
+export declare type AgentLimits = Message<"c2.v1alpha.AgentLimits"> & {
+  /**
+   * The assets and teams it may order, by id: a team counts as itself and its members.
+   *
+   * @generated from field: repeated string asset_ids = 1;
+   */
+  assetIds: string[];
+
+  /**
+   * The zone its orders stay in.
+   *
+   * @generated from field: string area_id = 2;
+   */
+  areaId: string;
+
+  /**
+   * The most orders it may give.
+   *
+   * @generated from field: uint32 max_orders = 3;
+   */
+  maxOrders: number;
+
+  /**
+   * No change after this: milliseconds since the epoch.
+   *
+   * @generated from field: int64 until_ms = 4;
+   */
+  untilMs: bigint;
+
+  /**
+   * From the agent: the orders the job has given so far. Ignored when sent.
+   *
+   * @generated from field: uint32 given = 5;
+   */
+  given: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentLimits.
+ * Use `create(AgentLimitsSchema)` to create a new message.
+ */
+export declare const AgentLimitsSchema: GenMessage<AgentLimits>;
 
 /**
  * To the agent: an operator's ask, and who asked ("<node>/<client>").
@@ -1238,6 +1293,13 @@ export declare type AgentJob = Message<"c2.v1alpha.AgentJob"> & {
    * @generated from field: repeated c2.v1alpha.ClientMessage changes = 11;
    */
   changes: ClientMessage[];
+
+  /**
+   * Its limits, for the operator to edit; unset while it has none.
+   *
+   * @generated from field: c2.v1alpha.AgentLimits bounds = 12;
+   */
+  bounds?: AgentLimits | undefined;
 };
 
 /**

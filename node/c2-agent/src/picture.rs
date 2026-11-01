@@ -61,15 +61,22 @@ pub fn name(e: &Entity) -> String {
     }
 }
 
-/// The longest a name from outside is quoted.
-const MAX_NAME: usize = 40;
+/// The longest a name from outside is quoted: long enough for any real name, short of a speech.
+const MAX_NAME: usize = 120;
 
 /// Text from outside (a callsign, a zone's name, an alert's detail) made safe to quote in a line:
-/// no line breaks or control characters to start lines of its own, and no longer than a name needs.
+/// no line breaks or control characters to start lines of its own, no angle brackets to close the
+/// data's fence, and cut short only past any real name's length.
 pub fn clean(s: &str) -> String {
     let flat: String = s
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || c == '<' || c == '>' {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     let one = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     match one.char_indices().nth(MAX_NAME) {

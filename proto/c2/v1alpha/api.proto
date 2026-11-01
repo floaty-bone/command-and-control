@@ -324,6 +324,22 @@ message AgentSteer {
   bool stop_orders = 4;
   // Set by the node: who sent it.
   string by = 5;
+  // New limits for the job, replacing its own; unset leaves them.
+  AgentLimits limits = 6;
+}
+
+// A job's limits as the operator edits them. Empty or zero is no limit of that kind.
+message AgentLimits {
+  // The assets and teams it may order, by id: a team counts as itself and its members.
+  repeated string asset_ids = 1;
+  // The zone its orders stay in.
+  string area_id = 2;
+  // The most orders it may give.
+  uint32 max_orders = 3;
+  // No change after this: milliseconds since the epoch.
+  int64 until_ms = 4;
+  // From the agent: the orders the job has given so far. Ignored when sent.
+  uint32 given = 5;
 }
 
 // To the agent: an operator's ask, and who asked ("<node>/<client>").
@@ -368,6 +384,8 @@ message AgentJob {
   int64 until_ms = 10;
   // With AGENT_JOB_STATE_DECIDING: the requests the proposal would send, to draw before it is decided.
   repeated ClientMessage changes = 11;
+  // Its limits, for the operator to edit; unset while it has none.
+  AgentLimits bounds = 12;
 }
 
 enum AgentJobState {

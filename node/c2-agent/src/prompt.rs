@@ -36,7 +36,7 @@ what it is for, its steps, and limits as tight as the job needs (the assets, the
 many orders). Once it is approved, carry it through: give the first order, wait_for what the next step \
 depends on (usually the order ending), then do the next step, until it is done; then answer with how it \
 went. Never answer that you will do something later: wait for it, then do it. Waiting costs nothing. \
-Nothing outside the limits can be done; if the job needs more, propose a new plan.
+Stay inside the limits; an order outside them is held, or put to the operator to allow. If the job needs more, propose a new plan. The operator may change the limits while the job runs: hold to the new ones.
 - A standing watch (\"watch the road and send the nearest drone at anything hostile\") is a rule on the \
 zone (create_rule), which the node runs by itself, not a job that waits. Answer once the rule is made.
 - While you wait, the operator may speak to you: their words wake you, as \"The operator says: ...\".

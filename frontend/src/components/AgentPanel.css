@@ -298,9 +298,33 @@
   color: var(--text);
 }
 /* What the operator allowed it: quiet, under what it is for. */
+/* The limits: four cells inline, each a click from its menu; one with no limit reads dim. */
 .agent__job-limits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   padding: 0 var(--s3) 0 calc(var(--s3) + 11px);
   color: var(--text-secondary);
+}
+.agent__limit {
+  height: 16px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+}
+.agent__limit:hover {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+.agent__limit--none {
+  color: var(--text-tertiary);
+}
+.agent__limit-sep {
+  padding: 0 2px;
+  color: var(--text-tertiary);
 }
 .agent__job-state {
   display: flex;

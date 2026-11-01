@@ -19,19 +19,19 @@ interface Props {
   verb?: string
 }
 
-const pad = (n: number) => String(n).padStart(2, '0')
+export const pad = (n: number) => String(n).padStart(2, '0')
 /** A day at local midnight, so days compare as numbers. */
-const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
-const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
-const ddmmyyyy = (d: Date) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`
+export const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+export const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
+export const ddmmyyyy = (d: Date) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`
 /** "01/11/2026" as a day, or null if it isn't a real one ("31/02/2026"). */
-const readDate = (text: string) => {
+export const readDate = (text: string) => {
   const [d, m, y] = text.split('/').map(Number)
   const day = new Date(y, m - 1, d)
   return text && day.getDate() === d && day.getMonth() === m - 1 ? day : null
 }
 /** A day and an "HH:MM", as seconds. */
-const join = (day: Date, time: string) => {
+export const join = (day: Date, time: string) => {
   const [h, m] = time.split(':').map(Number)
   return new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime() / 1000
 }
@@ -158,7 +158,7 @@ function step(from: HTMLInputElement, by: number) {
   all[all.indexOf(from) + by]?.focus()
 }
 
-interface Part {
+export interface Part {
   /** How many figures it takes, its range, and how far ↑ and ↓ move it. */
   len: number
   min: number
@@ -166,12 +166,12 @@ interface Part {
   step: number
   name: string
 }
-const DATE: Part[] = [
+export const DATE: Part[] = [
   { len: 2, min: 1, max: 31, step: 1, name: 'day' },
   { len: 2, min: 1, max: 12, step: 1, name: 'month' },
   { len: 4, min: 2000, max: 2099, step: 1, name: 'year' },
 ]
-const TIME: Part[] = [
+export const TIME: Part[] = [
   { len: 2, min: 0, max: 23, step: 1, name: 'hours' },
   { len: 2, min: 0, max: 59, step: 5, name: 'minutes' },
 ]
@@ -181,7 +181,7 @@ const TIME: Part[] = [
  * moving on to the next once it has its figures, or moved with ↑ and ↓; typing over a full part starts it
  * again. It says "" while any part isn't whole and in range.
  */
-function Segments(props: { value: string; sep: string; parts: Part[]; onChange: (v: string) => void; label: string; autoFocus?: boolean }) {
+export function Segments(props: { value: string; sep: string; parts: Part[]; onChange: (v: string) => void; label: string; autoFocus?: boolean }) {
   const { value, sep, parts, onChange, label, autoFocus } = props
   const [vals, setVals] = useState(() => (value ? value.split(sep) : parts.map(() => '')))
   const put = (i: number, v: string) => {

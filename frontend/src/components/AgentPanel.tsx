@@ -3,6 +3,7 @@ import { AgentEventKind, AgentJobState, type AgentJob, type AgentMode } from '..
 import { localTimes } from '../data/when'
 import { MODES, type AgentLine, type AgentState } from '../lib/useAgent'
 import Select from './Select'
+import LimitsPopover, { type Bounds, type LimitKind } from './LimitsPopover'
 import './AgentPanel.css'
 
 interface Props {
@@ -16,6 +17,14 @@ interface Props {
   onPoint: (proposalId: string | null) => void
   /** Brings a proposal's preview into view. */
   onFrame: (proposalId: string) => void
+  /** What a job's limits can name: assets, teams and zones, by id. */
+  options: LimitOptions
+}
+
+export interface LimitOptions {
+  assets: { id: string; name: string }[]
+  teams: { id: string; name: string }[]
+  zones: { id: string; name: string }[]
 }
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -25,7 +34,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-dig
  * prompt at the foot. A question is the brightest line, the answer reads as text, the steps on the way
  * stay quiet underneath.
  */
-export default function AgentPanel({ agent, names, onSelect, focusKey, onPoint, onFrame }: Props) {
+export default function AgentPanel({ agent, names, onSelect, focusKey, onPoint, onFrame, options }: Props) {
   const [draft, setDraft] = useState('')
   const log = useRef<HTMLDivElement>(null)
   const prompt = useRef<HTMLInputElement>(null)
@@ -88,6 +97,8 @@ export default function AgentPanel({ agent, names, onSelect, focusKey, onPoint, 
               onPoint={onPoint}
               onFrame={onFrame}
               onMode={(m) => agent.setJobMode(j.conversationId, m)}
+              onLimits={(b) => agent.setJobLimits(j.conversationId, b)}
+              options={options}
               onStop={() => agent.askStop(j.conversationId)}
               linked={linked}
             />
@@ -121,7 +132,7 @@ export default function AgentPanel({ agent, names, onSelect, focusKey, onPoint, 
                   />
                 )}
                 {l.kind === AgentEventKind.STEP && l.proposalId && <div className="agent__outcome">{linked(l.text)}</div>}
-                {l.kind === AgentEventKind.STEP && !l.proposalId && <div className="agent__step">{l.text}</div>}
+                {l.kind === AgentEventKind.STEP && !l.proposalId && <div className="agent__step">{plain(l.text)}</div>}
                 {l.kind === AgentEventKind.NOTE && <div className="agent__note">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.WAITING && <div className="agent__waiting">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.QUESTION && <div className="agent__question">{linked(l.text)}</div>}
@@ -181,6 +192,8 @@ function Job({
   onPoint,
   onFrame,
   onMode,
+  onLimits,
+  options,
   onStop,
   linked,
 }: {
@@ -192,13 +205,13 @@ function Job({
   onPoint: (proposalId: string | null) => void
   onFrame: (proposalId: string) => void
   onMode: (mode: AgentMode) => void
+  onLimits: (b: Bounds) => void
+  options: LimitOptions
   onStop: () => void
   linked: (text: string) => ReactNode
 }) {
   const needsYou = job.state === AgentJobState.DECIDING || job.state === AgentJobState.ASKING
   const dot = needsYou ? 'you' : job.state === AgentJobState.WAITING ? 'waiting' : 'working'
-  const until = Number(job.untilMs)
-  const bounds = [job.limits, until ? `until ${clock(until)}` : ''].filter(Boolean).join(' · ')
   return (
     <div className={`agent__job${current ? ' agent__job--current' : ''}`}>
       <div className="agent__job-row">
@@ -220,7 +233,7 @@ function Job({
           </svg>
         </button>
       </div>
-      {bounds && <div className="agent__job-limits">{linked(bounds)}</div>}
+      <Limits bounds={job.bounds} onSet={onLimits} options={options} />
       {decideHere ? (
         <Proposal
           className="agent__job-state"
@@ -242,6 +255,59 @@ function Job({
             {STATE[job.state]} {job.text && linked(job.text)}
           </span>
         </div>
+      )}
+    </div>
+  )
+}
+
+const NO_BOUNDS: Bounds & { given: number } = { assetIds: [], areaId: '', maxOrders: 0, untilMs: 0n, given: 0 }
+
+/**
+ * A job's limits as four cells, each a click from its own small menu (REWORK_PLAN 3.2): the assets it
+ * may order, where its orders stay, how many, until when. One with no limit reads dim.
+ */
+function Limits({ bounds = NO_BOUNDS, onSet, options }: { bounds?: Bounds & { given: number }; onSet: (b: Bounds) => void; options: LimitOptions }) {
+  const [open, setOpen] = useState<{ kind: LimitKind; x: number; y: number } | null>(null)
+  const nameOf = (id: string) => [...options.teams, ...options.assets, ...options.zones].find((x) => x.id === id)?.name ?? id
+  const until = Number(bounds.untilMs)
+  const cells: { kind: LimitKind; text: string; set: boolean; title: string }[] = [
+    { kind: 'assets', text: bounds.assetIds.length ? `Only ${bounds.assetIds.map(nameOf).join(', ')}` : 'Any asset', set: bounds.assetIds.length > 0, title: 'Which assets it may order' },
+    { kind: 'area', text: bounds.areaId ? `in ${nameOf(bounds.areaId)}` : 'Anywhere', set: !!bounds.areaId, title: 'Where its orders stay' },
+    {
+      kind: 'orders',
+      text: bounds.maxOrders ? `${bounds.given} of ${bounds.maxOrders} ${bounds.maxOrders === 1 ? 'order' : 'orders'}` : 'Any number',
+      set: bounds.maxOrders > 0,
+      title: 'How many orders it may give',
+    },
+    { kind: 'until', text: until ? `until ${clock(until)}` : 'No end', set: until > 0, title: 'Until when it may act' },
+  ]
+  return (
+    <div className="agent__job-limits" role="group" aria-label="Limits">
+      {cells.map((c, i) => (
+        <Fragment key={c.kind}>
+          {i > 0 && <span className="agent__limit-sep">·</span>}
+          <button
+            className={`agent__limit${c.set ? '' : ' agent__limit--none'}`}
+            title={`${c.title}: click to change`}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              setOpen({ kind: c.kind, x: r.left, y: r.bottom + 2 })
+            }}
+          >
+            {c.text}
+          </button>
+        </Fragment>
+      ))}
+      {open && (
+        <LimitsPopover
+          {...open}
+          bounds={bounds}
+          given={bounds.given}
+          {...options}
+          now={Date.now() / 1000}
+          onSet={onSet}
+          onClose={() => setOpen(null)}
+        />
       )}
     </div>
   )

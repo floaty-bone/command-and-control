@@ -1,0 +1,31 @@
+/* A job's limit, edited in place: the scheduler's menu, a little wider for names. */
+.when-pop.limits-pop {
+  width: 220px;
+}
+.limits-pop__list {
+  max-height: 176px;
+  margin: 0 -8px;
+  overflow-y: auto;
+}
+.limits-pop__pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 8px;
+  color: var(--text-value);
+}
+.limits-pop__pick:hover {
+  background: var(--bg-control-hover);
+}
+.field.limits-pop__count {
+  width: 40px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.field.limits-pop__count:focus {
+  border-color: var(--accent);
+}

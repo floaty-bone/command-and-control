@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use c2_node::pb::{
-    AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentMode, AgentRequest,
-    AgentSteer, CancelTask, ClientMessage, Template, client_message::Body,
+    AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentLimits, AgentMode,
+    AgentRequest, AgentSteer, CancelTask, ClientMessage, Template, client_message::Body,
 };
 use prost::Message as _;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, oneshot};
@@ -52,6 +52,8 @@ pub struct Agent {
     running: Mutex<HashMap<String, AbortHandle>>,
     /// Each job's mode as the operator last set it: they change it while the job runs.
     modes: Mutex<HashMap<String, i32>>,
+    /// Limits the operator set on a running job, until the job takes them up.
+    edits: Mutex<HashMap<String, AgentLimits>>,
     store: Store,
     transcript: Option<Mutex<std::fs::File>>,
 }
@@ -77,6 +79,7 @@ impl Agent {
             inbox: Mutex::default(),
             running: Mutex::default(),
             modes: Mutex::default(),
+            edits: Mutex::default(),
             store,
             transcript: transcript.map(Mutex::new),
         }
@@ -205,6 +208,34 @@ impl Agent {
         for id in targets {
             if s.stop {
                 self.stop(&id, &s.by, s.stop_orders).await;
+            } else if let Some(new) = &s.limits {
+                // The job takes them up at its next step, or within a look while it waits; the
+                // operator's list says them at once.
+                self.edits
+                    .lock()
+                    .expect("edits")
+                    .insert(id.clone(), new.clone());
+                let l = {
+                    let p = self.link.picture.lock().expect("picture");
+                    limits::from_operator(&p, new, 0)
+                };
+                let row = self
+                    .board
+                    .lock()
+                    .expect("board")
+                    .get_mut(&id)
+                    .map(|(asker, row)| {
+                        row.limits = limits::text(&l, false).join(" · ");
+                        row.until_ms = l.until_ms;
+                        row.bounds = limits::bounds(&l);
+                        asker.clone()
+                    });
+                if let Some(asker) = row {
+                    let line = format!("Limits set by {}: {}", s.by, limits::told(&l));
+                    self.tell(note(&id, &asker, AgentEventKind::Step, line))
+                        .await;
+                    self.publish(&asker).await;
+                }
             } else if AgentMode::try_from(s.mode).is_ok_and(|m| m != AgentMode::Unspecified) {
                 self.modes.lock().expect("modes").insert(id.clone(), s.mode);
                 let row = self
@@ -314,7 +345,13 @@ impl Agent {
                     });
                     self.save(job);
                 }
-                let results = std::mem::take(&mut job.results);
+                let mut results = std::mem::take(&mut job.results);
+                self.take_limits(job).await;
+                results.extend(
+                    std::mem::take(&mut job.notices)
+                        .into_iter()
+                        .map(Block::Text),
+                );
                 job.turns.push(Turn::user(results));
                 self.set(job, State::Working).await;
                 continue;
@@ -448,6 +485,7 @@ impl Agent {
         let mut meanwhile = Vec::new();
         let happened = loop {
             meanwhile.extend(self.stand_down(job).await);
+            self.take_limits(job).await;
             if let Ok(w) = words.try_recv() {
                 break format!("The operator says: {w}");
             }
@@ -609,6 +647,20 @@ impl Agent {
         tool: &str,
         input: &serde_json::Value,
     ) -> (String, bool) {
+        self.take_limits(job).await;
+        // Orders, stopping them and moving them are reversible; everything else is always put to the operator.
+        let reversible = matches!(tool, "give_order" | "stop_order" | "reschedule_order");
+        let planned = job.plan.as_ref().is_some_and(|p| p.approved);
+        let mode = AgentMode::try_from(self.mode_of(job)).unwrap_or(AgentMode::Plan);
+        // On its own, it gives orders only within limits the operator approved: a plan comes first.
+        if reversible && mode == AgentMode::Own && !planned {
+            return (
+                "In this mode orders go without asking only within limits the operator approved. \
+                 Propose a plan with its limits first (propose_plan)."
+                    .into(),
+                true,
+            );
+        }
         let prepared = {
             let p = self.link.picture.lock().expect("picture");
             actions::prepare(&p, tool, input)
@@ -618,30 +670,34 @@ impl Agent {
                     (a, within)
                 })
         };
-        let action = match prepared {
-            Ok((a, Ok(()))) => a,
-            // Held to the limits: the operator sees what was kept from happening, not only the model.
-            Ok((a, Err(why))) => {
+        let (action, outside) = match prepared {
+            Ok((a, Ok(()))) => (a, None),
+            // Held to the limits on its own: the operator sees what was kept from happening, not only the model.
+            Ok((a, Err(why))) if mode == AgentMode::Own => {
                 let line = format!("Held to the limits: {} ({why})", a.summary);
                 self.say(job, AgentEventKind::Step, line, tool).await;
                 return (why, true);
             }
+            // Otherwise past the limits is the operator's to allow, this once.
+            Ok((a, Err(why))) => (a, Some(why)),
             Err(why) => return (why, true),
         };
-        // Orders, stopping them and moving them are reversible; everything else is always put to the operator.
-        let reversible = matches!(tool, "give_order" | "stop_order" | "reschedule_order");
-        let planned = job.plan.as_ref().is_some_and(|p| p.approved);
         let on_its_own = reversible
-            && match AgentMode::try_from(self.mode_of(job)) {
-                Ok(AgentMode::Own) => true,
-                Ok(AgentMode::Each) => false,
+            && outside.is_none()
+            && match mode {
+                AgentMode::Own => true,
+                AgentMode::Each => false,
                 _ => planned,
             };
         let asked =
             !on_its_own || matches!(&job.state, State::Deciding { call_id: c, .. } if c == call_id);
+        let summary = match &outside {
+            Some(why) => format!("Outside the limits ({why}): {}", action.summary),
+            None => action.summary.clone(),
+        };
         if asked
             && let Decided::Not { step, told } = self
-                .decide(job, call_id, tool, &action.summary, &action.requests)
+                .decide(job, call_id, tool, &summary, &action.requests)
                 .await
         {
             self.say(job, AgentEventKind::Step, step, tool).await;
@@ -891,6 +947,53 @@ impl Agent {
     }
 
     /// The job's mode as the operator last set it.
+    /// Takes up limits the operator set while the job ran: from now on it holds to them, the model is
+    /// told with its next turn, and orders the new limits leave outside are named (they carry on:
+    /// stopping them is the operator's). Limits the operator set count as approved, plan or not.
+    async fn take_limits(&self, job: &mut Job) {
+        let Some(new) = self
+            .edits
+            .lock()
+            .expect("edits")
+            .remove(&job.conversation_id)
+        else {
+            return;
+        };
+        let outside: Vec<String> = {
+            let p = self.link.picture.lock().expect("picture");
+            job.limits = limits::from_operator(&p, &new, job.limits.given);
+            p.tasks
+                .values()
+                .filter(|t| {
+                    (job.orders.contains(&t.task_id) || job.orders.contains(&t.parent_task_id))
+                        && crate::picture::is_live(t)
+                        && !limits::may_order(&p, &job.limits, &t.assignee_id)
+                })
+                .map(|t| p.name_of(&t.assignee_id))
+                .collect()
+        };
+        if job.plan.is_none() {
+            job.plan = Some(crate::jobs::Plan {
+                purpose: String::new(),
+                steps: Vec::new(),
+                approved: true,
+            });
+        } else if let Some(plan) = job.plan.as_mut() {
+            plan.approved = true;
+        }
+        job.notices.push(format!(
+            "The operator changed this job's limits to: {}. Hold to them from now on.",
+            limits::told(&job.limits)
+        ));
+        for name in outside {
+            let line = format!("{name}'s order is outside the limits");
+            self.say(job, AgentEventKind::Step, line, "").await;
+        }
+        self.save(job);
+        self.post(job);
+        self.publish(&job.asker).await;
+    }
+
     fn mode_of(&self, job: &Job) -> i32 {
         self.modes
             .lock()
@@ -941,6 +1044,7 @@ impl Agent {
             limits: limits::text(&job.limits, true).join(" · "),
             until_ms: job.limits.until_ms,
             changes,
+            bounds: limits::bounds(&job.limits),
         };
         self.board
             .lock()
