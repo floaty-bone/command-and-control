@@ -51,6 +51,9 @@ interface Props {
   agent: AgentState
   /** Changes when the agent's prompt should take the keyboard. */
   agentFocus: number
+  /** A proposal pointed at in the agent's panel, and one to bring into view on the map. */
+  onPointProposal: (proposalId: string | null) => void
+  onFrameProposal: (proposalId: string) => void
 }
 
 /** The tabs whose lists are things in the world, and so can be searched. */
@@ -92,6 +95,8 @@ export default function Sidebar({
   onQuery,
   agent,
   agentFocus,
+  onPointProposal,
+  onFrameProposal,
 }: Props) {
   const terms = words(query)
   const shown = {
@@ -236,7 +241,7 @@ export default function Sidebar({
           {tab === 'alerts' && (
             <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
           )}
-          {tab === 'agent' && <AgentPanel agent={agent} names={names} onSelect={onSelect} focusKey={agentFocus} />}
+          {tab === 'agent' && <AgentPanel agent={agent} names={names} onSelect={onSelect} focusKey={agentFocus} onPoint={onPointProposal} onFrame={onFrameProposal} />}
           {tab === 'tasks' && <TaskPanel tasks={shown.tasks} teamOrders={teamOrders} teams={teams} assets={assets} time={time} onCancelTask={onCancelTask} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
         </>
       )}

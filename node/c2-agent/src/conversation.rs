@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use c2_node::pb::{
     AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentMode, AgentRequest,
-    AgentSteer, CancelTask, Template, client_message::Body,
+    AgentSteer, CancelTask, ClientMessage, Template, client_message::Body,
 };
+use prost::Message as _;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, oneshot};
 use tokio::task::AbortHandle;
 
@@ -557,7 +558,10 @@ impl Agent {
         };
         let minutes = input["minutes"].as_f64().filter(|m| *m > 0.0);
         let summary = limits::summary(&plan, &bounds, minutes);
-        match self.decide(job, call_id, "propose_plan", &summary).await {
+        match self
+            .decide(job, call_id, "propose_plan", &summary, &[])
+            .await
+        {
             Decided::Approved => {
                 // Orders already given count against the new limits too, and its time runs from now.
                 bounds.given = job.limits.given;
@@ -636,8 +640,9 @@ impl Agent {
         let asked =
             !on_its_own || matches!(&job.state, State::Deciding { call_id: c, .. } if c == call_id);
         if asked
-            && let Decided::Not { step, told } =
-                self.decide(job, call_id, tool, &action.summary).await
+            && let Decided::Not { step, told } = self
+                .decide(job, call_id, tool, &action.summary, &action.requests)
+                .await
         {
             self.say(job, AgentEventKind::Step, step, tool).await;
             self.set(job, State::Working).await;
@@ -681,7 +686,24 @@ impl Agent {
 
     /// Puts a change to the asker and waits for their decision, picking up the same proposal
     /// after a restart.
-    async fn decide(&self, job: &mut Job, call_id: &str, tool: &str, summary: &str) -> Decided {
+    async fn decide(
+        &self,
+        job: &mut Job,
+        call_id: &str,
+        tool: &str,
+        summary: &str,
+        requests: &[Body],
+    ) -> Decided {
+        let changes: Vec<Vec<u8>> = requests
+            .iter()
+            .map(|b| {
+                ClientMessage {
+                    body: Some(b.clone()),
+                    ..Default::default()
+                }
+                .encode_to_vec()
+            })
+            .collect();
         let (proposal_id, until) = match &job.state {
             State::Deciding {
                 call_id: c,
@@ -703,20 +725,22 @@ impl Agent {
         let listening = self.link.expect_decision(&proposal_id);
         let asked_before = matches!(&job.state, State::Deciding { call_id: c, .. } if c == call_id);
         if !asked_before {
-            self.tell(self.proposal_event(
+            let mut e = self.proposal_event(
                 job,
                 tool,
                 &proposal_id,
                 AgentEventKind::Proposal,
                 summary.to_string(),
-            ))
-            .await;
+            );
+            e.changes = decoded(&changes);
+            self.tell(e).await;
         }
         let state = State::Deciding {
             call_id: call_id.to_string(),
             proposal_id: proposal_id.clone(),
             text: summary.to_string(),
             until_ms: until,
+            changes,
         };
         self.set(job, state).await;
         let within = Duration::from_millis((until - now_ms()).max(0) as u64);
@@ -878,17 +902,31 @@ impl Agent {
 
     /// Puts an open job on the board as it now stands.
     fn post(&self, job: &Job) {
-        let (state, text, proposal_id) = match &job.state {
-            State::Working => (AgentJobState::Working, String::new(), String::new()),
-            State::Waiting { wait, .. } => {
-                (AgentJobState::Waiting, wait.text.clone(), String::new())
-            }
+        let (state, text, proposal_id, changes) = match &job.state {
+            State::Working => (AgentJobState::Working, String::new(), String::new(), vec![]),
+            State::Waiting { wait, .. } => (
+                AgentJobState::Waiting,
+                wait.text.clone(),
+                String::new(),
+                vec![],
+            ),
             State::Deciding {
-                proposal_id, text, ..
-            } => (AgentJobState::Deciding, text.clone(), proposal_id.clone()),
-            State::Asking { question, .. } => {
-                (AgentJobState::Asking, question.clone(), String::new())
-            }
+                proposal_id,
+                text,
+                changes,
+                ..
+            } => (
+                AgentJobState::Deciding,
+                text.clone(),
+                proposal_id.clone(),
+                decoded(changes),
+            ),
+            State::Asking { question, .. } => (
+                AgentJobState::Asking,
+                question.clone(),
+                String::new(),
+                vec![],
+            ),
         };
         let plan = job.plan.as_ref().filter(|p| p.approved);
         let row = AgentJob {
@@ -902,6 +940,7 @@ impl Agent {
             purpose: plan.map(|p| p.purpose.clone()).unwrap_or_default(),
             limits: limits::text(&job.limits, true).join(" · "),
             until_ms: job.limits.until_ms,
+            changes,
         };
         self.board
             .lock()
@@ -959,6 +998,7 @@ impl Agent {
             time_ms: now_ms(),
             tool: tool.to_string(),
             proposal_id: proposal_id.to_string(),
+            changes: Vec::new(),
         }
     }
 
@@ -1009,6 +1049,7 @@ fn note(conversation_id: &str, asker: &str, kind: AgentEventKind, text: String) 
         time_ms: now_ms(),
         tool: String::new(),
         proposal_id: String::new(),
+        changes: Vec::new(),
     }
 }
 
@@ -1130,4 +1171,12 @@ fn cap(text: String) -> String {
         "{}\n(cut: {rest} more lines; narrow it with a filter)",
         &text[..cut]
     )
+}
+
+/// A proposal's requests as kept with its job, back as messages for the operator's client.
+fn decoded(changes: &[Vec<u8>]) -> Vec<ClientMessage> {
+    changes
+        .iter()
+        .filter_map(|b| ClientMessage::decode(b.as_slice()).ok())
+        .collect()
 }

@@ -87,6 +87,9 @@ pub enum State {
         proposal_id: String,
         text: String,
         until_ms: i64,
+        /// The requests it would send, each an encoded `ClientMessage`, for the operator's map.
+        #[serde(default)]
+        changes: Vec<Vec<u8>>,
     },
     Asking {
         call_id: String,

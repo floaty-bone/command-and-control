@@ -1231,6 +1231,13 @@ export declare type AgentJob = Message<"c2.v1alpha.AgentJob"> & {
    * @generated from field: int64 until_ms = 10;
    */
   untilMs: bigint;
+
+  /**
+   * With AGENT_JOB_STATE_DECIDING: the requests the proposal would send, to draw before it is decided.
+   *
+   * @generated from field: repeated c2.v1alpha.ClientMessage changes = 11;
+   */
+  changes: ClientMessage[];
 };
 
 /**
@@ -1285,6 +1292,13 @@ export declare type AgentEvent = Message<"c2.v1alpha.AgentEvent"> & {
    * @generated from field: string proposal_id = 7;
    */
   proposalId: string;
+
+  /**
+   * For a proposal: the requests it would send, for the client to draw before it is decided.
+   *
+   * @generated from field: repeated c2.v1alpha.ClientMessage changes = 8;
+   */
+  changes: ClientMessage[];
 };
 
 /**

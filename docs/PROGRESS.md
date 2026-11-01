@@ -104,7 +104,7 @@ reviewed before it is built. See [REWORK_PLAN.md](./plans/REWORK_PLAN.md).
 | - | ---- | ------ | ------ |
 | 1 | Orders for later, properly (item 8 step 5) | ✅ | `78dc0a3` |
 | 1b | Orders for later, a normal scheduler: the clock button opens Now/Later, a dd/mm/yyyy date, a 24 h time and an end; one line per order for later | ✅ | `4c20cbd` |
-| 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | designed, awaiting review | |
+| 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | ✅ | |
 | 3 | Mission command's open decisions (item 9 step 5) | designed, awaiting review | |
 | 4 | An order's own history (item 8 step 2) | designed, awaiting review | |
 | 5 | Rules that name who responds, and remember across a restart (item 8 step 6) | designed, awaiting review | |
@@ -122,7 +122,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | ---- | ---- | ------ | ------ |
 | 1 | The node judges orders | ✅ | `483bc44` |
 | 2 | `c2-agent`, looking only | ✅ | `89f31ae` |
-| 3 | Orders, approved as a plan | ✅ change by change; map preview to do | `72ba7a8` |
+| 3 | Orders, approved as a plan | ✅ change by change; previewed on the map (rework 2) | `72ba7a8` |
 | 4 | Outcomes over time | ✅ | `13230b7` |
 | 5 | Mission command | ✅ | `06ddeba` |
 | 6 | Qualifying models | designed, awaiting review | |

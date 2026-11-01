@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ClientMessage } from '../gen/c2/v1alpha/api_pb'
 import {
   AgentEventKind,
   AgentJobState,
@@ -9,7 +10,14 @@ import {
 } from '../gen/c2/v1alpha/api_pb'
 import type { NodeClient } from './nodeClient'
 
-export type AgentLine = Pick<AgentEvent, 'conversationId' | 'kind' | 'text' | 'tool' | 'proposalId'> & { time: number }
+export type AgentLine = Pick<AgentEvent, 'conversationId' | 'kind' | 'text' | 'tool' | 'proposalId' | 'changes'> & { time: number }
+
+/** A proposal waiting for this operator, with the requests it would send, to draw on the map. */
+export interface Pending {
+  conversationId: string
+  proposalId: string
+  changes: ClientMessage[]
+}
 
 export interface AgentState {
   /** Whether an agent serves the node, and its model. */
@@ -32,10 +40,12 @@ export interface AgentState {
   fresh: () => void
   /** The prompt speaks to this conversation next: to answer a job's question, or speak to one that waits. */
   open: (conversationId: string) => void
-  /** Approves or rejects one of the agent's proposals. */
-  decide: (proposal: { conversationId: string; proposalId: string }, approve: boolean) => void
+  /** Approves or rejects one of the agent's proposals; a rejection may say why. */
+  decide: (proposal: { conversationId: string; proposalId: string }, approve: boolean, note?: string) => void
   /** Proposals already decided: a later line says how. */
   decided: Set<string>
+  /** Proposals still waiting for a decision, from the log or from a job that has waited since before the page opened. */
+  pending: Pending[]
   /** Changes a running job's mode. */
   setJobMode: (conversationId: string, mode: AgentMode) => void
   /** The stop waiting for the operator to say what becomes of the orders: a job's id, or '*' for all of them. */
@@ -82,7 +92,7 @@ export function useAgent(client: NodeClient | null): AgentState {
       (e) =>
         setLines((all) => [
           ...all,
-          { conversationId: e.conversationId, kind: e.kind, text: e.text, tool: e.tool, proposalId: e.proposalId, time: Number(e.timeMs) },
+          { conversationId: e.conversationId, kind: e.kind, text: e.text, tool: e.tool, proposalId: e.proposalId, changes: e.changes, time: Number(e.timeMs) },
         ]),
       setPresence,
       (j) => setJobs(j?.jobs ?? []),
@@ -101,15 +111,15 @@ export function useAgent(client: NodeClient | null): AgentState {
         .catch((e: unknown) =>
           setLines((all) => [
             ...all,
-            { conversationId: to, kind: AgentEventKind.FAILED, text: e instanceof Error ? e.message : 'The ask failed', tool: '', proposalId: '', time: Date.now() },
+            { conversationId: to, kind: AgentEventKind.FAILED, text: e instanceof Error ? e.message : 'The ask failed', tool: '', proposalId: '', changes: [], time: Date.now() },
           ]),
         )
     },
     [client, conversationId, job, mode],
   )
   const decide = useCallback(
-    (p: { conversationId: string; proposalId: string }, approve: boolean) => {
-      client?.request({ case: 'agentDecide', value: { conversationId: p.conversationId, proposalId: p.proposalId, approve } }).catch(() => {})
+    (p: { conversationId: string; proposalId: string }, approve: boolean, note = '') => {
+      client?.request({ case: 'agentDecide', value: { conversationId: p.conversationId, proposalId: p.proposalId, approve, note } }).catch(() => {})
     },
     [client],
   )
@@ -136,7 +146,18 @@ export function useAgent(client: NodeClient | null): AgentState {
     },
     [client, stopping],
   )
-  const decided = new Set(lines.filter((l) => l.proposalId && l.kind !== AgentEventKind.PROPOSAL).map((l) => l.proposalId))
+  const decided = useMemo(
+    () => new Set(lines.filter((l) => l.proposalId && l.kind !== AgentEventKind.PROPOSAL).map((l) => l.proposalId)),
+    [lines],
+  )
+  const pending = useMemo(() => {
+    const open = new Map<string, Pending>()
+    for (const l of lines) if (l.kind === AgentEventKind.PROPOSAL && !decided.has(l.proposalId)) open.set(l.proposalId, l)
+    for (const j of jobs) if (j.state === AgentJobState.DECIDING && !decided.has(j.proposalId) && !open.has(j.proposalId)) open.set(j.proposalId, j)
+    // A job that has moved on has left its proposal behind, whatever the log missed.
+    const live = new Set(jobs.filter((j) => j.state === AgentJobState.DECIDING).map((j) => j.proposalId))
+    return [...open.values()].filter((p) => live.has(p.proposalId) || !jobs.some((j) => j.conversationId === p.conversationId))
+  }, [lines, jobs, decided])
   const last = lines.findLast((l) => l.conversationId === conversationId)
   // A job says what it is doing; without one, the last line does.
   const working = job ? job.state === AgentJobState.WORKING : !!last && !ENDS.includes(last.kind) && !IDLE.includes(last.kind)
@@ -154,6 +175,7 @@ export function useAgent(client: NodeClient | null): AgentState {
     open: setConversationId,
     decide,
     decided,
+    pending,
     setJobMode,
     stopping: jobs.length ? stopping : null,
     askStop: setStopping,

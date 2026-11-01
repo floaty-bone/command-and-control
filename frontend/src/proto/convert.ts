@@ -75,7 +75,7 @@ export const SIM_NODE = 'sim'
 const EXPIRY_S = 5 * 60
 
 const toTime = (s: number): Timestamp => timestampFromMs(epochMs + s * 1000)
-const fromTime = (t: Timestamp | undefined) => (t ? (timestampMs(t) - epochMs) / 1000 : 0)
+export const fromTime = (t: Timestamp | undefined) => (t ? (timestampMs(t) - epochMs) / 1000 : 0)
 const toHlc = (s: number, nodeId = SIM_NODE): Hlc =>
   create(HlcSchema, { physicalMs: BigInt(Math.round(epochMs + s * 1000)), logical: 0, nodeId })
 const fromHlc = (h: Hlc | undefined) => (h ? (Number(h.physicalMs) - epochMs) / 1000 : 0)
@@ -515,7 +515,7 @@ export function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSch
   }
 }
 
-function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
+export function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
   const ll = (p: { latDeg: number; lonDeg: number } | undefined) => ({ lat: p?.latDeg ?? 0, lon: p?.lonDeg ?? 0 })
   switch (spec?.case) {
     case 'moveTo':

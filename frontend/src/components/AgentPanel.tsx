@@ -12,6 +12,10 @@ interface Props {
   onSelect: (id: string) => void
   /** Changes when the prompt should take the keyboard (the shortcut, or opening the panel). */
   focusKey: number
+  /** The proposal pointed at, to brighten on the map; null when none. */
+  onPoint: (proposalId: string | null) => void
+  /** Brings a proposal's preview into view. */
+  onFrame: (proposalId: string) => void
 }
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -21,7 +25,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-dig
  * prompt at the foot. A question is the brightest line, the answer reads as text, the steps on the way
  * stay quiet underneath.
  */
-export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) {
+export default function AgentPanel({ agent, names, onSelect, focusKey, onPoint, onFrame }: Props) {
   const [draft, setDraft] = useState('')
   const log = useRef<HTMLDivElement>(null)
   const prompt = useRef<HTMLInputElement>(null)
@@ -80,7 +84,9 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
               // A proposal already in the log is decided there; one from before the page opened, here.
               decideHere={j.state === AgentJobState.DECIDING && !shown.has(j.proposalId) && !agent.decided.has(j.proposalId)}
               onOpen={() => (agent.open(j.conversationId), prompt.current?.focus())}
-              onDecide={(approve) => agent.decide(j, approve)}
+              onDecide={(approve, note) => agent.decide(j, approve, note)}
+              onPoint={onPoint}
+              onFrame={onFrame}
               onMode={(m) => agent.setJobMode(j.conversationId, m)}
               onStop={() => agent.askStop(j.conversationId)}
               linked={linked}
@@ -103,19 +109,16 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
                   </div>
                 )}
                 {l.kind === AgentEventKind.PROPOSAL && (
-                  <div className="agent__proposal">
-                    <span className="agent__proposal-text">{linked(l.text)}</span>
-                    {!agent.decided.has(l.proposalId) && (
-                      <span className="agent__proposal-actions">
-                        <button className="agent__decide agent__decide--yes" onClick={() => agent.decide(l, true)}>
-                          Approve
-                        </button>
-                        <button className="agent__decide" onClick={() => agent.decide(l, false)}>
-                          Reject
-                        </button>
-                      </span>
-                    )}
-                  </div>
+                  <Proposal
+                    className="agent__proposal"
+                    id={l.proposalId}
+                    text={linked(l.text)}
+                    open={!agent.decided.has(l.proposalId)}
+                    drawn={l.changes.length > 0}
+                    onDecide={(approve, note) => agent.decide(l, approve, note)}
+                    onPoint={onPoint}
+                    onFrame={onFrame}
+                  />
                 )}
                 {l.kind === AgentEventKind.STEP && l.proposalId && <div className="agent__outcome">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.STEP && !l.proposalId && <div className="agent__step">{l.text}</div>}
@@ -175,6 +178,8 @@ function Job({
   decideHere,
   onOpen,
   onDecide,
+  onPoint,
+  onFrame,
   onMode,
   onStop,
   linked,
@@ -183,7 +188,9 @@ function Job({
   current: boolean
   decideHere: boolean
   onOpen: () => void
-  onDecide: (approve: boolean) => void
+  onDecide: (approve: boolean, note?: string) => void
+  onPoint: (proposalId: string | null) => void
+  onFrame: (proposalId: string) => void
   onMode: (mode: AgentMode) => void
   onStop: () => void
   linked: (text: string) => ReactNode
@@ -214,21 +221,108 @@ function Job({
         </button>
       </div>
       {bounds && <div className="agent__job-limits">{linked(bounds)}</div>}
-      <div className="agent__job-state">
-        <span className="agent__job-text">
-          {STATE[job.state]} {job.text && linked(job.text)}
-        </span>
-        {decideHere && (
-          <span className="agent__proposal-actions">
-            <button className="agent__decide agent__decide--yes" onClick={() => onDecide(true)}>
-              Approve
-            </button>
-            <button className="agent__decide" onClick={() => onDecide(false)}>
-              Reject
-            </button>
+      {decideHere ? (
+        <Proposal
+          className="agent__job-state"
+          id={job.proposalId}
+          text={
+            <>
+              {STATE[job.state]} {linked(job.text)}
+            </>
+          }
+          open
+          drawn={job.changes.length > 0}
+          onDecide={onDecide}
+          onPoint={onPoint}
+          onFrame={onFrame}
+        />
+      ) : (
+        <div className="agent__job-state">
+          <span className="agent__job-text">
+            {STATE[job.state]} {job.text && linked(job.text)}
           </span>
-        )}
-      </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A change the agent puts to the operator: its sentence, then Approve and Reject while it is open.
+ * Pointing at it brightens its preview on the map, and a click on the sentence brings that into view.
+ * Reject asks why, in place: Enter sends it (empty is fine), Esc leaves the proposal undecided.
+ */
+function Proposal({
+  className,
+  id,
+  text,
+  open,
+  drawn,
+  onDecide,
+  onPoint,
+  onFrame,
+}: {
+  className: string
+  id: string
+  text: ReactNode
+  open: boolean
+  /** It has something on the map to bring into view. */
+  drawn: boolean
+  onDecide: (approve: boolean, note?: string) => void
+  onPoint: (proposalId: string | null) => void
+  onFrame: (proposalId: string) => void
+}) {
+  const [why, setWhy] = useState<string | null>(null)
+  useEffect(() => () => onPoint(null), [onPoint])
+  return (
+    <div className={className} onMouseEnter={() => open && onPoint(id)} onMouseLeave={() => onPoint(null)}>
+      {drawn && open ? (
+        <span
+          className="agent__proposal-text agent__proposal-text--drawn"
+          title="Show it on the map"
+          // A name in it selects that thing instead.
+          onClick={(e) => !(e.target as Element).closest('.agent__name') && onFrame(id)}
+        >
+          {text}
+        </span>
+      ) : (
+        <span className="agent__proposal-text">{text}</span>
+      )}
+      {open && why === null && (
+        <span className="agent__proposal-actions">
+          <button className="agent__decide agent__decide--yes" onClick={() => onDecide(true)}>
+            Approve
+          </button>
+          <button className="agent__decide" onClick={() => setWhy('')}>
+            Reject
+          </button>
+        </span>
+      )}
+      {open && why !== null && (
+        <form
+          className="agent__why"
+          onSubmit={(e) => {
+            e.preventDefault()
+            onDecide(false, why.trim())
+            setWhy(null)
+          }}
+        >
+          <input
+            className="field agent__why-field"
+            autoFocus
+            value={why}
+            placeholder="Why not? (optional)"
+            aria-label="Why not"
+            spellCheck={false}
+            onChange={(e) => setWhy(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return
+              e.stopPropagation()
+              setWhy(null)
+            }}
+          />
+        </form>
+      )}
     </div>
   )
 }

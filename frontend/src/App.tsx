@@ -14,7 +14,8 @@ import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
 import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
-import { addZone, contains, renameZone, setZoneKind, zoneCenter, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
+import { addZone, contains, outline, renameZone, setZoneKind, zoneCenter, type LatLon, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
+import { previewOf } from './data/preview'
 import { useWhoCan } from './lib/useWhoCan'
 import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
@@ -264,6 +265,37 @@ export default function App() {
   // The agent: Ctrl+K (⌘K) from anywhere opens its panel with the prompt taking the keyboard.
   const agent = useAgent(client)
   const [agentFocus, setAgentFocus] = useState(0)
+  // The agent's proposals waiting for a decision, drawn on the map until decided (REWORK_PLAN 3.1).
+  const [pointedProposal, setPointedProposal] = useState<string | null>(null)
+  const previews = useMemo(
+    () =>
+      agent.pending.map((p) => ({
+        preview: previewOf(p.proposalId, p.changes, { assets, tracks: sensed, zones, teams, tasks }, time),
+        bright: p.proposalId === pointedProposal,
+      })),
+    [agent.pending, assets, sensed, zones, teams, tasks, time, pointedProposal],
+  )
+  const frameProposal = useCallback(
+    (id: string) => {
+      const preview = previews.find((p) => p.preview.id === id)?.preview
+      if (!preview) return
+      // Where each thing it names is: a zone's outline, an asset's or track's position.
+      const where = (id: string): LatLon[] => {
+        const zone = zones.find((z) => z.id === id)
+        if (zone) return outline(zone, 200)
+        const x = assets.find((a) => a.id === id) ?? sensed.find((t) => t.id === id)
+        return x ? [{ lat: x.lat, lon: x.lon }] : []
+      }
+      const ring = (center: LatLon, radiusM: number) => outline({ id: '', name: '', kind: 'watch', shape: { circle: { center, radiusM } } }, 200)
+      map.current?.frame([
+        ...preview.zones.flatMap((z) => outline(z, 200)),
+        ...preview.legs.flatMap((l) => [l.to, ...where(l.assetId)]),
+        ...preview.rings.flatMap((r) => [...ring(r.center, r.radiusM), ...where(r.assetId)]),
+        ...preview.marks.flatMap(where),
+      ])
+    },
+    [previews, assets, sensed, zones],
+  )
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey)) return
@@ -642,6 +674,7 @@ export default function App() {
             selectedId={selectedId}
             selectedGroup={selectedTeam?.memberIds ?? null}
             trail={mapTrail}
+            previews={previews}
             onSelect={select}
             onContextMenu={openMapMenu}
             onHover={onHover}
@@ -710,6 +743,8 @@ export default function App() {
             onQuery={(q) => setQueries((all) => ({ ...all, [railTab]: q }))}
             agent={agent}
             agentFocus={agentFocus}
+            onPointProposal={setPointedProposal}
+            onFrameProposal={frameProposal}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>

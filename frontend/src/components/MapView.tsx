@@ -45,6 +45,7 @@ import {
   PolylineMaterialAppearance,
   Primitive,
   PolylineDashMaterialProperty,
+  CallbackProperty,
   Rectangle,
   SceneTransforms,
   ScreenSpaceEventHandler,
@@ -64,6 +65,7 @@ import { isStale, type Track } from '../data/tracks'
 import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
 import { advance, metresBetween } from '../data/geo'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
+import type { Preview } from '../data/preview'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle } from '../map/basemap'
@@ -96,6 +98,8 @@ export interface MapHandle {
   zoomIn: () => void
   zoomOut: () => void
   reset: () => void
+  /** Brings these points into view, at the same pitch and bearing as a fly-to. */
+  frame: (points: LatLon[]) => void
 }
 
 interface Props {
@@ -128,6 +132,8 @@ interface Props {
   mapStyle: MapStyle
   /** Where the selected asset or track has been, drawn faintly under it; null for none. */
   trail?: MapTrail | null
+  /** The agent's proposals waiting for a decision, drawn dashed; `bright` the one pointed at. */
+  previews?: { preview: Preview; bright: boolean }[]
   ref?: Ref<MapHandle>
 }
 
@@ -143,6 +149,7 @@ export interface MapTrail {
 const TRAIL_LIFT_M = 8
 // Kept out of the literal: Cesium honours it on polylines, but its typings don't list it there.
 const NO_DEPTH_TEST = { disableDepthTestDistance: Number.POSITIVE_INFINITY }
+const NO_PREVIEWS: { preview: Preview; bright: boolean }[] = []
 
 // High Atlas, around Imlil (south of Marrakech, Morocco).
 const HOME = Rectangle.fromDegrees(-8.2, 30.85, -7.6, 31.25)
@@ -245,6 +252,7 @@ export default function MapView({
   onCancelDraw,
   mapStyle,
   trail = null,
+  previews = NO_PREVIEWS,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -265,19 +273,19 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
+  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
   // `onSelect` must always be current. Without this guard each of those renders re-synced every
   // entity and requested a full globe render for a
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
-  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null } | null>(null)
+  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; previews: Props['previews'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
+    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
     const was = synced.current
-    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId) return
-    synced.current = { assets, tasks, tracks, zones, selectedId }
+    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.previews === previews) return
+    synced.current = { assets, tasks, tracks, zones, selectedId, previews }
     // The fleet moved or the selection changed: only the marker layer needs redrawing. Heights
     // first, so the redraw places markers on this tick's terrain rather than the last one's.
     syncAltitude.current?.()
@@ -288,6 +296,15 @@ export default function MapView({
     zoomIn: () => viewerRef.current?.camera.zoomIn(viewerRef.current.camera.positionCartographic.height * 0.4),
     zoomOut: () => viewerRef.current?.camera.zoomOut(viewerRef.current.camera.positionCartographic.height * 0.6),
     reset: () => viewerRef.current?.camera.flyTo({ ...HOME_VIEW, duration: 1.2 }),
+    frame: (points) => {
+      const viewer = viewerRef.current
+      if (!viewer || !points.length) return
+      const sphere = BoundingSphere.fromPoints(points.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, 3300 * EXAGGERATION)))
+      viewer.camera.flyToBoundingSphere(sphere, {
+        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(6_000, sphere.radius * 3)),
+        duration: 1.2,
+      })
+    },
   }))
 
   useEffect(() => {
@@ -1134,6 +1151,119 @@ export default function MapView({
       }
       return changed
     }
+    // --- Proposals -------------------------------------------------------------
+    // What the agent proposes, drawn until the operator decides (REWORK_PLAN 3.1): dashed, so it
+    // reads as not yet real, at half strength, and full strength for the one being pointed at.
+    // Zones as their outline, orders as a leg from each asset to where it would go (an orbit as its
+    // ring), and what it names without moving ringed where it stands.
+    const PREVIEW_LINE = Color.fromCssColorString('#f5f5f7')
+    const MARK_M = 300 // true metres round a marked asset or track
+    // A leg starts at an asset that may be moving: it follows it through a callback, read each frame,
+    // since a polyline whose positions are replaced every tick is rebuilt every tick and never shows.
+    // Everything else is fixed, and rewritten only when it actually changes (the terrain refining).
+    type Drawn = { line: Cartesian3[]; width: number; follows?: boolean } | { at: Cartesian3; text: string }
+    const previewEntities = new Map<
+      string,
+      { entities: Entity[]; parts: Drawn[]; follow: { line: Cartesian3[] }[]; shape: string; signature: string }
+    >()
+    const samePoints = (a: Cartesian3[], b: Cartesian3[]) => a.length === b.length && a.every((p, i) => Cartesian3.equals(p, b[i]))
+    const syncPreviews = () => {
+      const seen = new Set<string>()
+      let changed = false
+      const { previews: shown, assets: fleet, tracks: contacts, zones: drawn } = live.current
+      const ground = drawHeight(3300)
+      const lifted = (p: LatLon) => Cartesian3.fromDegrees(p.lon, p.lat, (groundAt(p.lat, p.lon) ?? ground) + drawHeight(ZONE_LIFT_M))
+      const circle = (c: LatLon, radiusM: number, steps: number) =>
+        Array.from({ length: steps + 1 }, (_, i) => advance(c.lat, c.lon, ((i % steps) * 360) / steps, radiusM))
+      const at = (id: string) => fleet.find((a) => a.id === id) ?? contacts.find((t) => t.id === id)
+      const from = (assetId: string) => {
+        const asset = fleet.find((a) => a.id === assetId)
+        return asset ? Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset)) : null
+      }
+      for (const { preview, bright } of shown) {
+        seen.add(preview.id)
+        const moving = [...preview.legs, ...preview.rings].map((l) => l.assetId).concat(preview.marks).map((id) => {
+          const x = at(id)
+          return x ? `${x.lat} ${x.lon}` : ''
+        })
+        const signature = `${bright} ${terrainEpoch} ${moving.join(',')}`
+        const existing = previewEntities.get(preview.id)
+        if (existing?.signature === signature) continue
+        // What it draws, in order: a moving asset moves the lines that start at it, nothing else.
+        const parts: Drawn[] = []
+        for (const zone of preview.zones) {
+          const points = outline(zone, 40, ZONE_MAX_POINTS)
+          const line = points.map(lifted)
+          const top = points.reduce((best, p, i) => (p.lat > points[best].lat ? i : best), 0)
+          parts.push({ line, width: 1.5 }, { at: line[top], text: `${zone.name} · proposed` })
+        }
+        for (const leg of preview.legs) {
+          const start = from(leg.assetId)
+          if (!start) continue
+          const head = lifted(leg.to)
+          parts.push({ line: [start, head], width: 1.5, follows: true }, { at: head, text: leg.label })
+        }
+        for (const r of preview.rings) {
+          const ring = circle(r.center, r.radiusM, 72).map(lifted)
+          parts.push({ line: ring, width: 1.5 }, { at: ring[0], text: r.label })
+          const start = from(r.assetId)
+          if (start) parts.push({ line: [start, ring[0]], width: 1, follows: true })
+        }
+        for (const id of preview.marks) {
+          const zone = drawn.find((z) => z.id === id)
+          if (zone) {
+            parts.push({ line: outline(zone, 40, ZONE_MAX_POINTS).map(lifted), width: 2 })
+            continue
+          }
+          const x = at(id)
+          if (!x) continue
+          const asset = fleet.find((a) => a.id === id)
+          const h = asset ? heightOf(asset) : (groundAt(x.lat, x.lon) ?? ground) + drawHeight(ZONE_LIFT_M)
+          parts.push({ line: circle(x, MARK_M, 36).map((p) => Cartesian3.fromDegrees(p.lon, p.lat, h)), width: 1.5 })
+        }
+        changed = true
+        const shape = `${bright} ${parts.map((d) => ('line' in d ? `l${d.width}` : `t${d.text}`)).join(' ')}`
+        if (existing?.shape === shape) {
+          // The same drawing, moved: positions are written in place, so the lines never blink out
+          // while Cesium builds new ones.
+          parts.forEach((d, i) => {
+            const e = existing.entities[i]
+            const was = existing.parts[i]
+            if ('line' in d && d.follows) existing.follow[i].line = d.line
+            else if ('line' in d && 'line' in was && !samePoints(d.line, was.line) && e.polyline) e.polyline.positions = d.line as never
+            else if ('at' in d && 'at' in was && !Cartesian3.equals(d.at, was.at)) e.position = d.at as never
+          })
+          existing.parts = parts
+          existing.signature = signature
+          continue
+        }
+        if (existing) for (const e of existing.entities) viewer.entities.remove(e)
+        const color = PREVIEW_LINE.withAlpha(bright ? 0.95 : 0.5)
+        const follow = parts.map((d) => ({ line: 'line' in d ? d.line : [] }))
+        const entities = parts.map((d, i) =>
+          'line' in d
+            ? viewer.entities.add({
+                polyline: {
+                  positions: d.follows ? new CallbackProperty(() => follow[i].line, false) : d.line,
+                  width: d.width,
+                  arcType: ArcType.NONE,
+                  material: new PolylineDashMaterialProperty({ color, dashLength: 10 }),
+                  ...NO_DEPTH_TEST,
+                },
+              })
+            : viewer.entities.add({ position: d.at, label: { text: d.text, ...tag(color) } }),
+        )
+        previewEntities.set(preview.id, { entities, parts, follow, shape, signature })
+      }
+      for (const [id, p] of previewEntities) {
+        if (seen.has(id)) continue
+        for (const e of p.entities) viewer.entities.remove(e)
+        previewEntities.delete(id)
+        changed = true
+      }
+      return changed
+    }
+
     GroundPrimitive.initializeTerrainHeights().then(() => {
       if (viewer.isDestroyed()) return
       groundReady = true
@@ -1599,6 +1729,7 @@ export default function MapView({
     syncTrajectory()
     syncTasks()
     syncZones()
+    syncPreviews()
     syncLabels()
     scene.requestRender()
 
@@ -1608,9 +1739,10 @@ export default function MapView({
       // any order actually changed, so its identity says nothing about whether a redraw is due.
       const tasksChanged = syncTasks()
       const zonesChanged = syncZones()
+      const previewsChanged = syncPreviews()
       // Nothing moved, no order or zone changed and nothing left the fleet: leave the frame as it is.
       const labelsChanged = syncLabels()
-      if (!dirty.size && !tasksChanged && !zonesChanged && !labelsChanged && trajectorySettled && bodies.size === live.current.assets.length) return
+      if (!dirty.size && !tasksChanged && !zonesChanged && !previewsChanged && !labelsChanged && trajectorySettled && bodies.size === live.current.assets.length) return
       syncBodies()
       syncAltitudePoles()
       syncTrajectory()

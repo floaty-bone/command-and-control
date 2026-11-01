@@ -606,3 +606,37 @@ sort and folded groups. Not kept: the selection, anything on the map. Headless C
 layout.
 
 No open choices.
+
+### Decided with the user (2026-11-01)
+
+Every recommended choice in section 3: proposals drawn dashed at half strength; Reject always opens the reason
+field; *On its own* proposes limits first; narrowing limits leaves orders already given; a click on an order opens
+the order; finished orders kept an hour; a named responder that can't go falls back to the nearest; rules give
+Investigate only; the program writes a long job's summary.
+
+### 3.1 as built ✅
+
+- **The proposal carries its changes.** `AgentEvent.changes` and `AgentJob.changes` (`repeated ClientMessage`) hold
+  the requests a proposal would send; the agent keeps them, encoded, with the job's decision state, so a page
+  opened mid-decision, or an agent restarted mid-decision, still has them.
+- **The map draws them** (`data/preview.ts` turns the requests into outlines, legs, rings and marks; MapView's
+  proposal layer draws them): dashed, white at half strength, full strength while the proposal is pointed at in
+  the panel. A zone as its outline labelled "NAME · proposed"; an order as a leg from each asset (a team's members
+  each) to where it would go, a search to its zone's centre with the zone marked, an orbit as its ring with a
+  leg to it, a time in the label when it is for later; anything else rings what it names. A click on the
+  sentence brings the whole preview into view; a click on a name in it still selects that thing. The preview
+  goes as the proposal is decided, withdrawn or times out.
+- **Reject asks why, in place**: the two buttons become "Why not? (optional)"; Enter sends it with the note, Esc
+  leaves the proposal open. The log reads "Rejected: too close to the road", and the model is told the reason.
+
+**Found while verifying, and fixed:** a leg or ring from an asset that was moving never showed: its positions
+were replaced every tick, and Cesium rebuilds a polyline's geometry asynchronously, so it was never finished
+before being replaced again. A leg now follows its asset through a callback read each frame, and fixed lines are
+rewritten only when they change.
+
+**Verified:** agent tests 15; `sim:agent` 16/16 against a test mesh, its zone proposal now carrying the zone it
+would draw. In headless Chrome against the test mesh with a scripted agent: a keep-out zone proposed and drawn
+dashed, brightened while pointed at and framed by a click; Reject opened the field, Esc left it open, "too close to
+the road" and Enter rejected it and the agent answered "The operator rejected it: too close to the road"; "Send
+DELTA-4 to CHARLIE-3" drawn as a leg, approved and given; BRAVO-2's orbit of DELTA-4 drawn as its ring and a leg
+from BRAVO-2 while it flew, bright and dim, gone once approved.

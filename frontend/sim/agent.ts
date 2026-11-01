@@ -180,13 +180,17 @@ async function main() {
     await make
     const p1 = await proposal(from)
     console.log(`     proposed: ${p1.text}`)
+    // It carries the zone it would draw, for the operator's map.
+    const drawn = p1.changes.find((c) => c.body.case === 'publishEntity')?.body.value
+    if (!drawn || !('entity' in drawn) || drawn.entity?.aliases?.name !== 'AGENT-CHECK' || !drawn.entity.geoShape)
+      throw new Error('the proposal does not carry the zone it would draw')
     await sleep(1000)
     if (zoneNamed('AGENT-CHECK')) throw new Error('the zone was made before it was approved')
     await op.request({ case: 'agentDecide', value: { conversationId: first.id, proposalId: p1.proposalId, approve: true } })
     const zone = await until('the zone on the node', 10_000, () => zoneNamed('AGENT-CHECK'))
     const done = await until('its outcome', 10_000, () => heard.slice(from).find((e) => e.kind === AgentEventKind.STEP && e.proposalId === p1.proposalId))
     if (!done.text.startsWith('Done: Draw a keep-out zone AGENT-CHECK')) throw new Error(`outcome: ${done.text}`)
-    pass(`proposed, made only once approved, and said done: ${zone.aliases?.name}`)
+    pass(`proposed with its shape to draw, made only once approved, and said done: ${zone.aliases?.name}`)
 
     from = heard.length
     await op.request({ case: 'agentAsk', value: { conversationId: first.id, text: 'Actually, delete it.' } })
