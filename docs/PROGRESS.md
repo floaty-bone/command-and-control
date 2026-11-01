@@ -96,7 +96,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | The node judges orders | ✅ | |
+| 1 | The node judges orders | ✅ | `483bc44` |
 | 2 | `c2-agent`, looking only | | |
 | 3 | Orders, approved as a plan | | |
 | 4 | Outcomes over time | | |
