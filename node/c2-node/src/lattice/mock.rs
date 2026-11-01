@@ -173,7 +173,12 @@ impl Mock {
             let gone: Vec<String> = m
                 .entities
                 .iter()
-                .filter(|(_, e)| e["expiryTime"].as_str().and_then(parse_iso).is_some_and(|t| t <= now))
+                .filter(|(_, e)| {
+                    e["expiryTime"]
+                        .as_str()
+                        .and_then(parse_iso)
+                        .is_some_and(|t| t <= now)
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in &gone {
@@ -190,15 +195,41 @@ impl Mock {
 
     async fn move_own(self) {
         let own = [
-            ("mock-1", "RAVEN-7", "UAV", "DISPOSITION_SUSPICIOUS", "ENVIRONMENT_AIR", 0.006, 2400.0),
-            ("mock-2", "BOXER-2", "Vehicle", "DISPOSITION_UNKNOWN", "ENVIRONMENT_LAND", 0.009, 0.0),
-            ("mock-3", "MULE-4", "Car", "DISPOSITION_NEUTRAL", "ENVIRONMENT_LAND", 0.012, 0.0),
+            (
+                "mock-1",
+                "RAVEN-7",
+                "UAV",
+                "DISPOSITION_SUSPICIOUS",
+                "ENVIRONMENT_AIR",
+                0.006,
+                2400.0,
+            ),
+            (
+                "mock-2",
+                "BOXER-2",
+                "Vehicle",
+                "DISPOSITION_UNKNOWN",
+                "ENVIRONMENT_LAND",
+                0.009,
+                0.0,
+            ),
+            (
+                "mock-3",
+                "MULE-4",
+                "Car",
+                "DISPOSITION_NEUTRAL",
+                "ENVIRONMENT_LAND",
+                0.012,
+                0.0,
+            ),
         ];
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         for step in 0u32.. {
             tick.tick().await;
             let now = Node::now_ms();
-            for (i, (id, name, platform, disposition, environment, r, alt)) in own.iter().enumerate() {
+            for (i, (id, name, platform, disposition, environment, r, alt)) in
+                own.iter().enumerate()
+            {
                 let a = f64::from(step) * 0.02 + i as f64 * 2.1;
                 let lat = CENTER.0 + r * a.cos();
                 let lon = CENTER.1 + r * 1.17 * a.sin();
@@ -256,7 +287,10 @@ impl Inner {
 type Reply = (StatusCode, Json<Value>);
 
 fn refused() -> Reply {
-    (StatusCode::UNAUTHORIZED, Json(json!({ "message": "unauthorized" })))
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "message": "unauthorized" })),
+    )
 }
 
 async fn put_entity(State(mock): State<Mock>, headers: HeaderMap, Json(e): Json<Value>) -> Reply {
@@ -264,7 +298,10 @@ async fn put_entity(State(mock): State<Mock>, headers: HeaderMap, Json(e): Json<
         return refused();
     }
     if e["entityId"].as_str().is_none_or(str::is_empty) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "message": "entityId is required" })));
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "entityId is required" })),
+        );
     }
     mock.publish(e.clone());
     (StatusCode::OK, Json(e))
@@ -280,14 +317,26 @@ async fn put_override(
         return refused();
     }
     if field != "mil_view.disposition" {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "message": "not overridable here" })));
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "not overridable here" })),
+        );
     }
     let Some(d) = body["entity"]["milView"]["disposition"].as_str() else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "message": "no disposition" })));
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "no disposition" })),
+        );
     };
     match mock.override_disposition(&id, d, &body["provenance"]) {
-        true => (StatusCode::OK, Json(json!({ "status": "OVERRIDE_STATUS_APPLIED" }))),
-        false => (StatusCode::NOT_FOUND, Json(json!({ "message": "no such entity" }))),
+        true => (
+            StatusCode::OK,
+            Json(json!({ "status": "OVERRIDE_STATUS_APPLIED" })),
+        ),
+        false => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": "no such entity" })),
+        ),
     }
 }
 
@@ -326,10 +375,17 @@ async fn events(State(mock): State<Mock>, headers: HeaderMap, Json(body): Json<V
                     .map(|e| json!({ "eventType": "EVENT_TYPE_PREEXISTING", "time": now, "entity": e }))
                     .collect();
                 let token = format!("{}:{}", m.epoch, m.seq);
-                return (StatusCode::OK, Json(json!({ "sessionToken": token, "entityEvents": all })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "sessionToken": token, "entityEvents": all })),
+                );
             };
-            let next: Vec<&(u64, &str, Value)> =
-                m.log.iter().filter(|(seq, _, _)| *seq > after).take(batch).collect();
+            let next: Vec<&(u64, &str, Value)> = m
+                .log
+                .iter()
+                .filter(|(seq, _, _)| *seq > after)
+                .take(batch)
+                .collect();
             if !next.is_empty() || tokio::time::Instant::now() >= deadline {
                 let last = next.last().map_or(after, |(seq, _, _)| *seq);
                 let now = iso(Node::now_ms());
@@ -338,7 +394,10 @@ async fn events(State(mock): State<Mock>, headers: HeaderMap, Json(body): Json<V
                     .map(|(_, kind, e)| json!({ "eventType": kind, "time": now, "entity": e }))
                     .collect();
                 let token = format!("{}:{last}", m.epoch);
-                return (StatusCode::OK, Json(json!({ "sessionToken": token, "entityEvents": events })));
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "sessionToken": token, "entityEvents": events })),
+                );
             }
         }
         let _ = tokio::time::timeout_at(deadline, changed).await;

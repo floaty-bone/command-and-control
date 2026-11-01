@@ -112,7 +112,7 @@ interface Props {
   selectedGroup?: string[] | null
   onSelect: (id: string | null) => void
   /** Right-click: the id under the pointer (or null) and where it was, in window pixels. */
-  onContextMenu?: (id: string | null, x: number, y: number) => void
+  onContextMenu?: (id: string | null, x: number, y: number, ground: { lat: number; lon: number } | null) => void
   /** The asset or track under the pointer changed (null when it left), with where, in window pixels. */
   onHover?: (id: string | null, x: number, y: number) => void
   /** While true a click picks an objective on the ground instead of selecting an asset. */
@@ -1685,7 +1685,16 @@ export default function MapView({
     handler.setInputAction((e: ScreenSpaceEventHandler.PositionedEvent) => {
       if (live.current.drawing || live.current.picking) return
       const box = scene.canvas.getBoundingClientRect()
-      live.current.onContextMenu?.(pickAt(e.position), box.left + e.position.x, box.top + e.position.y)
+      const id = pickAt(e.position)
+      // The ground under the pointer too: the menu offers to make things there.
+      let ground: { lat: number; lon: number } | null = null
+      const ray = camera.getPickRay(e.position)
+      const hit = ray && groundPick(scene, ray, groundAt)
+      if (hit) {
+        const c = Cartographic.fromCartesian(hit)
+        ground = { lat: CesiumMath.toDegrees(c.latitude), lon: CesiumMath.toDegrees(c.longitude) }
+      }
+      live.current.onContextMenu?.(id, box.left + e.position.x, box.top + e.position.y, ground)
     }, ScreenSpaceEventType.RIGHT_CLICK)
     // Picking tests terrain triangles on the main thread; skip it while the camera moves
     // (a drag keeps the same ground point under the cursor anyway).

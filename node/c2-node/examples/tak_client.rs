@@ -91,20 +91,28 @@ fn main() -> std::io::Result<()> {
         let a = f64::from(step) * 0.05;
         let (lat, lon) = (CENTER.0 + 0.004 * a.cos(), CENTER.1 + 0.005 * a.sin());
         let course = (90.0 - a.to_degrees()).rem_euclid(360.0);
-        socket.write_all(event("ANDROID-viper", "a-f-G-U-C", lat, lon, "VIPER", course).as_bytes())?;
+        socket
+            .write_all(event("ANDROID-viper", "a-f-G-U-C", lat, lon, "VIPER", course).as_bytes())?;
         println!("VIPER at {lat:.5}, {lon:.5}");
 
         if !marked && started.elapsed() >= Duration::from_secs(6) {
             let heard = heard.lock().unwrap();
             let target = heard.iter().find(|e| match &named {
                 Some(uid) => attr(e, "uid") == uid,
-                None => !["a-f-", "a-h-"].iter().any(|p| attr(e, "type").starts_with(p)),
+                None => !["a-f-", "a-h-"]
+                    .iter()
+                    .any(|p| attr(e, "type").starts_with(p)),
             });
             if let Some(e) = target {
                 let (uid, kind) = (attr(e, "uid"), attr(e, "type"));
                 let hostile = format!("a-h-{}", kind.splitn(3, '-').nth(2).unwrap_or("G"));
-                let (lat, lon) = (attr(e, "lat").parse().unwrap_or(0.0), attr(e, "lon").parse().unwrap_or(0.0));
-                socket.write_all(event(uid, &hostile, lat, lon, attr(e, "callsign"), 0.0).as_bytes())?;
+                let (lat, lon) = (
+                    attr(e, "lat").parse().unwrap_or(0.0),
+                    attr(e, "lon").parse().unwrap_or(0.0),
+                );
+                socket.write_all(
+                    event(uid, &hostile, lat, lon, attr(e, "callsign"), 0.0).as_bytes(),
+                )?;
                 println!("marked {uid} ({}) {hostile}", attr(e, "callsign"));
                 marked = true;
             }

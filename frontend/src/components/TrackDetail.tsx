@@ -3,7 +3,7 @@ import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import FrameIcon from './FrameIcon'
 import Stills from './Stills'
-import { canEngage, canInvestigate } from '../data/tasks'
+import type { Candidate } from '../gen/c2/v1alpha/api_pb'
 import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
@@ -31,22 +31,19 @@ interface Props {
   onAcceptSuggestion: () => void
   /** Send this asset to investigate or engage the track. */
   onOrder: (type: 'investigate' | 'engage', assetId: string) => void
+  /** The assets the node says could investigate it, and engage it, nearest first. */
+  capable: { investigate: Candidate[]; engage: Candidate[] }
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
   // The suggestion has its own strip above; it isn't offered twice.
   const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
-  // The assets that could go and look, nearest first.
-  const nearest = (can: typeof canInvestigate) =>
-    assets
-      .filter((a) => can(a, t))
-      .map((a) => ({ a, m: metresBetween(a.lat, a.lon, t.lat, t.lon) }))
-      .sort((x, y) => x.m - y.m)
+  // The assets that could go and look, nearest first, as the node judges it: nothing is offered
+  // against a track believed to be ours.
   const sections = [
-    { type: 'investigate' as const, label: 'Investigate', capable: nearest(canInvestigate) },
-    // Nothing is offered against a track believed to be ours.
-    { type: 'engage' as const, label: 'Engage', capable: nearest(canEngage) },
+    { type: 'investigate' as const, label: 'Investigate', capable: capable.investigate },
+    { type: 'engage' as const, label: 'Engage', capable: capable.engage },
   ].filter((s) => s.capable.length)
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
 
@@ -166,10 +163,10 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
 
       {sections.map((s) => (
         <Section key={s.type} title={s.label}>
-          {s.capable.map(({ a, m }) => (
-            <button key={a.id} className="prop-pick" title={`${s.label} with ${a.callsign}`} onClick={() => onOrder(s.type, a.id)}>
-              {a.callsign}
-              <span className="prop-meta">{(m / 1000).toFixed(1)} km</span>
+          {s.capable.map((c) => (
+            <button key={c.assetId} className="prop-pick" title={`${s.label} with ${c.callsign}`} onClick={() => onOrder(s.type, c.assetId)}>
+              {c.callsign}
+              <span className="prop-meta">{(c.distanceM / 1000).toFixed(1)} km</span>
             </button>
           ))}
         </Section>

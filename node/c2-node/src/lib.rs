@@ -3,6 +3,7 @@ pub mod pb {
 }
 
 pub mod alerts;
+pub mod capable;
 pub mod cot;
 pub mod crash;
 pub mod db;
@@ -15,9 +16,11 @@ pub mod mesh;
 pub mod node;
 pub mod objects;
 pub mod pki;
+pub mod problems;
 pub mod rules;
 pub mod server;
 pub mod store;
 pub mod tasks;
+pub mod team_orders;
 pub mod teams;
 pub mod zones;

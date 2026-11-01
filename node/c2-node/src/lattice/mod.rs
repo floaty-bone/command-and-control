@@ -179,7 +179,9 @@ pub fn to_lattice(e: &Entity, node_id: &str, now_ms: i64) -> Value {
 /// A Lattice entity as one of ours, keeping its id, or None if it has no id. Whatever Lattice
 /// calls it, it comes in as a track: an asset is ours to run, and nothing of Lattice's is.
 pub fn from_lattice(v: &Value, now_ms: i64) -> Option<Entity> {
-    let id = v["entityId"].as_str().filter(|s| !s.is_empty() && s.len() <= 256)?;
+    let id = v["entityId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 256)?;
     let str_at = |path: &[&str]| {
         path.iter()
             .try_fold(v, |v, k| v.get(k))
@@ -266,7 +268,11 @@ pub fn their_override(v: &Value) -> Option<(Disposition, i64, String)> {
     let list = v["overrides"]["override"].as_array()?;
     list.iter()
         .filter(|o| o["fieldPath"] == DISPOSITION)
-        .filter(|o| o["status"].as_str().is_none_or(|s| s == "OVERRIDE_STATUS_APPLIED"))
+        .filter(|o| {
+            o["status"]
+                .as_str()
+                .is_none_or(|s| s == "OVERRIDE_STATUS_APPLIED")
+        })
         .filter_map(|o| {
             let by = o["provenance"]["integrationName"].as_str().unwrap_or("");
             if is_ours(by) {
@@ -280,7 +286,15 @@ pub fn their_override(v: &Value) -> Option<(Disposition, i64, String)> {
                 .as_str()
                 .or(v["milView"]["disposition"].as_str())
                 .and_then(Disposition::from_str_name)?;
-            Some((value, at, if by.is_empty() { "Lattice".into() } else { by.into() }))
+            Some((
+                value,
+                at,
+                if by.is_empty() {
+                    "Lattice".into()
+                } else {
+                    by.into()
+                },
+            ))
         })
         .max_by_key(|(_, at, _)| *at)
 }
@@ -307,7 +321,10 @@ fn our_override(e: &Entity) -> Option<(i64, String)> {
         .iter()
         .find(|o| o.field_path == DISPOSITION)?;
     let p = o.provenance.as_ref()?;
-    let at = p.source_update_time.as_ref().map_or(0, |t| t.physical_ms as i64);
+    let at = p
+        .source_update_time
+        .as_ref()
+        .map_or(0, |t| t.physical_ms as i64);
     Some((at, p.integration_name.clone()))
 }
 
@@ -332,7 +349,10 @@ struct Http {
 
 impl Http {
     fn new(cfg: &Config) -> Result<Http, String> {
-        let uri: Uri = cfg.url.parse().map_err(|e| format!("bad --lattice-url: {e}"))?;
+        let uri: Uri = cfg
+            .url
+            .parse()
+            .map_err(|e| format!("bad --lattice-url: {e}"))?;
         let secure = match uri.scheme_str() {
             Some("https") => true,
             Some("http") => false,
@@ -355,7 +375,10 @@ impl Http {
         });
         Ok(Http {
             tls,
-            authority: uri.authority().map(|a| a.to_string()).unwrap_or(host.clone()),
+            authority: uri
+                .authority()
+                .map(|a| a.to_string())
+                .unwrap_or(host.clone()),
             host,
             port,
             prefix: uri.path().trim_end_matches('/').to_string(),
@@ -405,8 +428,7 @@ impl Http {
                 .header(CONTENT_TYPE, "application/json")
                 .body(Full::new(Bytes::from(body.to_string())))
                 .map_err(|e| Failure::Other(e.to_string()))?;
-            let response = match tokio::time::timeout(timeout, sender.send_request(request)).await
-            {
+            let response = match tokio::time::timeout(timeout, sender.send_request(request)).await {
                 Err(_) => {
                     self.sender = None;
                     return Err(Failure::Other("timed out".into()));
@@ -491,7 +513,9 @@ pub async fn run(node: Arc<Node>, cfg: Config) {
         () = publish(node.clone(), out) => {}
         () = poll(node, inbound) => {}
     }
-    tracing::error!("Lattice refused the token (401); the adapter has stopped. Check LATTICE_TOKEN");
+    tracing::error!(
+        "Lattice refused the token (401); the adapter has stopped. Check LATTICE_TOKEN"
+    );
 }
 
 /// What goes out on the next flush.
@@ -571,7 +595,11 @@ fn take(outbox: &mut Outbox, sent: &mut HashMap<String, i64>, e: Entity, changed
     }
     let from_lattice = bridged(&e);
     let lattice_id = match from_lattice {
-        true => e.entity_id.strip_prefix(PREFIX).unwrap_or(&e.entity_id).to_string(),
+        true => e
+            .entity_id
+            .strip_prefix(PREFIX)
+            .unwrap_or(&e.entity_id)
+            .to_string(),
         false => e.entity_id.clone(),
     };
     if let Some((at, who)) = our_override(&e)
@@ -595,13 +623,20 @@ fn take(outbox: &mut Outbox, sent: &mut HashMap<String, i64>, e: Entity, changed
 async fn poll(node: Arc<Node>, mut http: Http) {
     let mut session = {
         let st = node.state.lock().await;
-        st.db.meta(SESSION_KEY).ok().flatten().and_then(|b| String::from_utf8(b).ok())
+        st.db
+            .meta(SESSION_KEY)
+            .ok()
+            .flatten()
+            .and_then(|b| String::from_utf8(b).ok())
     }
     .unwrap_or_default();
     let mut health = Health::default();
     loop {
         let body = json!({ "sessionToken": session, "batchSize": BATCH });
-        let reply = match http.call(Method::POST, "/api/v1/entities/events", &body, POLL_TIMEOUT).await {
+        let reply = match http
+            .call(Method::POST, "/api/v1/entities/events", &body, POLL_TIMEOUT)
+            .await
+        {
             Ok(reply) => reply,
             Err(Failure::Unauthorized) => return,
             Err(Failure::Other(why)) => {
@@ -611,7 +646,10 @@ async fn poll(node: Arc<Node>, mut http: Http) {
             }
         };
         health.ok("polling");
-        let events = reply["entityEvents"].as_array().cloned().unwrap_or_default();
+        let events = reply["entityEvents"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         for event in &events {
             receive(&node, event).await;
         }
@@ -638,7 +676,9 @@ async fn receive(node: &Node, event: &Value) {
     let Some(entity) = from_lattice(&event["entity"], now) else {
         return;
     };
-    let integration = event["entity"]["provenance"]["integrationName"].as_str().unwrap_or("");
+    let integration = event["entity"]["provenance"]["integrationName"]
+        .as_str()
+        .unwrap_or("");
     let id = match is_ours(integration) {
         true => entity.entity_id.clone(),
         false => format!("{PREFIX}{}", entity.entity_id),
@@ -647,7 +687,9 @@ async fn receive(node: &Node, event: &Value) {
         let owner = format!("{}/{INTEGRATION}", node.node_id);
         let gone = event["eventType"] == "EVENT_TYPE_DELETED" || !entity.is_live;
         let body = match gone {
-            true => Request::DeleteEntity(DeleteEntity { entity_id: id.clone() }),
+            true => Request::DeleteEntity(DeleteEntity {
+                entity_id: id.clone(),
+            }),
             false => Request::PublishEntity(PublishEntity {
                 entity: Some(Entity {
                     entity_id: id.clone(),
@@ -709,7 +751,9 @@ mod tests {
                 platform_type: PlatformType::Car as i32,
                 ..Default::default()
             }),
-            aliases: Some(Aliases { name: "TRK-001".into() }),
+            aliases: Some(Aliases {
+                name: "TRK-001".into(),
+            }),
             mil_view: Some(MilView {
                 disposition: Disposition::Hostile as i32,
                 environment: Environment::Land as i32,
@@ -740,7 +784,10 @@ mod tests {
         assert_eq!(v["ontology"]["platformType"], "Car");
         assert_eq!(v["milView"]["disposition"], "DISPOSITION_HOSTILE");
         assert_eq!(v["location"]["position"]["latitudeDegrees"], 31.05);
-        assert_eq!(v["expiryTime"], "2026-10-28T14:07:10.123Z", "two minutes, refreshed");
+        assert_eq!(
+            v["expiryTime"], "2026-10-28T14:07:10.123Z",
+            "two minutes, refreshed"
+        );
         assert!((v["location"]["velocityEnu"]["e"].as_f64().unwrap() - 10.0).abs() < 1e-9);
 
         let back = from_lattice(&v, NOW).unwrap();
@@ -754,7 +801,10 @@ mod tests {
         let mut gone = track();
         gone.is_live = false;
         let v = to_lattice(&gone, "gw-1", NOW);
-        assert_eq!((v["isLive"].as_bool(), v["expiryTime"].as_str()), (Some(false), Some("2026-10-28T14:05:10.123Z")));
+        assert_eq!(
+            (v["isLive"].as_bool(), v["expiryTime"].as_str()),
+            (Some(false), Some("2026-10-28T14:05:10.123Z"))
+        );
     }
 
     #[test]
@@ -767,9 +817,15 @@ mod tests {
         });
         let e = from_lattice(&v, NOW).unwrap();
         let o = e.ontology.unwrap();
-        assert_eq!((o.template(), o.platform_type()), (Template::Track, PlatformType::Uav));
+        assert_eq!(
+            (o.template(), o.platform_type()),
+            (Template::Track, PlatformType::Uav)
+        );
         assert!(e.location.is_none(), "not a place on Earth");
-        assert!(e.is_live, "JSON leaves out isLive only when false, which a deletion says itself");
+        assert!(
+            e.is_live,
+            "JSON leaves out isLive only when false, which a deletion says itself"
+        );
         assert_eq!(from_lattice(&json!({ "entityId": "" }), NOW), None);
     }
 
@@ -801,7 +857,10 @@ mod tests {
                 field_path: DISPOSITION.into(),
                 provenance: Some(Provenance {
                     integration_name: by.into(),
-                    source_update_time: Some(Hlc { physical_ms: at, ..Default::default() }),
+                    source_update_time: Some(Hlc {
+                        physical_ms: at,
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 }),
             }],

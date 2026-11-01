@@ -4,7 +4,6 @@ import { vehicleOf } from '../vehicles'
 import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, KNOT_MS, M_PER_DEG, metresBetween, orbitHeading } from './geo'
-import { isAirborne } from './contacts'
 import { sense, type Track } from './tracks'
 import { contains, outline, zoneCenter, type LatLon, type Zone } from './zones'
 
@@ -42,7 +41,7 @@ export const TASK_DEFS: Record<
   orbit: { label: 'Orbit', activity: 'Orbiting', target: 'point', ask: 'should orbit', continuous: true },
   investigate: { label: 'Investigate', activity: 'Investigating', target: 'track', continuous: true },
   search: { label: 'Search', activity: 'Searching', target: 'zone', continuous: false },
-  // Closer in than Investigate, and only against something that isn't ours (see canEngage).
+  // Closer in than Investigate, and only against something that isn't ours (the node's `capable::why_not`).
   engage: { label: 'Engage', activity: 'Engaging', target: 'track', continuous: true },
   returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false },
 }
@@ -54,10 +53,6 @@ export const catalogFor = (asset: Asset) => (asset.source ? [] : TASK_TYPES.filt
 
 /** How wide an ordered orbit is: its vehicle type's, with no form; the operator picks only where. */
 export const orbitRadiusOf = (asset: Asset) => vehicleOf(asset).orbitRadiusM ?? 800
-
-/** Whether an asset can be sent to investigate a track: ground vehicles can't reach an airborne one. */
-export const canInvestigate = (asset: Asset, track: Track) =>
-  catalogFor(asset).includes('investigate') && (asset.kind === 'air' || !isAirborne(track.platform))
 
 /**
  * A lawnmower pattern over a zone: east-west legs `spacingM` apart, each clipped to where the zone
@@ -104,14 +99,6 @@ const routeLength = (from: LatLon, route: LatLon[]) => {
   }
   return m
 }
-
-/** Engage is Investigate that won't be aimed at our own: no friendly or assumed-friendly tracks. */
-export const canEngage = (asset: Asset, track: Track) =>
-  canInvestigate(asset, track) && track.disposition !== 'friendly' && track.disposition !== 'assumedFriendly'
-
-/** Whether an order that targets a track can go to this track from this asset. */
-export const canTarget = (type: TaskType, asset: Asset, track: Track) =>
-  type === 'engage' ? canEngage(asset, track) : canInvestigate(asset, track)
 
 /** How close a ground vehicle closes on a track it investigates, inside its sensor range so it keeps it. */
 const STANDOFF_M = 250

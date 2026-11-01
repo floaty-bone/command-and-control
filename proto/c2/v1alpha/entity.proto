@@ -50,6 +50,9 @@ message Entity {
   Team team = 27;
   // What a TEMPLATE_RULE entity watches for and does.
   Rule rule = 28;
+  // What is wrong with an asset, as the node serving it works it out. Derived by each node from what
+  // it holds, never published or replicated: anything a publisher sends here is ignored.
+  Problems problems = 29;
 }
 
 // A rule: a track entering a zone sends the nearest asset that can to deal with it. It fires once
@@ -389,6 +392,34 @@ enum ZoneKind {
 // The orders an asset advertises. It can only be given these.
 message TaskCatalog {
   repeated TaskType task_types = 1;
+  // How fast it goes to get somewhere, metres a second: what times its arrival and paces a team's orbit.
+  double cruise_mps = 2;
+  // How wide an orbit it flies, for one that orbits.
+  double orbit_radius_m = 3;
+}
+
+// Something wrong with the machine itself, fused to one short line, warnings first. A healthy asset has none.
+message Problems {
+  repeated Problem problems = 1;
+}
+
+message Problem {
+  // What has it, stable while the problem lasts: "link", "battery", a reading's id.
+  string id = 1;
+  ProblemLevel level = 2;
+  // What has the problem: "Battery", "Engine EGT", "No contact".
+  string what = 3;
+  // How it stands: "Low: 21% · 14 min left", "812 °C".
+  string detail = 4;
+  // For a link problem, when it was last heard (ms since the epoch): a client reads it out as time ago
+  // ("Last heard 40 s ago"), so the problem doesn't change every second. 0 otherwise.
+  int64 since_ms = 5;
+}
+
+enum ProblemLevel {
+  PROBLEM_LEVEL_UNSPECIFIED = 0;
+  PROBLEM_LEVEL_CAUTION = 1;
+  PROBLEM_LEVEL_WARNING = 2;
 }
 
 // The flight controller under an asset, as it reports itself (ARCHITECTURE.md §2.1, HARDWARE_PLAN.md). Only on

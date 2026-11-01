@@ -24,7 +24,9 @@ fn track(id: &str) -> Request {
                 platform_type: PlatformType::Car as i32,
                 ..Default::default()
             }),
-            aliases: Some(Aliases { name: id.to_uppercase() }),
+            aliases: Some(Aliases {
+                name: id.to_uppercase(),
+            }),
             mil_view: Some(MilView {
                 disposition: Disposition::Unknown as i32,
                 ..Default::default()
@@ -81,16 +83,30 @@ async fn the_picture_and_overrides_cross_both_ways() {
     tokio::spawn(lattice::run(node.clone(), cfg));
 
     // Ours is listed by Lattice, as ours; Lattice's arrive here as tracks the gateway owns.
-    until("our track in Lattice", async || mock.entity("trk-1").is_some()).await;
-    assert_eq!(mock.entity("trk-1").unwrap()["provenance"]["integrationName"], "c2/gw-1");
+    until("our track in Lattice", async || {
+        mock.entity("trk-1").is_some()
+    })
+    .await;
+    assert_eq!(
+        mock.entity("trk-1").unwrap()["provenance"]["integrationName"],
+        "c2/gw-1"
+    );
     until("Lattice's tracks here", async || {
-        node.state.lock().await.store.get("lattice-mock-1").is_some()
+        node.state
+            .lock()
+            .await
+            .store
+            .get("lattice-mock-1")
+            .is_some()
     })
     .await;
     let raven = node.state.lock().await.store.get("lattice-mock-1").unwrap();
     assert_eq!(raven.aliases.unwrap().name, "RAVEN-7");
     assert_eq!(raven.provenance.unwrap().integration_name, "gw-1/lattice");
-    assert!(mock.entity("lattice-mock-1").is_none(), "nothing goes back where it came from");
+    assert!(
+        mock.entity("lattice-mock-1").is_none(),
+        "nothing goes back where it came from"
+    );
 
     // A Lattice operator calls our track hostile: ours turns hostile, credited to them.
     let by = json!({ "integrationName": "lattice-ui" });
@@ -100,7 +116,10 @@ async fn the_picture_and_overrides_cross_both_ways() {
     })
     .await;
     let trk = node.state.lock().await.store.get("trk-1").unwrap();
-    let who = trk.overrides.unwrap().overrides[0].provenance.clone().unwrap();
+    let who = trk.overrides.unwrap().overrides[0]
+        .provenance
+        .clone()
+        .unwrap();
     assert_eq!(who.integration_name, "gw-1/lattice:lattice-ui");
 
     // Our operator calls Lattice's drone friendly: Lattice takes it as an override from us.
@@ -115,15 +134,23 @@ async fn the_picture_and_overrides_cross_both_ways() {
             ..Default::default()
         }),
     });
-    node.apply_here(ClientRole::Operator, "gw-1/browser", correct).await.unwrap();
+    node.apply_here(ClientRole::Operator, "gw-1/browser", correct)
+        .await
+        .unwrap();
     until("Lattice's drone turning friendly there", async || {
         mock.entity("mock-1").unwrap()["milView"]["disposition"] == "DISPOSITION_FRIENDLY"
     })
     .await;
     // It comes back to us as ours, and stays as it is.
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert_eq!(disposition(&node, "lattice-mock-1").await, Some(Disposition::Friendly));
-    assert_eq!(disposition(&node, "trk-1").await, Some(Disposition::Hostile));
+    assert_eq!(
+        disposition(&node, "lattice-mock-1").await,
+        Some(Disposition::Friendly)
+    );
+    assert_eq!(
+        disposition(&node, "trk-1").await,
+        Some(Disposition::Hostile)
+    );
 }
 
 /// Counts the Lattice entities created on `node` while `run` goes, which a resent snapshot must
@@ -166,7 +193,10 @@ async fn a_restart_resumes_and_a_lost_token_duplicates_nothing() {
     let created = count_created(&node);
     let held = async || {
         let st = node.state.lock().await;
-        ["lattice-a", "lattice-b"].iter().filter(|id| st.store.get(id).is_some()).count()
+        ["lattice-a", "lattice-b"]
+            .iter()
+            .filter(|id| st.store.get(id).is_some())
+            .count()
     };
 
     let run = tokio::spawn(lattice::run(node.clone(), cfg.clone()));
@@ -181,7 +211,12 @@ async fn a_restart_resumes_and_a_lost_token_duplicates_nothing() {
     run.abort();
 
     // A cold one, with the token gone, is sent everything again, and nothing is doubled.
-    node.state.lock().await.db.set_meta("lattice.session", b"").unwrap();
+    node.state
+        .lock()
+        .await
+        .db
+        .set_meta("lattice.session", b"")
+        .unwrap();
     let run = tokio::spawn(lattice::run(node.clone(), cfg));
     until("a second snapshot", async || mock.snapshots() == 2).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -202,6 +237,10 @@ async fn a_refused_token_stops_the_adapter_at_once() {
         .await
         .expect("the adapter stops on a 401");
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(mock.refused() <= 2, "no retry storm: {} refused", mock.refused());
+    assert!(
+        mock.refused() <= 2,
+        "no retry storm: {} refused",
+        mock.refused()
+    );
     assert!(mock.entity("trk-1").is_none());
 }

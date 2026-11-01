@@ -34,6 +34,7 @@ message ClientMessage {
     SetContingency set_contingency = 16;
     ResumeMission resume_mission = 17;
     PutObject put_object = 18;
+    Query query = 19;
   }
 }
 
@@ -49,6 +50,7 @@ message ServerMessage {
     PeerEvent peer_event = 8;
     LinkStatus link_status = 9;
     HistoryReply history_reply = 10;
+    QueryReply query_reply = 11;
   }
 }
 
@@ -97,6 +99,9 @@ message OverrideEntity {
   Entity value = 3;
 }
 
+// An order. The assignee is an asset, or a team: the node splits a team's order into one share per
+// member that can take it (a search in strips, an orbit spaced round one ring, a move-to spread round
+// the point), answers with the team order's id, and says who it left out and why.
 message CreateTask {
   string assignee_id = 1;
   TaskSpec spec = 2;
@@ -172,6 +177,13 @@ message Accepted {
   string request_id = 1;
   // The id of what was created, such as a new task's.
   string id = 2;
+  // For an order to a team: the members that didn't get a share, and why.
+  repeated LeftOut left_out = 3;
+}
+
+message LeftOut {
+  string asset_id = 1;
+  string why = 2;
 }
 
 message Rejected {
@@ -240,6 +252,43 @@ message LinkStatus {
   // Peer messages dropped since start because they were malformed, oversized, or not signed by the
   // node they claim to come from.
   uint32 rejected = 8;
+}
+
+// A question for the node's judgement, answered with a QueryReply or Rejected.
+message Query {
+  oneof body {
+    WhoCan who_can = 1;
+  }
+}
+
+// Which of the assets this node holds could take an order of this type on this target: a track for
+// Investigate and Engage, a zone for Search, a point for the rest (or nothing, for Hold and Return to base).
+message WhoCan {
+  TaskType task_type = 1;
+  string track_id = 2;
+  string zone_id = 3;
+  LatLon point = 4;
+}
+
+message QueryReply {
+  string request_id = 1;
+  // Every asset with the order in its catalog, those that can take it first, each nearest first.
+  repeated Candidate candidates = 2;
+}
+
+message Candidate {
+  string asset_id = 1;
+  string callsign = 2;
+  // To the target; 0 with no target.
+  double distance_m = 3;
+  // To get there at cruise; 0 with no target or no cruise speed.
+  uint32 eta_s = 4;
+  // Why it can't take it; empty when it can.
+  string why = 5;
+  // Can take it, but the order waits until it is heard again.
+  bool offline = 6;
+  // Can take it, but is on another order, which this one would replace.
+  bool busy = 7;
 }
 
 // Where an entity has been, from the group's gateway: its positions between two times. A node

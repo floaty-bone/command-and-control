@@ -59,7 +59,7 @@
   --s4: 16px;
   --s5: 20px;
   /* Width of the icon rail; the left panel and its resize handle sit beside it. */
-  --rail-w: 36px;
+  --rail-w: 32px;
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Segoe UI Variable', system-ui, sans-serif;
   --font-mono: 'SF Mono', ui-monospace, 'JetBrains Mono Variable', Menlo, monospace;

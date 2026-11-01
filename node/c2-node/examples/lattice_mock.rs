@@ -20,13 +20,36 @@ async fn main() -> std::io::Result<()> {
         let all = mock.entities();
         let name = |e: &serde_json::Value| {
             let disposition = e["milView"]["disposition"].as_str().unwrap_or("");
-            let d = disposition.strip_prefix("DISPOSITION_").unwrap_or(disposition).to_lowercase();
+            let d = disposition
+                .strip_prefix("DISPOSITION_")
+                .unwrap_or(disposition)
+                .to_lowercase();
             format!("{} ({d})", e["aliases"]["name"].as_str().unwrap_or("?"))
         };
-        let from = |e: &serde_json::Value| e["provenance"]["integrationName"].as_str().unwrap_or("").to_string();
-        let ours: Vec<String> = all.iter().filter(|e| from(e).starts_with("c2/")).map(name).collect();
-        let own: Vec<String> = all.iter().filter(|e| !from(e).starts_with("c2/")).map(name).collect();
-        println!("from C2: {}", if ours.is_empty() { "nothing yet".into() } else { ours.join(", ") });
+        let from = |e: &serde_json::Value| {
+            e["provenance"]["integrationName"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        };
+        let ours: Vec<String> = all
+            .iter()
+            .filter(|e| from(e).starts_with("c2/"))
+            .map(name)
+            .collect();
+        let own: Vec<String> = all
+            .iter()
+            .filter(|e| !from(e).starts_with("c2/"))
+            .map(name)
+            .collect();
+        println!(
+            "from C2: {}",
+            if ours.is_empty() {
+                "nothing yet".into()
+            } else {
+                ours.join(", ")
+            }
+        );
         println!("own:     {}", own.join(", "));
     }
 }

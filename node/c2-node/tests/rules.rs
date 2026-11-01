@@ -67,6 +67,7 @@ fn asset(id: &str, lat: f64, air: bool, orders: &[TaskType]) -> Entity {
         }),
         task_catalog: Some(TaskCatalog {
             task_types: orders.iter().map(|t| *t as i32).collect(),
+            ..Default::default()
         }),
         ..of(Template::Asset, id, id)
     }

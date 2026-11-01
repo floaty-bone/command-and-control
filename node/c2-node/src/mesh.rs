@@ -621,6 +621,7 @@ impl Mesh {
             Ok(id) => server_message::Body::Accepted(Accepted {
                 request_id: String::new(),
                 id,
+                left_out: Vec::new(),
             }),
             Err(reason) => server_message::Body::Rejected(Rejected {
                 request_id: String::new(),

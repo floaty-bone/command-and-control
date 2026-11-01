@@ -83,7 +83,7 @@ it, delete `node/pki` and the nodes' databases.
 | 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 2/6 |
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
-| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | 🟡 0/6 |
+| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | 🟡 1/6 |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
 
@@ -96,7 +96,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | The node judges orders | | |
+| 1 | The node judges orders | ✅ | |
 | 2 | `c2-agent`, looking only | | |
 | 3 | Orders, approved as a plan | | |
 | 4 | Outcomes over time | | |

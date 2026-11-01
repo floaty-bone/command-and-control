@@ -5,10 +5,10 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { ContingencyAction, Entity, SetpointMode, Template } from "./entity_pb";
-import type { Task, TaskSpec } from "./task_pb";
+import type { Task, TaskSpec, TaskType } from "./task_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Alert } from "./alert_pb";
-import type { Hlc, Position } from "./common_pb";
+import type { Hlc, LatLon, Position } from "./common_pb";
 import type { SignedRevocations } from "./security_pb";
 
 /**
@@ -132,6 +132,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: PutObject;
     case: "putObject";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.Query query = 19;
+     */
+    value: Query;
+    case: "query";
   } | { case: undefined; value?: undefined };
 };
 
@@ -208,6 +214,12 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: HistoryReply;
     case: "historyReply";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.QueryReply query_reply = 11;
+     */
+    value: QueryReply;
+    case: "queryReply";
   } | { case: undefined; value?: undefined };
 };
 
@@ -351,6 +363,10 @@ export declare type OverrideEntity = Message<"c2.v1alpha.OverrideEntity"> & {
 export declare const OverrideEntitySchema: GenMessage<OverrideEntity>;
 
 /**
+ * An order. The assignee is an asset, or a team: the node splits a team's order into one share per
+ * member that can take it (a search in strips, an orbit spaced round one ring, a move-to spread round
+ * the point), answers with the team order's id, and says who it left out and why.
+ *
  * @generated from message c2.v1alpha.CreateTask
  */
 export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
@@ -598,6 +614,13 @@ export declare type Accepted = Message<"c2.v1alpha.Accepted"> & {
    * @generated from field: string id = 2;
    */
   id: string;
+
+  /**
+   * For an order to a team: the members that didn't get a share, and why.
+   *
+   * @generated from field: repeated c2.v1alpha.LeftOut left_out = 3;
+   */
+  leftOut: LeftOut[];
 };
 
 /**
@@ -605,6 +628,27 @@ export declare type Accepted = Message<"c2.v1alpha.Accepted"> & {
  * Use `create(AcceptedSchema)` to create a new message.
  */
 export declare const AcceptedSchema: GenMessage<Accepted>;
+
+/**
+ * @generated from message c2.v1alpha.LeftOut
+ */
+export declare type LeftOut = Message<"c2.v1alpha.LeftOut"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * @generated from field: string why = 2;
+   */
+  why: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.LeftOut.
+ * Use `create(LeftOutSchema)` to create a new message.
+ */
+export declare const LeftOutSchema: GenMessage<LeftOut>;
 
 /**
  * @generated from message c2.v1alpha.Rejected
@@ -832,6 +876,143 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
  * Use `create(LinkStatusSchema)` to create a new message.
  */
 export declare const LinkStatusSchema: GenMessage<LinkStatus>;
+
+/**
+ * A question for the node's judgement, answered with a QueryReply or Rejected.
+ *
+ * @generated from message c2.v1alpha.Query
+ */
+export declare type Query = Message<"c2.v1alpha.Query"> & {
+  /**
+   * @generated from oneof c2.v1alpha.Query.body
+   */
+  body: {
+    /**
+     * @generated from field: c2.v1alpha.WhoCan who_can = 1;
+     */
+    value: WhoCan;
+    case: "whoCan";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message c2.v1alpha.Query.
+ * Use `create(QuerySchema)` to create a new message.
+ */
+export declare const QuerySchema: GenMessage<Query>;
+
+/**
+ * Which of the assets this node holds could take an order of this type on this target: a track for
+ * Investigate and Engage, a zone for Search, a point for the rest (or nothing, for Hold and Return to base).
+ *
+ * @generated from message c2.v1alpha.WhoCan
+ */
+export declare type WhoCan = Message<"c2.v1alpha.WhoCan"> & {
+  /**
+   * @generated from field: c2.v1alpha.TaskType task_type = 1;
+   */
+  taskType: TaskType;
+
+  /**
+   * @generated from field: string track_id = 2;
+   */
+  trackId: string;
+
+  /**
+   * @generated from field: string zone_id = 3;
+   */
+  zoneId: string;
+
+  /**
+   * @generated from field: c2.v1alpha.LatLon point = 4;
+   */
+  point?: LatLon | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.WhoCan.
+ * Use `create(WhoCanSchema)` to create a new message.
+ */
+export declare const WhoCanSchema: GenMessage<WhoCan>;
+
+/**
+ * @generated from message c2.v1alpha.QueryReply
+ */
+export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * Every asset with the order in its catalog, those that can take it first, each nearest first.
+   *
+   * @generated from field: repeated c2.v1alpha.Candidate candidates = 2;
+   */
+  candidates: Candidate[];
+};
+
+/**
+ * Describes the message c2.v1alpha.QueryReply.
+ * Use `create(QueryReplySchema)` to create a new message.
+ */
+export declare const QueryReplySchema: GenMessage<QueryReply>;
+
+/**
+ * @generated from message c2.v1alpha.Candidate
+ */
+export declare type Candidate = Message<"c2.v1alpha.Candidate"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * @generated from field: string callsign = 2;
+   */
+  callsign: string;
+
+  /**
+   * To the target; 0 with no target.
+   *
+   * @generated from field: double distance_m = 3;
+   */
+  distanceM: number;
+
+  /**
+   * To get there at cruise; 0 with no target or no cruise speed.
+   *
+   * @generated from field: uint32 eta_s = 4;
+   */
+  etaS: number;
+
+  /**
+   * Why it can't take it; empty when it can.
+   *
+   * @generated from field: string why = 5;
+   */
+  why: string;
+
+  /**
+   * Can take it, but the order waits until it is heard again.
+   *
+   * @generated from field: bool offline = 6;
+   */
+  offline: boolean;
+
+  /**
+   * Can take it, but is on another order, which this one would replace.
+   *
+   * @generated from field: bool busy = 7;
+   */
+  busy: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.Candidate.
+ * Use `create(CandidateSchema)` to create a new message.
+ */
+export declare const CandidateSchema: GenMessage<Candidate>;
 
 /**
  * Where an entity has been, from the group's gateway: its positions between two times. A node

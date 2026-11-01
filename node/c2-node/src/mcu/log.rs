@@ -8,8 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::wire::{self, ControllerReport, Identity, report};
 
-pub const HEADER: &str =
-    "unix_ms,vehicle,board,uptime_ms,solve_us_max,iterations,residual,converged,saturated,fell_back,ch0,ch1,ch2,ch3";
+pub const HEADER: &str = "unix_ms,vehicle,board,uptime_ms,solve_us_max,iterations,residual,converged,saturated,fell_back,ch0,ch1,ch2,ch3";
 
 pub struct ControllerLog {
     path: PathBuf,
@@ -27,7 +26,10 @@ impl ControllerLog {
         if new {
             writeln!(out, "{HEADER}")?;
         }
-        Ok(ControllerLog { path: path.to_path_buf(), out })
+        Ok(ControllerLog {
+            path: path.to_path_buf(),
+            out,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -36,7 +38,9 @@ impl ControllerLog {
 
     /// One report, from the firmware that `identity` says it is (blank until it has said).
     pub fn write(&mut self, identity: Option<&Identity>, r: &ControllerReport) -> io::Result<()> {
-        let unix_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
         let (vehicle, board) = identity.map_or((String::new(), String::new()), |i| {
             (wire::name_str(&i.vehicle), wire::name_str(&i.board))
         });

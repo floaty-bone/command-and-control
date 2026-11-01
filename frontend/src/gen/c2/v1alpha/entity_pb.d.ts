@@ -173,6 +173,14 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Rule rule = 28;
    */
   rule?: Rule | undefined;
+
+  /**
+   * What is wrong with an asset, as the node serving it works it out. Derived by each node from what
+   * it holds, never published or replicated: anything a publisher sends here is ignored.
+   *
+   * @generated from field: c2.v1alpha.Problems problems = 29;
+   */
+  problems?: Problems | undefined;
 };
 
 /**
@@ -1013,6 +1021,20 @@ export declare type TaskCatalog = Message<"c2.v1alpha.TaskCatalog"> & {
    * @generated from field: repeated c2.v1alpha.TaskType task_types = 1;
    */
   taskTypes: TaskType[];
+
+  /**
+   * How fast it goes to get somewhere, metres a second: what times its arrival and paces a team's orbit.
+   *
+   * @generated from field: double cruise_mps = 2;
+   */
+  cruiseMps: number;
+
+  /**
+   * How wide an orbit it flies, for one that orbits.
+   *
+   * @generated from field: double orbit_radius_m = 3;
+   */
+  orbitRadiusM: number;
 };
 
 /**
@@ -1020,6 +1042,69 @@ export declare type TaskCatalog = Message<"c2.v1alpha.TaskCatalog"> & {
  * Use `create(TaskCatalogSchema)` to create a new message.
  */
 export declare const TaskCatalogSchema: GenMessage<TaskCatalog>;
+
+/**
+ * Something wrong with the machine itself, fused to one short line, warnings first. A healthy asset has none.
+ *
+ * @generated from message c2.v1alpha.Problems
+ */
+export declare type Problems = Message<"c2.v1alpha.Problems"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.Problem problems = 1;
+   */
+  problems: Problem[];
+};
+
+/**
+ * Describes the message c2.v1alpha.Problems.
+ * Use `create(ProblemsSchema)` to create a new message.
+ */
+export declare const ProblemsSchema: GenMessage<Problems>;
+
+/**
+ * @generated from message c2.v1alpha.Problem
+ */
+export declare type Problem = Message<"c2.v1alpha.Problem"> & {
+  /**
+   * What has it, stable while the problem lasts: "link", "battery", a reading's id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: c2.v1alpha.ProblemLevel level = 2;
+   */
+  level: ProblemLevel;
+
+  /**
+   * What has the problem: "Battery", "Engine EGT", "No contact".
+   *
+   * @generated from field: string what = 3;
+   */
+  what: string;
+
+  /**
+   * How it stands: "Low: 21% · 14 min left", "812 °C".
+   *
+   * @generated from field: string detail = 4;
+   */
+  detail: string;
+
+  /**
+   * For a link problem, when it was last heard (ms since the epoch): a client reads it out as time ago
+   * ("Last heard 40 s ago"), so the problem doesn't change every second. 0 otherwise.
+   *
+   * @generated from field: int64 since_ms = 5;
+   */
+  sinceMs: bigint;
+};
+
+/**
+ * Describes the message c2.v1alpha.Problem.
+ * Use `create(ProblemSchema)` to create a new message.
+ */
+export declare const ProblemSchema: GenMessage<Problem>;
 
 /**
  * The flight controller under an asset, as it reports itself (ARCHITECTURE.md §2.1, HARDWARE_PLAN.md). Only on
@@ -1468,6 +1553,31 @@ export enum ZoneKind {
  * Describes the enum c2.v1alpha.ZoneKind.
  */
 export declare const ZoneKindSchema: GenEnum<ZoneKind>;
+
+/**
+ * @generated from enum c2.v1alpha.ProblemLevel
+ */
+export enum ProblemLevel {
+  /**
+   * @generated from enum value: PROBLEM_LEVEL_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PROBLEM_LEVEL_CAUTION = 1;
+   */
+  CAUTION = 1,
+
+  /**
+   * @generated from enum value: PROBLEM_LEVEL_WARNING = 2;
+   */
+  WARNING = 2,
+}
+
+/**
+ * Describes the enum c2.v1alpha.ProblemLevel.
+ */
+export declare const ProblemLevelSchema: GenEnum<ProblemLevel>;
 
 /**
  * What a flight controller is steering to.

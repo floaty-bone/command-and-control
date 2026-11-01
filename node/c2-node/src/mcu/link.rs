@@ -33,9 +33,16 @@ impl std::str::FromStr for Endpoint {
             return Ok(Endpoint::Tcp(addr.to_string()));
         }
         if let Some(rest) = s.strip_prefix("serial:") {
-            let (port, baud) = rest.rsplit_once(':').ok_or("expected serial:<port>:<baud>")?;
-            let baud = baud.parse().map_err(|_| format!("not a baud rate: {baud}"))?;
-            return Ok(Endpoint::Serial { port: port.to_string(), baud });
+            let (port, baud) = rest
+                .rsplit_once(':')
+                .ok_or("expected serial:<port>:<baud>")?;
+            let baud = baud
+                .parse()
+                .map_err(|_| format!("not a baud rate: {baud}"))?;
+            return Ok(Endpoint::Serial {
+                port: port.to_string(),
+                baud,
+            });
         }
         Err("expected tcp:<host>:<port> or serial:<port>:<baud>".into())
     }
@@ -74,7 +81,10 @@ pub fn spawn(node: Arc<Node>, endpoint: Endpoint, mut commands: mpsc::UnboundedR
     });
 }
 
-pub(super) type Halves = (Box<dyn AsyncRead + Unpin + Send>, Box<dyn AsyncWrite + Unpin + Send>);
+pub(super) type Halves = (
+    Box<dyn AsyncRead + Unpin + Send>,
+    Box<dyn AsyncWrite + Unpin + Send>,
+);
 
 async fn open(endpoint: &Endpoint) -> std::io::Result<Halves> {
     match endpoint {
@@ -170,7 +180,11 @@ async fn serve(
             }
         };
         seq += 1;
-        let bytes = wire::encode(&Frame { session, seq, message });
+        let bytes = wire::encode(&Frame {
+            session,
+            seq,
+            message,
+        });
         if wr.write_all(&bytes).await.is_err() {
             return "the connection closed";
         }
@@ -181,14 +195,19 @@ async fn serve(
 /// flight controller has just said (or changed) which firmware it runs.
 async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool) {
     let mut st = node.state.lock().await;
-    let Some(mcu) = st.mcu.as_mut() else { return (None, false) };
+    let Some(mcu) = st.mcu.as_mut() else {
+        return (None, false);
+    };
     let state = match frame.message {
         Message::State(s) => {
             if !mcu.connected {
                 tracing::info!(asset = %mcu.asset_id, "flight controller reporting");
             }
             mcu.connected = true;
-            if mcu.state.is_some_and(|old| old.contingency != s.contingency) {
+            if mcu
+                .state
+                .is_some_and(|old| old.contingency != s.contingency)
+            {
                 tracing::warn!(asset = %mcu.asset_id, contingency = super::contingency_name(s.contingency), "flight controller contingency changed");
             }
             mcu.state = Some(s);
@@ -220,7 +239,9 @@ async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool) {
                     asset = %mcu.asset_id, vehicle, board, expected = mcu.expected_vehicle.as_deref(),
                     "the flight controller runs another vehicle's firmware; sending it nothing but the heartbeat"
                 ),
-                None => tracing::info!(asset = %mcu.asset_id, vehicle, board, "flight controller firmware"),
+                None => {
+                    tracing::info!(asset = %mcu.asset_id, vehicle, board, "flight controller firmware")
+                }
             }
             return (None, true);
         }
@@ -236,8 +257,17 @@ mod tests {
 
     #[test]
     fn endpoints_parse() {
-        assert_eq!("tcp:127.0.0.1:5760".parse(), Ok(Endpoint::Tcp("127.0.0.1:5760".into())));
-        assert_eq!("serial:COM5:921600".parse(), Ok(Endpoint::Serial { port: "COM5".into(), baud: 921_600 }));
+        assert_eq!(
+            "tcp:127.0.0.1:5760".parse(),
+            Ok(Endpoint::Tcp("127.0.0.1:5760".into()))
+        );
+        assert_eq!(
+            "serial:COM5:921600".parse(),
+            Ok(Endpoint::Serial {
+                port: "COM5".into(),
+                baud: 921_600
+            })
+        );
         assert!("serial:COM5".parse::<Endpoint>().is_err());
         assert!("udp:1.2.3.4:5".parse::<Endpoint>().is_err());
     }

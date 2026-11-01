@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react'
-import { CONTINGENCY_ACTIVITY, CONTINGENCY_LABEL, drainRate, formatRuntime, POWER_LABEL, runtimeS, type Asset } from '../data/assets'
+import { CONTINGENCY_ACTIVITY, CONTINGENCY_LABEL, formatRuntime, POWER_LABEL, runtimeS, type Asset } from '../data/assets'
 import { componentsOf, HEALTH_LABEL, healthOf } from '../data/health'
 import { SENSOR_STATE_LABEL, sensorOf } from '../data/sensors'
 import { ago } from '../data/tracks'
@@ -8,8 +8,7 @@ import { climbRate, reportInterval, spanLabel, windowStart, type Sample } from '
 import EngineDial from './EngineDial'
 import FlightDisplay from './FlightDisplay'
 import { Prop, Section } from './Inspector'
-import { Compass, Meter, PowerBar, ReadingGauge, SignalBars, Sparkline } from './Telemetry'
-import VideoTile from './VideoTile'
+import { Meter, PowerBar, ReadingGauge, SignalBars, Sparkline } from './Telemetry'
 
 /** The widest a primary dial is drawn, with its readout beside it. */
 const DIAL_MAX_W = 150
@@ -30,30 +29,17 @@ export default function AssetTelemetry({ asset, samples, time, trail }: { asset:
   const sensor = asset.source ? null : sensorOf(asset)
   const ap = asset.autopilot
   const window = <span className="tele__window">{spanLabel(time - from)}</span>
+  const readings = asset.telemetry?.readings
 
   return (
     <>
       {/* The flight picture first, as a cockpit puts it in front of the pilot. */}
       {asset.telemetry && <FlightPicture asset={asset} />}
-      {/* Then the engine's or motors' primary gauges, as the engine display sits beside the flight display. */}
-      {asset.telemetry && <PrimaryGauges readings={asset.telemetry.readings} />}
-      {/* What its camera sees, as a ground station shows it beside the instruments. */}
-      {asset.video && (
-        <Section title="Video">
-          <VideoTile key={asset.id} video={asset.video} name={asset.callsign} />
-        </Section>
-      )}
       <Section title="Flight" tools={window}>
         <Chart label="Altitude" value={`${Math.round(asset.alt)} m`} points={series((s) => s.alt)} from={from} to={time} unit="m" />
         <Chart label="Speed" value={`${Math.round(asset.speed)} kn`} points={series((s) => s.speed)} from={from} to={time} unit="kn" />
-        {/* The heading on a dial, with the figures that go with where it is going beside it. */}
-        <div className="tele__nav">
-          <Compass deg={asset.heading} />
-          <div className="tele__nav-props">
-            <Prop label="Heading">{Math.round(asset.heading)}°</Prop>
-            <Prop label="Climb">{climb === null ? '—' : `${climb > 0 ? '+' : ''}${Math.round(climb)} m/min`}</Prop>
-          </div>
-        </div>
+        {/* Heading is on the flight display above; the climb is the one figure it doesn't give. */}
+        <Prop label="Climb">{climb === null ? '—' : `${climb > 0 ? '+' : ''}${Math.round(climb)} m/min`}</Prop>
         <Prop label="Position">{`${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`}</Prop>
         {/* How far back its trail on the map reaches; "Unavailable" with no gateway. */}
         {trail && (
@@ -62,7 +48,13 @@ export default function AssetTelemetry({ asset, samples, time, trail }: { asset:
           </Prop>
         )}
       </Section>
+      {readings && <ReadingGroups readings={readings} only={AIR} />}
 
+      {/* Propulsion: the primary dials, then every reading of the engine, rotor or motors under them. */}
+      {readings && <PrimaryGauges readings={readings} />}
+      {readings && <ReadingGroups readings={readings} only={PROPULSION} />}
+
+      {/* Energy: what it runs on, its endurance, and the fuel, battery and electrical readings that go with it. */}
       {!asset.source && (
         <Section title="Power">
           <Chart
@@ -80,30 +72,9 @@ export default function AssetTelemetry({ asset, samples, time, trail }: { asset:
           <Prop label="Endurance" tone={offline ? 'quiet' : undefined}>
             {offline ? '—' : formatRuntime(runtimeS(asset))}
           </Prop>
-          <Prop label="Use">{`${(drainRate(asset) * 60).toFixed(2)}% / min`}</Prop>
         </Section>
       )}
-
-      <Section title="Link">
-        <Prop label="Last heard" tone={offline ? 'warn' : undefined}>
-          <SignalBars age={time - asset.lastHeard} offline={offline} />
-          {ago(time, asset.lastHeard)}
-        </Prop>
-        <Prop label="Reports">{interval === null ? '—' : `Every ${interval < 10 ? interval.toFixed(1) : Math.round(interval)} s`}</Prop>
-        <Prop label="Received">{`${samples.length} in ${spanLabel(time - from).replace('Last ', '')}`}</Prop>
-        <Prop label="Datalink" tone={offline ? 'warn' : undefined}>
-          {offline ? HEALTH_LABEL.offline : 'Online'}
-        </Prop>
-      </Section>
-
-      {/* Every component's state, healthy or not: the panel shows only the ones with a problem. */}
-      <Section title="Health">
-        {componentsOf(asset).map((c) => (
-          <Prop key={c.id} label={c.name} tone={c.health === 'healthy' ? undefined : 'warn'}>
-            {c.health === 'healthy' ? HEALTH_LABEL.healthy : c.message}
-          </Prop>
-        ))}
-      </Section>
+      {readings && <ReadingGroups readings={readings} only={ENERGY} />}
 
       {ap && (
         <Section title="Autopilot">
@@ -129,24 +100,43 @@ export default function AssetTelemetry({ asset, samples, time, trail }: { asset:
         </Section>
       )}
 
-      {/* Every reading, by system; the deep detail (electrical, air data) folded until asked for. */}
-      {asset.telemetry && <ReadingGroups readings={asset.telemetry.readings} />}
+      {/* Any system not named above still shows, after the ones that are. */}
+      {readings && <ReadingGroups readings={readings} except={[...AIR, ...PROPULSION, ...ENERGY]} />}
+
+      {/* Every component's state, healthy or not: the panel shows only the ones with a problem. */}
+      <Section title="Health">
+        {componentsOf(asset).map((c) => (
+          <Prop key={c.id} label={c.name} tone={c.health === 'healthy' ? undefined : 'warn'}>
+            {c.health === 'healthy' ? HEALTH_LABEL.healthy : c.message}
+          </Prop>
+        ))}
+      </Section>
+
+      <Section title="Link">
+        <Prop label="Last heard" tone={offline ? 'warn' : undefined}>
+          <SignalBars age={time - asset.lastHeard} offline={offline} />
+          {ago(time, asset.lastHeard)}
+        </Prop>
+        <Prop label="Reports">{interval === null ? '—' : `Every ${interval < 10 ? interval.toFixed(1) : Math.round(interval)} s`}</Prop>
+      </Section>
     </>
   )
 }
 
-/**
- * The systems shown only on request: the deep detail an operator almost never needs. Every other
- * group is open, so the telemetry is all there at a glance.
- */
-const DEEP_DETAIL = new Set(['Electrical', 'Air data'])
+/** The reading groups by system, so what belongs together sits together. */
+const AIR = ['Air data']
+const PROPULSION = ['Engine', 'Rotor', 'Motors', 'Drive']
+const ENERGY = ['Fuel', 'Battery', 'Electrical']
 
-/** The readings by group, in the order the vehicle sends them; the deep detail starts folded. */
-function ReadingGroups({ readings }: { readings: Reading[] }) {
-  // The primary gauges' system already has a section of its own above; its full list is its detail.
+/** The readings of the named groups (or of all but the `except` ones), each group a section, in the order the vehicle sends them. */
+function ReadingGroups({ readings, only, except }: { readings: Reading[]; only?: string[]; except?: string[] }) {
+  // A system's primary readings are already its dials above: its section lists only the rest.
   const primary = new Set(readings.filter((r) => r.primary).map((r) => r.group))
   const groups = new Map<string, Reading[]>()
-  for (const r of readings) groups.set(r.group, [...(groups.get(r.group) ?? []), r])
+  for (const r of readings) {
+    if ((only && !only.includes(r.group)) || except?.includes(r.group)) continue
+    groups.set(r.group, [...(groups.get(r.group) ?? []), r])
+  }
   return (
     <>
       {[...groups].map(([group, rows]) => {
@@ -157,9 +147,11 @@ function ReadingGroups({ readings }: { readings: Reading[] }) {
         ) : caution ? (
           <span className="tele__flag">{caution} caution</span>
         ) : null
+        const shown = rows.filter((r) => !r.primary)
+        if (!shown.length) return null
         return (
-          <Section key={group} title={primary.has(group) ? `${group} detail` : group} tools={flag} closed={DEEP_DETAIL.has(group)}>
-            {rows.map((r) => (
+          <Section key={group} title={primary.has(group) ? `${group} detail` : group} tools={flag}>
+            {shown.map((r) => (
               <Prop key={r.id} label={r.name}>
                 <span className={`reading reading--${bandOf(r)}`}>
                   <ReadingGauge reading={r} />

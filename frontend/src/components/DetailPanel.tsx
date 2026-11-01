@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { CONTINGENCY_ACTIVITY, kindLabel, type Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { DISPOSITION_LABEL } from '../data/disposition'
@@ -10,7 +9,6 @@ import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType, type When } from '../data/tasks'
 import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
-import AssetTelemetry from './AssetTelemetry'
 import { InspectorHead, Prop, RowButton, Section, Tool } from './Inspector'
 import TaskGlyph from './TaskGlyph'
 import VideoTile from './VideoTile'
@@ -63,9 +61,8 @@ const NEAR_M = 1000
  * there; every asset opens on the panel, not the telemetry.
  */
 export default function DetailPanel(props: Props) {
-  const { asset, time, task, failure, trail, picking, onOrder, onStop, onCancel, onResume, samples } = props
+  const { asset, time, task, failure, picking, onOrder, onStop, onCancel, onResume } = props
   const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage, when, onWhen } = props
-  const [telemetry, setTelemetry] = useState(false)
   if (!asset) {
     return (
       <aside className="inspector">
@@ -83,21 +80,14 @@ export default function DetailPanel(props: Props) {
 
   return (
     <aside className="inspector">
-      <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${telemetry ? 'Telemetry' : doing}`}>
-        {/* Telemetry in a window of its own, to keep on another screen: offered once it is open here. */}
-        {telemetry && (
-          <Tool label="Open telemetry in a new window" onClick={() => openTelemetryWindow(asset.id)}>
-            <PopOutIcon />
-          </Tool>
-        )}
-        <Tool label={telemetry ? 'Close telemetry' : 'Telemetry'} pressed={telemetry} onClick={() => setTelemetry(!telemetry)}>
+      <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${doing}`}>
+        {/* Telemetry opens in a window of its own, sized for it, to keep on another screen. */}
+        <Tool label="Open telemetry in a new window" onClick={() => openTelemetryWindow(asset.id)}>
           <GaugeIcon />
         </Tool>
       </InspectorHead>
 
-      {telemetry ? (
-        <AssetTelemetry asset={asset} samples={samples} time={time} trail={trail} />
-      ) : (
+      {(
         <>
           {/* Only when something is wrong with the machine: a healthy asset shows nothing here. */}
           {problems.length > 0 && (
@@ -110,6 +100,13 @@ export default function DetailPanel(props: Props) {
                 </div>
               ))}
             </div>
+          )}
+
+          {/* What it sees, which is what an operator decides on. */}
+          {asset.video && (
+            <Section title="Video">
+              <VideoTile key={asset.id} video={asset.video} name={asset.callsign} />
+            </Section>
           )}
 
           {/* An engage waits here for the operator's word: what, at whom, how far. */}
@@ -186,13 +183,6 @@ export default function DetailPanel(props: Props) {
           )}
 
           <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
-
-          {/* What it sees, which is what an operator decides on. */}
-          {asset.video && (
-            <Section title="Video">
-              <VideoTile key={asset.id} video={asset.video} name={asset.callsign} />
-            </Section>
-          )}
 
           {/* What happened while no one was looking: on request. */}
           {events.length > 0 && (
@@ -275,13 +265,6 @@ function AssetContext(props: { asset: Asset; task: Task | null; zones: Zone[]; t
     </Section>
   )
 }
-
-/** A window with an arrow leaving it: open in a new window. */
-const PopOutIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <path d="M5.5 1.5h-4v9h9v-4M7.5 1.5h3v3M10.5 1.5 5.5 6.5" fill="none" stroke="currentColor" strokeWidth="1" />
-  </svg>
-)
 
 /** A dial with its needle: the telemetry, on request. */
 const GaugeIcon = () => (

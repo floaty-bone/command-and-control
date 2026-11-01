@@ -14,8 +14,8 @@ pub mod wire;
 use tokio::sync::mpsc;
 
 use crate::pb::{
-    Autopilot, ComponentHealth, ContingencyAction, Entity, Health, HealthStatus, Location, Position, PowerState, PowerType,
-    SendSetpoint, SetpointMode,
+    Autopilot, ComponentHealth, ContingencyAction, Entity, Health, HealthStatus, Location,
+    Position, PowerState, PowerType, SendSetpoint, SetpointMode,
 };
 
 /// The origin of the flight controller's east-north-up frame.
@@ -66,7 +66,12 @@ pub struct Envelope {
 
 impl Default for Envelope {
     fn default() -> Self {
-        Envelope { max_speed: 20.0, min_alt: 0.0, max_alt: 400.0, max_range: 5000.0 }
+        Envelope {
+            max_speed: 20.0,
+            min_alt: 0.0,
+            max_alt: 400.0,
+            max_range: 5000.0,
+        }
     }
 }
 
@@ -75,10 +80,16 @@ impl Envelope {
         let horizontal = (sp.position.e.powi(2) + sp.position.n.powi(2)).sqrt();
         let speed = (sp.velocity.e.powi(2) + sp.velocity.n.powi(2) + sp.velocity.u.powi(2)).sqrt();
         if !(sp.speed_limit > 0.0 && sp.speed_limit <= self.max_speed) {
-            return Err(format!("Outside the envelope: speed limit {:.0} m/s, the most is {:.0}", sp.speed_limit, self.max_speed));
+            return Err(format!(
+                "Outside the envelope: speed limit {:.0} m/s, the most is {:.0}",
+                sp.speed_limit, self.max_speed
+            ));
         }
         if speed > self.max_speed {
-            return Err(format!("Outside the envelope: {speed:.0} m/s, the most is {:.0}", self.max_speed));
+            return Err(format!(
+                "Outside the envelope: {speed:.0} m/s, the most is {:.0}",
+                self.max_speed
+            ));
         }
         if sp.position.u < self.min_alt || sp.position.u > self.max_alt {
             return Err(format!(
@@ -87,7 +98,11 @@ impl Envelope {
             ));
         }
         if horizontal > self.max_range {
-            return Err(format!("Outside the envelope: {:.1} km from home, the most is {:.1}", horizontal / 1000.0, self.max_range / 1000.0));
+            return Err(format!(
+                "Outside the envelope: {:.1} km from home, the most is {:.1}",
+                horizontal / 1000.0,
+                self.max_range / 1000.0
+            ));
         }
         if sp.valid_for_ms == 0 {
             return Err("A setpoint must stand for some time".into());
@@ -153,7 +168,8 @@ impl Mcu {
 
     /// The contingency being flown, if any.
     pub fn contingency(&self) -> wire::Contingency {
-        self.state.map_or(wire::Contingency::None, |s| s.contingency)
+        self.state
+            .map_or(wire::Contingency::None, |s| s.contingency)
     }
 
     pub fn send(&self, command: Command) -> Result<(), String> {
@@ -165,10 +181,14 @@ impl Mcu {
                 return Err("The flight controller hasn't said which firmware it runs yet".into());
             }
             if let Some(actual) = self.wrong_firmware() {
-                return Err(format!("The flight controller runs firmware for {actual}, not {expected}"));
+                return Err(format!(
+                    "The flight controller runs firmware for {actual}, not {expected}"
+                ));
             }
         }
-        self.commands.send(command).map_err(|_| "The flight controller link has stopped".to_string())
+        self.commands
+            .send(command)
+            .map_err(|_| "The flight controller link has stopped".to_string())
     }
 
     /// A planner's setpoint as the flight controller takes it, checked against the envelope.
@@ -181,7 +201,9 @@ impl Mcu {
         };
         let position = match (mode, &s.position) {
             (wire::Mode::Position, Some(p)) => self.home.to_enu(p.lat_deg, p.lon_deg, p.alt_hae_m),
-            (wire::Mode::Position, None) => return Err("A position setpoint needs a position".into()),
+            (wire::Mode::Position, None) => {
+                return Err("A position setpoint needs a position".into());
+            }
             _ => wire::Vec3::default(),
         };
         let velocity = match mode {
@@ -200,9 +222,17 @@ impl Mcu {
             speed_limit: s.speed_limit_mps as f32,
             valid_for_ms: s.valid_for_ms.min(u32::from(u16::MAX)) as u16,
         };
-        let finite = [position.e, position.n, position.u, velocity.e, velocity.n, velocity.u, sp.speed_limit]
-            .iter()
-            .all(|x| x.is_finite());
+        let finite = [
+            position.e,
+            position.n,
+            position.u,
+            velocity.e,
+            velocity.n,
+            velocity.u,
+            sp.speed_limit,
+        ]
+        .iter()
+        .all(|x| x.is_finite());
         if !finite {
             return Err("A setpoint must be made of numbers".into());
         }
@@ -216,7 +246,11 @@ impl Mcu {
             let (lat, lon, alt) = self.home.to_geo(s.position);
             let v = s.velocity;
             e.location = Some(Location {
-                position: Some(Position { lat_deg: lat, lon_deg: lon, alt_hae_m: alt }),
+                position: Some(Position {
+                    lat_deg: lat,
+                    lon_deg: lon,
+                    alt_hae_m: alt,
+                }),
                 heading_deg: f64::from(s.heading_deg),
                 speed_mps: f64::from((v.e * v.e + v.n * v.n + v.u * v.u).sqrt()),
             });
@@ -230,9 +264,13 @@ impl Mcu {
         }
         e.autopilot = Some(Autopilot {
             connected: self.connected,
-            mode: self.state.map_or(SetpointMode::Unspecified, |s| mode_to_pb(s.mode)) as i32,
+            mode: self
+                .state
+                .map_or(SetpointMode::Unspecified, |s| mode_to_pb(s.mode)) as i32,
             contingency: contingency_to_pb(self.contingency()) as i32,
-            armed: self.state.map_or(ContingencyAction::Unspecified, |s| contingency_to_pb(s.armed)) as i32,
+            armed: self.state.map_or(ContingencyAction::Unspecified, |s| {
+                contingency_to_pb(s.armed)
+            }) as i32,
         });
         let (health, message) = self.component();
         let health_pb = e.health.get_or_insert_with(Health::default);
@@ -244,8 +282,17 @@ impl Mcu {
             message,
         });
         if health_pb.status != HealthStatus::Offline as i32 {
-            let worst = health_pb.components.iter().map(|c| severity(c.health())).max().unwrap_or(0);
-            health_pb.status = [HealthStatus::Healthy, HealthStatus::Warn, HealthStatus::Fail][worst] as i32;
+            let worst = health_pb
+                .components
+                .iter()
+                .map(|c| severity(c.health()))
+                .max()
+                .unwrap_or(0);
+            health_pb.status = [
+                HealthStatus::Healthy,
+                HealthStatus::Warn,
+                HealthStatus::Fail,
+            ][worst] as i32;
         }
     }
 
@@ -325,7 +372,11 @@ pub fn contingency_from_pb(c: ContingencyAction) -> Option<wire::Contingency> {
 mod tests {
     use super::*;
 
-    const HOME: Home = Home { lat: 31.0536, lon: -7.9018, alt: 5000.0 };
+    const HOME: Home = Home {
+        lat: 31.0536,
+        lon: -7.9018,
+        alt: 5000.0,
+    };
 
     fn connected() -> (Mcu, mpsc::UnboundedReceiver<Command>) {
         let (mut mcu, rx) = Mcu::new("a2", HOME);
@@ -337,7 +388,11 @@ mod tests {
         SendSetpoint {
             entity_id: "a2".into(),
             mode: SetpointMode::Position as i32,
-            position: Some(Position { lat_deg: lat, lon_deg: lon, alt_hae_m: alt }),
+            position: Some(Position {
+                lat_deg: lat,
+                lon_deg: lon,
+                alt_hae_m: alt,
+            }),
             speed_limit_mps: speed,
             valid_for_ms: 1000,
             ..Default::default()
@@ -351,7 +406,11 @@ mod tests {
         assert!((v.e - 954.5).abs() < 1.0, "{v:?}");
         assert_eq!(v.u, 100.0);
         let (lat, lon, alt) = HOME.to_geo(v);
-        assert!((lat - 31.0626).abs() < 1e-6 && (lon + 7.8918).abs() < 1e-6 && (alt - 5100.0).abs() < 1e-3);
+        assert!(
+            (lat - 31.0626).abs() < 1e-6
+                && (lon + 7.8918).abs() < 1e-6
+                && (alt - 5100.0).abs() < 1e-3
+        );
     }
 
     #[test]
@@ -374,7 +433,10 @@ mod tests {
     #[test]
     fn nothing_is_sent_without_contact() {
         let (mcu, mut rx) = Mcu::new("a2", HOME);
-        assert_eq!(mcu.send(Command::Resume).unwrap_err(), "No contact with the flight controller");
+        assert_eq!(
+            mcu.send(Command::Resume).unwrap_err(),
+            "No contact with the flight controller"
+        );
         assert!(rx.try_recv().is_err());
     }
 
@@ -385,8 +447,16 @@ mod tests {
             mode: wire::Mode::Position,
             contingency: wire::Contingency::Return,
             armed: wire::Contingency::Return,
-            position: wire::Vec3 { e: 0.0, n: 0.0, u: 300.0 },
-            velocity: wire::Vec3 { e: 3.0, n: 4.0, u: 0.0 },
+            position: wire::Vec3 {
+                e: 0.0,
+                n: 0.0,
+                u: 300.0,
+            },
+            velocity: wire::Vec3 {
+                e: 3.0,
+                n: 4.0,
+                u: 0.0,
+            },
             heading_deg: 37.0,
             battery_pct: 61,
             last_seq: 9,
@@ -395,13 +465,21 @@ mod tests {
         let mut e = Entity {
             entity_id: "a2".into(),
             location: Some(Location {
-                position: Some(Position { lat_deg: 1.0, lon_deg: 2.0, alt_hae_m: 3.0 }),
+                position: Some(Position {
+                    lat_deg: 1.0,
+                    lon_deg: 2.0,
+                    alt_hae_m: 3.0,
+                }),
                 heading_deg: 0.0,
                 speed_mps: 0.0,
             }),
             health: Some(Health {
                 status: HealthStatus::Healthy as i32,
-                components: vec![ComponentHealth { id: "battery".into(), health: HealthStatus::Healthy as i32, ..Default::default() }],
+                components: vec![ComponentHealth {
+                    id: "battery".into(),
+                    health: HealthStatus::Healthy as i32,
+                    ..Default::default()
+                }],
                 ..Default::default()
             }),
             ..Default::default()
@@ -423,7 +501,10 @@ mod tests {
 
         // Contact lost: the last position stays, the autopilot fails.
         mcu.connected = false;
-        let mut again = Entity { entity_id: "a2".into(), ..Default::default() };
+        let mut again = Entity {
+            entity_id: "a2".into(),
+            ..Default::default()
+        };
         mcu.overlay(&mut again);
         assert!(!again.autopilot.unwrap().connected);
         assert_eq!(again.health.unwrap().status(), HealthStatus::Fail);

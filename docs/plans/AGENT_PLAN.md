@@ -49,7 +49,7 @@ It's split into six steps. Each ships something visible and leaves the app worki
 
 ## Steps
 
-### Step 1 — The node judges orders
+### Step 1 — The node judges orders ✅
 
 The judgement an order needs moves from the browser into the node and its API, so every client gets the same
 answers: the browser, the agent, rules, TAK.
@@ -77,6 +77,36 @@ answers: the browser, the agent, rules, TAK.
 *Done when:* the browser holds no order or problem judgement of its own; `npm run sim:team` passes with the node
 splitting the team's search and orbit; the asset panel, the team panel and a track's Investigate menu read the same
 as before, from the node.
+
+*As built:* three modules in the node. `capable.rs` judges one asset against one order (`why_not`: not in its
+catalog, can't reach an airborne track from the ground, Engage on a track believed ours, below 25% power) and ranks
+every asset that has the order in its catalog (`candidates`: those that can first, nearest first, with distance,
+time at cruise, and whether it is offline or busy). `fire_rules` uses it in place of its own filter.
+`team_orders.rs` is `splitOrder` in Rust, using the cruise speed and orbit radius `TaskCatalog` now carries
+(the simulator publishes them from `vehicles/`). `problems.rs` is `problemsOf`: the store's `view` adds it to every
+asset it serves, so it is never stored or sent to a peer and a publisher's own is ignored; the link watch announces
+an asset once when it has been quiet 10 s (`LATE_MS`), and a link problem carries when it was last heard
+(`since_ms`) so it doesn't change every second. `Node::order` takes every `CreateTask` from a client: an order to a
+team is split and given as one share each under a `team-<node>-<ms>` id, with `Accepted.left_out` saying who was
+left out and why (or refused, naming each, when no one can); an order to one asset it holds that can't take it is
+refused with the same reason, before any task is made. An asset that advertises no catalog is left to judge for
+itself. `Query`/`WhoCan` answers with `QueryReply.candidates`. In the browser, `NodeClient.accepted` and `whoCan`;
+the team order is one `createTask` to the team; the track panel (`useWhoCan`, asked every 2 s while shown) and the
+track menu (asked as it opens) list the node's candidates; a track clicked while an order waits for one is sent
+and the node says why not; `problemsOf` only reads out time ago. `splitOrder`, `canInvestigate`, `canEngage` and
+`canTarget` are gone from the frontend. A rule whose response is a team is left for step 5, with the rest of
+setting things up.
+
+*Verified:* node tests (157: `capable.rs`, `team_orders.rs` and `problems.rs` units, and `tests/judgement.rs`: a
+team's orbit split by the node with a low member left out and why, no one able refused naming each, who can go
+nearest first, an order to an asset that can't refused with no task made, problems served and a publisher's
+ignored); proto lint and the breaking check; `tsc -b` and oxlint. Against a test mesh beside the demo (asset-t and
+ops-t on the new binary, their own simulator): `npm run sim:team` passes with one order to the team, split by the
+node (strips 31.0350–31.0525° and 31.0525–31.0700°, each member inside its own in all 136 looks; the orbit 204 s a
+lap, settling 180° apart); in headless Chrome the track panel and right-click menu list the six assets that can
+go, nearest first, without ECHO-5 at 23%; ECHO-5's panel reads "Battery Low: 23% · 1 h 22 min left" and its
+degraded sensor; FOXTROT-6 reads "Link · Last heard 11 s ago" ten seconds into its silence, then "No contact ·
+Last heard 1 min ago".
 
 ### Step 2 — `c2-agent`, looking only
 

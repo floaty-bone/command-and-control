@@ -11,8 +11,8 @@ use prost_types::Timestamp;
 
 use crate::hlc;
 use crate::pb::{
-    ConnectionStatus, Entity, Health, HealthStatus, Hlc, Override, Overrides, Provenance, StreamStatus,
-    Template,
+    ConnectionStatus, Entity, Health, HealthStatus, Hlc, Override, Overrides, Provenance,
+    StreamStatus, Template,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +116,12 @@ fn source_time(e: &Entity) -> Option<&Hlc> {
         .and_then(|p| p.source_update_time.as_ref())
 }
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 fn ms(t: &Timestamp) -> i64 {
     t.seconds * 1_000 + i64::from(t.nanos) / 1_000_000
 }
@@ -203,6 +209,22 @@ impl Store {
             .collect();
         ids.sort();
         ids
+    }
+
+    /// Assets that have gone quiet since `cutoff_ms` without being marked offline, with how they
+    /// look now: their problems say the link is late, which nothing else would announce.
+    pub fn late_assets(&self, cutoff_ms: u64) -> Vec<(String, Change)> {
+        self.silent_assets(cutoff_ms)
+            .into_iter()
+            .filter_map(|id| {
+                let (_, e) = self.published.get(&id)?;
+                let change = Change {
+                    kind: ChangeKind::Updated,
+                    entity: self.view(e),
+                };
+                Some((id, change))
+            })
+            .collect()
     }
 
     /// The owner and the entity as published, before corrections: what gets stored.
@@ -441,6 +463,9 @@ impl Store {
 
     fn view(&self, published: &Entity) -> Entity {
         let mut e = published.clone();
+        // Derived here, from what this node holds: whatever a publisher sent is ignored.
+        e.problems = (e.ontology.as_ref().map(|o| o.template()) == Some(Template::Asset))
+            .then(|| crate::problems::of(&e, now_ms()));
         let Some(list) = self.corrections.get(&e.entity_id) else {
             return e;
         };
@@ -774,7 +799,13 @@ mod tests {
             });
             e
         };
-        let video = |e: &Entity| e.sensors.as_ref().unwrap().sensors[0].video.as_ref().unwrap().status();
+        let video = |e: &Entity| {
+            e.sensors.as_ref().unwrap().sensors[0]
+                .video
+                .as_ref()
+                .unwrap()
+                .status()
+        };
         let mut s = Store::new();
         s.publish("sim", asset(5), at(5)).unwrap();
         assert_eq!(s.silent_assets(10), ["a1"]);

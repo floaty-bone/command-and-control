@@ -87,6 +87,34 @@ const keyOf = (contactId: string, picture: Picture = 'air') => `${contactId}/${p
 const BIAS_M = 25
 const biasDeg = (key: string) => [...key].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7)
 
+/** A track an operator places by hand: unknown, held by no sensor, and kept until removed. */
+export function manualTrack(tracks: Track[], id: string, lat: number, lon: number, time: number): Track {
+  const used = tracks.map((t) => /^MAN-(\d+)$/.exec(t.name)?.[1]).map(Number).filter(Number.isFinite)
+  return {
+    id,
+    name: `MAN-${String(Math.max(0, ...used) + 1).padStart(2, '0')}`,
+    contactId: '',
+    platform: 'vehicle',
+    disposition: 'unknown',
+    decisions: {},
+    threat: false,
+    highValue: false,
+    lat,
+    lon,
+    alt: 0,
+    heading: 0,
+    speed: 0,
+    firstSeen: time,
+    lastSeen: time,
+    hits: 0,
+    quality: 0,
+    trackedBy: [],
+    source: 'Operator',
+    primaryId: null,
+    decorrelatedFrom: null,
+  }
+}
+
 /** The yes/no calls an operator can make on a track besides its disposition. */
 export type TrackFlag = 'threat' | 'highValue'
 /** Everything an operator can decide about a track. */

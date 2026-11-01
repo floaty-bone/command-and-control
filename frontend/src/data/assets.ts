@@ -1,3 +1,4 @@
+import type { Problem } from './attention'
 import type { Disposition } from './disposition'
 import { advance, KNOT_MS } from './geo'
 import type { VehicleTelemetry } from './vehicleTelemetry'
@@ -54,6 +55,8 @@ export interface Asset {
   video?: Video
   /** Its attitude and gauges, when it reports them (`telemetry`): shown on request, read by nothing else. */
   telemetry?: VehicleTelemetry
+  /** What is wrong with it, as the node works it out (`problems`); none when healthy. */
+  problems?: Problem[]
 }
 
 /** Where a browser plays an asset's camera, and whether there is anything to see. */

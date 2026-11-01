@@ -4,7 +4,7 @@ import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskSpecSchema, type Task as PbTask } from '../src/gen/c2/v1alpha/task_pb'
 import { bearingTo } from '../src/data/geo'
 import { isActive, type TaskSpec } from '../src/data/tasks'
-import { rollUp, splitOrder } from '../src/data/teamOrders'
+import { rollUp } from '../src/data/teamOrders'
 import { outline, type Zone } from '../src/data/zones'
 import { entityToAsset, entityToZone, protoToTask, specToProto, teamToEntity } from '../src/proto/convert'
 import { NodeClient } from '../src/lib/nodeClient'
@@ -56,17 +56,15 @@ async function main() {
   await client.request({ case: 'publishEntity', value: { entity: teamToEntity({ id: TEAM, name: 'CHECK', memberIds: MEMBERS }) } })
   pass('team CHECK made of BRAVO-2 and GOLF-7')
 
+  // One order to the team: the node splits it between the members and answers with the team order's id.
   const give = async (spec: TaskSpec) => {
-    const { shares, left } = splitOrder(spec, members(), [])
-    if (left.length) throw new Error(`left out: ${left.map((l) => l.assetId).join(', ')}`)
-    const parentTaskId = `team-${Date.now()}`
-    for (const s of shares) {
-      await client.request({
-        case: 'createTask',
-        value: { assigneeId: s.assetId, spec: create(TaskSpecSchema, { spec: specToProto(s.spec) }), parentTaskId, teamId: TEAM },
-      })
-    }
-    return { parentTaskId, shares }
+    const { id: parentTaskId, leftOut } = await client.accepted({
+      case: 'createTask',
+      value: { assigneeId: TEAM, spec: create(TaskSpecSchema, { spec: specToProto(spec) }) },
+    })
+    if (leftOut.length) throw new Error(`left out: ${leftOut.map((l) => `${l.assetId} (${l.why})`).join(', ')}`)
+    await until('a share each on the node', 10_000, () => sharesOf(parentTaskId).length === MEMBERS.length)
+    return { parentTaskId, shares: sharesOf(parentTaskId).map((t) => ({ assetId: t.assetId, spec: t.spec })) }
   }
   const sharesOf = (parent: string) => [...tasks.values()].filter((t) => t.parentTaskId === parent).map(protoToTask)
 

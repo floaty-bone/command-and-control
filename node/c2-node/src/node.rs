@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -14,19 +15,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, broadcast};
 
 use crate::alerts::Alerts;
+use crate::capable;
 use crate::db::Db;
 use crate::history::Recorder;
 use crate::hlc::Clock;
 use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, CreateTask, DeliveryState, Entity, HistoryReply, Hlc,
-    LinkImpairment, LinkStatus, NodeLink, PeerCorrection, PeerDelete, PeerEntity, Provenance,
-    QueryHistory, RecordKind, RuleDoc, SignedRevocations, Task, TaskErrorCode, TaskStatus, TeamDoc,
+    LeftOut, LinkImpairment, LinkStatus, NodeLink, PeerCorrection, PeerDelete, PeerEntity,
+    Provenance, Query, QueryHistory, QueryReply, RecordKind, RuleDoc, SignedRevocations, Task, TaskErrorCode, TaskStatus, TeamDoc,
     Template, ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody, task_spec,
 };
 use crate::rules::{self, Rules};
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
+use crate::team_orders;
 use crate::teams::{self, Teams};
 use crate::zones::{self, Zones};
 
@@ -59,6 +62,22 @@ pub enum Event {
     },
     /// The link's impairment or queue changed.
     Link(LinkStatus),
+}
+
+/// What an order is aimed at: the track or zone it names (`aimed`), or its point.
+fn target<'a>(spec: &'a crate::pb::TaskSpec, aimed: Option<&'a Entity>) -> capable::Target<'a> {
+    match (aimed, team_orders::type_of(spec)) {
+        (Some(e), crate::pb::TaskType::Search) => capable::Target::Zone(e),
+        (Some(e), _) => capable::Target::Track(e),
+        (None, _) => team_orders::point_of(spec).map_or(capable::Target::None, capable::Target::Point),
+    }
+}
+
+/// An order to a team, split: the team's name, the shares and who was left out, and the members' callsigns.
+struct TeamPlan {
+    team: String,
+    split: team_orders::Split,
+    names: HashMap<String, String>,
 }
 
 pub struct State {
@@ -293,6 +312,96 @@ impl Node {
             }
         }
         self.apply_here(role, owner, body).await
+    }
+
+    /// An order from a client: to an asset, as `apply`, or to a team, split between its members
+    /// (`team_orders`) and given as one share each. Answers with the order's id (for a team, the
+    /// team order's, which every share carries) and the members left out, with why.
+    pub async fn order(
+        &self,
+        role: ClientRole,
+        owner: &str,
+        c: CreateTask,
+    ) -> Result<(String, Vec<LeftOut>), String> {
+        let plan = match role {
+            ClientRole::Operator => {
+                let st = self.state.lock().await;
+                // An asset that can't take it is told so here, as a team's member would be.
+                if let Some(why) = st.refusal(&c) {
+                    return Err(why);
+                }
+                st.team_split(&c)?
+            }
+            _ => None,
+        };
+        let Some(plan) = plan else {
+            return self
+                .apply(role, owner, Request::CreateTask(c))
+                .await
+                .map(|id| (id, Vec::new()));
+        };
+        let parent = format!("team-{}-{}", self.node_id, Node::now_ms());
+        let mut left = plan.split.left;
+        let mut given = 0;
+        for (asset_id, spec) in plan.split.shares {
+            let share = CreateTask {
+                assignee_id: asset_id.clone(),
+                spec: Some(spec),
+                task_id: String::new(),
+                parent_task_id: parent.clone(),
+                team_id: c.assignee_id.clone(),
+                ..c.clone()
+            };
+            match self.apply(role, owner, Request::CreateTask(share)).await {
+                Ok(_) => given += 1,
+                Err(why) => left.push(LeftOut { asset_id, why }),
+            }
+        }
+        if given == 0 {
+            let name = |id: &str| plan.names.get(id).cloned().unwrap_or_else(|| id.to_string());
+            let who: Vec<String> = left
+                .iter()
+                .map(|l| format!("{} ({})", name(&l.asset_id), l.why))
+                .collect();
+            return Err(format!(
+                "No one in {} can take this order: {}",
+                plan.team,
+                who.join(", ")
+            ));
+        }
+        Ok((parent, left))
+    }
+
+    /// Answers a question for the node's judgement: who can take an order.
+    pub async fn query(&self, q: Query) -> Result<QueryReply, String> {
+        let Some(crate::pb::query::Body::WhoCan(w)) = q.body else {
+            return Err("empty query".into());
+        };
+        let st = self.state.lock().await;
+        let held = |id: &str, what: &str| st.store.get(id).ok_or_else(|| format!("No such {what}"));
+        let track = (!w.track_id.is_empty())
+            .then(|| held(&w.track_id, "track"))
+            .transpose()?;
+        let zone = (!w.zone_id.is_empty())
+            .then(|| held(&w.zone_id, "zone"))
+            .transpose()?;
+        let target = match (&track, &zone, &w.point) {
+            (Some(t), _, _) => capable::Target::Track(t),
+            (_, Some(z), _) => capable::Target::Zone(z),
+            (_, _, Some(p)) => capable::Target::Point(p),
+            _ => capable::Target::None,
+        };
+        let assets: Vec<Entity> = st
+            .store
+            .snapshot()
+            .into_iter()
+            .filter(capable::is_asset)
+            .collect();
+        let busy = |id: &str| st.tasks.live_for(id).is_some();
+        Ok(QueryReply {
+            request_id: String::new(),
+            candidates: capable::candidates(&assets, w.task_type(), target, busy),
+        })
     }
 
     /// Keeps a picture in the object store, from any client. Returns its id.
@@ -877,7 +986,8 @@ impl State {
                     let doc = rules::edit(self.rules.get(&entity.entity_id), &entity, &by, now);
                     return Ok(self.apply_rule(doc, true));
                 }
-                if operator && template != Some(Template::Geo) {
+                // An operator may also place a track by hand, from the map's right-click menu.
+                if operator && template != Some(Template::Geo) && template != Some(Template::Track) {
                     return Err(denied());
                 }
                 if let Some(t) = entity
@@ -1117,6 +1227,7 @@ impl State {
             Request::PublishRevocations(_) => Err("revocations are the mesh's".into()),
             Request::QueryHistory(_) => Err("not a request".into()),
             Request::PutObject(_) => Err("not a request".into()),
+            Request::Query(_) => Err("not a request".into()),
         }
     }
 
@@ -1205,6 +1316,51 @@ impl State {
         done
     }
 
+    /// What an order is aimed at, as this node holds it: its track or zone, if it names one.
+    fn aimed(&self, spec: &crate::pb::TaskSpec) -> Option<Entity> {
+        team_orders::target_id(spec).and_then(|id| self.store.get(id))
+    }
+
+    /// Why the asset an order is for can't take it, if this node holds the asset and it can't. One
+    /// that advertises no catalog says nothing about itself, and is left to judge for itself.
+    fn refusal(&self, c: &CreateTask) -> Option<String> {
+        let asset = self
+            .store
+            .get(&c.assignee_id)
+            .filter(|e| capable::is_asset(e) && e.task_catalog.is_some())?;
+        let spec = c.spec.as_ref()?;
+        let aimed = self.aimed(spec);
+        capable::why_not(&asset, team_orders::type_of(spec), target(spec, aimed.as_ref()))
+    }
+
+    /// How an order to a team splits between its members, or `None` if the assignee isn't a team.
+    fn team_split(&self, c: &CreateTask) -> Result<Option<TeamPlan>, String> {
+        let Some(doc) = self
+            .teams
+            .get(&c.assignee_id)
+            .filter(|d| teams::is_live(d))
+        else {
+            return Ok(None);
+        };
+        let spec = c.spec.as_ref().ok_or("no order")?;
+        let members: Vec<Entity> = teams::members(doc)
+            .iter()
+            .filter_map(|id| self.store.get(id))
+            .collect();
+        let aimed = self.aimed(spec);
+        let refs: Vec<&Entity> = members.iter().collect();
+        let split = team_orders::split(spec, &refs, target(spec, aimed.as_ref()))?;
+        let name = |e: &Entity| e.aliases.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+        Ok(Some(TeamPlan {
+            team: name(&teams::entity(doc)),
+            split,
+            names: members
+                .iter()
+                .map(|e| (e.entity_id.clone(), name(e)))
+                .collect(),
+        }))
+    }
+
     /// Runs the rules against one of this node's tracks as it now stands. Each rule it sets off
     /// sends this node's nearest asset that can investigate it and isn't already on a track, with
     /// the rule as the order's author.
@@ -1223,13 +1379,12 @@ impl State {
                     .and_then(|f| f.value.as_ref())
             })
         };
-        let Some(at) = track.location.as_ref().and_then(|l| l.position.clone()) else {
+        if track.location.as_ref().and_then(|l| l.position.as_ref()).is_none() {
             return Vec::new();
-        };
+        }
         let mut events = Vec::new();
         for rule in fired {
             let me = self.clock.node_id().to_string();
-            let air = rules::airborne(&track);
             let busy = |id: &str| {
                 self.tasks.live_for(id).is_some_and(|t| {
                     matches!(
@@ -1238,34 +1393,22 @@ impl State {
                     )
                 })
             };
-            let nearest = self
+            // This node's own assets only, in contact, and not already on a track.
+            let local: Vec<Entity> = self
                 .store
                 .all_published()
-                .filter(|(owner, e)| {
-                    is_local(&me, owner)
-                        && e.ontology.as_ref().map(|o| o.template()) == Some(Template::Asset)
-                })
-                .filter(|(_, e)| {
-                    e.task_catalog.as_ref().is_some_and(|c| {
-                        c.task_types
-                            .contains(&(crate::pb::TaskType::Investigate as i32))
-                    })
-                })
-                .filter(|(_, e)| {
-                    e.health.as_ref().map(|h| h.connection_status())
-                        != Some(ConnectionStatus::Offline)
-                })
-                .filter(|(_, e)| {
-                    !air || e.mil_view.as_ref().map(|m| m.environment)
-                        == Some(crate::pb::Environment::Air as i32)
-                })
-                .filter(|(_, e)| !busy(&e.entity_id))
-                .filter_map(|(_, e)| {
-                    let p = e.location.as_ref()?.position.as_ref()?;
-                    let m = distance_m(p.lat_deg, p.lon_deg, at.lat_deg, at.lon_deg);
-                    Some((m, e.entity_id.clone()))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0));
+                .filter(|(owner, e)| is_local(&me, owner) && !capable::is_offline(e))
+                .filter_map(|(_, e)| self.store.get(&e.entity_id))
+                .collect();
+            let nearest = capable::candidates(
+                &local,
+                crate::pb::TaskType::Investigate,
+                capable::Target::Track(&track),
+                busy,
+            )
+            .into_iter()
+            .find(|c| c.why.is_empty() && !c.busy)
+            .map(|c| ((), c.asset_id));
             let Some((_, asset)) = nearest else {
                 tracing::info!(rule = %rule.id, track = %track_id, "rule fired, but no asset can go");
                 continue;
@@ -1353,7 +1496,7 @@ impl State {
             return true;
         };
         let near =
-            |lat: f64, lon: f64| distance_m(p.lat_deg, p.lon_deg, lat, lon) <= scope.km * 1000.0;
+            |lat: f64, lon: f64| capable::distance_m(p.lat_deg, p.lon_deg, lat, lon) <= scope.km * 1000.0;
         if scope.center.is_some_and(|(lat, lon)| near(lat, lon)) {
             return true;
         }
@@ -1656,12 +1799,6 @@ pub struct Scope {
 }
 
 /// Ground distance in metres, on the flat-earth approximation the map uses at these ranges.
-fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let north = (lat2 - lat1) * 111_320.0;
-    let east = (lon2 - lon1) * 111_320.0 * ((lat1 + lat2) / 2.0).to_radians().cos();
-    north.hypot(east)
-}
-
 /// The owner the store files zones under: they are derived from docs anyone may edit.
 pub const ZONE_OWNER: &str = "*/zones";
 
@@ -1798,10 +1935,21 @@ pub fn spawn_link_watch(node: Arc<Node>, timeout: Duration) {
     tokio::spawn(async move {
         let every = (timeout / 2).clamp(Duration::from_millis(50), Duration::from_secs(1));
         let mut tick = tokio::time::interval(every);
+        // Assets already announced late, so each is announced once a silence.
+        let mut late = HashSet::new();
         loop {
             tick.tick().await;
-            let cutoff = (Node::now_ms() - timeout.as_millis() as i64).max(0) as u64;
+            let now = Node::now_ms();
+            let cutoff = (now - timeout.as_millis() as i64).max(0) as u64;
             let mut st = node.state.lock().await;
+            let late_cutoff = (now - crate::problems::LATE_MS).max(0) as u64;
+            let quiet = st.store.late_assets(late_cutoff);
+            late.retain(|id| quiet.iter().any(|(q, _)| q == id));
+            for (id, change) in quiet {
+                if late.insert(id) {
+                    let _ = node.events.send(Arc::new(Event::Entity(change)));
+                }
+            }
             for id in st.store.silent_assets(cutoff) {
                 if let Some(change) = st.store.set_connection(&id, ConnectionStatus::Offline) {
                     let _ = node.events.send(Arc::new(Event::Entity(change)));

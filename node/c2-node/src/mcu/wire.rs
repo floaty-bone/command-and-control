@@ -123,7 +123,10 @@ pub fn name(s: &str) -> Name {
 }
 
 pub fn name_str(n: &Name) -> String {
-    n.iter().take_while(|&&c| c != 0).map(|&c| c as char).collect()
+    n.iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as char)
+        .collect()
 }
 
 /// Which firmware this is.
@@ -138,7 +141,9 @@ pub struct Identity {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Message {
     /// Node to MCU. The node's monotonic clock, for measuring the link.
-    Heartbeat { node_ms: u32 },
+    Heartbeat {
+        node_ms: u32,
+    },
     Setpoint(Setpoint),
     /// Never `Contingency::None`.
     ArmContingency(Contingency),
@@ -212,7 +217,14 @@ fn type_and_body(message: &Message) -> (u8, Vec<u8>) {
         }
         Message::Health(m) => {
             b.extend_from_slice(&m.faults.to_le_bytes());
-            for x in [m.bad_frame, m.bad_version, m.out_of_sequence, m.out_of_envelope, m.solve_us_max, m.overruns] {
+            for x in [
+                m.bad_frame,
+                m.bad_version,
+                m.out_of_sequence,
+                m.out_of_envelope,
+                m.solve_us_max,
+                m.overruns,
+            ] {
                 b.extend_from_slice(&x.to_le_bytes());
             }
             0x82
@@ -278,7 +290,11 @@ impl Parser<'_> {
         v
     }
     fn vec3(&mut self) -> Vec3 {
-        Vec3 { e: self.f32(), n: self.f32(), u: self.f32() }
+        Vec3 {
+            e: self.f32(),
+            n: self.f32(),
+            u: self.f32(),
+        }
     }
     fn mode(&mut self) -> Mode {
         match self.u8() {
@@ -295,7 +311,8 @@ impl Parser<'_> {
     fn name(&mut self) -> Name {
         let n: Name = self.take();
         let used = n.iter().take_while(|&&c| c != 0).count();
-        self.bad |= !n[..used].iter().all(|c| (0x20..=0x7E).contains(c)) || n[used..].iter().any(|&c| c != 0);
+        self.bad |= !n[..used].iter().all(|c| (0x20..=0x7E).contains(c))
+            || n[used..].iter().any(|&c| c != 0);
         n
     }
     fn contingency(&mut self) -> Contingency {
@@ -336,7 +353,10 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, Error> {
     if u32::from_le_bytes(crc.try_into().unwrap()) != crc32(body) {
         return Err(Error::Crc);
     }
-    let mut p = Parser { b: body, bad: false };
+    let mut p = Parser {
+        b: body,
+        bad: false,
+    };
     if p.u8() != VERSION {
         return Err(Error::Version);
     }
@@ -395,12 +415,19 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, Error> {
             p.bad |= m.flags & !(report::CONVERGED | report::SATURATED | report::FELL_BACK) != 0;
             Message::ControllerReport(m)
         }
-        _ => Message::Identity(Identity { vehicle: p.name(), board: p.name() }),
+        _ => Message::Identity(Identity {
+            vehicle: p.name(),
+            board: p.name(),
+        }),
     };
     if p.bad {
         return Err(Error::Field);
     }
-    Ok(Frame { session, seq, message })
+    Ok(Frame {
+        session,
+        seq,
+        message,
+    })
 }
 
 /// Collects bytes from the link and yields a result each time a delimiter ends a frame. Bytes after an overlong
@@ -439,7 +466,11 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     for &b in bytes {
         c ^= b as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
     }
     !c
@@ -498,7 +529,9 @@ mod tests {
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
             .map(|l| {
                 let (name, hex) = l.split_once(' ').unwrap();
-                let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap());
+                let bytes = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap());
                 (name, bytes.collect())
             })
             .collect()
@@ -563,12 +596,21 @@ mod tests {
                     channels: [12.5, 8.0, 3.75, 0.0],
                 }),
             ),
-            "identity" => {
-                (0x00AB, 10, Message::Identity(Identity { vehicle: super::name("quadcopter"), board: super::name("nucleo-g474re") }))
-            }
+            "identity" => (
+                0x00AB,
+                10,
+                Message::Identity(Identity {
+                    vehicle: super::name("quadcopter"),
+                    board: super::name("nucleo-g474re"),
+                }),
+            ),
             other => panic!("no values for vector {other}"),
         };
-        Frame { session, seq, message }
+        Frame {
+            session,
+            seq,
+            message,
+        }
     }
 
     fn read_all(bytes: &[u8]) -> Vec<Result<Frame, Error>> {
@@ -605,7 +647,11 @@ mod tests {
             let frame = golden(name);
             assert_eq!(encode(&frame), bytes, "{name} encodes differently");
             assert!(bytes.len() <= MAX_FRAME);
-            assert_eq!(read_all(&bytes), vec![Ok(frame)], "{name} decodes differently");
+            assert_eq!(
+                read_all(&bytes),
+                vec![Ok(frame)],
+                "{name} decodes differently"
+            );
         }
     }
 
@@ -620,7 +666,10 @@ mod tests {
                 let results = read_all(&bad);
                 let (last, before) = results.split_last().unwrap();
                 assert_eq!(*last, Ok(golden("setpoint")), "byte {i} bit {bit}");
-                assert!(before.iter().all(|r| r.is_err()), "byte {i} bit {bit} got through");
+                assert!(
+                    before.iter().all(|r| r.is_err()),
+                    "byte {i} bit {bit} got through"
+                );
             }
         }
     }
@@ -637,7 +686,10 @@ mod tests {
         let mut flood = vec![0x41; 200];
         flood.push(0);
         flood.extend_from_slice(&good);
-        assert_eq!(read_all(&flood), vec![Err(Error::Length), Ok(golden("heartbeat"))]);
+        assert_eq!(
+            read_all(&flood),
+            vec![Err(Error::Length), Ok(golden("heartbeat"))]
+        );
 
         let mut cut = good[..10].to_vec();
         cut.push(0);
@@ -647,24 +699,50 @@ mod tests {
 
     #[test]
     fn well_formed_frames_the_contract_refuses() {
-        assert_eq!(error_of(&raw_frame(2, 0x01, &[0xE8, 0x03, 0, 0])), Some(Error::Version));
+        assert_eq!(
+            error_of(&raw_frame(2, 0x01, &[0xE8, 0x03, 0, 0])),
+            Some(Error::Version)
+        );
         assert_eq!(error_of(&raw_frame(1, 0x7F, &[])), Some(Error::Type));
-        assert_eq!(error_of(&raw_frame(1, 0x01, &[0xE8, 0x03, 0])), Some(Error::Length));
-        assert_eq!(error_of(&raw_frame(1, 0x03, &[0])), Some(Error::Field), "arming none");
-        assert_eq!(error_of(&raw_frame(1, 0x03, &[4])), Some(Error::Field), "no such contingency");
+        assert_eq!(
+            error_of(&raw_frame(1, 0x01, &[0xE8, 0x03, 0])),
+            Some(Error::Length)
+        );
+        assert_eq!(
+            error_of(&raw_frame(1, 0x03, &[0])),
+            Some(Error::Field),
+            "arming none"
+        );
+        assert_eq!(
+            error_of(&raw_frame(1, 0x03, &[4])),
+            Some(Error::Field),
+            "no such contingency"
+        );
         let mut nan = [0u8; 35];
         nan[1..5].copy_from_slice(&f32::NAN.to_le_bytes());
         assert_eq!(error_of(&raw_frame(1, 0x02, &nan)), Some(Error::Field));
         assert_eq!(error_of(&raw_frame(1, 0x02, &[0; 35])), None);
         let mut report = [0u8; 29];
         report[12] = 8;
-        assert_eq!(error_of(&raw_frame(1, 0x83, &report)), Some(Error::Field), "no such flag");
+        assert_eq!(
+            error_of(&raw_frame(1, 0x83, &report)),
+            Some(Error::Field),
+            "no such flag"
+        );
         let mut identity = [0u8; 32];
         identity[0] = b'a';
         identity[2] = b'b';
-        assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), Some(Error::Field), "something after the padding");
+        assert_eq!(
+            error_of(&raw_frame(1, 0x84, &identity)),
+            Some(Error::Field),
+            "something after the padding"
+        );
         identity[1] = b'\n';
-        assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), Some(Error::Field), "not printable");
+        assert_eq!(
+            error_of(&raw_frame(1, 0x84, &identity)),
+            Some(Error::Field),
+            "not printable"
+        );
         identity[1] = b'c';
         assert_eq!(error_of(&raw_frame(1, 0x84, &identity)), None);
         assert_eq!(name_str(&name("quadcopter")), "quadcopter");

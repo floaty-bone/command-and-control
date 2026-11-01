@@ -251,7 +251,8 @@ pub fn parse(xml: &[u8]) -> Option<Report> {
             _ => {}
         }
     }
-    let sane = |s: &str, max: usize| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control);
+    let sane =
+        |s: &str, max: usize| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control);
     let placed = r.lat.abs() <= 90.0 && r.lon.abs() <= 180.0;
     (sane(&r.uid, 128) && sane(&r.kind, 64) && point && placed).then_some(r)
 }
@@ -308,7 +309,11 @@ pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &
         return Err("not a TAK user's position, nor one of ours");
     }
     let stale = r.stale_ms.unwrap_or(now_ms + STALE_MS).max(now_ms) + TAK_GRACE_MS;
-    let name = if r.callsign.is_empty() { &r.uid } else { &r.callsign };
+    let name = if r.callsign.is_empty() {
+        &r.uid
+    } else {
+        &r.callsign
+    };
     Ok(Inbound::Position(Entity {
         entity_id: format!("{TAK_PREFIX}{}", r.uid),
         is_live: true,
@@ -334,8 +339,16 @@ pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &
                 lon_deg: r.lon,
                 alt_hae_m: r.hae,
             }),
-            heading_deg: if r.course.is_finite() { r.course.rem_euclid(360.0) } else { 0.0 },
-            speed_mps: if r.speed.is_finite() { r.speed.max(0.0) } else { 0.0 },
+            heading_deg: if r.course.is_finite() {
+                r.course.rem_euclid(360.0)
+            } else {
+                0.0
+            },
+            speed_mps: if r.speed.is_finite() {
+                r.speed.max(0.0)
+            } else {
+                0.0
+            },
         }),
         ..Default::default()
     }))
@@ -362,7 +375,11 @@ impl Framer {
     pub fn push(&mut self, data: &[u8]) -> Vec<Frame> {
         self.buf.extend_from_slice(data);
         let mut out = Vec::new();
-        while let Some(at) = self.buf.windows(Self::END.len()).position(|w| w == Self::END) {
+        while let Some(at) = self
+            .buf
+            .windows(Self::END.len())
+            .position(|w| w == Self::END)
+        {
             let event: Vec<u8> = self.buf.drain(..at + Self::END.len()).collect();
             if std::mem::take(&mut self.skipping) {
                 continue;
@@ -405,7 +422,10 @@ async fn receive(node: &Node, frame: Frame, who: &mut String) {
             let publish = Request::PublishEntity(PublishEntity { entity: Some(e) });
             node.apply_here(ClientRole::Workload, &owner, publish).await
         }
-        Ok(Inbound::Classify { entity_id, disposition }) => {
+        Ok(Inbound::Classify {
+            entity_id,
+            disposition,
+        }) => {
             // Applied here as the gateway's own, which its certificate lets it share (§11).
             let by = format!("{}/{INTEGRATION}:{who}", node.node_id);
             let value = Entity {
@@ -584,7 +604,11 @@ mod tests {
         ];
         for (template, platform, d, want) in cases {
             let got = cot_type(&entity(template, platform, d));
-            assert_eq!(got.as_deref(), Some(want), "{template:?} {platform:?} {d:?}");
+            assert_eq!(
+                got.as_deref(),
+                Some(want),
+                "{template:?} {platform:?} {d:?}"
+            );
         }
         assert_eq!(
             cot_type(&entity(Template::Geo, P::Unspecified, D::Unknown)),
@@ -625,7 +649,10 @@ mod tests {
             name: "A&B \"<x>\"".into(),
         });
         let xml = event(&e, NOW).unwrap();
-        assert!(xml.contains("callsign=\"A&amp;B &quot;&lt;x&gt;&quot;\""), "{xml}");
+        assert!(
+            xml.contains("callsign=\"A&amp;B &quot;&lt;x&gt;&quot;\""),
+            "{xml}"
+        );
 
         e.provenance.as_mut().unwrap().integration_name = "gw-1/cot".into();
         assert_eq!(event(&e, NOW), None);
@@ -650,7 +677,8 @@ mod tests {
         for bad in [
             "not xml at all</event>".to_string(),
             SA.replace("<point lat=\"31.0612345\"", "<point lat=\"131.0\""),
-            SA.replace("<event version", "<evil version").replace("</event>", "</evil>"),
+            SA.replace("<event version", "<evil version")
+                .replace("</event>", "</evil>"),
             SA.replace(" uid=\"ANDROID-589520ccfcd20f01\"", ""),
             SA.replace("<point", "<pointless").replace("hae=", "x="),
             SA.replace("callsign=\"VIPER\"", "callsign=\"VIPER"),
@@ -670,12 +698,21 @@ mod tests {
         assert_eq!(e.ontology.unwrap().template(), Template::Asset);
         assert_eq!(e.mil_view.unwrap().disposition(), Disposition::Friendly);
         // Two minutes past its own stale.
-        assert_eq!(ms(e.expiry_time.as_ref().unwrap()), 1_793_196_684_000 + 120_000);
+        assert_eq!(
+            ms(e.expiry_time.as_ref().unwrap()),
+            1_793_196_684_000 + 120_000
+        );
 
         // Somebody else's marker on an unknown uid is nothing we take.
-        let hostile = Report { kind: "a-h-G".into(), ..r.clone() };
+        let hostile = Report {
+            kind: "a-h-G".into(),
+            ..r.clone()
+        };
         assert!(take(&hostile, None, NOW).is_err());
-        let ping = Report { kind: "t-x-c-t".into(), ..r };
+        let ping = Report {
+            kind: "t-x-c-t".into(),
+            ..r
+        };
         assert_eq!(take(&ping, None, NOW), Ok(Inbound::Nothing));
     }
 
@@ -698,24 +735,35 @@ mod tests {
             })
         );
         // Ours sent back as we sent it doesn't echo.
-        let back = Report { kind: "a-u-G-E-V".into(), ..r.clone() };
+        let back = Report {
+            kind: "a-u-G-E-V".into(),
+            ..r.clone()
+        };
         assert_eq!(take(&back, Some(&ours), NOW), Ok(Inbound::Nothing));
         let mut unset = ours.clone();
         unset.mil_view = None;
         assert_eq!(take(&back, Some(&unset), NOW), Ok(Inbound::Nothing));
 
-        let odd = Report { kind: "a-x-G".into(), ..r.clone() };
+        let odd = Report {
+            kind: "a-x-G".into(),
+            ..r.clone()
+        };
         assert!(take(&odd, Some(&ours), NOW).is_err());
         let mut tak = ours;
         tak.provenance.as_mut().unwrap().integration_name = "gw-1/cot".into();
-        assert!(take(&r, Some(&tak), NOW).is_err(), "a TAK user's own asset isn't edited");
+        assert!(
+            take(&r, Some(&tak), NOW).is_err(),
+            "a TAK user's own asset isn't edited"
+        );
     }
 
     #[test]
     fn the_stream_splits_into_events_and_skips_oversized_ones() {
         let mut f = Framer::default();
-        let two = format!("{SA}
-{SA}");
+        let two = format!(
+            "{SA}
+{SA}"
+        );
         let (a, b) = two.as_bytes().split_at(100);
         assert_eq!(f.push(a), []);
         let frames = f.push(b);

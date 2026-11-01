@@ -15,7 +15,8 @@ import ZoneDetail from './components/ZoneDetail'
 import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
 import { addZone, contains, renameZone, setZoneKind, zoneCenter, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
-import { alertMenu, assetMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type MenuActions, type MenuTarget } from './lib/menus'
+import { useWhoCan } from './lib/useWhoCan'
+import { alertMenu, assetMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
@@ -26,13 +27,13 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, teamToEntity, THREAT_PATH, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, THREAT_PATH, trackToEntity, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
-import { liveTeamOrder, splitOrder, teamOrders } from './data/teamOrders'
+import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
-import { canTarget, isActive, isScheduled, lastFailure, NOW, orbitRadiusOf, TASK_DEFS, taskFor, whenLabel, type Task, type TaskSpec, type TaskType, type When } from './data/tasks'
+import { isActive, isScheduled, lastFailure, NOW, orbitRadiusOf, TASK_DEFS, taskFor, whenLabel, type Task, type TaskSpec, type TaskType, type When } from './data/tasks'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
-import { fuse, isHeld, type TrackFlag } from './data/tracks'
+import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
@@ -111,22 +112,21 @@ export default function App() {
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
   const [pendingEngage, setPendingEngage] = useState<{ assetId: string; spec: Extract<TaskSpec, { type: 'engage' }> } | null>(null)
-  // An order to a team goes to its members, split between them, each share naming the team order it is
-  // part of. A member that can't take it is left out, and the operator told which and why.
+  // An order to a team goes to the team: the node splits it between the members, each share naming the
+  // team order it is part of. A member that can't take it is left out, and the operator told which and why.
   const sendTeam = useCallback(
     (team: Team, spec: TaskSpec) => {
-      const { shares, left } = splitOrder(spec, membersOf(team, assets), tracks)
+      if (!client) return
       const name = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
-      const parentTaskId = `team-${crypto.randomUUID()}`
-      const t = timing(when)
-      for (const s of shares)
-        act({ case: 'createTask', value: { assigneeId: s.assetId, spec: { spec: specToProto(s.spec) }, parentTaskId, teamId: team.id, ...t } })
+      client
+        .accepted({ case: 'createTask', value: { assigneeId: team.id, spec: { spec: specToProto(spec) }, ...timing(when) } })
+        .then(({ leftOut }) => {
+          if (leftOut.length) setNotice(`Left out of ${team.name}'s order: ${leftOut.map((l) => `${name(l.assetId)} (${l.why})`).join(', ')}`)
+        })
+        .catch((e: unknown) => setNotice(e instanceof Error ? e.message : 'The order failed'))
       setWhen(NOW)
-      const out = left.map((l) => `${name(l.assetId)} (${l.why})`).join(', ')
-      if (!shares.length) setNotice(`No one in ${team.name} can take this order: ${out}`)
-      else if (left.length) setNotice(`Left out of ${team.name}'s order: ${out}`)
     },
-    [assets, tracks, act, timing, when],
+    [client, assets, timing, when],
   )
   const order = useCallback(
     (assetId: string, spec: TaskSpec) => {
@@ -276,31 +276,18 @@ export default function App() {
       }
       // While an Investigate order waits for its track, a click on a track is the answer.
       if (tasking?.type === 'investigate' || tasking?.type === 'engage') {
+        // The node judges whether it can go (a team: which members can), and says why not.
         const track = tracks.find((t) => t.id === id)
-        // A team takes a track any of its members can reach; the split leaves out the ones that can't.
-        const team = teams.find((t) => t.id === tasking.assetId)
-        if (track && team) {
-          const type = tasking.type
-          if (membersOf(team, assets).some((m) => canTarget(type, m, track))) {
-            order(team.id, { type, trackId: track.id, trackName: track.name })
-            setTasking(null)
-          }
+        if (track) {
+          order(tasking.assetId, { type: tasking.type, trackId: track.id, trackName: track.name })
+          setTasking(null)
           return
-        }
-        const asset = assets.find((a) => a.id === tasking.assetId)
-        if (track && asset) {
-          const type = tasking.type
-          if (canTarget(type, asset, track)) {
-            order(asset.id, { type, trackId: track.id, trackName: track.name })
-            setTasking(null)
-          }
-          return // a track this asset can't reach is ignored, and the order stays open
         }
       }
       setSelectedId(id)
       setTasking(null) // tasking belongs to one asset; changing asset abandons it
     },
-    [tasking, tracks, assets, zones, teams, order, setSelectedId],
+    [tasking, tracks, zones, order, setSelectedId],
   )
 
   // From a track's panel: send this asset to investigate the selected track.
@@ -476,17 +463,45 @@ export default function App() {
     reschedule,
     renameTeam: (id) => askZone(id, 'rename'),
     disbandTeam: (id) => askZone(id, 'delete'),
+    drawZone: (shape) => {
+      setTasking(null)
+      setDrawing(shape)
+    },
+    trackAt: (lat, lon) => {
+      const id = `trk-${crypto.randomUUID()}`
+      act({ case: 'publishEntity', value: { entity: trackToEntity(manualTrack(tracks, id, lat, lon, time), time) } })
+      setSelectedId(id)
+    },
+    copyPoint: (lat, lon) => void navigator.clipboard?.writeText(`${lat.toFixed(6)}, ${lon.toFixed(6)}`).catch(() => {}),
   }
-  const showMenu = (target: MenuTarget, x: number, y: number) => {
+  const showMenu = (target: MenuTarget, x: number, y: number, ground: GroundPoint | null = null) => {
     let items: MenuItem[] = []
     let subjectId: string | null = null
+    const open = (items: MenuItem[], subjectId: string | null) => {
+      // On the map, what can be made at the point goes under what was pointed at.
+      if (ground) items = [...items, ...(items.length ? [{ separator: true } as MenuItem] : []), ...groundMenu(ground, menuActions)]
+      if (!items.length) return
+      // The thing pointed at is what the panel beside the menu should show.
+      if (subjectId && subjectId !== selectedId) {
+        setTasking(null)
+        setSelectedId(subjectId)
+      }
+      setMenu({ x, y, items })
+    }
+    if (target.type === 'track') {
+      // Who could go is the node's to say: ask it, and open the menu with its answer, a moment later.
+      const track = tracks.find((t) => t.id === target.id)
+      if (!track) return
+      const ask = (type: TaskType) =>
+        client ? client.whoCan({ taskType: TASK_TYPE.to(type), trackId: track.id }).then((all) => all.filter((c) => !c.why), () => []) : Promise.resolve([])
+      void Promise.all([ask('investigate'), ask('engage')]).then(([investigate, engage]) =>
+        open(trackMenu(track, { investigate, engage }, tracks, menuActions), track.id),
+      )
+      return
+    }
     if (target.type === 'asset') {
       const asset = assets.find((a) => a.id === target.id)
       if (asset) items = assetMenu(asset, taskFor(tasks, asset.id), teams, menuActions)
-      subjectId = target.id
-    } else if (target.type === 'track') {
-      const track = tracks.find((t) => t.id === target.id)
-      if (track) items = trackMenu(track, assets, tracks, menuActions)
       subjectId = target.id
     } else if (target.type === 'zone') {
       const zone = zones.find((z) => z.id === target.id)
@@ -504,21 +519,16 @@ export default function App() {
       if (task) items = taskMenu(task, assets, menuActions)
       subjectId = task?.assetId ?? null
     }
-    if (!items.length) return
-    // The thing pointed at is what the panel beside the menu should show.
-    if (subjectId && subjectId !== selectedId) {
-      setTasking(null)
-      setSelectedId(subjectId)
-    }
-    setMenu({ x, y, items })
+    open(items, subjectId)
   }
   const openRowMenu = (e: React.MouseEvent, target: MenuTarget) => {
     e.preventDefault()
     showMenu(target, e.clientX, e.clientY)
   }
-  const openMapMenu = (id: string | null, x: number, y: number) => {
+  const openMapMenu = (id: string | null, x: number, y: number, ground: GroundPoint | null) => {
     const type = assets.some((a) => a.id === id) ? 'asset' : tracks.some((t) => t.id === id) ? 'track' : 'zone'
-    if (id) showMenu({ type, id }, x, y)
+    if (id) showMenu({ type, id }, x, y, ground)
+    else if (ground) setMenu({ x, y, items: groundMenu(ground, menuActions) })
     else setMenu(null)
   }
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -546,6 +556,10 @@ export default function App() {
   // then matches nothing, which reads everywhere as no selection (empty panel, no highlight or
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
+  const capableOnTrack = {
+    investigate: useWhoCan(client, 'investigate', selectedTrack?.id ?? null),
+    engage: useWhoCan(client, 'engage', selectedTrack?.id ?? null),
+  }
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
   const selectedTeam = teams.find((t) => t.id === selectedId) ?? null
   // Where the selected asset or track has been, from the group's gateway.
@@ -727,6 +741,7 @@ export default function App() {
               suggested={suggestions.get(selectedTrack.id) ?? null}
               onAcceptSuggestion={() => acceptSuggestion(selectedTrack.id)}
               onOrder={orderOnSelectedTrack}
+              capable={capableOnTrack}
             />
           ) : (
             <DetailPanel

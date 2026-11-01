@@ -12,11 +12,13 @@ import {
   OperationalState,
   PlatformType,
   PowerType,
+  ProblemLevel,
   SensorType,
   StreamStatus,
   Template,
   ZoneKind as PbZoneKind,
   type Entity,
+  type Problem as PbProblem,
 } from '../gen/c2/v1alpha/entity_pb'
 import {
   DeliveryState,
@@ -33,14 +35,16 @@ import type { Alert, AlertLevel } from '../data/alerts'
 import { runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
 import type { Disposition } from '../data/disposition'
+import type { Problem } from '../data/attention'
 import { KNOT_MS } from '../data/geo'
 import { componentsOf, healthOf, type Health } from '../data/health'
 import { sensorOf, type SensorState } from '../data/sensors'
 import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
-import { catalogFor, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
+import { catalogFor, orbitRadiusOf, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
+import { vehicleOf } from '../vehicles'
 import { isVehicleTypeId } from '../vehicles'
 import type { Zone, ZoneKind } from '../data/zones'
 
@@ -126,7 +130,7 @@ const ZONE_KIND = table<ZoneKind, PbZoneKind>({
   watch: PbZoneKind.WATCH,
   loiter: PbZoneKind.LOITER,
 })
-const TASK_TYPE = table<TaskType, PbTaskType>({
+export const TASK_TYPE = table<TaskType, PbTaskType>({
   moveTo: PbTaskType.MOVE_TO,
   hold: PbTaskType.HOLD,
   orbit: PbTaskType.ORBIT,
@@ -205,7 +209,10 @@ export function assetToEntity(a: Asset): Entity {
         },
       ],
     },
-    taskCatalog: { taskTypes: catalogFor(a).map(TASK_TYPE.to) },
+    // What it can be given, and how fast it gets there and how wide it circles: what the node judges orders by.
+    taskCatalog: a.source
+      ? { taskTypes: [] }
+      : { taskTypes: catalogFor(a).map(TASK_TYPE.to), cruiseMps: vehicleOf(a).cruiseKnots * KNOT_MS, orbitRadiusM: orbitRadiusOf(a) },
     telemetry: a.telemetry && {
       attitude: { pitchDeg: a.telemetry.attitude.pitch, rollDeg: a.telemetry.attitude.roll, verticalSpeedMps: a.telemetry.attitude.verticalSpeed },
       readings: a.telemetry.readings,
@@ -266,8 +273,18 @@ export function entityToAsset(e: Entity): Asset {
     ...(e.autopilot ? { autopilot: autopilotOf(e) } : {}),
     ...(video?.url ? { video: { url: video.url, live: video.status === StreamStatus.LIVE } } : {}),
     ...(e.telemetry ? { telemetry: telemetryOf(e) } : {}),
+    ...(e.problems ? { problems: e.problems.problems.map(problemOf) } : {}),
   }
 }
+
+/** One of the node's problems for an asset, its link problem's time on the app's clock. */
+const problemOf = (p: PbProblem): Problem => ({
+  id: p.id,
+  level: p.level === ProblemLevel.WARNING ? 'warning' : 'caution',
+  what: p.what,
+  detail: p.detail,
+  ...(p.sinceMs ? { since: (Number(p.sinceMs) - epochMs) / 1000 } : {}),
+})
 
 export const CONTINGENCY = table<Contingency, ContingencyAction>({
   loiter: ContingencyAction.LOITER,
@@ -301,8 +318,9 @@ export function trackToEntity(t: Track, now: number): Entity {
   return create(EntitySchema, {
     entityId: t.id,
     isLive: true,
-    expiryTime: toTime(t.lastSeen + EXPIRY_S),
-    provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(now) },
+    // A track placed by hand has no sensor to lose it: it stays until the operator removes it.
+    ...(t.source === 'Operator' ? { noExpiry: true } : { expiryTime: toTime(t.lastSeen + EXPIRY_S) }),
+    provenance: { sourceNodeId: SIM_NODE, integrationName: t.source === 'Operator' ? 'operator' : 'sim', sourceUpdateTime: toHlc(now) },
     createdTime: toTime(t.firstSeen),
     ontology: { template: Template.TRACK, platformType: PLATFORM.to(t.platform) },
     aliases: { name: t.name },
@@ -381,6 +399,7 @@ export function entityToTrack(e: Entity): Track {
     trackedBy: [...(e.tracked?.trackedBy ?? [])],
     // Brought in by a gateway's Lattice adapter, as "<gateway>/lattice".
     ...(e.provenance?.integrationName.split('/').pop() === 'lattice' ? { source: 'Lattice' } : {}),
+    ...(e.provenance?.integrationName.split('/').pop() === 'operator' ? { source: 'Operator' } : {}),
   }
 }
 

@@ -1,0 +1,250 @@
+//! Who can take an order (AGENT_PLAN step 1): the judgement the browser's menus, rules, team orders
+//! and the agent all share, so they give the same answer. Judged from what the assets advertise
+//! (their catalog, cruise speed, power and domain), never from a table of vehicle types.
+
+use crate::pb::{
+    Candidate, ConnectionStatus, Disposition, Entity, Environment, LatLon, TaskType, Template,
+    geo_shape,
+};
+
+/// Below this much power an asset takes nothing but Return to base.
+pub const LOW_POWER: f64 = 25.0;
+
+/// What an order is aimed at.
+#[derive(Clone, Copy)]
+pub enum Target<'a> {
+    None,
+    Point(&'a LatLon),
+    Track(&'a Entity),
+    Zone(&'a Entity),
+}
+
+/// What an operator calls an order type.
+pub fn label(t: TaskType) -> &'static str {
+    match t {
+        TaskType::MoveTo => "Move to",
+        TaskType::Hold => "Hold",
+        TaskType::Orbit => "Orbit",
+        TaskType::Investigate => "Investigate",
+        TaskType::Engage => "Engage",
+        TaskType::Search => "Search",
+        TaskType::ReturnToBase => "Return to base",
+        TaskType::Unspecified => "Order",
+    }
+}
+
+pub fn is_asset(e: &Entity) -> bool {
+    e.ontology.as_ref().map(|o| o.template()) == Some(Template::Asset)
+}
+
+pub fn in_catalog(e: &Entity, t: TaskType) -> bool {
+    e.task_catalog
+        .as_ref()
+        .is_some_and(|c| c.task_types.contains(&(t as i32)))
+}
+
+pub fn is_offline(e: &Entity) -> bool {
+    e.health.as_ref().map(|h| h.connection_status()) == Some(ConnectionStatus::Offline)
+}
+
+/// Where an entity is: a track's or asset's position, or the middle of a zone.
+pub fn position(e: &Entity) -> Option<(f64, f64)> {
+    if let Some(p) = e.location.as_ref().and_then(|l| l.position.as_ref()) {
+        return Some((p.lat_deg, p.lon_deg));
+    }
+    match e.geo_shape.as_ref()?.shape.as_ref()? {
+        geo_shape::Shape::Circle(c) => c.center.as_ref().map(|p| (p.lat_deg, p.lon_deg)),
+        geo_shape::Shape::Polygon(p) if !p.points.is_empty() => {
+            let n = p.points.len() as f64;
+            Some((
+                p.points.iter().map(|q| q.lat_deg).sum::<f64>() / n,
+                p.points.iter().map(|q| q.lon_deg).sum::<f64>() / n,
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn target_position(t: Target) -> Option<(f64, f64)> {
+    match t {
+        Target::None => None,
+        Target::Point(p) => Some((p.lat_deg, p.lon_deg)),
+        Target::Track(e) | Target::Zone(e) => position(e),
+    }
+}
+
+/// Metres between two points, on the flat-earth approximation the map uses.
+pub fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let north = (lat2 - lat1) * 111_320.0;
+    let east = (lon2 - lon1) * 111_320.0 * ((lat1 + lat2) / 2.0).to_radians().cos();
+    north.hypot(east)
+}
+
+/// Why this asset can't take this order, or `None` if it can. Out of contact and busy aren't
+/// reasons: an order to a silent asset waits for it, and a newer order replaces the one it is on.
+pub fn why_not(asset: &Entity, t: TaskType, target: Target) -> Option<String> {
+    if !in_catalog(asset, t) {
+        return Some(format!("Can't {}", label(t).to_lowercase()));
+    }
+    if matches!(t, TaskType::Investigate | TaskType::Engage) {
+        let Target::Track(track) = target else {
+            return Some("No such track".into());
+        };
+        let air = asset.mil_view.as_ref().map(|m| m.environment()) == Some(Environment::Air);
+        if crate::rules::airborne(track) && !air {
+            return Some("Can't reach it".into());
+        }
+        let ours = matches!(
+            track.mil_view.as_ref().map(|m| m.disposition()),
+            Some(Disposition::Friendly | Disposition::AssumedFriendly)
+        );
+        if t == TaskType::Engage && ours {
+            return Some("Believed friendly".into());
+        }
+    }
+    let power = asset.power_state.as_ref().map(|p| p.percent_remaining);
+    if let Some(pct) = power.filter(|&p| p < LOW_POWER)
+        && t != TaskType::ReturnToBase
+    {
+        let what = crate::problems::power_label(asset);
+        return Some(format!("{what} {}%: returning to base only", pct.round()));
+    }
+    None
+}
+
+/// Every asset with this order in its catalog, those that can take it first, each nearest first.
+pub fn candidates<'a>(
+    assets: impl IntoIterator<Item = &'a Entity>,
+    t: TaskType,
+    target: Target,
+    busy: impl Fn(&str) -> bool,
+) -> Vec<Candidate> {
+    let at = target_position(target);
+    let mut list: Vec<Candidate> = assets
+        .into_iter()
+        .filter(|e| is_asset(e) && in_catalog(e, t))
+        .map(|e| {
+            let distance_m = match (at, position(e)) {
+                (Some((la, lo)), Some((lb, lob))) => distance_m(lb, lob, la, lo),
+                _ => 0.0,
+            };
+            let cruise = e.task_catalog.as_ref().map_or(0.0, |c| c.cruise_mps);
+            Candidate {
+                asset_id: e.entity_id.clone(),
+                callsign: e.aliases.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+                distance_m,
+                eta_s: if cruise > 0.0 { (distance_m / cruise).round() as u32 } else { 0 },
+                why: why_not(e, t, target).unwrap_or_default(),
+                offline: is_offline(e),
+                busy: busy(&e.entity_id),
+            }
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        (!a.why.is_empty())
+            .cmp(&!b.why.is_empty())
+            .then(a.distance_m.total_cmp(&b.distance_m))
+    });
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pb::{
+        Aliases, Location, MilView, Ontology, PlatformType, Position, PowerState, TaskCatalog,
+    };
+
+    fn asset(id: &str, lat: f64, air: bool, types: &[TaskType], power: f64) -> Entity {
+        Entity {
+            entity_id: id.into(),
+            ontology: Some(Ontology {
+                template: Template::Asset as i32,
+                ..Default::default()
+            }),
+            aliases: Some(Aliases { name: id.to_uppercase() }),
+            mil_view: Some(MilView {
+                environment: if air { Environment::Air } else { Environment::Land } as i32,
+                ..Default::default()
+            }),
+            location: Some(Location {
+                position: Some(Position {
+                    lat_deg: lat,
+                    lon_deg: 0.0,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            task_catalog: Some(TaskCatalog {
+                task_types: types.iter().map(|t| *t as i32).collect(),
+                cruise_mps: 20.0,
+                orbit_radius_m: 800.0,
+            }),
+            power_state: Some(PowerState {
+                percent_remaining: power,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn track(airborne: bool, disposition: Disposition) -> Entity {
+        Entity {
+            entity_id: "t1".into(),
+            ontology: Some(Ontology {
+                template: Template::Track as i32,
+                platform_type: if airborne { PlatformType::Uav } else { PlatformType::Car } as i32,
+                ..Default::default()
+            }),
+            mil_view: Some(MilView {
+                disposition: disposition as i32,
+                ..Default::default()
+            }),
+            location: Some(Location {
+                position: Some(Position::default()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    const LOOK: &[TaskType] = &[TaskType::Investigate, TaskType::Engage, TaskType::ReturnToBase];
+
+    #[test]
+    fn nearest_first_and_those_that_cant_last_with_why() {
+        let far = asset("far", 0.02, true, LOOK, 90.0);
+        let near = asset("near", 0.01, true, LOOK, 90.0);
+        let ground = asset("ground", 0.001, false, LOOK, 90.0);
+        let low = asset("low", 0.005, true, LOOK, 20.0);
+        let none = asset("none", 0.0, true, &[TaskType::Hold], 90.0);
+        let uav = track(true, Disposition::Hostile);
+        let list = candidates(
+            [&far, &near, &ground, &low, &none],
+            TaskType::Investigate,
+            Target::Track(&uav),
+            |id| id == "far",
+        );
+        let ids: Vec<&str> = list.iter().map(|c| c.asset_id.as_str()).collect();
+        assert_eq!(ids, ["near", "far", "ground", "low"]);
+        assert!(list[1].busy);
+        assert_eq!(list[2].why, "Can't reach it");
+        assert_eq!(list[3].why, "Battery 20%: returning to base only");
+        // 0.01° of latitude at 20 m/s.
+        assert_eq!(list[0].eta_s, 56);
+    }
+
+    #[test]
+    fn nothing_believed_ours_is_engaged_but_it_can_be_investigated() {
+        let a = asset("a", 0.0, true, LOOK, 90.0);
+        let friend = track(false, Disposition::AssumedFriendly);
+        assert_eq!(
+            why_not(&a, TaskType::Engage, Target::Track(&friend)).as_deref(),
+            Some("Believed friendly")
+        );
+        assert_eq!(why_not(&a, TaskType::Investigate, Target::Track(&friend)), None);
+        assert_eq!(
+            why_not(&a, TaskType::Search, Target::None).as_deref(),
+            Some("Can't search")
+        );
+    }
+}

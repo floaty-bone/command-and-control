@@ -1,12 +1,12 @@
 import { createElement } from 'react'
 import type { MenuItem } from '../components/ContextMenu'
 import FrameIcon from '../components/FrameIcon'
+import type { Candidate } from '../gen/c2/v1alpha/api_pb'
 import TaskGlyph from '../components/TaskGlyph'
 import { isActive as alertActive, type Alert } from '../data/alerts'
 import { CONTINGENCIES, CONTINGENCY_LABEL, type Asset, type Contingency } from '../data/assets'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
-import { metresBetween } from '../data/geo'
-import { canEngage, canInvestigate, catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
+import { catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
 import { teamOf, type Team } from '../data/teams'
 import { teamCatalog, type TeamOrder } from '../data/teamOrders'
 import { distanceText, FLAG_LABEL, mergeCandidates, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
@@ -40,6 +40,22 @@ export interface MenuActions {
   reschedule: (task: Task, startIn: number) => void
   renameTeam: (teamId: string) => void
   disbandTeam: (teamId: string) => void
+  /** Starts drawing a zone corner by corner (or centre and radius). */
+  drawZone: (shape: 'polygon' | 'circle') => void
+  /** A track placed by hand at the point. */
+  trackAt: (lat: number, lon: number) => void
+  copyPoint: (lat: number, lon: number) => void
+}
+
+export type GroundPoint = { lat: number; lon: number }
+
+/** What can be made at a point on the map: appended to what is under the pointer, or alone on bare ground. */
+export function groundMenu(at: GroundPoint, a: MenuActions): MenuItem[] {
+  return [
+    { label: 'New Zone', onSelect: () => a.drawZone('polygon') },
+    { label: 'Add Track', onSelect: () => a.trackAt(at.lat, at.lon) },
+    { label: 'Copy Coordinates', meta: `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, onSelect: () => a.copyPoint(at.lat, at.lon) },
+  ]
 }
 
 export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task' | 'team'; id: string }
@@ -130,7 +146,13 @@ export function teamMenu(team: Team, members: Asset[], live: TeamOrder | null, a
   ]
 }
 
-export function trackMenu(track: Track, assets: Asset[], tracks: Track[], a: MenuActions): MenuItem[] {
+/** The assets the node says could investigate a track, and engage it, nearest first. */
+export interface TrackCapable {
+  investigate: Candidate[]
+  engage: Candidate[]
+}
+
+export function trackMenu(track: Track, capable: TrackCapable, tracks: Track[], a: MenuActions): MenuItem[] {
   // A few rows however big the fleet: what it is and what it means, then who could go and look, then who could engage.
   const items: MenuItem[] = [
     {
@@ -160,21 +182,17 @@ export function trackMenu(track: Track, assets: Asset[], tracks: Track[], a: Men
   if (members.length === 1) items.push({ label: `Split ${members[0].name}`, onSelect: () => a.split(track.id, members[0].id) })
   if (members.length > 1)
     items.push({ label: 'Split', submenu: members.map((x) => ({ label: x.name, onSelect: () => a.split(track.id, x.id) })) })
-  // The assets that could go, nearest first. Nothing is offered against a track believed ours.
+  // The assets that could go, nearest first, as the node judges it. Nothing is offered against a track believed ours.
   const sections = [
-    { type: 'investigate' as const, label: 'Investigate', can: canInvestigate },
-    { type: 'engage' as const, label: 'Engage', can: canEngage },
+    { type: 'investigate' as const, label: 'Investigate' },
+    { type: 'engage' as const, label: 'Engage' },
   ]
   for (const s of sections) {
-    const capable = assets
-      .filter((x) => s.can(x, track))
-      .map((x) => ({ x, m: metresBetween(x.lat, x.lon, track.lat, track.lon) }))
-      .sort((p, q) => p.m - q.m)
-    if (!capable.length) continue
-    const choices = capable.map(({ x, m }) => ({
-      label: x.callsign,
-      meta: `${(m / 1000).toFixed(1)} km`,
-      onSelect: () => a.orderOnTrack(s.type, x.id, track.id),
+    if (!capable[s.type].length) continue
+    const choices = capable[s.type].map((c) => ({
+      label: c.callsign,
+      meta: `${(c.distanceM / 1000).toFixed(1)} km`,
+      onSelect: () => a.orderOnTrack(s.type, c.assetId, track.id),
     }))
     // Only one could go: no list to choose from, so the row is the order.
     const destructive = s.type === 'engage'

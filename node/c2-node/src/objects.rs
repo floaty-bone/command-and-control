@@ -24,7 +24,10 @@ pub fn id_of(data: &[u8]) -> String {
 
 /// Whether `id` could be an object's id at all, before it is looked up anywhere.
 pub fn is_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Why an object is refused, if it is.

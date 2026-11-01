@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::get;
 use prost::Message as _;
@@ -41,7 +41,10 @@ async fn object(Path(id): Path<String>, State(node): State<Arc<Node>>) -> Respon
         Some((content_type, data)) => (
             [
                 (header::CONTENT_TYPE, content_type),
-                (header::CACHE_CONTROL, "public, max-age=31536000, immutable".to_string()),
+                (
+                    header::CACHE_CONTROL,
+                    "public, max-age=31536000, immutable".to_string(),
+                ),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             ],
             data,
@@ -310,7 +313,11 @@ fn reject(request_id: &str, reason: &str) -> server_message::Body {
 }
 
 fn accept(request_id: String, id: String) -> server_message::Body {
-    server_message::Body::Accepted(Accepted { request_id, id })
+    server_message::Body::Accepted(Accepted {
+        request_id,
+        id,
+        left_out: Vec::new(),
+    })
 }
 
 async fn connection(mut socket: WebSocket, node: Arc<Node>) {
@@ -370,6 +377,21 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         Ok(mut reply) => {
                             reply.request_id = msg.request_id;
                             vec![server_message::Body::HistoryReply(reply)]
+                        }
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
+                    Body::CreateTask(c) => match node.order(role, &owner, c).await {
+                        Ok((id, left_out)) => vec![server_message::Body::Accepted(Accepted {
+                            request_id: msg.request_id,
+                            id,
+                            left_out,
+                        })],
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
+                    Body::Query(q) => match node.query(q).await {
+                        Ok(mut reply) => {
+                            reply.request_id = msg.request_id;
+                            vec![server_message::Body::QueryReply(reply)]
                         }
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },

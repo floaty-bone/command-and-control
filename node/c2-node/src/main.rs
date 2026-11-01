@@ -145,7 +145,11 @@ fn parse_home(s: &str) -> Result<c2_node::mcu::Home, String> {
         return Err("expected lat,lon,alt".into());
     };
     let num = |v: &str| v.trim().parse::<f64>().map_err(|e| e.to_string());
-    Ok(c2_node::mcu::Home { lat: num(lat)?, lon: num(lon)?, alt: num(alt)? })
+    Ok(c2_node::mcu::Home {
+        lat: num(lat)?,
+        lon: num(lon)?,
+        alt: num(alt)?,
+    })
 }
 
 fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
@@ -244,7 +248,9 @@ async fn main() -> std::io::Result<()> {
         if let Some(path) = &args.mcu_log {
             match c2_node::mcu::log::ControllerLog::open(path) {
                 Ok(log) => mcu.log = Some(log),
-                Err(e) => tracing::warn!(path = %path.display(), error = %e, "can't open the controller log"),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "can't open the controller log")
+                }
             }
         }
         node.state.lock().await.mcu = Some(mcu);

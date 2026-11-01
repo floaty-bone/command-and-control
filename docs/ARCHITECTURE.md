@@ -324,6 +324,10 @@ Local clients and the UI use one API, served by the node core.
 - **Browser transport: WebSocket with Protobuf frames.** This replaces Lattice's REST polling default, which adds up to
   one poll interval of staleness to a live picture. gRPC is used for native clients and workloads.
 - **Tasks**: create, cancel, complete, query and stream, plus an agent-side stream for anything that executes tasks.
+- **The node's judgement, for every client.** Who can take an order (`Query` / `WhoCan`), how an order to a team
+  splits between its members, and what is wrong with each asset (the derived `problems` component) are worked out
+  by the node, so the browser, an agent, a rule and a TAK user all get the same answer. A client draws; it doesn't
+  judge.
 
 ---
 

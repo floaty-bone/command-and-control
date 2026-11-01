@@ -4,6 +4,9 @@ import {
   ClientMessageSchema,
   ServerMessageSchema,
   SubscribeSchema,
+  WhoCanSchema,
+  type Accepted,
+  type Candidate,
   type ClientMessage,
   type ServerMessage,
   type ClientRole,
@@ -56,8 +59,9 @@ export class NodeClient {
   private ws: WebSocket | null = null
   private welcome: Welcome | null = null
   private nextId = 0
-  private pending = new Map<string, { resolve: (id: string) => void; reject: (e: Error) => void }>()
+  private pending = new Map<string, { resolve: (a: Accepted) => void; reject: (e: Error) => void }>()
   private pendingHistory = new Map<string, { resolve: (points: TrailPoint[]) => void; reject: (e: Error) => void }>()
+  private pendingQuery = new Map<string, { resolve: (candidates: Candidate[]) => void; reject: (e: Error) => void }>()
   private lastSubscription: Subscribe | null = null
   private watchdog: ReturnType<typeof setTimeout> | null = null
   private retry: ReturnType<typeof setTimeout> | null = null
@@ -90,6 +94,11 @@ export class NodeClient {
 
   /** Resolves with `Accepted.id`; rejects with `Rejected.reason`, or if the socket closes first. */
   request(body: Request): Promise<string> {
+    return this.accepted(body).then((a) => a.id)
+  }
+
+  /** As `request`, with the whole Accepted: for an order to a team, the members it left out. */
+  accepted(body: Request): Promise<Accepted> {
     if (this.connected) return this.requestRaw(body)
     // The link is between connections: give a reconnect a moment rather than lose the action.
     return new Promise((resolve, reject) => {
@@ -120,6 +129,22 @@ export class NodeClient {
   }
 
   /**
+   * Which of the node's assets could take an order of this type on this target: every asset with it
+   * in its catalog, those that can (empty `why`) first, each nearest first.
+   */
+  whoCan(w: MessageInitShape<typeof WhoCanSchema>): Promise<Candidate[]> {
+    return new Promise((resolve, reject) => {
+      const requestId = String(++this.nextId)
+      const body: Request = { case: 'query', value: { body: { case: 'whoCan', value: w } } }
+      if (!this.send(create(ClientMessageSchema, { requestId, body }))) {
+        reject(new Error('Not connected to the node'))
+        return
+      }
+      this.pendingQuery.set(requestId, { resolve, reject })
+    })
+  }
+
+  /**
    * Resolves on the node's Accepted. The node sends the whole snapshot before that, so every
    * PREEXISTING event has been delivered by the time this resolves. Sent again after a reconnect.
    */
@@ -128,7 +153,7 @@ export class NodeClient {
     await this.requestRaw({ case: 'subscribe', value: this.lastSubscription })
   }
 
-  private requestRaw(body: Request): Promise<string> {
+  private requestRaw(body: Request): Promise<Accepted> {
     return new Promise((resolve, reject) => {
       const requestId = String(++this.nextId)
       if (!this.send(create(ClientMessageSchema, { requestId, body }))) {
@@ -197,13 +222,15 @@ export class NodeClient {
       case 'accepted': {
         const p = this.pending.get(b.value.requestId)
         this.pending.delete(b.value.requestId)
-        p?.resolve(b.value.id)
+        p?.resolve(b.value)
         break
       }
       case 'rejected': {
-        const p = this.pending.get(b.value.requestId) ?? this.pendingHistory.get(b.value.requestId)
-        this.pending.delete(b.value.requestId)
-        this.pendingHistory.delete(b.value.requestId)
+        const id = b.value.requestId
+        const p = this.pending.get(id) ?? this.pendingHistory.get(id) ?? this.pendingQuery.get(id)
+        this.pending.delete(id)
+        this.pendingHistory.delete(id)
+        this.pendingQuery.delete(id)
         p?.reject(new Error(b.value.reason))
         break
       }
@@ -218,6 +245,12 @@ export class NodeClient {
             alt: t.position?.altHaeM ?? 0,
           })),
         )
+        break
+      }
+      case 'queryReply': {
+        const p = this.pendingQuery.get(b.value.requestId)
+        this.pendingQuery.delete(b.value.requestId)
+        p?.resolve(b.value.candidates)
         break
       }
       case 'linkStatus':
@@ -255,9 +288,10 @@ export class NodeClient {
   private down(ws: WebSocket) {
     if (ws !== this.ws) return
     if (this.watchdog) clearTimeout(this.watchdog)
-    for (const p of [...this.pending.values(), ...this.pendingHistory.values()]) p.reject(new Error('connection closed'))
+    for (const p of [...this.pending.values(), ...this.pendingHistory.values(), ...this.pendingQuery.values()]) p.reject(new Error('connection closed'))
     this.pending.clear()
     this.pendingHistory.clear()
+    this.pendingQuery.clear()
     this.welcome = null
     if (this.closedByUser) return
     this.onStatus(false)
