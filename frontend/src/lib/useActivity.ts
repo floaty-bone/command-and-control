@@ -8,6 +8,8 @@ export interface ActivityEvent {
   text: string
   /** Something that went wrong, drawn in amber. */
   warn?: boolean
+  /** The order it happened to, which a click opens. */
+  orderId?: string
 }
 
 /** How many events an asset keeps: the latest few, what an operator reads to decide. */
@@ -39,6 +41,7 @@ export function useActivity(tasks: Task[], alerts: Alert[]): (assetId: string) =
             // Who, for someone's decision; the asset's own steps are the asset's.
             text: `${TASK_DEFS[t.spec.type].label} · ${logText(e)}${isDecision(e) ? ` · ${whoOf(e.by)}` : ''}`,
             warn: !!e.status && WARN.has(e.status),
+            orderId: t.id,
           }),
         ),
       )

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { timeText } from '../data/when'
 import type { Asset } from '../data/assets'
 import { isActive, isScheduled, leftText, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
@@ -6,6 +7,7 @@ import type { Team } from '../data/teams'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
+import Select from './Select'
 
 /** Status dot: amber through the handshake and for refusals and failures, green once running, grey once over. */
 const DOT: Record<TaskStatus, string> = {
@@ -47,7 +49,12 @@ interface Props {
 /** A row: an order to one asset, or a team's order with its shares under it. */
 type Row = { task: Task } | { order: TeamOrder }
 
+/** The filters over the table: status, asset and who, each any or one value. */
+type Filters = { status: string; asset: string; by: string }
+const ANY: Filters = { status: '', asset: '', by: '' }
+
 export default function TaskPanel({ tasks, teamOrders, teams, assets, time, selectedId, onSelect, onStop, onCancelTask, onMenu }: Props) {
+  const [filters, setFilters] = useState<Filters>(ANY)
   if (!tasks.length) {
     return <p className="sidebar__empty">Select an asset, then New Task.</p>
   }
@@ -69,7 +76,8 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
   const live = (r: Row) => isActive({ status: stateOf(r) } as Task)
   const later = (r: Row) => ('task' in r ? isScheduled(r.task, time) : r.order.shares.some((t) => isScheduled(t, time)))
   const startAt = (r: Row) => ('task' in r ? r.task : r.order.shares[0]).startAt ?? 0
-  const selected = (r: Row) => ('task' in r ? r.task.assetId === selectedId : r.order.teamId === selectedId)
+  // The order itself selected, or what it was given to.
+  const selected = (r: Row) => ('task' in r ? r.task.id === selectedId || r.task.assetId === selectedId : r.order.id === selectedId || r.order.teamId === selectedId)
   const remaining = (r: Row) => ('task' in r ? r.task.remainingM : null)
   const stoppable = (r: Row) => ('task' in r ? !r.task.cancelRequested : r.order.shares.some((t) => isActive(t) && !t.cancelRequested))
   const columns: Column<Row>[] = [
@@ -141,12 +149,38 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
   // A team's order stands where its newest share would, its shares under it; the rest are rows of their own.
   const shown = new Set(tasks.map((t) => t.id))
   const orders = teamOrders.filter((o) => o.shares.some((t) => shown.has(t.id)))
-  const rows: Row[] = [...orders.map((order) => ({ order })), ...newest.filter((t) => !t.parentId).map((task) => ({ task }))]
+  const all: Row[] = [...orders.map((order) => ({ order })), ...newest.filter((t) => !t.parentId).map((task) => ({ task }))]
+  // Each filter offers only what the rows hold; a team's order counts as its team.
+  const statusKey = (r: Row) => (later(r) ? 'Scheduled' : TASK_STATUS_LABEL[stateOf(r)])
+  const values = (f: (r: Row) => string) => [...new Set(all.map(f))].sort(byText)
+  const rows = all.filter(
+    (r) => (!filters.status || statusKey(r) === filters.status) && (!filters.asset || assigned(r) === filters.asset) && (!filters.by || whoOfRow(r) === filters.by),
+  )
+  const filter = (key: keyof Filters, any: string, f: (r: Row) => string) => (
+    <Select
+      className={`task-filter${filters[key] ? ' task-filter--on' : ''}`}
+      title={`Only orders with this ${key === 'by' ? 'author' : key}`}
+      value={filters[key]}
+      options={[{ value: '', label: any }, ...values(f).map((v) => ({ value: v, label: v }))]}
+      onChange={(v) => setFilters((all) => ({ ...all, [key]: v }))}
+    />
+  )
   const latest = (r: Row) => ('task' in r ? r.task : r.order.shares[r.order.shares.length - 1])
   const byNewest = (a: Row, b: Row) => newest.indexOf(latest(a)) - newest.indexOf(latest(b))
   const idOf = (r: Row) => ('task' in r ? r.task.id : r.order.id)
 
   return (
+    <>
+      <div className="task-filters" role="group" aria-label="Filters">
+        {filter('status', 'Any status', statusKey)}
+        {filter('asset', 'Any asset', assigned)}
+        {filter('by', 'Anyone', whoOfRow)}
+        {(filters.status || filters.asset || filters.by) && (
+          <button className="task-filters__clear" title="Show every order" onClick={() => setFilters(ANY)}>
+            Clear
+          </button>
+        )}
+      </div>
     <DataTable
       id="tasks"
       columns={columns}
@@ -160,8 +194,10 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
       isSelected={selected}
       rowClass={(r) => !live(r) && !later(r) && 'row--stale'}
       rowTitle={(r) => ('task' in r ? r.task.error?.message : r.order.why)}
-      onSelect={(r) => onSelect('task' in r ? r.task.assetId : r.order.teamId)}
+      onSelect={(r) => onSelect('task' in r ? r.task.id : r.order.id)}
+      onActivate={(r) => onSelect('task' in r ? r.task.assetId : r.order.teamId)}
       onMenu={(e, r) => onMenu(e, 'task' in r ? { type: 'task', id: r.task.id } : { type: 'team', id: r.order.teamId })}
     />
+    </>
   )
 }

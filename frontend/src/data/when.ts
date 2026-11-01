@@ -234,3 +234,10 @@ export function shortTime(t: number, now: number): string {
 
 /** A start set for a time that has gone by before the order was given. */
 export const passed = (w: When, now: number) => !!w.start && 'at' in w.start && w.start.at <= now
+
+/** A moment in a log: "14:30:05", or with its day when it isn't today: "Tue 06:00:00". */
+export function clockTime(t: number, now: number): string {
+  const d = new Date(t * 1000)
+  const hms = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  return d.toDateString() === new Date(now * 1000).toDateString() ? hms : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${hms}`
+}

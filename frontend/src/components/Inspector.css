@@ -657,3 +657,35 @@
   background: var(--bg-control);
   color: var(--text);
 }
+
+/* An order's history: one line an entry, in the tables' columns: when, what (and why, quieter), who. */
+.order-log {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  column-gap: var(--s2);
+  padding: 0 var(--s3) 0 calc(var(--s3) + 14px);
+}
+.order-log__row {
+  display: contents;
+}
+.order-log__row > span {
+  padding: 3px 0;
+  line-height: 14px;
+}
+.order-log__time {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.order-log__what {
+  overflow-wrap: anywhere;
+  color: var(--text-value);
+}
+.order-log__what--warn {
+  color: var(--caution);
+}
+.order-log__detail {
+  color: var(--text-tertiary);
+}
+.order-log__who {
+  color: var(--text-tertiary);
+}

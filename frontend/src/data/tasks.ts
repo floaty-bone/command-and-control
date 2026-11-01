@@ -204,6 +204,42 @@ export interface TaskLogEntry {
 export const whoOf = (by: string | undefined) =>
   !by ? '—' : by.includes('/rule:') ? 'Rule' : by.includes(' for ') ? 'Agent' : by.split(':')[1] || by.split('/')[0]
 
+/**
+ * Who someone is, in full, for an order's history: "ops-1 · browser", "ops-1 · agent for browser",
+ * "rule NO-GO", "VIPER" for a TAK user, or a node acting itself by its id. `ruleZone` names a rule by its zone.
+ */
+export function whoFull(by: string | undefined, ruleZone: (ruleId: string) => string | undefined = () => undefined): string {
+  if (!by) return '—'
+  const rule = by.match(/\/rule:(.+)$/)
+  if (rule) return `rule ${ruleZone(rule[1]) ?? rule[1]}`
+  const agent = by.match(/^([^/]+)\/[^ ]+ for (?:[^/]+\/)?(.+)$/)
+  if (agent) return `${agent[1]} · agent for ${agent[2]}`
+  const [node, client] = by.split('/')
+  if (client?.includes(':')) return client.split(':')[1]
+  return client ? `${node} · ${client}` : node
+}
+
+/** What happened, in a word or two, for an order's history: "Given", "Delivered", "Executing", "Stop asked", "Moved". */
+export function logWhat(e: TaskLogEntry): string {
+  if (e.kind === 'created') return 'Given'
+  if (e.kind === 'held') return 'Held'
+  if (e.kind === 'delivered') return 'Delivered'
+  if (e.kind === 'cancelRequested') return 'Stop asked'
+  if (e.kind === 'rescheduled') return 'Moved'
+  // How it ended badly says it all: "Cancelled before it started", "Refused: link down".
+  if (endedBadly(e) && e.detail) return e.detail
+  return TASK_STATUS_LABEL[e.status ?? 'created']
+}
+
+/** The rest of an entry, if it says more: why, what replaced it, from when to when. */
+export function logDetail(e: TaskLogEntry): string {
+  if (e.kind === 'held') return 'its node out of reach'
+  if (endedBadly(e)) return ''
+  return localTimes(e.detail ?? '')
+}
+
+const endedBadly = (e: TaskLogEntry) => e.status === 'failed' || e.status === 'rejected' || e.status === 'cancelled'
+
 /** What a history entry says happened, in a few words: "Given", "Executing", "Stop asked". */
 export function logText(e: TaskLogEntry): string {
   if (e.kind === 'created') return 'Given'

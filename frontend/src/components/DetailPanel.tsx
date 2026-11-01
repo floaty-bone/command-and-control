@@ -2,12 +2,12 @@ import { CONTINGENCY_ACTIVITY, kindLabel, type Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { DISPOSITION_LABEL } from '../data/disposition'
 import { metresBetween } from '../data/geo'
-import { ago, type Track } from '../data/tracks'
+import type { Track } from '../data/tracks'
 import { contains, type Zone } from '../data/zones'
 import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
-import type { When } from '../data/when'
+import { shortTime, type When } from '../data/when'
 import ScheduledOrder from './ScheduledOrder'
 import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
@@ -216,8 +216,14 @@ export default function DetailPanel(props: Props) {
           {events.length > 0 && (
             <Section title="Activity" closed>
               {events.map((e, i) => (
-                <Prop key={`${e.t}-${i}`} label={ago(time, e.t)} tone={e.warn ? 'warn' : undefined} wrap>
-                  {e.text}
+                <Prop key={`${e.t}-${i}`} label={shortTime(e.t, time)} tone={e.warn ? 'warn' : undefined} wrap>
+                  {e.orderId ? (
+                    <button className="prop-link" title="Open this order" onClick={() => onSelect(e.orderId!)}>
+                      {e.text}
+                    </button>
+                  ) : (
+                    e.text
+                  )}
                 </Prop>
               ))}
             </Section>

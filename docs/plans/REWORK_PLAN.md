@@ -675,3 +675,31 @@ the orbit given; another operator's change of limits doing nothing; the asker na
 reading "Only DELTA-4 · in AGENT-AO · 1 of 5 orders" and naming BRAVO-2's and GOLF-7's orders as outside them,
 the orbit still running. In headless Chrome with a scripted job: each of the four cells edited from its menu
 (DELTA-4 ticked, Anywhere, 5 by ↑↑ reading "0 given, 5 left", No end), the row and the agent's log following.
+
+### 3.3 as built ✅
+
+- **A click on an order in the Tasks table opens the order** (`OrderDetail`); a double-click selects its asset or
+  team; the asset's rows stay lit while the asset is selected. Header: its number and what (`TASK-039 · Hold`),
+  with the clock (an order for later: opens the scheduler on it) and Stop as header tools. *Order*: the asset or
+  team (links), the team order it is part of (a link), the target (a link for a track or zone), status, by in full,
+  given at, starts, ends. *Shares* for a team's order, each a click from its own. *History*: one line an entry,
+  oldest first: the time (`23:45:53`, with the day when not today, UTC on hover), what happened, its detail in the
+  quiet grey, and who in full (`ops-1 · browser`, `ops-1 · agent for browser`, `rule NO-GO`, `VIPER`, or a node).
+  A bad ending reads as its reason ("Cancelled before it started"), amber when it failed or was refused. An order
+  the node has since dropped reads "This order is no longer kept. The gateway's history has it."
+- **Filters over the Tasks table**: Status, Asset and By, each Any or one of the values its rows hold, lit when
+  set, with Clear; they combine with the search field.
+- **The asset's Activity** gives each line its clock time (`23:41`) instead of "2 min ago", and an order's line
+  opens that order.
+
+**Found while verifying, and fixed:** every bad ending in a history read "Failed" (a log entry carries only
+DONE_NOT_OK); it now takes how it ended (failed, refused, stopped) from the order's own error, which only its
+ending can be.
+
+**Verified:** `tsc -b`; `npm run check:schema` (round trip, all 9 statuses); `check:when` 50; `whoFull` on an
+operator, the agent, a rule by its zone and an unknown rule, a TAK user, a node and nobody. In headless Chrome
+against the test mesh: a Hold for later given to CHARLIE-3, its row opening the order (Asset, Scheduled, ops-t ·
+browser, Given, Starts); moved from the header's clock and stopped from its Stop, the history reading Given, Moved
+(from–to), "Cancelled before it started", each with its time and who; By = Agent narrowing the table, an agent's
+order reading "Given · ops-t · agent for agent-check"; a double-click selecting the asset; its Activity lines
+with times, one opening its order. Not exercised: an order dropped by the node while open (an hour's retention).

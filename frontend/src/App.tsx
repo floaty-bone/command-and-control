@@ -16,6 +16,7 @@ import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
 import { addZone, contains, outline, renameZone, setZoneKind, zoneCenter, type LatLon, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
 import { previewOf } from './data/preview'
+import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
 import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
@@ -619,6 +620,13 @@ export default function App() {
   }
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
   const selectedTeam = teams.find((t) => t.id === selectedId) ?? null
+  // An order selected in the Tasks table opens in the inspector; one the node has since dropped says so.
+  const selectedTask = tasks.find((t) => t.id === selectedId) ?? null
+  const selectedTeamOrder = ordersOfTeams.find((o) => o.id === selectedId) ?? null
+  const ordersSeen = useRef(new Set<string>())
+  for (const t of tasks) ordersSeen.current.add(t.id)
+  for (const o of ordersOfTeams) ordersSeen.current.add(o.id)
+  const orderGone = !!selectedId && !selectedTask && !selectedTeamOrder && ordersSeen.current.has(selectedId)
   // Where the selected asset or track has been, from the group's gateway.
   const mover = selected ?? selectedTrack
   const trail = useTrail(client, mover?.id ?? null, mover)
@@ -749,7 +757,22 @@ export default function App() {
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
           {notice && <p className="app__notice">{notice}</p>}
-          {selectedTeam ? (
+          {selectedTask || selectedTeamOrder || orderGone ? (
+            <OrderDetail
+              task={selectedTask}
+              order={selectedTeamOrder}
+              assets={assets}
+              teams={teams}
+              ruleZone={(ruleId) => zones.find((z) => z.id === rules.find((r) => r.id === ruleId)?.zoneId)?.name}
+              time={time}
+              onSelect={select}
+              onStop={() => (selectedTask ? cancelTask(selectedTask.id) : selectedTeamOrder && stopAsset(selectedTeamOrder.teamId))}
+              onRetime={(x, y) => {
+                const t = selectedTask ?? selectedTeamOrder?.shares[0]
+                if (t) setRetiming({ id: selectedTask?.id ?? selectedTeamOrder!.id, startAt: t.startAt, endAt: t.endAt, x, y })
+              }}
+            />
+          ) : selectedTeam ? (
             <TeamDetail
               key={`${selectedTeam.id}:${zoneIntent?.id === selectedTeam.id ? zoneIntent.n : 0}`}
               team={selectedTeam}

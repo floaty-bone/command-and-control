@@ -1,0 +1,141 @@
+import type { Asset } from '../data/assets'
+import { isActive, isScheduled, logDetail, logWhat, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoFull, type Task, type TaskSpec } from '../data/tasks'
+import type { TeamOrder } from '../data/teamOrders'
+import type { Team } from '../data/teams'
+import { clockTime, timeText, zulu } from '../data/when'
+import { InspectorHead, Prop, Section, Tool } from './Inspector'
+import TaskGlyph from './TaskGlyph'
+
+interface Props {
+  /** The order: one to an asset, or a team's, read from its shares. Neither: it is no longer kept. */
+  task: Task | null
+  order: TeamOrder | null
+  assets: Asset[]
+  teams: Team[]
+  /** A rule's zone's name, by the rule's id, for an order a rule gave. */
+  ruleZone: (ruleId: string) => string | undefined
+  /** The node's clock, in seconds. */
+  time: number
+  onSelect: (id: string) => void
+  /** Stops it: before it starts, or while it runs. */
+  onStop: () => void
+  /** Opens the scheduler on it, under this point. */
+  onRetime: (x: number, y: number) => void
+}
+
+/** Where an order is aimed, as a link when it is something in the picture. */
+const targetOf = (spec: TaskSpec) =>
+  spec.type === 'investigate' || spec.type === 'engage' ? spec.trackId : spec.type === 'search' ? spec.zoneId : null
+
+/**
+ * One order in the inspector (REWORK_PLAN 3.3): what it is, to whom, by whom and when, and then its history
+ * entry by entry, oldest first, each with its time, what happened and who did it, as the node that owns it
+ * recorded it. A team's order lists its shares, each a click from its own.
+ */
+export default function OrderDetail({ task, order, assets, teams, ruleZone, time, onSelect, onStop, onRetime }: Props) {
+  if (!task && !order) {
+    return (
+      <aside className="inspector">
+        <p className="inspector__empty">This order is no longer kept. The gateway's history has it.</p>
+      </aside>
+    )
+  }
+  const first = task ?? order!.shares[0]
+  const spec = first.spec
+  const name = task ? task.name : `${teams.find((t) => t.id === order!.teamId)?.name ?? 'Team'}'s order`
+  const later = task ? isScheduled(task, time) : order!.shares.some((t) => isScheduled(t, time))
+  const live = task ? isActive(task) && !task.cancelRequested : order!.shares.some((t) => isActive(t) && !t.cancelRequested)
+  const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
+  const target = targetOf(spec)
+  const given = first.history?.find((e) => e.kind === 'created')
+  const status = task ? (task.error ? task.error.message : statusLabel(task)) : (order!.why ?? TASK_STATUS_LABEL[order!.status])
+  const link = (id: string, text: string) => (
+    <button className="prop-link" onClick={() => onSelect(id)}>
+      {text}
+    </button>
+  )
+  return (
+    <aside className="inspector">
+      <InspectorHead icon={<TaskGlyph type={spec.type} />} name={name} sub={`${TASK_DEFS[spec.type].label}${targetLabel(spec) ? ` ${targetLabel(spec)}` : ''}`}>
+        {later && (
+          <Tool
+            label="Change its time"
+            onClick={() => {
+              const r = document.querySelector('.inspector__head')?.getBoundingClientRect()
+              onRetime(r ? r.right - 200 : 0, r ? r.bottom + 2 : 0)
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.1" />
+              <path d="M6 3.5V6l1.75 1.25" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+            </svg>
+          </Tool>
+        )}
+        {(later || live) && (
+          <Tool label="Stop" danger onClick={onStop}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <rect x="3" y="3" width="6" height="6" rx="0.5" fill="currentColor" />
+            </svg>
+          </Tool>
+        )}
+      </InspectorHead>
+
+      <Section title="Order">
+        {task ? (
+          <Prop label="Asset">{link(task.assetId, callsign(task.assetId))}</Prop>
+        ) : (
+          <Prop label="Team">{link(order!.teamId, teams.find((t) => t.id === order!.teamId)?.name ?? order!.teamId)}</Prop>
+        )}
+        {task?.parentId && <Prop label="Part of">{link(task.parentId, `${teams.find((t) => t.id === task.teamId)?.name ?? 'Team'}'s order`)}</Prop>}
+        {targetLabel(spec) && <Prop label="Target">{target ? link(target, targetLabel(spec)!) : targetLabel(spec)}</Prop>}
+        <Prop label="Status" tone={task?.error && task.error.code !== 'cancelled' ? 'warn' : undefined}>
+          {status}
+        </Prop>
+        <Prop label="By">{whoFull(first.by, ruleZone)}</Prop>
+        {given && (
+          <Prop label="Given">
+            <span title={zulu(given.at)}>{clockTime(given.at, time)}</span>
+          </Prop>
+        )}
+        {first.startAt !== undefined && <Prop label="Starts">{timeText(first.startAt, time)}</Prop>}
+        {first.endAt !== undefined && <Prop label="Ends">{timeText(first.endAt, time)}</Prop>}
+      </Section>
+
+      {order && (
+        <Section title="Shares">
+          {order.shares.map((t) => (
+            <Prop key={t.id} label={t.name}>
+              <button className="prop-link" onClick={() => onSelect(t.id)}>
+                {callsign(t.assetId)}
+              </button>
+              <span className="prop-meta"> · {t.error ? t.error.message : statusLabel(t)}</span>
+            </Prop>
+          ))}
+        </Section>
+      )}
+
+      {task && (
+        <Section title="History">
+          <div className="order-log" role="table" aria-label="History">
+            {(task.history ?? []).map((e, i) => {
+              const detail = logDetail(e)
+              const bad = e.status === 'failed' || e.status === 'rejected'
+              return (
+                <div key={i} className="order-log__row" role="row">
+                  <span className="order-log__time" role="cell" title={zulu(e.at)}>
+                    {clockTime(e.at, time)}
+                  </span>
+                  <span className="order-log__what" role="cell">
+                    <span className={bad ? 'order-log__what--warn' : undefined}>{logWhat(e)}</span>
+                    {detail && <span className="order-log__detail"> · {detail}</span>}
+                    <span className="order-log__who"> · {whoFull(e.by, ruleZone)}</span>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </Section>
+      )}
+    </aside>
+  )
+}

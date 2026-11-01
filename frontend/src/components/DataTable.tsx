@@ -34,6 +34,8 @@ interface Props<T> {
   rowClass?: (row: T) => string | false | undefined
   rowTitle?: (row: T) => string | undefined
   onSelect: (row: T) => void
+  /** A double-click: what a row stands for, rather than the row itself. */
+  onActivate?: (row: T) => void
   onMenu: (e: React.MouseEvent, row: T) => void
   /** Rows listed under this one, which folds them, as a team's members under the team. Null for a plain row. */
   childrenOf?: (row: T) => T[] | null
@@ -52,7 +54,7 @@ const sorts = new Map<string, Sort>()
  * A header click sorts by that column, again reverses it, and a third time goes back to the order the
  * rows came in, which is the one each panel chose for an operator. Rows sort within their group.
  */
-export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onMenu, childrenOf }: Props<T>) {
+export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onActivate, onMenu, childrenOf }: Props<T>) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   const [sort, setSortState] = useState<Sort>(() => sorts.get(id) ?? null)
   const setSort = (s: Sort) => {
@@ -94,6 +96,7 @@ export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, 
           .join(' ')}
         title={rowTitle?.(r)}
         onClick={() => onSelect(r)}
+        onDoubleClick={() => onActivate?.(r)}
         onContextMenu={(e) => onMenu(e, r)}
       >
         {columns.map((c, i) => (

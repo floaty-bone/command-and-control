@@ -581,7 +581,9 @@ export function protoToTask(p: PbTask): Task {
     task.history = p.history.map((e): TaskLogEntry => {
       const entry: TaskLogEntry = { kind: LOG_KIND[e.kind] ?? 'status', by: e.by, at: fromHlc(e.time) }
       if (e.kind === TaskLogKind.STATUS) {
-        entry.status = e.status === PbTaskStatus.DONE_NOT_OK ? 'failed' : STATUS.from(e.status, 'created')
+        // An entry says only that it ended badly; how (failed, refused, stopped) is the order's own, and only
+        // its ending can be that.
+        entry.status = e.status === PbTaskStatus.DONE_NOT_OK ? (error?.code ?? 'failed') : STATUS.from(e.status, 'created')
       }
       if (e.detail) entry.detail = e.detail
       return entry

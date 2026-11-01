@@ -152,3 +152,47 @@
   background: var(--bg-control-active);
   color: var(--text);
 }
+
+/* The Tasks table's filters: one strip over it, three quiet dropdowns, lit when one narrows the list. */
+.task-filters {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 calc(var(--s3) - 4px);
+  border-bottom: 1px solid var(--separator);
+}
+.select.task-filter {
+  flex: 0 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.select.task-filter:hover {
+  border-color: var(--separator);
+  color: var(--text);
+}
+.select.task-filter--on {
+  color: var(--text);
+}
+.task-filters__clear {
+  margin-left: auto;
+  height: 16px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+}
+.task-filters__clear:hover {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
