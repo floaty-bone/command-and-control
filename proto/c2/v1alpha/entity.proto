@@ -68,6 +68,9 @@ message Rule {
   TaskType response = 4;
   // Switched off, it watches nothing.
   bool enabled = 5;
+  // Who it sends: an asset or a team by id; empty for the nearest asset that can go. A named one that
+  // can't go (busy, out of contact, unable) gives way to the nearest.
+  string responder_id = 6;
 }
 
 // A team's assets, by entity id.

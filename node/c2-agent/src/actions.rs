@@ -142,8 +142,8 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "create_rule",
-            description: "Put a rule on a zone: a track entering it sends the nearest asset that can to investigate it, by itself, from then on. Prefer this to watching a zone yourself.",
-            schema: json!({"type": "object", "properties": {"zone": s("The zone."), "hostile_only": {"type": "boolean"}, "air_only": {"type": "boolean"}}, "required": ["zone"]}),
+            description: "Put a rule on a zone: a track entering it sends an asset to investigate it, by itself, from then on: the asset or team named as responder (a team's nearest free member), else the nearest that can go. Prefer this to watching a zone yourself.",
+            schema: json!({"type": "object", "properties": {"zone": s("The zone."), "hostile_only": {"type": "boolean"}, "air_only": {"type": "boolean"}, "responder": s("The asset or team it sends; leave out for the nearest.")}, "required": ["zone"]}),
         },
         ToolSpec {
             name: "switch_rule",
@@ -480,13 +480,32 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
             } else {
                 format!("a {} track", which.join(", "))
             };
-            let rule = rule_entity(&new_id("r"), &z.entity_id, hostile_only, air_only, true);
+            let responder = match text("responder") {
+                r if r.is_empty() => None,
+                r => match p.find(&r) {
+                    Some(Found::Entity(e))
+                        if matches!(template(e), Template::Asset | Template::Team) =>
+                    {
+                        Some(e)
+                    }
+                    _ => return Err(format!("No asset or team called {r}")),
+                },
+            };
+            let who = responder.map_or("the nearest asset".to_string(), name);
+            let rule = Rule {
+                zone_id: z.entity_id.clone(),
+                hostile_only,
+                air_only,
+                enabled: true,
+                responder_id: responder.map(|e| e.entity_id.clone()).unwrap_or_default(),
+                ..Default::default()
+            };
             one(
                 format!(
-                    "Rule on {}: {which} entering sends the nearest asset to investigate",
+                    "Rule on {}: {which} entering sends {who} to investigate",
                     name(&z)
                 ),
-                publish(rule),
+                publish(rule_entity(&new_id("r"), rule)),
             )
         }
         "switch_rule" | "delete_rule" => {
@@ -518,13 +537,7 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
                 .iter()
                 .map(|r| {
                     let x = r.rule.clone().unwrap_or_default();
-                    publish(rule_entity(
-                        &r.entity_id,
-                        &x.zone_id,
-                        x.hostile_only,
-                        x.air_only,
-                        on,
-                    ))
+                    publish(rule_entity(&r.entity_id, Rule { enabled: on, ..x }))
                 })
                 .collect();
             Ok(Action {
@@ -995,20 +1008,12 @@ fn team_entity(id: &str, name: &str, member_ids: Vec<String>) -> Entity {
     }
 }
 
-fn rule_entity(
-    id: &str,
-    zone_id: &str,
-    hostile_only: bool,
-    air_only: bool,
-    enabled: bool,
-) -> Entity {
+/// A rule as published: always Investigate, the one order a rule gives.
+fn rule_entity(id: &str, rule: Rule) -> Entity {
     Entity {
         rule: Some(Rule {
-            zone_id: zone_id.to_string(),
-            hostile_only,
-            air_only,
-            enabled,
             response: TaskType::Investigate as i32,
+            ..rule
         }),
         ..base(id, Template::Rule, "")
     }

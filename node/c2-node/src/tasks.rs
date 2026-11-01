@@ -108,6 +108,8 @@ pub struct NewOrder {
     pub start_ms: Option<i64>,
     /// When it ends if it hasn't by itself.
     pub complete_before_ms: Option<i64>,
+    /// Said with its Given entry: why this asset, when it isn't the one asked for.
+    pub note: String,
 }
 
 /// Something that changed, as subscribers should now see it.
@@ -345,7 +347,7 @@ impl Tasks {
             team_id: order.team_id,
             ..Default::default()
         };
-        log(&mut task, TaskLogKind::Created, stamp, "");
+        log(&mut task, TaskLogKind::Created, stamp, &order.note);
         changes.push(self.number_and_insert(task));
         Ok(changes)
     }

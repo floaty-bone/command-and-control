@@ -1,15 +1,17 @@
 import { ClientRole } from '../src/gen/c2/v1alpha/api_pb'
-import { PlatformType, Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
+import { Environment, PlatformType, Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
+import { TaskType } from '../src/gen/c2/v1alpha/task_pb'
 import type { Task as PbTask } from '../src/gen/c2/v1alpha/task_pb'
-import { advance } from '../src/data/geo'
+import { advance, metresBetween } from '../src/data/geo'
 import { protoToTask, ruleToEntity, zoneToEntity } from '../src/proto/convert'
 import { NodeClient } from '../src/lib/nodeClient'
 
 /**
  * Rules (MISSIONS_PLAN step 6). With the demo running, `npm run sim:rule` puts a small watch zone
  * just ahead of the hostile UAV's track with an air-only rule on it, and checks that when the track
- * flies in, the nearest asset that can is sent to investigate it without anyone clicking, once, with
- * the rule as the order's author. It removes the rule, the zone and the order at the end, unless KEEP is set.
+ * flies in, the asset the rule names (the second nearest aircraft that can investigate, so it isn't
+ * the nearest by chance) is sent to investigate it without anyone clicking, once, with the rule as the
+ * order's author; or, if that one can't go then, the nearest, its order saying why. It removes the rule, the zone and the order at the end, unless KEEP is set.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit(code?: number): never }
@@ -54,18 +56,27 @@ async function main() {
     case: 'publishEntity',
     value: { entity: zoneToEntity({ id: ZONE, name: 'RULE CHECK', kind: 'watch', shape: { circle: { center, radiusM: 500 } } }) },
   })
+  // The rule names the second nearest aircraft that can investigate.
+  const aircraft = [...entities.values()]
+    .filter((e) => e.ontology?.template === Template.ASSET && e.milView?.environment === Environment.AIR)
+    .filter((e) => e.taskCatalog?.taskTypes.includes(TaskType.INVESTIGATE) && e.location?.position)
+    .sort((a, b) => metresBetween(center.lat, center.lon, a.location!.position!.latDeg, a.location!.position!.lonDeg) - metresBetween(center.lat, center.lon, b.location!.position!.latDeg, b.location!.position!.lonDeg))
+  const named = aircraft[1] ?? aircraft[0]
+  if (!named) throw new Error('no aircraft that can investigate')
   await client.request({
     case: 'publishEntity',
-    value: { entity: ruleToEntity({ id: RULE, zoneId: ZONE, hostileOnly: false, airOnly: true, enabled: true }) },
+    value: { entity: ruleToEntity({ id: RULE, zoneId: ZONE, hostileOnly: false, airOnly: true, enabled: true, responderId: named.entityId }) },
   })
-  pass(`a 500 m watch zone ${Math.round(ahead)} m ahead of ${uav.aliases?.name}, with an air-only rule`)
+  pass(`a 500 m watch zone ${Math.round(ahead)} m ahead of ${uav.aliases?.name}, with an air-only rule sending ${named.aliases?.name}`)
 
   const byRule = () => [...tasks.values()].filter((t) => protoToTask(t).by?.endsWith(`/rule:${RULE}`))
   const sent = await until('an order from the rule', 4 * 60_000, () => byRule()[0])
   const task = protoToTask(sent)
   const asset = entities.get(task.assetId)?.aliases?.name ?? task.assetId
   if (task.spec.type !== 'investigate' || task.spec.trackId !== uav.entityId) throw new Error(`the rule sent ${JSON.stringify(task.spec)}`)
-  pass(`${uav.aliases?.name} flew in and ${asset} was sent to investigate it, given by ${task.by}`)
+  const why = task.history?.[0]?.detail ?? ''
+  if (task.assetId !== named.entityId && !why.startsWith(`${named.aliases?.name} `)) throw new Error(`${asset} was sent, not ${named.aliases?.name}, and no reason given`)
+  pass(`${uav.aliases?.name} flew in and ${asset} was sent to investigate it, given by ${task.by}${why ? ` (${why})` : ', as the rule named'}`)
 
   // It stays a while inside: no second order for the same visit.
   await sleep(15_000)

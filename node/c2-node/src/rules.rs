@@ -1,6 +1,7 @@
 //! Rules: standing orders an operator sets once (MISSIONS_PLAN step 6). A rule watches a zone and,
-//! when a track enters it, sends the nearest asset that can go to investigate it. It fires once per
-//! track until the track has left the zone again.
+//! when a track enters it, sends an asset to investigate it: the one it names (or its team's nearest
+//! free member), else the nearest that can go. It fires once per track until the track has left the
+//! zone again, and remembers which across a restart.
 //!
 //! A rule is a collaborative record like a zone (`zones.rs`): what it does and whether it is on are
 //! two fields, each keeping its newest edit. It is evaluated only by the node that owns the track,
@@ -138,14 +139,40 @@ pub struct Rules {
     by_id: HashMap<String, RuleDoc>,
     /// (rule, track) pairs fired for, until the track leaves the zone.
     inside: HashSet<(String, String)>,
+    /// `inside` changed since it was last kept.
+    dirty: bool,
 }
 
 impl Rules {
-    pub fn restore(docs: Vec<RuleDoc>) -> Rules {
+    /// The rules as kept, and what they had fired for (`encode_fired`), so a restart doesn't send an
+    /// asset again for a track already inside.
+    pub fn restore(docs: Vec<RuleDoc>, fired: &[u8]) -> Rules {
+        let inside = String::from_utf8_lossy(fired)
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(r, t)| (r.to_string(), t.to_string()))
+            .collect();
         Rules {
             by_id: docs.into_iter().map(|d| (d.id.clone(), d)).collect(),
-            inside: HashSet::new(),
+            inside,
+            dirty: false,
         }
+    }
+
+    /// What they have fired for, to keep; `None` if nothing changed since the last time.
+    pub fn take_fired(&mut self) -> Option<Vec<u8>> {
+        if !std::mem::take(&mut self.dirty) {
+            return None;
+        }
+        let mut pairs: Vec<_> = self.inside.iter().collect();
+        pairs.sort();
+        Some(
+            pairs
+                .into_iter()
+                .map(|(r, t)| format!("{r}\t{t}\n"))
+                .collect::<String>()
+                .into_bytes(),
+        )
     }
 
     pub fn get(&self, id: &str) -> Option<&RuleDoc> {
@@ -168,23 +195,27 @@ impl Rules {
     }
 
     /// The rules `track` sets off now: standing, switched on, its zone holding it, its filters
-    /// passed, and not already fired for this track since it entered. Leaving a zone re-arms them.
-    /// `zone` finds a zone's shape by id.
+    /// passed, and not already fired for this track since it entered; and the rules whose zones it
+    /// has left since they fired, which leaving re-arms. `zone` finds a zone's shape by id.
     pub fn triggered<'a>(
         &mut self,
         track: &Entity,
         zone: impl Fn(&str) -> Option<&'a GeoShape>,
-    ) -> Vec<RuleDoc> {
+    ) -> (Vec<RuleDoc>, Vec<String>) {
         let Some(p) = track.location.as_ref().and_then(|l| l.position.as_ref()) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let mut fired = Vec::new();
+        let mut left = Vec::new();
         for d in self.by_id.values().filter(|d| is_live(d)) {
             let r = rule(d);
             let key = (d.id.clone(), track.entity_id.clone());
             let inside = zone(&r.zone_id).is_some_and(|z| contains(z, p.lat_deg, p.lon_deg));
             if !inside {
-                self.inside.remove(&key);
+                if self.inside.remove(&key) {
+                    self.dirty = true;
+                    left.push(d.id.clone());
+                }
                 continue;
             }
             let hostile = track.mil_view.as_ref().map(|m| m.disposition)
@@ -197,9 +228,10 @@ impl Rules {
                 continue;
             }
             self.inside.insert(key);
+            self.dirty = true;
             fired.push(d.clone());
         }
-        fired
+        (fired, left)
     }
 
     /// Arms a rule just made or switched on: the tracks already inside its zone count as fired
@@ -209,11 +241,22 @@ impl Rules {
         for t in inside {
             self.inside.insert((rule_id.to_string(), t.to_string()));
         }
+        self.dirty = true;
     }
 
-    /// A track gone from the picture leaves every zone.
-    pub fn forget(&mut self, track_id: &str) {
-        self.inside.retain(|(_, t)| t != track_id);
+    /// A track gone from the picture leaves every zone: the rules it was inside, by id.
+    pub fn forget(&mut self, track_id: &str) -> Vec<String> {
+        let was: Vec<String> = self
+            .inside
+            .iter()
+            .filter(|(_, t)| t == track_id)
+            .map(|(r, _)| r.clone())
+            .collect();
+        if !was.is_empty() {
+            self.inside.retain(|(_, t)| t != track_id);
+            self.dirty = true;
+        }
+        was
     }
 }
 
@@ -341,15 +384,21 @@ mod tests {
             at(1, "ops-1"),
         ));
         let shape = |id: &str| (id == "z-1").then_some(&zone);
-        assert!(rules.triggered(&track_at(0.1), shape).is_empty(), "outside");
-        assert_eq!(rules.triggered(&track_at(0.0), shape).len(), 1, "enters");
         assert!(
-            rules.triggered(&track_at(0.001), shape).is_empty(),
+            rules.triggered(&track_at(0.1), shape).0.is_empty(),
+            "outside"
+        );
+        assert_eq!(rules.triggered(&track_at(0.0), shape).0.len(), 1, "enters");
+        assert!(
+            rules.triggered(&track_at(0.001), shape).0.is_empty(),
             "still inside"
         );
-        assert!(rules.triggered(&track_at(0.1), shape).is_empty(), "leaves");
+        assert!(
+            rules.triggered(&track_at(0.1), shape).0.is_empty(),
+            "leaves"
+        );
         assert_eq!(
-            rules.triggered(&track_at(0.0), shape).len(),
+            rules.triggered(&track_at(0.0), shape).0.len(),
             1,
             "enters again"
         );

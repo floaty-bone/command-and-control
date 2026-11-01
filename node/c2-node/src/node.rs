@@ -252,6 +252,7 @@ impl Node {
                 .filter(|r| rules::is_live(r))
                 .map(|r| (RULE_OWNER.to_string(), rules::entity(r))),
         );
+        let fired = db.meta(RULES_FIRED)?.unwrap_or_default();
         let state = State {
             clock,
             store: Store::restore(entities, kept.corrections),
@@ -265,7 +266,7 @@ impl Node {
             node_links: BTreeMap::new(),
             zones: Zones::restore(kept.zones),
             teams: Teams::restore(kept.teams),
-            rules: Rules::restore(kept.rules),
+            rules: Rules::restore(kept.rules, &fired),
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
@@ -1404,13 +1405,17 @@ impl State {
             }
             Request::DeleteEntity(d) => {
                 // A track gone from the picture has left every zone.
-                self.rules.forget(&d.entity_id);
+                let left = self.rules.forget(&d.entity_id);
+                let stranded = self.clear_stranded(&left, &d.entity_id);
+                self.keep_fired();
                 let change = self
                     .store
                     .delete(owner, &d.entity_id)
                     .map_err(|e| e.to_string())?;
                 self.share_entity(owner, &change);
-                Ok(Outcome::new(d.entity_id, vec![Event::Entity(change)]))
+                let mut events = vec![Event::Entity(change)];
+                events.extend(stranded);
+                Ok(Outcome::new(d.entity_id, events))
             }
             Request::OverrideEntity(o) => {
                 if !operator {
@@ -1464,6 +1469,7 @@ impl State {
                     delivered: self.store.heard_since(&c.assignee_id, now - IN_CONTACT_MS),
                     parent_task_id: c.parent_task_id.clone(),
                     team_id: c.team_id.clone(),
+                    note: String::new(),
                 };
                 let stamp = self.stamp(owner);
                 let changes = self
@@ -1666,6 +1672,7 @@ impl State {
                 .map(|e| e.entity_id)
                 .collect();
             self.rules.arm(&id, inside.iter().map(String::as_str));
+            self.keep_fired();
         }
         let change = if rules::is_live(&merged) {
             Some(self.store.set_derived(RULE_OWNER, rules::entity(&merged)))
@@ -1746,15 +1753,19 @@ impl State {
         }))
     }
 
-    /// Runs the rules against one of this node's tracks as it now stands. Each rule it sets off
-    /// sends this node's nearest asset that can investigate it and isn't already on a track, with
-    /// the rule as the order's author.
+    /// Runs the rules against one of this node's tracks as it now stands. Each rule it sets off sends
+    /// one of this node's assets to investigate it, with the rule as the order's author: the asset the
+    /// rule names, or its team's nearest free member; if that one can't go, or the rule names none, the
+    /// nearest that can, the order's history saying why. If none can, an alert says so, cleared once
+    /// the track leaves the zone.
     fn fire_rules(&mut self, track_id: &str) -> Vec<Event> {
         let Some(track) = self.store.get(track_id) else {
-            self.rules.forget(track_id);
-            return Vec::new();
+            let left = self.rules.forget(track_id);
+            let events = self.clear_stranded(&left, track_id);
+            self.keep_fired();
+            return events;
         };
-        let fired = {
+        let (fired, left) = {
             let State { rules, zones, .. } = self;
             rules.triggered(&track, |id| {
                 zones
@@ -1764,16 +1775,23 @@ impl State {
                     .and_then(|f| f.value.as_ref())
             })
         };
+        let mut events = self.clear_stranded(&left, track_id);
         if track
             .location
             .as_ref()
             .and_then(|l| l.position.as_ref())
             .is_none()
         {
-            return Vec::new();
+            self.keep_fired();
+            return events;
         }
-        let mut events = Vec::new();
-        for rule in fired {
+        let track_name = track
+            .aliases
+            .as_ref()
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        for doc in fired {
+            let rule = rules::rule(&doc);
             let me = self.clock.node_id().to_string();
             let busy = |id: &str| {
                 self.tasks.live_for(id).is_some_and(|t| {
@@ -1783,35 +1801,86 @@ impl State {
                     )
                 })
             };
-            // This node's own assets only, in contact, and not already on a track.
+            // This node's own assets, nearest first, with why each can't go if it can't.
             let local: Vec<Entity> = self
                 .store
                 .all_published()
-                .filter(|(owner, e)| is_local(&me, owner) && !capable::is_offline(e))
+                .filter(|(owner, _)| is_local(&me, owner))
                 .filter_map(|(_, e)| self.store.get(&e.entity_id))
                 .collect();
-            let nearest = capable::candidates(
+            let list = capable::candidates(
                 &local,
                 crate::pb::TaskType::Investigate,
                 capable::Target::Track(&track),
                 busy,
-            )
-            .into_iter()
-            .find(|c| c.why.is_empty() && !c.busy)
-            .map(|c| ((), c.asset_id));
-            let Some((_, asset)) = nearest else {
-                tracing::info!(rule = %rule.id, track = %track_id, "rule fired, but no asset can go");
-                continue;
+            );
+            let free = |c: &&crate::pb::Candidate| c.why.is_empty() && !c.busy && !c.offline;
+            let name_of = |id: &str| {
+                self.store
+                    .get(id)
+                    .and_then(|e| e.aliases.map(|a| a.name))
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| id.to_string())
             };
-            let owner = format!("{me}/rule:{}", rule.id);
+            // The rule's own pick: the asset it names, or its team's nearest free member.
+            let named: Option<(String, Vec<String>)> = (!rule.responder_id.is_empty()).then(|| {
+                let id = &rule.responder_id;
+                let members = self
+                    .store
+                    .get(id)
+                    .and_then(|e| e.team)
+                    .map(|t| t.member_ids)
+                    .unwrap_or_else(|| vec![id.clone()]);
+                (name_of(id), members)
+            });
+            let (asset, note) = match &named {
+                None => match list.iter().find(free) {
+                    Some(c) => (c.asset_id.clone(), String::new()),
+                    None => {
+                        events.extend(self.strand(&doc, &rule, &track, &track_name));
+                        continue;
+                    }
+                },
+                Some((name, members)) => {
+                    match list
+                        .iter()
+                        .find(|c| members.contains(&c.asset_id) && free(c))
+                    {
+                        Some(c) => (c.asset_id.clone(), String::new()),
+                        None => {
+                            // Why the named one can't go, as the operator would want it said.
+                            let why = list
+                                .iter()
+                                .find(|c| members.contains(&c.asset_id))
+                                .map(|c| {
+                                    if c.offline {
+                                        "out of contact".to_string()
+                                    } else if c.busy {
+                                        "busy".to_string()
+                                    } else {
+                                        c.why.to_lowercase()
+                                    }
+                                })
+                                .unwrap_or_else(|| "out of reach".to_string());
+                            match list.iter().find(free) {
+                                Some(c) => (
+                                    c.asset_id.clone(),
+                                    format!("{name} {why}, sent {}", c.callsign),
+                                ),
+                                None => {
+                                    events.extend(self.strand(&doc, &rule, &track, &track_name));
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            let owner = format!("{me}/rule:{}", doc.id);
             let spec = crate::pb::TaskSpec {
                 spec: Some(task_spec::Spec::Investigate(crate::pb::Investigate {
                     track_id: track_id.to_string(),
-                    track_name: track
-                        .aliases
-                        .as_ref()
-                        .map(|a| a.name.clone())
-                        .unwrap_or_default(),
+                    track_name: track_name.clone(),
                 })),
             };
             let now = Node::now_ms();
@@ -1819,20 +1888,81 @@ impl State {
                 now_ms: now,
                 deliver_before_ms: now + tasks::delivery_window(&spec).as_millis() as i64,
                 delivered: self.store.heard_since(&asset, now - IN_CONTACT_MS),
+                note,
                 ..Default::default()
             };
             let by = provenance(&mut self.clock, &owner);
             let stamp = self.stamp(&owner);
             match self.tasks.create(&asset, spec, by, order, &stamp) {
                 Ok(changes) => {
-                    tracing::info!(rule = %rule.id, track = %track_id, asset = %asset, "rule fired");
+                    tracing::info!(rule = %doc.id, track = %track_id, asset = %asset, "rule fired");
                     self.share_tasks(changes.iter().map(|c| &c.task));
                     events.extend(changes.into_iter().map(Event::Task));
                 }
                 Err(e) => tracing::warn!(error = %e, "a rule's order was refused"),
             }
         }
+        self.keep_fired();
         events
+    }
+
+    /// A rule set off with no asset that can go: an alert, until the track leaves the zone.
+    fn strand(
+        &mut self,
+        doc: &RuleDoc,
+        rule: &crate::pb::Rule,
+        track: &Entity,
+        track_name: &str,
+    ) -> Vec<Event> {
+        let zone = self
+            .zones
+            .get(&rule.zone_id)
+            .and_then(|z| z.name.as_ref())
+            .map(|n| n.value.clone())
+            .unwrap_or_default();
+        tracing::info!(rule = %doc.id, track = %track.entity_id, "rule fired, but no asset can go");
+        let now = tasks::timestamp(Node::now_ms());
+        let alert = Alert {
+            alert_id: stranded_id(&doc.id, &track.entity_id),
+            level: crate::pb::AlertLevel::Caution as i32,
+            zone_id: rule.zone_id.clone(),
+            subject_id: track.entity_id.clone(),
+            subject_name: track_name.to_string(),
+            rule: format!("Rule on {zone}"),
+            detail: format!("No asset could investigate {track_name}"),
+            raised_time: Some(now),
+            ..Default::default()
+        };
+        let (alert, created) = self.alerts.publish(alert);
+        self.outbound.push(PeerBody::Alert(alert.clone()));
+        vec![Event::Alert { alert, created }]
+    }
+
+    /// Clears the alerts of rules that found no asset for a track, once it has left their zones.
+    fn clear_stranded(&mut self, rules: &[String], track_id: &str) -> Vec<Event> {
+        let mut events = Vec::new();
+        for rule in rules {
+            let Some(mut alert) = self.alerts.get(&stranded_id(rule, track_id)).cloned() else {
+                continue;
+            };
+            if alert.cleared_time.is_some() {
+                continue;
+            }
+            alert.cleared_time = Some(tasks::timestamp(Node::now_ms()));
+            let (alert, created) = self.alerts.publish(alert);
+            self.outbound.push(PeerBody::Alert(alert.clone()));
+            events.push(Event::Alert { alert, created });
+        }
+        events
+    }
+
+    /// Keeps what the rules have fired for, if it changed, so a restart doesn't fire them again.
+    fn keep_fired(&mut self) {
+        if let Some(bytes) = self.rules.take_fired()
+            && let Err(e) = self.db.set_meta(RULES_FIRED, &bytes)
+        {
+            tracing::error!(error = %e, "could not keep what the rules fired for");
+        }
     }
 
     /// Merges a team doc in, as `apply_zone` does a zone's.
@@ -2362,4 +2492,12 @@ pub fn spawn_link_watch(node: Arc<Node>, timeout: Duration) {
             }
         }
     });
+}
+
+/// Where the node keeps what its rules have fired for (`Rules::take_fired`).
+const RULES_FIRED: &str = "rules.fired";
+
+/// The alert a rule raises when no asset could go for a track: one per rule and track.
+fn stranded_id(rule_id: &str, track_id: &str) -> String {
+    format!("rule:{rule_id}:{track_id}")
 }

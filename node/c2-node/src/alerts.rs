@@ -48,6 +48,10 @@ impl Alerts {
         a
     }
 
+    pub fn get(&self, id: &str) -> Option<&Alert> {
+        self.by_id.get(id)
+    }
+
     /// Upserts by `alert_id`. Returns the stored alert and whether it is new.
     pub fn publish(&mut self, mut alert: Alert) -> (Alert, bool) {
         let held = self.by_id.get(&alert.alert_id);

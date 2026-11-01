@@ -230,6 +230,14 @@ export declare type Rule = Message<"c2.v1alpha.Rule"> & {
    * @generated from field: bool enabled = 5;
    */
   enabled: boolean;
+
+  /**
+   * Who it sends: an asset or a team by id; empty for the nearest asset that can go. A named one that
+   * can't go (busy, out of contact, unable) gives way to the nearest.
+   *
+   * @generated from field: string responder_id = 6;
+   */
+  responderId: string;
 };
 
 /**

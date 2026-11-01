@@ -573,7 +573,7 @@
   background: var(--accent);
 }
 .rule__text {
-  flex: 1;
+  flex: 1 0 auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -688,4 +688,34 @@
 }
 .order-log__who {
   color: var(--text-tertiary);
+}
+
+/* Who a rule sends: a quiet dropdown inline in its row, brighter once it names someone. Doubled class:
+   ui.css loads after this file. */
+.select.rule__who {
+  flex: 0 1 auto;
+  min-width: 28px;
+  width: auto;
+  max-width: 76px;
+  gap: 3px;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.select.rule__who:hover {
+  border-color: var(--separator);
+  color: var(--text);
+}
+.select.rule__who--set {
+  color: var(--text-value);
+}
+.select.rule__who > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

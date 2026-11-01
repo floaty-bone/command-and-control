@@ -13,6 +13,8 @@ export interface Rule {
   /** Only tracks in the air. */
   airOnly: boolean
   enabled: boolean
+  /** Who it sends: an asset or team by id; empty for the nearest that can go. */
+  responderId: string
 }
 
 /** What it watches for, in a few words: "Any track", "Hostile air tracks". */

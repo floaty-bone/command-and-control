@@ -809,6 +809,7 @@ export default function App() {
               onSetKind={setSelectedZoneKind}
               onDelete={deleteSelectedZone}
               rules={rules.filter((r) => r.zoneId === selectedZone.id)}
+              teams={teams}
               tasks={tasks}
               time={time}
               onSetRule={(r) => act({ case: 'publishEntity', value: { entity: ruleToEntity(r) } })}

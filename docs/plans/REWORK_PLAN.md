@@ -703,3 +703,28 @@ browser, Given, Starts); moved from the header's clock and stopped from its Stop
 (from–to), "Cancelled before it started", each with its time and who; By = Agent narrowing the table, an agent's
 order reading "Given · ops-t · agent for agent-check"; a double-click selecting the asset; its Activity lines
 with times, one opening its order. Not exercised: an order dropped by the node while open (an hour's retention).
+
+### 3.4 as built ✅
+
+- **Who a rule sends** (`Rule.responder_id`, part of the rule's spec, so it merges with it): empty for the nearest
+  that can go, or an asset or a team (its nearest free member). The rule's row in the zone's inspector has a
+  quiet **Who** dropdown after its text: Nearest, then the teams and the assets; one since gone reads "Gone ·
+  Nearest" and acts as nearest. The agent's `create_rule` takes `responder`; `switch_rule` now keeps it.
+- **Named and unable, the nearest goes**, and the order's Given entry says why: "named busy, sent near", or out
+  of contact, out of reach, or the asset's own reason it can't (`NewOrder.note`, the order inspector shows it).
+- **Nothing able: an alert** from the node, "Rule on AO · No asset could investigate TRK-001" (Caution, the track
+  as its subject, the zone as its zone), cleared when the track leaves the zone or the picture. Before, only a log
+  line said so.
+- **What a rule fired for survives a restart**: the node keeps the (rule, track) pairs in its database (`meta`
+  `rules.fired`) whenever they change, and loads them, so a track still inside sends no one again; leaving and
+  coming back fires as before.
+- **Not as designed:** a rule fires on the node that holds the track and sends only that node's own assets. A
+  named responder another node holds counts as out of reach, and the nearest goes, saying so. Sending across the
+  mesh from a rule is left for later.
+
+**Verified:** node tests 167 (4 new: a named asset sent rather than the nearest, then busy and the nearest sent
+with "named busy, sent near"; a team's nearest free member rather than the nearest overall; no one able, the
+alert raised and cleared as the track leaves; a restart with the track inside sending no one, and out and back
+firing again); agent tests 16. `sim:rule` 4/4 against a test mesh, its rule now naming the second nearest
+aircraft that can investigate (GOLF-7), which was sent, once for the visit. In headless Chrome: a rule added on
+NO-GO, Who set to GOLF-7 from its dropdown and read back, both rules deleted.

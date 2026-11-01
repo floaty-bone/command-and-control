@@ -448,13 +448,20 @@ export function ruleToEntity(r: Rule): Entity {
     isLive: true,
     noExpiry: true,
     ontology: { template: Template.RULE },
-    rule: { zoneId: r.zoneId, hostileOnly: r.hostileOnly, airOnly: r.airOnly, enabled: r.enabled, response: PbTaskType.INVESTIGATE },
+    rule: { zoneId: r.zoneId, hostileOnly: r.hostileOnly, airOnly: r.airOnly, enabled: r.enabled, response: PbTaskType.INVESTIGATE, responderId: r.responderId },
   })
 }
 
 export function entityToRule(e: Entity): Rule {
   const r = e.rule
-  return { id: e.entityId, zoneId: r?.zoneId ?? '', hostileOnly: r?.hostileOnly ?? false, airOnly: r?.airOnly ?? false, enabled: r?.enabled ?? false }
+  return {
+    id: e.entityId,
+    zoneId: r?.zoneId ?? '',
+    hostileOnly: r?.hostileOnly ?? false,
+    airOnly: r?.airOnly ?? false,
+    enabled: r?.enabled ?? false,
+    responderId: r?.responderId ?? '',
+  }
 }
 
 export function entityToZone(e: Entity): Zone {

@@ -3,6 +3,7 @@ import { ALERT_LEVEL_LABEL, isActive, worstLevel, type Alert } from '../data/ale
 import type { Asset } from '../data/assets'
 import { ruleOf, ruleWatches, type Rule } from '../data/rules'
 import type { Task } from '../data/tasks'
+import type { Team } from '../data/teams'
 import { ago, type Track } from '../data/tracks'
 import {
   areaKm2,
@@ -31,6 +32,8 @@ interface Props {
   onDelete: () => void
   /** The rules on this zone, and the orders they have given. */
   rules: Rule[]
+  /** Who a rule can name to send. */
+  teams: Team[]
   tasks: Task[]
   time: number
   onSetRule: (rule: Rule) => void
@@ -51,7 +54,7 @@ const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.t
  */
 export default function ZoneDetail(props: Props) {
   const { zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onDelete, intent } = props
-  const { rules, tasks, time, onSetRule, onDeleteRule } = props
+  const { rules, teams, tasks, time, onSetRule, onDeleteRule } = props
   const [name, setName] = useState(zone.name)
   const [confirming, setConfirming] = useState(intent?.type === 'delete')
   const nameField = useRef<HTMLInputElement>(null)
@@ -85,7 +88,14 @@ export default function ZoneDetail(props: Props) {
     .reverse()
     .slice(0, 6)
   const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? '—'
-  const addRule = () => onSetRule({ id: `r-${crypto.randomUUID()}`, zoneId: zone.id, hostileOnly: false, airOnly: false, enabled: true })
+  const addRule = () => onSetRule({ id: `r-${crypto.randomUUID()}`, zoneId: zone.id, hostileOnly: false, airOnly: false, enabled: true, responderId: '' })
+  // Who a rule sends: the nearest, or an asset or team by name. One named and since gone reads so, and acts as nearest.
+  const who = (r: Rule) => {
+    const named = [...teams.map((t) => ({ value: t.id, label: t.name })), ...assets.filter((a) => !a.source).map((a) => ({ value: a.id, label: a.callsign }))]
+    const gone = r.responderId && !named.some((o) => o.value === r.responderId) ? [{ value: r.responderId, label: 'Gone · Nearest' }] : []
+    return [{ value: '', label: 'Nearest' }, ...gone, ...named]
+  }
+  const whoName = (r: Rule) => who(r).find((o) => o.value === r.responderId)?.label ?? 'Nearest'
 
   // Committed on Enter or leaving the field; Esc puts it back. An empty name isn't a name.
   const commit = () => {
@@ -147,7 +157,7 @@ export default function ZoneDetail(props: Props) {
       <Section
         title="Rules"
         tools={
-          <RowButton onClick={addRule} title="When a track enters, send the nearest asset to investigate">
+          <RowButton onClick={addRule} title="When a track enters, send an asset to investigate">
             Add
           </RowButton>
         }
@@ -162,9 +172,19 @@ export default function ZoneDetail(props: Props) {
                 title={r.enabled ? 'On: switch off' : 'Off: switch on'}
                 onClick={() => onSetRule({ ...r, enabled: !r.enabled })}
               />
-              <span className={`rule__text${r.enabled ? '' : ' rule__text--off'}`} title={`${ruleWatches(r)} entering send the nearest asset that can to investigate`}>
+              <span
+                className={`rule__text${r.enabled ? '' : ' rule__text--off'}`}
+                title={`${ruleWatches(r)} entering send ${r.responderId ? `${whoName(r)}, or the nearest if it can't go,` : 'the nearest asset that can'} to investigate`}
+              >
                 {ruleWatches(r)}
               </span>
+              <Select
+                className={`rule__who${r.responderId ? ' rule__who--set' : ''}`}
+                title="Who it sends: the nearest that can go, or an asset or team (a team's nearest free member)"
+                value={r.responderId}
+                options={who(r)}
+                onChange={(responderId) => onSetRule({ ...r, responderId })}
+              />
               <button className="rule__filter" aria-pressed={r.hostileOnly} title="Only tracks classified hostile" onClick={() => onSetRule({ ...r, hostileOnly: !r.hostileOnly })}>
                 Hostile
               </button>

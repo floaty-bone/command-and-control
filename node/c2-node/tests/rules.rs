@@ -241,3 +241,197 @@ async fn a_new_rule_leaves_tracks_already_inside_alone() {
         "coming back in, it is sent for"
     );
 }
+
+fn named(responder: &str) -> Entity {
+    let mut r = rule(true, false);
+    r.rule.as_mut().unwrap().responder_id = responder.into();
+    r
+}
+
+fn team(id: &str, members: &[&str]) -> Entity {
+    Entity {
+        team: Some(c2_node::pb::Team {
+            member_ids: members.iter().map(|m| m.to_string()).collect(),
+        }),
+        ..of(Template::Team, id, "HAWK")
+    }
+}
+
+#[tokio::test]
+async fn a_rule_that_names_who_responds_sends_it_and_else_the_nearest_saying_why() {
+    let node = Node::new("asset-1");
+    node.apply(Operator, "asset-1/browser", publish(zone()))
+        .await
+        .unwrap();
+    let investigate = [TaskType::Investigate];
+    for a in [
+        asset("near", 0.45, true, &investigate),
+        asset("named", 0.1, true, &investigate),
+    ] {
+        node.apply(Workload, "asset-1/sim", publish(a))
+            .await
+            .unwrap();
+    }
+    node.apply(Operator, "asset-1/browser", publish(named("named")))
+        .await
+        .unwrap();
+    node.apply(Workload, "asset-1/sim", publish(track(0.5, true)))
+        .await
+        .unwrap();
+    let given = orders(&node).await;
+    assert_eq!(given.len(), 1);
+    assert_eq!(
+        given[0].assignee_id, "named",
+        "the one it names, not the nearest"
+    );
+    assert_eq!(given[0].history[0].detail, "");
+
+    // Out and back: the named one is busy on the first track's order, so the nearest goes, and says why.
+    node.apply(Workload, "asset-1/sim", publish(track(1.5, true)))
+        .await
+        .unwrap();
+    node.apply(Workload, "asset-1/sim", publish(track(0.5, true)))
+        .await
+        .unwrap();
+    let given = orders(&node).await;
+    let second = given
+        .iter()
+        .find(|t| t.assignee_id == "near")
+        .expect("the nearest went");
+    assert_eq!(second.history[0].detail, "named busy, sent near");
+}
+
+#[tokio::test]
+async fn a_rule_naming_a_team_sends_its_nearest_free_member() {
+    let node = Node::new("asset-1");
+    node.apply(Operator, "asset-1/browser", publish(zone()))
+        .await
+        .unwrap();
+    let investigate = [TaskType::Investigate];
+    for a in [
+        asset("other", 0.5, true, &investigate),
+        asset("m-far", 0.1, true, &investigate),
+        asset("m-near", 0.3, true, &investigate),
+    ] {
+        node.apply(Workload, "asset-1/sim", publish(a))
+            .await
+            .unwrap();
+    }
+    node.apply(
+        Operator,
+        "asset-1/browser",
+        publish(team("hawk", &["m-far", "m-near"])),
+    )
+    .await
+    .unwrap();
+    node.apply(Operator, "asset-1/browser", publish(named("hawk")))
+        .await
+        .unwrap();
+    node.apply(Workload, "asset-1/sim", publish(track(0.5, true)))
+        .await
+        .unwrap();
+    let given = orders(&node).await;
+    assert_eq!(given.len(), 1);
+    assert_eq!(
+        given[0].assignee_id, "m-near",
+        "the team's nearest, not the nearest overall"
+    );
+}
+
+#[tokio::test]
+async fn a_rule_with_no_asset_able_raises_an_alert_cleared_when_the_track_leaves() {
+    let node = Node::new("asset-1");
+    node.apply(Operator, "asset-1/browser", publish(zone()))
+        .await
+        .unwrap();
+    node.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("mover", 0.4, true, &[TaskType::MoveTo])),
+    )
+    .await
+    .unwrap();
+    node.apply(Operator, "asset-1/browser", publish(rule(true, false)))
+        .await
+        .unwrap();
+    node.apply(Workload, "asset-1/sim", publish(track(0.5, true)))
+        .await
+        .unwrap();
+    assert!(orders(&node).await.is_empty());
+    let alerts = node.state.lock().await.alerts.all();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].rule, "Rule on AO");
+    assert_eq!(alerts[0].detail, "No asset could investigate TRK-001");
+    assert_eq!(alerts[0].subject_id, "trk-1");
+    assert!(alerts[0].cleared_time.is_none());
+
+    node.apply(Workload, "asset-1/sim", publish(track(1.5, true)))
+        .await
+        .unwrap();
+    let alerts = node.state.lock().await.alerts.all();
+    assert!(
+        alerts[0].cleared_time.is_some(),
+        "cleared once the track left"
+    );
+}
+
+#[tokio::test]
+async fn a_restart_remembers_what_the_rules_fired_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("asset-1.db");
+    let investigate = [TaskType::Investigate];
+    {
+        let node = Node::open("asset-1", &path).unwrap();
+        node.apply(Operator, "asset-1/browser", publish(zone()))
+            .await
+            .unwrap();
+        node.apply(
+            Workload,
+            "asset-1/sim",
+            publish(asset("a", 0.1, true, &investigate)),
+        )
+        .await
+        .unwrap();
+        node.apply(Operator, "asset-1/browser", publish(rule(true, false)))
+            .await
+            .unwrap();
+        node.apply(Workload, "asset-1/sim", publish(track(0.5, true)))
+            .await
+            .unwrap();
+        assert_eq!(orders(&node).await.len(), 1);
+        // Its order ends, so it is free to go again if the rule were to fire.
+        let id = orders(&node).await[0].task_id.clone();
+        node.apply(
+            Operator,
+            "asset-1/browser",
+            Body::CancelTask(c2_node::pb::CancelTask { task_id: id }),
+        )
+        .await
+        .unwrap();
+    }
+    let node = Node::open("asset-1", &path).unwrap();
+    // The track reports again from inside: the rule already fired for it, so no one is sent.
+    node.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("a", 0.1, true, &investigate)),
+    )
+    .await
+    .unwrap();
+    node.apply(Workload, "asset-1/sim", publish(track(0.55, true)))
+        .await
+        .unwrap();
+    assert_eq!(
+        orders(&node).await.len(),
+        1,
+        "nothing sent again after the restart"
+    );
+    // Out and back in: it fires again.
+    node.apply(Workload, "asset-1/sim", publish(track(1.5, true)))
+        .await
+        .unwrap();
+    node.apply(Workload, "asset-1/sim", publish(track(0.5, true)))
+        .await
+        .unwrap();
+    assert_eq!(orders(&node).await.len(), 2);
+}
