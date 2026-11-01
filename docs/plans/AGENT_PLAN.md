@@ -247,6 +247,15 @@ set, otherwise Claude with a key, otherwise the local model, starting Ollama's s
 running. `npm run sim:ask -- "question" …` asks whatever agent serves the node and prints each step and answer with
 its time. Qualifying it against the scenarios is still this step's.
 
+*Verified live (2026-11-01):* Ollama 0.40.13 holds `qwen3.5:4b` 100% on the GPU at a 16K context (3.6 GB). Its
+registry download failed on this connection: `ollama pull` fetches in 16 parallel pieces and gives up when the link
+drops them. The weights were fetched over one resumable connection instead and placed under their checksum, then the
+pull finished. Against a test mesh: "What needs my attention?" read the briefing and answered in 16 s, naming
+ECHO-5's low battery as the one problem; "Who could go and look at TRK-003?" asked the node and answered in 11 s
+with GOLF-7 and ALPHA-1, nearest first. Small-model slips seen: a count off by one; BRAVO-2 left out because it was
+busy, which isn't a reason it can't go; bold markup despite being asked for plain text, now dropped by the panel. In
+headless Chrome the panel answered in 19 s. While it answers, the map shares the 6 GB GPU and stutters.
+
 ---
 
 *Verified:* node tests (160, with `api.rs` covering the relay: refused with no agent, a second agent turned

@@ -96,14 +96,21 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
   )
 }
 
+/** A model asked for plain text may still mark it up: bold and headings are dropped, lists kept. */
+const plain = (text: string) =>
+  text
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+
 /** Turns the picture's names in a text into links that select them. Longest names first, whole words only. */
 function linker(names: Map<string, string>, onSelect: (id: string) => void) {
   const keys = [...names.keys()].filter((k) => k.length > 1).sort((a, b) => b.length - a.length)
-  if (!keys.length) return (text: string): ReactNode => text
+  if (!keys.length) return (text: string): ReactNode => plain(text)
   const escaped = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   const pattern = new RegExp(`(?<![\\w-])(${escaped.join('|')})(?![\\w-])`, 'g')
   return (text: string): ReactNode =>
-    text.split(pattern).map((part, i) => {
+    plain(text).split(pattern).map((part, i) => {
       const id = i % 2 ? names.get(part) : undefined
       return id ? (
         <button key={i} className="agent__name" onClick={() => onSelect(id)}>
