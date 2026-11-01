@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { keepLayout, layout } from '../lib/layout'
 import './Inspector.css'
 
 /**
@@ -36,9 +37,9 @@ export function Tool({ label, onClick, pressed, danger, children }: { label: str
   )
 }
 
-/** Which sections the operator has folded or opened, by title: kept while the page is open, so every asset opens the same way. */
-const folded = new Set<string>()
-const unfolded = new Set<string>()
+/** Which sections the operator has folded or opened, by title, so every asset opens the same way, across reloads. */
+const folded = new Set<string>(layout().folded)
+const unfolded = new Set<string>(layout().unfolded)
 
 /**
  * A titled group of rows that folds; `tools` sit at the right of its title, such as Stop on an order.
@@ -55,6 +56,7 @@ export function Section({ title, tools, closed, children }: { title: string; too
       unfolded.add(title)
     }
     setOpen(!open)
+    keepLayout({ folded: [...folded], unfolded: [...unfolded] })
   }
   return (
     <section className="prop-section">

@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Disposition, EntitySchema, GeoDetailsSchema, Template, ZoneKind, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import type { Zone } from '../src/data/zones'
-import { DeliveryState } from '../src/gen/c2/v1alpha/task_pb'
+import { DeliveryState, TaskType } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { zoneToEntity } from '../src/proto/convert'
 
@@ -34,6 +34,7 @@ class View {
   zoneEntities = new Map<string, Entity>()
   dispositions = new Map<string, Disposition>()
   tracks = new Set<string>()
+  /** The assets that can be told to hold, which the drill's held order goes to. */
   assets = new Map<string, string>()
   tasks = new Map<string, bigint>()
   pending = new Set<string>()
@@ -57,7 +58,7 @@ class View {
         this.zones.set(e.entityId, `${e.aliases?.name ?? ''}/${e.geoDetails?.zoneKind ?? 0}`)
         this.zoneEntities.set(e.entityId, e)
       }
-      if (t === Template.ASSET) this.assets.set(e.entityId, e.aliases?.name ?? '')
+      if (t === Template.ASSET && e.taskCatalog?.taskTypes.includes(TaskType.HOLD)) this.assets.set(e.entityId, e.aliases?.name ?? '')
       if (t === Template.TRACK) {
         this.tracks.add(e.entityId)
         if (e.overrides?.overrides.length) this.dispositions.set(e.entityId, e.milView?.disposition ?? 0)
@@ -219,9 +220,13 @@ async function main() {
   await ops.client.request({ case: 'setLinkImpairment', value: { impairment: NO_IMPAIRMENT } })
   await until('the nodes seeing each other again', 15_000, () => ops.peersUp.size > 0 && asset.peersUp.size > 0)
   pass('link healed')
+  const healed = Date.now()
 
   await until('the held order reaching the asset node', 15_000, () => asset.tasks.has(held) && (ops.tasks.get(held) ?? 0n) >= 1n)
-  pass(`the held order reached the asset node under the same id, and the operator side took its copy`)
+  // Resent less and less often while the link was down, it goes at once when the far node is heard again.
+  const after = (Date.now() - healed) / 1000
+  if (after > 3) throw new Error(`the held order took ${after.toFixed(1)} s after the heal`)
+  pass(`the held order reached the asset node ${after.toFixed(1)} s after the heal, under the same id, and the operator side took its copy`)
 
   let last: string[] = []
   await until('both nodes agreeing', 20_000, () => {

@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, broadcast};
 
 use crate::alerts::Alerts;
+use crate::backoff::Backoff;
 use crate::capable;
 use crate::db::Db;
 use crate::history::Recorder;
@@ -137,6 +138,8 @@ pub struct State {
     pub revocations: Option<SignedRevocations>,
     /// The flight controller this node flies one of its assets through, if it has one.
     pub mcu: Option<crate::mcu::Mcu>,
+    /// For each order held for a node out of reach, when to send it again.
+    resends: HashMap<String, Backoff>,
 }
 
 /// An operator's correction, as the database keeps it: entity, field path, value, who.
@@ -271,6 +274,7 @@ impl Node {
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
             mcu: None,
+            resends: HashMap::new(),
         };
         Ok(Node::with_state(node_id, state))
     }
@@ -982,9 +986,26 @@ impl Node {
                         events.push(Event::Task(change));
                     }
                 } else if held && let Some(home) = st.entity_home(me, &task.assignee_id) {
-                    resend.push((home, task));
+                    // Less and less often while its node is silent; at once when it is heard again.
+                    let up = st.peers.get(&home).is_some_and(|p| p.up);
+                    let backoff = st
+                        .resends
+                        .entry(task.task_id.clone())
+                        .or_insert_with(|| Backoff::new(up));
+                    if backoff.due(now, up) {
+                        resend.push((home, task));
+                    }
                 }
             }
+            // Forget the waits of orders no longer held.
+            let held: HashSet<String> = st
+                .tasks
+                .all()
+                .into_iter()
+                .filter(|t| st.held_here(&t.task_id))
+                .map(|t| t.task_id)
+                .collect();
+            st.resends.retain(|id, _| held.contains(id));
             let gone = st
                 .tasks
                 .drop_finished(now, now - tasks::RETENTION.as_millis() as i64);

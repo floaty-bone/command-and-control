@@ -2,7 +2,8 @@ import type { ReactElement } from 'react'
 import type { AlertLevel } from '../data/alerts'
 import './IconRail.css'
 
-export type RailTab = 'assets' | 'tracks' | 'zones' | 'alerts' | 'tasks' | 'agent'
+export const RAIL_TABS = ['assets', 'tracks', 'zones', 'alerts', 'tasks', 'agent'] as const
+export type RailTab = (typeof RAIL_TABS)[number]
 
 interface Props {
   tab: RailTab

@@ -3,6 +3,7 @@ pub mod pb {
 }
 
 pub mod alerts;
+pub mod backoff;
 pub mod capable;
 pub mod cot;
 pub mod crash;

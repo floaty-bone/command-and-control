@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import ContextMenu, { type MenuItem } from './components/ContextMenu'
 import DetailPanel from './components/DetailPanel'
 import HoverCard from './components/HoverCard'
-import IconRail, { type RailTab } from './components/IconRail'
+import IconRail, { RAIL_TABS, type RailTab } from './components/IconRail'
 import type { MapHandle, MapTrail } from './components/MapView'
 import MapStylePicker from './components/MapStylePicker'
 import ResizeHandle from './components/ResizeHandle'
@@ -16,6 +16,7 @@ import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
 import { addZone, contains, outline, renameZone, setZoneKind, zoneCenter, type LatLon, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
 import { previewOf } from './data/preview'
+import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
 import { useAgent } from './lib/useAgent'
@@ -72,7 +73,12 @@ export default function App() {
   // Set while the operator is drawing a new zone on the map, to the shape being drawn. The map
   // takes one kind of click at a time, so this and `tasking` are never both set.
   const [drawing, setDrawing] = useState<DrawShape | null>(null)
-  const [railTab, setRailTab] = useState<RailTab>('assets')
+  // The tab the operator left open, across reloads.
+  const [railTab, setRailTab] = useState<RailTab>(() => {
+    const kept = layout().rail
+    return RAIL_TABS.includes(kept as RailTab) ? (kept as RailTab) : 'assets'
+  })
+  useEffect(() => keepLayout({ rail: railTab }), [railTab])
   // What's typed in each tab's search field, kept per tab so switching tabs doesn't carry one list's
   // search over to another's.
   const [queries, setQueries] = useState<Partial<Record<RailTab, string>>>({})
@@ -115,10 +121,16 @@ export default function App() {
     },
     [time],
   )
+  // Giving an order switches the rail to the tab that shows it running, so the operator sees the
+  // acknowledgement handshake they just set off rather than having to go looking for it. Not while the
+  // agent's panel is open, and not for orders anyone else gives: those would pull the operator away.
+  const showOrders = useCallback(() => setRailTab((tab) => (tab === 'agent' ? tab : 'tasks')), [])
   const send = useCallback(
-    (assetId: string, spec: TaskSpec, w: When = NOW) =>
-      act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w) } }),
-    [act, timing],
+    (assetId: string, spec: TaskSpec, w: When = NOW) => {
+      showOrders()
+      return act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w) } })
+    },
+    [act, timing, showOrders],
   )
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
@@ -128,6 +140,7 @@ export default function App() {
   const sendTeam = useCallback(
     (team: Team, spec: TaskSpec) => {
       if (!client) return
+      showOrders()
       const name = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
       client
         .accepted({ case: 'createTask', value: { assigneeId: team.id, spec: { spec: specToProto(spec) }, ...timing(when) } })
@@ -137,7 +150,7 @@ export default function App() {
         .catch((e: unknown) => setNotice(e instanceof Error ? e.message : 'The order failed'))
       setWhen(NOW)
     },
-    [client, assets, timing, when],
+    [client, assets, timing, when, showOrders],
   )
   const order = useCallback(
     (assetId: string, spec: TaskSpec) => {
@@ -246,14 +259,6 @@ export default function App() {
     [tracks, suggestions, mergeTracks, setSelectedId],
   )
 
-  // Issuing an order switches the rail to the tab that shows it running, so the operator sees
-  // the acknowledgement handshake they just set off rather than having to go looking for it.
-  const issuedTasks = useRef(tasks.length)
-  useEffect(() => {
-    // Not while the agent's panel is open: its orders would pull the operator away from it.
-    if (tasks.length > issuedTasks.current) setRailTab((tab) => (tab === 'agent' ? tab : 'tasks'))
-    issuedTasks.current = tasks.length
-  }, [tasks.length])
 
   const selectRailTab = useCallback(
     (next: RailTab) => {

@@ -752,3 +752,23 @@ place from the summary). `sim:agent` 20/20 three times against a test mesh: at t
 tokens, where the first conversation compacted once and went on; and at 6,000, where nearly every job compacted,
 repeatedly, mid-job, and each still ran to its end (the search woken, compacted, BRAVO-2 brought home; the held
 orbit compacted three times and stopped by the operator).
+
+### 3.6 as built ✅
+
+- **Delivery backoff** (`backoff.rs`): an order held for a node out of reach is sent again after 2 s, then 4, 8,
+  16 and every 30 s while the silence lasts, each order on its own; the moment its node is up again, at once and
+  from 2 s. Waits of orders no longer held are forgotten.
+- **The layout persists** (`lib/layout.ts`, one `localStorage` key, `layout.v1`, every access allowed to fail):
+  the rail's tab, the inspector's folded and opened sections, and each table's sort and folded groups (a team
+  order's folded shares only while the page is open). Panel widths already kept their own.
+
+**Found while verifying, and fixed:** the rail jumped to Tasks whenever the task list grew, including the first
+time it arrived and for orders anyone else gave, so a kept tab never survived a reload. It now switches to Tasks
+when this operator gives an order (to an asset or a team), as its comment always said.
+
+**Verified:** node tests 169 (2 new: the waits growing 2, 4, 8, 16, 30, 30 s through a silence; its node heard
+mid-wait sending at once and again 2 s on). `sim:partition` against a test mesh with a 60 s cut: the held order
+reached the asset node 1.6 s after the heal (the drill now checks under 3 s, and orders its Hold only to an asset
+that can hold, which the test mesh's first asset couldn't). In headless Chrome: Status sorted descending and
+Recent folded in Tasks, an asset's Context folded, Zones left open; after a reload, Zones open, Tasks sorted and
+folded the same, Context folded; a Hold given switched to Tasks.

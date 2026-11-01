@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import { keepLayout, layout } from '../lib/layout'
 import './DataTable.css'
 
 export interface Column<T> {
@@ -43,8 +44,8 @@ interface Props<T> {
 
 type Sort ={ label: string; desc: boolean } | null
 
-/** Each table's sort, kept for as long as the page is open: switching tabs and back keeps it. */
-const sorts = new Map<string, Sort>()
+/** Each table's sort, so switching tabs and back keeps it, and a reload. */
+const sorts = new Map<string, Sort>(Object.entries(layout().sorts ?? {}))
 
 /**
  * Rows in aligned columns under one header, in groups that fold: what a desktop tool lists things in.
@@ -55,16 +56,19 @@ const sorts = new Map<string, Sort>()
  * rows came in, which is the one each panel chose for an operator. Rows sort within their group.
  */
 export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onActivate, onMenu, childrenOf }: Props<T>) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
+  // Folded groups are kept across reloads; a folded row (a team's shares) only while the page is open.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(layout().groups?.[id]))
   const [sort, setSortState] = useState<Sort>(() => sorts.get(id) ?? null)
   const setSort = (s: Sort) => {
     sorts.set(id, s)
     setSortState(s)
+    keepLayout({ sorts: Object.fromEntries(sorts) })
   }
   const toggle = (key: string) =>
     setFolded((f) => {
       const next = new Set(f)
       if (!next.delete(key)) next.add(key)
+      keepLayout({ groups: { ...layout().groups, [id]: [...next].filter((k) => !k.startsWith('row:')) } })
       return next
     })
   const clickHeader = (c: Column<T>) => {
