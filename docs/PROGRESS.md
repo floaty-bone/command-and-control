@@ -102,7 +102,7 @@ reviewed before it is built. See [REWORK_PLAN.md](./plans/REWORK_PLAN.md).
 
 | # | What | Status | Commit |
 | - | ---- | ------ | ------ |
-| 1 | Orders for later, properly (item 8 step 5) | ✅ | |
+| 1 | Orders for later, properly (item 8 step 5) | ✅ | `78dc0a3` |
 | 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | | |
 | 3 | Mission command's open decisions (item 9 step 5) | | |
 | 4 | An order's own history (item 8 step 2) | | |
