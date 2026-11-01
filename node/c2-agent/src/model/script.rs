@@ -111,9 +111,16 @@ impl Script {
             .rev()
             .flat_map(|t| &t.blocks)
             .find_map(|b| match b {
-                Block::Result { content, .. } => {
-                    Some(content.lines().next().unwrap_or_default().to_string())
-                }
+                // The first line of what it says, inside the fence a looking tool's answer comes in.
+                Block::Result { content, .. } => Some(
+                    content
+                        .lines()
+                        .find(|l| {
+                            !l.starts_with("<picture-data") && !l.starts_with("</picture-data")
+                        })
+                        .unwrap_or_default()
+                        .to_string(),
+                ),
                 _ => None,
             });
         let said = reply["text"].as_str().unwrap_or_default();

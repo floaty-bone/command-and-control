@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AgentEventKind, AgentJobState, type AgentJob } from '../gen/c2/v1alpha/api_pb'
-import type { AgentLine, AgentState } from '../lib/useAgent'
+import { AgentEventKind, AgentJobState, type AgentJob, type AgentMode } from '../gen/c2/v1alpha/api_pb'
+import { MODES, type AgentLine, type AgentState } from '../lib/useAgent'
+import Select from './Select'
 import './AgentPanel.css'
 
 interface Props {
@@ -53,6 +54,20 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
 
   return (
     <div className="agent">
+      {agent.stopping !== null && (
+        <div className="agent__stopping" role="alertdialog" aria-label="Stop">
+          <span className="agent__stopping-text">{agent.stopping === '*' ? 'Stop all jobs. Their orders:' : 'Stop this job. Its orders:'}</span>
+          <button className="agent__decide" onClick={() => agent.stop(false)}>
+            Keep
+          </button>
+          <button className="agent__decide agent__decide--stop" onClick={() => agent.stop(true)}>
+            Stop
+          </button>
+          <button className="agent__decide" onClick={() => agent.askStop(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
       {agent.jobs.length > 0 && (
         <div className="agent__jobs">
           <div className="agent__jobs-head">Jobs</div>
@@ -65,6 +80,8 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
               decideHere={j.state === AgentJobState.DECIDING && !shown.has(j.proposalId) && !agent.decided.has(j.proposalId)}
               onOpen={() => (agent.open(j.conversationId), prompt.current?.focus())}
               onDecide={(approve) => agent.decide(j, approve)}
+              onMode={(m) => agent.setJobMode(j.conversationId, m)}
+              onStop={() => agent.askStop(j.conversationId)}
               linked={linked}
             />
           ))}
@@ -99,7 +116,7 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
                     )}
                   </div>
                 )}
-                {l.kind === AgentEventKind.STEP && l.proposalId && <div className="agent__outcome">{l.text}</div>}
+                {l.kind === AgentEventKind.STEP && l.proposalId && <div className="agent__outcome">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.STEP && !l.proposalId && <div className="agent__step">{l.text}</div>}
                 {l.kind === AgentEventKind.NOTE && <div className="agent__note">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.WAITING && <div className="agent__waiting">{linked(l.text)}</div>}
@@ -147,13 +164,18 @@ const STATE: Record<number, string> = {
   [AgentJobState.ASKING]: 'Asks:',
 }
 
-/** One job: what was asked, then where it has got to, one quiet line; a decision it waits on, inline. */
+/**
+ * One job: what it is for (or what was asked), with its mode, since when and its stop; its limits once a
+ * plan is approved; then where it has got to, one quiet line, with a decision it waits on inline.
+ */
 function Job({
   job,
   current,
   decideHere,
   onOpen,
   onDecide,
+  onMode,
+  onStop,
   linked,
 }: {
   job: AgentJob
@@ -161,17 +183,36 @@ function Job({
   decideHere: boolean
   onOpen: () => void
   onDecide: (approve: boolean) => void
+  onMode: (mode: AgentMode) => void
+  onStop: () => void
   linked: (text: string) => ReactNode
 }) {
   const needsYou = job.state === AgentJobState.DECIDING || job.state === AgentJobState.ASKING
   const dot = needsYou ? 'you' : job.state === AgentJobState.WAITING ? 'waiting' : 'working'
+  const until = Number(job.untilMs)
+  const bounds = [job.limits, until ? `until ${clock(until)}` : ''].filter(Boolean).join(' · ')
   return (
     <div className={`agent__job${current ? ' agent__job--current' : ''}`}>
-      <button className="agent__job-row" onClick={onOpen} title="Speak to this job">
+      <div className="agent__job-row">
         <span className={`agent__job-dot agent__job-dot--${dot}`} />
-        <span className="agent__job-ask">{job.ask}</span>
+        <button className="agent__job-ask" onClick={onOpen} title={job.ask}>
+          {job.purpose || job.ask}
+        </button>
+        <Select
+          className="agent-mode"
+          title="What the agent may do in this job without asking"
+          value={String(job.mode)}
+          options={MODES}
+          onChange={(m) => onMode(Number(m))}
+        />
         <span className="agent__time">{clock(Number(job.sinceMs))}</span>
-      </button>
+        <button className="agent__job-stop" aria-label="Stop this job" title="Stop this job" onClick={onStop}>
+          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+            <path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+        </button>
+      </div>
+      {bounds && <div className="agent__job-limits">{linked(bounds)}</div>}
       <div className="agent__job-state">
         <span className="agent__job-text">
           {STATE[job.state]} {job.text && linked(job.text)}

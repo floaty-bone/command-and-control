@@ -8,8 +8,9 @@ import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
-import type { AgentState } from '../lib/useAgent'
+import { MODES, type AgentState } from '../lib/useAgent'
 import AgentPanel from './AgentPanel'
+import Select from './Select'
 import AlertPanel from './AlertPanel'
 import AssetPanel from './AssetPanel'
 import TaskPanel from './TaskPanel'
@@ -139,6 +140,29 @@ export default function Sidebar({
               <span className="sidebar__count">{agent.presence?.up ? agent.presence.model : 'None'}</span>
             ) : (
               <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
+            )}
+            {tab === 'agent' && agent.presence?.up && (
+              <Select
+                className="agent-mode"
+                title="What the agent may do without asking, in the jobs you start"
+                value={String(agent.mode)}
+                options={MODES}
+                onChange={(m) => agent.setMode(Number(m))}
+              />
+            )}
+            {/* One control stops the agent: every job of yours, its orders kept or stopped as you then pick. */}
+            {tab === 'agent' && agent.jobs.length > 0 && (
+              <button
+                className="sidebar__tool"
+                aria-label="Stop all jobs"
+                aria-pressed={agent.stopping === '*'}
+                title="Stop all jobs"
+                onClick={() => agent.askStop(agent.stopping === '*' ? null : '*')}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="currentColor" />
+                </svg>
+              </button>
             )}
             {tab === 'agent' && (
               <button className="sidebar__tool" aria-label="New conversation" title="New conversation" onClick={agent.fresh}>

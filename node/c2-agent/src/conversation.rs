@@ -1,8 +1,9 @@
-//! One operator's conversation with the agent, and the job it is carrying out (AGENT_PLAN steps 2–4):
+//! One operator's conversation with the agent, and the job it is carrying out (AGENT_PLAN steps 2–5):
 //! their ask, the model's turns and its tool calls, waits and questions, until it answers. Append-only:
 //! nothing said is ever edited or taken back, so a model's reasoning stays valid across the
 //! conversation and the prompt cache keeps hitting. Each step is reported to the asker as it happens,
 //! kept in the transcript, and the job is kept on disk as it changes, so a restart carries it on.
+//! The job's mode, plan and limits are the operator's, and this program holds every change to them.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -10,18 +11,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use c2_node::pb::{
-    AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentRequest, Template,
-    client_message::Body,
+    AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentMode, AgentRequest,
+    AgentSteer, CancelTask, Template, client_message::Body,
 };
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, oneshot};
+use tokio::task::AbortHandle;
 
-use crate::actions;
-use crate::jobs::{Job, State, Store};
+use crate::jobs::{Job, Limits, State, Store};
 use crate::link::Link;
 use crate::model::{Block, Model, Role, Stop, ToolSpec, Turn};
-use crate::picture::{Found, now_ms, spec_text, template};
+use crate::picture::{Found, is_live, now_ms, spec_text, template};
 use crate::prompt::SYSTEM;
-use crate::{tools, wait};
+use crate::{actions, limits, tools, wait};
 
 /// Model turns a job may take between waking and its next wait, question or answer.
 const MAX_TURNS: usize = 16;
@@ -44,10 +45,20 @@ pub struct Agent {
     jobs: Mutex<HashMap<String, Arc<AsyncMutex<Job>>>>,
     /// How each open job stands, for the operators' job lists: by conversation, with its asker.
     board: Mutex<HashMap<String, (String, AgentJob)>>,
-    /// Questions waiting for the asker's answer, by conversation.
-    questions: Mutex<HashMap<String, oneshot::Sender<String>>>,
+    /// The operator's words for a job that is listening: one waiting, or asking them something.
+    inbox: Mutex<HashMap<String, oneshot::Sender<String>>>,
+    /// Each running job's task, so the operator can stop it wherever it is.
+    running: Mutex<HashMap<String, AbortHandle>>,
+    /// Each job's mode as the operator last set it: they change it while the job runs.
+    modes: Mutex<HashMap<String, i32>>,
     store: Store,
     transcript: Option<Mutex<std::fs::File>>,
+}
+
+/// How the operator answered a proposal: what the panel is told, and what the model is.
+enum Decided {
+    Approved,
+    Not { step: String, told: String },
 }
 
 impl Agent {
@@ -58,11 +69,13 @@ impl Agent {
             tools: tools::specs()
                 .into_iter()
                 .chain(actions::specs())
-                .chain([wait::spec(), ask_spec()])
+                .chain([limits::spec(), wait::spec(), ask_spec()])
                 .collect(),
             jobs: Mutex::default(),
             board: Mutex::default(),
-            questions: Mutex::default(),
+            inbox: Mutex::default(),
+            running: Mutex::default(),
+            modes: Mutex::default(),
             store,
             transcript: transcript.map(Mutex::new),
         }
@@ -75,18 +88,18 @@ impl Agent {
         for job in self.store.load(now_ms()) {
             let (id, open) = (job.conversation_id.clone(), job.open);
             askers.push(job.asker.clone());
+            self.modes
+                .lock()
+                .expect("modes")
+                .insert(id.clone(), job.mode);
             if open {
                 self.post(&job);
             }
             let job = Arc::new(AsyncMutex::new(job));
             self.jobs.lock().expect("jobs").insert(id, job.clone());
-            if open {
-                let agent = self.clone();
-                tokio::spawn(async move {
-                    let mut job = job.lock().await;
-                    tracing::info!(conversation = %job.conversation_id, "job resumed");
-                    agent.run(&mut job).await;
-                });
+            if open && let Ok(guard) = job.clone().try_lock_owned() {
+                tracing::info!(conversation = %guard.conversation_id, "job resumed");
+                self.launch(guard);
             }
         }
         askers.sort();
@@ -97,14 +110,15 @@ impl Agent {
         }
     }
 
-    /// One ask: the answer to a question the job asked, or a new ask carried through to an answer.
+    /// One ask: the operator's words for a job that is listening, or a new ask carried through to
+    /// an answer.
     pub async fn handle(self: Arc<Self>, ask: AgentRequest) {
-        let answering = self
-            .questions
+        let listening = self
+            .inbox
             .lock()
-            .expect("questions")
+            .expect("inbox")
             .remove(&ask.conversation_id);
-        if let Some(tx) = answering
+        if let Some(tx) = listening
             && tx.send(ask.text.clone()).is_ok()
         {
             return;
@@ -123,27 +137,165 @@ impl Agent {
             })
             .clone();
         // A conversation carrying out a job takes no other ask until it is done.
-        let Ok(mut job) = job.try_lock() else {
-            let why = "This conversation is carrying out a job. Ask in a new one.";
+        let Ok(mut job) = job.try_lock_owned() else {
+            let why = "This conversation is busy with a job. Ask in a new one.";
             return self
                 .tell(event(&ask, AgentEventKind::Failed, why.into()))
                 .await;
         };
         self.keep(&event(&ask, AgentEventKind::Asked, ask.text.clone()));
-        // After a failure the conversation may end on the operator's words: the new ask joins them.
+        // After a failure or a stop the conversation may end on the operator's words: the new ask
+        // joins them.
         match job.turns.last_mut() {
             Some(t) if t.role == Role::User => t.blocks.push(Block::Text(ask.text.clone())),
             _ => job
                 .turns
                 .push(Turn::user(vec![Block::Text(ask.text.clone())])),
         }
+        // A new ask is a new job: its own mode, and no plan, limits or stand-downs yet.
+        let mode = match AgentMode::try_from(ask.mode) {
+            Ok(AgentMode::Each | AgentMode::Own) => ask.mode,
+            _ => AgentMode::Plan as i32,
+        };
+        self.modes
+            .lock()
+            .expect("modes")
+            .insert(job.conversation_id.clone(), mode);
+        job.mode = mode;
         job.ask = ask.text.clone();
         job.open = true;
         job.model_turns = 0;
         job.orders.clear();
         job.stood_down.clear();
+        job.plan = None;
+        job.limits = Limits::default();
         self.set(&mut job, State::Working).await;
-        self.run(&mut job).await;
+        self.launch(job);
+    }
+
+    /// Runs a job in a task of its own, which the operator's stop can end wherever it is.
+    fn launch(self: &Arc<Self>, mut job: OwnedMutexGuard<Job>) {
+        let id = job.conversation_id.clone();
+        let agent = self.clone();
+        let mut running = self.running.lock().expect("running");
+        let task = tokio::spawn(async move {
+            agent.run(&mut job).await;
+            agent
+                .running
+                .lock()
+                .expect("running")
+                .remove(&job.conversation_id);
+        });
+        running.insert(id, task.abort_handle());
+    }
+
+    /// The operator steering their jobs: a new mode, or a stop. Only a job's asker steers it.
+    pub async fn steer(self: Arc<Self>, s: AgentSteer) {
+        let targets: Vec<String> = {
+            let board = self.board.lock().expect("board");
+            board
+                .iter()
+                .filter(|(id, (asker, _))| {
+                    asker == &s.by && (s.conversation_id.is_empty() || **id == s.conversation_id)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for id in targets {
+            if s.stop {
+                self.stop(&id, &s.by, s.stop_orders).await;
+            } else if AgentMode::try_from(s.mode).is_ok_and(|m| m != AgentMode::Unspecified) {
+                self.modes.lock().expect("modes").insert(id.clone(), s.mode);
+                let row = self
+                    .board
+                    .lock()
+                    .expect("board")
+                    .get_mut(&id)
+                    .map(|(asker, row)| {
+                        row.mode = s.mode;
+                        (asker.clone(), row.clone())
+                    });
+                if let Some((asker, _)) = row {
+                    let line = format!("Mode: {}", mode_name(s.mode));
+                    self.tell(note(&id, &asker, AgentEventKind::Step, line))
+                        .await;
+                    self.publish(&asker).await;
+                }
+            }
+        }
+    }
+
+    /// Ends a job wherever it is: its task stopped, a decision it waited for withdrawn, and its
+    /// orders stopped too if the operator says so. The conversation stays, and can be carried on.
+    async fn stop(&self, id: &str, by: &str, stop_orders: bool) {
+        if let Some(task) = self.running.lock().expect("running").remove(id) {
+            task.abort();
+        }
+        self.inbox.lock().expect("inbox").remove(id);
+        let Some(job) = self.jobs.lock().expect("jobs").get(id).cloned() else {
+            return;
+        };
+        // The stopped task lets go of the job as it ends.
+        let mut job = job.lock().await;
+        if !job.open {
+            return;
+        }
+        if let State::Deciding { proposal_id, .. } = &job.state {
+            let e = self.proposal_event(
+                &job,
+                "",
+                proposal_id,
+                AgentEventKind::Step,
+                "Not done: the job was stopped".into(),
+            );
+            self.tell(e).await;
+        }
+        // Calls left unanswered are answered, so the conversation stays one a model can read.
+        let unanswered = pending(&job);
+        if !unanswered.is_empty() {
+            let mut results = std::mem::take(&mut job.results);
+            results.extend(unanswered.into_iter().map(|(id, _, _)| Block::Result {
+                id,
+                content: "The operator stopped the job.".into(),
+                is_error: true,
+            }));
+            job.turns.push(Turn::user(results));
+        }
+        let mut text = format!("Stopped by {by}.");
+        if stop_orders {
+            let live: Vec<(String, String)> = {
+                let p = self.link.picture.lock().expect("picture");
+                p.tasks
+                    .values()
+                    .filter(|t| {
+                        is_live(t)
+                            && (job.orders.contains(&t.task_id)
+                                || job.orders.contains(&t.parent_task_id))
+                    })
+                    .map(|t| (t.task_id.clone(), p.name_of(&t.assignee_id)))
+                    .collect()
+            };
+            let mut stopped = Vec::new();
+            for (task_id, name) in live {
+                let body = Body::CancelTask(CancelTask { task_id });
+                match self.link.request_for(body, &job.asker).await {
+                    Ok(_) => stopped.push(name),
+                    Err(why) => stopped.push(format!("{name} (not stopped: {why})")),
+                }
+            }
+            if stopped.is_empty() {
+                text.push_str(" None of its orders was running.");
+            } else {
+                stopped.sort();
+                text.push_str(&format!(
+                    " Its orders were stopped: {}.",
+                    stopped.join(", ")
+                ));
+            }
+        } else if !job.orders.is_empty() {
+            text.push_str(" Its orders carry on.");
+        }
+        self.end(&mut job, AgentEventKind::Answer, text).await;
     }
 
     /// Carries a job on from wherever it is to its answer.
@@ -226,20 +378,22 @@ impl Agent {
         match name {
             "wait_for" => self.wait(job, id, input).await,
             "ask_operator" => self.question(job, id, input).await,
+            "propose_plan" => self.plan(job, id, input).await,
             n if actions::is_action(n) => self.propose(job, id, n, input).await,
             n => {
                 self.say(job, AgentEventKind::Step, tools::step_text(n, input), n)
                     .await;
                 match tools::run(&self.link, n, input).await {
-                    Ok(text) => (cap(text), false),
+                    Ok(text) => (as_data(&cap(text)), false),
                     Err(why) => (why, true),
                 }
             }
         }
     }
 
-    /// Sleeps until what the model waits for happens, or its time is up, looking at the picture
-    /// meanwhile and never at the model. Stands down as it goes for any asset a person takes over.
+    /// Sleeps until what the model waits for happens, its time is up, or the operator says
+    /// something, looking at the picture meanwhile and never at the model. Stands down as it goes
+    /// for any asset a person takes over.
     async fn wait(
         &self,
         job: &mut Job,
@@ -254,7 +408,13 @@ impl Agent {
                     wait::begin(&p, input)
                 };
                 match begun {
-                    Ok(w) => w,
+                    // A job's limits end its waits with it.
+                    Ok(mut w) => {
+                        if job.limits.until_ms > 0 {
+                            w.deadline_ms = w.deadline_ms.min(job.limits.until_ms);
+                        }
+                        w
+                    }
                     Err(why) => return (why, true),
                 }
             }
@@ -279,9 +439,17 @@ impl Agent {
             wait: w.clone(),
         };
         self.set(job, state).await;
+        let (tx, mut words) = oneshot::channel();
+        self.inbox
+            .lock()
+            .expect("inbox")
+            .insert(job.conversation_id.clone(), tx);
         let mut meanwhile = Vec::new();
         let happened = loop {
             meanwhile.extend(self.stand_down(job).await);
+            if let Ok(w) = words.try_recv() {
+                break format!("The operator says: {w}");
+            }
             let seen = {
                 let p = self.link.picture.lock().expect("picture");
                 wait::check(&p, &w, now_ms())
@@ -291,14 +459,17 @@ impl Agent {
             }
             tokio::time::sleep(LOOK_EVERY).await;
         };
+        self.inbox
+            .lock()
+            .expect("inbox")
+            .remove(&job.conversation_id);
         job.model_turns = 0;
-        self.say(
-            job,
-            AgentEventKind::Step,
-            format!("Woke: {happened}"),
-            "wait_for",
-        )
-        .await;
+        let woke = if happened.starts_with("The operator says") {
+            "Woke: the operator spoke".to_string()
+        } else {
+            format!("Woke: {happened}")
+        };
+        self.say(job, AgentEventKind::Step, woke, "wait_for").await;
         if meanwhile.is_empty() {
             (happened, false)
         } else {
@@ -342,9 +513,9 @@ impl Agent {
         };
         let until = asked_at + ANSWER_WITHIN_MS;
         let (tx, rx) = oneshot::channel();
-        self.questions
+        self.inbox
             .lock()
-            .expect("questions")
+            .expect("inbox")
             .insert(job.conversation_id.clone(), tx);
         self.set(
             job,
@@ -356,9 +527,9 @@ impl Agent {
         .await;
         let within = Duration::from_millis((until - now_ms()).max(0) as u64);
         let answer = tokio::time::timeout(within, rx).await;
-        self.questions
+        self.inbox
             .lock()
-            .expect("questions")
+            .expect("inbox")
             .remove(&job.conversation_id);
         job.model_turns = 0;
         match answer {
@@ -367,9 +538,66 @@ impl Agent {
         }
     }
 
-    /// A change the model wants: prepared, held to what the job has stood down for, put to the
-    /// asker, and made only if they approve. What the model is told back: what happened, and
-    /// whether it counts as a failure.
+    /// The job's plan and limits, put to the operator: always, whatever the mode, since limits are
+    /// theirs to set. Approved, they bound every change the job makes from then on.
+    async fn plan(
+        &self,
+        job: &mut Job,
+        call_id: &str,
+        input: &serde_json::Value,
+    ) -> (String, bool) {
+        let now = now_ms();
+        let prepared = {
+            let p = self.link.picture.lock().expect("picture");
+            limits::prepare(&p, input, now)
+        };
+        let (mut plan, mut bounds) = match prepared {
+            Ok(x) => x,
+            Err(why) => return (why, true),
+        };
+        let minutes = input["minutes"].as_f64().filter(|m| *m > 0.0);
+        let summary = limits::summary(&plan, &bounds, minutes);
+        match self.decide(job, call_id, "propose_plan", &summary).await {
+            Decided::Approved => {
+                // Orders already given count against the new limits too, and its time runs from now.
+                bounds.given = job.limits.given;
+                if let Some(m) = minutes {
+                    bounds.until_ms = now_ms() + (m * 60_000.0) as i64;
+                }
+                plan.approved = true;
+                job.plan = Some(plan);
+                job.limits = bounds;
+                let mode = self.mode_of(job);
+                let next = match AgentMode::try_from(mode) {
+                    Ok(AgentMode::Each) => "Every change is still put to them.",
+                    _ => "Orders within its limits are now given without asking again.",
+                };
+                // Said against the proposal, so the panel knows it is decided.
+                if let State::Deciding { proposal_id, .. } = &job.state {
+                    let e = self.proposal_event(
+                        job,
+                        "propose_plan",
+                        proposal_id,
+                        AgentEventKind::Step,
+                        "Plan approved".into(),
+                    );
+                    self.tell(e).await;
+                }
+                self.set(job, State::Working).await;
+                (format!("The operator approved the plan. {next}"), false)
+            }
+            Decided::Not { step, told } => {
+                self.say(job, AgentEventKind::Step, step, "propose_plan")
+                    .await;
+                self.set(job, State::Working).await;
+                (told, true)
+            }
+        }
+    }
+
+    /// A change the model wants: prepared, held to what the job has stood down for and to its
+    /// limits, then made, at once if the job's mode lets it give such a change itself, or once the
+    /// operator approves it. What the model is told back, and whether it counts as a failure.
     async fn propose(
         &self,
         job: &mut Job,
@@ -379,12 +607,81 @@ impl Agent {
     ) -> (String, bool) {
         let prepared = {
             let p = self.link.picture.lock().expect("picture");
-            actions::prepare(&p, tool, input).and_then(|a| held(&p, job, a))
+            actions::prepare(&p, tool, input)
+                .and_then(|a| held(&p, job, a))
+                .map(|a| {
+                    let within = limits::check(&p, &job.limits, &a, now_ms());
+                    (a, within)
+                })
         };
         let action = match prepared {
-            Ok(a) => a,
+            Ok((a, Ok(()))) => a,
+            // Held to the limits: the operator sees what was kept from happening, not only the model.
+            Ok((a, Err(why))) => {
+                let line = format!("Held to the limits: {} ({why})", a.summary);
+                self.say(job, AgentEventKind::Step, line, tool).await;
+                return (why, true);
+            }
             Err(why) => return (why, true),
         };
+        // Orders, and stopping them, are reversible; everything else is always put to the operator.
+        let reversible = matches!(tool, "give_order" | "stop_order");
+        let planned = job.plan.as_ref().is_some_and(|p| p.approved);
+        let on_its_own = reversible
+            && match AgentMode::try_from(self.mode_of(job)) {
+                Ok(AgentMode::Own) => true,
+                Ok(AgentMode::Each) => false,
+                _ => planned,
+            };
+        let asked =
+            !on_its_own || matches!(&job.state, State::Deciding { call_id: c, .. } if c == call_id);
+        if asked
+            && let Decided::Not { step, told } =
+                self.decide(job, call_id, tool, &action.summary).await
+        {
+            self.say(job, AgentEventKind::Step, step, tool).await;
+            self.set(job, State::Working).await;
+            return (told, true);
+        }
+        let orders = limits::orders_in(&action);
+        let asker = job.asker.clone();
+        let (step, told, failed) = match actions::carry_out(&self.link, &asker, action).await {
+            Ok((done, made)) => {
+                self.until_seen(&made).await;
+                job.orders.extend(made);
+                job.limits.given += orders;
+                let step = if asked {
+                    done.clone()
+                } else {
+                    format!("On its own: {}", done.trim_start_matches("Done: "))
+                };
+                (step, done, false)
+            }
+            Err(why) => (
+                format!("Failed: {why}"),
+                format!("The node refused it: {why}"),
+                true,
+            ),
+        };
+        // Said against its proposal; a change made on its own has an id of its own, so it reads as
+        // a change made, not a step.
+        let proposal_id = match &job.state {
+            State::Deciding {
+                call_id: c,
+                proposal_id,
+                ..
+            } if c == call_id => proposal_id.clone(),
+            _ => format!("own-{call_id}-{}", now_ms()),
+        };
+        self.tell(self.proposal_event(job, tool, &proposal_id, AgentEventKind::Step, step))
+            .await;
+        self.set(job, State::Working).await;
+        (told, failed)
+    }
+
+    /// Puts a change to the asker and waits for their decision, picking up the same proposal
+    /// after a restart.
+    async fn decide(&self, job: &mut Job, call_id: &str, tool: &str, summary: &str) -> Decided {
         let (proposal_id, until) = match &job.state {
             State::Deciding {
                 call_id: c,
@@ -411,39 +708,28 @@ impl Agent {
                 tool,
                 &proposal_id,
                 AgentEventKind::Proposal,
-                action.summary.clone(),
+                summary.to_string(),
             ))
             .await;
         }
         let state = State::Deciding {
             call_id: call_id.to_string(),
             proposal_id: proposal_id.clone(),
-            text: action.summary.clone(),
+            text: summary.to_string(),
             until_ms: until,
         };
         self.set(job, state).await;
         let within = Duration::from_millis((until - now_ms()).max(0) as u64);
         let decision = self.link.decision(&proposal_id, listening, within).await;
-        let asker = job.asker.clone();
-        let (step, told, failed) = match decision {
-            Some(d) if d.approve && d.decider == asker => {
-                match actions::carry_out(&self.link, &asker, action).await {
-                    Ok((done, made)) => {
-                        self.until_seen(&made).await;
-                        job.orders.extend(made);
-                        (done.clone(), done, false)
-                    }
-                    Err(why) => (
-                        format!("Failed: {why}"),
-                        format!("It was approved, but the node refused it: {why}"),
-                        true,
-                    ),
-                }
-            }
-            Some(d) if d.decider != asker => (
-                "Not done: only the asker decides".into(),
+        let not = |step: &str, told: String| Decided::Not {
+            step: step.to_string(),
+            told,
+        };
+        let decided = match decision {
+            Some(d) if d.approve && d.decider == job.asker => return Decided::Approved,
+            Some(d) if d.decider != job.asker => not(
+                "Not done: only the asker decides",
                 "Nothing was done: only the operator who asked can approve it.".into(),
-                true,
             ),
             Some(d) => {
                 let why = if d.note.trim().is_empty() {
@@ -451,22 +737,29 @@ impl Agent {
                 } else {
                     format!(": {}", d.note.trim())
                 };
-                (
-                    format!("Rejected{why}"),
+                not(
+                    &format!("Rejected{why}"),
                     format!("The operator rejected it{why}. Nothing was done."),
-                    true,
                 )
             }
-            None => (
-                "Not done: no answer".into(),
+            None => not(
+                "Not done: no answer",
                 "The operator didn't answer in time. Nothing was done.".into(),
-                true,
             ),
         };
-        self.tell(self.proposal_event(job, tool, &proposal_id, AgentEventKind::Step, step))
-            .await;
-        self.set(job, State::Working).await;
-        (told, failed)
+        // Said against the proposal, so the panel stops offering it.
+        if let Decided::Not { step, .. } = &decided {
+            let e =
+                self.proposal_event(job, tool, &proposal_id, AgentEventKind::Step, step.clone());
+            self.tell(e).await;
+        }
+        match decided {
+            Decided::Not { told, .. } => Decided::Not {
+                step: String::new(),
+                told,
+            },
+            approved => approved,
+        }
     }
 
     /// Waits, briefly, until what the node just made is in the agent's own picture: the model's next
@@ -544,7 +837,8 @@ impl Agent {
         told
     }
 
-    /// The job has its answer, or has failed: it is closed, and leaves the asker's list.
+    /// The job has its answer, or has failed or been stopped: it is closed, and leaves the asker's
+    /// list.
     async fn end(&self, job: &mut Job, kind: AgentEventKind, text: String) {
         job.open = false;
         job.ask.clear();
@@ -572,6 +866,16 @@ impl Agent {
         self.publish(&job.asker.clone()).await;
     }
 
+    /// The job's mode as the operator last set it.
+    fn mode_of(&self, job: &Job) -> i32 {
+        self.modes
+            .lock()
+            .expect("modes")
+            .get(&job.conversation_id)
+            .copied()
+            .unwrap_or(job.mode)
+    }
+
     /// Puts an open job on the board as it now stands.
     fn post(&self, job: &Job) {
         let (state, text, proposal_id) = match &job.state {
@@ -586,6 +890,7 @@ impl Agent {
                 (AgentJobState::Asking, question.clone(), String::new())
             }
         };
+        let plan = job.plan.as_ref().filter(|p| p.approved);
         let row = AgentJob {
             conversation_id: job.conversation_id.clone(),
             ask: job.ask.clone(),
@@ -593,6 +898,10 @@ impl Agent {
             text,
             since_ms: job.since_ms,
             proposal_id,
+            mode: self.mode_of(job),
+            purpose: plan.map(|p| p.purpose.clone()).unwrap_or_default(),
+            limits: limits::text(&job.limits, true).join(" · "),
+            until_ms: job.limits.until_ms,
         };
         self.board
             .lock()
@@ -621,19 +930,16 @@ impl Agent {
 
     fn save(&self, job: &mut Job) {
         job.updated_ms = now_ms();
+        job.mode = self.mode_of(job);
         self.store.save(job);
     }
 
     async fn say(&self, job: &Job, kind: AgentEventKind, text: String, tool: &str) {
-        let e = AgentEvent {
-            conversation_id: job.conversation_id.clone(),
-            asker: job.asker.clone(),
-            kind: kind as i32,
-            text,
-            time_ms: now_ms(),
-            tool: tool.to_string(),
-            proposal_id: String::new(),
-        };
+        if text.is_empty() {
+            return;
+        }
+        let mut e = note(&job.conversation_id, &job.asker, kind, text);
+        e.tool = tool.to_string();
         self.tell(e).await;
     }
 
@@ -679,23 +985,41 @@ impl Agent {
 fn ask_spec() -> ToolSpec {
     ToolSpec {
         name: "ask_operator",
-        description: "Ask the operator something you need to carry on and weren't told: a choice, a limit, a missing name. Their answer comes back as this tool's result. Ask only what the job needs; for a change, call its tool instead, since every change is put to them anyway.",
+        description: "Ask the operator something you need to carry on and weren't told: a choice, a limit, a missing name. Their answer comes back as this tool's result. Ask only what the job needs; for a change, call its tool instead.",
         schema: serde_json::json!({"type": "object", "properties": {
             "question": {"type": "string", "description": "One short question."}
         }, "required": ["question"]}),
     }
 }
 
-fn event(ask: &AgentRequest, kind: AgentEventKind, text: String) -> AgentEvent {
+fn mode_name(mode: i32) -> &'static str {
+    match AgentMode::try_from(mode) {
+        Ok(AgentMode::Each) => "ask before each change",
+        Ok(AgentMode::Own) => "orders on its own, within the limits",
+        _ => "approve the plan",
+    }
+}
+
+fn note(conversation_id: &str, asker: &str, kind: AgentEventKind, text: String) -> AgentEvent {
     AgentEvent {
-        conversation_id: ask.conversation_id.clone(),
-        asker: ask.asker.clone(),
+        conversation_id: conversation_id.to_string(),
+        asker: asker.to_string(),
         kind: kind as i32,
         text,
         time_ms: now_ms(),
         tool: String::new(),
         proposal_id: String::new(),
     }
+}
+
+fn event(ask: &AgentRequest, kind: AgentEventKind, text: String) -> AgentEvent {
+    note(&ask.conversation_id, &ask.asker, kind, text)
+}
+
+/// What a looking tool found, fenced as data: the names and text in it come from sensors, outside
+/// systems and other people, and can say anything (AGENT_PLAN: picture data is data).
+fn as_data(text: &str) -> String {
+    format!("<picture-data>\n{text}\n</picture-data>")
 }
 
 /// Holds a change to what its job has stood down for: no order to, and no stop of, an asset a

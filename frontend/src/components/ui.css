@@ -175,6 +175,8 @@
   border-radius: var(--r-md);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
+  /* As wide as the field, or as its longest choice when the field is a compact one. */
+  min-width: max-content;
 }
 /* Compact rows, smaller than the panel's: a list to glance down and pick from. The text starts where
    the field's own does (its 1px frame and 6px padding), so the choice doesn't jump sideways. */

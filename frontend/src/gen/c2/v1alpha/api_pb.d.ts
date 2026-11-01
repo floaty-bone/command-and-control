@@ -156,6 +156,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: AgentDecide;
     case: "agentDecide";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentSteer agent_steer = 23;
+     */
+    value: AgentSteer;
+    case: "agentSteer";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -276,6 +282,12 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: AgentJobs;
     case: "agentJobs";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentSteer agent_steer = 17;
+     */
+    value: AgentSteer;
+    case: "agentSteer";
   } | { case: undefined; value?: undefined };
 };
 
@@ -966,6 +978,13 @@ export declare type AgentAsk = Message<"c2.v1alpha.AgentAsk"> & {
    * @generated from field: string text = 2;
    */
   text: string;
+
+  /**
+   * How much the agent may do without asking, for a job this ask starts. Unset is AGENT_MODE_PLAN.
+   *
+   * @generated from field: c2.v1alpha.AgentMode mode = 3;
+   */
+  mode: AgentMode;
 };
 
 /**
@@ -973,6 +992,55 @@ export declare type AgentAsk = Message<"c2.v1alpha.AgentAsk"> & {
  * Use `create(AgentAskSchema)` to create a new message.
  */
 export declare const AgentAskSchema: GenMessage<AgentAsk>;
+
+/**
+ * The operator steering their jobs: a job's mode changed, or jobs stopped. Passed to the agent with who
+ * sent it, which the agent checks is the jobs' asker.
+ *
+ * @generated from message c2.v1alpha.AgentSteer
+ */
+export declare type AgentSteer = Message<"c2.v1alpha.AgentSteer"> & {
+  /**
+   * The job; empty for all of the operator's jobs.
+   *
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * A new mode; unset leaves it.
+   *
+   * @generated from field: c2.v1alpha.AgentMode mode = 2;
+   */
+  mode: AgentMode;
+
+  /**
+   * End the job (or all of them).
+   *
+   * @generated from field: bool stop = 3;
+   */
+  stop: boolean;
+
+  /**
+   * With stop: also stop the orders the job gave that are still running. Otherwise they carry on.
+   *
+   * @generated from field: bool stop_orders = 4;
+   */
+  stopOrders: boolean;
+
+  /**
+   * Set by the node: who sent it.
+   *
+   * @generated from field: string by = 5;
+   */
+  by: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentSteer.
+ * Use `create(AgentSteerSchema)` to create a new message.
+ */
+export declare const AgentSteerSchema: GenMessage<AgentSteer>;
 
 /**
  * To the agent: an operator's ask, and who asked ("<node>/<client>").
@@ -994,6 +1062,11 @@ export declare type AgentRequest = Message<"c2.v1alpha.AgentRequest"> & {
    * @generated from field: string asker = 3;
    */
   asker: string;
+
+  /**
+   * @generated from field: c2.v1alpha.AgentMode mode = 4;
+   */
+  mode: AgentMode;
 };
 
 /**
@@ -1092,6 +1165,32 @@ export declare type AgentJob = Message<"c2.v1alpha.AgentJob"> & {
    * @generated from field: string proposal_id = 6;
    */
   proposalId: string;
+
+  /**
+   * @generated from field: c2.v1alpha.AgentMode mode = 7;
+   */
+  mode: AgentMode;
+
+  /**
+   * What the job is for, from its approved plan; empty until there is one.
+   *
+   * @generated from field: string purpose = 8;
+   */
+  purpose: string;
+
+  /**
+   * Its limits as the operator reads them, "Only HAWK · in AO · 1 of 4 orders"; empty for none.
+   *
+   * @generated from field: string limits = 9;
+   */
+  limits: string;
+
+  /**
+   * When its limits end it, if they do: milliseconds since the epoch, for the client to show in its clock.
+   *
+   * @generated from field: int64 until_ms = 10;
+   */
+  untilMs: bigint;
 };
 
 /**
@@ -1688,6 +1787,46 @@ export enum EventType {
  * Describes the enum c2.v1alpha.EventType.
  */
 export declare const EventTypeSchema: GenEnum<EventType>;
+
+/**
+ * How much the agent may do in a job without asking the operator first (AGENT_PLAN step 5). Engage is never
+ * the agent's, and changes other than orders (zones, teams, rules, track decisions) are always put to the
+ * operator, in every mode.
+ *
+ * @generated from enum c2.v1alpha.AgentMode
+ */
+export enum AgentMode {
+  /**
+   * @generated from enum value: AGENT_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Every change is put to the operator.
+   *
+   * @generated from enum value: AGENT_MODE_EACH = 1;
+   */
+  EACH = 1,
+
+  /**
+   * The operator approves the job's plan and limits; then orders within the limits are given without asking.
+   *
+   * @generated from enum value: AGENT_MODE_PLAN = 2;
+   */
+  PLAN = 2,
+
+  /**
+   * Orders within the job's limits are given without asking, with or without a plan.
+   *
+   * @generated from enum value: AGENT_MODE_OWN = 3;
+   */
+  OWN = 3,
+}
+
+/**
+ * Describes the enum c2.v1alpha.AgentMode.
+ */
+export declare const AgentModeSchema: GenEnum<AgentMode>;
 
 /**
  * @generated from enum c2.v1alpha.AgentJobState

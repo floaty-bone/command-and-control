@@ -38,6 +38,7 @@ message ClientMessage {
     AgentAsk agent_ask = 20;
     AgentReport agent_report = 21;
     AgentDecide agent_decide = 22;
+    AgentSteer agent_steer = 23;
   }
   // From the node's agent only: the operator it acts for ("<node>/<client>"), whose ask led to this
   // request. The node takes an agent's change only for an operator, and records it as both.
@@ -62,6 +63,7 @@ message ServerMessage {
     AgentPresence agent_presence = 14;
     AgentDecision agent_decision = 15;
     AgentJobs agent_jobs = 16;
+    AgentSteer agent_steer = 17;
   }
 }
 
@@ -280,6 +282,36 @@ message AgentAsk {
   // Set by the client to carry on a conversation; empty to start one.
   string conversation_id = 1;
   string text = 2;
+  // How much the agent may do without asking, for a job this ask starts. Unset is AGENT_MODE_PLAN.
+  AgentMode mode = 3;
+}
+
+// How much the agent may do in a job without asking the operator first (AGENT_PLAN step 5). Engage is never
+// the agent's, and changes other than orders (zones, teams, rules, track decisions) are always put to the
+// operator, in every mode.
+enum AgentMode {
+  AGENT_MODE_UNSPECIFIED = 0;
+  // Every change is put to the operator.
+  AGENT_MODE_EACH = 1;
+  // The operator approves the job's plan and limits; then orders within the limits are given without asking.
+  AGENT_MODE_PLAN = 2;
+  // Orders within the job's limits are given without asking, with or without a plan.
+  AGENT_MODE_OWN = 3;
+}
+
+// The operator steering their jobs: a job's mode changed, or jobs stopped. Passed to the agent with who
+// sent it, which the agent checks is the jobs' asker.
+message AgentSteer {
+  // The job; empty for all of the operator's jobs.
+  string conversation_id = 1;
+  // A new mode; unset leaves it.
+  AgentMode mode = 2;
+  // End the job (or all of them).
+  bool stop = 3;
+  // With stop: also stop the orders the job gave that are still running. Otherwise they carry on.
+  bool stop_orders = 4;
+  // Set by the node: who sent it.
+  string by = 5;
 }
 
 // To the agent: an operator's ask, and who asked ("<node>/<client>").
@@ -287,6 +319,7 @@ message AgentRequest {
   string conversation_id = 1;
   string text = 2;
   string asker = 3;
+  AgentMode mode = 4;
 }
 
 // From the agent: one event in a conversation, which the node passes on to the asker's clients only.
@@ -314,6 +347,13 @@ message AgentJob {
   int64 since_ms = 5;
   // With AGENT_JOB_STATE_DECIDING: the proposal waiting for the asker.
   string proposal_id = 6;
+  AgentMode mode = 7;
+  // What the job is for, from its approved plan; empty until there is one.
+  string purpose = 8;
+  // Its limits as the operator reads them, "Only HAWK · in AO · 1 of 4 orders"; empty for none.
+  string limits = 9;
+  // When its limits end it, if they do: milliseconds since the epoch, for the client to show in its clock.
+  int64 until_ms = 10;
 }
 
 enum AgentJobState {

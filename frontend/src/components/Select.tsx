@@ -3,13 +3,17 @@ import { createPortal } from 'react-dom'
 
 interface Props<T extends string> {
   id?: string
+  /** Added to the button's own, for a place that sizes it differently. */
+  className?: string
+  /** What it sets, for a control with no label beside it. */
+  title?: string
   value: T
   options: { value: T; label: string }[]
   onChange: (value: T) => void
 }
 
 /** A dropdown drawn by us rather than the OS, so the menu matches the rest of the interface. */
-export default function Select<T extends string>({ id, value, options, onChange }: Props<T>) {
+export default function Select<T extends string>({ id, className, title, value, options, onChange }: Props<T>) {
   const button = useRef<HTMLButtonElement>(null)
   const [rect, setRect] = useState<DOMRect | null>(null)
   const open = rect !== null
@@ -42,7 +46,8 @@ export default function Select<T extends string>({ id, value, options, onChange 
         ref={button}
         id={id}
         type="button"
-        className="field select"
+        className={`field select${className ? ` ${className}` : ''}`}
+        title={title}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setRect(open ? null : button.current!.getBoundingClientRect())}

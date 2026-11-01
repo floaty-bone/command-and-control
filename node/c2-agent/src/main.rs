@@ -5,6 +5,7 @@
 mod actions;
 mod conversation;
 mod jobs;
+mod limits;
 mod link;
 mod model;
 mod picture;
@@ -67,9 +68,12 @@ async fn main() {
     let store = jobs::Store::new(args.jobs);
     let agent = Arc::new(conversation::Agent::new(link, model, store, transcript));
     agent.resume();
-    while let Some(ask) = asks.recv().await {
+    while let Some(inbound) = asks.recv().await {
         let agent = agent.clone();
-        tokio::spawn(async move { agent.handle(ask).await });
+        match inbound {
+            link::Inbound::Ask(ask) => tokio::spawn(async move { agent.handle(ask).await }),
+            link::Inbound::Steer(s) => tokio::spawn(async move { agent.steer(s).await }),
+        };
     }
     // The node went away: the launcher starts the agent again.
     std::process::exit(1);

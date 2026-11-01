@@ -236,13 +236,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  padding: 1px var(--s3);
-  border: 0;
-  background: none;
-  color: var(--text-value);
-  font: inherit;
-  text-align: left;
+  height: 20px;
+  padding: 0 var(--s2) 0 var(--s3);
 }
 .agent__job-row:hover {
   background: var(--bg-control-hover);
@@ -253,9 +248,42 @@
 .agent__job-ask {
   flex: 1;
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-value);
+  font: inherit;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Its stop: there when pointed at, out of the way otherwise. */
+.agent__job-stop {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-tertiary);
+  opacity: 0;
+}
+.agent__job-row:hover .agent__job-stop,
+.agent__job-stop:focus-visible {
+  opacity: 1;
+}
+.agent__job-stop:hover {
+  background: var(--bg-control-active);
+  color: var(--text);
+}
+/* What the operator allowed it: quiet, under what it is for. */
+.agent__job-limits {
+  padding: 0 var(--s3) 0 calc(var(--s3) + 11px);
+  color: var(--text-secondary);
 }
 .agent__job-state {
   display: flex;
@@ -285,4 +313,48 @@
 .agent__job-dot--working {
   background: var(--text-tertiary);
   animation: agent-working 1.6s ease-in-out infinite;
+}
+
+/* A plan reads as its lines. */
+.agent__proposal-text,
+.agent__job-text {
+  white-space: pre-wrap;
+}
+
+/* The mode: a quiet dropdown sized to the row it sits in. Doubled class: ui.css loads after this file. */
+.select.agent-mode {
+  flex: none;
+  width: auto;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.select.agent-mode:hover {
+  border-color: var(--separator);
+  color: var(--text);
+}
+
+/* Stopping asks one thing, inline: what becomes of the orders. */
+.agent__stopping {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 4px var(--s3);
+  border-bottom: 1px solid var(--separator);
+  background: var(--bg-control);
+  font-size: 11px;
+  color: var(--text);
+}
+.agent__stopping-text {
+  flex: 1;
+  min-width: 0;
+}
+.agent__decide--stop:hover {
+  border-color: var(--caution);
+  color: var(--text);
 }

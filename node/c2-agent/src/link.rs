@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use c2_node::pb::{
-    AgentDecision, AgentEvent, AgentJobs, AgentReport, AgentRequest, ClientMessage, ClientRole,
-    EventType, Hello, ServerMessage, Subscribe, client_message::Body, server_message::Body as Down,
+    AgentDecision, AgentEvent, AgentJobs, AgentReport, AgentRequest, AgentSteer, ClientMessage,
+    ClientRole, EventType, Hello, ServerMessage, Subscribe, client_message::Body,
+    server_message::Body as Down,
 };
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
@@ -24,6 +25,12 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(15);
 
 type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<Down>>>>;
 
+/// What operators send the agent through the node: an ask, or steering of their jobs.
+pub enum Inbound {
+    Ask(AgentRequest),
+    Steer(AgentSteer),
+}
+
 #[derive(Clone)]
 pub struct Link {
     out: mpsc::UnboundedSender<ClientMessage>,
@@ -34,12 +41,12 @@ pub struct Link {
 
 impl Link {
     /// Connects, says hello as the node's agent and subscribes to everything. Fails if the node
-    /// turns it away (another agent already serves it). Asks arrive on the returned channel; it
-    /// closes when the connection does.
+    /// turns it away (another agent already serves it). Asks and steering arrive on the returned
+    /// channel; it closes when the connection does.
     pub async fn connect(
         url: &str,
         model: &str,
-    ) -> Result<(Link, mpsc::UnboundedReceiver<AgentRequest>), String> {
+    ) -> Result<(Link, mpsc::UnboundedReceiver<Inbound>), String> {
         let (ws, _) = connect_async(url)
             .await
             .map_err(|e| format!("can't reach {url}: {e}"))?;
@@ -200,7 +207,7 @@ fn take(
     body: Down,
     picture: &Mutex<Picture>,
     pending: &Pending,
-    asks: &mpsc::UnboundedSender<AgentRequest>,
+    asks: &mpsc::UnboundedSender<Inbound>,
 ) {
     let answer = |id: &str, body: Down| {
         if let Some(tx) = pending.lock().expect("pending").remove(id) {
@@ -237,7 +244,10 @@ fn take(
             }
         }
         Down::AgentRequest(r) => {
-            let _ = asks.send(r);
+            let _ = asks.send(Inbound::Ask(r));
+        }
+        Down::AgentSteer(s) => {
+            let _ = asks.send(Inbound::Steer(s));
         }
         Down::Accepted(ref a) => answer(&a.request_id.clone(), body),
         Down::Rejected(ref r) => answer(&r.request_id.clone(), body),

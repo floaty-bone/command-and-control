@@ -36,6 +36,40 @@ pub struct Job {
     /// in this job.
     pub stood_down: BTreeMap<String, String>,
     pub updated_ms: i64,
+    /// How much it may do without asking (`AgentMode`): the operator's, changed by them at any time.
+    #[serde(default)]
+    pub mode: i32,
+    /// What it means to do, as proposed; `approved` once the operator approved it.
+    #[serde(default)]
+    pub plan: Option<Plan>,
+    /// The bounds the operator approved, which the agent program holds every change to.
+    #[serde(default)]
+    pub limits: Limits,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Plan {
+    pub purpose: String,
+    pub steps: Vec<String>,
+    pub approved: bool,
+}
+
+/// A job's limits. Empty, a limit doesn't bound anything.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Limits {
+    /// The assets it may order, by id: a team named in the plan counts as itself and its members.
+    pub assets: Vec<String>,
+    /// The names they were given by, for the operator.
+    pub names: Vec<String>,
+    /// The zone its orders must stay in.
+    pub area: String,
+    pub area_name: String,
+    /// No change after this.
+    pub until_ms: i64,
+    /// At most this many orders; 0 for no cap.
+    pub max_orders: u32,
+    /// Orders given so far in the job.
+    pub given: u32,
 }
 
 /// What a job is doing that has to outlast a restart: each names the tool call it answers.

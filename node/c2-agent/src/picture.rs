@@ -56,8 +56,25 @@ pub fn template(e: &Entity) -> Template {
 
 pub fn name(e: &Entity) -> String {
     match e.aliases.as_ref().map(|a| a.name.as_str()) {
-        Some(n) if !n.is_empty() => n.to_string(),
-        _ => e.entity_id.clone(),
+        Some(n) if !n.trim().is_empty() => clean(n),
+        _ => clean(&e.entity_id),
+    }
+}
+
+/// The longest a name from outside is quoted.
+const MAX_NAME: usize = 40;
+
+/// Text from outside (a callsign, a zone's name, an alert's detail) made safe to quote in a line:
+/// no line breaks or control characters to start lines of its own, and no longer than a name needs.
+pub fn clean(s: &str) -> String {
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let one = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    match one.char_indices().nth(MAX_NAME) {
+        Some((i, _)) => format!("{}…", &one[..i]),
+        None => one,
     }
 }
 
@@ -302,7 +319,8 @@ impl Picture {
             .unwrap_or_default();
         format!(
             "{level} · {}{zone}: {}{raised}{state}",
-            a.subject_name, a.detail
+            clean(&a.subject_name),
+            clean(&a.detail)
         )
     }
 
@@ -425,7 +443,7 @@ pub fn spec_text(p: &Picture, t: &Task) -> String {
 fn or_name(p: &Picture, id: &str, given: &str) -> String {
     match p.entities.get(id) {
         Some(e) => name(e),
-        None if !given.is_empty() => given.to_string(),
+        None if !given.is_empty() => clean(given),
         None => id.to_string(),
     }
 }

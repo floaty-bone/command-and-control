@@ -73,6 +73,8 @@ pub enum Event {
     AgentDecision(crate::pb::AgentDecision),
     /// An operator's jobs as they now stand, for the asker's clients.
     AgentJobs(crate::pb::AgentJobs),
+    /// An operator steering their jobs, for the agent.
+    AgentSteer(crate::pb::AgentSteer),
 }
 
 /// The agent serving this node: who it is connected as, and its model.
@@ -515,6 +517,7 @@ impl Node {
             conversation_id: id.clone(),
             text,
             asker: asker.to_string(),
+            mode: ask.mode,
         };
         let _ = self.events.send(Arc::new(Event::AgentRequest(request)));
         Ok(id)
@@ -539,6 +542,18 @@ impl Node {
         };
         let _ = self.events.send(Arc::new(Event::AgentDecision(decision)));
         Ok(d.proposal_id)
+    }
+
+    /// An operator steering their jobs, for the agent, saying who: the agent checks they are the
+    /// jobs' asker.
+    pub fn steer_agent(&self, by: &str, mut s: crate::pb::AgentSteer) -> Result<String, String> {
+        if self.agent.lock().expect("agent seat").is_none() {
+            return Err("No agent serves this node".into());
+        }
+        s.by = by.to_string();
+        let id = s.conversation_id.clone();
+        let _ = self.events.send(Arc::new(Event::AgentSteer(s)));
+        Ok(id)
     }
 
     /// A change the node's agent makes for an operator, once they approved it (AGENT_PLAN step 3).
@@ -1463,7 +1478,8 @@ impl State {
             Request::Query(_)
             | Request::AgentAsk(_)
             | Request::AgentReport(_)
-            | Request::AgentDecide(_) => Err("not a request".into()),
+            | Request::AgentDecide(_)
+            | Request::AgentSteer(_) => Err("not a request".into()),
         }
     }
 
@@ -2030,7 +2046,8 @@ impl State {
                     | Event::AgentEvent(_)
                     | Event::AgentPresence(_)
                     | Event::AgentDecision(_)
-                    | Event::AgentJobs(_) => {}
+                    | Event::AgentJobs(_)
+                    | Event::AgentSteer(_) => {}
                 }
             }
             for id in dropped_alerts {

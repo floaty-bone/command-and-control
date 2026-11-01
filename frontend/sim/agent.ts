@@ -2,20 +2,23 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentEventKind, AgentJobState, ClientRole, EventType, type AgentEvent, type AgentJob } from '../src/gen/c2/v1alpha/api_pb'
+import { AgentEventKind, AgentJobState, AgentMode, ClientRole, EventType, type AgentEvent, type AgentJob } from '../src/gen/c2/v1alpha/api_pb'
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus, type Task } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { teamToEntity, zoneToEntity } from '../src/proto/convert'
 
 /**
- * The agent (AGENT_PLAN steps 2–4), with no key and the same result every time.
+ * The agent (AGENT_PLAN steps 2–5), with no key and the same result every time.
  * `npm run sim:agent` starts `c2-agent` with a scripted model against an operator node (a test mesh's:
  * the demo's own agent, if it runs, holds the node's one seat), asks it two questions as one
  * conversation and checks each step and answer comes back to the asker, with real data from its tools,
  * and that another operator hears nothing of it. Then a change proposed, approved and rejected. Then a
  * job carried through over time: a team's search, waited for with the agent restarted mid-wait, one
  * member's share stopped by hand so the agent stands down for it, and the team brought home without it.
+ * Then mission command: a standing watch made a rule; a plan approved with limits, an order outside them
+ * held back and one inside given on its own; the operator speaking to a waiting job; and the stop, which
+ * ends the job mid-wait and stops its orders.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit(code?: number): never; platform: string }
@@ -54,7 +57,7 @@ async function main() {
     (j) => (jobs = j?.jobs ?? []),
   )
   await op.connect()
-  await op.subscribe({ templates: [Template.ASSET, Template.TRACK, Template.GEO, Template.TEAM], tasks: true })
+  await op.subscribe({ templates: [Template.ASSET, Template.TRACK, Template.GEO, Template.TEAM, Template.RULE], tasks: true })
   const other = new NodeClient(URL, { role: ClientRole.OPERATOR, name: 'agent-bystander' })
   const overheard: AgentEvent[] = []
   other.listenAgent((e) => overheard.push(e), () => {})
@@ -95,6 +98,30 @@ async function main() {
             { calls: [{ name: 'wait_for', input: { until: 'order_ends', of: 'AGENT-HAWK', minutes: 15 } }] },
             { calls: [{ name: 'give_order', input: { to: 'AGENT-HAWK', order: 'return_to_base' } }] },
             { text: 'Home: {result}' },
+          ],
+        },
+        {
+          ask: 'Watch AGENT-AO and send',
+          replies: [
+            { calls: [{ name: 'create_rule', input: { zone: 'AGENT-AO', hostile_only: true } }] },
+            { text: 'Rule: {result}' },
+          ],
+        },
+        {
+          ask: 'Keep AGENT-HAWK over AGENT-AO',
+          replies: [
+            {
+              calls: [
+                {
+                  name: 'propose_plan',
+                  input: { purpose: 'AGENT-HAWK over AGENT-AO', steps: ['Orbit AGENT-AO', 'Hold until told'], assets: ['AGENT-HAWK'], area: 'AGENT-AO', minutes: 30, max_orders: 3 },
+                },
+              ],
+            },
+            { calls: [{ name: 'give_order', input: { to: 'DELTA-4', order: 'move_to', target: 'AGENT-AO' } }] },
+            { calls: [{ name: 'give_order', input: { to: 'AGENT-HAWK', order: 'orbit', target: 'AGENT-AO' } }] },
+            { calls: [{ name: 'wait_for', input: { until: 'order_ends', of: 'AGENT-HAWK', minutes: 20 } }] },
+            { calls: [{ name: 'wait_for', input: { until: 'order_ends', of: 'AGENT-HAWK', minutes: 20 } }] },
           ],
         },
       ],
@@ -231,6 +258,71 @@ async function main() {
     if (rtb.length !== 1 || rtb[0].assigneeId !== 'a2') throw new Error(`return to base went to ${rtb.map((t) => t.assigneeId).join(', ')}`)
     await until('the job off the list', 5_000, () => !jobs.some((j) => j.conversationId === job))
     pass('woken by the search ending, it brought BRAVO-2 home, left GOLF-7 to the person, answered, and the job is done')
+
+    // --- Mission command (step 5) ------------------------------------------------------------
+    // A standing watch is a rule the node runs by itself, not a job that waits.
+    from = heard.length
+    const watch = await op.request({ case: 'agentAsk', value: { conversationId: '', text: 'Watch AGENT-AO and send the nearest air asset at anything hostile.' } })
+    const watchLines = () => heard.slice(from).filter((e) => e.conversationId === watch)
+    const rule = await until('the rule proposed', 15_000, () => watchLines().find((e) => e.kind === AgentEventKind.PROPOSAL))
+    console.log(`     proposed: ${rule.text}`)
+    await op.request({ case: 'agentDecide', value: { conversationId: watch, proposalId: rule.proposalId, approve: true } })
+    await until('the watch answered', 15_000, () => watchLines().find((e) => e.kind === AgentEventKind.ANSWER))
+    const made = await until('the rule on the node', 10_000, () =>
+      [...entities.values()].find((e) => e.ontology?.template === Template.RULE && e.rule?.zoneId === 'agent-ao' && e.rule.hostileOnly),
+    )
+    if (watchLines().some((e) => e.kind === AgentEventKind.WAITING)) throw new Error('the watch became a waiting job')
+    await until('no job left by the watch', 5_000, () => !jobs.some((j) => j.conversationId === watch))
+    pass('a standing watch became a rule on the zone, approved, and no job waits on it')
+    await op.request({ case: 'deleteEntity', value: { entityId: made.entityId } })
+
+    // A plan with limits: approved once, then orders inside them given on their own, one outside held back.
+    from = heard.length
+    const before5 = new Set(tasks.keys())
+    const keep = await op.request({ case: 'agentAsk', value: { conversationId: '', text: 'Keep AGENT-HAWK over AGENT-AO until I say.', mode: AgentMode.PLAN } })
+    const keepLines = () => heard.slice(from).filter((e) => e.conversationId === keep)
+    const plan = await until('the plan proposed', 15_000, () => keepLines().find((e) => e.kind === AgentEventKind.PROPOSAL))
+    console.log(`     proposed: ${plan.text.replaceAll('\n', ' / ')}`)
+    if (!plan.text.includes('Limits: Only AGENT-HAWK · in AGENT-AO · at most 3 orders · for 30 min')) throw new Error(`plan: ${plan.text}`)
+    await op.request({ case: 'agentDecide', value: { conversationId: keep, proposalId: plan.proposalId, approve: true } })
+    const held = await until('the order outside the limits held back', 15_000, () =>
+      keepLines().find((e) => e.kind === AgentEventKind.STEP && e.text.startsWith('Held to the limits')),
+    )
+    console.log(`     ${held.text}`)
+    const own = await until('the orbit given on its own', 15_000, () => keepLines().find((e) => e.kind === AgentEventKind.STEP && e.text.startsWith('On its own')))
+    console.log(`     ${own.text}`)
+    await until('the job waiting', 15_000, () => jobs.find((j) => j.conversationId === keep && j.state === AgentJobState.WAITING))
+    const row = jobs.find((j) => j.conversationId === keep)!
+    console.log(`     job: ${row.purpose} · ${row.limits} · until ${new Date(Number(row.untilMs)).toLocaleTimeString()}`)
+    if (keepLines().filter((e) => e.kind === AgentEventKind.PROPOSAL).length !== 1) throw new Error('an order inside the limits was put to the operator')
+    const fresh = [...tasks.values()].filter((t) => !before5.has(t.taskId))
+    if (fresh.some((t) => t.assigneeId === 'd4')) throw new Error('DELTA-4 was ordered')
+    if (!fresh.some((t) => t.teamId === 'agent-hawk' && t.spec?.spec.case === 'orbit')) throw new Error('no orbit for AGENT-HAWK')
+    if (row.limits !== 'Only AGENT-HAWK · in AGENT-AO · 1 of 3 orders') throw new Error(`limits: ${row.limits}`)
+    pass('the plan approved once: DELTA-4 held back by its limits, the orbit given on its own, the job listed with its limits')
+
+    // The operator speaks to the waiting job; it wakes, hears them, and waits again.
+    await op.request({ case: 'agentAsk', value: { conversationId: keep, text: 'Keep going.' } })
+    await until('the job woken by the operator', 15_000, () => keepLines().find((e) => e.kind === AgentEventKind.STEP && e.text === 'Woke: the operator spoke'))
+    await until('waiting again', 15_000, () => keepLines().filter((e) => e.kind === AgentEventKind.WAITING).length === 2)
+    pass('the operator spoke to the waiting job: it woke, heard them and waits again')
+
+    // The mode is the operator's, changed mid-job.
+    await op.request({ case: 'agentSteer', value: { conversationId: keep, mode: AgentMode.EACH } })
+    await until('the mode changed', 10_000, () => jobs.find((j) => j.conversationId === keep && j.mode === AgentMode.EACH))
+    pass('the job\'s mode changed mid-job, and the list says so')
+
+    // The stop: ends the job mid-wait, and its orders with it.
+    await op.request({ case: 'agentSteer', value: { conversationId: keep, stop: true, stopOrders: true } })
+    const stopped = await until('the job stopped', 15_000, () => keepLines().find((e) => e.kind === AgentEventKind.ANSWER))
+    console.log(`     ${stopped.text}`)
+    if (!stopped.text.startsWith('Stopped by ops-') || !stopped.text.includes('Its orders were stopped')) throw new Error(`stop: ${stopped.text}`)
+    await until('the job off the list', 5_000, () => !jobs.some((j) => j.conversationId === keep))
+    await until('the orbit stopped', 20_000, () =>
+      [...tasks.values()].filter((t) => !before5.has(t.taskId) && t.teamId === 'agent-hawk').every((t) => !live(t)),
+    )
+    pass('the stop ended the job mid-wait and stopped its orbit')
+
     await op.request({ case: 'deleteEntity', value: { entityId: 'agent-hawk' } })
     await op.request({ case: 'deleteEntity', value: { entityId: 'agent-ao' } })
   } finally {

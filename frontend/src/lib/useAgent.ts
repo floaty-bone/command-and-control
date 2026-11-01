@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AgentEventKind, AgentJobState, type AgentEvent, type AgentJob, type AgentPresence } from '../gen/c2/v1alpha/api_pb'
+import {
+  AgentEventKind,
+  AgentJobState,
+  AgentMode,
+  type AgentEvent,
+  type AgentJob,
+  type AgentPresence,
+} from '../gen/c2/v1alpha/api_pb'
 import type { NodeClient } from './nodeClient'
 
 export type AgentLine = Pick<AgentEvent, 'conversationId' | 'kind' | 'text' | 'tool' | 'proposalId'> & { time: number }
@@ -17,27 +24,58 @@ export interface AgentState {
   current: string
   /** The prompt answers a question the agent asked. */
   answering: boolean
+  /** How much the agent may do without asking, for the jobs the next asks start. */
+  mode: AgentMode
+  setMode: (mode: AgentMode) => void
   ask: (text: string) => void
   /** The next ask starts a new conversation, without what was said before. */
   fresh: () => void
-  /** The prompt speaks to this conversation next: to answer a job's question. */
+  /** The prompt speaks to this conversation next: to answer a job's question, or speak to one that waits. */
   open: (conversationId: string) => void
   /** Approves or rejects one of the agent's proposals. */
   decide: (proposal: { conversationId: string; proposalId: string }, approve: boolean) => void
   /** Proposals already decided: a later line says how. */
   decided: Set<string>
+  /** Changes a running job's mode. */
+  setJobMode: (conversationId: string, mode: AgentMode) => void
+  /** The stop waiting for the operator to say what becomes of the orders: a job's id, or '*' for all of them. */
+  stopping: string | null
+  askStop: (conversationId: string | null) => void
+  /** Ends the job being stopped (or all), keeping or stopping its orders. */
+  stop: (stopOrders: boolean) => void
 }
 
 const ENDS = [AgentEventKind.ANSWER, AgentEventKind.FAILED]
 /** Where the agent waits on something other than its own thinking. */
 const IDLE = [AgentEventKind.PROPOSAL, AgentEventKind.WAITING, AgentEventKind.QUESTION]
+/** A job in these states listens to the operator: what they say goes to it, not to a new conversation. */
+const LISTENING = [AgentJobState.WAITING, AgentJobState.ASKING]
+const MODE_KEY = 'agent.mode'
 
-/** The operator's conversations with the node's agent (AGENT_PLAN steps 2–4), through their node. */
+/** The modes as the operator picks them: how much the agent may do in a job without asking. */
+export const MODES = [
+  { value: String(AgentMode.EACH), label: 'Ask each' },
+  { value: String(AgentMode.PLAN), label: 'Plan' },
+  { value: String(AgentMode.OWN), label: 'On its own' },
+]
+
+const savedMode = () => {
+  try {
+    const m = Number(localStorage.getItem(MODE_KEY))
+    return m === AgentMode.EACH || m === AgentMode.OWN ? m : AgentMode.PLAN
+  } catch {
+    return AgentMode.PLAN
+  }
+}
+
+/** The operator's conversations with the node's agent (AGENT_PLAN steps 2–5), through their node. */
 export function useAgent(client: NodeClient | null): AgentState {
   const [presence, setPresence] = useState<AgentPresence | null>(null)
   const [lines, setLines] = useState<AgentLine[]>([])
   const [jobs, setJobs] = useState<AgentJob[]>([])
   const [conversationId, setConversationId] = useState('')
+  const [mode, setModeState] = useState<AgentMode>(savedMode)
+  const [stopping, setStopping] = useState<string | null>(null)
   useEffect(() => {
     if (!client) return
     return client.listenAgent(
@@ -55,10 +93,10 @@ export function useAgent(client: NodeClient | null): AgentState {
   const ask = useCallback(
     (text: string) => {
       if (!client || !text.trim()) return
-      // A conversation busy with a job takes only the answer to its question: anything else starts a new one.
-      const to = job && !answering ? '' : conversationId
+      // A conversation busy with a job takes only words it is listening for: anything else starts a new one.
+      const to = job && !LISTENING.includes(job.state) ? '' : conversationId
       client
-        .request({ case: 'agentAsk', value: { conversationId: to, text } })
+        .request({ case: 'agentAsk', value: { conversationId: to, text, mode } })
         .then(setConversationId)
         .catch((e: unknown) =>
           setLines((all) => [
@@ -67,7 +105,7 @@ export function useAgent(client: NodeClient | null): AgentState {
           ]),
         )
     },
-    [client, conversationId, job, answering],
+    [client, conversationId, job, mode],
   )
   const decide = useCallback(
     (p: { conversationId: string; proposalId: string }, approve: boolean) => {
@@ -75,8 +113,50 @@ export function useAgent(client: NodeClient | null): AgentState {
     },
     [client],
   )
+  const setMode = useCallback((m: AgentMode) => {
+    setModeState(m)
+    try {
+      localStorage.setItem(MODE_KEY, String(m))
+    } catch {
+      // Remembering it is a convenience only.
+    }
+  }, [])
+  const setJobMode = useCallback(
+    (id: string, m: AgentMode) => {
+      client?.request({ case: 'agentSteer', value: { conversationId: id, mode: m } }).catch(() => {})
+    },
+    [client],
+  )
+  const stop = useCallback(
+    (stopOrders: boolean) => {
+      if (stopping === null) return
+      const id = stopping === '*' ? '' : stopping
+      client?.request({ case: 'agentSteer', value: { conversationId: id, stop: true, stopOrders } }).catch(() => {})
+      setStopping(null)
+    },
+    [client, stopping],
+  )
   const decided = new Set(lines.filter((l) => l.proposalId && l.kind !== AgentEventKind.PROPOSAL).map((l) => l.proposalId))
   const last = lines.findLast((l) => l.conversationId === conversationId)
-  const working = !!last && !ENDS.includes(last.kind) && !IDLE.includes(last.kind)
-  return { presence, lines, jobs, working, current: conversationId, answering, ask, fresh: () => setConversationId(''), open: setConversationId, decide, decided }
+  // A job says what it is doing; without one, the last line does.
+  const working = job ? job.state === AgentJobState.WORKING : !!last && !ENDS.includes(last.kind) && !IDLE.includes(last.kind)
+  return {
+    presence,
+    lines,
+    jobs,
+    working,
+    current: conversationId,
+    answering,
+    mode,
+    setMode,
+    ask,
+    fresh: () => setConversationId(''),
+    open: setConversationId,
+    decide,
+    decided,
+    setJobMode,
+    stopping: jobs.length ? stopping : null,
+    askStop: setStopping,
+    stop,
+  }
 }

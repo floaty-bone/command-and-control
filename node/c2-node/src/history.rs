@@ -241,7 +241,8 @@ impl Recorder {
             | Event::AgentEvent(_)
             | Event::AgentPresence(_)
             | Event::AgentDecision(_)
-            | Event::AgentJobs(_) => {}
+            | Event::AgentJobs(_)
+            | Event::AgentSteer(_) => {}
         }
     }
 

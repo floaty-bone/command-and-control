@@ -316,6 +316,7 @@ fn is_change(body: &Body) -> bool {
             | Body::AgentAsk(_)
             | Body::AgentReport(_)
             | Body::AgentDecide(_)
+            | Body::AgentSteer(_)
     )
 }
 
@@ -429,6 +430,10 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         })],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
+                    Body::AgentSteer(s) if role == ClientRole::Operator => match node.steer_agent(&owner, s) {
+                        Ok(id) => vec![accept(msg.request_id, id)],
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
                     Body::AgentAsk(a) if role == ClientRole::Operator => match node.ask_agent(&owner, a) {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
@@ -437,7 +442,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
-                    Body::AgentAsk(_) | Body::AgentReport(_) | Body::AgentDecide(_) => {
+                    Body::AgentAsk(_) | Body::AgentReport(_) | Body::AgentDecide(_) | Body::AgentSteer(_) => {
                         vec![reject(&msg.request_id, "not allowed for this role")]
                     }
                     Body::Query(q) => match node.query(q).await {
@@ -468,10 +473,14 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                     Event::AgentJobs(j) if j.asker == owner => {
                         vec![server_message::Body::AgentJobs(j.clone())]
                     }
+                    Event::AgentSteer(s) if role == ClientRole::Agent => {
+                        vec![server_message::Body::AgentSteer(s.clone())]
+                    }
                     Event::AgentRequest(_)
                     | Event::AgentEvent(_)
                     | Event::AgentDecision(_)
-                    | Event::AgentJobs(_) => Vec::new(),
+                    | Event::AgentJobs(_)
+                    | Event::AgentSteer(_) => Vec::new(),
                     Event::AgentPresence(p) => vec![server_message::Body::AgentPresence(p.clone())],
                     _ => sub.as_mut().map(|s| s.on_event(&event)).unwrap_or_default(),
                 },

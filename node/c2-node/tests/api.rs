@@ -525,6 +525,7 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
         Body::AgentAsk(AgentAsk {
             conversation_id: String::new(),
             text: text.into(),
+            mode: 0,
         })
     };
     assert_eq!(
@@ -679,6 +680,7 @@ async fn an_askers_jobs_reach_only_them_and_wait_for_a_client_that_comes_later()
             text: "HAWK's order to end".into(),
             since_ms: 1,
             proposal_id: String::new(),
+            ..Default::default()
         }],
     };
     agent
@@ -704,6 +706,27 @@ async fn an_askers_jobs_reach_only_them_and_wait_for_a_client_that_comes_later()
             "another operator heard the jobs"
         );
     }
+    // The asker steers a job: the agent hears it, with who sent it.
+    let steer = c2_node::pb::AgentSteer {
+        conversation_id: "conv-1".into(),
+        stop: true,
+        stop_orders: true,
+        ..Default::default()
+    };
+    op.request(Body::AgentSteer(steer)).await.unwrap();
+    let heard = loop {
+        if let Down::AgentSteer(s) = agent.recv_within(2000).await.expect("no steer") {
+            break s;
+        }
+    };
+    assert_eq!(
+        (
+            heard.conversation_id.as_str(),
+            heard.by.as_str(),
+            heard.stop_orders
+        ),
+        ("conv-1", "test/browser", true)
+    );
     // Gone with the agent.
     drop(agent);
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -715,4 +738,9 @@ async fn an_askers_jobs_reach_only_them_and_wait_for_a_client_that_comes_later()
             "jobs outlived their agent"
         );
     }
+    let refused = late
+        .request(Body::AgentSteer(Default::default()))
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "No agent serves this node");
 }

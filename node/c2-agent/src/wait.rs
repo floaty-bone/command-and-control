@@ -416,7 +416,7 @@ mod tests {
         .unwrap();
         assert_eq!(w.before, vec!["t1".to_string()]);
         assert_eq!(check(&p, &w, now_ms()), None);
-        p.entities.get_mut("t2").unwrap().location = picture().entities["t1"].location.clone();
+        p.entities.get_mut("t2").unwrap().location = picture().entities["t1"].location;
         assert_eq!(
             check(&p, &w, now_ms()).unwrap(),
             "TRK-002 (unknown) is in AO."
