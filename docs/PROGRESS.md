@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Roadmap item 9, the agent ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)), steps 1–5 done: the node judges orders, `c2-agent` answers from the picture and makes any change an operator can (never Engage), and carries an outcome through over time: it waits on the picture without using its model, keeps its jobs on disk so a restart carries them on, stands down for an asset a person takes over, and asks when it reaches a choice it wasn't given. Each job runs under a plan and limits the operator approved, which the agent program enforces, in a mode the operator picks (ask each, plan, on its own), and one control stops it, its orders kept or stopped. Before step 6: a rework of steps built too quickly ([REWORK_PLAN.md](./plans/REWORK_PLAN.md)), each designed in full and reviewed before it was built, now done: orders for later at exact times with a normal scheduler; the agent's proposals drawn on the map and Reject with a reason; mission command's limits edited in place, On its own only within approved limits; an order's own history in the inspector, with filters; rules that name who responds and remember across a restart; long jobs compacted to fit their model; delivery backoff and the layout persisting. Next: item 9 step 6, qualifying models, designed the same way. Roadmap item 9, the agent, is planned ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)): the operator asks for an outcome in plain words and an agent beside the node carries it out with the operator's tools, plans approved, Engage never its own; the first piece of every node thinking for itself ([ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks)). Before it, roadmap item 8, missions, was done ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)): orders wait for the link, every order keeps who did what, assets work in teams any operator can make and change, a team takes one order split between its members, an order can be given for later, and rules on zones send an asset to investigate what comes in. Item 7, the workspace, is also under way ([WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md)): steps 1–2 put every list in a sortable table, in the VS Code / Adobe look. Before it, item 6, media, was done ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md), [media/README.md](../media/README.md)): stills on tracks, kept in the node's object store by their SHA-256 and fetched from peers on demand; live video from every camera asset over WebRTC from MediaMTX, which `npm run dev` fetches and starts; the stream's status following the asset's link. Both use placeholders (ffmpeg) where a real camera plugs in; a camera is configuration, not code. Next on the roadmap is item 8, missions ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)); we won't be connecting to Lattice. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
+**Now:** Roadmap item 9, the agent ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)), steps 1–5 done: the node judges orders, `c2-agent` answers from the picture and makes any change an operator can (never Engage), and carries an outcome through over time: it waits on the picture without using its model, keeps its jobs on disk so a restart carries them on, stands down for an asset a person takes over, and asks when it reaches a choice it wasn't given. Each job runs under a plan and limits the operator approved, which the agent program enforces, in a mode the operator picks (ask each, plan, on its own), and one control stops it, its orders kept or stopped. Proposals are drawn on the map before they are decided, and Reject says why; the operator edits a job's limits in place, and On its own acts only within approved ones; a long job is compacted to fit its model. Next: step 6, qualifying models. Roadmap item 9, the agent, is planned ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)): the operator asks for an outcome in plain words and an agent beside the node carries it out with the operator's tools, plans approved, Engage never its own; the first piece of every node thinking for itself ([ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks)). Before it, roadmap item 8, missions, was done ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)): orders wait for the link, every order keeps who did what, assets work in teams any operator can make and change, a team takes one order split between its members, an order can be given for later, and rules on zones send an asset to investigate what comes in. Item 7, the workspace, is also under way ([WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md)): steps 1–2 put every list in a sortable table, in the VS Code / Adobe look. Before it, item 6, media, was done ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md), [media/README.md](../media/README.md)): stills on tracks, kept in the node's object store by their SHA-256 and fetched from peers on demand; live video from every camera asset over WebRTC from MediaMTX, which `npm run dev` fetches and starts; the stream's status following the asset's link. Both use placeholders (ffmpeg) where a real camera plugs in; a camera is configuration, not code. Next on the roadmap is item 8, missions ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)); we won't be connecting to Lattice. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
 
 ### Running it
 
@@ -95,24 +95,6 @@ Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missio
 
 ---
 
-## Rework — steps built too quickly
-
-Recent steps audited against their plans and an operator's needs; each piece of rework gets its own design,
-reviewed before it is built. See [REWORK_PLAN.md](./plans/REWORK_PLAN.md).
-
-| # | What | Status | Commit |
-| - | ---- | ------ | ------ |
-| 1 | Orders for later, properly (item 8 step 5) | ✅ | `78dc0a3` |
-| 1b | Orders for later, a normal scheduler: the clock button opens Now/Later, a dd/mm/yyyy date, a 24 h time and an end; one line per order for later | ✅ | `4c20cbd` |
-| 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | ✅ | `6b60761` |
-| 3 | Mission command's open decisions (item 9 step 5) | ✅ | `687d240` |
-| 4 | An order's own history (item 8 step 2) | ✅ | `01d4ddb` |
-| 5 | Rules that name who responds, and remember across a restart (item 8 step 6) | ✅ | `9bfe231` |
-| 6 | A long job's context (item 9 step 4) | ✅ | `d8ec510` |
-| 7 | Small: delivery backoff; the layout persisting | ✅ | `b7fc758` |
-
----
-
 ## Item 9 — The agent
 
 The operator asks for an outcome in plain words; `c2-agent`, a process beside the node, carries it out with the
@@ -122,10 +104,10 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | ---- | ---- | ------ | ------ |
 | 1 | The node judges orders | ✅ | `483bc44` |
 | 2 | `c2-agent`, looking only | ✅ | `89f31ae` |
-| 3 | Orders, approved as a plan | ✅ change by change; previewed on the map (rework 2) | `72ba7a8` |
-| 4 | Outcomes over time | ✅ | `13230b7` |
-| 5 | Mission command | ✅ | `06ddeba` |
-| 6 | Qualifying models | designed, awaiting review | |
+| 3 | Orders, approved as a plan | ✅ change by change, previewed on the map | `72ba7a8`, `6b60761` |
+| 4 | Outcomes over time | ✅ | `13230b7`, `d8ec510` |
+| 5 | Mission command | ✅ | `06ddeba`, `687d240` |
+| 6 | Qualifying models | | |
 
 ---
 
@@ -136,12 +118,12 @@ Tasking for real operations: orders that wait for the link, who did what, teams,
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | Orders that wait for the link | ✅ | `277d678` |
-| 2 | Who did what: the audit trail | ✅ | `87e4f0e` |
+| 1 | Orders that wait for the link | ✅ | `277d678`, `b7fc758` |
+| 2 | Who did what: the audit trail | ✅ | `87e4f0e`, `01d4ddb` |
 | 3 | Teams | ✅ | `98c9ac1` |
 | 4 | Orders to a team | ✅ | `2d34900` |
-| 5 | Orders for later | ✅ | `90b138e` |
-| 6 | Rules: the picture gives routine orders | ✅ | `6eea52e` |
+| 5 | Orders for later | ✅ | `90b138e`, `78dc0a3`, `4c20cbd` |
+| 6 | Rules: the picture gives routine orders | ✅ | `6eea52e`, `9bfe231` |
 
 ---
 
@@ -155,9 +137,9 @@ bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
 | 1 | Tables for Tasks and Alerts | ✅ | `01b7f05`, `de15c6f` |
 | 2 | Tables everywhere, and sorting | ✅ | `077c534`, `79f133c` |
 | 3 | Panel tabs | ✖ dropped: the icon rail stays | |
-| 4 | The status bar | designed, awaiting review | |
-| 5 | The keyboard | designed, awaiting review | |
-| 6 | The inspector as a property grid | ✅ grid; the layout persisting (rework 7) | |
+| 4 | The status bar | | |
+| 5 | The keyboard | | |
+| 6 | The inspector as a property grid | ✅ | `b7fc758` |
 
 **Detailed telemetry** ([TELEMETRY_PLAN.md](./plans/TELEMETRY_PLAN.md)) ✅. Entities carry a `Telemetry` component:
 attitude and a list of gauges (`Reading`: value, scale, caution and warning limits), which the simulator works out
