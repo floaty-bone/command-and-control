@@ -103,13 +103,13 @@ reviewed before it is built. See [REWORK_PLAN.md](./plans/REWORK_PLAN.md).
 | # | What | Status | Commit |
 | - | ---- | ------ | ------ |
 | 1 | Orders for later, properly (item 8 step 5) | ✅ | `78dc0a3` |
-| 1b | Orders for later, a normal scheduler: the clock button opens Now/Later, a dd/mm/yyyy date, a 24 h time and an end; one line per order for later | ✅ | |
-| 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | | |
-| 3 | Mission command's open decisions (item 9 step 5) | | |
-| 4 | An order's own history (item 8 step 2) | | |
-| 5 | Rules that name who responds, and remember across a restart (item 8 step 6) | | |
-| 6 | A long job's context (item 9 step 4) | | |
-| 7 | Small: delivery backoff; the layout persisting | | |
+| 1b | Orders for later, a normal scheduler: the clock button opens Now/Later, a dd/mm/yyyy date, a 24 h time and an end; one line per order for later | ✅ | `4c20cbd` |
+| 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | designed, awaiting review | |
+| 3 | Mission command's open decisions (item 9 step 5) | designed, awaiting review | |
+| 4 | An order's own history (item 8 step 2) | designed, awaiting review | |
+| 5 | Rules that name who responds, and remember across a restart (item 8 step 6) | designed, awaiting review | |
+| 6 | A long job's context (item 9 step 4) | designed, awaiting review | |
+| 7 | Small: delivery backoff; the layout persisting | designed, awaiting review | |
 
 ---
 
@@ -125,7 +125,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | 3 | Orders, approved as a plan | ✅ change by change; map preview to do | `72ba7a8` |
 | 4 | Outcomes over time | ✅ | `13230b7` |
 | 5 | Mission command | ✅ | `06ddeba` |
-| 6 | Qualifying models | | |
+| 6 | Qualifying models | designed, awaiting review | |
 
 ---
 
@@ -155,8 +155,8 @@ bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
 | 1 | Tables for Tasks and Alerts | ✅ | `01b7f05`, `de15c6f` |
 | 2 | Tables everywhere, and sorting | ✅ | `077c534`, `79f133c` |
 | 3 | Panel tabs | ✖ dropped: the icon rail stays | |
-| 4 | The status bar | | |
-| 5 | The keyboard | | |
+| 4 | The status bar | designed, awaiting review | |
+| 5 | The keyboard | designed, awaiting review | |
 | 6 | The inspector as a property grid | 🟡 grid done; persistence to do | |
 
 **Detailed telemetry** ([TELEMETRY_PLAN.md](./plans/TELEMETRY_PLAN.md)) ✅. Entities carry a `Telemetry` component:
