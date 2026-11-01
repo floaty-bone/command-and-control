@@ -3,7 +3,8 @@
 // (claude:claude-opus-5-5) when `ANTHROPIC_API_KEY` is set, or else the local model (local:qwen3.5:4b)
 // when Ollama is on this machine, starting its server if it isn't running (OLLAMA_MODELS and
 // OLLAMA_CONTEXT_LENGTH, if set, go with it). With none of them the rest runs and the agent's panel says
-// no agent serves the node. Its transcript goes to node/agent/ops-1.jsonl.
+// no agent serves the node. Its transcript goes to node/agent/ops-1.jsonl, and its jobs to node/agent/ops-1-jobs,
+// one file a conversation, so a restart carries them on.
 // Restarts the agent if it stops, after 10 s, as ensure-node does a node; stays alive either way so
 // `concurrently -k` doesn't tear down the rest.
 import { createConnection } from 'node:net'
@@ -60,7 +61,7 @@ if (!MODEL || (MODEL.startsWith('claude:') && !process.env.ANTHROPIC_API_KEY)) {
 }
 
 function start() {
-  const args = ['--node', `ws://127.0.0.1:${NODE_PORT}/api`, '--model', MODEL, '--transcript', '../node/agent/ops-1.jsonl']
+  const args = ['--node', `ws://127.0.0.1:${NODE_PORT}/api`, '--model', MODEL, '--transcript', '../node/agent/ops-1.jsonl', '--jobs', '../node/agent/ops-1-jobs']
   const child = spawn(BIN, args, { stdio: 'inherit' })
   child.on('exit', (code) => {
     console.warn(`agent stopped (${code}); starting it again in ${RESTART_MS / 1000} s`)

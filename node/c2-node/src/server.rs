@@ -391,6 +391,9 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                             (new.snapshot(&st, sub.as_ref(), link), new_rx)
                         };
                         out.push(server_message::Body::AgentPresence(node.agent_presence()));
+                        if let Some(jobs) = node.agent_jobs(&owner) {
+                            out.push(server_message::Body::AgentJobs(jobs));
+                        }
                         sub = Some(new);
                         rx = Some(new_rx);
                         out.push(accept(msg.request_id, String::new()));
@@ -462,7 +465,13 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                     Event::AgentDecision(d) if role == ClientRole::Agent => {
                         vec![server_message::Body::AgentDecision(d.clone())]
                     }
-                    Event::AgentRequest(_) | Event::AgentEvent(_) | Event::AgentDecision(_) => Vec::new(),
+                    Event::AgentJobs(j) if j.asker == owner => {
+                        vec![server_message::Body::AgentJobs(j.clone())]
+                    }
+                    Event::AgentRequest(_)
+                    | Event::AgentEvent(_)
+                    | Event::AgentDecision(_)
+                    | Event::AgentJobs(_) => Vec::new(),
                     Event::AgentPresence(p) => vec![server_message::Body::AgentPresence(p.clone())],
                     _ => sub.as_mut().map(|s| s.on_event(&event)).unwrap_or_default(),
                 },

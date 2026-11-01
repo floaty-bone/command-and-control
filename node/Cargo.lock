@@ -423,6 +423,7 @@ dependencies = [
  "prost",
  "prost-types",
  "rustls",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-rustls",

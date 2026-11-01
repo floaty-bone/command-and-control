@@ -5,6 +5,14 @@
 //! ```json
 //! {"replies": [{"calls": [{"name": "briefing", "input": {}}]}, {"text": "Briefed: {result}"}]}
 //! ```
+//!
+//! A job's replies can instead be tied to an ask, by words in it: the reply is then chosen by how
+//! many the model has given since the latest such ask in the conversation, which a restart keeps, so
+//! a job carried on after a restart picks up its script where it was.
+//!
+//! ```json
+//! {"replies": [], "jobs": [{"ask": "then bring them home", "replies": [...]}]}
+//! ```
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -15,6 +23,8 @@ use super::{Block, Reply, Role, Stop, Turn};
 pub struct Script {
     replies: Vec<Value>,
     next: AtomicUsize,
+    /// Replies for a conversation whose first ask has these words.
+    jobs: Vec<(String, Vec<Value>)>,
 }
 
 impl Script {
@@ -25,15 +35,50 @@ impl Script {
             .as_array()
             .cloned()
             .ok_or(format!("{path}: no replies"))?;
+        let jobs = v["jobs"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .map(|j| {
+                        let ask = j["ask"].as_str().unwrap_or_default().to_string();
+                        (ask, j["replies"].as_array().cloned().unwrap_or_default())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Script {
             replies,
             next: AtomicUsize::new(0),
+            jobs,
         })
     }
 
     pub fn turn(&self, turns: &[Turn]) -> Result<Reply, String> {
-        let n = self.next.fetch_add(1, Ordering::Relaxed);
-        let reply = self.replies.get(n).cloned();
+        // The latest ask with a job's words, and how far into it the conversation is.
+        let job = turns.iter().enumerate().rev().find_map(|(i, t)| {
+            let said = t.blocks.iter().find_map(|b| match b {
+                Block::Text(x) if t.role == Role::User => Some(x.as_str()),
+                _ => None,
+            })?;
+            let (_, replies) = self
+                .jobs
+                .iter()
+                .find(|(words, _)| said.contains(words.as_str()))?;
+            Some((i, replies))
+        });
+        let (n, reply) = match job {
+            Some((i, replies)) => {
+                let n = turns[i..]
+                    .iter()
+                    .filter(|t| t.role == Role::Assistant)
+                    .count();
+                (n, replies.get(n).cloned())
+            }
+            None => {
+                let n = self.next.fetch_add(1, Ordering::Relaxed);
+                (n, self.replies.get(n).cloned())
+            }
+        };
         let Some(reply) = reply else {
             return Ok(text("The script has ended.".into()));
         };

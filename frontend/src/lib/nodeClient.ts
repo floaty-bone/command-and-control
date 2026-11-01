@@ -7,6 +7,7 @@ import {
   WhoCanSchema,
   type Accepted,
   type AgentEvent,
+  type AgentJobs,
   type AgentPresence,
   type Candidate,
   type ClientMessage,
@@ -61,8 +62,11 @@ export class NodeClient {
   onAgentEvent: (event: AgentEvent) => void = () => {}
   /** Whether an agent serves the node, on subscribe and when it changes. */
   onAgentPresence: (presence: AgentPresence) => void = () => {}
+  /** This client's jobs with the agent, as it last said them: on subscribe and when they change. */
+  onAgentJobs: (jobs: AgentJobs | null) => void = () => {}
   /** The last word on the agent, for whoever starts listening after it came. */
   agentPresence: AgentPresence | null = null
+  agentJobs: AgentJobs | null = null
 
   private ws: WebSocket | null = null
   private welcome: Welcome | null = null
@@ -94,14 +98,21 @@ export class NodeClient {
     })
   }
 
-  /** Hears the node's agent: presence now and whenever it changes, and this client's conversations. Returns how to stop. */
-  listenAgent(onEvent: (e: AgentEvent) => void, onPresence: (p: AgentPresence | null) => void): () => void {
+  /** Hears the node's agent: presence now and whenever it changes, this client's conversations, and its jobs. Returns how to stop. */
+  listenAgent(
+    onEvent: (e: AgentEvent) => void,
+    onPresence: (p: AgentPresence | null) => void,
+    onJobs: (j: AgentJobs | null) => void = () => {},
+  ): () => void {
     this.onAgentEvent = onEvent
     this.onAgentPresence = onPresence
+    this.onAgentJobs = onJobs
     onPresence(this.agentPresence)
+    onJobs(this.agentJobs)
     return () => {
       this.onAgentEvent = () => {}
       this.onAgentPresence = () => {}
+      this.onAgentJobs = () => {}
     }
   }
 
@@ -277,7 +288,14 @@ export class NodeClient {
         break
       case 'agentPresence':
         this.agentPresence = b.value
+        // An agent that left took its jobs with it; it says them again when it is back.
+        if (!b.value.up) this.agentJobs = null
         this.onAgentPresence(b.value)
+        if (!b.value.up) this.onAgentJobs(null)
+        break
+      case 'agentJobs':
+        this.agentJobs = b.value
+        this.onAgentJobs(b.value)
         break
       case 'linkStatus':
         this.onLink(b.value)

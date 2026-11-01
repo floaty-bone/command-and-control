@@ -270,6 +270,12 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: AgentDecision;
     case: "agentDecision";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentJobs agent_jobs = 16;
+     */
+    value: AgentJobs;
+    case: "agentJobs";
   } | { case: undefined; value?: undefined };
 };
 
@@ -477,6 +483,14 @@ export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
    * @generated from field: google.protobuf.Timestamp complete_before = 8;
    */
   completeBefore?: Timestamp | undefined;
+
+  /**
+   * For an order to a team: members it isn't for, left out as the reply says, such as the members an
+   * agent stood down for once a person took them over.
+   *
+   * @generated from field: repeated string leave_out = 9;
+   */
+  leaveOut: string[];
 };
 
 /**
@@ -998,6 +1012,13 @@ export declare type AgentReport = Message<"c2.v1alpha.AgentReport"> & {
    * @generated from field: c2.v1alpha.AgentEvent event = 1;
    */
   event?: AgentEvent | undefined;
+
+  /**
+   * Or the asker's jobs as they now stand, all of them.
+   *
+   * @generated from field: c2.v1alpha.AgentJobs jobs = 2;
+   */
+  jobs?: AgentJobs | undefined;
 };
 
 /**
@@ -1005,6 +1026,79 @@ export declare type AgentReport = Message<"c2.v1alpha.AgentReport"> & {
  * Use `create(AgentReportSchema)` to create a new message.
  */
 export declare const AgentReportSchema: GenMessage<AgentReport>;
+
+/**
+ * An operator's jobs: their asks the agent is still carrying out. The node passes them to the asker's
+ * clients, and keeps the last word for each asker, so a client that connects later hears it too.
+ *
+ * @generated from message c2.v1alpha.AgentJobs
+ */
+export declare type AgentJobs = Message<"c2.v1alpha.AgentJobs"> & {
+  /**
+   * @generated from field: string asker = 1;
+   */
+  asker: string;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.AgentJob jobs = 2;
+   */
+  jobs: AgentJob[];
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentJobs.
+ * Use `create(AgentJobsSchema)` to create a new message.
+ */
+export declare const AgentJobsSchema: GenMessage<AgentJobs>;
+
+/**
+ * @generated from message c2.v1alpha.AgentJob
+ */
+export declare type AgentJob = Message<"c2.v1alpha.AgentJob"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * What was asked.
+   *
+   * @generated from field: string ask = 2;
+   */
+  ask: string;
+
+  /**
+   * @generated from field: c2.v1alpha.AgentJobState state = 3;
+   */
+  state: AgentJobState;
+
+  /**
+   * What it waits for, the change put to the asker, or the question asked.
+   *
+   * @generated from field: string text = 4;
+   */
+  text: string;
+
+  /**
+   * Since when it has been in this state.
+   *
+   * @generated from field: int64 since_ms = 5;
+   */
+  sinceMs: bigint;
+
+  /**
+   * With AGENT_JOB_STATE_DECIDING: the proposal waiting for the asker.
+   *
+   * @generated from field: string proposal_id = 6;
+   */
+  proposalId: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentJob.
+ * Use `create(AgentJobSchema)` to create a new message.
+ */
+export declare const AgentJobSchema: GenMessage<AgentJob>;
 
 /**
  * @generated from message c2.v1alpha.AgentEvent
@@ -1596,6 +1690,49 @@ export enum EventType {
 export declare const EventTypeSchema: GenEnum<EventType>;
 
 /**
+ * @generated from enum c2.v1alpha.AgentJobState
+ */
+export enum AgentJobState {
+  /**
+   * @generated from enum value: AGENT_JOB_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Thinking, or using its tools.
+   *
+   * @generated from enum value: AGENT_JOB_STATE_WORKING = 1;
+   */
+  WORKING = 1,
+
+  /**
+   * Asleep until something happens: the model isn't used meanwhile.
+   *
+   * @generated from enum value: AGENT_JOB_STATE_WAITING = 2;
+   */
+  WAITING = 2,
+
+  /**
+   * A change waits for the asker's approval.
+   *
+   * @generated from enum value: AGENT_JOB_STATE_DECIDING = 3;
+   */
+  DECIDING = 3,
+
+  /**
+   * A question waits for the asker's answer: their next ask in the conversation.
+   *
+   * @generated from enum value: AGENT_JOB_STATE_ASKING = 4;
+   */
+  ASKING = 4,
+}
+
+/**
+ * Describes the enum c2.v1alpha.AgentJobState.
+ */
+export declare const AgentJobStateSchema: GenEnum<AgentJobState>;
+
+/**
  * @generated from enum c2.v1alpha.AgentEventKind
  */
 export enum AgentEventKind {
@@ -1645,6 +1782,20 @@ export enum AgentEventKind {
    * @generated from enum value: AGENT_EVENT_KIND_PROPOSAL = 6;
    */
   PROPOSAL = 6,
+
+  /**
+   * It sleeps until something happens: what it waits for.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_WAITING = 7;
+   */
+  WAITING = 7,
+
+  /**
+   * It asks the operator something it wasn't told; their next ask in the conversation answers it.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_QUESTION = 8;
+   */
+  QUESTION = 8,
 }
 
 /**

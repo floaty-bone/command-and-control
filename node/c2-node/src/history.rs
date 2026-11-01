@@ -240,7 +240,8 @@ impl Recorder {
             | Event::AgentRequest(_)
             | Event::AgentEvent(_)
             | Event::AgentPresence(_)
-            | Event::AgentDecision(_) => {}
+            | Event::AgentDecision(_)
+            | Event::AgentJobs(_) => {}
         }
     }
 

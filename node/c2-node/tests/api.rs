@@ -11,7 +11,10 @@ use c2_node::pb::{
     Subscribe, Task, TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body,
     server_message::Body as Down, task_spec,
 };
-use c2_node::pb::{AgentAsk, AgentEvent, AgentEventKind, AgentReport, Entity, Provenance};
+use c2_node::pb::{
+    AgentAsk, AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentReport, Entity,
+    Provenance,
+};
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use tokio::net::TcpStream;
@@ -220,6 +223,7 @@ async fn orders_reach_the_agent_and_stale_updates_are_refused() {
             team_id: String::new(),
             start_time: None,
             complete_before: None,
+            leave_out: Vec::new(),
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -279,6 +283,7 @@ async fn workloads_cannot_give_orders_or_acknowledge() {
             team_id: String::new(),
             start_time: None,
             complete_before: None,
+            leave_out: Vec::new(),
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -587,6 +592,7 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
     agent
         .request(Body::AgentReport(AgentReport {
             event: Some(answer),
+            jobs: None,
         }))
         .await
         .unwrap();
@@ -655,4 +661,58 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
     // When it leaves, operators hear so.
     drop(agent);
     assert!(matches!(next_agent(&mut op).await, Down::AgentPresence(p) if !p.up));
+}
+
+#[tokio::test]
+async fn an_askers_jobs_reach_only_them_and_wait_for_a_client_that_comes_later() {
+    let addr = start().await;
+    let mut agent = Client::connect(addr, ClientRole::Agent, "agent").await;
+    agent.subscribe(Subscribe::default()).await;
+    let mut other = Client::connect(addr, ClientRole::Operator, "other").await;
+    other.subscribe(Subscribe::default()).await;
+    let jobs = AgentJobs {
+        asker: "test/browser".into(),
+        jobs: vec![AgentJob {
+            conversation_id: "conv-1".into(),
+            ask: "Hawk searches AO, then bring them home".into(),
+            state: AgentJobState::Waiting as i32,
+            text: "HAWK's order to end".into(),
+            since_ms: 1,
+            proposal_id: String::new(),
+        }],
+    };
+    agent
+        .request(Body::AgentReport(AgentReport {
+            event: None,
+            jobs: Some(jobs.clone()),
+        }))
+        .await
+        .unwrap();
+    // The asker's browser, opened after: it hears the jobs as it subscribes.
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(Subscribe::default()).await;
+    let heard = loop {
+        match op.recv_within(2000).await.expect("no jobs") {
+            Down::AgentJobs(j) => break j,
+            _ => {}
+        }
+    };
+    assert_eq!(heard, jobs);
+    while let Some(m) = other.recv_within(300).await {
+        assert!(
+            !matches!(m, Down::AgentJobs(_)),
+            "another operator heard the jobs"
+        );
+    }
+    // Gone with the agent.
+    drop(agent);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut late = Client::connect(addr, ClientRole::Operator, "browser").await;
+    late.subscribe(Subscribe::default()).await;
+    while let Some(m) = late.recv_within(300).await {
+        assert!(
+            !matches!(m, Down::AgentJobs(_)),
+            "jobs outlived their agent"
+        );
+    }
 }

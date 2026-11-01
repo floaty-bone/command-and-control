@@ -71,6 +71,8 @@ pub enum Event {
     AgentPresence(crate::pb::AgentPresence),
     /// The asker's decision on one of the agent's proposals, for the agent.
     AgentDecision(crate::pb::AgentDecision),
+    /// An operator's jobs as they now stand, for the asker's clients.
+    AgentJobs(crate::pb::AgentJobs),
 }
 
 /// The agent serving this node: who it is connected as, and its model.
@@ -78,6 +80,9 @@ pub enum Event {
 pub struct AgentSeat {
     pub owner: String,
     pub model: String,
+    /// The last word on each asker's jobs, by asker: for a client that connects after it was said.
+    /// Gone with the agent, which says them again when it comes back.
+    pub jobs: HashMap<String, crate::pb::AgentJobs>,
 }
 
 /// What an order is aimed at: the track or zone it names (`aimed`), or its point.
@@ -453,12 +458,19 @@ impl Node {
             *seat = Some(AgentSeat {
                 owner: owner.to_string(),
                 model: model.to_string(),
+                jobs: HashMap::new(),
             });
         }
         let _ = self
             .events
             .send(Arc::new(Event::AgentPresence(self.agent_presence())));
         Ok(())
+    }
+
+    /// The asker's jobs, as the agent last said them; none if no agent serves the node.
+    pub fn agent_jobs(&self, asker: &str) -> Option<crate::pb::AgentJobs> {
+        let seat = self.agent.lock().expect("agent seat");
+        seat.as_ref().and_then(|s| s.jobs.get(asker).cloned())
     }
 
     /// Frees the seat when its agent leaves.
@@ -599,6 +611,17 @@ impl Node {
             .is_none_or(|s| s.owner != owner)
         {
             return Err("not this node's agent".into());
+        }
+        if let Some(jobs) = report.jobs {
+            if jobs.asker.is_empty() {
+                return Err("jobs need their asker".into());
+            }
+            if let Some(seat) = self.agent.lock().expect("agent seat").as_mut() {
+                seat.jobs.insert(jobs.asker.clone(), jobs.clone());
+            }
+            let asker = jobs.asker.clone();
+            let _ = self.events.send(Arc::new(Event::AgentJobs(jobs)));
+            return Ok(asker);
         }
         let mut event = report.event.ok_or("no event")?;
         if event.asker.is_empty() || event.conversation_id.is_empty() {
@@ -895,6 +918,7 @@ impl Node {
                 team_id: task.team_id.clone(),
                 start_time: task.start_time,
                 complete_before: task.complete_before,
+                leave_out: Vec::new(),
             };
             let owner = owner_key(&self.node_id, &by.integration_name);
             match mesh
@@ -1555,13 +1579,28 @@ impl State {
             return Ok(None);
         };
         let spec = c.spec.as_ref().ok_or("no order")?;
-        let members: Vec<Entity> = teams::members(doc)
+        let all: Vec<Entity> = teams::members(doc)
             .iter()
             .filter_map(|id| self.store.get(id))
             .collect();
+        // Members the order says it isn't for are left out before it is split between the rest.
+        let (excluded, members): (Vec<Entity>, Vec<Entity>) = all
+            .into_iter()
+            .partition(|e| c.leave_out.contains(&e.entity_id));
         let aimed = self.aimed(spec);
         let refs: Vec<&Entity> = members.iter().collect();
-        let split = team_orders::split(spec, &refs, target(spec, aimed.as_ref()))?;
+        let mut split = if refs.is_empty() {
+            team_orders::Split {
+                shares: Vec::new(),
+                left: Vec::new(),
+            }
+        } else {
+            team_orders::split(spec, &refs, target(spec, aimed.as_ref()))?
+        };
+        split.left.extend(excluded.iter().map(|e| LeftOut {
+            asset_id: e.entity_id.clone(),
+            why: "Left out of this order".into(),
+        }));
         let name = |e: &Entity| {
             e.aliases
                 .as_ref()
@@ -1573,6 +1612,7 @@ impl State {
             split,
             names: members
                 .iter()
+                .chain(&excluded)
                 .map(|e| (e.entity_id.clone(), name(e)))
                 .collect(),
         }))
@@ -1989,7 +2029,8 @@ impl State {
                     | Event::AgentRequest(_)
                     | Event::AgentEvent(_)
                     | Event::AgentPresence(_)
-                    | Event::AgentDecision(_) => {}
+                    | Event::AgentDecision(_)
+                    | Event::AgentJobs(_) => {}
                 }
             }
             for id in dropped_alerts {

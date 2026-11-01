@@ -61,6 +61,7 @@ message ServerMessage {
     AgentEvent agent_event = 13;
     AgentPresence agent_presence = 14;
     AgentDecision agent_decision = 15;
+    AgentJobs agent_jobs = 16;
   }
 }
 
@@ -133,6 +134,9 @@ message CreateTask {
   google.protobuf.Timestamp start_time = 7;
   // When it ends if it hasn't by itself: a continuous order stops, any other is given up.
   google.protobuf.Timestamp complete_before = 8;
+  // For an order to a team: members it isn't for, left out as the reply says, such as the members an
+  // agent stood down for once a person took them over.
+  repeated string leave_out = 9;
 }
 
 // Ask the assignee to stop. It may accept or refuse, and answers through UpdateTask.
@@ -288,6 +292,40 @@ message AgentRequest {
 // From the agent: one event in a conversation, which the node passes on to the asker's clients only.
 message AgentReport {
   AgentEvent event = 1;
+  // Or the asker's jobs as they now stand, all of them.
+  AgentJobs jobs = 2;
+}
+
+// An operator's jobs: their asks the agent is still carrying out. The node passes them to the asker's
+// clients, and keeps the last word for each asker, so a client that connects later hears it too.
+message AgentJobs {
+  string asker = 1;
+  repeated AgentJob jobs = 2;
+}
+
+message AgentJob {
+  string conversation_id = 1;
+  // What was asked.
+  string ask = 2;
+  AgentJobState state = 3;
+  // What it waits for, the change put to the asker, or the question asked.
+  string text = 4;
+  // Since when it has been in this state.
+  int64 since_ms = 5;
+  // With AGENT_JOB_STATE_DECIDING: the proposal waiting for the asker.
+  string proposal_id = 6;
+}
+
+enum AgentJobState {
+  AGENT_JOB_STATE_UNSPECIFIED = 0;
+  // Thinking, or using its tools.
+  AGENT_JOB_STATE_WORKING = 1;
+  // Asleep until something happens: the model isn't used meanwhile.
+  AGENT_JOB_STATE_WAITING = 2;
+  // A change waits for the asker's approval.
+  AGENT_JOB_STATE_DECIDING = 3;
+  // A question waits for the asker's answer: their next ask in the conversation.
+  AGENT_JOB_STATE_ASKING = 4;
 }
 
 message AgentEvent {
@@ -318,6 +356,10 @@ enum AgentEventKind {
   AGENT_EVENT_KIND_FAILED = 5;
   // A change it means to make, waiting for the asker to approve or reject it.
   AGENT_EVENT_KIND_PROPOSAL = 6;
+  // It sleeps until something happens: what it waits for.
+  AGENT_EVENT_KIND_WAITING = 7;
+  // It asks the operator something it wasn't told; their next ask in the conversation answers it.
+  AGENT_EVENT_KIND_QUESTION = 8;
 }
 
 // The asker's decision on one of the agent's proposals. Passed to the agent as an AgentDecision.

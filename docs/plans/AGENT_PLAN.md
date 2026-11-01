@@ -208,7 +208,7 @@ circle round 31.0509, -7.8939" (TRK-003's position), Approve made it, and NO-FLY
 Keep-out. It took 82 s to the proposal: with every tool, the prompt is long for a laptop GPU to read the first
 time; the turns after it were quick.
 
-### Step 4 — Outcomes over time
+### Step 4 — Outcomes over time ✅
 
 The agent carries an outcome to its end, waiting rather than watching.
 
@@ -225,6 +225,54 @@ The agent carries an outcome to its end, waiting rather than watching.
 *Done when:* "Hawk searches AO, then bring them home" runs to the end with no further input: the search, then each
 member home; stopping one member's share by hand makes the agent stand down for it and say so; `sim:agent` checks
 both with the script model.
+
+*As built (2026-11-01):* **A conversation is a job** while an ask in it is being carried out (`jobs.rs`): its turns,
+the answers to the last turn's calls so far, what it is doing (working, waiting, waiting for a decision, asking),
+the orders it gave and the assets it stood down for. It is written to disk at every change, one JSON file a
+conversation (`--jobs`; `npm run dev` uses `node/agent/ops-1-jobs`), written aside and moved into place. An agent
+that starts takes every kept job back and carries the open ones on from where they were: a wait waits again for
+the same thing until the same deadline, a proposal listens again for the same decision, a question waits for its
+answer, and no tool that already answered runs twice. **`wait_for`** (`wait.rs`): until an order ends (an asset's,
+a team's or one by number), a track enters a zone (a named one, any, or any hostile; one already inside doesn't
+count), an asset has a new problem, its power falls below a percentage, or a time; at most 24 h, 60 min if not
+said. A wait is begun with names resolved and its starting point captured, so it reads the same after a restart,
+and is checked against the agent's own copy of the picture once a second: no model meanwhile. A team's order is
+watched by the team order's id, so a share that reaches the agent late counts. It wakes with what happened
+("The order ended. BRAVO-2: done; GOLF-7: stopped by ops-1/browser.") or, at its deadline, with what it still
+waits for. After a change is made the agent waits up to 5 s to see it in its picture, so a wait on an order just
+given finds it. **People win:** while it waits, the job checks its orders; one a person stopped or replaced
+(anyone but the agent itself) makes it stand down for that asset, say so once, and tell the model on waking. The
+agent program then holds the job to it, whatever the model asks: no order to that asset and no stop of its
+order, and a team's order leaves it out, through `CreateTask.leave_out` (new: the node leaves those members out
+with "Left out of this order"). **`ask_operator`**: a question shown in the conversation; the operator's next ask
+there is the answer, not a new ask. **The jobs list:** the agent reports each operator's open jobs (`AgentJobs`
+in `AgentReport`) and the node passes them to that operator's clients and keeps the last list, so a browser
+opened later, or reloaded, hears it on subscribing; it is gone with the agent. The prompt tells the model to carry
+an outcome through (order, wait for what the next step needs, then the next step) and never to promise to do
+something later. The cap of 16 model turns now counts from the job's last wake, not from the ask. **The panel:**
+a Jobs group above the log while there are any: the ask on one line with since when, then where it has got to
+("Waiting for HAWK's order to end", "Needs your approval: …", "Asks: …"), a dot lit only when the job needs the
+operator and a ring while it sleeps; a decision from before the page opened has its Approve and Reject in the
+row; clicking a job points the prompt at it. In the log, a wait is a quiet line with a ring, a question reads as
+brightly as an answer and the prompt says "Answer the agent". Conversations group by id, the one heard from last
+at the foot, so a job that wakes moves its own down; an ask while the current conversation is busy with a job
+starts a new one.
+
+*Verified:* node tests (159, with a team order leaving a member out, and the jobs list reaching only its asker, a
+client that connects later and not one after the agent left) and agent tests (10: a team's order ending with who
+stopped a share, a track already in the zone not counting, a wait timing out, a job kept and read back). Against a
+test mesh beside the demo, `npm run sim:agent` 11/11 with the script model, which now follows a job's own
+conversation so a restart picks its script up where it was: "AGENT-HAWK searches AGENT-AO, then bring them home."
+proposed the search, which was approved and given; the agent waited ("Waiting for AGENT-HAWK's order to end
+(Search AGENT-AO) · up to 15 min") and the job was listed as waiting; the agent was killed and started again
+mid-wait and took the job back, waiting again with nothing proposed twice; GOLF-7's share stopped by hand made it
+say "Stood down for GOLF-7: its search AGENT-AO, strip 2 of 2 was stopped by ops-t/agent-check"; when BRAVO-2
+finished it woke, proposed "Team AGENT-HAWK: Return to base (without GOLF-7)", and once approved only BRAVO-2 was
+sent home and the job left the list.
+
+*Found on the way:* a wait begun straight after its order saw nothing running, because the order hadn't reached
+the agent's picture yet (now it waits to see what it made); a wait on a team that began with one share in view
+would have ended when that one did (now it watches the team order).
 
 ### Step 5 — Mission command
 

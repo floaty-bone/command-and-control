@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AgentEventKind } from '../gen/c2/v1alpha/api_pb'
+import { AgentEventKind, AgentJobState, type AgentJob } from '../gen/c2/v1alpha/api_pb'
 import type { AgentLine, AgentState } from '../lib/useAgent'
 import './AgentPanel.css'
 
@@ -29,21 +29,47 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight })
   }, [agent.lines.length, agent.working])
+  useEffect(() => {
+    if (agent.answering) prompt.current?.focus()
+  }, [agent.answering])
 
+  // One group a conversation, the one heard from last at the foot: a job waking moves its own down.
   const conversations = useMemo(() => {
-    const groups: AgentLine[][] = []
+    const groups = new Map<string, AgentLine[]>()
     for (const line of agent.lines) {
-      const last = groups.at(-1)
-      if (last && last[0].conversationId === line.conversationId) last.push(line)
-      else groups.push([line])
+      const id = line.conversationId
+      const group = groups.get(id) ?? []
+      groups.delete(id)
+      groups.set(id, [...group, line])
     }
-    return groups
+    return [...groups.values()]
   }, [agent.lines])
+  const shown = useMemo(
+    () => new Set(agent.lines.filter((l) => l.kind === AgentEventKind.PROPOSAL).map((l) => l.proposalId)),
+    [agent.lines],
+  )
 
   const linked = useMemo(() => linker(names, onSelect), [names, onSelect])
 
   return (
     <div className="agent">
+      {agent.jobs.length > 0 && (
+        <div className="agent__jobs">
+          <div className="agent__jobs-head">Jobs</div>
+          {agent.jobs.map((j) => (
+            <Job
+              key={j.conversationId}
+              job={j}
+              current={j.conversationId === agent.current}
+              // A proposal already in the log is decided there; one from before the page opened, here.
+              decideHere={j.state === AgentJobState.DECIDING && !shown.has(j.proposalId) && !agent.decided.has(j.proposalId)}
+              onOpen={() => (agent.open(j.conversationId), prompt.current?.focus())}
+              onDecide={(approve) => agent.decide(j, approve)}
+              linked={linked}
+            />
+          ))}
+        </div>
+      )}
       <div className="agent__log" ref={log}>
         {!agent.lines.length && (
           <p className="sidebar__empty">{up ? 'Ask about the picture, or for an outcome.' : 'No agent serves this node.'}</p>
@@ -76,11 +102,13 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
                 {l.kind === AgentEventKind.STEP && l.proposalId && <div className="agent__outcome">{l.text}</div>}
                 {l.kind === AgentEventKind.STEP && !l.proposalId && <div className="agent__step">{l.text}</div>}
                 {l.kind === AgentEventKind.NOTE && <div className="agent__note">{linked(l.text)}</div>}
+                {l.kind === AgentEventKind.WAITING && <div className="agent__waiting">{linked(l.text)}</div>}
+                {l.kind === AgentEventKind.QUESTION && <div className="agent__question">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.ANSWER && <div className="agent__answer">{linked(l.text)}</div>}
                 {l.kind === AgentEventKind.FAILED && <div className="agent__failed">{l.text}</div>}
               </Fragment>
             ))}
-            {agent.working && i === conversations.length - 1 && <div className="agent__working">Working</div>}
+            {agent.working && lines[0].conversationId === agent.current && <div className="agent__working">Working</div>}
           </div>
         ))}
       </div>
@@ -98,7 +126,7 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
           className="field agent__field"
           value={draft}
           disabled={!up}
-          placeholder={up ? 'Ask the agent' : 'No agent'}
+          placeholder={!up ? 'No agent' : agent.answering ? 'Answer the agent' : 'Ask the agent'}
           aria-label="Ask the agent"
           spellCheck={false}
           onChange={(e) => setDraft(e.target.value)}
@@ -108,6 +136,57 @@ export default function AgentPanel({ agent, names, onSelect, focusKey }: Props) 
           Ctrl K
         </kbd>
       </form>
+    </div>
+  )
+}
+
+const STATE: Record<number, string> = {
+  [AgentJobState.WORKING]: 'Working',
+  [AgentJobState.WAITING]: 'Waiting for',
+  [AgentJobState.DECIDING]: 'Needs your approval:',
+  [AgentJobState.ASKING]: 'Asks:',
+}
+
+/** One job: what was asked, then where it has got to, one quiet line; a decision it waits on, inline. */
+function Job({
+  job,
+  current,
+  decideHere,
+  onOpen,
+  onDecide,
+  linked,
+}: {
+  job: AgentJob
+  current: boolean
+  decideHere: boolean
+  onOpen: () => void
+  onDecide: (approve: boolean) => void
+  linked: (text: string) => ReactNode
+}) {
+  const needsYou = job.state === AgentJobState.DECIDING || job.state === AgentJobState.ASKING
+  const dot = needsYou ? 'you' : job.state === AgentJobState.WAITING ? 'waiting' : 'working'
+  return (
+    <div className={`agent__job${current ? ' agent__job--current' : ''}`}>
+      <button className="agent__job-row" onClick={onOpen} title="Speak to this job">
+        <span className={`agent__job-dot agent__job-dot--${dot}`} />
+        <span className="agent__job-ask">{job.ask}</span>
+        <span className="agent__time">{clock(Number(job.sinceMs))}</span>
+      </button>
+      <div className="agent__job-state">
+        <span className="agent__job-text">
+          {STATE[job.state]} {job.text && linked(job.text)}
+        </span>
+        {decideHere && (
+          <span className="agent__proposal-actions">
+            <button className="agent__decide agent__decide--yes" onClick={() => onDecide(true)}>
+              Approve
+            </button>
+            <button className="agent__decide" onClick={() => onDecide(false)}>
+              Reject
+            </button>
+          </span>
+        )}
+      </div>
     </div>
   )
 }

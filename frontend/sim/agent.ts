@@ -2,16 +2,20 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentEventKind, ClientRole, EventType, type AgentEvent } from '../src/gen/c2/v1alpha/api_pb'
+import { AgentEventKind, AgentJobState, ClientRole, EventType, type AgentEvent, type AgentJob } from '../src/gen/c2/v1alpha/api_pb'
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
+import { TaskStatus, type Task } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
+import { teamToEntity, zoneToEntity } from '../src/proto/convert'
 
 /**
- * The agent, looking only (AGENT_PLAN step 2), with no key and the same result every time.
+ * The agent (AGENT_PLAN steps 2–4), with no key and the same result every time.
  * `npm run sim:agent` starts `c2-agent` with a scripted model against an operator node (a test mesh's:
  * the demo's own agent, if it runs, holds the node's one seat), asks it two questions as one
  * conversation and checks each step and answer comes back to the asker, with real data from its tools,
- * and that another operator hears nothing of it.
+ * and that another operator hears nothing of it. Then a change proposed, approved and rejected. Then a
+ * job carried through over time: a team's search, waited for with the agent restarted mid-wait, one
+ * member's share stopped by hand so the agent stands down for it, and the team brought home without it.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit(code?: number): never; platform: string }
@@ -41,9 +45,16 @@ async function main() {
   op.onEntity = (type, e) => (type === EventType.DELETED ? entities.delete(e.entityId) : entities.set(e.entityId, e))
   const heard: AgentEvent[] = []
   let up = false
-  op.listenAgent((e) => heard.push(e), (p) => (up = !!p?.up))
+  let jobs: AgentJob[] = []
+  const tasks = new Map<string, Task>()
+  op.onTask = (_type, t) => tasks.set(t.taskId, t)
+  op.listenAgent(
+    (e) => heard.push(e),
+    (p) => (up = !!p?.up),
+    (j) => (jobs = j?.jobs ?? []),
+  )
   await op.connect()
-  await op.subscribe({ templates: [Template.ASSET, Template.TRACK, Template.GEO] })
+  await op.subscribe({ templates: [Template.ASSET, Template.TRACK, Template.GEO, Template.TEAM], tasks: true })
   const other = new NodeClient(URL, { role: ClientRole.OPERATOR, name: 'agent-bystander' })
   const overheard: AgentEvent[] = []
   other.listenAgent((e) => overheard.push(e), () => {})
@@ -57,6 +68,11 @@ async function main() {
   // The script: the briefing then an answer quoting it; then the node's judgement on the track.
   const dir = mkdtempSync(join(tmpdir(), 'c2-agent-'))
   const script = join(dir, 'script.json')
+  // The job: a team of two searching a small zone round the first, then brought home.
+  const MEMBERS = ['a2', 'h7']
+  const lead = await until('BRAVO-2 and GOLF-7', 60_000, () => MEMBERS.every((id) => entities.has(id)) && entities.get('a2'))
+  const leadAt = lead.location?.position
+  if (!leadAt) throw new Error('BRAVO-2 has no position')
   writeFileSync(
     script,
     JSON.stringify({
@@ -71,12 +87,24 @@ async function main() {
         { calls: [{ name: 'delete_zone', input: { zone: 'AGENT-CHECK' } }] },
         { text: 'Delete: {result}' },
       ],
+      jobs: [
+        {
+          ask: 'then bring them home',
+          replies: [
+            { calls: [{ name: 'give_order', input: { to: 'AGENT-HAWK', order: 'search', target: 'AGENT-AO' } }] },
+            { calls: [{ name: 'wait_for', input: { until: 'order_ends', of: 'AGENT-HAWK', minutes: 15 } }] },
+            { calls: [{ name: 'give_order', input: { to: 'AGENT-HAWK', order: 'return_to_base' } }] },
+            { text: 'Home: {result}' },
+          ],
+        },
+      ],
     }),
   )
 
   const build = spawnSync('cargo', ['build', '-q', '-j', '2', '-p', 'c2-agent', '--manifest-path', '../node/Cargo.toml'], { stdio: 'inherit', shell: true })
   if (!process.env.C2_AGENT_BIN && build.status !== 0) throw new Error('c2-agent did not build')
-  const agent = spawn(BIN, ['--node', URL, '--model', `script:${script}`], { stdio: 'inherit' })
+  const start = () => spawn(BIN, ['--node', URL, '--model', `script:${script}`, '--jobs', join(dir, 'jobs')], { stdio: 'inherit' })
+  let agent = start()
   try {
     await until('the agent serving the node', 20_000, () => up)
     pass('the agent took the node\'s seat, and operators hear it is up')
@@ -143,6 +171,68 @@ async function main() {
     if (!answer.text.includes('rejected it: keep it')) throw new Error(`answer: ${answer.text}`)
     pass('a rejected change is not made, and the model is told why')
     await op.request({ case: 'deleteEntity', value: { entityId: zone.entityId } })
+
+    // --- A job over time (step 4) ------------------------------------------------------------
+    await op.request({ case: 'publishEntity', value: { entity: teamToEntity({ id: 'agent-hawk', name: 'AGENT-HAWK', memberIds: MEMBERS }) } })
+    const ao = { id: 'agent-ao', name: 'AGENT-AO', kind: 'watch' as const, shape: { circle: { center: { lat: leadAt.latDeg, lon: leadAt.lonDeg }, radiusM: 150 } } }
+    await op.request({ case: 'publishEntity', value: { entity: zoneToEntity(ao) } })
+    await until('the team and zone on the node', 10_000, () => entities.has('agent-hawk') && entities.has('agent-ao'))
+    // A run that failed may have left the team on its search.
+    const live = (t: Task) => ![TaskStatus.DONE_OK, TaskStatus.DONE_NOT_OK, TaskStatus.REPLACED].includes(t.status)
+    for (const t of [...tasks.values()].filter((t) => t.teamId === 'agent-hawk' && live(t))) {
+      await op.request({ case: 'cancelTask', value: { taskId: t.taskId } }).catch(() => {})
+    }
+    await until('the team idle', 20_000, () => ![...tasks.values()].some((t) => t.teamId === 'agent-hawk' && live(t)))
+    from = heard.length
+    const before = new Set(tasks.keys())
+    const job = await op.request({ case: 'agentAsk', value: { conversationId: '', text: 'AGENT-HAWK searches AGENT-AO, then bring them home.' } })
+    const mine = () => heard.slice(from).filter((e) => e.conversationId === job)
+    const search = await until('the search proposed', 15_000, () => mine().find((e) => e.kind === AgentEventKind.PROPOSAL))
+    console.log(`     proposed: ${search.text}`)
+    await op.request({ case: 'agentDecide', value: { conversationId: job, proposalId: search.proposalId, approve: true } })
+    const waiting = await until('the agent waiting', 15_000, () => mine().find((e) => e.kind === AgentEventKind.WAITING))
+    console.log(`     ${waiting.text}`)
+    await until('the job listed as waiting', 5_000, () => jobs.find((j) => j.conversationId === job && j.state === AgentJobState.WAITING))
+    const shares = await until('a share each', 10_000, () => {
+      const s = [...tasks.values()].filter((t) => t.teamId === 'agent-hawk' && live(t))
+      return s.length === 2 && s
+    })
+    pass(`the team's search approved and given, the agent asleep and the job listed: ${waiting.text}`)
+
+    // The agent restarts mid-wait: the job is kept, picked up, and waits again without asking again.
+    agent.kill()
+    await until('the agent gone', 10_000, () => !up)
+    await until('the jobs gone with it', 5_000, () => !jobs.length)
+    agent = start()
+    await until('the agent back', 20_000, () => up)
+    await until('the job listed again, still waiting', 15_000, () => jobs.find((j) => j.conversationId === job && j.state === AgentJobState.WAITING))
+    if (mine().filter((e) => e.kind === AgentEventKind.PROPOSAL).length !== 1) throw new Error('the search was proposed again after the restart')
+    pass('restarted mid-wait, the agent took the job back and is waiting again, nothing asked twice')
+
+    // A person stops GOLF-7's share: the agent stands down for it, and says so.
+    const golf = shares.find((t) => t.assigneeId === 'h7')!
+    await op.request({ case: 'cancelTask', value: { taskId: golf.taskId } })
+    const stood = await until('the agent standing down', 20_000, () => mine().find((e) => e.kind === AgentEventKind.STEP && e.text.startsWith('Stood down for GOLF-7')))
+    console.log(`     ${stood.text}`)
+    pass('a share stopped by hand: the agent stood down for that member and said so')
+
+    // BRAVO-2 finishes its share; the agent wakes and brings the team home without GOLF-7.
+    const home = await until('the way home proposed', 10 * 60_000, () => mine().filter((e) => e.kind === AgentEventKind.PROPOSAL)[1])
+    const woke = mine().find((e) => e.kind === AgentEventKind.STEP && e.text.startsWith('Woke:'))
+    console.log(`     ${woke?.text}`)
+    if (!woke?.text.includes('BRAVO-2: done') || !woke.text.includes('GOLF-7: stopped by')) throw new Error(`woke: ${woke?.text}`)
+    console.log(`     proposed: ${home.text}`)
+    if (!home.text.includes('Return to base') || !home.text.includes('without GOLF-7')) throw new Error(`the way home: ${home.text}`)
+    await op.request({ case: 'agentDecide', value: { conversationId: job, proposalId: home.proposalId, approve: true } })
+    const answered = await until('the job answered', 15_000, () => mine().find((e) => e.kind === AgentEventKind.ANSWER || e.kind === AgentEventKind.FAILED))
+    console.log(`     answer: ${answered.text}`)
+    if (answered.kind !== AgentEventKind.ANSWER) throw new Error(`failed: ${answered.text}`)
+    const rtb = [...tasks.values()].filter((t) => !before.has(t.taskId) && t.teamId === 'agent-hawk' && t.spec?.spec.case === 'returnToBase')
+    if (rtb.length !== 1 || rtb[0].assigneeId !== 'a2') throw new Error(`return to base went to ${rtb.map((t) => t.assigneeId).join(', ')}`)
+    await until('the job off the list', 5_000, () => !jobs.some((j) => j.conversationId === job))
+    pass('woken by the search ending, it brought BRAVO-2 home, left GOLF-7 to the person, answered, and the job is done')
+    await op.request({ case: 'deleteEntity', value: { entityId: 'agent-hawk' } })
+    await op.request({ case: 'deleteEntity', value: { entityId: 'agent-ao' } })
   } finally {
     agent.kill()
   }

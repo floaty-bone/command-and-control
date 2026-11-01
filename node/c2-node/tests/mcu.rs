@@ -331,6 +331,7 @@ async fn in_a_contingency_only_resume_gets_through() {
         team_id: String::new(),
         start_time: None,
         complete_before: None,
+        leave_out: Vec::new(),
         assignee_id: "a2".into(),
         spec: Some(c2_node::pb::TaskSpec {
             spec: Some(c2_node::pb::task_spec::Spec::ReturnToBase(

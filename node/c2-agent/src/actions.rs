@@ -558,12 +558,21 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
     }
 }
 
-/// Sends an approved change, for the operator `asker`, and says how it went.
-pub async fn carry_out(link: &Link, asker: &str, action: Action) -> Result<String, String> {
+/// Sends an approved change, for the operator `asker`, and says how it went, with the ids the node
+/// gave what it made (an order's, a team order's).
+pub async fn carry_out(
+    link: &Link,
+    asker: &str,
+    action: Action,
+) -> Result<(String, Vec<String>), String> {
     let mut left = Vec::new();
+    let mut made = Vec::new();
     for body in action.requests {
         match link.request_for(body, asker).await? {
-            Down::Accepted(a) => left.extend(a.left_out.into_iter().map(|l| (l.asset_id, l.why))),
+            Down::Accepted(a) => {
+                made.push(a.id);
+                left.extend(a.left_out.into_iter().map(|l| (l.asset_id, l.why)));
+            }
             _ => return Err("the node answered something else".into()),
         }
     }
@@ -576,7 +585,7 @@ pub async fn carry_out(link: &Link, asker: &str, action: Action) -> Result<Strin
             .collect();
         out.push_str(&format!(" Left out: {}.", who.join(", ")));
     }
-    Ok(out)
+    Ok((out, made))
 }
 
 fn give_order(p: &Picture, input: &Value) -> Result<Action, String> {

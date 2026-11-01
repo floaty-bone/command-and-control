@@ -4,11 +4,13 @@
 
 mod actions;
 mod conversation;
+mod jobs;
 mod link;
 mod model;
 mod picture;
 mod prompt;
 mod tools;
+mod wait;
 
 use std::sync::Arc;
 
@@ -27,6 +29,10 @@ struct Args {
     /// Where to keep the transcript, one JSON line per step.
     #[arg(long)]
     transcript: Option<std::path::PathBuf>,
+    /// Where to keep its jobs, one file a conversation, so a restart carries them on. Unset, they
+    /// last as long as the process.
+    #[arg(long)]
+    jobs: Option<std::path::PathBuf>,
 }
 
 #[tokio::main]
@@ -58,7 +64,9 @@ async fn main() {
             .ok()
     });
     tracing::info!(node = %args.node, model = %model.label(), "agent serving");
-    let agent = Arc::new(conversation::Agent::new(link, model, transcript));
+    let store = jobs::Store::new(args.jobs);
+    let agent = Arc::new(conversation::Agent::new(link, model, store, transcript));
+    agent.resume();
     while let Some(ask) = asks.recv().await {
         let agent = agent.clone();
         tokio::spawn(async move { agent.handle(ask).await });

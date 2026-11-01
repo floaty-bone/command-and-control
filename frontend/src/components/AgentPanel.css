@@ -194,3 +194,95 @@
   font-size: 10px;
   pointer-events: none;
 }
+
+/* What it waits for: a step, with the time it may take. */
+.agent__waiting {
+  padding: 0 var(--s3) 0 calc(var(--s3) + var(--s2));
+  color: var(--text-secondary);
+}
+.agent__waiting::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 5px 1px calc(-1 * var(--s2));
+  border: 1px solid var(--text-tertiary);
+  border-radius: 50%;
+}
+/* A question for the operator: the agent's words they must answer, as bright as an answer. */
+.agent__question {
+  margin-top: var(--s1);
+  padding: 0 var(--s3);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* The operator's jobs, above the log: a group label, then two quiet lines a job. */
+.agent__jobs {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid var(--separator);
+  font-size: 11px;
+  line-height: 16px;
+}
+.agent__jobs-head {
+  padding: 4px var(--s3) 2px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.agent__job-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 1px var(--s3);
+  border: 0;
+  background: none;
+  color: var(--text-value);
+  font: inherit;
+  text-align: left;
+}
+.agent__job-row:hover {
+  background: var(--bg-control-hover);
+}
+.agent__job--current .agent__job-row {
+  background: var(--bg-control);
+}
+.agent__job-ask {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent__job-state {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--s3) 1px calc(var(--s3) + 11px);
+  color: var(--text-tertiary);
+}
+.agent__job-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A job's state: lit only when it needs the operator; a ring while it sleeps. */
+.agent__job-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.agent__job-dot--you {
+  background: var(--accent);
+}
+.agent__job-dot--waiting {
+  border: 1px solid var(--text-tertiary);
+}
+.agent__job-dot--working {
+  background: var(--text-tertiary);
+  animation: agent-working 1.6s ease-in-out infinite;
+}

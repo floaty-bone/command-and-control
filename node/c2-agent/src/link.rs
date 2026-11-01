@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use c2_node::pb::{
-    AgentDecision, AgentEvent, AgentReport, AgentRequest, ClientMessage, ClientRole, EventType,
-    Hello, ServerMessage, Subscribe, client_message::Body, server_message::Body as Down,
+    AgentDecision, AgentEvent, AgentJobs, AgentReport, AgentRequest, ClientMessage, ClientRole,
+    EventType, Hello, ServerMessage, Subscribe, client_message::Body, server_message::Body as Down,
 };
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
@@ -158,9 +158,23 @@ impl Link {
 
     /// Tells the asker's clients one step of their conversation.
     pub async fn report(&self, event: AgentEvent) {
-        let body = Body::AgentReport(AgentReport { event: Some(event) });
+        let body = Body::AgentReport(AgentReport {
+            event: Some(event),
+            jobs: None,
+        });
         if let Err(why) = self.request(body).await {
             tracing::warn!(%why, "a report didn't reach the node");
+        }
+    }
+
+    /// Tells an asker's clients how their jobs stand.
+    pub async fn report_jobs(&self, jobs: AgentJobs) {
+        let body = Body::AgentReport(AgentReport {
+            event: None,
+            jobs: Some(jobs),
+        });
+        if let Err(why) = self.request(body).await {
+            tracing::warn!(%why, "the jobs didn't reach the node");
         }
     }
 }

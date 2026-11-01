@@ -91,6 +91,7 @@ fn order() -> Body {
         team_id: String::new(),
         start_time: None,
         complete_before: None,
+        leave_out: Vec::new(),
         assignee_id: "a1".into(),
         spec: Some(hold()),
     })

@@ -131,6 +131,28 @@ async fn an_order_to_a_team_is_split_by_the_node_and_says_who_was_left_out() {
         );
     }
 
+    // A member the order isn't for is left out, and the rest share it.
+    let before = orders(&node).await.len();
+    let (_, left) = node
+        .order(
+            Operator,
+            "asset-1/browser",
+            CreateTask {
+                leave_out: vec!["b".into()],
+                ..orbit()
+            },
+        )
+        .await
+        .unwrap();
+    let whys: Vec<_> = left
+        .iter()
+        .map(|l| (l.asset_id.as_str(), l.why.as_str()))
+        .collect();
+    assert!(whys.contains(&("b", "Left out of this order")));
+    assert!(whys.contains(&("low", "Battery 10%: returning to base only")));
+    let new: Vec<_> = orders(&node).await.into_iter().skip(before).collect();
+    assert!(new.iter().all(|t| t.assignee_id != "b"));
+
     // No one able: refused, saying why for each.
     node.apply(Operator, "asset-1/browser", publish(team(&["low"])))
         .await
