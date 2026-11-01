@@ -104,7 +104,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | ---- | ---- | ------ | ------ |
 | 1 | The node judges orders | ✅ | `483bc44` |
 | 2 | `c2-agent`, looking only | ✅ | `89f31ae` |
-| 3 | Orders, approved as a plan | ✅ change by change; map preview to do | |
+| 3 | Orders, approved as a plan | ✅ change by change; map preview to do | `72ba7a8` |
 | 4 | Outcomes over time | | |
 | 5 | Mission command | | |
 | 6 | Qualifying models | | |
