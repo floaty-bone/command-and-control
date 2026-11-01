@@ -104,12 +104,12 @@ reviewed before it is built. See [REWORK_PLAN.md](./plans/REWORK_PLAN.md).
 | - | ---- | ------ | ------ |
 | 1 | Orders for later, properly (item 8 step 5) | ✅ | `78dc0a3` |
 | 1b | Orders for later, a normal scheduler: the clock button opens Now/Later, a dd/mm/yyyy date, a 24 h time and an end; one line per order for later | ✅ | `4c20cbd` |
-| 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | ✅ | |
-| 3 | Mission command's open decisions (item 9 step 5) | ✅ | |
-| 4 | An order's own history (item 8 step 2) | ✅ | |
-| 5 | Rules that name who responds, and remember across a restart (item 8 step 6) | ✅ | |
-| 6 | A long job's context (item 9 step 4) | ✅ | |
-| 7 | Small: delivery backoff; the layout persisting | ✅ | |
+| 2 | The agent's proposals on the map; Reject with a reason (item 9 step 3) | ✅ | `6b60761` |
+| 3 | Mission command's open decisions (item 9 step 5) | ✅ | `687d240` |
+| 4 | An order's own history (item 8 step 2) | ✅ | `01d4ddb` |
+| 5 | Rules that name who responds, and remember across a restart (item 8 step 6) | ✅ | `9bfe231` |
+| 6 | A long job's context (item 9 step 4) | ✅ | `d8ec510` |
+| 7 | Small: delivery backoff; the layout persisting | ✅ | `b7fc758` |
 
 ---
 
