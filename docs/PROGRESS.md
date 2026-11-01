@@ -106,7 +106,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | 2 | `c2-agent`, looking only | ✅ | `89f31ae` |
 | 3 | Orders, approved as a plan | ✅ change by change; map preview to do | `72ba7a8` |
 | 4 | Outcomes over time | ✅ | `13230b7` |
-| 5 | Mission command | ✅ | |
+| 5 | Mission command | ✅ | `06ddeba` |
 | 6 | Qualifying models | | |
 
 ---
