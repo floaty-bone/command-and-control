@@ -69,6 +69,8 @@ enum TaskLogKind {
   // Moved to a new status: reported by the agent, or ended by the node or an operator.
   TASK_LOG_KIND_STATUS = 4;
   TASK_LOG_KIND_CANCEL_REQUESTED = 5;
+  // Moved to new times before it started. The detail says from and to, as UTC times.
+  TASK_LOG_KIND_RESCHEDULED = 6;
 }
 
 // What the order is. One message per order type, so each carries exactly what it needs.

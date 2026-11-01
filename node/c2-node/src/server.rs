@@ -430,6 +430,10 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         })],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
+                    Body::RescheduleTask(r) => match node.reschedule(role, &owner, r).await {
+                        Ok(id) => vec![accept(msg.request_id, id)],
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
                     Body::AgentSteer(s) if role == ClientRole::Operator => match node.steer_agent(&owner, s) {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],

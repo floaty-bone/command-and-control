@@ -1,0 +1,77 @@
+/* When an order starts and ends: a small popover in the menus' look. Each row is a label, a field and
+   what the field understood, 11px throughout; the quick fills sit under their field, quiet. */
+.when-pop {
+  position: fixed;
+  z-index: 100;
+  width: 420px;
+  padding: 6px 8px 6px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
+  font-size: 11px;
+  color: var(--text-value);
+}
+.when-pop__row {
+  display: grid;
+  grid-template-columns: 32px 140px 1fr;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+}
+.when-pop__label {
+  color: var(--text-secondary);
+}
+.field.when-pop__field {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.field.when-pop__field:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.field.when-pop__field[aria-invalid='true'] {
+  border-color: var(--caution);
+}
+/* What it understood: the time in full, quiet; why it can't, in the caution colour. */
+.when-pop__reading {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.when-pop__reading--bad {
+  color: var(--caution);
+}
+.when-pop__quick {
+  display: flex;
+  gap: 2px;
+  margin: 1px 0 4px 40px;
+}
+.when-pop__chip {
+  height: 16px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 10.5px;
+}
+.when-pop__chip:hover {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+.when-pop__foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 5px;
+  border-top: 1px solid var(--separator);
+}
+.when-pop__hint {
+  flex: 1;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}

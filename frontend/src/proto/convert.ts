@@ -598,6 +598,7 @@ const LOG_KIND: Partial<Record<TaskLogKind, TaskLogEntry['kind']>> = {
   [TaskLogKind.DELIVERED]: 'delivered',
   [TaskLogKind.STATUS]: 'status',
   [TaskLogKind.CANCEL_REQUESTED]: 'cancelRequested',
+  [TaskLogKind.RESCHEDULED]: 'rescheduled',
 }
 
 // --- Alerts ------------------------------------------------------------------------------------

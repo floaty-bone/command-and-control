@@ -19,12 +19,13 @@ const OUTCOME: ReadonlySet<TaskStatus> = new Set(['complete', 'failed', 'rejecte
 const WARN: ReadonlySet<TaskStatus> = new Set(['failed', 'rejected'])
 
 /** Whether a history entry is news for the asset's activity: how an order ended, or someone asking it to stop. */
-const isNews = (e: TaskLogEntry) => e.kind === 'cancelRequested' || (e.kind === 'status' && !!e.status && OUTCOME.has(e.status))
+const isNews = (e: TaskLogEntry) =>
+  e.kind === 'cancelRequested' || e.kind === 'rescheduled' || (e.kind === 'status' && !!e.status && OUTCOME.has(e.status))
 
 /**
  * Each asset's recent activity, newest first: how its orders ended (done, failed, rejected, cancelled),
- * who asked one to stop, and the alerts raised and cleared on it, as Palantir's action log lists an
- * object's history. Orders' entries come from their history, which the node that owns each order
+ * who asked one to stop, who moved one for later, and the alerts raised and cleared on it, as
+ * Palantir's action log lists an object's history. Orders' entries come from their history, which the node that owns each order
  * keeps, so they carry their own times and who acted, and read the same on every operator's screen.
  */
 export function useActivity(tasks: Task[], alerts: Alert[]): (assetId: string) => ActivityEvent[] {

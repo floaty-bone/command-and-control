@@ -1,5 +1,6 @@
+import { timeText } from '../data/when'
 import type { Asset } from '../data/assets'
-import { countdown, isActive, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
+import { isActive, isScheduled, leftText, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
 import type { TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
 import type { MenuTarget } from '../lib/menus'
@@ -57,14 +58,16 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
   const callsign = (t: Task) => assets.find((a) => a.id === t.assetId)?.callsign ?? '—'
   const teamName = (o: TeamOrder) => teams.find((t) => t.id === o.teamId)?.name ?? 'Team'
   const status = (t: Task) => (t.error ? t.error.message : statusLabel(t))
-  const statusOf = (r: Row) => ('task' in r ? status(r.task) : (r.order.why ?? TASK_STATUS_LABEL[r.order.status]))
+  // An order for later says when it starts, as a time: the countdown is the next column's.
+  const statusOf = (r: Row) =>
+    later(r) ? `Starts ${timeText(startAt(r), time)}` : 'task' in r ? status(r.task) : (r.order.why ?? TASK_STATUS_LABEL[r.order.status])
   const stateOf = (r: Row) => ('task' in r ? r.task.status : r.order.status)
   const nameOf = (r: Row) => ('task' in r ? r.task.name : r.order.shares[0].name)
   const whoOfRow = (r: Row) => whoOf('task' in r ? r.task.by : r.order.by)
   const typeOf = (r: Row) => ('task' in r ? r.task.spec.type : r.order.type)
   const assigned = (r: Row) => ('task' in r ? callsign(r.task) : teamName(r.order))
   const live = (r: Row) => isActive({ status: stateOf(r) } as Task)
-  const later = (r: Row) => stateOf(r) === 'scheduled'
+  const later = (r: Row) => ('task' in r ? isScheduled(r.task, time) : r.order.shares.some((t) => isScheduled(t, time)))
   const startAt = (r: Row) => ('task' in r ? r.task : r.order.shares[0]).startAt ?? 0
   const selected = (r: Row) => ('task' in r ? r.task.assetId === selectedId : r.order.teamId === selectedId)
   const remaining = (r: Row) => ('task' in r ? r.task.remainingM : null)
@@ -98,7 +101,7 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
       cell: (r) => {
         // An order for later counts down to its start, and can be stopped before it.
         if (later(r)) {
-          if (!selected(r)) return `in ${countdown(startAt(r) - time)}`
+          if (!selected(r)) return leftText(startAt(r) - time)
           return (
             <button
               className="btn table__action"
@@ -149,7 +152,7 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
       columns={columns}
       groups={[
         { key: 'scheduled', label: 'Scheduled', rows: rows.filter(later).sort((a, b) => startAt(a) - startAt(b)) },
-        { key: 'active', label: 'Active', rows: rows.filter(live).sort(byNewest) },
+        { key: 'active', label: 'Active', rows: rows.filter((r) => live(r) && !later(r)).sort(byNewest) },
         { key: 'recent', label: 'Recent', rows: rows.filter((r) => !live(r) && !later(r)).sort(byNewest).slice(0, HISTORY) },
       ]}
       rowKey={idOf}

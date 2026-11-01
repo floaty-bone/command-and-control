@@ -216,12 +216,14 @@ fn briefing(p: &Picture, now: i64) -> String {
         .iter()
         .filter(|e| picture::disposition(e) == "hostile")
         .count();
+    // The time, for orders given for later: the model has no clock of its own.
     let mut out = vec![format!(
-        "{} assets ({offline} offline), {} tracks ({hostile} hostile), {} zones, {} teams.",
+        "{} assets ({offline} offline), {} tracks ({hostile} hostile), {} zones, {} teams. Now {}.",
         assets.len(),
         tracks.len(),
         p.of(Template::Geo).len(),
-        p.of(Template::Team).len()
+        p.of(Template::Team).len(),
+        c2_node::tasks::utc_minute(now)
     )];
     let problems: Vec<String> = assets
         .iter()

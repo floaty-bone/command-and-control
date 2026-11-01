@@ -152,7 +152,10 @@ have; then orbits AO's centre at 204 s a lap, the two drawing from 126° to 180�
 Chrome: HAWK (BRAVO-2, GOLF-7, DELTA-4) told to search AO leaves DELTA-4 out ("Can't search"), the panel shows
 "Strip 1 of 2 · Executing" and "Strip 2 of 2", and the Tasks table shows the team's row over its two shares.
 
-### Step 5 — Orders for later (T14) ✅
+### Step 5 — Orders for later (T14) ✅ (redone 2026-11-01: see [REWORK_PLAN.md](./REWORK_PLAN.md) section 2)
+
+*The first build, below, offered only offsets up to an hour and moved an order by stopping it and giving it
+again. It was redone with exact times, in-place moves and a time field; this section is kept as it was built.*
 
 - An order can be given a start time ("at 14:30", "in 10 min") and an end time. Until it starts, it waits on the
   node as *Scheduled*, then goes out as an ordinary order, through step 1's delivery.

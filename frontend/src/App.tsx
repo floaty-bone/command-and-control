@@ -32,7 +32,9 @@ import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HI
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
-import { isActive, isScheduled, lastFailure, NOW, orbitRadiusOf, TASK_DEFS, taskFor, whenLabel, type Task, type TaskSpec, type TaskType, type When } from './data/tasks'
+import { isActive, isScheduled, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type Task, type TaskSpec, type TaskType } from './data/tasks'
+import { endAt, endField, NOW, startAt, startField, whenLabel, type When } from './data/when'
+import WhenPopover from './components/WhenPopover'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
@@ -74,6 +76,9 @@ export default function App() {
   const [queries, setQueries] = useState<Partial<Record<RailTab, string>>>({})
   // The open right-click menu, and the last rename or delete it asked of a zone panel.
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  // Where the last menu opened: its items are made before it opens, so a pick that opens something
+  // where the menu was (Change Time…) reads it from here.
+  const menuAt = useRef({ x: 0, y: 0 })
   // The asset or track under the pointer, for the hover card.
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null)
   const [zoneIntent, setZoneIntent] = useState<{ id: string; type: 'rename' | 'delete'; n: number } | null>(null)
@@ -95,12 +100,15 @@ export default function App() {
   )
   // When the next order goes: now, or later and for how long. The order given next takes it, and it goes back to now.
   const [when, setWhen] = useState<When>(NOW)
+  // Its times on the node's clock: a start (none for now) and an end (none until done).
   const timing = useCallback(
     (w: When) => {
-      const at = (s: number) => timestampFromMs(Math.round((time + s) * 1000))
+      const at = (s: number) => timestampFromMs(Math.round(s * 1000))
+      const start = startAt(w.start, time)
+      const end = endAt(w.end, start ?? time)
       return {
-        ...(w.startIn ? { startTime: at(w.startIn) } : {}),
-        ...(w.runFor ? { completeBefore: at(w.startIn + w.runFor) } : {}),
+        ...(start !== null ? { startTime: at(start) } : {}),
+        ...(end !== null ? { completeBefore: at(end) } : {}),
       }
     },
     [time],
@@ -443,15 +451,12 @@ export default function App() {
   }
   const resumeAsset = (id: string) => act({ case: 'resumeMission', value: { entityId: id } })
   const cancelTask = (id: string) => act({ case: 'cancelTask', value: { taskId: id } })
-  // Changing when an order for later starts: stopped, and given again for the new time, as the same share of the same team order.
-  const reschedule = (task: Task, startIn: number) => {
-    cancelTask(task.id)
-    const runFor = task.endAt && task.startAt ? task.endAt - task.startAt : 0
-    act({
-      case: 'createTask',
-      value: { assigneeId: task.assetId, spec: { spec: specToProto(task.spec) }, parentTaskId: task.parentId ?? '', teamId: task.teamId ?? '', ...timing({ startIn, runFor }) },
-    })
-  }
+  // Moving an order for later, in place on its node: it keeps its number, and its history says who moved it.
+  // Naming a team's order moves every share of it.
+  const reschedule = (id: string, w: When) => act({ case: 'rescheduleTask', value: { taskId: id, ...timing(w) } })
+  const startNow = (task: Task) => reschedule(task.id, { start: null, end: task.endAt ? { at: task.endAt } : null })
+  // The When popover on an order already given, opened where its menu was.
+  const [retiming, setRetiming] = useState<{ id: string; startAt?: number; endAt?: number; x: number; y: number } | null>(null)
   const menuActions: MenuActions = {
     show: (id) => {
       setTasking(null)
@@ -476,7 +481,8 @@ export default function App() {
     setTeam,
     newTeam,
     cancelTask,
-    reschedule,
+    startNow,
+    retime: (task) => setRetiming({ id: task.id, startAt: task.startAt, endAt: task.endAt, ...menuAt.current }),
     renameTeam: (id) => askZone(id, 'rename'),
     disbandTeam: (id) => askZone(id, 'delete'),
     drawZone: (shape) => {
@@ -502,6 +508,7 @@ export default function App() {
         setTasking(null)
         setSelectedId(subjectId)
       }
+      menuAt.current = { x, y }
       setMenu({ x, y, items })
     }
     if (target.type === 'track') {
@@ -642,6 +649,7 @@ export default function App() {
               tasking && (
                 <PickPrompt
                   when={when}
+                  now={time}
                   type={tasking.type}
                   callsign={assets.find((a) => a.id === tasking.assetId)?.callsign ?? teams.find((t) => t.id === tasking.assetId)?.name}
                 />
@@ -726,6 +734,7 @@ export default function App() {
               onStop={() => stopAsset(selectedTeam.id)}
               when={when}
               onWhen={setWhen}
+              onReschedule={reschedule}
               intent={zoneIntent?.id === selectedTeam.id ? zoneIntent : null}
             />
           ) : selectedZone ? (
@@ -777,6 +786,10 @@ export default function App() {
               onResume={() => selectedId && resumeAsset(selectedId)}
               when={when}
               onWhen={setWhen}
+              scheduled={tasks.filter((t) => t.assetId === selectedId && isScheduled(t, time))}
+              onReschedule={reschedule}
+              onStartNow={startNow}
+              onCancelTask={cancelTask}
               samples={(selected && telemetry.get(selected.id)) ?? NO_SAMPLES}
               zones={zones}
               tracks={tracks}
@@ -796,8 +809,28 @@ export default function App() {
         <ResizeHandle side="right" width={right.width} onChange={right.setWidth} onToggle={right.toggle} />
       </main>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
+      {retiming && (
+        <WhenPopover
+          x={retiming.x}
+          y={retiming.y}
+          start={startField(retiming.startAt, time)}
+          end={endField(retiming.endAt, time)}
+          now={time}
+          verb="Move"
+          onSet={(w) => reschedule(retiming.id, w)}
+          onClose={() => setRetiming(null)}
+        />
+      )}
       {hover && !menu && hoverAsset && (
-        <HoverCard asset={hoverAsset} task={taskFor(tasks, hoverAsset.id)} track={null} time={time} x={hover.x} y={hover.y} />
+        <HoverCard
+          asset={hoverAsset}
+          task={taskFor(tasks, hoverAsset.id)}
+          next={tasks.filter((t) => t.assetId === hoverAsset.id && isScheduled(t, time)).sort((a, b) => (a.startAt ?? 0) - (b.startAt ?? 0))[0] ?? null}
+          track={null}
+          time={time}
+          x={hover.x}
+          y={hover.y}
+        />
       )}
       {hover && !menu && hoverTrack && (
         <HoverCard asset={null} task={null} track={hoverTrack} time={time} x={hover.x} y={hover.y} />
@@ -807,11 +840,13 @@ export default function App() {
 }
 
 /** What the operator is picking on the map, with the asset's name the bright part: "Click the track CHARLIE-3 should engage". */
-function PickPrompt({ type, callsign, when }: { type: TaskType; callsign: string | undefined; when: When }) {
+function PickPrompt({ type, callsign, when, now }: { type: TaskType; callsign: string | undefined; when: When; now: number }) {
   const name = <strong>{callsign ?? 'the asset'}</strong>
   const target = TASK_DEFS[type].target
   // An order for later says so, so the click isn't mistaken for one that goes now.
-  const later = when.startIn || when.runFor ? <> · {whenLabel(when)}</> : null
+  // "Starts 14:30", "In 15 min", "Now · 45 min".
+  const label = whenLabel(when, now)
+  const later = when.start || when.end ? <> · {when.start && 'at' in when.start ? `Starts ${label}` : label}</> : null
   if (target === 'track') return <>Click the track {name} should {type === 'engage' ? 'engage' : 'investigate'}{later}</>
   if (target === 'zone') return <>Click the zone {name} should search{later}</>
   return <>Click where {name} {TASK_DEFS[type].ask ?? 'should go'}{later}</>

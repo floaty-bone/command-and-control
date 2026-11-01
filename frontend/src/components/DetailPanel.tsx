@@ -6,7 +6,9 @@ import { ago, type Track } from '../data/tracks'
 import { contains, type Zone } from '../data/zones'
 import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType, type When } from '../data/tasks'
+import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
+import type { When } from '../data/when'
+import ScheduledOrder from './ScheduledOrder'
 import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
 import { InspectorHead, Prop, RowButton, Section, Tool } from './Inspector'
@@ -49,6 +51,11 @@ interface Props {
   /** When the next order goes. */
   when: When
   onWhen: (w: When) => void
+  /** Its orders for later, soonest first, each moved, started or stopped before it starts. */
+  scheduled: Task[]
+  onReschedule: (taskId: string, w: When) => void
+  onStartNow: (task: Task) => void
+  onCancelTask: (taskId: string) => void
 }
 
 /** How far around it a track counts as near, in metres. */
@@ -63,6 +70,7 @@ const NEAR_M = 1000
 export default function DetailPanel(props: Props) {
   const { asset, time, task, failure, picking, onOrder, onStop, onCancel, onResume } = props
   const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage, when, onWhen } = props
+  const { scheduled, onReschedule, onStartNow, onCancelTask } = props
   if (!asset) {
     return (
       <aside className="inspector">
@@ -114,7 +122,7 @@ export default function DetailPanel(props: Props) {
 
           {/* What it can be told to do comes first. One from outside takes no orders. */}
           {!asset.source && (
-            <Section title={task ? 'Retask' : 'Orders'} tools={!ap?.contingency && <WhenTool when={when} onChange={onWhen} />}>
+            <Section title={task ? 'Retask' : 'Orders'} tools={!ap?.contingency && <WhenTool when={when} now={time} onChange={onWhen} />}>
               {ap?.contingency ? (
                 // Its flight controller has taken over and takes no orders: resuming is the only thing to do.
                 <Prop label="Autopilot" tone="warn">
@@ -166,6 +174,26 @@ export default function DetailPanel(props: Props) {
                   {task.note}
                 </Prop>
               )}
+            </Section>
+          )}
+          {/* What it will do later, each with when, to move, start now or stop before it starts. */}
+          {scheduled.length > 0 && (
+            <Section title="Scheduled">
+              {[...scheduled]
+                .sort((a, b) => (a.startAt ?? 0) - (b.startAt ?? 0))
+                .map((t) => (
+                  <ScheduledOrder
+                    key={t.id}
+                    name={t.name}
+                    what={[TASK_DEFS[t.spec.type].label, targetLabel(t.spec)].filter(Boolean).join(' · ')}
+                    startAt={t.startAt ?? time}
+                    endAt={t.endAt}
+                    now={time}
+                    onMove={(w) => onReschedule(t.id, w)}
+                    onStartNow={() => onStartNow(t)}
+                    onStop={() => onCancelTask(t.id)}
+                  />
+                ))}
             </Section>
           )}
           {/* With no live order, the last one that went wrong stays readable until something replaces it. */}

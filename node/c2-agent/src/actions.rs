@@ -27,6 +27,7 @@ pub struct Action {
 const ACTIONS: &[&str] = &[
     "give_order",
     "stop_order",
+    "reschedule_order",
     "create_zone",
     "change_zone",
     "delete_zone",
@@ -61,8 +62,21 @@ pub fn specs() -> Vec<ToolSpec> {
                 "lat": {"type": "number"}, "lon": {"type": "number"},
                 "radius_m": {"type": "number", "description": "For an orbit; its own default if left out."},
                 "start_in_minutes": {"type": "number"},
-                "for_minutes": {"type": "number", "description": "When it ends if it hasn't by itself."}
+                "start_at": s("An exact start in UTC, as 2026-11-02T06:00Z, instead of start_in_minutes. At most 7 days ahead."),
+                "for_minutes": {"type": "number", "description": "When it ends if it hasn't by itself, counted from its start."},
+                "end_at": s("An exact end in UTC, as 2026-11-02T08:00Z, instead of for_minutes.")
             }, "required": ["to", "order"]}),
+        },
+        ToolSpec {
+            name: "reschedule_order",
+            description: "Move an order for later (an asset's, a team's, or one by its number) to a new start, and end, before it starts. It keeps its number. A start of now starts it at once.",
+            schema: json!({"type": "object", "properties": {
+                "of": s("The asset, team or order number."),
+                "start_in_minutes": {"type": "number", "description": "0 for now."},
+                "start_at": s("An exact start in UTC, as 2026-11-02T06:00Z."),
+                "for_minutes": {"type": "number", "description": "How long it runs from its start; leave out to run until done."},
+                "end_at": s("An exact end in UTC.")
+            }, "required": ["of"]}),
         },
         ToolSpec {
             name: "stop_order",
@@ -175,6 +189,7 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
     match tool {
         "give_order" => give_order(p, input),
         "stop_order" => stop_order(p, &text("of")),
+        "reschedule_order" => reschedule_order(p, input),
         "create_zone" => {
             let zone_name = text("name").to_uppercase();
             if zone_name.is_empty() {
@@ -657,22 +672,13 @@ fn give_order(p: &Picture, input: &Value) -> Result<Action, String> {
         }
         other => return Err(format!("No order called {other}")),
     };
-    let now = now_ms();
-    let start = input["start_in_minutes"].as_f64().filter(|m| *m > 0.0);
-    let run = input["for_minutes"].as_f64().filter(|m| *m > 0.0);
-    let at = |minutes: f64| c2_node::tasks::timestamp(now + (minutes * 60_000.0) as i64);
-    let mut when = String::new();
-    if let Some(s) = start {
-        when.push_str(&format!(", starting in {s:.0} min"));
-    }
-    if let Some(r) = run {
-        when.push_str(&format!(", for {r:.0} min"));
-    }
+    let (start, end) = times(input, now_ms())?;
+    let when = when_text(start, end, now_ms());
     let order = CreateTask {
         assignee_id: who.entity_id.clone(),
         spec: Some(TaskSpec { spec: Some(spec) }),
-        start_time: start.map(at),
-        complete_before: run.map(|r| at(start.unwrap_or(0.0) + r)),
+        start_time: start.map(c2_node::tasks::timestamp),
+        complete_before: end.map(c2_node::tasks::timestamp),
         ..Default::default()
     };
     let whose = if template(who) == Template::Team {
@@ -683,6 +689,138 @@ fn give_order(p: &Picture, input: &Value) -> Result<Action, String> {
     Ok(Action {
         summary: format!("{whose}: {what}{when}"),
         requests: vec![Body::CreateTask(order)],
+    })
+}
+
+/// An order's start and end as the model gave them, in ms: minutes from now or exact UTC times, the
+/// end counted from the start. `None` is now, or until done.
+fn times(input: &Value, now: i64) -> Result<(Option<i64>, Option<i64>), String> {
+    let exact = |k: &str| -> Result<Option<i64>, String> {
+        match input[k].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            None => Ok(None),
+            Some(s) => parse_utc(s)
+                .map(Some)
+                .ok_or(format!("{k} isn't a time: write it as 2026-11-02T06:00Z")),
+        }
+    };
+    let start = match exact("start_at")? {
+        Some(t) if t <= now => return Err("start_at is in the past".into()),
+        Some(t) => Some(t),
+        None => input["start_in_minutes"]
+            .as_f64()
+            .filter(|m| *m > 0.0)
+            .map(|m| now + (m * 60_000.0) as i64),
+    };
+    let from = start.unwrap_or(now);
+    let end = match exact("end_at")? {
+        Some(t) if t <= from => return Err("end_at is before the start".into()),
+        Some(t) => Some(t),
+        None => input["for_minutes"]
+            .as_f64()
+            .filter(|m| *m > 0.0)
+            .map(|m| from + (m * 60_000.0) as i64),
+    };
+    Ok((start, end))
+}
+
+/// ", starting 2026-11-02T06:00Z (in 15 h 12 min), until 2026-11-02T08:00Z", for a summary.
+fn when_text(start: Option<i64>, end: Option<i64>, now: i64) -> String {
+    let utc = c2_node::tasks::utc_minute;
+    let mut when = String::new();
+    if let Some(s) = start {
+        let left = crate::picture::duration(((s - now) / 1000) as f64);
+        when.push_str(&format!(", starting {} (in {left})", utc(s)));
+    }
+    if let Some(e) = end {
+        when.push_str(&format!(", until {}", utc(e)));
+    }
+    when
+}
+
+/// "2026-11-02T06:00Z", with seconds or not, or an offset ("+01:00") in place of Z: ms since the epoch.
+pub fn parse_utc(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let (date, rest) = s.split_once(['T', ' '])?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, mo, day) = (d.next()??, d.next()??, d.next()??);
+    let (clock, offset_min) = if let Some(c) = rest.strip_suffix(['Z', 'z']) {
+        (c, 0)
+    } else {
+        let at = rest.rfind(['+', '-'])?;
+        let (c, off) = rest.split_at(at);
+        let sign = if off.starts_with('-') { -1 } else { 1 };
+        let (oh, om) = off[1..].split_once(':').unwrap_or((&off[1..], "0"));
+        (
+            c,
+            sign * (oh.parse::<i64>().ok()? * 60 + om.parse::<i64>().ok()?),
+        )
+    };
+    let mut t = clock.split(':').map(|x| x.parse::<i64>().ok());
+    let (h, mi) = (t.next()??, t.next()??);
+    let sec = t.next().flatten().unwrap_or(0);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&day) || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    // A civil date to days since 1970-01-01 (Howard Hinnant's algorithm).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 86_400 + h * 3_600 + mi * 60 + sec) - offset_min * 60) * 1_000)
+}
+
+/// Moves an order for later: an asset's next one, a team's, or one by its number.
+fn reschedule_order(p: &Picture, input: &Value) -> Result<Action, String> {
+    let key = input["of"].as_str().unwrap_or_default().trim();
+    let not_started = |t: &&c2_node::pb::Task| t.status() == c2_node::pb::TaskStatus::Scheduled;
+    let (id, what) = match p.find(key) {
+        Some(Found::Order(t)) if not_started(&t) => (t.task_id.clone(), t.name.clone()),
+        Some(Found::Order(t)) => {
+            return Err(format!(
+                "{} has started: stop it or give a new order",
+                t.name
+            ));
+        }
+        Some(Found::Entity(e)) if template(e) == Template::Team => {
+            let share = p
+                .tasks
+                .values()
+                .filter(|t| t.team_id == e.entity_id)
+                .find(not_started)
+                .ok_or(format!("{} has no order for later", name(e)))?;
+            (
+                share.parent_task_id.clone(),
+                format!("Team {}'s order", name(e)),
+            )
+        }
+        Some(Found::Entity(e)) => {
+            let next = p
+                .tasks
+                .values()
+                .filter(|t| t.assignee_id == e.entity_id)
+                .filter(not_started)
+                .min_by_key(|t| t.start_time.as_ref().map(c2_node::tasks::ms))
+                .ok_or(format!("{} has no order for later", name(e)))?;
+            (next.task_id.clone(), format!("{}'s {}", name(e), next.name))
+        }
+        None => return Err(format!("Nothing called {key}")),
+    };
+    let now = now_ms();
+    let (start, end) = times(input, now)?;
+    let when = match start {
+        None => format!(", starting now{}", when_text(None, end, now)),
+        Some(_) => when_text(start, end, now),
+    };
+    Ok(Action {
+        summary: format!("Move {what}{when}"),
+        requests: vec![Body::RescheduleTask(c2_node::pb::RescheduleTask {
+            task_id: id,
+            start_time: start.map(c2_node::tasks::timestamp),
+            complete_before: end.map(c2_node::tasks::timestamp),
+        })],
     })
 }
 
@@ -943,7 +1081,12 @@ mod tests {
             &json!({"to": "bravo-2", "order": "orbit", "target": "TRK-003", "for_minutes": 10}),
         )
         .unwrap();
-        assert_eq!(a.summary, "BRAVO-2: Orbit TRK-003 at 600 m, for 10 min");
+        assert!(
+            a.summary
+                .starts_with("BRAVO-2: Orbit TRK-003 at 600 m, until "),
+            "{}",
+            a.summary
+        );
         let Body::CreateTask(c) = &a.requests[0] else {
             panic!("not an order")
         };
@@ -963,6 +1106,98 @@ mod tests {
                 &json!({"to": "NOBODY", "order": "hold"})
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn an_exact_time_in_utc_reads_with_or_without_seconds_or_an_offset() {
+        let t = 1_793_599_200_000; // 2026-11-02T06:00Z
+        assert_eq!(parse_utc("2026-11-02T06:00Z"), Some(t));
+        assert_eq!(parse_utc("2026-11-02T06:00:30Z"), Some(t + 30_000));
+        assert_eq!(parse_utc("2026-11-02 07:00+01:00"), Some(t));
+        assert_eq!(parse_utc("2024-02-29T23:59Z"), Some(1_709_251_140_000));
+        assert_eq!(parse_utc("2026-13-02T06:00Z"), None);
+        assert_eq!(parse_utc("tomorrow"), None);
+    }
+
+    #[test]
+    fn an_order_for_later_at_an_exact_time_and_a_move_of_a_teams_order() {
+        let mut p = picture();
+        let now = now_ms();
+        let start = c2_node::tasks::utc_minute(now + 3_600_000 + 60_000);
+        let a = prepare(
+            &p,
+            "give_order",
+            &json!({"to": "BRAVO-2", "order": "hold", "start_at": start, "for_minutes": 30}),
+        )
+        .unwrap();
+        let Body::CreateTask(c) = &a.requests[0] else {
+            panic!("not an order")
+        };
+        let s = c2_node::tasks::ms(c.start_time.as_ref().unwrap());
+        assert_eq!(c2_node::tasks::utc_minute(s), start);
+        assert_eq!(
+            c2_node::tasks::ms(c.complete_before.as_ref().unwrap()),
+            s + 1_800_000
+        );
+        assert!(
+            a.summary.contains(&format!("starting {start} (in 1 h 0")),
+            "{}",
+            a.summary
+        );
+        let past = prepare(
+            &p,
+            "give_order",
+            &json!({"to": "BRAVO-2", "order": "hold", "start_at": "2020-01-01T00:00Z"}),
+        );
+        assert_eq!(past.err().as_deref(), Some("start_at is in the past"));
+
+        // A team with an order for later: moving the team moves the team's order.
+        p.entities.insert(
+            "hawk".into(),
+            Entity {
+                team: Some(Team {
+                    member_ids: vec!["a2".into()],
+                }),
+                ..base("hawk", Template::Team, "HAWK")
+            },
+        );
+        p.tasks.insert(
+            "s1".into(),
+            c2_node::pb::Task {
+                task_id: "s1".into(),
+                name: "TASK-007".into(),
+                assignee_id: "a2".into(),
+                team_id: "hawk".into(),
+                parent_task_id: "team-ops-1-1".into(),
+                status: c2_node::pb::TaskStatus::Scheduled as i32,
+                ..Default::default()
+            },
+        );
+        let moved = prepare(
+            &p,
+            "reschedule_order",
+            &json!({"of": "HAWK", "start_in_minutes": 0}),
+        )
+        .unwrap();
+        assert_eq!(moved.summary, "Move Team HAWK's order, starting now");
+        let Body::RescheduleTask(r) = &moved.requests[0] else {
+            panic!("not a move")
+        };
+        assert_eq!(r.task_id, "team-ops-1-1");
+        assert!(r.start_time.is_none());
+        let asset = prepare(
+            &p,
+            "reschedule_order",
+            &json!({"of": "BRAVO-2", "start_at": start}),
+        )
+        .unwrap();
+        assert!(
+            asset
+                .summary
+                .starts_with("Move BRAVO-2's TASK-007, starting "),
+            "{}",
+            asset.summary
         );
     }
 }

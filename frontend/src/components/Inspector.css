@@ -604,3 +604,23 @@
 .rule:hover .rule__remove {
   opacity: 1;
 }
+
+/* A time in a panel that moves when clicked: the value's own text, framed by a hairline when pointed at,
+   as the zone's name edits in place. Its countdown follows, quiet. */
+.prop-time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  height: 18px;
+  margin-left: -5px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-value);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.prop-time:hover {
+  border-color: var(--separator);
+}

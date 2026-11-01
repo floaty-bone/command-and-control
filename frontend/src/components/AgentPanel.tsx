@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AgentEventKind, AgentJobState, type AgentJob, type AgentMode } from '../gen/c2/v1alpha/api_pb'
+import { localTimes } from '../data/when'
 import { MODES, type AgentLine, type AgentState } from '../lib/useAgent'
 import Select from './Select'
 import './AgentPanel.css'
@@ -232,12 +233,14 @@ function Job({
   )
 }
 
-/** A model asked for plain text may still mark it up: bold and headings are dropped, lists kept. */
+/** A model asked for plain text may still mark it up: bold and headings are dropped, lists kept. UTC times read in the display's zone. */
 const plain = (text: string) =>
-  text
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/__(.+?)__/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
+  localTimes(
+    text
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/__(.+?)__/g, '$1')
+      .replace(/^#{1,6}\s+/gm, ''),
+  )
 
 /** Turns the picture's names in a text into links that select them. Longest names first, whole words only. */
 function linker(names: Map<string, string>, onSelect: (id: string) => void) {

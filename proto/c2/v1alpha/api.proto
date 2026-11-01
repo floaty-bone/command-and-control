@@ -39,6 +39,7 @@ message ClientMessage {
     AgentReport agent_report = 21;
     AgentDecide agent_decide = 22;
     AgentSteer agent_steer = 23;
+    RescheduleTask reschedule_task = 24;
   }
   // From the node's agent only: the operator it acts for ("<node>/<client>"), whose ask led to this
   // request. The node takes an agent's change only for an operator, and records it as both.
@@ -144,6 +145,17 @@ message CreateTask {
 // Ask the assignee to stop. It may accept or refuse, and answers through UpdateTask.
 message CancelTask {
   string task_id = 1;
+}
+
+// Moves an order for later to new times before it starts, keeping its number (REWORK_PLAN section 2). Carried out
+// by the node that holds the order; refused once it has started. Naming a team's order moves every share of it that
+// hasn't started.
+message RescheduleTask {
+  string task_id = 1;
+  // When it starts. Unset, or not ahead, it starts now. At most 7 days ahead.
+  google.protobuf.Timestamp start_time = 2;
+  // When it ends if it hasn't by itself; unset to run until done. After the start.
+  google.protobuf.Timestamp complete_before = 3;
 }
 
 // The agent's report of where a task has got to. Refused if its status_version isn't newer than

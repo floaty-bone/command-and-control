@@ -1,3 +1,4 @@
+import { localTimes } from './when'
 import { evaluate, type Alert } from './alerts'
 import { CONTINGENCY_ACTIVITY, isSilent, LOW_BATTERY, POWER_LABEL, stepAssets, type Asset } from './assets'
 import { vehicleOf } from '../vehicles'
@@ -188,7 +189,7 @@ export interface Task {
 
 /** One entry in an order's history. */
 export interface TaskLogEntry {
-  kind: 'created' | 'held' | 'delivered' | 'status' | 'cancelRequested'
+  kind: 'created' | 'held' | 'delivered' | 'status' | 'cancelRequested' | 'rescheduled'
   /** "<node>/<client>" for an operator or agent, a node id for a node acting itself. */
   by: string
   /** Simulation seconds. */
@@ -209,6 +210,8 @@ export function logText(e: TaskLogEntry): string {
   if (e.kind === 'held') return 'Held: its node out of reach'
   if (e.kind === 'delivered') return 'Delivered'
   if (e.kind === 'cancelRequested') return 'Stop asked'
+  // Its times, written in UTC by the node, read in the display's zone.
+  if (e.kind === 'rescheduled') return `Moved · ${localTimes(e.detail ?? '')}`
   const status = e.status ?? 'created'
   // An ended order's reason says more than "Failed"; a live one's note says why it carries on.
   if (e.detail && (status === 'failed' || status === 'rejected' || status === 'cancelled')) return e.detail
@@ -216,7 +219,8 @@ export function logText(e: TaskLogEntry): string {
 }
 
 /** Whether an entry is someone deciding: given, held, stopped or overruled by an operator, as against the asset's own steps. */
-export const isDecision = (e: TaskLogEntry) => e.kind === 'created' || e.kind === 'held' || e.kind === 'cancelRequested' || e.status === 'replaced'
+export const isDecision = (e: TaskLogEntry) =>
+  e.kind === 'created' || e.kind === 'held' || e.kind === 'cancelRequested' || e.kind === 'rescheduled' || e.status === 'replaced'
 
 export interface World {
   /** Simulation clock, in seconds since start. */
@@ -239,8 +243,11 @@ export interface World {
   alertsRaised: number
 }
 
-/** Waiting for its start time, on the asset's node: given, but not yet gone to the asset. */
-export const isScheduled = (t: Task) => t.status === 'scheduled'
+/**
+ * Not started yet: waiting for its start time on the asset's node, or held by an operator's node for an
+ * asset node out of reach while its start is still ahead. Either can be moved or stopped before it starts.
+ */
+export const isScheduled = (t: Task, now = Date.now() / 1000) => t.status === 'scheduled' || (!!t.pending && (t.startAt ?? 0) > now)
 
 /** Time to go, as a countdown: "4:05", "1:02:30". */
 export function countdown(s: number): string {
@@ -250,21 +257,11 @@ export function countdown(s: number): string {
   return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`
 }
 
-/** When an order goes, as chosen before giving it: seconds from now to its start, and how long it runs. 0 is now, and until done. */
-export interface When {
-  startIn: number
-  runFor: number
-}
-
-export const NOW: When = { startIn: 0, runFor: 0 }
-
-/** A whole number of minutes or hours: "5 min", "1 h". */
-export const span = (s: number) => (s < 3600 ? `${s / 60} min` : `${s / 3600} h`)
-
-/** When the next order goes, in a few words: "Now", or when it starts and for how long. */
-export function whenLabel(w: When): string {
-  const start = w.startIn ? `In ${span(w.startIn)}` : 'Now'
-  return w.runFor ? `${start} · ${span(w.runFor)}` : start
+/** Time to go, for a column: "4:05", "1:02:30", and past a day "2 d 3 h". */
+export function leftText(s: number): string {
+  if (s < 86400) return countdown(s)
+  const h = Math.floor(s / 3600)
+  return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} d`
 }
 
 export const isActive = (t: Task) => t.status === 'created' || t.status === 'sent' || t.status === 'wilco' || t.status === 'executing'
@@ -377,7 +374,7 @@ export const lastFailure = (tasks: Task[], assetId: string | null) =>
 
 /** The active task for an asset, if it has one. */
 export const taskFor = (tasks: Task[], assetId: string | null) =>
-  tasks.find((t) => t.assetId === assetId && isActive(t)) ?? null
+  tasks.find((t) => t.assetId === assetId && isActive(t) && !isScheduled(t)) ?? null
 
 /** What an order is aimed at, for reading in a panel: a place, "Base", or null for one with no target. */
 export function targetLabel(spec: TaskSpec): string | null {

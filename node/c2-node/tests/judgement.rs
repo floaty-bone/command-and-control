@@ -242,3 +242,85 @@ async fn the_node_serves_an_assets_problems_and_ignores_a_publishers() {
     assert_eq!(problems[0].level(), ProblemLevel::Caution);
     assert_eq!(problems[0].detail, "Low: 21% · 30 min left");
 }
+
+#[tokio::test]
+async fn an_order_for_later_moves_in_place_a_teams_shares_together_and_now_starts_it() {
+    use c2_node::pb::{RescheduleTask, TaskStatus};
+    use c2_node::tasks::{ms, timestamp};
+    let node = Node::new("asset-1");
+    for a in [asset("a", 0.01, 30.0, 90.0), asset("b", 0.02, 15.0, 90.0)] {
+        node.apply(Workload, "asset-1/sim", publish(a))
+            .await
+            .unwrap();
+    }
+    node.apply(Operator, "asset-1/browser", publish(team(&["a", "b"])))
+        .await
+        .unwrap();
+    let now = Node::now_ms();
+    let hour = 3_600_000;
+    let later = |start: i64| CreateTask {
+        start_time: Some(timestamp(start)),
+        ..orbit()
+    };
+
+    // More than 7 days ahead is refused, as an order and as a move.
+    let far = node
+        .order(Operator, "asset-1/browser", later(now + 8 * 24 * hour))
+        .await
+        .unwrap_err();
+    assert_eq!(far, "More than 7 days ahead");
+
+    let (team_order, _) = node
+        .order(Operator, "asset-1/browser", later(now + hour))
+        .await
+        .unwrap();
+    let before: Vec<Task> = orders(&node).await;
+    assert!(before.iter().all(|t| t.status() == TaskStatus::Scheduled));
+
+    // The team's order, named: both shares move, keeping their numbers.
+    let move_to = |id: &str, start: Option<i64>| RescheduleTask {
+        task_id: id.into(),
+        start_time: start.map(timestamp),
+        complete_before: None,
+    };
+    node.reschedule(
+        Operator,
+        "asset-1/browser",
+        move_to(&team_order, Some(now + 2 * hour)),
+    )
+    .await
+    .unwrap();
+    let after = orders(&node).await;
+    assert_eq!(after.len(), 2);
+    for t in &after {
+        assert_eq!(t.status(), TaskStatus::Scheduled);
+        assert_eq!(ms(t.start_time.as_ref().unwrap()), now + 2 * hour);
+        assert!(
+            before
+                .iter()
+                .any(|b| b.task_id == t.task_id && b.name == t.name)
+        );
+        assert_eq!(t.history.last().unwrap().by, "asset-1/browser");
+    }
+
+    // One share moved to now starts at once; moved again, it is refused.
+    let first = after[0].task_id.clone();
+    node.reschedule(Operator, "asset-1/browser", move_to(&first, None))
+        .await
+        .unwrap();
+    let started = orders(&node)
+        .await
+        .into_iter()
+        .find(|t| t.task_id == first)
+        .unwrap();
+    assert_eq!(started.status(), TaskStatus::Created);
+    let again = node
+        .reschedule(
+            Operator,
+            "asset-1/browser",
+            move_to(&first, Some(now + hour)),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(again, "It has started: stop it or give a new order");
+}

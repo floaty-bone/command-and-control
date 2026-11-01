@@ -3,7 +3,8 @@ import { kindLabel, type Asset } from '../data/assets'
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL } from '../data/disposition'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, type Task } from '../data/tasks'
+import { activity, targetLabel, TASK_DEFS, type Task } from '../data/tasks'
+import { timeText } from '../data/when'
 import { ago, flagsOf, isStale, type Track } from '../data/tracks'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import { PowerBar } from './Telemetry'
@@ -13,6 +14,8 @@ interface Props {
   /** The asset or track under the pointer, already looked up so the card reads the live values. */
   asset: Asset | null
   task: Task | null
+  /** Its next order for later, if it has one. */
+  next?: Task | null
   track: Track | null
   time: number
   /** Where the pointer was when the card opened, in window pixels. */
@@ -23,7 +26,7 @@ interface Props {
 const OFFSET = 12
 
 /** The few facts worth a glance, beside the pointer: no click, no panel. Never takes the pointer. */
-export default function HoverCard({ asset, task, track, time, x, y }: Props) {
+export default function HoverCard({ asset, task, next, track, time, x, y }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const at = useRef({ x, y })
 
@@ -64,6 +67,12 @@ export default function HoverCard({ asset, task, track, time, x, y }: Props) {
         <div className="hover-card__meta">
           {kindLabel(asset)} · {offline || asset.source ? HEALTH_LABEL[health] : activity(asset, task)}
         </div>
+        {/* What it will do next, and when: an order for later isn't visible on the map until it starts. */}
+        {next?.startAt && (
+          <div className="hover-card__meta">
+            {[TASK_DEFS[next.spec.type].label, targetLabel(next.spec)].filter(Boolean).join(' ')} at {timeText(next.startAt, time)}
+          </div>
+        )}
         {/* A speed we aren't being told is worse than none, so an offline asset shows no figures. */}
         {!offline && (
           <div className="mono hover-card__values">

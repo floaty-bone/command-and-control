@@ -19,7 +19,7 @@ was dropped or a real need is unmet. **Cut short** means the step was reduced to
 
 | Step | Verdict | What is missing, with the evidence |
 | ---- | ------- | ---------------------------------- |
-| 1 Orders wait for the link | Solid | The plan said resend "with backoff"; it resends every 2 s whatever the silence (`node.rs`, `spawn_delivery`). Minor. |
+| 1 Orders wait for the link | Partial | The plan said resend "with backoff"; it resends every 2 s whatever the silence (`node.rs`, `spawn_delivery`). Found later, while verifying section 2: an order whose answer was lost was given twice (fixed there). |
 | 2 Audit trail | Partial | The plan said "the asset panel's activity **and a selected task** show it" and "the Tasks table can be **filtered** by status, asset and who". Built: selecting a task selects its asset (`TaskPanel.tsx` `onSelect`); there is no view of one order's history. The asset's Activity is closed by default, merges all its orders, and gives only relative times ("2 min ago"), never the time something happened. Free-text search replaces the filters. An audit trail you can't read entry by entry, with times, isn't one yet. |
 | 3 Teams | Solid | — |
 | 4 Orders to a team | Solid | Moved into the node in item 9 step 1, verified again there. |
@@ -49,7 +49,7 @@ Steps 4 and 5 of item 7 aren't started, which is not the same as rushed.
 
 ### The order of the rework
 
-1. **Orders for later, properly** (item 8 step 5). Designed in full below.
+1. **Orders for later, properly** (item 8 step 5). Designed in full below. ✅
 2. **The agent's proposals on the map, and Reject with a reason** (item 9 step 3).
 3. **Mission command's open decisions** (item 9 step 5): limits the operator edits directly; whether *On its own*
    needs limits; the injection scenario as a check; how names from outside are bounded.
@@ -181,6 +181,65 @@ popover, in the panels' look (11px, hairlines, no shadow beyond the menu's own):
   number, history says moved); started when due; one set to end at a time ends then; one set for tomorrow 06:00
   shows the day; typed nonsense and a past time are refused with the reason, and nothing changes.
 - `npm run sim:team` with a team order scheduled at a time, moved, and both shares starting together.
+
+### As built ✅
+
+- **Node** (`tasks.rs`, `node.rs`): `RescheduleTask` moves an order that hasn't started (`Tasks::reschedule`): the
+  number stays, the version goes up, the delivery deadline moves with the start, and the history gets
+  `RESCHEDULED` with who and "From 2026-11-01T13:30Z, to 2026-11-01T14:00Z" (UTC, `utc_minute`, for any client to
+  read in its own zone). Refused once started ("It has started: stop it or give a new order"), more than 7 days
+  ahead (`MAX_AHEAD_MS`), or ending before it starts. A start of now starts it there and then, through the same
+  code as the node's sweep. It goes to the node that holds the order, as a stop does; an order an operator's node
+  holds for an asset node out of reach is moved there and arrives with its new time. `Node::reschedule` expands a
+  team's order into its shares. A new order more than 7 days ahead is refused once, before any split.
+- **Browser**: `data/when.ts` reads what is typed (the design's table: durations, times of day, days, dates, `Z`),
+  says what it understood or why not, and shows times as `14:30 (1330Z)`, with the day when it isn't today.
+  `WhenPopover` is the popover, used by the Orders header's clock tool, by the *Starts*/*Ends* rows, and by
+  *Change Time…*. The asset's panel has a **Scheduled** section, which it lacked (an order for later appeared
+  nowhere in its panel): each order with Start now and Stop, then *Starts* and *Ends* as times with the countdown,
+  each a click from the popover. The team's panel shows its order for later the same way, moving every share.
+  The Tasks table's Scheduled group reads `Starts 14:30 (1330Z)` with the countdown (days past 24 h); its menu
+  has Start Now, Change Time… and Stop. The history reads "Moved · From 14:30 (1330Z), to 15:00 (1400Z)". An
+  order held by an operator's node with its start ahead counts as scheduled. The agent panel shows the agent's
+  UTC times the same way.
+- **Agent**: `give_order` takes `start_at`/`end_at` (exact UTC) beside the minutes; `reschedule_order` moves an
+  asset's, a team's or a numbered order for later (reversible, so a job's mode and limits apply as to orders); a
+  scheduled order reads "starts 2026-11-02T06:00Z (in 15 h 12 min), ends …"; the briefing says the time.
+- **Changed from the design:** the map shows no asset labels to put a clock beside, so the asset's hover card
+  says what it will do next and when ("Hold at 15:11 (1411Z)").
+
+**Found while verifying, and fixed:**
+
+- **An order could be given twice** (item 8 step 1's delivery). An order sent straight to the asset's node
+  carried no id of its own; when its answer was lost on a flapping link, the operator's node held it under a new
+  id and resent it, and the asset's node, not knowing that id, took it as a second order (seen: TASK-012 and
+  TASK-013 for one Hold). Now every order is named on the operator's node before it goes ("ops-1~<ms>", later than
+  the last one even within a millisecond), so a resend is the same order. Mesh test: an order sent again under
+  its name changes nothing.
+- An order held for an asset node out of reach with its start ahead was counted both scheduled and running: two
+  rows in the Tasks table, two Stops in its menu, and the asset's current order in its panel. Now it is only
+  scheduled.
+- *Change Time…* opened nothing: the menu's items are made before the menu opens, so it never knew where the menu
+  was. The position is now kept as the menu opens.
+- A move wasn't in the asset's Activity, which listed only how orders ended and stops; a person moving an order is
+  a decision, and now reads "Hold · Moved · From 15:28 (1428Z), to 15:29 (1429Z) · ops-t".
+- A move to the times it already had was recorded; now it changes nothing.
+
+**Verified:** node tests (163: moving in place, keeping the number, who and when in UTC, refused once started,
+too far ahead or ending before it starts, the same times changing nothing, UTC formatting; through a node, a
+team's order moved as one and a share moved to now starting at once; on the mesh, moved from the operator's node
+to the asset's, moved while held across a cut and arriving with its new time, and an order sent again under its
+name not given twice); agent tests (15, with exact UTC times read with or without seconds or an offset, an
+order at an exact time, and a team's order moved); `npm run check:when`, 50 checks over the design's table, both
+sides of midnight, in local time and UTC, and the refusals. In headless Chrome against a test mesh (DELTA-4,
+Hold): nonsense refused with "Not a time: try 14:30, 1h30, tomorrow 06:00" and Set disabled, a past time
+refused, "tomorrow 06:00" read as "Mon 2 Nov 06:00 (0500Z) · in 14 h 35 min", 8 days ahead refused; set for
+15:28, the tool lit "15:28", given, and back to Now; the panel's Scheduled section and the Tasks table read
+"Starts 15:28 (1428Z)" with the countdown, one row; *Change Time…* from the row's menu opened on "15:28"; moved to
+15:29, still TASK-008, one row; started 2.2 s after 15:29; Activity read the move in local time. On the final build,
+against a fresh test mesh: `npm run sim:team` 8/8, its new first part moving the team's orbit for later from +5 min
+to +20 s, keeping TASK-007 and TASK-008, both shares starting together 0.4 s after the new time, then the search
+and orbit as before; `npm run sim:agent` 16/16, its orders now named on the operator's node.
 
 ### Decided with the user (2026-11-01)
 

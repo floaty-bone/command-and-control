@@ -162,6 +162,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: AgentSteer;
     case: "agentSteer";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.RescheduleTask reschedule_task = 24;
+     */
+    value: RescheduleTask;
+    case: "rescheduleTask";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -528,6 +534,40 @@ export declare type CancelTask = Message<"c2.v1alpha.CancelTask"> & {
  * Use `create(CancelTaskSchema)` to create a new message.
  */
 export declare const CancelTaskSchema: GenMessage<CancelTask>;
+
+/**
+ * Moves an order for later to new times before it starts, keeping its number (REWORK_PLAN section 2). Carried out
+ * by the node that holds the order; refused once it has started. Naming a team's order moves every share of it that
+ * hasn't started.
+ *
+ * @generated from message c2.v1alpha.RescheduleTask
+ */
+export declare type RescheduleTask = Message<"c2.v1alpha.RescheduleTask"> & {
+  /**
+   * @generated from field: string task_id = 1;
+   */
+  taskId: string;
+
+  /**
+   * When it starts. Unset, or not ahead, it starts now. At most 7 days ahead.
+   *
+   * @generated from field: google.protobuf.Timestamp start_time = 2;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * When it ends if it hasn't by itself; unset to run until done. After the start.
+   *
+   * @generated from field: google.protobuf.Timestamp complete_before = 3;
+   */
+  completeBefore?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.RescheduleTask.
+ * Use `create(RescheduleTaskSchema)` to create a new message.
+ */
+export declare const RescheduleTaskSchema: GenMessage<RescheduleTask>;
 
 /**
  * The agent's report of where a task has got to. Refused if its status_version isn't newer than

@@ -505,6 +505,13 @@ export enum TaskLogKind {
    * @generated from enum value: TASK_LOG_KIND_CANCEL_REQUESTED = 5;
    */
   CANCEL_REQUESTED = 5,
+
+  /**
+   * Moved to new times before it started. The detail says from and to, as UTC times.
+   *
+   * @generated from enum value: TASK_LOG_KIND_RESCHEDULED = 6;
+   */
+  RESCHEDULED = 6,
 }
 
 /**

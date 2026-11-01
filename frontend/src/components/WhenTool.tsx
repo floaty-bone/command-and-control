@@ -1,36 +1,41 @@
 import { useRef, useState } from 'react'
-import { NOW, span, whenLabel, type When } from '../data/tasks'
-import ContextMenu, { type MenuItem } from './ContextMenu'
+import { whenLabel, type When } from '../data/when'
+import WhenPopover from './WhenPopover'
 
-const STARTS = [0, 60, 120, 300, 900, 1800, 3600]
-const RUNS = [0, 300, 900, 1800, 3600]
-
+/** The field text for what is set: a time as written, a while as minutes, nothing for now or done. */
+function asText(w: When, now: number): { start: string; end: string } {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const at = (t: number) => {
+    const d = new Date(t * 1000)
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return d.toDateString() === new Date(now * 1000).toDateString() ? hm : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
+  }
+  const start = !w.start ? '' : 'in' in w.start ? `${Math.round(w.start.in / 60)}m` : at(w.start.at)
+  const end = !w.end ? '' : 'for' in w.end ? `${Math.round(w.end.for / 60)}m` : at(w.end.at)
+  return { start, end }
+}
 
 /**
- * When the next order goes: now, or later, and for how long. A small tool in the Orders header, lit
- * while set to anything but now; the order given next takes it, and it goes back to now.
+ * When the next order goes: now, or later, and until when. A small tool in the Orders header, lit while
+ * set to anything but now and until done; it opens the When popover, the order given next takes what is
+ * set, and it goes back to now.
  */
-export default function WhenTool({ when, onChange }: { when: When; onChange: (w: When) => void }) {
+export default function WhenTool({ when, now, onChange }: { when: When; now: number; onChange: (w: When) => void }) {
   const button = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
-  const items: MenuItem[] = [
-    { heading: 'Start' },
-    ...STARTS.map((s) => ({ label: s ? `In ${span(s)}` : 'Now', checked: when.startIn === s, onSelect: () => onChange({ ...when, startIn: s }) })),
-    { separator: true },
-    { heading: 'Run for' },
-    ...RUNS.map((s) => ({ label: s ? span(s) : 'Until done', checked: when.runFor === s, onSelect: () => onChange({ ...when, runFor: s }) })),
-    ...(when.startIn || when.runFor ? [{ separator: true } as MenuItem, { label: 'Reset', onSelect: () => onChange(NOW) }] : []),
-  ]
-  const set = when.startIn > 0 || when.runFor > 0
+  const set = when.start !== null || when.end !== null
+  const text = asText(when, now)
   return (
     <>
       <button
         ref={button}
         className={`btn prop-button when${set ? ' when--set' : ''}`}
-        title="When the next order starts, and how long it runs"
-        aria-haspopup="menu"
+        title="When the next order starts, and when it ends"
+        aria-haspopup="dialog"
+        aria-expanded={at !== null}
         onClick={(e) => {
           e.stopPropagation()
+          if (at) return setAt(null)
           const r = button.current!.getBoundingClientRect()
           setAt({ x: r.left, y: r.bottom + 2 })
         }}
@@ -39,9 +44,20 @@ export default function WhenTool({ when, onChange }: { when: When; onChange: (w:
           <circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="1" />
           <path d="M5 2.6V5l1.6 1.2" fill="none" stroke="currentColor" strokeWidth="1" />
         </svg>
-        {whenLabel(when)}
+        {whenLabel(when, now)}
       </button>
-      {at && <ContextMenu x={at.x} y={at.y} items={items} onClose={() => setAt(null)} />}
+      {at && (
+        <WhenPopover
+          x={at.x}
+          y={at.y}
+          start={text.start}
+          end={text.end}
+          now={now}
+          onSet={onChange}
+          onClose={() => setAt(null)}
+        />
+      )}
     </>
   )
 }
+

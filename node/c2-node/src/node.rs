@@ -197,6 +197,8 @@ pub struct Node {
     pub bridge_rejected: AtomicU32,
     /// The agent serving this node, if one is connected: one at a time.
     pub agent: std::sync::Mutex<Option<AgentSeat>>,
+    /// The last order id this node made, as its millisecond: each new one is later than the last.
+    last_order_ms: std::sync::atomic::AtomicI64,
 }
 
 impl Node {
@@ -289,6 +291,7 @@ impl Node {
             rejected: AtomicU32::new(0),
             bridge_rejected: AtomicU32::new(0),
             agent: std::sync::Mutex::new(None),
+            last_order_ms: std::sync::atomic::AtomicI64::new(0),
         })
     }
 
@@ -327,6 +330,14 @@ impl Node {
                 let Some(mesh) = self.mesh.get() else {
                     return Err(unreachable(&home));
                 };
+                // An order is named here before it goes, so if its answer is lost and it is held
+                // and resent, the asset's node knows it already has it: given once, not twice.
+                let mut body = body;
+                if let Request::CreateTask(c) = &mut body
+                    && c.task_id.is_empty()
+                {
+                    c.task_id = self.order_id();
+                }
                 // An order that can't get through now is held here and resent, not refused.
                 let order = match &body {
                     Request::CreateTask(c) => Some(c.clone()),
@@ -355,6 +366,13 @@ impl Node {
         owner: &str,
         c: CreateTask,
     ) -> Result<(String, Vec<LeftOut>), String> {
+        // Said once for the order, not once for each member it would have gone to.
+        if c.start_time
+            .as_ref()
+            .is_some_and(|s| tasks::ms(s) > Node::now_ms() + tasks::MAX_AHEAD_MS)
+        {
+            return Err("More than 7 days ahead".into());
+        }
         let plan = match role {
             ClientRole::Operator => {
                 let st = self.state.lock().await;
@@ -407,6 +425,49 @@ impl Node {
             ));
         }
         Ok((parent, left))
+    }
+
+    /// Moves an order for later to new times, keeping its number. Naming a team's order moves every
+    /// share of it that hasn't started, each on its own node; refused, saying why, only if none moved.
+    pub async fn reschedule(
+        &self,
+        role: ClientRole,
+        owner: &str,
+        r: crate::pb::RescheduleTask,
+    ) -> Result<String, String> {
+        let shares: Vec<String> = {
+            let st = self.state.lock().await;
+            match st.tasks.get(&r.task_id) {
+                Some(_) => Vec::new(),
+                None => st
+                    .tasks
+                    .all()
+                    .into_iter()
+                    .filter(|t| t.parent_task_id == r.task_id && !tasks::is_terminal(t.status()))
+                    .map(|t| t.task_id)
+                    .collect(),
+            }
+        };
+        if shares.is_empty() {
+            return self.apply(role, owner, Request::RescheduleTask(r)).await;
+        }
+        let mut moved = 0;
+        let mut why = String::new();
+        for task_id in shares {
+            let one = crate::pb::RescheduleTask {
+                task_id,
+                ..r.clone()
+            };
+            match self.apply(role, owner, Request::RescheduleTask(one)).await {
+                Ok(_) => moved += 1,
+                Err(e) if why.is_empty() => why = e,
+                Err(_) => {}
+            }
+        }
+        if moved == 0 {
+            return Err(why);
+        }
+        Ok(r.task_id)
     }
 
     /// Answers a question for the node's judgement: who can take an order.
@@ -599,12 +660,19 @@ impl Node {
                     return Err("An agent may only delete zones, teams and rules".into());
                 }
             }
-            Request::OverrideEntity(_) | Request::CancelTask(_) | Request::AcknowledgeAlert(_) => {}
+            Request::OverrideEntity(_)
+            | Request::CancelTask(_)
+            | Request::RescheduleTask(_)
+            | Request::AcknowledgeAlert(_) => {}
             _ => return Err("Not something an agent may do".into()),
         }
         let by = format!("{agent} for {asker}");
         match body {
             Request::CreateTask(c) => self.order(ClientRole::Operator, &by, c).await,
+            Request::RescheduleTask(r) => self
+                .reschedule(ClientRole::Operator, &by, r)
+                .await
+                .map(|id| (id, Vec::new())),
             other => self
                 .apply(ClientRole::Operator, &by, other)
                 .await
@@ -783,20 +851,30 @@ impl Node {
         }
     }
 
+    /// A new order's id, "<node>~<ms>": made by this node, so the order is recognised wherever it
+    /// goes and however often it is sent. Each is later than the last, even within a millisecond.
+    fn order_id(&self) -> String {
+        use std::sync::atomic::Ordering;
+        let now = Node::now_ms();
+        let prev = self
+            .last_order_ms
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| {
+                Some(now.max(last + 1))
+            })
+            .unwrap_or(now);
+        format!("{}{HELD}{}", self.node_id, now.max(prev + 1))
+    }
+
     /// Keeps an order whose asset's node can't be reached, under an id of this node's making, for
     /// `spawn_delivery` to resend. Only this node shows it until the asset's node has it.
     async fn hold_order(&self, owner: &str, order: CreateTask) -> Result<String, String> {
         let spec = order.spec.ok_or("no order")?;
+        let id = match order.task_id.is_empty() {
+            true => self.order_id(),
+            false => order.task_id.clone(),
+        };
         let mut st = self.state.lock().await;
         let now = Node::now_ms();
-        let mut n = now;
-        let id = loop {
-            let id = format!("{}{HELD}{n}", self.node_id);
-            if st.tasks.get(&id).is_none() {
-                break id;
-            }
-            n += 1;
-        };
         // An order for later is worth delivering until a while after it starts.
         let from = order
             .start_time
@@ -1372,6 +1450,9 @@ impl State {
                 // An order for later waits here, on the asset's node, until it starts: then it is
                 // given as any other, so it goes out on time whatever became of the operator's node.
                 let start_ms = c.start_time.as_ref().map(tasks::ms);
+                if start_ms.is_some_and(|s| s > now + tasks::MAX_AHEAD_MS) {
+                    return Err("More than 7 days ahead".into());
+                }
                 let from = start_ms.map_or(now, |s| s.max(now));
                 // An asset heard from just now has it at once; any other waits until it is heard.
                 let order = tasks::NewOrder {
@@ -1411,6 +1492,37 @@ impl State {
                     self.share_tasks([&change.task]);
                 }
                 Ok(Outcome::new(c.task_id, vec![Event::Task(change)]))
+            }
+            Request::RescheduleTask(r) => {
+                if !operator {
+                    return Err(denied());
+                }
+                let held = self.held_here(&r.task_id);
+                let now = Node::now_ms();
+                let start = r.start_time.as_ref().map_or(now, tasks::ms);
+                let end = r.complete_before.as_ref().map(tasks::ms);
+                let stamp = self.stamp(owner);
+                let change = self
+                    .tasks
+                    .reschedule(&r.task_id, start, end, now, held, &stamp)
+                    .map_err(|e| e.to_string())?;
+                let mut changes = vec![change];
+                // Moved to now: it starts here and now, as the sweep would start it when due. One
+                // held here starts when it is resent.
+                if start <= now && !held {
+                    let id = r.task_id.clone();
+                    let heard = self
+                        .store
+                        .heard_since(&changes[0].task.assignee_id, now - IN_CONTACT_MS);
+                    changes.extend(self.tasks.due(now, |t| t.task_id == id, |_| heard, &stamp));
+                }
+                if !held {
+                    self.share_tasks(changes.iter().map(|c| &c.task));
+                }
+                Ok(Outcome::new(
+                    r.task_id,
+                    changes.into_iter().map(Event::Task).collect(),
+                ))
             }
             Request::UpdateTask(u) => {
                 if operator {
@@ -1874,6 +1986,13 @@ impl State {
                     return None;
                 }
                 let task = self.tasks.get(&c.task_id)?;
+                self.task_home(node_id, task)
+            }
+            Request::RescheduleTask(r) => {
+                if self.held_here(&r.task_id) {
+                    return None;
+                }
+                let task = self.tasks.get(&r.task_id)?;
                 self.task_home(node_id, task)
             }
             Request::AcknowledgeAlert(a) => self.homes.get(&a.alert_id).cloned(),

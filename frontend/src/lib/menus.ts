@@ -6,7 +6,7 @@ import TaskGlyph from '../components/TaskGlyph'
 import { isActive as alertActive, type Alert } from '../data/alerts'
 import { CONTINGENCIES, CONTINGENCY_LABEL, type Asset, type Contingency } from '../data/assets'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
-import { catalogFor, isActive, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
+import { catalogFor, isActive, isScheduled, TASK_DEFS, type Task, type TaskType } from '../data/tasks'
 import { teamOf, type Team } from '../data/teams'
 import { teamCatalog, type TeamOrder } from '../data/teamOrders'
 import { distanceText, FLAG_LABEL, mergeCandidates, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
@@ -36,8 +36,10 @@ export interface MenuActions {
   newTeam: (assetId: string) => void
   /** Stops one order by its id, such as an order for later before it starts. */
   cancelTask: (taskId: string) => void
-  /** Moves an order for later to start this many seconds from now. */
-  reschedule: (task: Task, startIn: number) => void
+  /** Starts an order for later now, keeping its end. */
+  startNow: (task: Task) => void
+  /** Opens the When popover on an order for later, where the menu was, to move it. */
+  retime: (task: Task) => void
   renameTeam: (teamId: string) => void
   disbandTeam: (teamId: string) => void
   /** Starts drawing a zone corner by corner (or centre and radius). */
@@ -228,16 +230,15 @@ export function alertMenu(alert: Alert, a: MenuActions): MenuItem[] {
 export function taskMenu(task: Task, assets: Asset[], a: MenuActions): MenuItem[] {
   const assignee = assets.find((x) => x.id === task.assetId)
   const items: MenuItem[] = []
-  // An order for later can be brought forward, put back, or stopped before it starts.
-  if (task.status === 'scheduled') {
-    const left = (task.startAt ?? 0) - Date.now() / 1000
+  // An order for later can be started now, moved to another time, or stopped before it starts.
+  if (isScheduled(task)) {
     items.push(
-      { label: 'Start Now', onSelect: () => a.reschedule(task, 0) },
-      { label: 'Delay 5 min', onSelect: () => a.reschedule(task, Math.max(0, left) + 300) },
+      { label: 'Start Now', onSelect: () => a.startNow(task) },
+      { label: 'Change Time…', onSelect: () => a.retime(task) },
       { label: 'Stop', onSelect: () => a.cancelTask(task.id) },
     )
   }
-  if (isActive(task) && !task.cancelRequested) items.push({ label: 'Stop', onSelect: () => a.stop(task.assetId) })
+  if (isActive(task) && !isScheduled(task) && !task.cancelRequested) items.push({ label: 'Stop', onSelect: () => a.stop(task.assetId) })
   if (assignee) items.push({ label: `Show ${assignee.callsign}`, onSelect: () => a.show(assignee.id) })
   return items
 }

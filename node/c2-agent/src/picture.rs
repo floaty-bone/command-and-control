@@ -344,6 +344,19 @@ impl Picture {
         if let Some(e) = t.error.as_ref().filter(|e| !e.message.is_empty()) {
             state.push(e.message.clone());
         }
+        // An order for later: when it starts and ends, as exact UTC times the model can give back.
+        if t.status() == TaskStatus::Scheduled
+            && let Some(s) = t.start_time.as_ref().map(ms)
+        {
+            state.push(format!(
+                "starts {} (in {})",
+                c2_node::tasks::utc_minute(s),
+                duration(((s - now) / 1000) as f64)
+            ));
+        }
+        if let Some(e) = t.complete_before.as_ref().map(ms) {
+            state.push(format!("ends {}", c2_node::tasks::utc_minute(e)));
+        }
         format!("{} ({})", spec_text(self, t), state.join(", "))
     }
 

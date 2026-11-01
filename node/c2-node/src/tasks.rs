@@ -44,6 +44,28 @@ fn log(task: &mut Task, kind: TaskLogKind, stamp: &Stamp, detail: impl Into<Stri
 /// How long a finished order is kept before the node forgets it.
 pub const RETENTION: Duration = Duration::from_secs(60 * 60);
 
+/// How far ahead an order may be given for (REWORK_PLAN, decided with the user).
+pub const MAX_AHEAD_MS: i64 = 7 * 24 * 3600 * 1000;
+
+/// A time as a history entry says it, in UTC to the minute, "2026-11-02T06:00Z", so any client can
+/// read it back and show it in its own zone.
+pub fn utc_minute(ms: i64) -> String {
+    let secs = ms.div_euclid(1_000);
+    let days = secs.div_euclid(86_400);
+    let (h, m) = (secs.rem_euclid(86_400) / 3_600, secs.rem_euclid(3_600) / 60);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}Z")
+}
+
 /// How long an order stays worth delivering to an asset that can't be reached, by what it asks.
 /// A move is still worth making late; an engage against a track that has since moved on is not.
 pub fn delivery_window(spec: &TaskSpec) -> Duration {
@@ -99,9 +121,15 @@ pub struct TaskChange {
 pub enum TaskRejection {
     UnknownTask,
     Ended,
-    StaleVersion { held: u64 },
+    StaleVersion {
+        held: u64,
+    },
     NotAssignee,
     NoSpec,
+    /// It has started, so it can no longer be moved.
+    Started,
+    /// The times asked for can't be: why.
+    Time(&'static str),
 }
 
 impl std::fmt::Display for TaskRejection {
@@ -114,6 +142,8 @@ impl std::fmt::Display for TaskRejection {
             }
             TaskRejection::NotAssignee => write!(f, "a task's assignee can't change"),
             TaskRejection::NoSpec => write!(f, "the task has no order in it"),
+            TaskRejection::Started => write!(f, "It has started: stop it or give a new order"),
+            TaskRejection::Time(why) => write!(f, "{why}"),
         }
     }
 }
@@ -457,6 +487,74 @@ impl Tasks {
         }
         task.name = format!("TASK-{:03}", self.issued);
         self.insert(task, true)
+    }
+
+    /// Moves an order that hasn't started to new times, keeping its number: a start at or before
+    /// `now_ms` makes it due at once (the caller starts it), `end_ms` of `None` runs it until done.
+    /// `held` is an order this node keeps for an asset node out of reach, which is not yet started
+    /// while its start is ahead. Its delivery deadline moves with its start.
+    pub fn reschedule(
+        &mut self,
+        id: &str,
+        start_ms: i64,
+        end_ms: Option<i64>,
+        now_ms: i64,
+        held: bool,
+        stamp: &Stamp,
+    ) -> Result<TaskChange, TaskRejection> {
+        let task = self.by_id.get_mut(id).ok_or(TaskRejection::UnknownTask)?;
+        if is_terminal(task.status()) {
+            return Err(TaskRejection::Ended);
+        }
+        let old_start = task.start_time.as_ref().map(ms);
+        let not_started = match task.status() {
+            TaskStatus::Scheduled => true,
+            TaskStatus::Created => held && old_start.is_some_and(|s| s > now_ms),
+            _ => false,
+        };
+        if !not_started {
+            return Err(TaskRejection::Started);
+        }
+        if start_ms > now_ms + MAX_AHEAD_MS {
+            return Err(TaskRejection::Time("More than 7 days ahead"));
+        }
+        let start = start_ms.max(now_ms);
+        if end_ms.is_some_and(|e| e <= start) {
+            return Err(TaskRejection::Time("Ends before it starts"));
+        }
+        // The times it already has: nothing to change, and nothing to record.
+        let old_end = task.complete_before.as_ref().map(ms);
+        if old_start == Some(start) && old_end == end_ms {
+            return Ok(TaskChange {
+                created: false,
+                task: task.clone(),
+            });
+        }
+        let window = task
+            .spec
+            .as_ref()
+            .map_or(Duration::from_secs(5 * 60), delivery_window);
+        let said = |start: Option<i64>, end: Option<i64>| {
+            let start = start.map_or("now".to_string(), utc_minute);
+            match end {
+                Some(e) => format!("{start} to {}", utc_minute(e)),
+                None => start,
+            }
+        };
+        let detail = format!(
+            "From {}, to {}",
+            said(old_start, task.complete_before.as_ref().map(ms)),
+            said((start > now_ms).then_some(start), end_ms)
+        );
+        task.start_time = Some(timestamp(start));
+        task.complete_before = end_ms.map(timestamp);
+        task.deliver_before = Some(timestamp(start + window.as_millis() as i64));
+        task.status_version += 1;
+        log(task, TaskLogKind::Rescheduled, stamp, detail);
+        Ok(TaskChange {
+            created: false,
+            task: task.clone(),
+        })
     }
 
     /// Asks the assignee to stop. An order not yet sent is cancelled on the spot; one the asset
@@ -976,6 +1074,87 @@ mod tests {
         );
         t.due(10_000, |_| true, |_| false, &at());
         assert!(is_pending(t.get(&a).unwrap()));
+    }
+
+    #[test]
+    fn an_order_for_later_moves_in_place_keeping_its_number_and_saying_who_and_when() {
+        let mut t = Tasks::new();
+        let later = NewOrder {
+            now_ms: 0,
+            start_ms: Some(3_600_000),
+            ..sent()
+        };
+        let made = t.create("a1", rtb(), by(), later, &at()).unwrap();
+        let (id, name) = (made[0].task.task_id.clone(), made[0].task.name.clone());
+        let moved = t
+            .reschedule(
+                &id,
+                7_200_000,
+                Some(9_000_000),
+                1_000,
+                false,
+                &stamp("ops-2/browser"),
+            )
+            .unwrap()
+            .task;
+        assert_eq!(
+            (moved.task_id.as_str(), moved.name.as_str()),
+            (id.as_str(), name.as_str())
+        );
+        assert_eq!(moved.status(), TaskStatus::Scheduled);
+        assert_eq!(moved.status_version, 2);
+        assert_eq!(ms(moved.start_time.as_ref().unwrap()), 7_200_000);
+        assert_eq!(ms(moved.complete_before.as_ref().unwrap()), 9_000_000);
+        assert_eq!(
+            ms(moved.deliver_before.as_ref().unwrap()),
+            7_200_000 + 300_000
+        );
+        let entry = moved.history.last().unwrap();
+        assert_eq!(entry.kind(), TaskLogKind::Rescheduled);
+        assert_eq!(entry.by, "ops-2/browser");
+        assert_eq!(
+            entry.detail,
+            "From 1970-01-01T01:00Z, to 1970-01-01T02:00Z to 1970-01-01T02:30Z"
+        );
+
+        // The same times again change nothing and add nothing to its history.
+        let same = t
+            .reschedule(&id, 7_200_000, Some(9_000_000), 1_000, false, &at())
+            .unwrap()
+            .task;
+        assert_eq!(
+            (same.status_version, same.history.len()),
+            (2, moved.history.len())
+        );
+
+        // Nothing it can't be: too far ahead, ending before it starts.
+        let far = t.reschedule(&id, 8 * 24 * 3_600_000, None, 1_000, false, &at());
+        assert_eq!(
+            far.unwrap_err(),
+            TaskRejection::Time("More than 7 days ahead")
+        );
+        let back = t.reschedule(&id, 7_200_000, Some(7_000_000), 1_000, false, &at());
+        assert_eq!(
+            back.unwrap_err(),
+            TaskRejection::Time("Ends before it starts")
+        );
+
+        // Started, it can't be moved.
+        t.due(7_200_000, |_| true, |_| true, &at());
+        let late = t.reschedule(&id, 9_000_000, None, 7_300_000, false, &at());
+        assert_eq!(late.unwrap_err(), TaskRejection::Started);
+        assert_eq!(
+            TaskRejection::Started.to_string(),
+            "It has started: stop it or give a new order"
+        );
+    }
+
+    #[test]
+    fn a_time_in_a_history_entry_is_utc_to_the_minute() {
+        assert_eq!(utc_minute(0), "1970-01-01T00:00Z");
+        // 2026-11-02 06:00 UTC, and the last minute of a leap day.
+        assert_eq!(utc_minute(1_793_599_200_000), "2026-11-02T06:00Z");
+        assert_eq!(utc_minute(1_709_251_140_000), "2024-02-29T23:59Z");
     }
 
     #[test]

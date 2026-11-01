@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { ClientRole } from '../src/gen/c2/v1alpha/api_pb'
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskSpecSchema, type Task as PbTask } from '../src/gen/c2/v1alpha/task_pb'
@@ -6,14 +7,16 @@ import { bearingTo } from '../src/data/geo'
 import { isActive, type TaskSpec } from '../src/data/tasks'
 import { rollUp } from '../src/data/teamOrders'
 import { outline, type Zone } from '../src/data/zones'
-import { entityToAsset, entityToZone, protoToTask, specToProto, teamToEntity } from '../src/proto/convert'
+import { entityToAsset, entityToZone, protoToTask, setEpoch, specToProto, teamToEntity } from '../src/proto/convert'
 import { NodeClient } from '../src/lib/nodeClient'
 
 /**
  * Orders to a team (MISSIONS_PLAN step 4). With the demo running, `npm run sim:team` makes a team of
  * BRAVO-2 and GOLF-7, has it search AO split between them, and checks each flies its own strip of the
  * zone and the team's order completes when both shares have. Then it has the team orbit AO's centre
- * and checks the two keep roughly half a lap apart. It disbands the team at the end.
+ * and checks the two keep roughly half a lap apart. It disbands the team at the end. First, an order for
+ * later (REWORK_PLAN section 2): the team's orbit set for a time five minutes ahead, moved in place to
+ * twenty seconds ahead, both shares keeping their numbers and starting together at the new time.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit(code?: number): never }
@@ -41,6 +44,8 @@ const entities = new Map<string, Entity>()
 const tasks = new Map<string, PbTask>()
 
 async function main() {
+  // Times as the app reads them: seconds since 1970, so an order's start compares with the clock.
+  setEpoch(0)
   const client = new NodeClient(URL, { role: ClientRole.OPERATOR, name: 'team-check' })
   client.onEntity = (_type, e) => entities.set(e.entityId, e)
   client.onTask = (_type, t) => tasks.set(t.taskId, t)
@@ -67,6 +72,39 @@ async function main() {
     return { parentTaskId, shares: sharesOf(parentTaskId).map((t) => ({ assetId: t.assetId, spec: t.spec })) }
   }
   const sharesOf = (parent: string) => [...tasks.values()].filter((t) => t.parentTaskId === parent).map(protoToTask)
+
+  // --- An order for later, moved, then starting together --------------------------------------------
+  {
+    const now = Date.now()
+    const later = await client.accepted({
+      case: 'createTask',
+      value: {
+        assigneeId: TEAM,
+        spec: create(TaskSpecSchema, { spec: specToProto({ type: 'orbit', center: zoneMiddle(zone), radiusM: 600 }) }),
+        startTime: timestampFromMs(now + 5 * 60_000),
+      },
+    })
+    const team = later.id
+    await until('both shares scheduled', 10_000, () => sharesOf(team).length === MEMBERS.length && sharesOf(team).every((t) => t.status === 'scheduled'))
+    const numbers = sharesOf(team).map((t) => t.name).sort()
+    const at = now + 20_000
+    await client.request({ case: 'rescheduleTask', value: { taskId: team, startTime: timestampFromMs(at) } })
+    await until('both shares moved', 10_000, () => sharesOf(team).every((t) => Math.round((t.startAt ?? 0) * 1000) === at))
+    const moved = sharesOf(team)
+    if (moved.map((t) => t.name).sort().join() !== numbers.join()) throw new Error('a share lost its number when moved')
+    if (!moved.every((t) => t.history?.some((e) => e.kind === 'rescheduled'))) throw new Error('a move is missing from a history')
+    pass(`the team's orbit for later moved from +5 min to +20 s, keeping ${numbers.join(' and ')}`)
+    const started = await until('both shares started', 40_000, () => {
+      const s = sharesOf(team)
+      return s.every((t) => t.status !== 'scheduled') && s
+    })
+    const late = (Date.now() - at) / 1000
+    console.log(`     started ${late.toFixed(1)} s after the new time: ${started.map((t) => `${t.name} ${t.status}`).join(', ')}`)
+    if (late > 5) throw new Error('the shares started late')
+    pass('both shares started together at the new time')
+    for (const t of sharesOf(team).filter(isActive)) await client.request({ case: 'cancelTask', value: { taskId: t.id } })
+    await until('the orbit stopped', 20_000, () => sharesOf(team).every((t) => !isActive(t)))
+  }
 
   // --- Search, split into strips ---------------------------------------------------------------
   const search = await give({ type: 'search', zoneId: zone.id, zoneName: zone.name })

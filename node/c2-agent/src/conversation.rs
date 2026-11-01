@@ -624,8 +624,8 @@ impl Agent {
             }
             Err(why) => return (why, true),
         };
-        // Orders, and stopping them, are reversible; everything else is always put to the operator.
-        let reversible = matches!(tool, "give_order" | "stop_order");
+        // Orders, stopping them and moving them are reversible; everything else is always put to the operator.
+        let reversible = matches!(tool, "give_order" | "stop_order" | "reschedule_order");
         let planned = job.plan.as_ref().is_some_and(|p| p.approved);
         let on_its_own = reversible
             && match AgentMode::try_from(self.mode_of(job)) {

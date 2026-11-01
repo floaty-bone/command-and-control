@@ -150,6 +150,16 @@ pub fn check(p: &Picture, l: &Limits, a: &Action, now: i64) -> Result<(), String
                     allowed(p, l, &t.assignee_id)?;
                 }
             }
+            // Moving an order for later: its asset's, or every share's of a team's order.
+            Body::RescheduleTask(r) => {
+                for t in p
+                    .tasks
+                    .values()
+                    .filter(|t| t.task_id == r.task_id || t.parent_task_id == r.task_id)
+                {
+                    allowed(p, l, &t.assignee_id)?;
+                }
+            }
             _ => {}
         }
     }
@@ -331,7 +341,10 @@ mod tests {
         assert_eq!(out, "Outside the job's area: its orders stay in AO.");
         l.given = 1;
         let spent = check(&p, &l, &order("a2", move_to(31.001)), 1).unwrap_err();
-        assert_eq!(spent, "The job has given all 1 of the orders its limits allow.");
+        assert_eq!(
+            spent,
+            "The job has given all 1 of the orders its limits allow."
+        );
         l.given = 0;
         let late = check(&p, &l, &order("a2", move_to(31.001)), 61_000).unwrap_err();
         assert!(late.starts_with("The job's time is up"));

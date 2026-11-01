@@ -1554,3 +1554,115 @@ async fn a_rule_made_by_an_operator_reaches_the_asset_node_that_runs_it() {
     };
     assert!(eventually(5, there).await);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_for_later_is_moved_on_its_own_node_or_where_it_is_held_and_keeps_its_new_time() {
+    use c2_node::pb::RescheduleTask;
+    use c2_node::tasks::{ms, timestamp};
+    let (a, _ma) = node("asset-1", "asset", 17661, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17662, &[17661]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(5, async || get(&b, "alpha-1").await.is_some()).await);
+    let hour = 3_600_000;
+    let later = |start: i64| {
+        let Body::CreateTask(mut c) = hold() else {
+            unreachable!()
+        };
+        c.start_time = Some(timestamp(start));
+        Body::CreateTask(c)
+    };
+    let to = |id: &str, start: i64| RescheduleTask {
+        task_id: id.into(),
+        start_time: Some(timestamp(start)),
+        complete_before: None,
+    };
+    let start_on = async |n: &Node, id: &str| {
+        task(n, id)
+            .await
+            .and_then(|t| t.start_time.as_ref().map(ms))
+            .unwrap_or(0)
+    };
+
+    // An order is named on the operator's node before it goes: sent again, as when its answer was lost
+    // and it was held and resent, it is the same order, not a second one.
+    let given = b.apply(Operator, "ops-1/browser", hold()).await.unwrap();
+    assert!(
+        given.starts_with("ops-1~"),
+        "named where it was given: {given}"
+    );
+    let count = async || a.state.lock().await.tasks.all().len();
+    let before = count().await;
+    let Body::CreateTask(mut again) = hold() else {
+        unreachable!()
+    };
+    again.task_id = given.clone();
+    let resent = a
+        .apply(Operator, "ops-1/browser", Body::CreateTask(again))
+        .await
+        .unwrap();
+    assert_eq!(resent, given);
+    assert_eq!(count().await, before, "given twice");
+
+    // Given from the operator's node, it is kept on the asset's: moved from the operator's, it
+    // moves there, and the operator's copy follows.
+    let now = Node::now_ms();
+    let id = b
+        .apply(Operator, "ops-1/browser", later(now + hour))
+        .await
+        .unwrap();
+    assert!(eventually(5, async || task(&a, &id).await.is_some()).await);
+    // As an operator would: moving what their own node shows them.
+    assert!(eventually(5, async || task(&b, &id).await.is_some()).await);
+    b.reschedule(Operator, "ops-1/browser", to(&id, now + 2 * hour))
+        .await
+        .unwrap();
+    assert_eq!(start_on(&a, &id).await, now + 2 * hour);
+    assert!(eventually(5, async || start_on(&b, &id).await == now + 2 * hour).await);
+    let moved = task(&a, &id).await.unwrap();
+    assert_eq!(
+        moved.history.last().unwrap().kind(),
+        TaskLogKind::Rescheduled
+    );
+    assert_eq!(moved.history.last().unwrap().by, "ops-1/browser");
+
+    // Cut off, an order for later is held on the operator's node; moved there, it reaches the
+    // asset's node with its new time once the link is back.
+    let cut = LinkImpairment {
+        cut: true,
+        ..Default::default()
+    };
+    b.apply(Operator, "ops-1/browser", set_link(cut))
+        .await
+        .unwrap();
+    assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
+    let held = b
+        .apply(Operator, "ops-1/browser", later(now + hour))
+        .await
+        .unwrap();
+    assert!(held.starts_with("ops-1~"));
+    b.reschedule(Operator, "ops-1/browser", to(&held, now + 3 * hour))
+        .await
+        .unwrap();
+    assert_eq!(start_on(&b, &held).await, now + 3 * hour);
+    b.apply(
+        Operator,
+        "ops-1/browser",
+        set_link(LinkImpairment::default()),
+    )
+    .await
+    .unwrap();
+    assert!(eventually(10, async || peer_up(&b, "asset-1").await).await);
+    b.deliver_waiting().await;
+    assert!(eventually(5, async || start_on(&a, &held).await == now + 3 * hour).await);
+    assert_eq!(
+        task(&a, &held).await.unwrap().status(),
+        TaskStatus::Scheduled
+    );
+}
