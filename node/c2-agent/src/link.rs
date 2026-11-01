@@ -1,0 +1,199 @@
+//! The agent's connection to its node: the same client API the browser uses (ARCHITECTURE.md §9),
+//! as `CLIENT_ROLE_AGENT`. It keeps the picture current, answers requests by id, and hands on the
+//! operators' asks. A lost connection ends the agent; its launcher starts it again, as a node's does.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use c2_node::pb::{
+    AgentEvent, AgentReport, AgentRequest, ClientMessage, ClientRole, EventType, Hello,
+    ServerMessage, Subscribe, client_message::Body, server_message::Body as Down,
+};
+use futures_util::{SinkExt, StreamExt};
+use prost::Message as _;
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::picture::Picture;
+
+/// How long a request waits for the node's answer.
+const ANSWER_WITHIN: Duration = Duration::from_secs(15);
+
+type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<Down>>>>;
+
+#[derive(Clone)]
+pub struct Link {
+    out: mpsc::UnboundedSender<ClientMessage>,
+    pending: Pending,
+    next: Arc<AtomicU64>,
+    pub picture: Arc<Mutex<Picture>>,
+}
+
+impl Link {
+    /// Connects, says hello as the node's agent and subscribes to everything. Fails if the node
+    /// turns it away (another agent already serves it). Asks arrive on the returned channel; it
+    /// closes when the connection does.
+    pub async fn connect(
+        url: &str,
+        model: &str,
+    ) -> Result<(Link, mpsc::UnboundedReceiver<AgentRequest>), String> {
+        let (ws, _) = connect_async(url)
+            .await
+            .map_err(|e| format!("can't reach {url}: {e}"))?;
+        let (mut sink, mut stream) = ws.split();
+        let hello = ClientMessage {
+            request_id: String::new(),
+            body: Some(Body::Hello(Hello {
+                role: ClientRole::Agent as i32,
+                name: "agent".into(),
+                model: model.into(),
+            })),
+        };
+        sink.send(Message::Binary(hello.encode_to_vec().into()))
+            .await
+            .map_err(|e| e.to_string())?;
+        match next(&mut stream).await {
+            Some(Down::Welcome(_)) => {}
+            Some(Down::Rejected(r)) => return Err(r.reason),
+            _ => return Err("the node didn't welcome the agent".into()),
+        }
+
+        let (out, mut outbox) = mpsc::unbounded_channel::<ClientMessage>();
+        tokio::spawn(async move {
+            while let Some(m) = outbox.recv().await {
+                if sink
+                    .send(Message::Binary(m.encode_to_vec().into()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let link = Link {
+            out,
+            pending: Arc::default(),
+            next: Arc::default(),
+            picture: Arc::default(),
+        };
+        let (asks, asked) = mpsc::unbounded_channel();
+        let (picture, pending) = (link.picture.clone(), link.pending.clone());
+        tokio::spawn(async move {
+            while let Some(body) = next(&mut stream).await {
+                take(body, &picture, &pending, &asks);
+            }
+            tracing::warn!("the node closed the connection");
+        });
+
+        let sub = Subscribe {
+            tasks: true,
+            alerts: true,
+            rate_limit_ms: 1000,
+            ..Default::default()
+        };
+        link.request(Body::Subscribe(sub)).await?;
+        Ok((link, asked))
+    }
+
+    /// Sends a request and waits for its answer: Accepted, a reply, or the reason it was refused.
+    pub async fn request(&self, body: Body) -> Result<Down, String> {
+        let id = format!("a{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().expect("pending").insert(id.clone(), tx);
+        let m = ClientMessage {
+            request_id: id.clone(),
+            body: Some(body),
+        };
+        if self.out.send(m).is_err() {
+            return Err("not connected to the node".into());
+        }
+        let answer = tokio::time::timeout(ANSWER_WITHIN, rx).await;
+        self.pending.lock().expect("pending").remove(&id);
+        match answer {
+            Ok(Ok(Down::Rejected(r))) => Err(r.reason),
+            Ok(Ok(d)) => Ok(d),
+            Ok(Err(_)) => Err("not connected to the node".into()),
+            Err(_) => Err("the node didn't answer".into()),
+        }
+    }
+
+    /// Tells the asker's clients one step of their conversation.
+    pub async fn report(&self, event: AgentEvent) {
+        let body = Body::AgentReport(AgentReport { event: Some(event) });
+        if let Err(why) = self.request(body).await {
+            tracing::warn!(%why, "a report didn't reach the node");
+        }
+    }
+}
+
+async fn next<S>(stream: &mut S) -> Option<Down>
+where
+    S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match stream.next().await? {
+            Ok(Message::Binary(b)) => {
+                if let Some(body) = ServerMessage::decode(&b[..]).ok().and_then(|m| m.body) {
+                    return Some(body);
+                }
+            }
+            Ok(Message::Close(_)) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn take(
+    body: Down,
+    picture: &Mutex<Picture>,
+    pending: &Pending,
+    asks: &mpsc::UnboundedSender<AgentRequest>,
+) {
+    let answer = |id: &str, body: Down| {
+        if let Some(tx) = pending.lock().expect("pending").remove(id) {
+            let _ = tx.send(body);
+        }
+    };
+    match body {
+        Down::EntityEvent(e) => {
+            let deleted = e.r#type() == EventType::Deleted;
+            let Some(entity) = e.entity else { return };
+            let mut p = picture.lock().expect("picture");
+            if deleted {
+                p.entities.remove(&entity.entity_id);
+            } else {
+                p.entities.insert(entity.entity_id.clone(), entity);
+            }
+        }
+        Down::TaskEvent(e) => {
+            if let Some(t) = e.task {
+                picture
+                    .lock()
+                    .expect("picture")
+                    .tasks
+                    .insert(t.task_id.clone(), t);
+            }
+        }
+        Down::AlertEvent(e) => {
+            if let Some(a) = e.alert {
+                picture
+                    .lock()
+                    .expect("picture")
+                    .alerts
+                    .insert(a.alert_id.clone(), a);
+            }
+        }
+        Down::AgentRequest(r) => {
+            let _ = asks.send(r);
+        }
+        Down::Accepted(ref a) => answer(&a.request_id.clone(), body),
+        Down::Rejected(ref r) => answer(&r.request_id.clone(), body),
+        Down::QueryReply(ref q) => answer(&q.request_id.clone(), body),
+        Down::HistoryReply(ref h) => answer(&h.request_id.clone(), body),
+        _ => {}
+    }
+}

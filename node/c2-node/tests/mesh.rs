@@ -1454,9 +1454,13 @@ async fn an_order_for_later_starts_on_time_on_the_assets_node_with_the_operator_
     let (a, _ma) = node("asset-1", "asset", 17643, &[]).await;
     let (b, _mb) = node("ops-1", "operator", 17644, &[17643]).await;
     assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
-    a.apply(Workload, "asset-1/sim", publish(asset("alpha-1", "ALPHA-1")))
-        .await
-        .unwrap();
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
     assert!(eventually(5, async || get(&b, "alpha-1").await.is_some()).await);
 
     let start = Node::now_ms() + 3_000;
@@ -1471,8 +1475,15 @@ async fn an_order_for_later_starts_on_time_on_the_assets_node_with_the_operator_
         .apply(Operator, "ops-1/browser", Body::CreateTask(later))
         .await
         .unwrap();
-    let scheduled = async || task(&a, &id).await.is_some_and(|t| t.status() == TaskStatus::Scheduled);
-    assert!(eventually(5, scheduled).await, "kept on the asset's node as Scheduled");
+    let scheduled = async || {
+        task(&a, &id)
+            .await
+            .is_some_and(|t| t.status() == TaskStatus::Scheduled)
+    };
+    assert!(
+        eventually(5, scheduled).await,
+        "kept on the asset's node as Scheduled"
+    );
 
     // The operator's node goes off the air before it is due.
     let cut = LinkImpairment {
@@ -1483,12 +1494,23 @@ async fn an_order_for_later_starts_on_time_on_the_assets_node_with_the_operator_
         .await
         .unwrap();
     a.deliver_waiting().await;
-    assert_eq!(task(&a, &id).await.unwrap().status(), TaskStatus::Scheduled, "not before its time");
+    assert_eq!(
+        task(&a, &id).await.unwrap().status(),
+        TaskStatus::Scheduled,
+        "not before its time"
+    );
 
-    tokio::time::sleep(Duration::from_millis((start - Node::now_ms()).max(0) as u64 + 100)).await;
-    a.apply(Workload, "asset-1/sim", publish(asset("alpha-1", "ALPHA-1")))
-        .await
-        .unwrap();
+    tokio::time::sleep(Duration::from_millis(
+        (start - Node::now_ms()).max(0) as u64 + 100,
+    ))
+    .await;
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
     a.deliver_waiting().await;
     let started = task(&a, &id).await.unwrap();
     assert_eq!(started.status(), TaskStatus::Created);
@@ -1517,7 +1539,9 @@ async fn a_rule_made_by_an_operator_reaches_the_asset_node_that_runs_it() {
         }),
         ..Default::default()
     };
-    b.apply(Operator, "ops-1/browser", publish(rule)).await.unwrap();
+    b.apply(Operator, "ops-1/browser", publish(rule))
+        .await
+        .unwrap();
     let there = async || {
         a.state
             .lock()

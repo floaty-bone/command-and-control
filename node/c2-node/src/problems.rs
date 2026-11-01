@@ -2,7 +2,9 @@
 //! so a healthy asset has no problems and the operator's panel stays quiet. Worked out by each node from
 //! what it holds and served to its clients as the `problems` component; never published or replicated.
 
-use crate::pb::{ConnectionStatus, Entity, HealthStatus, PowerType, Problem, ProblemLevel, Problems, Reading};
+use crate::pb::{
+    ConnectionStatus, Entity, HealthStatus, PowerType, Problem, ProblemLevel, Problems, Reading,
+};
 
 /// Silence this long, short of the link timing out, is worth knowing about: a few missed reports.
 pub const LATE_MS: i64 = 10_000;
@@ -57,8 +59,17 @@ pub fn of(e: &Entity, now_ms: i64) -> Problems {
         }
         let digits = if r.value.abs() < 10.0 { 1 } else { 0 };
         let value = format!("{:.*}", digits, r.value).replace('-', "−");
-        let detail = if r.unit.is_empty() { value } else { format!("{value} {}", r.unit) };
-        problems.push(problem(&r.id, level, &format!("{} {}", r.group, r.name), detail));
+        let detail = if r.unit.is_empty() {
+            value
+        } else {
+            format!("{value} {}", r.unit)
+        };
+        problems.push(problem(
+            &r.id,
+            level,
+            &format!("{} {}", r.group, r.name),
+            detail,
+        ));
     }
     // Stable: within a level, the order they were found in.
     problems.sort_by_key(|p| p.level() != ProblemLevel::Warning);
@@ -192,7 +203,10 @@ mod tests {
         c.set_health(HealthStatus::Warn);
         c.message = "Low: 21%".into();
         low.telemetry = Some(Telemetry {
-            readings: vec![reading("Battery", 21.0, Some(22.0)), reading("Engine", 1.0, Some(2.0))],
+            readings: vec![
+                reading("Battery", 21.0, Some(22.0)),
+                reading("Engine", 1.0, Some(2.0)),
+            ],
             ..Default::default()
         });
         let p = of(&low, 100_500).problems;

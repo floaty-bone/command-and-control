@@ -11,7 +11,7 @@ use c2_node::pb::{
     Subscribe, Task, TaskSpec, TaskStatus, Template, UpdateTask, client_message::Body,
     server_message::Body as Down, task_spec,
 };
-use c2_node::pb::{Entity, Provenance};
+use c2_node::pb::{AgentAsk, AgentEvent, AgentEventKind, AgentReport, Entity, Provenance};
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use tokio::net::TcpStream;
@@ -44,6 +44,11 @@ impl Client {
             Body::Hello(Hello {
                 role: role as i32,
                 name: name.into(),
+                model: if role == ClientRole::Agent {
+                    "script".into()
+                } else {
+                    String::new()
+                },
             }),
         )
         .await;
@@ -488,4 +493,110 @@ async fn a_picture_put_over_the_api_is_served_by_its_hash() {
         }))
         .await;
     assert!(refused.is_err());
+}
+
+/// The next agent message: a request for the agent, an event for an operator, or presence.
+async fn next_agent(c: &mut Client) -> Down {
+    loop {
+        match c.recv_within(2000).await.expect("nothing arrived") {
+            m @ (Down::AgentRequest(_) | Down::AgentEvent(_) | Down::AgentPresence(_)) => return m,
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
+    let addr = start().await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(Subscribe::default()).await;
+    // No agent yet: said on subscribing, and an ask is refused.
+    assert!(matches!(next_agent(&mut op).await, Down::AgentPresence(p) if !p.up));
+    let ask = |text: &str| {
+        Body::AgentAsk(AgentAsk {
+            conversation_id: String::new(),
+            text: text.into(),
+        })
+    };
+    assert_eq!(
+        op.request(ask("hello")).await.unwrap_err(),
+        "No agent serves this node"
+    );
+
+    let mut agent = Client::connect(addr, ClientRole::Agent, "agent").await;
+    agent.subscribe(Subscribe::default()).await;
+    assert!(
+        matches!(next_agent(&mut op).await, Down::AgentPresence(p) if p.up && p.model == "script")
+    );
+    // One agent a node: a second is turned away.
+    let (mut ws, _) = connect_async(format!("ws://{addr}/api")).await.unwrap();
+    let hello = ClientMessage {
+        request_id: String::new(),
+        body: Some(Body::Hello(Hello {
+            role: ClientRole::Agent as i32,
+            name: "agent-2".into(),
+            model: String::new(),
+        })),
+    };
+    ws.send(Message::Binary(hello.encode_to_vec().into()))
+        .await
+        .unwrap();
+    let mut turned_away = false;
+    while let Some(Ok(m)) = ws.next().await {
+        if let Message::Binary(b) = m
+            && let Some(Down::Rejected(r)) = ServerMessage::decode(&b[..]).unwrap().body
+        {
+            turned_away = r.reason.contains("already serves this node");
+        }
+    }
+    assert!(turned_away);
+
+    // A second operator never sees the first's conversation.
+    let mut other = Client::connect(addr, ClientRole::Operator, "other").await;
+    other.subscribe(Subscribe::default()).await;
+    assert!(matches!(
+        next_agent(&mut other).await,
+        Down::AgentPresence(_)
+    ));
+
+    let id = op.request(ask("What needs my attention?")).await.unwrap();
+    assert!(matches!(next_agent(&mut op).await,
+        Down::AgentEvent(e) if e.kind() == AgentEventKind::Asked && e.text == "What needs my attention?"));
+    let r = loop {
+        if let Down::AgentRequest(r) = next_agent(&mut agent).await {
+            break r;
+        }
+    };
+    assert_eq!(
+        (r.conversation_id.as_str(), r.asker.as_str()),
+        (id.as_str(), "test/browser")
+    );
+
+    let answer = AgentEvent {
+        conversation_id: id.clone(),
+        asker: r.asker.clone(),
+        kind: AgentEventKind::Answer as i32,
+        text: "Nothing: all quiet.".into(),
+        ..Default::default()
+    };
+    agent
+        .request(Body::AgentReport(AgentReport {
+            event: Some(answer),
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(next_agent(&mut op).await,
+        Down::AgentEvent(e) if e.kind() == AgentEventKind::Answer && e.time_ms > 0));
+    assert!(other.recv_within(300).await.is_none());
+
+    // The agent only looks: it can't publish, order or ask.
+    let refused = agent
+        .request(publish(entity("x", Template::Asset, "X")))
+        .await;
+    assert_eq!(refused.unwrap_err(), "An agent may only look");
+    assert!(agent.request(ask("hi")).await.is_err());
+
+    // When it leaves, operators hear so.
+    drop(agent);
+    assert!(matches!(next_agent(&mut op).await, Down::AgentPresence(p) if !p.up));
 }

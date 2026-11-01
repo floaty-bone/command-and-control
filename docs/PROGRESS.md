@@ -50,6 +50,10 @@ The gateway mirrors the picture to a Lattice environment with `--lattice-url <ur
 lattice_mock` in `node/` serves a stand-in on `127.0.0.1:8100` (token `demo`) with three entities of its own, and
 prints what it holds from us every 5 s.
 
+`npm run dev` also starts the agent beside ops-1 when `ANTHROPIC_API_KEY` is set (`C2_AGENT_MODEL` picks the model,
+default `claude:claude-opus-5-5`; `C2_AGENT_EFFORT` its effort, default medium). Ctrl+K opens its panel. Its transcript
+goes to `node/agent/ops-1.jsonl`. `npm run sim:agent` checks it with a scripted model and no key, against an operator
+node whose agent seat is free (a test mesh's, or the demo's started without a key).
 `npm run sim:audit` gives an order from ops-2, stops it from ops-1, and checks both operators hold the same history.
 `npm run sim:delivery` gives FOXTROT-6 orders while it is silent: one due in 8 s ends Not delivered, a Move to waits
 as Pending and is delivered as soon as it is heard again (run it in the demo's first 90 s).
@@ -83,7 +87,7 @@ it, delete `node/pki` and the nodes' databases.
 | 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 2/6 |
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
-| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | 🟡 1/6 |
+| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | 🟡 2/6 |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
 
@@ -97,7 +101,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | The node judges orders | ✅ | `483bc44` |
-| 2 | `c2-agent`, looking only | | |
+| 2 | `c2-agent`, looking only | ✅ | |
 | 3 | Orders, approved as a plan | | |
 | 4 | Outcomes over time | | |
 | 5 | Mission command | | |

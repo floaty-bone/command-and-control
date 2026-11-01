@@ -335,6 +335,14 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
     // The owner key for everything this client publishes, unique across the mesh.
     let owner = format!("{}/{}", node.node_id, hello.name);
     tracing::info!(name = %owner, ?role, "client connected");
+    // One agent a node: a second is told why and turned away.
+    if role == ClientRole::Agent
+        && let Err(why) = node.seat_agent(&owner, &hello.model)
+    {
+        let _ = socket.send(encode(reject("", &why))).await;
+        tracing::warn!(name = %owner, %why, "agent turned away");
+        return;
+    }
     let time = node.state.lock().await.clock.now();
     let welcome = Welcome {
         node_id: node.node_id.clone(),
@@ -368,6 +376,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                             let link = node.link_status(&st);
                             (new.snapshot(&st, sub.as_ref(), link), new_rx)
                         };
+                        out.push(server_message::Body::AgentPresence(node.agent_presence()));
                         sub = Some(new);
                         rx = Some(new_rx);
                         out.push(accept(msg.request_id, String::new()));
@@ -388,6 +397,17 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         })],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
+                    Body::AgentAsk(a) if role == ClientRole::Operator => match node.ask_agent(&owner, a) {
+                        Ok(id) => vec![accept(msg.request_id, id)],
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
+                    Body::AgentReport(r) if role == ClientRole::Agent => match node.agent_report(&owner, r) {
+                        Ok(id) => vec![accept(msg.request_id, id)],
+                        Err(reason) => vec![reject(&msg.request_id, &reason)],
+                    },
+                    Body::AgentAsk(_) | Body::AgentReport(_) => {
+                        vec![reject(&msg.request_id, "not allowed for this role")]
+                    }
                     Body::Query(q) => match node.query(q).await {
                         Ok(mut reply) => {
                             reply.request_id = msg.request_id;
@@ -402,7 +422,18 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                 }
             }
             event = recv_event(&mut rx) => match event {
-                Ok(event) => sub.as_mut().map(|s| s.on_event(&event)).unwrap_or_default(),
+                // A conversation goes only where it belongs: asks to the agent, steps to the asker.
+                Ok(event) => match &*event {
+                    Event::AgentRequest(r) if role == ClientRole::Agent => {
+                        vec![server_message::Body::AgentRequest(r.clone())]
+                    }
+                    Event::AgentEvent(e) if e.asker == owner => {
+                        vec![server_message::Body::AgentEvent(e.clone())]
+                    }
+                    Event::AgentRequest(_) | Event::AgentEvent(_) => Vec::new(),
+                    Event::AgentPresence(p) => vec![server_message::Body::AgentPresence(p.clone())],
+                    _ => sub.as_mut().map(|s| s.on_event(&event)).unwrap_or_default(),
+                },
                 // Fell too far behind: the client reconnects and gets a fresh snapshot.
                 Err(_) => break,
             },
@@ -415,6 +446,9 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
         if !send_all(&mut socket, out).await {
             break;
         }
+    }
+    if role == ClientRole::Agent {
+        node.unseat_agent(&owner);
     }
     tracing::info!(name = %owner, "client disconnected");
 }

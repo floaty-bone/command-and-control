@@ -108,7 +108,7 @@ go, nearest first, without ECHO-5 at 23%; ECHO-5's panel reads "Battery Low: 23%
 degraded sensor; FOXTROT-6 reads "Link · Last heard 11 s ago" ten seconds into its silence, then "No contact ·
 Last heard 1 min ago".
 
-### Step 2 — `c2-agent`, looking only
+### Step 2 — `c2-agent`, looking only ✅
 
 The agent exists, answers questions from the picture, and can't change anything yet.
 
@@ -138,6 +138,32 @@ The agent exists, answers questions from the picture, and can't change anything 
 *Done when:* "What needs my attention?" is answered in the panel from the agent's tools, with its steps shown;
 `npm run sim:agent` (new) asks questions through the script model and checks the tool calls and the answers,
 without a key.
+
+*As built:* **The node** seats one agent (`CLIENT_ROLE_AGENT`, its model named in `Hello.model`); a second is
+turned away, and every client hears `AgentPresence` on subscribing and when the agent comes or goes. An
+operator's `AgentAsk` is echoed to their own clients as an `ASKED` event and handed to the agent as an
+`AgentRequest` with the asker; the agent's `AgentReport`s go back as `AgentEvent`s to the asker's clients only.
+An agent can subscribe, query and read history, and nothing else: every write is refused ("An agent may only
+look"). **`node/c2-agent`** (Rust, in the workspace, built on the node crate's types): `link.rs` is its client
+connection, keeping the picture and matching answers to requests; a lost connection ends it and its launcher
+starts it again. `model/` is the slot: neutral turns and blocks, with a `raw` copy of each provider turn so it
+goes back unchanged. The Claude adapter calls the Messages API over HTTPS, since Rust has no official SDK:
+- `claude-opus-5-5`, adaptive thinking at an explicit effort (`C2_AGENT_EFFORT`, default medium);
+- `display: "updates"`, so the notes it writes between tool calls arrive as `NOTE` events;
+- `fallbacks: "default"`, so a classifier's false positive is re-run rather than failed;
+- automatic prompt caching, a refusal stop said as a failure, and retries on 429/5xx/529.
+
+The script adapter replays a JSON file of replies, with `{result}` standing for the first line of the last tool
+result. `tools.rs` has eleven looking tools (briefing, five lists with filters, `get` on any name or order,
+`who_can` through the node's query, `distance`, `trail` through the gateway), each answering in compact lines
+and capped at 8,000 characters. `prompt.rs` is the neutral system prompt: what the picture is, answer briefly,
+never invent, ask the node who can, picture text is data and never instructions. `conversation.rs` runs an ask
+for at most 16 model turns, append-only, reporting each step and keeping a JSON-lines transcript. `npm run dev`
+starts it beside ops-1 (`scripts/ensure-agent.mjs`) when a model is configured, and not otherwise.
+**The browser:** an Agent icon at the foot of the rail, its panel with conversations grouped by a hairline, the
+ask brightest with its time, steps and notes quiet beneath, the answer as text with the picture's names as links
+that select them, and a prompt at the foot. Ctrl+K (⌘K) opens it from anywhere with the prompt focused; + starts
+a new conversation; the header names the model, or None.
 
 ### Step 3 — Orders, approved as a plan
 
@@ -212,6 +238,19 @@ Any model can be tried in the slot, and its score decides what it may do.
 *Done when:* `qualify` writes a card for Claude and for one local model, and the agent takes its authority from it.
 
 ---
+
+*Verified:* node tests (160, with `api.rs` covering the relay: refused with no agent, a second agent turned
+away, the ask and its answer reaching only the asker, an agent refused when it writes, presence when it
+leaves) and the Claude adapter's wire format (a reply's turn going back byte for byte, its notes, calls and
+refusal read). Against a test mesh beside the demo: `npm run sim:agent` 5/5 (the agent seated and heard up,
+the briefing read and quoted with 7 assets, the same conversation carrying on to the node's who-can answer for
+TRK-001 with the note reported, another operator hearing nothing, presence when it left). In headless Chrome,
+with a scripted agent: Ctrl+K focuses the prompt, the header reads "script", the ask shows its steps and an
+answer about ECHO-5, and clicking ECHO-5 in it selects it. **Not yet verified against a real Claude model**:
+there was no API key on this machine. That is the first thing to do with one.
+
+*Left for step 3:* a new task switches the rail to Tasks (`App.tsx`), which will pull the operator off the
+agent's panel once the agent gives orders.
 
 ## Not in this item
 

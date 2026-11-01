@@ -92,13 +92,22 @@ async fn an_order_to_a_team_is_split_by_the_node_and_says_who_was_left_out() {
         asset("b", 0.02, 15.0, 90.0),
         asset("low", 0.03, 20.0, 10.0),
     ] {
-        node.apply(Workload, "asset-1/sim", publish(a)).await.unwrap();
+        node.apply(Workload, "asset-1/sim", publish(a))
+            .await
+            .unwrap();
     }
-    node.apply(Operator, "asset-1/browser", publish(team(&["a", "b", "low"])))
+    node.apply(
+        Operator,
+        "asset-1/browser",
+        publish(team(&["a", "b", "low"])),
+    )
+    .await
+    .unwrap();
+
+    let (id, left) = node
+        .order(Operator, "asset-1/browser", orbit())
         .await
         .unwrap();
-
-    let (id, left) = node.order(Operator, "asset-1/browser", orbit()).await.unwrap();
     assert!(id.starts_with("team-asset-1-"));
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].asset_id, "low");
@@ -109,20 +118,27 @@ async fn an_order_to_a_team_is_split_by_the_node_and_says_who_was_left_out() {
     for (share, phase) in shares.iter().zip([0.0, 180.0]) {
         assert_eq!(share.parent_task_id, id);
         assert_eq!(share.team_id, "team-1");
-        let Some(task_spec::Spec::Orbit(o)) = share.spec.as_ref().and_then(|s| s.spec.as_ref()) else {
+        let Some(task_spec::Spec::Orbit(o)) = share.spec.as_ref().and_then(|s| s.spec.as_ref())
+        else {
             panic!("not an orbit");
         };
         // One ring as wide as the widest member's, a lap at the slowest member's pace.
         assert_eq!(o.radius_m, 800.0);
         assert_eq!(o.phase_deg, phase);
-        assert_eq!(o.lap_s, (2.0 * std::f64::consts::PI * 800.0 / 13.5).round() as u32);
+        assert_eq!(
+            o.lap_s,
+            (2.0 * std::f64::consts::PI * 800.0 / 13.5).round() as u32
+        );
     }
 
     // No one able: refused, saying why for each.
     node.apply(Operator, "asset-1/browser", publish(team(&["low"])))
         .await
         .unwrap();
-    let refused = node.order(Operator, "asset-1/browser", orbit()).await.unwrap_err();
+    let refused = node
+        .order(Operator, "asset-1/browser", orbit())
+        .await
+        .unwrap_err();
     assert_eq!(
         refused,
         "No one in HAWK can take this order: LOW (Battery 10%: returning to base only)"
@@ -132,8 +148,14 @@ async fn an_order_to_a_team_is_split_by_the_node_and_says_who_was_left_out() {
 #[tokio::test]
 async fn the_node_says_who_can_go_nearest_first() {
     let node = Node::new("asset-1");
-    for a in [asset("far", 0.02, 20.0, 90.0), asset("near", 0.01, 20.0, 90.0), asset("low", 0.0, 20.0, 5.0)] {
-        node.apply(Workload, "asset-1/sim", publish(a)).await.unwrap();
+    for a in [
+        asset("far", 0.02, 20.0, 90.0),
+        asset("near", 0.01, 20.0, 90.0),
+        asset("low", 0.0, 20.0, 5.0),
+    ] {
+        node.apply(Workload, "asset-1/sim", publish(a))
+            .await
+            .unwrap();
     }
     let reply = node
         .query(Query {
@@ -166,7 +188,10 @@ async fn the_node_says_who_can_go_nearest_first() {
         assignee_id: "low".into(),
         ..orbit()
     };
-    let refused = node.order(Operator, "asset-1/browser", order).await.unwrap_err();
+    let refused = node
+        .order(Operator, "asset-1/browser", order)
+        .await
+        .unwrap_err();
     assert_eq!(refused, "Battery 5%: returning to base only");
     assert!(orders(&node).await.is_empty());
 }
@@ -186,7 +211,9 @@ async fn the_node_serves_an_assets_problems_and_ignores_a_publishers() {
     });
     // Whatever the publisher claims is replaced by what the node works out.
     a.problems = Some(Default::default());
-    node.apply(Workload, "asset-1/sim", publish(a)).await.unwrap();
+    node.apply(Workload, "asset-1/sim", publish(a))
+        .await
+        .unwrap();
     let served = node.state.lock().await.store.get("a").unwrap();
     let problems = served.problems.unwrap().problems;
     assert_eq!(problems.len(), 1);

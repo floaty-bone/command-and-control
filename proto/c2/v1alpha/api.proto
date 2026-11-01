@@ -35,6 +35,8 @@ message ClientMessage {
     ResumeMission resume_mission = 17;
     PutObject put_object = 18;
     Query query = 19;
+    AgentAsk agent_ask = 20;
+    AgentReport agent_report = 21;
   }
 }
 
@@ -51,6 +53,9 @@ message ServerMessage {
     LinkStatus link_status = 9;
     HistoryReply history_reply = 10;
     QueryReply query_reply = 11;
+    AgentRequest agent_request = 12;
+    AgentEvent agent_event = 13;
+    AgentPresence agent_presence = 14;
   }
 }
 
@@ -59,6 +64,8 @@ message Hello {
   ClientRole role = 1;
   // For logs: "browser", "sim".
   string name = 2;
+  // For an agent: the model in its slot, such as "claude-opus-5-5", which operators see.
+  string model = 3;
 }
 
 enum ClientRole {
@@ -67,6 +74,9 @@ enum ClientRole {
   CLIENT_ROLE_OPERATOR = 1;
   // A process on the node: publishes entities and alerts, and carries out tasks as the agent.
   CLIENT_ROLE_WORKLOAD = 2;
+  // The node's agent (AGENT_PLAN.md): carries out what an operator asks for in plain words. One per
+  // node. It looks at the picture and asks the node's judgement; for now it changes nothing.
+  CLIENT_ROLE_AGENT = 3;
 }
 
 // What the client wants to receive. Sending another replaces the last. Everything that matches
@@ -252,6 +262,58 @@ message LinkStatus {
   // Peer messages dropped since start because they were malformed, oversized, or not signed by the
   // node they claim to come from.
   uint32 rejected = 8;
+}
+
+// An operator asks the node's agent for something in plain words. Accepted with the conversation's
+// id; refused when no agent serves this node. The rest of the conversation arrives as AgentEvents.
+message AgentAsk {
+  // Set by the client to carry on a conversation; empty to start one.
+  string conversation_id = 1;
+  string text = 2;
+}
+
+// To the agent: an operator's ask, and who asked ("<node>/<client>").
+message AgentRequest {
+  string conversation_id = 1;
+  string text = 2;
+  string asker = 3;
+}
+
+// From the agent: one event in a conversation, which the node passes on to the asker's clients only.
+message AgentReport {
+  AgentEvent event = 1;
+}
+
+message AgentEvent {
+  string conversation_id = 1;
+  // Whose conversation it is: only that operator's clients receive it.
+  string asker = 2;
+  AgentEventKind kind = 3;
+  // The ask, the answer, a short line for a step ("Looked at 3 assets near ROAD"), or why it failed.
+  string text = 4;
+  int64 time_ms = 5;
+  // For a step: the tool it used.
+  string tool = 6;
+}
+
+enum AgentEventKind {
+  AGENT_EVENT_KIND_UNSPECIFIED = 0;
+  // The operator's ask, as the node took it.
+  AGENT_EVENT_KIND_ASKED = 1;
+  // Something the agent did on the way: a tool it used.
+  AGENT_EVENT_KIND_STEP = 2;
+  // What it says along the way, between steps.
+  AGENT_EVENT_KIND_NOTE = 3;
+  // Its answer: the conversation waits for the operator again.
+  AGENT_EVENT_KIND_ANSWER = 4;
+  // It couldn't go on, and why.
+  AGENT_EVENT_KIND_FAILED = 5;
+}
+
+// Whether an agent serves this node, and with what model. Sent when a client subscribes and when it changes.
+message AgentPresence {
+  bool up = 1;
+  string model = 2;
 }
 
 // A question for the node's judgement, answered with a QueryReply or Rejected.

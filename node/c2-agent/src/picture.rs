@@ -1,0 +1,431 @@
+//! What the agent holds of its node's picture, kept current from the node's stream, and how it reads
+//! out: one compact line per thing, the way an operator would say it. Never the raw entity: a tool's
+//! answer costs what it says.
+
+use std::collections::HashMap;
+
+use c2_node::pb::{
+    Alert, AlertLevel, DeliveryState, Disposition, Entity, Environment, PlatformType, ProblemLevel,
+    Task, TaskStatus, Template, ZoneKind, geo_shape, task_spec,
+};
+
+#[derive(Default)]
+pub struct Picture {
+    pub entities: HashMap<String, Entity>,
+    pub tasks: HashMap<String, Task>,
+    pub alerts: HashMap<String, Alert>,
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn ms(t: &prost_types::Timestamp) -> i64 {
+    t.seconds * 1_000 + i64::from(t.nanos) / 1_000_000
+}
+
+/// "now", "40 s ago", "3 min ago", "2 h ago".
+pub fn ago(now: i64, then: i64) -> String {
+    let s = ((now - then) / 1000).max(0);
+    match s {
+        0..2 => "now".into(),
+        2..60 => format!("{s} s ago"),
+        60..3600 => format!("{} min ago", s / 60),
+        _ => format!("{} h ago", s / 3600),
+    }
+}
+
+/// "42 min", "1 h 08 min".
+pub fn duration(seconds: f64) -> String {
+    let minutes = (seconds / 60.0).round().max(0.0) as u64;
+    if minutes >= 60 {
+        format!("{} h {:02} min", minutes / 60, minutes % 60)
+    } else {
+        format!("{minutes} min")
+    }
+}
+
+pub fn template(e: &Entity) -> Template {
+    e.ontology
+        .as_ref()
+        .map(|o| o.template())
+        .unwrap_or_default()
+}
+
+pub fn name(e: &Entity) -> String {
+    match e.aliases.as_ref().map(|a| a.name.as_str()) {
+        Some(n) if !n.is_empty() => n.to_string(),
+        _ => e.entity_id.clone(),
+    }
+}
+
+pub fn position(e: &Entity) -> Option<(f64, f64)> {
+    c2_node::capable::position(e)
+}
+
+fn at(p: (f64, f64)) -> String {
+    format!("{:.4}, {:.4}", p.0, p.1)
+}
+
+impl Picture {
+    pub fn of(&self, t: Template) -> Vec<&Entity> {
+        let mut list: Vec<&Entity> = self
+            .entities
+            .values()
+            .filter(|e| template(e) == t)
+            .collect();
+        list.sort_by_key(|e| name(e));
+        list
+    }
+
+    pub fn name_of(&self, id: &str) -> String {
+        self.entities
+            .get(id)
+            .map(name)
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    /// Finds an entity by its name (case aside) or id, or an order by its name ("TASK-002") or id.
+    pub fn find(&self, key: &str) -> Option<Found<'_>> {
+        let k = key.trim();
+        let by_name = |e: &&Entity| name(e).eq_ignore_ascii_case(k) || e.entity_id == k;
+        if let Some(e) = self.entities.values().find(by_name) {
+            return Some(Found::Entity(e));
+        }
+        self.tasks
+            .values()
+            .find(|t| t.name.eq_ignore_ascii_case(k) || t.task_id == k)
+            .map(Found::Order)
+    }
+
+    /// The order an asset is on, or will start next if it is on none.
+    pub fn order_of(&self, asset_id: &str) -> Option<&Task> {
+        let mut live: Vec<&Task> = self
+            .tasks
+            .values()
+            .filter(|t| t.assignee_id == asset_id && is_live(t))
+            .collect();
+        live.sort_by_key(|t| {
+            (
+                t.status() == TaskStatus::Scheduled,
+                std::cmp::Reverse(created(t)),
+            )
+        });
+        live.first().copied()
+    }
+
+    pub fn asset_line(&self, e: &Entity, now: i64) -> String {
+        let mut parts = vec![format!("{} [{}]", name(e), e.entity_id)];
+        let kind = e
+            .ontology
+            .as_ref()
+            .map(|o| o.specific_type.clone())
+            .unwrap_or_default();
+        let domain = match e.mil_view.as_ref().map(|m| m.environment()) {
+            Some(Environment::Air) => "air",
+            Some(Environment::Surface) => "sea",
+            _ => "ground",
+        };
+        parts.push(if kind.is_empty() {
+            domain.to_string()
+        } else {
+            format!("{kind}, {domain}")
+        });
+        if let Some(p) = position(e) {
+            parts.push(at(p));
+        }
+        if let Some(p) = &e.power_state {
+            let left = (p.runtime_s > 0.0).then(|| format!(", {} left", duration(p.runtime_s)));
+            parts.push(format!(
+                "power {:.0}%{}",
+                p.percent_remaining,
+                left.unwrap_or_default()
+            ));
+        }
+        parts.push(match self.order_of(&e.entity_id) {
+            Some(t) => format!("order: {}", self.order_text(t, now)),
+            None => "no order".into(),
+        });
+        let problems = self.problems_text(e, now);
+        if !problems.is_empty() {
+            parts.push(format!("problems: {problems}"));
+        }
+        parts.join(" · ")
+    }
+
+    pub fn problems_text(&self, e: &Entity, now: i64) -> String {
+        let list = e
+            .problems
+            .as_ref()
+            .map(|p| p.problems.as_slice())
+            .unwrap_or_default();
+        list.iter()
+            .map(|p| {
+                let level = if p.level() == ProblemLevel::Warning {
+                    "warning"
+                } else {
+                    "caution"
+                };
+                let since = (p.since_ms > 0).then(|| format!(" {}", ago(now, p.since_ms)));
+                format!(
+                    "{} {}{} ({level})",
+                    p.what,
+                    p.detail,
+                    since.unwrap_or_default()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    pub fn track_line(&self, e: &Entity, now: i64) -> String {
+        let platform = match e.ontology.as_ref().map(|o| o.platform_type()) {
+            Some(PlatformType::Person) => "person",
+            Some(PlatformType::Animal) => "animal",
+            Some(PlatformType::Car) => "car",
+            Some(PlatformType::Vehicle) => "vehicle",
+            Some(PlatformType::Uav) => "UAV",
+            Some(PlatformType::SurfaceVessel) => "vessel",
+            _ => "unknown platform",
+        };
+        let mut parts = vec![format!("{} [{}]", name(e), e.entity_id)];
+        let mut what = vec![platform.to_string(), disposition(e).to_string()];
+        if let Some(t) = &e.target_priority {
+            if t.threat {
+                what.push("threat".into());
+            }
+            if t.high_value_target {
+                what.push("high-value target".into());
+            }
+        }
+        parts.push(what.join(", "));
+        if let Some(p) = position(e) {
+            parts.push(at(p));
+        }
+        if let Some(l) = &e.location {
+            parts.push(format!(
+                "{:.0} kn heading {:.0}°",
+                l.speed_mps / 0.514444,
+                l.heading_deg
+            ));
+        }
+        if let Some(t) = &e.tracked {
+            if let Some(seen) = &t.last_measurement_time {
+                parts.push(format!("seen {}", ago(now, ms(seen))));
+            }
+            if t.tracked_by.is_empty() {
+                parts.push("held by no sensor".into());
+            } else {
+                let by: Vec<String> = t.tracked_by.iter().map(|id| self.name_of(id)).collect();
+                parts.push(format!("held by {}", by.join(", ")));
+            }
+        }
+        if let Some(c) = e
+            .correlation
+            .as_ref()
+            .filter(|c| !c.primary_entity_id.is_empty())
+        {
+            parts.push(format!("same as {}", self.name_of(&c.primary_entity_id)));
+        }
+        parts.join(" · ")
+    }
+
+    pub fn zone_line(&self, e: &Entity) -> String {
+        let kind = match e.geo_details.as_ref().map(|g| g.zone_kind()) {
+            Some(ZoneKind::KeepIn) => "keep-in (our assets stay inside)",
+            Some(ZoneKind::KeepOut) => "keep-out (our assets stay out)",
+            Some(ZoneKind::Watch) => "watch",
+            Some(ZoneKind::Loiter) => "loiter point",
+            _ => "area",
+        };
+        let shape = match e.geo_shape.as_ref().and_then(|g| g.shape.as_ref()) {
+            Some(geo_shape::Shape::Circle(c)) => format!("circle of {:.0} m", c.radius_m),
+            Some(geo_shape::Shape::Polygon(p)) => format!("polygon of {} corners", p.points.len()),
+            None => "no shape".into(),
+        };
+        let centre = position(e)
+            .map(|p| format!(" around {}", at(p)))
+            .unwrap_or_default();
+        format!("{} [{}] · {kind} · {shape}{centre}", name(e), e.entity_id)
+    }
+
+    pub fn team_line(&self, e: &Entity, now: i64) -> String {
+        let members: Vec<String> = e
+            .team
+            .iter()
+            .flat_map(|t| &t.member_ids)
+            .map(|id| self.name_of(id))
+            .collect();
+        let mut line = format!(
+            "{} [{}] · members: {}",
+            name(e),
+            e.entity_id,
+            members.join(", ")
+        );
+        // A team order is its members' shares, all under one parent id.
+        let shares: Vec<&Task> = self
+            .tasks
+            .values()
+            .filter(|t| t.team_id == e.entity_id && is_live(t))
+            .collect();
+        if let Some(first) = shares.first() {
+            line.push_str(&format!(
+                " · team order: {} ({} shares)",
+                spec_text(self, first),
+                shares.len()
+            ));
+        }
+        let _ = now;
+        line
+    }
+
+    pub fn alert_line(&self, a: &Alert, now: i64) -> String {
+        let level = match a.level() {
+            AlertLevel::Warning => "WARNING",
+            AlertLevel::Caution => "CAUTION",
+            _ => "ADVISORY",
+        };
+        let raised = a
+            .raised_time
+            .as_ref()
+            .map(|t| format!(" · {}", ago(now, ms(t))))
+            .unwrap_or_default();
+        let state = match (a.cleared_time.is_some(), a.acknowledged) {
+            (true, _) => " · cleared",
+            (false, true) => " · acknowledged",
+            (false, false) => " · not acknowledged",
+        };
+        let zone = (!a.zone_id.is_empty())
+            .then(|| format!(" in {}", self.name_of(&a.zone_id)))
+            .unwrap_or_default();
+        format!(
+            "{level} · {}{zone}: {}{raised}{state}",
+            a.subject_name, a.detail
+        )
+    }
+
+    /// "Move to 31.0440, -7.9120 (executing, by ops-1/browser, 2 min ago)".
+    pub fn order_text(&self, t: &Task, now: i64) -> String {
+        let mut state = vec![status_text(t)];
+        if let Some(by) = t
+            .history
+            .first()
+            .map(|h| h.by.clone())
+            .filter(|b| !b.is_empty())
+        {
+            state.push(format!("by {by}"));
+        }
+        if let Some(c) = &t.create_time {
+            state.push(ago(now, ms(c)));
+        }
+        if let Some(f) = t.progress.as_ref().and_then(|p| p.fraction) {
+            state.push(format!("{:.0}% done", f * 100.0));
+        }
+        if let Some(e) = t.error.as_ref().filter(|e| !e.message.is_empty()) {
+            state.push(e.message.clone());
+        }
+        format!("{} ({})", spec_text(self, t), state.join(", "))
+    }
+
+    pub fn order_line(&self, t: &Task, now: i64) -> String {
+        let name = if t.name.is_empty() {
+            &t.task_id
+        } else {
+            &t.name
+        };
+        format!(
+            "{name} · {} · {}",
+            self.name_of(&t.assignee_id),
+            self.order_text(t, now)
+        )
+    }
+}
+
+pub enum Found<'a> {
+    Entity(&'a Entity),
+    Order(&'a Task),
+}
+
+pub fn is_live(t: &Task) -> bool {
+    !matches!(
+        t.status(),
+        TaskStatus::DoneOk | TaskStatus::DoneNotOk | TaskStatus::Replaced
+    )
+}
+
+pub fn created(t: &Task) -> i64 {
+    t.create_time.as_ref().map(ms).unwrap_or_default()
+}
+
+pub fn disposition(e: &Entity) -> &'static str {
+    match e.mil_view.as_ref().map(|m| m.disposition()) {
+        Some(Disposition::Friendly) => "friendly",
+        Some(Disposition::AssumedFriendly) => "assumed friendly",
+        Some(Disposition::Hostile) => "hostile",
+        Some(Disposition::Suspicious) => "suspicious",
+        Some(Disposition::Neutral) => "neutral",
+        Some(Disposition::Pending) => "pending",
+        _ => "unknown",
+    }
+}
+
+fn status_text(t: &Task) -> String {
+    if t.delivery_state() == DeliveryState::Pending && is_live(t) {
+        return "pending: waiting for the link".into();
+    }
+    let s = match t.status() {
+        TaskStatus::Created => "given",
+        TaskStatus::Scheduled => "scheduled",
+        TaskStatus::Sent => "sent",
+        TaskStatus::MachineReceipt | TaskStatus::Ack => "received",
+        TaskStatus::Wilco => "will comply",
+        TaskStatus::Executing => "executing",
+        TaskStatus::WaitingForUpdate => "waiting",
+        TaskStatus::DoneOk => "done",
+        TaskStatus::DoneNotOk => "failed",
+        TaskStatus::Replaced => "replaced",
+        TaskStatus::Unspecified => "unknown",
+    };
+    if t.cancel_requested && is_live(t) {
+        format!("{s}, stop asked")
+    } else {
+        s.into()
+    }
+}
+
+/// What an order says: "Search AO", "Investigate TRK-003", "Orbit 31.0400, -7.9100 at 800 m".
+pub fn spec_text(p: &Picture, t: &Task) -> String {
+    use task_spec::Spec;
+    let point = |l: &Option<c2_node::pb::LatLon>| {
+        l.as_ref()
+            .map(|l| at((l.lat_deg, l.lon_deg)))
+            .unwrap_or_default()
+    };
+    match t.spec.as_ref().and_then(|s| s.spec.as_ref()) {
+        Some(Spec::MoveTo(m)) => format!("Move to {}", point(&m.point)),
+        Some(Spec::Hold(_)) => "Hold".into(),
+        Some(Spec::Orbit(o)) => format!("Orbit {} at {:.0} m", point(&o.center), o.radius_m),
+        Some(Spec::Investigate(i)) => {
+            format!("Investigate {}", or_name(p, &i.track_id, &i.track_name))
+        }
+        Some(Spec::Engage(e)) => format!("Engage {}", or_name(p, &e.track_id, &e.track_name)),
+        Some(Spec::Search(s)) => {
+            let strip = (s.lanes > 1)
+                .then(|| format!(", strip {} of {}", s.lane + 1, s.lanes))
+                .unwrap_or_default();
+            format!("Search {}{strip}", or_name(p, &s.zone_id, &s.zone_name))
+        }
+        Some(Spec::ReturnToBase(_)) => "Return to base".into(),
+        None => "Order".into(),
+    }
+}
+
+fn or_name(p: &Picture, id: &str, given: &str) -> String {
+    match p.entities.get(id) {
+        Some(e) => name(e),
+        None if !given.is_empty() => given.to_string(),
+        None => id.to_string(),
+    }
+}

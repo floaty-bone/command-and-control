@@ -76,9 +76,8 @@ pub fn split(spec: &TaskSpec, members: &[&Entity], target: Target) -> Result<Spl
         }
     }
     let n = able.len();
-    let with = |e: &Entity, spec: task_spec::Spec| {
-        (e.entity_id.clone(), TaskSpec { spec: Some(spec) })
-    };
+    let with =
+        |e: &Entity, spec: task_spec::Spec| (e.entity_id.clone(), TaskSpec { spec: Some(spec) });
     let shares = match spec.spec.clone() {
         Some(task_spec::Spec::Search(s)) if n > 1 => {
             // South to north: the southernmost member takes the southern strip, so no one crosses the others.
@@ -141,11 +140,17 @@ pub fn split(spec: &TaskSpec, members: &[&Entity], target: Target) -> Result<Spl
                         lat_deg: p.lat_deg + SPREAD_M * b.cos() / M_PER_DEG,
                         lon_deg: p.lon_deg + SPREAD_M * b.sin() / (M_PER_DEG * cos),
                     };
-                    with(e, task_spec::Spec::MoveTo(crate::pb::MoveTo { point: Some(point) }))
+                    with(
+                        e,
+                        task_spec::Spec::MoveTo(crate::pb::MoveTo { point: Some(point) }),
+                    )
                 })
                 .collect()
         }
-        _ => able.iter().map(|e| (e.entity_id.clone(), spec.clone())).collect(),
+        _ => able
+            .iter()
+            .map(|e| (e.entity_id.clone(), spec.clone()))
+            .collect(),
     };
     Ok(Split { shares, left })
 }
@@ -198,7 +203,10 @@ mod tests {
 
     #[test]
     fn a_search_is_split_into_strips_south_to_north() {
-        let (north, south) = (member("n", 31.06, 20.0, 0.0, 90.0), member("s", 31.04, 20.0, 0.0, 90.0));
+        let (north, south) = (
+            member("n", 31.06, 20.0, 0.0, 90.0),
+            member("s", 31.04, 20.0, 0.0, 90.0),
+        );
         let s = spec(task_spec::Spec::Search(Search {
             zone_id: "ao".into(),
             ..Default::default()
@@ -217,7 +225,10 @@ mod tests {
 
     #[test]
     fn an_orbit_is_one_ring_at_the_slowest_pace_spaced_round_it() {
-        let (a, b) = (member("a", 0.0, 30.0, 600.0, 90.0), member("b", 0.0, 15.0, 1000.0, 90.0));
+        let (a, b) = (
+            member("a", 0.0, 30.0, 600.0, 90.0),
+            member("b", 0.0, 15.0, 1000.0, 90.0),
+        );
         let o = spec(task_spec::Spec::Orbit(Orbit {
             radius_m: 800.0,
             ..Default::default()
@@ -239,7 +250,10 @@ mod tests {
 
     #[test]
     fn members_that_cant_are_left_out_with_why_and_engage_is_refused() {
-        let (ok, low) = (member("ok", 0.0, 20.0, 0.0, 90.0), member("low", 0.0, 20.0, 0.0, 10.0));
+        let (ok, low) = (
+            member("ok", 0.0, 20.0, 0.0, 90.0),
+            member("low", 0.0, 20.0, 0.0, 10.0),
+        );
         let m = spec(task_spec::Spec::MoveTo(crate::pb::MoveTo {
             point: Some(LatLon::default()),
         }));

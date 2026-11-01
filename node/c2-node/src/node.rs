@@ -23,8 +23,9 @@ use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, CreateTask, DeliveryState, Entity, HistoryReply, Hlc,
     LeftOut, LinkImpairment, LinkStatus, NodeLink, PeerCorrection, PeerDelete, PeerEntity,
-    Provenance, Query, QueryHistory, QueryReply, RecordKind, RuleDoc, SignedRevocations, Task, TaskErrorCode, TaskStatus, TeamDoc,
-    Template, ZoneDoc, client_message::Body as Request, peer_message::Body as PeerBody, task_spec,
+    Provenance, Query, QueryHistory, QueryReply, RecordKind, RuleDoc, SignedRevocations, Task,
+    TaskErrorCode, TaskStatus, TeamDoc, Template, ZoneDoc, client_message::Body as Request,
+    peer_message::Body as PeerBody, task_spec,
 };
 use crate::rules::{self, Rules};
 use crate::store::{self, ChangeKind, Store};
@@ -62,6 +63,19 @@ pub enum Event {
     },
     /// The link's impairment or queue changed.
     Link(LinkStatus),
+    /// An operator's ask, for the node's agent.
+    AgentRequest(crate::pb::AgentRequest),
+    /// A step of a conversation, for the asker's clients.
+    AgentEvent(crate::pb::AgentEvent),
+    /// An agent took or left this node's seat.
+    AgentPresence(crate::pb::AgentPresence),
+}
+
+/// The agent serving this node: who it is connected as, and its model.
+#[derive(Clone, Debug)]
+pub struct AgentSeat {
+    pub owner: String,
+    pub model: String,
 }
 
 /// What an order is aimed at: the track or zone it names (`aimed`), or its point.
@@ -69,7 +83,9 @@ fn target<'a>(spec: &'a crate::pb::TaskSpec, aimed: Option<&'a Entity>) -> capab
     match (aimed, team_orders::type_of(spec)) {
         (Some(e), crate::pb::TaskType::Search) => capable::Target::Zone(e),
         (Some(e), _) => capable::Target::Track(e),
-        (None, _) => team_orders::point_of(spec).map_or(capable::Target::None, capable::Target::Point),
+        (None, _) => {
+            team_orders::point_of(spec).map_or(capable::Target::None, capable::Target::Point)
+        }
     }
 }
 
@@ -170,6 +186,8 @@ pub struct Node {
     pub rejected: AtomicU32,
     /// Events a bridge has dropped: malformed, oversized, or nothing it takes.
     pub bridge_rejected: AtomicU32,
+    /// The agent serving this node, if one is connected: one at a time.
+    pub agent: std::sync::Mutex<Option<AgentSeat>>,
 }
 
 impl Node {
@@ -261,6 +279,7 @@ impl Node {
             syncing: AtomicU32::new(0),
             rejected: AtomicU32::new(0),
             bridge_rejected: AtomicU32::new(0),
+            agent: std::sync::Mutex::new(None),
         })
     }
 
@@ -276,6 +295,10 @@ impl Node {
         owner: &str,
         body: Request,
     ) -> Result<String, String> {
+        // An agent looks and asks the node's judgement; for now it changes nothing (AGENT_PLAN step 2).
+        if role == ClientRole::Agent {
+            return Err("An agent may only look".into());
+        }
         if let Request::PutObject(p) = &body {
             return self.put_object(&p.data, &p.content_type).await;
         }
@@ -358,7 +381,12 @@ impl Node {
             }
         }
         if given == 0 {
-            let name = |id: &str| plan.names.get(id).cloned().unwrap_or_else(|| id.to_string());
+            let name = |id: &str| {
+                plan.names
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| id.to_string())
+            };
             let who: Vec<String> = left
                 .iter()
                 .map(|l| format!("{} ({})", name(&l.asset_id), l.why))
@@ -402,6 +430,107 @@ impl Node {
             request_id: String::new(),
             candidates: capable::candidates(&assets, w.task_type(), target, busy),
         })
+    }
+
+    /// The agent serving this node, as clients see it.
+    pub fn agent_presence(&self) -> crate::pb::AgentPresence {
+        let seat = self.agent.lock().expect("agent seat");
+        crate::pb::AgentPresence {
+            up: seat.is_some(),
+            model: seat.as_ref().map(|s| s.model.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Seats an agent, if the seat is free. Every client hears that it is up.
+    pub fn seat_agent(&self, owner: &str, model: &str) -> Result<(), String> {
+        {
+            let mut seat = self.agent.lock().expect("agent seat");
+            if let Some(s) = seat.as_ref() {
+                return Err(format!("{} already serves this node", s.owner));
+            }
+            *seat = Some(AgentSeat {
+                owner: owner.to_string(),
+                model: model.to_string(),
+            });
+        }
+        let _ = self
+            .events
+            .send(Arc::new(Event::AgentPresence(self.agent_presence())));
+        Ok(())
+    }
+
+    /// Frees the seat when its agent leaves.
+    pub fn unseat_agent(&self, owner: &str) {
+        {
+            let mut seat = self.agent.lock().expect("agent seat");
+            if seat.as_ref().is_none_or(|s| s.owner != owner) {
+                return;
+            }
+            *seat = None;
+        }
+        let _ = self
+            .events
+            .send(Arc::new(Event::AgentPresence(self.agent_presence())));
+    }
+
+    /// An operator's ask: shown to the asker as taken, and passed to the agent. Answers with the
+    /// conversation's id, a new one when the ask starts one.
+    pub fn ask_agent(&self, asker: &str, ask: crate::pb::AgentAsk) -> Result<String, String> {
+        if self.agent.lock().expect("agent seat").is_none() {
+            return Err("No agent serves this node".into());
+        }
+        let text = ask.text.trim().to_string();
+        if text.is_empty() {
+            return Err("Nothing asked".into());
+        }
+        let now = Node::now_ms();
+        let id = match ask.conversation_id.is_empty() {
+            true => format!("conv-{}-{now}", self.node_id),
+            false => ask.conversation_id,
+        };
+        let asked = crate::pb::AgentEvent {
+            conversation_id: id.clone(),
+            asker: asker.to_string(),
+            kind: crate::pb::AgentEventKind::Asked as i32,
+            text: text.clone(),
+            time_ms: now,
+            tool: String::new(),
+        };
+        let _ = self.events.send(Arc::new(Event::AgentEvent(asked)));
+        let request = crate::pb::AgentRequest {
+            conversation_id: id.clone(),
+            text,
+            asker: asker.to_string(),
+        };
+        let _ = self.events.send(Arc::new(Event::AgentRequest(request)));
+        Ok(id)
+    }
+
+    /// The agent's report of a step in a conversation, for the asker's clients.
+    pub fn agent_report(
+        &self,
+        owner: &str,
+        report: crate::pb::AgentReport,
+    ) -> Result<String, String> {
+        if self
+            .agent
+            .lock()
+            .expect("agent seat")
+            .as_ref()
+            .is_none_or(|s| s.owner != owner)
+        {
+            return Err("not this node's agent".into());
+        }
+        let mut event = report.event.ok_or("no event")?;
+        if event.asker.is_empty() || event.conversation_id.is_empty() {
+            return Err("an event needs its conversation and asker".into());
+        }
+        if event.time_ms == 0 {
+            event.time_ms = Node::now_ms();
+        }
+        let id = event.conversation_id.clone();
+        let _ = self.events.send(Arc::new(Event::AgentEvent(event)));
+        Ok(id)
     }
 
     /// Keeps a picture in the object store, from any client. Returns its id.
@@ -987,7 +1116,8 @@ impl State {
                     return Ok(self.apply_rule(doc, true));
                 }
                 // An operator may also place a track by hand, from the map's right-click menu.
-                if operator && template != Some(Template::Geo) && template != Some(Template::Track) {
+                if operator && template != Some(Template::Geo) && template != Some(Template::Track)
+                {
                     return Err(denied());
                 }
                 if let Some(t) = entity
@@ -1227,7 +1357,9 @@ impl State {
             Request::PublishRevocations(_) => Err("revocations are the mesh's".into()),
             Request::QueryHistory(_) => Err("not a request".into()),
             Request::PutObject(_) => Err("not a request".into()),
-            Request::Query(_) => Err("not a request".into()),
+            Request::Query(_) | Request::AgentAsk(_) | Request::AgentReport(_) => {
+                Err("not a request".into())
+            }
         }
     }
 
@@ -1330,16 +1462,16 @@ impl State {
             .filter(|e| capable::is_asset(e) && e.task_catalog.is_some())?;
         let spec = c.spec.as_ref()?;
         let aimed = self.aimed(spec);
-        capable::why_not(&asset, team_orders::type_of(spec), target(spec, aimed.as_ref()))
+        capable::why_not(
+            &asset,
+            team_orders::type_of(spec),
+            target(spec, aimed.as_ref()),
+        )
     }
 
     /// How an order to a team splits between its members, or `None` if the assignee isn't a team.
     fn team_split(&self, c: &CreateTask) -> Result<Option<TeamPlan>, String> {
-        let Some(doc) = self
-            .teams
-            .get(&c.assignee_id)
-            .filter(|d| teams::is_live(d))
-        else {
+        let Some(doc) = self.teams.get(&c.assignee_id).filter(|d| teams::is_live(d)) else {
             return Ok(None);
         };
         let spec = c.spec.as_ref().ok_or("no order")?;
@@ -1350,7 +1482,12 @@ impl State {
         let aimed = self.aimed(spec);
         let refs: Vec<&Entity> = members.iter().collect();
         let split = team_orders::split(spec, &refs, target(spec, aimed.as_ref()))?;
-        let name = |e: &Entity| e.aliases.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+        let name = |e: &Entity| {
+            e.aliases
+                .as_ref()
+                .map(|a| a.name.clone())
+                .unwrap_or_default()
+        };
         Ok(Some(TeamPlan {
             team: name(&teams::entity(doc)),
             split,
@@ -1379,7 +1516,12 @@ impl State {
                     .and_then(|f| f.value.as_ref())
             })
         };
-        if track.location.as_ref().and_then(|l| l.position.as_ref()).is_none() {
+        if track
+            .location
+            .as_ref()
+            .and_then(|l| l.position.as_ref())
+            .is_none()
+        {
             return Vec::new();
         }
         let mut events = Vec::new();
@@ -1495,8 +1637,9 @@ impl State {
         let Some(p) = e.location.as_ref().and_then(|l| l.position.as_ref()) else {
             return true;
         };
-        let near =
-            |lat: f64, lon: f64| capable::distance_m(p.lat_deg, p.lon_deg, lat, lon) <= scope.km * 1000.0;
+        let near = |lat: f64, lon: f64| {
+            capable::distance_m(p.lat_deg, p.lon_deg, lat, lon) <= scope.km * 1000.0
+        };
         if scope.center.is_some_and(|(lat, lon)| near(lat, lon)) {
             return true;
         }
@@ -1761,7 +1904,11 @@ impl State {
                     }
                     Event::Task(c) => w.put_task(&c.task)?,
                     Event::Alert { alert, .. } => w.put_alert(alert)?,
-                    Event::Peer { .. } | Event::Link(_) => {}
+                    Event::Peer { .. }
+                    | Event::Link(_)
+                    | Event::AgentRequest(_)
+                    | Event::AgentEvent(_)
+                    | Event::AgentPresence(_) => {}
                 }
             }
             for id in dropped_alerts {

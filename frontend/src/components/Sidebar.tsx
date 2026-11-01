@@ -8,6 +8,8 @@ import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
+import type { AgentState } from '../lib/useAgent'
+import AgentPanel from './AgentPanel'
 import AlertPanel from './AlertPanel'
 import AssetPanel from './AssetPanel'
 import TaskPanel from './TaskPanel'
@@ -45,6 +47,9 @@ interface Props {
   /** What's typed in the open tab's search field. */
   query: string
   onQuery: (query: string) => void
+  agent: AgentState
+  /** Changes when the agent's prompt should take the keyboard. */
+  agentFocus: number
 }
 
 /** The tabs whose lists are things in the world, and so can be searched. */
@@ -57,7 +62,7 @@ const Magnifier = () => (
   </svg>
 )
 
-const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks' }
+const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks', agent: 'Agent' }
 
 /** The left panel: a track list, driven by the icon rail rather than its own tabs. */
 export default function Sidebar({
@@ -84,6 +89,8 @@ export default function Sidebar({
   onMenu,
   query,
   onQuery,
+  agent,
+  agentFocus,
 }: Props) {
   const terms = words(query)
   const shown = {
@@ -105,8 +112,16 @@ export default function Sidebar({
     zones: zones.length,
     alerts: alerts.filter(isActive).length,
     tasks: tasks.filter(isTaskActive).length,
+    agent: 0,
   }[tab]
   const unacknowledged = alerts.some(needsAttention)
+  // Every name the agent might say, for the links in what it says.
+  const names = new Map<string, string>([
+    ...assets.map((a) => [a.callsign, a.id] as const),
+    ...tracks.map((t) => [t.name, t.id] as const),
+    ...zones.map((z) => [z.name, z.id] as const),
+    ...teams.map((t) => [t.name, t.id] as const),
+  ])
 
   return (
     <aside className="sidebar">
@@ -118,8 +133,20 @@ export default function Sidebar({
           </button>
         ) : (
           <span className="sidebar__tools">
-            {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. */}
-            <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
+            {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. The
+                agent's panel says which model serves the node instead. */}
+            {tab === 'agent' ? (
+              <span className="sidebar__count">{agent.presence?.up ? agent.presence.model : 'None'}</span>
+            ) : (
+              <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
+            )}
+            {tab === 'agent' && (
+              <button className="sidebar__tool" aria-label="New conversation" title="New conversation" onClick={agent.fresh}>
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                </svg>
+              </button>
+            )}
             {/* A tool, as in a toolbar: pressed while a zone is being drawn, and pressing it again abandons it. */}
             {tab === 'assets' && (
               <button className="sidebar__tool" aria-label="New team" title="New team" onClick={onNewTeam}>
@@ -185,6 +212,7 @@ export default function Sidebar({
           {tab === 'alerts' && (
             <AlertPanel alerts={alerts} time={time} selectedId={selectedId} onSelect={onSelect} onAcknowledge={onAcknowledge} onMenu={onMenu} />
           )}
+          {tab === 'agent' && <AgentPanel agent={agent} names={names} onSelect={onSelect} focusKey={agentFocus} />}
           {tab === 'tasks' && <TaskPanel tasks={shown.tasks} teamOrders={teamOrders} teams={teams} assets={assets} time={time} onCancelTask={onCancelTask} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
         </>
       )}

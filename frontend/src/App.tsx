@@ -16,6 +16,7 @@ import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
 import { addZone, contains, renameZone, setZoneKind, zoneCenter, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
 import { useWhoCan } from './lib/useWhoCan'
+import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
@@ -248,6 +249,20 @@ export default function App() {
     },
     [left],
   )
+
+  // The agent: Ctrl+K (⌘K) from anywhere opens its panel with the prompt taking the keyboard.
+  const agent = useAgent(client)
+  const [agentFocus, setAgentFocus] = useState(0)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey)) return
+      e.preventDefault()
+      selectRailTab('agent')
+      setAgentFocus((n) => n + 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectRailTab])
 
   const cancelTasking = useCallback(() => setTasking(null), [])
 
@@ -654,6 +669,7 @@ export default function App() {
           alertCount={attention.length}
           alertLevel={attentionLevel}
           taskCount={tasks.filter(isActive).length}
+          agentWorking={agent.working}
           onSelect={selectRailTab}
         />
         <div className={`overlay overlay--left${left.width === 0 ? ' overlay--collapsed' : ''}`}>
@@ -681,6 +697,8 @@ export default function App() {
             onMenu={openRowMenu}
             query={queries[railTab] ?? ''}
             onQuery={(q) => setQueries((all) => ({ ...all, [railTab]: q }))}
+            agent={agent}
+            agentFocus={agentFocus}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>

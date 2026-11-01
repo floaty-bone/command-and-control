@@ -1,0 +1,140 @@
+/* The agent's panel: a log of conversations above, the prompt at the foot. 11px throughout, the
+   question brightest, the answer as readable text, the steps quiet beneath it. */
+.agent {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.agent__log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* One conversation; a hairline between conversations. */
+.agent__conv {
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--separator);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.agent__ask {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  margin-top: var(--s2);
+  color: var(--text);
+}
+.agent__ask:first-child {
+  margin-top: 0;
+}
+.agent__ask-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent__time {
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* What it did and said on the way: indented under the question, out of the way. */
+.agent__step,
+.agent__note,
+.agent__working {
+  padding-left: var(--s3);
+  color: var(--text-tertiary);
+}
+.agent__step::before {
+  content: '·';
+  display: inline-block;
+  width: var(--s2);
+  margin-left: calc(-1 * var(--s2));
+}
+.agent__note {
+  color: var(--text-secondary);
+}
+
+.agent__answer {
+  margin-top: var(--s1);
+  padding-left: var(--s3);
+  color: var(--text-value);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent__failed {
+  margin-top: var(--s1);
+  padding-left: var(--s3);
+  color: var(--caution);
+}
+
+/* Still going: a slow fade, the only motion in the panel. */
+.agent__working {
+  animation: agent-working 1.6s ease-in-out infinite;
+}
+@keyframes agent-working {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* A name in what it says: the picture's own thing, one click away. */
+.agent__name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-tertiary);
+  text-underline-offset: 2px;
+}
+.agent__name:hover {
+  color: var(--text);
+  text-decoration-color: var(--text-secondary);
+}
+
+.agent__prompt {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: var(--s2);
+  border-top: 1px solid var(--separator);
+}
+/* The same recessed well as the search fields. Doubled class: ui.css loads after this file. */
+.field.agent__field {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 52px 0 var(--s2);
+  border-color: transparent;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 11px;
+}
+.field.agent__field:hover {
+  border-color: var(--separator);
+}
+.field.agent__field:focus {
+  border-color: var(--accent);
+}
+.agent__field::placeholder {
+  color: var(--text-tertiary);
+}
+.agent__key {
+  position: absolute;
+  right: calc(var(--s2) + 6px);
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 10px;
+  pointer-events: none;
+}

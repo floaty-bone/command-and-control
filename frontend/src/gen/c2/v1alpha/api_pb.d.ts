@@ -138,6 +138,18 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: Query;
     case: "query";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentAsk agent_ask = 20;
+     */
+    value: AgentAsk;
+    case: "agentAsk";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentReport agent_report = 21;
+     */
+    value: AgentReport;
+    case: "agentReport";
   } | { case: undefined; value?: undefined };
 };
 
@@ -220,6 +232,24 @@ export declare type ServerMessage = Message<"c2.v1alpha.ServerMessage"> & {
      */
     value: QueryReply;
     case: "queryReply";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentRequest agent_request = 12;
+     */
+    value: AgentRequest;
+    case: "agentRequest";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentEvent agent_event = 13;
+     */
+    value: AgentEvent;
+    case: "agentEvent";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentPresence agent_presence = 14;
+     */
+    value: AgentPresence;
+    case: "agentPresence";
   } | { case: undefined; value?: undefined };
 };
 
@@ -246,6 +276,13 @@ export declare type Hello = Message<"c2.v1alpha.Hello"> & {
    * @generated from field: string name = 2;
    */
   name: string;
+
+  /**
+   * For an agent: the model in its slot, such as "claude-opus-5-5", which operators see.
+   *
+   * @generated from field: string model = 3;
+   */
+  model: string;
 };
 
 /**
@@ -878,6 +915,148 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
 export declare const LinkStatusSchema: GenMessage<LinkStatus>;
 
 /**
+ * An operator asks the node's agent for something in plain words. Accepted with the conversation's
+ * id; refused when no agent serves this node. The rest of the conversation arrives as AgentEvents.
+ *
+ * @generated from message c2.v1alpha.AgentAsk
+ */
+export declare type AgentAsk = Message<"c2.v1alpha.AgentAsk"> & {
+  /**
+   * Set by the client to carry on a conversation; empty to start one.
+   *
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string text = 2;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentAsk.
+ * Use `create(AgentAskSchema)` to create a new message.
+ */
+export declare const AgentAskSchema: GenMessage<AgentAsk>;
+
+/**
+ * To the agent: an operator's ask, and who asked ("<node>/<client>").
+ *
+ * @generated from message c2.v1alpha.AgentRequest
+ */
+export declare type AgentRequest = Message<"c2.v1alpha.AgentRequest"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string text = 2;
+   */
+  text: string;
+
+  /**
+   * @generated from field: string asker = 3;
+   */
+  asker: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentRequest.
+ * Use `create(AgentRequestSchema)` to create a new message.
+ */
+export declare const AgentRequestSchema: GenMessage<AgentRequest>;
+
+/**
+ * From the agent: one event in a conversation, which the node passes on to the asker's clients only.
+ *
+ * @generated from message c2.v1alpha.AgentReport
+ */
+export declare type AgentReport = Message<"c2.v1alpha.AgentReport"> & {
+  /**
+   * @generated from field: c2.v1alpha.AgentEvent event = 1;
+   */
+  event?: AgentEvent | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentReport.
+ * Use `create(AgentReportSchema)` to create a new message.
+ */
+export declare const AgentReportSchema: GenMessage<AgentReport>;
+
+/**
+ * @generated from message c2.v1alpha.AgentEvent
+ */
+export declare type AgentEvent = Message<"c2.v1alpha.AgentEvent"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * Whose conversation it is: only that operator's clients receive it.
+   *
+   * @generated from field: string asker = 2;
+   */
+  asker: string;
+
+  /**
+   * @generated from field: c2.v1alpha.AgentEventKind kind = 3;
+   */
+  kind: AgentEventKind;
+
+  /**
+   * The ask, the answer, a short line for a step ("Looked at 3 assets near ROAD"), or why it failed.
+   *
+   * @generated from field: string text = 4;
+   */
+  text: string;
+
+  /**
+   * @generated from field: int64 time_ms = 5;
+   */
+  timeMs: bigint;
+
+  /**
+   * For a step: the tool it used.
+   *
+   * @generated from field: string tool = 6;
+   */
+  tool: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentEvent.
+ * Use `create(AgentEventSchema)` to create a new message.
+ */
+export declare const AgentEventSchema: GenMessage<AgentEvent>;
+
+/**
+ * Whether an agent serves this node, and with what model. Sent when a client subscribes and when it changes.
+ *
+ * @generated from message c2.v1alpha.AgentPresence
+ */
+export declare type AgentPresence = Message<"c2.v1alpha.AgentPresence"> & {
+  /**
+   * @generated from field: bool up = 1;
+   */
+  up: boolean;
+
+  /**
+   * @generated from field: string model = 2;
+   */
+  model: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentPresence.
+ * Use `create(AgentPresenceSchema)` to create a new message.
+ */
+export declare const AgentPresenceSchema: GenMessage<AgentPresence>;
+
+/**
  * A question for the node's judgement, answered with a QueryReply or Rejected.
  *
  * @generated from message c2.v1alpha.Query
@@ -1261,6 +1440,14 @@ export enum ClientRole {
    * @generated from enum value: CLIENT_ROLE_WORKLOAD = 2;
    */
   WORKLOAD = 2,
+
+  /**
+   * The node's agent (AGENT_PLAN.md): carries out what an operator asks for in plain words. One per
+   * node. It looks at the picture and asks the node's judgement; for now it changes nothing.
+   *
+   * @generated from enum value: CLIENT_ROLE_AGENT = 3;
+   */
+  AGENT = 3,
 }
 
 /**
@@ -1306,4 +1493,54 @@ export enum EventType {
  * Describes the enum c2.v1alpha.EventType.
  */
 export declare const EventTypeSchema: GenEnum<EventType>;
+
+/**
+ * @generated from enum c2.v1alpha.AgentEventKind
+ */
+export enum AgentEventKind {
+  /**
+   * @generated from enum value: AGENT_EVENT_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The operator's ask, as the node took it.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_ASKED = 1;
+   */
+  ASKED = 1,
+
+  /**
+   * Something the agent did on the way: a tool it used.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_STEP = 2;
+   */
+  STEP = 2,
+
+  /**
+   * What it says along the way, between steps.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_NOTE = 3;
+   */
+  NOTE = 3,
+
+  /**
+   * Its answer: the conversation waits for the operator again.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_ANSWER = 4;
+   */
+  ANSWER = 4,
+
+  /**
+   * It couldn't go on, and why.
+   *
+   * @generated from enum value: AGENT_EVENT_KIND_FAILED = 5;
+   */
+  FAILED = 5,
+}
+
+/**
+ * Describes the enum c2.v1alpha.AgentEventKind.
+ */
+export declare const AgentEventKindSchema: GenEnum<AgentEventKind>;
 

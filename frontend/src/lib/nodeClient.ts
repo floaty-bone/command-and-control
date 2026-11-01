@@ -6,6 +6,8 @@ import {
   SubscribeSchema,
   WhoCanSchema,
   type Accepted,
+  type AgentEvent,
+  type AgentPresence,
   type Candidate,
   type ClientMessage,
   type ServerMessage,
@@ -55,6 +57,12 @@ export class NodeClient {
   onPeer: (peer: PeerEvent) => void = () => {}
   /** The mesh link's setting and queue, on subscribe and when either changes. */
   onLink: (link: LinkStatus) => void = () => {}
+  /** A step of one of this client's conversations with the node's agent. */
+  onAgentEvent: (event: AgentEvent) => void = () => {}
+  /** Whether an agent serves the node, on subscribe and when it changes. */
+  onAgentPresence: (presence: AgentPresence) => void = () => {}
+  /** The last word on the agent, for whoever starts listening after it came. */
+  agentPresence: AgentPresence | null = null
 
   private ws: WebSocket | null = null
   private welcome: Welcome | null = null
@@ -84,6 +92,17 @@ export class NodeClient {
       this.first = { resolve }
       this.open()
     })
+  }
+
+  /** Hears the node's agent: presence now and whenever it changes, and this client's conversations. Returns how to stop. */
+  listenAgent(onEvent: (e: AgentEvent) => void, onPresence: (p: AgentPresence | null) => void): () => void {
+    this.onAgentEvent = onEvent
+    this.onAgentPresence = onPresence
+    onPresence(this.agentPresence)
+    return () => {
+      this.onAgentEvent = () => {}
+      this.onAgentPresence = () => {}
+    }
   }
 
   close() {
@@ -253,6 +272,13 @@ export class NodeClient {
         p?.resolve(b.value.candidates)
         break
       }
+      case 'agentEvent':
+        this.onAgentEvent(b.value)
+        break
+      case 'agentPresence':
+        this.agentPresence = b.value
+        this.onAgentPresence(b.value)
+        break
       case 'linkStatus':
         this.onLink(b.value)
         break

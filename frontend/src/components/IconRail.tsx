@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import type { AlertLevel } from '../data/alerts'
 import './IconRail.css'
 
-export type RailTab = 'assets' | 'tracks' | 'zones' | 'alerts' | 'tasks'
+export type RailTab = 'assets' | 'tracks' | 'zones' | 'alerts' | 'tasks' | 'agent'
 
 interface Props {
   tab: RailTab
@@ -13,6 +13,8 @@ interface Props {
   alertCount: number
   alertLevel: AlertLevel | null
   taskCount: number
+  /** The agent is working on an ask. */
+  agentWorking: boolean
   onSelect: (tab: RailTab) => void
 }
 
@@ -50,10 +52,16 @@ const ICON: Record<RailTab, ReactElement> = {
       <path d="M1 3.5h13M1 7.5h13M1 11.5h8" />
     </svg>
   ),
+  // A prompt: where the operator asks in plain words.
+  agent: (
+    <svg viewBox="0 0 15 15" aria-hidden="true">
+      <path d="M2 3.5 6 7.5 2 11.5M7.5 11.5h5.5" />
+    </svg>
+  ),
 }
 
 /** Left nav dock: icon buttons pick what the track-list panel shows. */
-export default function IconRail({ tab, collapsed, trackCount, alertCount, alertLevel, taskCount, onSelect }: Props) {
+export default function IconRail({ tab, collapsed, trackCount, alertCount, alertLevel, taskCount, agentWorking, onSelect }: Props) {
   const item = (key: RailTab, label: string, badge?: number, tone?: AlertLevel | null) => (
     <button
       key={key}
@@ -75,6 +83,7 @@ export default function IconRail({ tab, collapsed, trackCount, alertCount, alert
       {item('zones', 'Zones')}
       {item('alerts', 'Alerts', alertCount || undefined, alertLevel)}
       {item('tasks', 'Tasks', taskCount || undefined)}
+      {item('agent', agentWorking ? 'Agent (working)' : 'Agent')}
     </nav>
   )
 }

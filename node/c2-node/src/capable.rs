@@ -131,9 +131,17 @@ pub fn candidates<'a>(
             let cruise = e.task_catalog.as_ref().map_or(0.0, |c| c.cruise_mps);
             Candidate {
                 asset_id: e.entity_id.clone(),
-                callsign: e.aliases.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+                callsign: e
+                    .aliases
+                    .as_ref()
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default(),
                 distance_m,
-                eta_s: if cruise > 0.0 { (distance_m / cruise).round() as u32 } else { 0 },
+                eta_s: if cruise > 0.0 {
+                    (distance_m / cruise).round() as u32
+                } else {
+                    0
+                },
                 why: why_not(e, t, target).unwrap_or_default(),
                 offline: is_offline(e),
                 busy: busy(&e.entity_id),
@@ -162,9 +170,15 @@ mod tests {
                 template: Template::Asset as i32,
                 ..Default::default()
             }),
-            aliases: Some(Aliases { name: id.to_uppercase() }),
+            aliases: Some(Aliases {
+                name: id.to_uppercase(),
+            }),
             mil_view: Some(MilView {
-                environment: if air { Environment::Air } else { Environment::Land } as i32,
+                environment: if air {
+                    Environment::Air
+                } else {
+                    Environment::Land
+                } as i32,
                 ..Default::default()
             }),
             location: Some(Location {
@@ -193,7 +207,11 @@ mod tests {
             entity_id: "t1".into(),
             ontology: Some(Ontology {
                 template: Template::Track as i32,
-                platform_type: if airborne { PlatformType::Uav } else { PlatformType::Car } as i32,
+                platform_type: if airborne {
+                    PlatformType::Uav
+                } else {
+                    PlatformType::Car
+                } as i32,
                 ..Default::default()
             }),
             mil_view: Some(MilView {
@@ -208,7 +226,11 @@ mod tests {
         }
     }
 
-    const LOOK: &[TaskType] = &[TaskType::Investigate, TaskType::Engage, TaskType::ReturnToBase];
+    const LOOK: &[TaskType] = &[
+        TaskType::Investigate,
+        TaskType::Engage,
+        TaskType::ReturnToBase,
+    ];
 
     #[test]
     fn nearest_first_and_those_that_cant_last_with_why() {
@@ -241,7 +263,10 @@ mod tests {
             why_not(&a, TaskType::Engage, Target::Track(&friend)).as_deref(),
             Some("Believed friendly")
         );
-        assert_eq!(why_not(&a, TaskType::Investigate, Target::Track(&friend)), None);
+        assert_eq!(
+            why_not(&a, TaskType::Investigate, Target::Track(&friend)),
+            None
+        );
         assert_eq!(
             why_not(&a, TaskType::Search, Target::None).as_deref(),
             Some("Can't search")

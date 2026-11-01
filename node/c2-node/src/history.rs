@@ -235,7 +235,11 @@ impl Recorder {
             Event::Entity(change) => self.entity(&change.kind, &change.entity, now_ms),
             Event::Task(change) => self.task(&change.task, change.created, now_ms),
             Event::Alert { alert, .. } => self.alert(alert, now_ms),
-            Event::Peer { .. } | Event::Link(_) => {}
+            Event::Peer { .. }
+            | Event::Link(_)
+            | Event::AgentRequest(_)
+            | Event::AgentEvent(_)
+            | Event::AgentPresence(_) => {}
         }
     }
 

@@ -9,3 +9,5 @@ history/
 # Flight controller logs: written by `c2-node --mcu-log`.
 logs/
 target-test/
+# The agent's transcripts: written by `c2-agent --transcript`.
+agent/
