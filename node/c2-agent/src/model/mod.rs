@@ -4,6 +4,7 @@
 //! model server later, and a script that replays recorded calls so tests need no model at all.
 
 pub mod claude;
+pub mod local;
 pub mod script;
 
 use serde_json::Value;
@@ -78,17 +79,20 @@ pub struct Reply {
 
 pub enum Model {
     Claude(claude::Claude),
+    Local(local::Local),
     Script(script::Script),
 }
 
 impl Model {
-    /// From the slot's setting: `claude:<model>` or `script:<file>`.
+    /// From the slot's setting: `claude:<model>`, `local:<model>` (a model server on this machine), or
+    /// `script:<file>`.
     pub fn from_spec(spec: &str) -> Result<Model, String> {
         match spec.split_once(':') {
             Some(("claude", model)) => claude::Claude::new(model).map(Model::Claude),
+            Some(("local", model)) => local::Local::new(model).map(Model::Local),
             Some(("script", path)) => script::Script::load(path).map(Model::Script),
             _ => Err(format!(
-                "unknown model {spec:?}: use claude:<model> or script:<file>"
+                "unknown model {spec:?}: use claude:<model>, local:<model> or script:<file>"
             )),
         }
     }
@@ -97,6 +101,7 @@ impl Model {
     pub fn label(&self) -> String {
         match self {
             Model::Claude(c) => c.model.clone(),
+            Model::Local(l) => format!("{} (local)", l.model),
             Model::Script(_) => "script".into(),
         }
     }
@@ -109,6 +114,7 @@ impl Model {
     ) -> Result<Reply, String> {
         match self {
             Model::Claude(c) => c.turn(system, tools, turns).await,
+            Model::Local(l) => l.turn(system, tools, turns).await,
             Model::Script(s) => s.turn(turns),
         }
     }

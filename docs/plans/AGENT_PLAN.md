@@ -237,6 +237,16 @@ Any model can be tried in the slot, and its score decides what it may do.
 
 *Done when:* `qualify` writes a card for Claude and for one local model, and the agent takes its authority from it.
 
+*Brought forward (2026-11-01), at the user's request:* the local adapter (`model/local.rs`, `local:<model>`),
+speaking the OpenAI-style chat endpoint Ollama, llama.cpp and vLLM share (`C2_LOCAL_URL`, default Ollama's), with
+thinking on unless `C2_AGENT_THINK=0`. On this PC (GTX 1660 Ti, 6 GB; 16 GB RAM) the model is **Qwen3.5 4B**
+(`qwen3.5:4b`, about 3.4 GB): tool calling and thinking, and small enough to sit wholly on the GPU with a 16K
+context; the 9B (6.6 GB) would spill onto the CPU. Ollama keeps its models in `D:\ollama\models`
+(`OLLAMA_MODELS`) with `OLLAMA_CONTEXT_LENGTH=16384`. `npm run dev` picks the model by itself: `C2_AGENT_MODEL` if
+set, otherwise Claude with a key, otherwise the local model, starting Ollama's server if it is installed but not
+running. `npm run sim:ask -- "question" …` asks whatever agent serves the node and prints each step and answer with
+its time. Qualifying it against the scenarios is still this step's.
+
 ---
 
 *Verified:* node tests (160, with `api.rs` covering the relay: refused with no agent, a second agent turned

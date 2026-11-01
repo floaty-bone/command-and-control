@@ -19,7 +19,8 @@ struct Args {
     /// The node's client API.
     #[arg(long, default_value = "ws://127.0.0.1:7070/api")]
     node: String,
-    /// The model in the slot: `claude:<model>`, or `script:<file>` to replay recorded replies.
+    /// The model in the slot: `claude:<model>`, `local:<model>` for a model server on this machine, or
+    /// `script:<file>` to replay recorded replies.
     #[arg(long, env = "C2_AGENT_MODEL", default_value = "claude:claude-opus-5-5")]
     model: String,
     /// Where to keep the transcript, one JSON line per step.

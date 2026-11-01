@@ -1,14 +1,17 @@
 // Start the operator node's agent (docs/plans/AGENT_PLAN.md): `c2-agent` beside ops-1, as a workload,
-// never inside the node. It runs only with a model in its slot: `C2_AGENT_MODEL` (default
-// claude:claude-opus-5-5) and, for a Claude model, `ANTHROPIC_API_KEY`. Without them the rest runs and
-// the agent's panel says no agent serves the node. Its transcript goes to node/agent/ops-1.jsonl.
+// never inside the node. The model in its slot is `C2_AGENT_MODEL` if set; otherwise Claude
+// (claude:claude-opus-5-5) when `ANTHROPIC_API_KEY` is set, or else the local model (local:qwen3.5:4b)
+// when Ollama is on this machine, starting its server if it isn't running (OLLAMA_MODELS and
+// OLLAMA_CONTEXT_LENGTH, if set, go with it). With none of them the rest runs and the agent's panel says
+// no agent serves the node. Its transcript goes to node/agent/ops-1.jsonl.
 // Restarts the agent if it stops, after 10 s, as ensure-node does a node; stays alive either way so
 // `concurrently -k` doesn't tear down the rest.
 import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
 
 const NODE_PORT = 7070
-const MODEL = process.env.C2_AGENT_MODEL ?? 'claude:claude-opus-5-5'
+const OLLAMA_PORT = 11434
+const LOCAL_MODEL = 'local:qwen3.5:4b'
 const BIN = `../node/target/debug/c2-agent${process.platform === 'win32' ? '.exe' : ''}`
 const RESTART_MS = 10_000
 
@@ -20,9 +23,31 @@ const listening = (port) =>
   })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-if (MODEL.startsWith('claude:') && !process.env.ANTHROPIC_API_KEY) {
-  console.log('agent: no ANTHROPIC_API_KEY, so no agent (set it, or C2_AGENT_MODEL, and restart)')
+/** Ollama's server, already running or started here if Ollama is installed. */
+async function ollama() {
+  if (await listening(OLLAMA_PORT)) return true
+  const installed = spawnSync('ollama', ['--version'], { shell: true, stdio: 'ignore' }).status === 0
+  if (!installed) return false
+  console.log("agent: starting Ollama's server")
+  spawn('ollama', ['serve'], { shell: true, stdio: 'ignore' })
+  for (let i = 0; i < 30; i++) {
+    if (await listening(OLLAMA_PORT)) return true
+    await sleep(1000)
+  }
+  return false
+}
+
+const MODEL =
+  process.env.C2_AGENT_MODEL ??
+  (process.env.ANTHROPIC_API_KEY ? 'claude:claude-opus-5-5' : (await ollama()) ? LOCAL_MODEL : null)
+
+// A local model named outright still needs its server.
+if (MODEL?.startsWith('local:') && !process.env.C2_LOCAL_URL) await ollama()
+
+if (!MODEL || (MODEL.startsWith('claude:') && !process.env.ANTHROPIC_API_KEY)) {
+  console.log('agent: no ANTHROPIC_API_KEY and no Ollama running, so no agent (start one, or set C2_AGENT_MODEL, and restart)')
 } else {
+  console.log(`agent: ${MODEL}`)
   const build = spawnSync('cargo', ['build', '-q', '-j', '2', '-p', 'c2-agent', '--manifest-path', '../node/Cargo.toml'], {
     stdio: 'inherit',
     shell: true,

@@ -50,8 +50,10 @@ The gateway mirrors the picture to a Lattice environment with `--lattice-url <ur
 lattice_mock` in `node/` serves a stand-in on `127.0.0.1:8100` (token `demo`) with three entities of its own, and
 prints what it holds from us every 5 s.
 
-`npm run dev` also starts the agent beside ops-1 when `ANTHROPIC_API_KEY` is set (`C2_AGENT_MODEL` picks the model,
-default `claude:claude-opus-5-5`; `C2_AGENT_EFFORT` its effort, default medium). Ctrl+K opens its panel. Its transcript
+`npm run dev` also starts the agent beside ops-1: with Claude when `ANTHROPIC_API_KEY` is set (`C2_AGENT_EFFORT` its
+effort, default medium), otherwise with the local model, Qwen3.5 4B on Ollama, starting Ollama's server if needed
+(`C2_AGENT_MODEL` picks any model: `claude:<model>`, `local:<model>`, `script:<file>`). Ctrl+K opens its panel;
+`npm run sim:ask -- "What needs my attention?"` asks it from the terminal. Its transcript
 goes to `node/agent/ops-1.jsonl`. `npm run sim:agent` checks it with a scripted model and no key, against an operator
 node whose agent seat is free (a test mesh's, or the demo's started without a key).
 `npm run sim:audit` gives an order from ops-2, stops it from ops-1, and checks both operators hold the same history.
