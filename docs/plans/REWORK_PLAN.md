@@ -248,3 +248,161 @@ and orbit as before; `npm run sim:agent` 16/16, its orders now named on the oper
 2. **Up to 7 days ahead.**
 3. **Start Now acts at once**, as before; a started order can be stopped like any other.
 4. The rework goes in the order of section 1.
+
+---
+
+## 2b. Orders for later, rethought
+
+Written 2026-11-01, after the user called section 2's scheduling UI "extremely weird and unintuitive". The node
+side (`RescheduleTask`, moving in place, 7 days, the parser in `data/when.ts`) holds up and stays. What changes is
+everything the operator touches.
+
+### What is wrong with what was built
+
+Seen in the running app (asset and team panels):
+
+1. **A mystery button.** `⏱ Now` sits in the Orders header and reads like a clock, not a control. Nothing says it
+   belongs to the order buttons below it, that it applies to the *next* order only, or that it resets itself.
+2. **Backwards.** You set *when* before choosing *what*. An operator thinks "Hold, at 14:30", not "14:30… Hold".
+3. **A form over the orders.** It opens a 420 px floating popover that covers the order buttons it is for:
+   two text fields, eight chips, a syntax hint, Clear and Set. A settings dialog, not a tool.
+4. **Chips that disagree.** `+5m` adds to the start, `Now` replaces it, `15m` under End replaces the end. Same look,
+   three behaviours.
+5. **Words that aren't the operator's.** An end field whose value is `done`; Set here, Move there.
+6. **Three rows per order for later** (name with two buttons, then Starts, then Ends), each row opening the same
+   popover; *Change Time…* opens it again at the menu's position, far from the order.
+
+### The idea
+
+**When is part of the order, written where the order is, and edited in place.** No popover anywhere. A time is a
+cell you click and type into, like renaming, and it reads back what it understood in the same line.
+
+### Giving an order for later: one line under the order buttons
+
+```
+ ▾ Orders
+     → Move to         ‖ Hold
+     ⌕ Investigate     ⌂ Return to base
+   When    Now                      until done
+```
+
+- The Orders section gets **one row**, `When`, under the order buttons, in the property grid's columns. It reads
+  `Now` and `until done`, both dim: nothing is switched on. It replaces the `⏱ Now` header button.
+- **Click `Now`** (or press `T` with the panel focused) and it becomes a field in place, text selected. Type
+  `14:30`, `1h30`, `tue 06:00`, `0630Z`; the rest of the row reads, live, what it understood:
+  `14:30 (1330Z) · in 1 h 12 min`, or why not, in the caution colour: `In the past`. The placeholder while empty is
+  the hint: `14:30 · 1h30 · tue 06:00`.
+- **Enter** keeps it; **Esc** puts back what was there; **empty** is now. **↑/↓** move it by 5 min, **Shift+↑/↓** by
+  1 min, from now if it was now (Ableton's value nudge: no chips needed).
+- **Click `until done`** the same way: `45m` (counts from the start) or `16:00`. Empty is until done.
+- **Once set, the row lights** (the accent, as anything switched on): `When  14:30 · in 1 h 12 min   until 16:00`,
+  with a small `×` at its end to put it back to now.
+- **The next order takes it**, then the row goes back to `Now` (as today). While an order is being placed, the
+  map's prompt says it too: "Click the zone ALPHA-1 should search · at 14:30".
+- Orders that go without a map pick (Hold, Return to base) take it the same way: set the row, click Hold.
+
+Why a row and not a step after the order: an order that goes now (almost all of them) stays one click, and the
+row is visible right under the buttons it changes, so nothing is hidden or modal.
+
+### An order for later, once given: one line
+
+```
+ ▾ Scheduled
+   TASK-012   Hold · AO        14:30 (1330Z)   1:12:05   ▶ ■
+   TASK-014   Search · NORTH   Tue 06:00–08:00  1d 15h    ▶ ■
+```
+
+- **One line per order**, soonest first, in the Tasks table's columns: number, what, when, the countdown.
+  `▶` starts it now, `■` stops it: small icons, shown on the row's hover and when it is selected, with titles.
+- **The time is the edit.** Click it and it becomes the same field, in place, holding `14:30` or `14:30–16:00`
+  (start, a dash, an end; or `14:30 for 45m`). Enter moves the order on its node (same number, history says who
+  moved it from when to when); Esc leaves it. ↑/↓ nudge as above and move it on Enter.
+- **Change Time…** in a right-click menu (Tasks table, map) selects the asset, opens its panel, and puts the
+  cursor in that order's time: one way of editing, in one place.
+- The team panel shows its order for later as the same line; editing it moves every share.
+
+### The field, shared
+
+One component (`TimeField`) used by the When row and the Scheduled line: a cell that shows a value, turns into an
+input on click or Enter, and shows the reading beside it. The parser (`data/when.ts`) gains only the one-field
+forms `14:30–16:00`, `14:30 for 45m` and `-16:00` (end only). All its refusals stay.
+
+### What goes
+
+- `WhenPopover` (and its CSS), the `⏱ Now` header tool (`WhenTool`), the chips, the syntax hint line, Clear/Set/Move.
+- The three-row `ScheduledOrder`, replaced by the one line.
+
+### What doesn't change
+
+- The node, the API, the agent, the 7-day limit, local time with UTC beside it, Start Now acting at once.
+- The Tasks table's Scheduled group (it already reads `Starts 14:30 (1330Z)` and the countdown).
+
+### Edge cases
+
+- A typed time that passes before the order is given (set 14:30 at 14:29, give it at 14:31): the order is refused
+  by the node as in the past, and the row turns caution and says so; nothing goes.
+- The panel's asset changes while the row is set: the row belongs to the panel, so it clears (as today).
+- An order that starts while its time is being edited: the edit is dropped, the line leaves Scheduled; nothing
+  is sent.
+- A contingency hides the Orders section, and the When row with it.
+
+### How it is checked
+
+- `npm run check:when` gains the one-field forms and the nudges.
+- Headless Chrome, test mesh: set the When row by typing and by ↑, give Hold, see the line in Scheduled; edit its
+  time in place and see the same number move; ▶ starts it; Change Time… from the Tasks table lands in the field;
+  nonsense and the past refused in the row with nothing sent. Screenshots of the panel shown to the user before
+  committing.
+
+### Open choices (the user's)
+
+1. **Where *when* is set**: the When row under the order buttons (recommended, above), or in the map's prompt
+   while placing an order (closer to the order, but Hold and Return to base would then need a second way).
+2. **After an order takes it, the row goes back to Now** (recommended: one order for later at a time, nothing left
+   armed by mistake), or it stays set for several orders in a row.
+3. **UTC beside every time**: keep `14:30 (1330Z)` as decided, or show local only and UTC on hover, to quiet the
+   lines.
+
+### Rejected by the user (2026-11-01)
+
+Built as above and shown; the user rejected it: "I don't like it like that, have a normal scheduler where you
+set date and time… the button was good to deploy the time setting mini menu". The When row, the typed field and
+the one-field ranges were taken out again. What replaced them is section 2c.
+
+---
+
+## 2c. Orders for later: a normal scheduler
+
+The user's direction (2026-11-01): keep the clock button in the Orders header, and have it open a small menu
+where a date and a time are picked, as any scheduler does, instead of typing words.
+
+- **The button stays** in the asset's and the team's Orders header: `⏱ Now`, lit with what is set (`19:36`,
+  `Tue 06:00`, `19:36–21:00`). The order given next takes it, then it goes back to Now.
+- **The menu** (`WhenPopover`, 200 px): a segmented **Now | Later**. Later shows one row, **Starts
+  `01/11/2026` `14:30`**: the date as dd/mm/yyyy and the time in 24 h, each part typed (a full part goes on to
+  the next, through the date into the time, so `0211202606 30` fills both; `/`, `.` or `-` also move on;
+  typing over a full part starts it again) or moved with ↑/↓ (a day, a month, a year, an hour, 5 minutes).
+  Later opens a quarter of an hour ahead on the five minutes. **Ends**: a checkbox, "When done" until ticked,
+  then an end time, on the start's day or the next if earlier. A line at the foot says what is set in full,
+  "Mon 2 Nov 06:30 (0530Z) · in 10 h 35 min · ends 08:00, 1 h 30 min", or why not ("Not a date: 01/11/2026"
+  for 31/02, "That is in the past", "More than 7 days ahead"), with Set off. Enter sets, Esc closes.
+  (A month calendar was built first; the user preferred the typed date: "quicker, more intuitive, smaller".)
+- **An order for later is one line** in the Scheduled section: what it is, its time, the countdown, ▶ start now
+  and ■ stop. A click on its time opens the same menu on it, with Move; it moves in place, keeping its number.
+  *Change Time…* in a menu opens the same menu where the menu was.
+- An order whose set start went by before it was given is not sent; the notice says so.
+
+**Verified**, the typed date (CHARLIE-3, Hold): Later opened on 01/11/2026 20:10 with the day focused;
+tomorrow and 06:30 typed straight through read "Mon 2 Nov 06:30 (0530Z)"; 31/02/2026 refused as not a date; 9
+days ahead refused; today 00:01 refused with Set off; ↑ on the day went to 02; a time 3 min ahead ending 23:00
+set, the button lit "19:58–23:00", Hold given as one line "Hold 19:58–23:00 2:54"; its time opened the menu on
+01/11/2026 19:58 23:00, moved to 19:57 in place; ■ stopped it. Found and fixed: a full date didn't go on into
+the time, each field knowing only its own parts.
+
+**Verified** earlier, with the calendar (DELTA-4, Hold): Later read "Sun 1 Nov 19:50 (1850Z) · in
+17 min"; tomorrow 06:30 ending 08:00 read in full; today 00:01 refused, Set off; a time 3 min ahead set, the
+button lit "19:36"; Hold given, the button back to Now and the line "Hold 19:36 2:51"; its time opened the menu
+on 19:36, typed 19:35 (moving to the minutes on two figures), ↑ on the minutes 19:40, ↓ back, Move: still
+TASK-023 at 19:35; *Change Time…* from the Tasks table opened on 19:35; ▶ started it. Found while verifying,
+and fixed: the hours went back to 00 as they passed the focus to the minutes, and a click into a field put the
+caret between its figures so typing did nothing. `tsc -b`; `npm run check:when` 50.

@@ -1,77 +1,98 @@
-/* When an order starts and ends: a small popover in the menus' look. Each row is a label, a field and
-   what the field understood, 11px throughout; the quick fills sit under their field, quiet. */
+/* When an order starts and ends: a small scheduler in the menus' look, 11px throughout. Now or Later as
+   one segmented switch; a date and a time; whether it ends at a time; what is set, at the foot. */
 .when-pop {
   position: fixed;
   z-index: 100;
-  width: 420px;
-  padding: 6px 8px 6px;
+  width: 200px;
+  padding: 6px 8px;
   border-radius: var(--r-md);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
   font-size: 11px;
   color: var(--text-value);
+  color-scheme: dark;
+}
+.when-pop__seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 6px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+}
+.when-pop__seg button {
+  height: 18px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+}
+.when-pop__seg button + button {
+  border-left: 1px solid var(--separator);
+}
+.when-pop__seg button[aria-checked='true'] {
+  background: var(--bg-control-hover);
+  color: var(--text);
 }
 .when-pop__row {
-  display: grid;
-  grid-template-columns: 32px 140px 1fr;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 22px;
 }
 .when-pop__label {
+  width: 34px;
   color: var(--text-secondary);
 }
-.field.when-pop__field {
-  width: 100%;
+.when-pop__check {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.field.when-pop__time {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  height: 18px;
+  padding: 0 3px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.field.when-pop__field:focus {
+.field.when-pop__time:focus-within {
   border-color: var(--accent);
+}
+.when-pop__part {
+  display: inline-flex;
+  align-items: center;
+}
+.when-pop__hm {
+  padding: 0;
+  border: 0;
   outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: center;
 }
-.field.when-pop__field[aria-invalid='true'] {
-  border-color: var(--caution);
+.when-pop__hm::selection {
+  background: var(--bg-control-active);
 }
-/* What it understood: the time in full, quiet; why it can't, in the caution colour. */
+.when-pop__quiet {
+  color: var(--text-tertiary);
+}
+/* What is set, in full; why it can't be, in the caution colour. */
 .when-pop__reading {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-height: 28px;
+  padding: 4px 0;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
+  line-height: 14px;
 }
 .when-pop__reading--bad {
   color: var(--caution);
 }
-.when-pop__quick {
-  display: flex;
-  gap: 2px;
-  margin: 1px 0 4px 40px;
-}
-.when-pop__chip {
-  height: 16px;
-  padding: 0 5px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--text-tertiary);
-  font: inherit;
-  font-size: 10.5px;
-}
-.when-pop__chip:hover {
-  background: var(--bg-control-hover);
-  color: var(--text);
-}
 .when-pop__foot {
   display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   padding-top: 5px;
   border-top: 1px solid var(--separator);
-}
-.when-pop__hint {
-  flex: 1;
-  color: var(--text-tertiary);
-  font-size: 10.5px;
 }

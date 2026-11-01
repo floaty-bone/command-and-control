@@ -224,3 +224,13 @@ function localField(t: number, now: number): string {
 export function localTimes(text: string, now = Date.now() / 1000): string {
   return text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z/g, (iso) => timeText(Date.parse(iso) / 1000, now))
 }
+
+/** "14:30", or with its day when it isn't today: "Tue 06:00". */
+export function shortTime(t: number, now: number): string {
+  const d = new Date(t * 1000)
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return d.toDateString() === new Date(now * 1000).toDateString() ? hm : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${hm}`
+}
+
+/** A start set for a time that has gone by before the order was given. */
+export const passed = (w: When, now: number) => !!w.start && 'at' in w.start && w.start.at <= now

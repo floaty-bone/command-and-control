@@ -33,7 +33,7 @@ import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
 import { isActive, isScheduled, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type Task, type TaskSpec, type TaskType } from './data/tasks'
-import { endAt, endField, NOW, startAt, startField, whenLabel, type When } from './data/when'
+import { endAt, NOW, passed, startAt, whenLabel, type When } from './data/when'
 import WhenPopover from './components/WhenPopover'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
@@ -139,6 +139,8 @@ export default function App() {
   )
   const order = useCallback(
     (assetId: string, spec: TaskSpec) => {
+      // A time set for it that went by before it was given: said, and nothing goes.
+      if (passed(when, time)) return setNotice('The time set for this order has passed: set another')
       const team = teams.find((t) => t.id === assetId)
       if (team) return sendTeam(team, spec)
       if (spec.type !== 'engage') {
@@ -148,7 +150,7 @@ export default function App() {
       setPendingEngage({ assetId, spec })
       setSelectedId(assetId)
     },
-    [teams, sendTeam, send, when, setSelectedId],
+    [teams, sendTeam, send, when, time, setSelectedId],
   )
   const publishZone = useCallback(
     (id: string, edit: (z: Zone) => Zone) => {
@@ -813,8 +815,8 @@ export default function App() {
         <WhenPopover
           x={retiming.x}
           y={retiming.y}
-          start={startField(retiming.startAt, time)}
-          end={endField(retiming.endAt, time)}
+          startAt={retiming.startAt}
+          endAt={retiming.endAt}
           now={time}
           verb="Move"
           onSet={(w) => reschedule(retiming.id, w)}

@@ -624,3 +624,36 @@
 .prop-time:hover {
   border-color: var(--separator);
 }
+
+/* An order for later on one line: what it is in the label's column, then when, the countdown, and
+   start now and stop at the end. */
+.sched .prop__label {
+  color: var(--text-value);
+}
+.sched .prop__value {
+  gap: 2px;
+}
+.sched .prop-time:first-child {
+  margin-left: -5px;
+}
+.sched__left {
+  margin-left: auto;
+  padding-right: 2px;
+}
+.sched__tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-tertiary);
+}
+.sched__tool:hover {
+  background: var(--bg-control);
+  color: var(--text);
+}

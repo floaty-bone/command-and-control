@@ -1,19 +1,6 @@
 import { useRef, useState } from 'react'
-import { whenLabel, type When } from '../data/when'
+import { endAt, startAt, whenLabel, type When } from '../data/when'
 import WhenPopover from './WhenPopover'
-
-/** The field text for what is set: a time as written, a while as minutes, nothing for now or done. */
-function asText(w: When, now: number): { start: string; end: string } {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const at = (t: number) => {
-    const d = new Date(t * 1000)
-    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-    return d.toDateString() === new Date(now * 1000).toDateString() ? hm : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
-  }
-  const start = !w.start ? '' : 'in' in w.start ? `${Math.round(w.start.in / 60)}m` : at(w.start.at)
-  const end = !w.end ? '' : 'for' in w.end ? `${Math.round(w.end.for / 60)}m` : at(w.end.at)
-  return { start, end }
-}
 
 /**
  * When the next order goes: now, or later, and until when. A small tool in the Orders header, lit while
@@ -24,7 +11,7 @@ export default function WhenTool({ when, now, onChange }: { when: When; now: num
   const button = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const set = when.start !== null || when.end !== null
-  const text = asText(when, now)
+  const start = startAt(when.start, now)
   return (
     <>
       <button
@@ -50,8 +37,8 @@ export default function WhenTool({ when, now, onChange }: { when: When; now: num
         <WhenPopover
           x={at.x}
           y={at.y}
-          start={text.start}
-          end={text.end}
+          startAt={start ?? undefined}
+          endAt={endAt(when.end, start ?? now) ?? undefined}
           now={now}
           onSet={onChange}
           onClose={() => setAt(null)}
