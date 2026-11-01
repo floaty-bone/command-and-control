@@ -89,7 +89,7 @@ it, delete `node/pki` and the nodes' databases.
 | 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 2/6 |
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
-| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | 🟡 3/6 |
+| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | 🟡 5/6 |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
 
