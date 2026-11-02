@@ -421,7 +421,13 @@ mod tests {
     #[test]
     fn nothing_is_sent_where_it_cant_get_back_from() {
         // 20 m/s for 500 s: 10 km of reach, home at the equator's origin.
-        let mut a = asset("a", 0.0, true, &[TaskType::MoveTo, TaskType::ReturnToBase], 90.0);
+        let mut a = asset(
+            "a",
+            0.0,
+            true,
+            &[TaskType::MoveTo, TaskType::ReturnToBase],
+            90.0,
+        );
         a.task_catalog.as_mut().unwrap().home = Some(LatLon::default());
         a.power_state.as_mut().unwrap().moving_runtime_s = 500.0;
         let at = |lat: f64| LatLon {

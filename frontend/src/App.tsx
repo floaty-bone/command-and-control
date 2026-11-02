@@ -31,7 +31,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, THREAT_PATH, THREAT_RANGE_PATH, trackToEntity, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, THREAT_PATH, THREAT_RANGE_PATH, trackToEntity, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -41,7 +41,7 @@ import WhenPopover from './components/WhenPopover'
 import ConfirmPopover from './components/ConfirmPopover'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { munitionFor } from './data/supplies'
-import { isSignalStale } from './data/signals'
+import { isSignalStale, type Signal } from './data/signals'
 import SignalDetail from './components/SignalDetail'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
@@ -201,6 +201,19 @@ export default function App() {
         },
       }),
     [act],
+  )
+  // A located signal made a track: an operator's track at its fix, as sure as the fix, and the signal told which
+  // (an override on it, so the publisher's next report doesn't undo it).
+  const trackFromSignal = useCallback(
+    (s: Signal) => {
+      if (s.lat === undefined || s.lon === undefined) return
+      const id = `trk-${crypto.randomUUID()}`
+      const t = { ...manualTrack(tracks, id, s.lat, s.lon, time), ...(s.uncertainty ? { uncertainty: s.uncertainty, uncertaintyAt: time } : {}) }
+      act({ case: 'publishEntity', value: { entity: trackToEntity(t, time) } })
+      act({ case: 'overrideEntity', value: { entityId: s.id, fieldPath: SIGNAL_TRACK_PATH, value: create(EntitySchema, { signal: { trackId: id } }) } })
+      setSelectedId(id)
+    },
+    [act, tracks, time, setSelectedId],
   )
   // How far a threat reaches, an operator's call like the flag; 0 clears it.
   const setThreatRange = useCallback(
@@ -927,7 +940,14 @@ export default function App() {
               intent={zoneIntent?.id === selectedZone.id ? zoneIntent : null}
             />
           ) : selectedSignal ? (
-            <SignalDetail signal={selectedSignal} assets={assets} time={time} onSelect={select} />
+            <SignalDetail
+              signal={selectedSignal}
+              assets={assets}
+              track={tracks.find((t) => t.id === selectedSignal.trackId) ?? null}
+              time={time}
+              onSelect={select}
+              onMakeTrack={() => trackFromSignal(selectedSignal)}
+            />
           ) : selectedTrack ? (
             <TrackDetail
               track={selectedTrack}
@@ -937,6 +957,7 @@ export default function App() {
               onClassify={classifySelected}
               onFlag={(flag, on) => flagTrack(selectedTrack.id, flag, on)}
               onThreatRange={(m) => setThreatRange(selectedTrack.id, m)}
+              fromSignal={signals.find((s) => s.trackId === selectedTrack.id) ?? null}
               tracks={tracks}
               onMerge={(otherId) => mergeTracks(selectedTrack.id, otherId)}
               onSplit={(memberId) => splitTrack(selectedTrack.id, memberId)}

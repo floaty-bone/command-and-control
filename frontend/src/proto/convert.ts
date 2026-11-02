@@ -154,6 +154,8 @@ export const DISPOSITION_PATH = 'mil_view.disposition'
 /** The fields an operator's flags override, one each so two operators' flags don't collide. */
 export const THREAT_PATH = 'target_priority.threat'
 export const HIGH_VALUE_PATH = 'target_priority.high_value_target'
+/** The field an operator's track made from a signal overrides, on the signal. */
+export const SIGNAL_TRACK_PATH = 'signal.track_id'
 /** The field an operator's threat range overrides. */
 export const THREAT_RANGE_PATH = 'target_priority.threat_range_m'
 /** The field a merge or split overrides, on the secondary. */

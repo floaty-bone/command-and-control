@@ -704,6 +704,28 @@ export default function MapView({
       }
       // Lines of bearing: the newest from each asset hearing a signal, or every recent one, with its ±σ wedge, for
       // the selected signal. Each runs out from where the asset was, as far as it hears.
+      // A located signal: a small ring with a dot at its fix, its ellipse round it, and a click target like a track's.
+      for (const s of live.current.signals) {
+        if (!s.fixed || s.lat === undefined || s.lon === undefined) continue
+        const selected = s.id === selectedId
+        const height = groundAt(s.lat, s.lon) ?? 0
+        const centre = onScreen(s.lat, s.lon, height, [{ north: 0, east: 0 }])
+        if (!centre) continue
+        const [x, y] = [centre[0], centre[1]]
+        const around = (r: number) => {
+          const pts = new Float32Array(48)
+          for (let i = 0; i < 24; i++) {
+            pts[i * 2] = x + r * Math.cos((i / 24) * 2 * Math.PI)
+            pts[i * 2 + 1] = y + r * Math.sin((i / 24) * 2 * Math.PI)
+          }
+          return pts
+        }
+        const faded = isSignalStale(s, time) ? 0.5 : 1
+        add(`fix:${s.id}`, around(7), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
+        add(`fixdot:${s.id}`, around(1.5), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
+        if (s.uncertainty) add(`fixerr:${s.id}`, onScreen(s.lat, s.lon, height, outlineOf(s.uncertainty)), DISPOSITION_COLOR.unknown, (selected ? 0.6 : 0.3) * faded, false)
+        projected.push({ id: s.id, x, y })
+      }
       for (const s of live.current.signals) {
         const selected = s.id === selectedId
         // Another signal's lines are barely there, and only while it is heard: the map isn't a web of them.

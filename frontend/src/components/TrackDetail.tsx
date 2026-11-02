@@ -8,6 +8,7 @@ import type { Candidate } from '../gen/c2/v1alpha/api_pb'
 import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, uncertaintyAt, type Track, type TrackFlag } from '../data/tracks'
 import { ellipseText, plusMinus } from '../data/uncertainty'
+import { frequencyText, type Signal } from '../data/signals'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 import './FlagMark.css'
@@ -24,6 +25,8 @@ interface Props {
   onFlag: (flag: TrackFlag, on: boolean) => void
   /** Say how far it reaches, in metres; 0 clears it. */
   onThreatRange: (metres: number) => void
+  /** The signal it was made from, if an operator made it from one. */
+  fromSignal: Signal | null
   /** Every track on screen, for the ones near enough to merge with. */
   tracks: Track[]
   /** Say this other track is the same thing as this one. */
@@ -40,7 +43,7 @@ interface Props {
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, fromSignal, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
   // The suggestion has its own strip above; it isn't offered twice.
   const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
   // The assets that could go and look, nearest first, as the node judges it: nothing is offered
@@ -140,6 +143,11 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         <Prop label="Quality">
           {t.quality} / {MAX_QUALITY}
         </Prop>
+        {fromSignal && (
+          <Prop label="From">
+            <span className="prop-text">{`${fromSignal.name} · ${frequencyText(fromSignal.freqMHz)}`}</span>
+          </Prop>
+        )}
         {t.source ? (
           <Prop label="Source">{t.source}</Prop>
         ) : (

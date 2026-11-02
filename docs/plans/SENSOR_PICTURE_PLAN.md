@@ -398,7 +398,7 @@ Signals group under the tracks (`SIG-003 868.3 MHz 5 bearings now`); SIG-003's p
 its bearings `ECHO-5 324° ±5°, DELTA-4 273° ±5°, CHARLIE-3 279° ±5°, GOLF-7 267° ±3°`; on the map its four
 bearings run west toward the hidden transmitter, the other signals' lines faint.
 
-### Step 5 — Fixes from bearings
+### Step 5 — Fixes from bearings ✅
 
 **What the operator sees.** When lines of bearing from different places cross, the signal is located: a small
 signal mark (a ring with a dot, in the unknown colour) at the fix, with step 1's ellipse round it. The row reads
@@ -435,6 +435,26 @@ fixes once DELTA-4 and a moving receiver both hear it; parallel lines give no fi
 republish. Headless Chrome: a located signal with its ellipse and lines, Make track, the link both ways.
 
 *Done when:* crossing bearings locate a signal with an honest ellipse, and an operator can make it a track.
+
+*As built (2026-11-02):* as designed, with these changes. A fix uses **each receiver's newest bearing from the
+last 10 s**, not every line of the last 30 s: a receiver's older lines share its error, and on a mover 30 s of
+lines smeared the fix by hundreds of metres (the UAV's fixes held the truth 7% of the time). So **one moving
+receiver can no longer fix a signal by itself**; it takes two in different places. With no fresh bearings a
+signal keeps its last fix, fading with it, so an emitter keyed 10 s a minute doesn't blink in and out. Make track
+is a row button beside `Track None` in the signal's panel; the link is the override `signal.track_id`, and the
+track's panel says `From SIG-001 · 433.9 MHz`. A fix whose ellipse is over five times longer than wide shows
+`Poor geometry`. On the map a located signal is a small ring with a dot at its fix, with its ellipse, and can be
+clicked like a track.
+
+*Known issue:* a fix's 95% ellipse is a little overconfident. In a short burst each receiver's bearing error
+barely changes, and the bearings are taken up to 5 s apart. Over five runs the hidden transmitter's fixes held it
+84 to 100% of the time, and all fixes 85 to 92%. The check asks 80% and 85%; the ellipse isn't padded to pass.
+
+*Verified (2026-11-02):* `check:picture` 47/47: the hidden transmitter is located (240 fixes a run); parallel
+bearings and bearings meeting behind a receiver fix nothing, crossing ones fix between them. Node tests: the threat
+range and a signal's track both survive the publisher's next report (111). In headless Chrome on the demo: `SIG-001
+433.9 MHz Located ±580 m`; its panel `Position … Error ±580 m Track None [Make track]`; Make track opens MAN-02
+at the fix, `Error ±580 m`, `From SIG-001 · 433.9 MHz`; back on SIG-001, `Track MAN-02` and no second Make track.
 
 ### Step 6 — Points of interest
 

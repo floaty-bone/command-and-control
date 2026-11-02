@@ -104,6 +104,15 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .get_or_insert_with(Default::default)
             .threat_range_m = range;
     }),
+    // The track an operator made from a signal: the link only, the rest of the signal stays its publisher's.
+    ("signal.track_id", |to, from| {
+        let id = from
+            .signal
+            .as_ref()
+            .map(|s| s.track_id.clone())
+            .unwrap_or_default();
+        to.signal.get_or_insert_with(Default::default).track_id = id;
+    }),
     // Merge and split: the whole component, so a split's record of what it was split from goes with it.
     ("correlation", |to, from| {
         to.correlation = from.correlation.clone();
@@ -684,6 +693,46 @@ mod tests {
         .unwrap();
         let p = s.get("t1").unwrap().target_priority.unwrap();
         assert!(!p.threat && p.high_value_target);
+    }
+
+    #[test]
+    fn a_threat_range_and_a_signals_track_survive_the_next_report() {
+        use crate::pb::{Signal, TargetPriority};
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        let range = Entity {
+            target_priority: Some(TargetPriority {
+                threat_range_m: 2000.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        s.override_field("t1", "target_priority.threat_range_m", range, operator())
+            .unwrap();
+        let link = Entity {
+            signal: Some(Signal {
+                track_id: "trk-9".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        s.override_field("t1", "signal.track_id", link, operator())
+            .unwrap();
+        // The publisher reports again, knowing nothing of either.
+        let mut again = track("t1", 2, Disposition::Unknown);
+        again.signal = Some(Signal {
+            frequency_mhz: 433.9,
+            ..Default::default()
+        });
+        s.publish("sim", again, at(2)).unwrap();
+        let seen = s.get("t1").unwrap();
+        assert_eq!(seen.target_priority.unwrap().threat_range_m, 2000.0);
+        let signal = seen.signal.unwrap();
+        assert_eq!(
+            (signal.track_id.as_str(), signal.frequency_mhz),
+            ("trk-9", 433.9)
+        );
     }
 
     #[test]

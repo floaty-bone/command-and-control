@@ -1,7 +1,8 @@
 import type { Asset } from './assets'
 import { keyed, type Contact } from './contacts'
 import { bearingTo, metresBetween } from './geo'
-import type { Ellipse } from './uncertainty'
+import { ellipseOf, type Ellipse } from './uncertainty'
+import { M_PER_DEG } from './geo'
 import { vehicleOf } from '../vehicles'
 
 /**
@@ -118,6 +119,79 @@ export function hear(signals: Signal[], opened: number, contacts: Contact[], ass
   }
   const kept = next
     .filter((s) => time - s.lastHeard <= SIGNAL_DROP_S)
-    .map((s) => ({ ...s, rssiDbm: s.lines.length ? Math.max(...s.lines.map((l) => l.rssiDbm)) : s.rssiDbm }))
+    .map((s) => ({ ...s, rssiDbm: s.lines.length ? Math.max(...s.lines.map((l) => l.rssiDbm)) : s.rssiDbm, ...located(s, time) }))
   return { signals: kept, signalsOpened: count }
+}
+
+/** Lines this fresh make a fix: an emitter that moves is fixed where it is now, not where it was. */
+const FIX_FROM_S = 10
+/** Bearings from places closer than this together don't cross usefully. */
+const MIN_BASE_M = 200
+/** Nor do bearings nearly parallel. */
+const MIN_CROSS_DEG = 15
+
+/** Where a signal's fresh lines fix it, with the 95% ellipse; its last fix while there are none; or not fixed. */
+function located(s: Signal, time: number): Partial<Pick<Signal, 'fixed' | 'lat' | 'lon' | 'uncertainty' | 'uncertaintyAt'>> {
+  // Each receiver's newest bearing: its older ones share its error, so they add little but false confidence.
+  const fresh = s.lines.filter((l, i) => time - l.at <= FIX_FROM_S && !s.lines.slice(i + 1).some((m) => m.assetId === l.assetId))
+  const f = fixOf(fresh)
+  if (f) return { fixed: true, ...f, uncertaintyAt: time }
+  // Nothing fresh to fix it by: its last fix stands, as of when it was made, and fades with the signal.
+  return s.fixed ? {} : { fixed: false, lat: undefined, lon: undefined, uncertainty: undefined, uncertaintyAt: undefined }
+}
+
+/**
+ * Where lines of bearing cross: weighted least squares on each line's perpendicular miss, each weighted by its
+ * bearing error at the distance to the fix, so the result comes with its covariance, and so its ellipse. Lines
+ * from one receiver share error, so each receiver counts as one line however many it took. None when the lines
+ * come from too few places, cross too shallowly, meet behind a receiver, or meet beyond every receiver's range.
+ */
+export function fixOf(lines: Bearing[]): { lat: number; lon: number; uncertainty: Ellipse } | null {
+  if (lines.length < 2) return null
+  const lat0 = lines[0].origin.lat
+  const lon0 = lines[0].origin.lon
+  const k = Math.cos((lat0 * Math.PI) / 180)
+  // Metres north and east of the first origin.
+  const ne = (lat: number, lon: number) => ({ n: (lat - lat0) * M_PER_DEG, e: (lon - lon0) * M_PER_DEG * k })
+  const ls = lines.map((l) => {
+    const t = (l.bearingDeg * Math.PI) / 180
+    return { o: ne(l.origin.lat, l.origin.lon), d: { n: Math.cos(t), e: Math.sin(t) }, sigma: (l.sigmaDeg * Math.PI) / 180, max: l.maxRangeM, asset: l.assetId }
+  })
+  const spread = Math.max(...ls.map((a) => Math.max(...ls.map((b) => Math.hypot(a.o.n - b.o.n, a.o.e - b.o.e)))))
+  const crossing = Math.max(...ls.map((a) => Math.max(...ls.map((b) => (Math.acos(Math.min(1, Math.abs(a.d.n * b.d.n + a.d.e * b.d.e))) * 180) / Math.PI))))
+  if (spread < MIN_BASE_M || crossing < MIN_CROSS_DEG) return null
+  const per = new Map<string, number>()
+  for (const l of ls) per.set(l.asset, (per.get(l.asset) ?? 0) + 1)
+  // Solve, then weight by the distance found, and solve again.
+  let p: { n: number; e: number } | null = null
+  let info = { nn: 0, ne: 0, ee: 0 }
+  for (let round = 0; round < 4; round++) {
+    info = { nn: 0, ne: 0, ee: 0 }
+    let bn = 0
+    let be = 0
+    for (const l of ls) {
+      const r = p ? Math.max(100, Math.hypot(p.n - l.o.n, p.e - l.o.e)) : 3000
+      const w = 1 / ((r * l.sigma) ** 2 * per.get(l.asset)!)
+      // The normal to the line: its miss is n · (x − o).
+      const nn = -l.d.e
+      const nE = l.d.n
+      info.nn += w * nn * nn
+      info.ne += w * nn * nE
+      info.ee += w * nE * nE
+      const proj = nn * l.o.n + nE * l.o.e
+      bn += w * nn * proj
+      be += w * nE * proj
+    }
+    const det = info.nn * info.ee - info.ne * info.ne
+    if (det <= 0) return null
+    p = { n: (info.ee * bn - info.ne * be) / det, e: (info.nn * be - info.ne * bn) / det }
+  }
+  if (!p) return null
+  const at = p
+  // In front of every receiver, and within reach of at least one.
+  if (ls.some((l) => (at.n - l.o.n) * l.d.n + (at.e - l.o.e) * l.d.e < 0)) return null
+  if (!ls.some((l) => Math.hypot(at.n - l.o.n, at.e - l.o.e) <= l.max)) return null
+  const det = info.nn * info.ee - info.ne * info.ne
+  const cov = { nn: info.ee / det, ne: -info.ne / det, ee: info.nn / det }
+  return { lat: lat0 + at.n / M_PER_DEG, lon: lon0 + at.e / (M_PER_DEG * k), uncertainty: ellipseOf(cov) }
 }

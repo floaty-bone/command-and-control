@@ -1,20 +1,27 @@
 import type { Asset } from '../data/assets'
 import { frequencyText, isSignalStale, type Signal } from '../data/signals'
-import { ago } from '../data/tracks'
+import { ago, type Track } from '../data/tracks'
 import { ellipseText, plusMinus } from '../data/uncertainty'
 import { DISPOSITION_VAR } from '../lib/tokens'
-import { InspectorHead, Prop, Section } from './Inspector'
+import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 
 interface Props {
   signal: Signal
   /** For the callsigns of the assets hearing it. */
   assets: Asset[]
+  /** The track made from it, while it exists. */
+  track: Track | null
   time: number
   onSelect: (id: string) => void
+  /** Make a track at its fix. */
+  onMakeTrack: () => void
 }
 
+/** A fix whose ellipse is this much longer than wide comes from bearings crossing shallowly. */
+const POOR = 5
+
 /** The right panel for a selected signal: what it is heard on, how strongly, and each bearing taken on it. */
-export default function SignalDetail({ signal: s, assets, time, onSelect }: Props) {
+export default function SignalDetail({ signal: s, assets, track, time, onSelect, onMakeTrack }: Props) {
   const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
   const strongest = [...s.lines].sort((a, b) => b.rssiDbm - a.rssiDbm)[0]
   return (
@@ -34,9 +41,27 @@ export default function SignalDetail({ signal: s, assets, time, onSelect }: Prop
           <Prop label="Position">{`${s.lat.toFixed(5)}°, ${s.lon.toFixed(5)}°`}</Prop>
         )}
         {s.fixed && s.uncertainty && (
-          <Prop label="Error">
+          <Prop label="Error" tone={s.uncertainty.semiMajorM > POOR * s.uncertainty.semiMinorM ? 'warn' : undefined}>
             <span title={ellipseText(s.uncertainty)}>{plusMinus(s.uncertainty)}</span>
+            {s.uncertainty.semiMajorM > POOR * s.uncertainty.semiMinorM && <span className="prop-meta">Poor geometry</span>}
           </Prop>
+        )}
+        {/* Located, it can become a track, once; after, the link to it. */}
+        {track ? (
+          <Prop label="Track">
+            <button className="prop-link" onClick={() => onSelect(track.id)}>
+              {track.name}
+            </button>
+          </Prop>
+        ) : (
+          s.fixed && (
+            <Prop label="Track" tone="quiet">
+              <span className="prop-text">None</span>
+              <RowButton onClick={onMakeTrack} title="Make a track at its fix">
+                Make track
+              </RowButton>
+            </Prop>
+          )
         )}
         <Prop label="First heard">{ago(time, s.firstHeard)}</Prop>
         <Prop label="Last heard">{ago(time, s.lastHeard)}</Prop>

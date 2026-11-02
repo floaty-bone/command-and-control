@@ -1,5 +1,6 @@
 import { bearingTo, metresBetween, M_PER_DEG } from './geo'
 import { keyed } from './contacts'
+import { fixOf } from './signals'
 import { assignTask, initialWorld, isActive, stepWorld, type TaskSpec, type World } from './tasks'
 import { isRearming, munitionFor } from './supplies'
 import { looksSame, uncertaintyAt, type Track } from './tracks'
@@ -222,6 +223,44 @@ if (target) {
   check('what is only heard never becomes a track', !w.tracks.some((t) => hidden.includes(t.contactId)))
   check('a signal for each frequency', w.signals.length >= 3, w.signals.map((s) => `${s.name} ${s.freqMHz}`).join(', '))
   console.log(`  signals: ${w.signals.map((s) => `${s.name} ${s.freqMHz} MHz ${s.lines.length} lines`).join('; ')}; ${within3}/${bearings} bearings within 3σ`)
+}
+
+// --- Step 5: fixes from bearings -------------------------------------------------------------------
+
+{
+  let w = initialWorld([])
+  /** For each emitter: fixes made, and how many held its true position in their 95% ellipse. */
+  const fixes = new Map<string, { n: number; inside: number; size: number[] }>()
+  for (let s = 0; s < 900; s++) {
+    w = stepWorld(w, 1)
+    for (const c of w.contacts) {
+      const sig = c.emitter && w.signals.find((x) => Math.abs(x.freqMHz - c.emitter!.freqMHz) <= 0.05)
+      if (!sig?.fixed || sig.lat === undefined || sig.lon === undefined || !sig.uncertainty || sig.uncertaintyAt !== w.time) continue
+      const f = fixes.get(c.id) ?? { n: 0, inside: 0, size: [] }
+      f.n++
+      f.size.push(sig.uncertainty.semiMajorM)
+      const north = (c.lat - sig.lat) * M_PER_DEG
+      const east = (c.lon - sig.lon) * M_PER_DEG * Math.cos((sig.lat * Math.PI) / 180)
+      if (separation(north, east, covOf(sig.uncertainty), { nn: 0, ne: 0, ee: 0 }) <= GATE_95) f.inside++
+      fixes.set(c.id, f)
+    }
+  }
+  const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0
+  for (const [id, f] of fixes) console.log(`  ${id}: ${f.n} fixes, ${f.inside} with the truth inside, median ±${Math.round(median(f.size))} m`)
+  const hiddenFixed = fixes.get('c6')
+  check('the hidden transmitter is located', !!hiddenFixed && hiddenFixed.n > 10, JSON.stringify(hiddenFixed))
+  // Not 95%: a fix's ellipse is a little overconfident, since in a short burst each receiver's bearing error barely
+  // changes and the bearings are taken up to 5 s apart. Over five runs it held 84 to 100% (SENSOR_PICTURE_PLAN step 5).
+  if (hiddenFixed) check('its fix holds it in the 95% ellipse at least 80% of the time', hiddenFixed.inside / hiddenFixed.n >= 0.8, `${hiddenFixed.inside} of ${hiddenFixed.n}`)
+  const all = [...fixes.values()].reduce((a, f) => ({ n: a.n + f.n, inside: a.inside + f.inside }), { n: 0, inside: 0 })
+  check('fixes overall hold the truth at least 85% of the time', all.inside / Math.max(1, all.n) >= 0.85, `${all.inside} of ${all.n}`)
+
+  // Parallel bearings, and bearings that meet behind a receiver, fix nothing.
+  const line = (assetId: string, lat: number, lon: number, bearingDeg: number) => ({ assetId, origin: { lat, lon }, bearingDeg, sigmaDeg: 3, maxRangeM: 8000, at: 0, rssiDbm: -70 })
+  check('parallel bearings fix nothing', fixOf([line('a', 31.05, -7.92, 90), line('b', 31.06, -7.92, 90)]) === null)
+  check('bearings meeting behind a receiver fix nothing', fixOf([line('a', 31.05, -7.92, 45), line('b', 31.05, -7.90, 135)]) === null)
+  const crossing = fixOf([line('a', 31.05, -7.92, 45), line('b', 31.05, -7.90, 315)])
+  check('crossing bearings fix between them, ahead of both', !!crossing && crossing.lat > 31.05 && crossing.lon > -7.92 && crossing.lon < -7.9)
 }
 
 console.log(failed ? `${failed} of ${n} failed` : `ok ${n} checks`)
