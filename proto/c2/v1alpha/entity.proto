@@ -235,6 +235,9 @@ message PowerState {
   double runtime_s = 2;
   // What it runs on. Unspecified reads as a battery, which is what every source sent before this field.
   PowerType type = 3;
+  // How long it lasts going somewhere at cruise, whatever it is doing now: what its reach is judged on. 0 when
+  // it doesn't say, and then runtime_s is used.
+  double moving_runtime_s = 4;
 }
 
 // What a vehicle reports about itself in detail, shown on request. Nothing acts on it: health, alerts
@@ -358,6 +361,8 @@ message TargetPriority {
   bool threat = 1;
   // Worth more than the rest: what to watch, follow or go after first.
   bool high_value_target = 2;
+  // How far it can reach us, as an operator judges it: drawn as a ring round it. 0 when nobody has said.
+  double threat_range_m = 3;
 }
 
 // Two tracks of one thing, as an operator has said: set on the secondary, which then shows as part of its
@@ -443,6 +448,8 @@ message TaskCatalog {
   double cruise_mps = 2;
   // How wide an orbit it flies, for one that orbits.
   double orbit_radius_m = 3;
+  // Where Return to base takes it: what its reach and return is judged against.
+  LatLon home = 4;
   // Cheap enough to send first where there is risk: Engage offers these before the rest.
   bool expendable = 5;
 }

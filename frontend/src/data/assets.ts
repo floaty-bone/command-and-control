@@ -66,6 +66,10 @@ export interface Asset {
   expendable?: boolean
   /** Spent on a one-way attack: gone from the picture after its last report. */
   expended?: boolean
+  /** Where Return to base takes it (`taskCatalog.home`), for one that says. */
+  home?: { lat: number; lon: number }
+  /** How long it lasts at cruise, as it says (`powerState.movingRuntimeS`); worked out from its type when it doesn't. */
+  movingRuntimeS?: number
 }
 
 /** Where a browser plays an asset's camera, and whether there is anything to see. */
@@ -117,6 +121,18 @@ export function drainRate(a: Asset): number {
 
 /** Seconds of battery left at the rate it's using now (Lattice's `remainingRuntimeS`). */
 export const runtimeS = (a: Asset) => a.battery / drainRate(a)
+
+/** Seconds it lasts going somewhere at cruise, whatever it is doing now: what its reach is judged on. */
+export const movingRuntimeS = (a: Asset) => a.movingRuntimeS ?? (a.battery / 100) * vehicleOf(a).power.enduranceMin * 60
+
+/**
+ * How far it can go on what it has left at cruise, and where home is; null for one that doesn't say (from
+ * outside). The node judges orders by the same (`capable::reach`).
+ */
+export function reachOf(a: Asset): { metres: number; home: { lat: number; lon: number } } | null {
+  if (a.source || !a.home) return null
+  return { metres: movingRuntimeS(a) * vehicleOf(a).cruiseKnots * KNOT_MS, home: a.home }
+}
 
 /** "1 h 08 min", "42 min": how an operator says how long is left. */
 export function formatRuntime(seconds: number): string {

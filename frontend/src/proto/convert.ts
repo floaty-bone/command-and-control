@@ -32,7 +32,7 @@ import {
   type TaskSpec as PbTaskSpec,
 } from '../gen/c2/v1alpha/task_pb'
 import type { Alert, AlertLevel } from '../data/alerts'
-import { runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
+import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
 import type { Disposition } from '../data/disposition'
 import type { Problem } from '../data/attention'
@@ -41,7 +41,7 @@ import { componentsOf, healthOf, type Health } from '../data/health'
 import { sensorOf, type SensorState } from '../data/sensors'
 import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
-import { catalogFor, orbitRadiusOf, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
+import { BASE, catalogFor, orbitRadiusOf, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { vehicleOf } from '../vehicles'
@@ -153,6 +153,8 @@ export const DISPOSITION_PATH = 'mil_view.disposition'
 /** The fields an operator's flags override, one each so two operators' flags don't collide. */
 export const THREAT_PATH = 'target_priority.threat'
 export const HIGH_VALUE_PATH = 'target_priority.high_value_target'
+/** The field an operator's threat range overrides. */
+export const THREAT_RANGE_PATH = 'target_priority.threat_range_m'
 /** The field a merge or split overrides, on the secondary. */
 export const CORRELATION_PATH = 'correlation'
 /** The field each operator decision on a track overrides. */
@@ -160,6 +162,7 @@ const DECISION_PATH: Record<Decision, string> = {
   disposition: DISPOSITION_PATH,
   threat: THREAT_PATH,
   highValue: HIGH_VALUE_PATH,
+  threatRange: THREAT_RANGE_PATH,
   correlation: CORRELATION_PATH,
 }
 
@@ -196,7 +199,7 @@ export function assetToEntity(a: Asset): Entity {
       status: HEALTH.to(healthOf(a)),
       components: componentsOf(a).map((c) => ({ id: c.id, name: c.name, health: HEALTH.to(c.health), message: c.message })),
     },
-    powerState: { percentRemaining: a.battery, runtimeS: runtimeS(a), type: POWER.to(a.power) },
+    powerState: { percentRemaining: a.battery, runtimeS: runtimeS(a), movingRuntimeS: movingRuntimeS(a), type: POWER.to(a.power) },
     sensors: {
       sensors: [
         {
@@ -217,6 +220,8 @@ export function assetToEntity(a: Asset): Entity {
           cruiseMps: vehicleOf(a).cruiseKnots * KNOT_MS,
           orbitRadiusM: orbitRadiusOf(a),
           expendable: !!a.expendable,
+          // Every vehicle of the demo goes home to the one base.
+          home: { latDeg: (a.home ?? BASE).lat, lonDeg: (a.home ?? BASE).lon },
         },
     supplies:
       a.munitions || a.rearmUntil !== undefined
@@ -309,6 +314,8 @@ export function entityToAsset(e: Entity): Asset {
       : {}),
     ...(e.supplies?.rearmUntil ? { rearmUntil: fromTime(e.supplies.rearmUntil) } : {}),
     ...(e.taskCatalog?.expendable ? { expendable: true } : {}),
+    ...(e.taskCatalog?.home ? { home: { lat: e.taskCatalog.home.latDeg, lon: e.taskCatalog.home.lonDeg } } : {}),
+    ...(e.powerState?.movingRuntimeS ? { movingRuntimeS: e.powerState.movingRuntimeS } : {}),
   }
 }
 
@@ -374,7 +381,10 @@ export function trackToEntity(t: Track, now: number): Entity {
       lastMeasurementTime: toTime(t.lastSeen),
       trackedBy: t.trackedBy,
     },
-    targetPriority: t.threat || t.highValue ? { threat: t.threat, highValueTarget: t.highValue } : undefined,
+    targetPriority:
+      t.threat || t.highValue || t.threatRangeM
+        ? { threat: t.threat, highValueTarget: t.highValue, threatRangeM: t.threatRangeM ?? 0 }
+        : undefined,
     media: t.media?.length
       ? {
           items: t.media.map((m) => ({ objectId: m.objectId, contentType: m.contentType, capturedTime: toTime(m.at), caption: m.caption })),
@@ -425,6 +435,7 @@ export function entityToTrack(e: Entity): Track {
     decorrelatedFrom: e.correlation?.decorrelatedFrom || null,
     threat: e.targetPriority?.threat ?? false,
     highValue: e.targetPriority?.highValueTarget ?? false,
+    ...(e.targetPriority?.threatRangeM ? { threatRangeM: e.targetPriority.threatRangeM } : {}),
     lat: p?.latDeg ?? 0,
     lon: p?.lonDeg ?? 0,
     alt: p?.altHaeM ?? 0,

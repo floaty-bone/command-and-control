@@ -254,10 +254,13 @@ impl Mcu {
                 heading_deg: f64::from(s.heading_deg),
                 speed_mps: f64::from((v.e * v.e + v.n * v.n + v.u * v.u).sqrt()),
             });
+            // How long it lasts is the publisher's, which knows the vehicle; the charge is the flight controller's.
             let runtime_s = e.power_state.as_ref().map_or(0.0, |p| p.runtime_s);
+            let moving_runtime_s = e.power_state.as_ref().map_or(0.0, |p| p.moving_runtime_s);
             e.power_state = Some(PowerState {
                 percent_remaining: f64::from(s.battery_pct),
                 runtime_s,
+                moving_runtime_s,
                 // A flight controller reports a battery.
                 r#type: PowerType::Battery as i32,
             });

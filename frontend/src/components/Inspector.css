@@ -763,3 +763,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A number typed in place in a property row, such as a threat's range: quiet until hovered, like a name. */
+.prop-number {
+  width: 5ch;
+  height: 18px;
+  padding: 0 3px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.prop-number:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: rgba(0, 0, 0, 0.22);
+}
+.prop-number::placeholder {
+  color: var(--text-tertiary);
+}

@@ -108,6 +108,18 @@ pub fn why_not(asset: &Entity, t: TaskType, target: Target) -> Option<String> {
     if rearming(asset, now_ms()) && !matches!(t, TaskType::Hold | TaskType::ReturnToBase) {
         return Some("Rearming".into());
     }
+    if let (Some(there), Some(r)) = (target_position(target), reach(asset)) {
+        let (lat, lon) = position(asset).unwrap_or(there);
+        let need = distance_m(lat, lon, there.0, there.1)
+            + distance_m(there.0, there.1, r.home.0, r.home.1);
+        if need > r.metres {
+            return Some(format!(
+                "Can't get there and back ({:.1} of {:.1} km)",
+                need / 1000.0,
+                r.metres / 1000.0
+            ));
+        }
+    }
     let power = asset.power_state.as_ref().map(|p| p.percent_remaining);
     if let Some(pct) = power.filter(|&p| p < LOW_POWER)
         && t != TaskType::ReturnToBase
@@ -133,6 +145,28 @@ pub fn munition_for(e: &Entity) -> Option<&Munition> {
         .find(|m| !m.one_way)
         .or_else(|| left.iter().find(|m| m.one_way))
         .copied()
+}
+
+/// How far an asset can go on what it has left, at cruise, and where home is (SENSOR_PICTURE_PLAN step 3).
+pub struct Reach {
+    pub metres: f64,
+    pub home: (f64, f64),
+}
+
+/// Its reach, when it says enough to judge: a cruise speed, a runtime and a home.
+pub fn reach(e: &Entity) -> Option<Reach> {
+    let catalog = e.task_catalog.as_ref()?;
+    let home = catalog.home.as_ref()?;
+    let p = e.power_state.as_ref()?;
+    let runtime = if p.moving_runtime_s > 0.0 {
+        p.moving_runtime_s
+    } else {
+        p.runtime_s
+    };
+    (catalog.cruise_mps > 0.0 && runtime > 0.0).then(|| Reach {
+        metres: runtime * catalog.cruise_mps,
+        home: (home.lat_deg, home.lon_deg),
+    })
 }
 
 /// Being turned round at home (refuelled or recharged, and rearmed) at `now_ms`.
@@ -382,6 +416,30 @@ mod tests {
         );
         assert_eq!(look[0].asset_id, "wing");
         assert!(look[0].munition.is_empty());
+    }
+
+    #[test]
+    fn nothing_is_sent_where_it_cant_get_back_from() {
+        // 20 m/s for 500 s: 10 km of reach, home at the equator's origin.
+        let mut a = asset("a", 0.0, true, &[TaskType::MoveTo, TaskType::ReturnToBase], 90.0);
+        a.task_catalog.as_mut().unwrap().home = Some(LatLon::default());
+        a.power_state.as_mut().unwrap().moving_runtime_s = 500.0;
+        let at = |lat: f64| LatLon {
+            lat_deg: lat,
+            lon_deg: 0.0,
+        };
+        // 0.04° is 4.45 km: there and back is 8.9 km, inside the reach.
+        let near = at(0.04);
+        assert_eq!(why_not(&a, TaskType::MoveTo, Target::Point(&near)), None);
+        let far = at(0.05);
+        assert_eq!(
+            why_not(&a, TaskType::MoveTo, Target::Point(&far)).as_deref(),
+            Some("Can't get there and back (11.1 of 10.0 km)")
+        );
+        // Going home is never refused for it.
+        assert_eq!(why_not(&a, TaskType::ReturnToBase, Target::None), None);
+        let r = reach(&a).unwrap();
+        assert_eq!((r.metres, r.home), (10_000.0, (0.0, 0.0)));
     }
 
     #[test]

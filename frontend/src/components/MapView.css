@@ -90,3 +90,20 @@
   font-size: 10px;
   color: var(--text-tertiary);
 }
+
+/* What each ring on the map is, sat on its top edge: quiet, and never in the way of a click. */
+.map__ring-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.map__ring-labels span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  text-shadow: 0 0 3px var(--bg);
+}

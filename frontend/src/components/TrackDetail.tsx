@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
 import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/disposition'
@@ -21,6 +22,8 @@ interface Props {
   trail: string | null
   onClassify: (disposition: Disposition) => void
   onFlag: (flag: TrackFlag, on: boolean) => void
+  /** Say how far it reaches, in metres; 0 clears it. */
+  onThreatRange: (metres: number) => void
   /** Every track on screen, for the ones near enough to merge with. */
   tracks: Track[]
   /** Say this other track is the same thing as this one. */
@@ -37,7 +40,7 @@ interface Props {
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
   // The suggestion has its own strip above; it isn't offered twice.
   const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
   // The assets that could go and look, nearest first, as the node judges it: nothing is offered
@@ -107,6 +110,13 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
             </Prop>
           )
         })}
+        {/* How far a threat reaches, typed in km: a ring round it on every screen. Empty clears it. */}
+        {t.threat && (
+          <Prop label="Range">
+            <RangeField metres={t.threatRangeM ?? 0} onSet={onThreatRange} />
+            <span className="prop-meta">km</span>
+          </Prop>
+        )}
       </Section>
 
       <Section title="Kinematics">
@@ -180,5 +190,41 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         </Section>
       ))}
     </aside>
+  )
+}
+
+/** A threat's range in km, set on Enter or leaving the field; Esc puts it back. Nonsense is ignored. */
+function RangeField({ metres, onSet }: { metres: number; onSet: (metres: number) => void }) {
+  const shown = metres ? String(Math.round(metres / 100) / 10) : ''
+  const [draft, setDraft] = useState(shown)
+  const [was, setWas] = useState(shown)
+  // Another operator's range, or this one coming back from the node, resets the draft in place.
+  if (shown !== was) {
+    setWas(shown)
+    setDraft(shown)
+  }
+  const commit = () => {
+    const km = draft.trim() === '' ? 0 : Number(draft.replace(',', '.'))
+    if (!Number.isFinite(km) || km < 0 || km > 100) return setDraft(shown)
+    if (Math.round(km * 1000) !== Math.round(metres)) onSet(Math.round(km * 1000))
+  }
+  return (
+    <input
+      className="prop-number"
+      aria-label="Threat range in km"
+      inputMode="decimal"
+      placeholder="—"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          setDraft(shown)
+          const el = e.currentTarget
+          requestAnimationFrame(() => el.blur())
+        }
+      }}
+    />
   )
 }

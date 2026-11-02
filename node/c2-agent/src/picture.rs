@@ -190,6 +190,14 @@ impl Picture {
                 parts.push("rearming at base".into());
             }
         }
+        if let (Some(r), Some((lat, lon))) = (c2_node::capable::reach(e), position(e)) {
+            let home = c2_node::capable::distance_m(lat, lon, r.home.0, r.home.1);
+            parts.push(format!(
+                "{:.1} km of travel left at cruise, home {:.1} km away",
+                r.metres / 1000.0,
+                home / 1000.0
+            ));
+        }
         if e.task_catalog.as_ref().is_some_and(|c| c.expendable) {
             parts.push("expendable".into());
         }
@@ -247,6 +255,9 @@ impl Picture {
             }
             if t.high_value_target {
                 what.push("high-value target".into());
+            }
+            if t.threat_range_m > 0.0 {
+                what.push(format!("threat range {:.1} km", t.threat_range_m / 1000.0));
             }
         }
         parts.push(what.join(", "));

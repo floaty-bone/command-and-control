@@ -58,16 +58,17 @@ import {
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
-import { QUIET_S, type Asset } from '../data/assets'
+import { QUIET_S, reachOf, type Asset } from '../data/assets'
+import { canFire } from '../data/supplies'
 import { sensorOf } from '../data/sensors'
 import { isAirborne } from '../data/contacts'
-import { isStale, uncertaintyAt, type Track } from '../data/tracks'
+import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
 import { MAX_M, outlineOf } from '../data/uncertainty'
 import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { advance, metresBetween, M_PER_DEG } from '../data/geo'
+import { advance, bearingTo, metresBetween, M_PER_DEG } from '../data/geo'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
 import type { Preview } from '../data/preview'
-import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
+import { MarkerOverlay, type ProjectedMarker, type ProjectedRing, type ProjectedTrack } from '../lib/MarkerOverlay'
 import { setCursor } from '../lib/cursorStore'
 import { getBasemap, type MapStyle } from '../map/basemap'
 import { groundMaterial } from '../map/ground'
@@ -258,6 +259,7 @@ export default function MapView({
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
+  const ringLabelsRef = useRef<HTMLDivElement>(null)
   const draftRef = useRef<HTMLCanvasElement>(null)
   const fpsRef = useRef<HTMLSpanElement>(null)
   const viewerRef = useRef<Viewer | null>(null)
@@ -628,21 +630,95 @@ export default function MapView({
     const ellipseOnScreen = (t: Track, x: number, y: number, selected: boolean): Float32Array | null => {
       const e = uncertaintyAt(t, live.current.time)
       if (!e || (!selected && e.semiMajorM >= MAX_M)) return null
-      const height = trackHeights.get(t.id) ?? drawHeight(t.alt)
-      const cosLat = Math.cos((t.lat * Math.PI) / 180)
-      const points = outlineOf(e)
+      const out = onScreen(t.lat, t.lon, trackHeights.get(t.id) ?? drawHeight(t.alt), outlineOf(e))
+      // The first point is the end of the long axis.
+      if (!out || (!selected && Math.hypot(out[0] - x, out[1] - y) < 8)) return null
+      return out
+    }
+    /** Points metres north and east of a place, at a height, as window pixels; null if any is off the view. */
+    const onScreen = (lat: number, lon: number, height: number, points: { north: number; east: number }[]): Float32Array | null => {
+      const cosLat = Math.cos((lat * Math.PI) / 180)
       const out = new Float32Array(points.length * 2)
       for (let i = 0; i < points.length; i++) {
         const p = points[i]
-        const at = Cartesian3.fromDegrees(t.lon + p.east / (M_PER_DEG * cosLat), t.lat + p.north / M_PER_DEG, height, Ellipsoid.WGS84, scratch)
+        const at = Cartesian3.fromDegrees(lon + p.east / (M_PER_DEG * cosLat), lat + p.north / M_PER_DEG, height, Ellipsoid.WGS84, scratch)
         const w = SceneTransforms.worldToWindowCoordinates(scene, at, winScratch)
         if (!w) return null
         out[i * 2] = w.x
         out[i * 2 + 1] = w.y
       }
-      // The first point is the end of the long axis.
-      if (!selected && Math.hypot(out[0] - x, out[1] - y) < 8) return null
       return out
+    }
+    const circle = (m: number) => outlineOf({ probability: 1, semiMajorM: m, semiMinorM: m, orientationDeg: 0 }, 96)
+    /** The highest point of a ring on screen, where its label sits, and how tall the ring is there. */
+    const topOf = (pts: Float32Array) => {
+      let best = 0
+      let low = -Infinity
+      for (let i = 0; i < pts.length / 2; i++) {
+        if (pts[i * 2 + 1] < pts[best * 2 + 1]) best = i
+        low = Math.max(low, pts[i * 2 + 1])
+      }
+      return { x: pts[best * 2], y: pts[best * 2 + 1], tall: low - pts[best * 2 + 1] }
+    }
+    /**
+     * The rings an operator decides with: for the selected asset, how far its weapon reaches and where it can go
+     * and still get home (an ellipse with the asset and home as its foci); for every track an operator has given
+     * a threat range, that range, widened as its position grows uncertain.
+     */
+    const ringsNow = (): { rings: ProjectedRing[]; labels: { text: string; x: number; y: number }[] } => {
+      const { assets, tracks, selectedId, time } = live.current
+      const rings: ProjectedRing[] = []
+      const labels: { text: string; x: number; y: number }[] = []
+      const add = (key: string, pts: Float32Array | null, color: number, opacity: number, dashed: boolean, label?: string) => {
+        if (!pts) return
+        rings.push({ key, points: pts, color, opacity, dashed })
+        // A ring too small to read round has no room for a name either.
+        const top = topOf(pts)
+        if (label && top.tall >= 30) labels.push({ text: label, x: top.x, y: top.y })
+      }
+      const a = assets.find((x) => x.id === selectedId)
+      if (a && !a.source) {
+        const height = grounds.get(a.id) ?? heightOf(a)
+        // Last known for one we aren't hearing: drawn fainter, like its other figures.
+        const dim = time - a.lastHeard >= QUIET_S ? 0.5 : 1
+        const weapon = (a.munitions ?? []).filter((m) => canFire(m) && !m.oneWay && m.rangeM > 0).sort((x, y) => y.rangeM - x.rangeM)[0]
+        if (weapon) add(`weapon:${a.id}`, onScreen(a.lat, a.lon, height, circle(weapon.rangeM)), assetColor(a), 0.5 * dim, false, `${weapon.name} ${distanceText(weapon.rangeM)}`)
+        const reach = reachOf(a)
+        if (reach) {
+          const between = metresBetween(a.lat, a.lon, reach.home.lat, reach.home.lon)
+          const half = reach.metres / 2
+          if (half > between / 2) {
+            const mid = { lat: (a.lat + reach.home.lat) / 2, lon: (a.lon + reach.home.lon) / 2 }
+            const shape = outlineOf(
+              { probability: 1, semiMajorM: half, semiMinorM: Math.sqrt(half * half - (between / 2) ** 2), orientationDeg: bearingTo(a.lat, a.lon, reach.home.lat, reach.home.lon) },
+              128,
+            )
+            add(`reach:${a.id}`, onScreen(mid.lat, mid.lon, height, shape), assetColor(a), 0.45 * dim, true, 'Reach & return')
+          }
+          add(`home:${a.id}`, onScreen(reach.home.lat, reach.home.lon, groundAt(reach.home.lat, reach.home.lon) ?? height, circle(60)), assetColor(a), 0.35 * dim, false)
+        }
+      }
+      for (const t of tracks) {
+        if (!t.threatRangeM) continue
+        const e = uncertaintyAt(t, time)
+        const grown = e && t.uncertainty ? e.semiMajorM - t.uncertainty.semiMajorM : 0
+        const selected = t.id === selectedId
+        const height = trackHeights.get(t.id) ?? drawHeight(t.alt)
+        add(`threat:${t.id}`, onScreen(t.lat, t.lon, height, circle(t.threatRangeM + grown)), DISPOSITION_COLOR[t.disposition], selected ? 0.85 : 0.45, false, selected ? `Threat ${distanceText(t.threatRangeM)}` : undefined)
+      }
+      return { rings, labels }
+    }
+    /** Puts the rings' labels on the map: a few at most, so plain spans are cheaper than anything clever. */
+    const placeRingLabels = (labels: { text: string; x: number; y: number }[]) => {
+      const box = ringLabelsRef.current
+      if (!box) return
+      while (box.children.length > labels.length) box.lastChild?.remove()
+      while (box.children.length < labels.length) box.appendChild(document.createElement('span'))
+      labels.forEach((l, i) => {
+        const el = box.children[i] as HTMLSpanElement
+        if (el.textContent !== l.text) el.textContent = l.text
+        el.style.transform = `translate(${Math.round(l.x)}px, ${Math.round(l.y)}px) translate(-50%, -120%)`
+      })
     }
     const t0 = performance.now()
     const draw = () => {
@@ -718,6 +794,9 @@ export default function MapView({
         projected.push({ id: t.id, x, y })
       }
       const time = (performance.now() - t0) / 1000
+      const { rings, labels } = ringsNow()
+      overlay.updateRings(rings)
+      placeRingLabels(labels)
       overlay.update(items, time)
       overlay.updateTracks(trackItems, time)
       overlay.render()
@@ -2073,6 +2152,7 @@ export default function MapView({
     <div className={`map${picking || drawing ? ' map--picking' : ''}`}>
       <div ref={mapRef} className="map__cesium" />
       <canvas ref={overlayRef} className="map__overlay" />
+      <div ref={ringLabelsRef} className="map__ring-labels" />
       <canvas ref={draftRef} className="map__overlay" />
       <span ref={fpsRef} className="map__fps" />
       {picking &&

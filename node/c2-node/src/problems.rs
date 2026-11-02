@@ -30,6 +30,22 @@ pub fn of(e: &Entity, now_ms: i64) -> Problems {
         problems.push(link(ProblemLevel::Caution, "Link", heard_ms));
     }
 
+    // Can't get home on what it has left: the one problem that says it will be lost.
+    if let (Some(r), Some((lat, lon))) = (crate::capable::reach(e), crate::capable::position(e)) {
+        let home = crate::capable::distance_m(lat, lon, r.home.0, r.home.1);
+        if home > r.metres && !crate::capable::rearming(e, now_ms) {
+            problems.push(problem(
+                "endurance",
+                ProblemLevel::Warning,
+                "Endurance",
+                format!(
+                    "Home {:.1} km, reach {:.1} km",
+                    home / 1000.0,
+                    r.metres / 1000.0
+                ),
+            ));
+        }
+    }
     let mut power_flagged = false;
     for c in &health.components {
         let level = match c.health() {
@@ -289,6 +305,37 @@ mod tests {
             "the one-way is still there"
         );
         assert_eq!(with(0, 1, 1, Some(0))[0].what, "Munitions");
+    }
+
+    #[test]
+    fn too_far_from_home_to_get_back_is_a_warning() {
+        use crate::pb::{LatLon, Location, Position, TaskCatalog};
+        let mut a = asset(100_000);
+        a.task_catalog = Some(TaskCatalog {
+            cruise_mps: 10.0,
+            home: Some(LatLon::default()),
+            ..Default::default()
+        });
+        a.power_state.as_mut().unwrap().moving_runtime_s = 500.0;
+        let at = |lat: f64| Location {
+            position: Some(Position {
+                lat_deg: lat,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        a.location = Some(at(0.04));
+        assert!(
+            of(&a, 100_500).problems.is_empty(),
+            "4.5 km out on 5 km of reach"
+        );
+        a.location = Some(at(0.05));
+        let p = of(&a, 100_500).problems;
+        assert_eq!(
+            (p[0].what.as_str(), p[0].detail.as_str()),
+            ("Endurance", "Home 5.6 km, reach 5.0 km")
+        );
+        assert_eq!(p[0].level(), ProblemLevel::Warning);
     }
 
     #[test]

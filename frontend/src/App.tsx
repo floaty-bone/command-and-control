@@ -31,7 +31,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, THREAT_PATH, trackToEntity, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, THREAT_PATH, THREAT_RANGE_PATH, trackToEntity, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -197,6 +197,15 @@ export default function App() {
           fieldPath: DISPOSITION_PATH,
           value: create(EntitySchema, { milView: { disposition: dispositionToProto(disposition) } }),
         },
+      }),
+    [act],
+  )
+  // How far a threat reaches, an operator's call like the flag; 0 clears it.
+  const setThreatRange = useCallback(
+    (trackId: string, metres: number) =>
+      act({
+        case: 'overrideEntity',
+        value: { entityId: trackId, fieldPath: THREAT_RANGE_PATH, value: create(EntitySchema, { targetPriority: { threatRangeM: metres } }) },
       }),
     [act],
   )
@@ -920,6 +929,7 @@ export default function App() {
               trail={trailLabel}
               onClassify={classifySelected}
               onFlag={(flag, on) => flagTrack(selectedTrack.id, flag, on)}
+              onThreatRange={(m) => setThreatRange(selectedTrack.id, m)}
               tracks={tracks}
               onMerge={(otherId) => mergeTracks(selectedTrack.id, otherId)}
               onSplit={(memberId) => splitTrack(selectedTrack.id, memberId)}

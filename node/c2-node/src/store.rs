@@ -95,6 +95,15 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .get_or_insert_with(Default::default)
             .high_value_target = hvt;
     }),
+    ("target_priority.threat_range_m", |to, from| {
+        let range = from
+            .target_priority
+            .as_ref()
+            .map_or(0.0, |t| t.threat_range_m);
+        to.target_priority
+            .get_or_insert_with(Default::default)
+            .threat_range_m = range;
+    }),
     // Merge and split: the whole component, so a split's record of what it was split from goes with it.
     ("correlation", |to, from| {
         to.correlation = from.correlation.clone();
@@ -639,6 +648,7 @@ mod tests {
             target_priority: Some(TargetPriority {
                 threat,
                 high_value_target,
+                ..Default::default()
             }),
             ..Default::default()
         };

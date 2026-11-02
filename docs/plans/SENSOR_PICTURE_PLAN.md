@@ -264,7 +264,7 @@ first; the review `Engage TRK-005 · Unknown · 1.1 km · Drop`, confirmed, and 
 at TRK-005 (0 left)`, `Complete`; its panel then `Drop None · One-way Ready`, the list `HOTEL-8 One-way` first, and
 the review `HOTEL-8 won't come back. Engage TRK-005 …` (cancelled).
 
-### Step 3 — Range rings
+### Step 3 — Range rings ✅
 
 **What the operator sees.** The selected asset shows, with its sensor wedge as now:
 
@@ -316,6 +316,22 @@ the selected asset's three shapes at two pitches, a threat ring set from the fie
 
 *Done when:* the selected asset shows how far it reaches, a threat's range is on every screen, and the node won't
 send anything where it can't get back from.
+
+*As built (2026-11-02):* as designed, with these changes. Reach is judged on a new `PowerState.moving_runtime_s`,
+how long the asset lasts at cruise whatever it is doing now: the runtime at its current draw overstated the reach of
+a robot standing still by three times. The threat range has its own row, `Range [2] km`, under Threat (beside the
+checkbox it overflowed the column). A ring under 30 px tall carries no label. The rings are a generic layer in the
+marker overlay (`updateRings`), each outline projected point by point from the ground; their labels are spans over
+the map. At the demo's endurance an asset's reach is tens to hundreds of kilometres, so its reach-and-return
+ellipse is only seen zoomed well out, and the node's there-and-back refusal and the endurance problem don't arise
+in the demo area: both are covered by tests.
+
+*Verified (2026-11-02):* node tests: the there-and-back refusal either side of the boundary (`Can't get there and
+back (11.1 of 10.0 km)`), Return to base never refused for it, the endurance warning (`Home 5.6 km, reach 5.0 km`),
+110 in all; agent tests. In headless Chrome on the demo: ALPHA-1 selected shows its 2 km sensor ring and its
+`Guided 20 kg 6.0 km` weapon ring; ECHO-5 zoomed out shows `Rounds 600 m` and the dashed `Reach & return` ellipse
+round it and home; TRK-005 marked a threat with `2` km shows `Threat 2.0 km` on the map, ops-2's screen shows the
+range as 2, and clearing the range and the flag removes the ring.
 
 ### Step 4 — Signals of interest
 

@@ -333,6 +333,10 @@ impl Recorder {
             let stamp = provenance.source_update_time.unwrap_or_default();
             let value = match o.field_path.as_str() {
                 "mil_view.disposition" => disposition.clone(),
+                "target_priority.threat_range_m" => format!(
+                    "{:.0} m",
+                    e.target_priority.as_ref().map_or(0.0, |t| t.threat_range_m)
+                ),
                 _ => e
                     .aliases
                     .as_ref()

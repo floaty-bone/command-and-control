@@ -25,6 +25,17 @@ export interface ProjectedTrack {
 /** Points round an ellipse's outline (`outlineOf`'s default). */
 const ELLIPSE_POINTS = 48
 
+/** A ring on the ground, already projected: an asset's reach, a threat's range. */
+export interface ProjectedRing {
+  /** Stable while it is shown, so its buffers are kept. */
+  key: string
+  /** Its outline in window pixels, x and y in turn. */
+  points: Float32Array
+  color: number
+  opacity: number
+  dashed: boolean
+}
+
 const TRACK_R = 9 // px: nominal frame radius
 const STROKE = 1.75 // px: frame and heading-tick line weight
 
@@ -156,6 +167,7 @@ export class MarkerOverlay {
   private cageGeo = new THREE.OctahedronGeometry(14)
 
   private tracks = new Map<string, TrackObjects>()
+  private rings = new Map<string, THREE.LineLoop>()
   private frameGeo = Object.fromEntries(
     (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, frameGeometry(f)]),
   ) as Record<Frame, THREE.ShapeGeometry>
@@ -361,6 +373,39 @@ export class MarkerOverlay {
       o.ring.visible = false
       o.wash.visible = false
     }
+  }
+
+  /** Draws these rings and hides any not among them. */
+  updateRings(items: ProjectedRing[]) {
+    const seen = new Set<string>()
+    for (const r of items) {
+      seen.add(r.key)
+      const n = r.points.length / 2
+      let line = this.rings.get(r.key)
+      const held = line?.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+      if (!line || !held || held.count !== n) {
+        if (line) {
+          this.scene.remove(line)
+          line.geometry.dispose()
+        }
+        const geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3))
+        line = new THREE.LineLoop(geo, new THREE.LineDashedMaterial({ transparent: true, dashSize: 5, gapSize: 4 }))
+        line.frustumCulled = false
+        this.scene.add(line)
+        this.rings.set(r.key, line)
+      }
+      const at = line.geometry.getAttribute('position') as THREE.BufferAttribute
+      for (let i = 0; i < n; i++) at.setXYZ(i, r.points[i * 2], this.height - r.points[i * 2 + 1], 0)
+      at.needsUpdate = true
+      const m = line.material as THREE.LineDashedMaterial
+      m.color.setHex(r.color)
+      m.opacity = r.opacity
+      m.gapSize = r.dashed ? 4 : 0
+      if (r.dashed) line.computeLineDistances()
+      line.visible = true
+    }
+    for (const [key, line] of this.rings) if (!seen.has(key)) line.visible = false
   }
 
   render() {

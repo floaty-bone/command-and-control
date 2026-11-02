@@ -611,6 +611,14 @@ export declare type PowerState = Message<"c2.v1alpha.PowerState"> & {
    * @generated from field: c2.v1alpha.PowerType type = 3;
    */
   type: PowerType;
+
+  /**
+   * How long it lasts going somewhere at cruise, whatever it is doing now: what its reach is judged on. 0 when
+   * it doesn't say, and then runtime_s is used.
+   *
+   * @generated from field: double moving_runtime_s = 4;
+   */
+  movingRuntimeS: number;
 };
 
 /**
@@ -949,6 +957,13 @@ export declare type TargetPriority = Message<"c2.v1alpha.TargetPriority"> & {
    * @generated from field: bool high_value_target = 2;
    */
   highValueTarget: boolean;
+
+  /**
+   * How far it can reach us, as an operator judges it: drawn as a ring round it. 0 when nobody has said.
+   *
+   * @generated from field: double threat_range_m = 3;
+   */
+  threatRangeM: number;
 };
 
 /**
@@ -1198,6 +1213,13 @@ export declare type TaskCatalog = Message<"c2.v1alpha.TaskCatalog"> & {
    * @generated from field: double orbit_radius_m = 3;
    */
   orbitRadiusM: number;
+
+  /**
+   * Where Return to base takes it: what its reach and return is judged against.
+   *
+   * @generated from field: c2.v1alpha.LatLon home = 4;
+   */
+  home?: LatLon | undefined;
 
   /**
    * Cheap enough to send first where there is risk: Engage offers these before the rest.
