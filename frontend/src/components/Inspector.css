@@ -786,3 +786,8 @@
 .prop-number::placeholder {
   color: var(--text-tertiary);
 }
+/* A short line of text typed in place, such as a point's note: as wide as the row allows. */
+.prop-note {
+  width: 100%;
+  text-align: left;
+}

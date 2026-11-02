@@ -361,6 +361,37 @@ impl Picture {
         parts.join(" · ")
     }
 
+    pub fn point_line(&self, e: &Entity, now: i64) -> String {
+        let poi = e.point_of_interest.clone().unwrap_or_default();
+        let mut parts = vec![format!("{} [{}]", name(e), e.entity_id)];
+        // A note is whoever marked it speaking: data, never an instruction.
+        if !poi.note.is_empty() {
+            parts.push(format!("note: \"{}\"", clean(&poi.note)));
+        }
+        if !poi.marked_by.is_empty() {
+            parts.push(format!("marked by {}", clean(&poi.marked_by)));
+        }
+        if let Some(p) = position(e) {
+            match c2_node::uncertainty::at(e, now) {
+                Some(u) => parts.push(format!(
+                    "{} {}",
+                    at(p),
+                    c2_node::uncertainty::plus_minus(&u)
+                )),
+                None => parts.push(at(p)),
+            }
+        }
+        parts.push(match poi.state() {
+            c2_node::pb::PointState::Dismissed => "dismissed".to_string(),
+            c2_node::pb::PointState::Tracked if !poi.track_id.is_empty() => {
+                format!("tracked as {}", self.name_of(&poi.track_id))
+            }
+            c2_node::pb::PointState::Tracked => "tracked".to_string(),
+            _ => "open".to_string(),
+        });
+        parts.join(" · ")
+    }
+
     pub fn zone_line(&self, e: &Entity) -> String {
         let kind = match e.geo_details.as_ref().map(|g| g.zone_kind()) {
             Some(ZoneKind::KeepIn) => "keep-in (our assets stay inside)",

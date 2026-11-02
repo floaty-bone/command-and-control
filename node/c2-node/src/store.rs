@@ -113,6 +113,23 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .unwrap_or_default();
         to.signal.get_or_insert_with(Default::default).track_id = id;
     }),
+    // A point dismissed, or taken back, and the track made from it: each its own override.
+    ("point_of_interest.state", |to, from| {
+        let state = from.point_of_interest.as_ref().map_or(0, |p| p.state);
+        to.point_of_interest
+            .get_or_insert_with(Default::default)
+            .state = state;
+    }),
+    ("point_of_interest.track_id", |to, from| {
+        let id = from
+            .point_of_interest
+            .as_ref()
+            .map(|p| p.track_id.clone())
+            .unwrap_or_default();
+        to.point_of_interest
+            .get_or_insert_with(Default::default)
+            .track_id = id;
+    }),
     // Merge and split: the whole component, so a split's record of what it was split from goes with it.
     ("correlation", |to, from| {
         to.correlation = from.correlation.clone();

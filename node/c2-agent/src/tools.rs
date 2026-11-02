@@ -36,6 +36,11 @@ pub fn specs() -> Vec<ToolSpec> {
             schema: json!({"type": "object", "properties": {"filter": filter}}),
         },
         ToolSpec {
+            name: "list_points",
+            description: "Points marked as worth a look but not yet tracks (a sensor's glimpse, a TAK marker, an operator's mark), one line each: name [id], note, who marked it, where, open, tracked or dismissed. An asset can be sent to investigate one.",
+            schema: json!({"type": "object", "properties": {"filter": filter}}),
+        },
+        ToolSpec {
             name: "list_zones",
             description: "Zones on the map: name [id], kind (keep-in, keep-out, watch, loiter), shape and where.",
             schema: json!({"type": "object", "properties": {}}),
@@ -119,6 +124,13 @@ pub async fn run(link: &Link, name: &str, input: &Value) -> Result<String, Strin
                     &text("filter"),
                     "tracks",
                 )),
+                "list_points" => Ok(rows(
+                    p.of(Template::Point)
+                        .into_iter()
+                        .map(|e| p.point_line(e, now)),
+                    &text("filter"),
+                    "points",
+                )),
                 "list_signals" => Ok(rows(
                     p.of(Template::Signal)
                         .into_iter()
@@ -186,6 +198,7 @@ pub fn step_text(name: &str, input: &Value) -> String {
         "list_assets" => filtered("assets"),
         "list_tracks" => filtered("tracks"),
         "list_signals" => filtered("signals"),
+        "list_points" => filtered("points"),
         "list_zones" => "Listed zones".into(),
         "list_teams" => "Listed teams".into(),
         "list_alerts" => "Listed alerts".into(),

@@ -202,6 +202,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Signal signal = 32;
    */
   signal?: Signal | undefined;
+
+  /**
+   * What a TEMPLATE_POINT entity marks, and what has become of it.
+   *
+   * @generated from field: c2.v1alpha.PointOfInterest point_of_interest = 33;
+   */
+  pointOfInterest?: PointOfInterest | undefined;
 };
 
 /**
@@ -209,6 +216,48 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * Something seen, not yet a track (Lattice's sensor point of interest): a sensor's glimpse, a TAK user's marker or
+ * an operator's mark. Where it is is in `location`, with its ellipse.
+ *
+ * @generated from message c2.v1alpha.PointOfInterest
+ */
+export declare type PointOfInterest = Message<"c2.v1alpha.PointOfInterest"> & {
+  /**
+   * What it is thought to be, as whoever marked it said: "Edge of ALPHA-1's view".
+   *
+   * @generated from field: string note = 1;
+   */
+  note: string;
+
+  /**
+   * An override when an operator dismisses it or takes it back.
+   *
+   * @generated from field: c2.v1alpha.PointState state = 2;
+   */
+  state: PointState;
+
+  /**
+   * The track made from it, by entity id; an override when an operator makes one.
+   *
+   * @generated from field: string track_id = 3;
+   */
+  trackId: string;
+
+  /**
+   * Who marked it: an asset's callsign, a TAK callsign, an operator's node.
+   *
+   * @generated from field: string marked_by = 4;
+   */
+  markedBy: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.PointOfInterest.
+ * Use `create(PointOfInterestSchema)` to create a new message.
+ */
+export declare const PointOfInterestSchema: GenMessage<PointOfInterest>;
 
 /**
  * An emitter heard (Lattice's `signal`, much reduced): one frequency, as the assets that hear it hear it. Its
@@ -1447,6 +1496,42 @@ export declare type Autopilot = Message<"c2.v1alpha.Autopilot"> & {
  * Use `create(AutopilotSchema)` to create a new message.
  */
 export declare const AutopilotSchema: GenMessage<Autopilot>;
+
+/**
+ * @generated from enum c2.v1alpha.PointState
+ */
+export enum PointState {
+  /**
+   * @generated from enum value: POINT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Worth a look.
+   *
+   * @generated from enum value: POINT_STATE_OPEN = 1;
+   */
+  OPEN = 1,
+
+  /**
+   * A track has been made of it, or opened where it is.
+   *
+   * @generated from enum value: POINT_STATE_TRACKED = 2;
+   */
+  TRACKED = 2,
+
+  /**
+   * Nothing there worth keeping.
+   *
+   * @generated from enum value: POINT_STATE_DISMISSED = 3;
+   */
+  DISMISSED = 3,
+}
+
+/**
+ * Describes the enum c2.v1alpha.PointState.
+ */
+export declare const PointStateSchema: GenEnum<PointState>;
 
 /**
  * The minimum set of components an entity has, by role.

@@ -446,9 +446,14 @@ track's panel says `From SIG-001 · 433.9 MHz`. A fix whose ellipse is over five
 `Poor geometry`. On the map a located signal is a small ring with a dot at its fix, with its ellipse, and can be
 clicked like a track.
 
-*Known issue:* a fix's 95% ellipse is a little overconfident. In a short burst each receiver's bearing error
-barely changes, and the bearings are taken up to 5 s apart. Over five runs the hidden transmitter's fixes held it
-84 to 100% of the time, and all fixes 85 to 92%. The check asks 80% and 85%; the ellipse isn't padded to pass.
+*Later (during step 6):* two faults in the simulator were found and fixed. A receiver's bearing error only wandered on
+ticks it heard the signal, so through an emitter's silent minutes it froze into a bias carried from burst to burst;
+it now decays with the time since. And receivers now take bearings in the same 5 s slots, as a direction-finding net
+does, and a fix is stamped as of its bearings, so it is judged against where the emitter was when heard.
+
+*Known issue:* a fix's 95% ellipse is still a little overconfident. Over five runs, each fix judged once as it is
+made, the hidden transmitter's fixes held it 80 to 100% of the time and all fixes 87 to 93%. The check asks 80% and
+85%; the ellipse isn't padded to pass.
 
 *Verified (2026-11-02):* `check:picture` 47/47: the hidden transmitter is located (240 fixes a run); parallel
 bearings and bearings meeting behind a receiver fix nothing, crossing ones fix between them. Node tests: the threat
@@ -513,6 +518,19 @@ tests for the API call, the target and CoT both ways. Headless Chrome: mark, inv
 undo; the qualifier's two new scenarios.
 
 *Done when:* sensors, TAK and operators can mark points, and each can be investigated, made a track or dismissed.
+
+*Built, not yet verified in the browser (2026-11-02):* as designed, with these changes. An operator's mark is
+published by the browser like a zone, so there is no `markPoint` API; it is `Mark Point` in the map's right-click
+menu, and its note is typed in its panel (no `M` key yet). `Investigating` is worked out from the orders running,
+not a state on the wire (`OPEN`, `TRACKED`, `DISMISSED`). A glimpse is off by an error drawn from its own ellipse,
+not placed on the truth. The simulator now takes points from the node, so an asset can be sent to investigate
+an operator's or a TAK user's mark, and it prefixes with its run id only its own targets. Done so far: node tests
+(a TAK marker in as a point and ours out as `b-m-p-s-m`, Engage at a point refused `Not a track`, the overrides),
+112 and every test binary; agent tests (`list_points`, Investigate a point); `check:picture` 53/53 five times
+(glimpses made at sensors' edges, each closed when a track opens on it, all eight in four runs holding their
+contact; an asset sent to investigate an operator's mark heads for it, and dismissing the mark ends the order
+`Point dismissed`). **Still to do:** the browser check (it was ready when the machine ran low on memory and the
+dev stack was stopped), and re-qualifying the agent with the two new scenarios.
 
 ---
 

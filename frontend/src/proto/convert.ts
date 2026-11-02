@@ -15,6 +15,7 @@ import {
   ProblemLevel,
   SensorType,
   StreamStatus,
+  PointState,
   Template,
   ZoneKind as PbZoneKind,
   type Entity,
@@ -44,6 +45,7 @@ import type { Team } from '../data/teams'
 import { BASE, catalogFor, orbitRadiusOf, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
 import { SIGNAL_DROP_S, type Signal } from '../data/signals'
+import { POINT_LIFE_S, type Point } from '../data/points'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { vehicleOf } from '../vehicles'
 import { isVehicleTypeId } from '../vehicles'
@@ -548,6 +550,57 @@ export function entityToSignal(e: Entity): Signal {
         }
       : {}),
     ...(s?.trackId ? { trackId: s.trackId } : {}),
+  }
+}
+
+// --- Points ------------------------------------------------------------------------------------
+
+/** The fields an operator overrides on a point: dismissing or taking it back, and the track made from it. */
+export const POINT_STATE_PATH = 'point_of_interest.state'
+export const POINT_TRACK_PATH = 'point_of_interest.track_id'
+
+const POINT_STATE = table<Point['state'], PointState>({ open: PointState.OPEN, tracked: PointState.TRACKED, dismissed: PointState.DISMISSED })
+
+/** A point as its publisher sends it, as of simulation second `now`: a sensor's lives ten minutes, a mark until dismissed. */
+export function pointToEntity(p: Point, now: number): Entity {
+  return create(EntitySchema, {
+    entityId: p.id,
+    isLive: true,
+    ...(p.kept ? { noExpiry: true } : { expiryTime: toTime(p.at + POINT_LIFE_S) }),
+    provenance: { sourceNodeId: SIM_NODE, integrationName: p.kept ? 'operator' : 'sim', sourceUpdateTime: toHlc(now) },
+    createdTime: toTime(p.at),
+    ontology: { template: Template.POINT },
+    aliases: { name: p.name },
+    milView: { disposition: PbDisposition.UNKNOWN },
+    location: { position: { latDeg: p.lat, lonDeg: p.lon } },
+    locationUncertainty: p.uncertainty ? { positionErrorEllipse: p.uncertainty } : undefined,
+    pointOfInterest: { note: p.note, state: POINT_STATE.to(p.state), trackId: p.trackId ?? '', markedBy: p.markedBy },
+  })
+}
+
+export function entityToPoint(e: Entity): Point {
+  const poi = e.pointOfInterest
+  const pos = e.location?.position
+  const ellipse = e.locationUncertainty?.positionErrorEllipse
+  const decided = e.overrides?.overrides.find((o) => o.fieldPath === POINT_STATE_PATH)
+  return {
+    id: e.entityId,
+    name: e.aliases?.name ?? '',
+    lat: pos?.latDeg ?? 0,
+    lon: pos?.lonDeg ?? 0,
+    ...(ellipse && ellipse.semiMajorM > 0
+      ? {
+          uncertainty: { probability: ellipse.probability || 0.95, semiMajorM: ellipse.semiMajorM, semiMinorM: ellipse.semiMinorM, orientationDeg: ellipse.orientationDeg },
+          uncertaintyAt: fromHlc(e.provenance?.sourceUpdateTime),
+        }
+      : {}),
+    note: poi?.note ?? '',
+    state: POINT_STATE.from(poi?.state ?? 0, 'open'),
+    ...(poi?.trackId ? { trackId: poi.trackId } : {}),
+    markedBy: poi?.markedBy ?? '',
+    at: fromTime(e.createdTime),
+    kept: e.noExpiry,
+    ...(decided ? { decided: { by: deciderOf(decided.provenance), at: fromHlc(decided.provenance?.sourceUpdateTime) } } : {}),
   }
 }
 

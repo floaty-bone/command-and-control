@@ -61,6 +61,7 @@ import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } fr
 import { QUIET_S, reachOf, type Asset } from '../data/assets'
 import { canFire } from '../data/supplies'
 import { isSignalStale, type Bearing, type Signal } from '../data/signals'
+import type { Point } from '../data/points'
 import { sensorOf } from '../data/sensors'
 import { isAirborne } from '../data/contacts'
 import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
@@ -111,6 +112,8 @@ interface Props {
   tracks: Track[]
   /** Emitters heard: their lines of bearing, faint, the selected one's bright. */
   signals: Signal[]
+  /** Marked points: a small hollow diamond each, with its ellipse; dismissed ones not drawn. */
+  points: Point[]
   zones: Zone[]
   /** Active ones colour the zone they're about. */
   alerts: Alert[]
@@ -241,6 +244,7 @@ export default function MapView({
   tasks,
   tracks,
   signals,
+  points,
   zones,
   alerts,
   time,
@@ -280,7 +284,7 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, signals, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
+  const live = useRef({ assets, tasks, tracks, signals, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -289,7 +293,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; previews: Props['previews'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, signals, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
+    live.current = { assets, tasks, tracks, signals, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.previews === previews) return
     synced.current = { assets, tasks, tracks, zones, selectedId, previews }
@@ -704,6 +708,24 @@ export default function MapView({
       }
       // Lines of bearing: the newest from each asset hearing a signal, or every recent one, with its ±σ wedge, for
       // the selected signal. Each runs out from where the asset was, as far as it hears.
+      // A point: a small hollow diamond, its ellipse round it, and a click target like a track's.
+      for (const p of live.current.points) {
+        if (p.state === 'dismissed') continue
+        const selected = p.id === selectedId
+        const height = groundAt(p.lat, p.lon) ?? 0
+        const centre = onScreen(p.lat, p.lon, height, [{ north: 0, east: 0 }])
+        if (!centre) continue
+        const [x, y] = [centre[0], centre[1]]
+        const r = selected ? 8 : 6
+        const opacity = p.state === 'tracked' ? 0.4 : selected ? 1 : 0.85
+        add(`poi:${p.id}`, new Float32Array([x, y - r, x + r, y, x, y + r, x - r, y]), DISPOSITION_COLOR.unknown, opacity, false)
+        if (p.uncertainty) {
+          const e = onScreen(p.lat, p.lon, height, outlineOf(p.uncertainty))
+          // Only where it adds something: an ellipse wider than the mark itself.
+          if (e && (selected || Math.hypot(e[0] - x, e[1] - y) > r * 1.5)) add(`poierr:${p.id}`, e, DISPOSITION_COLOR.unknown, (selected ? 0.6 : 0.3) * opacity, false)
+        }
+        projected.push({ id: p.id, x, y })
+      }
       // A located signal: a small ring with a dot at its fix, its ellipse round it, and a click target like a track's.
       for (const s of live.current.signals) {
         if (!s.fixed || s.lat === undefined || s.lon === undefined) continue
@@ -2192,9 +2214,11 @@ export default function MapView({
       })
       return
     }
+    const point = live.current.points.find((x) => x.id === selectedId)
     const a =
       live.current.assets.find((x) => x.id === selectedId) ??
-      live.current.tracks.find((x) => x.id === selectedId)
+      live.current.tracks.find((x) => x.id === selectedId) ??
+      (point && { lat: point.lat, lon: point.lon, alt: groundAtRef.current?.(point.lat, point.lon) ?? 3300 })
     if (!viewer || !a) return
     // Orbit in on the selection itself, keeping the current bearing so the view doesn't spin.
     // (The camera used to be placed 0.6° south at 180 km, which at this pitch framed a point some

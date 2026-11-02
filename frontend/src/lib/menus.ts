@@ -46,6 +46,8 @@ export interface MenuActions {
   drawZone: (shape: 'polygon' | 'circle') => void
   /** A track placed by hand at the point. */
   trackAt: (lat: number, lon: number) => void
+  /** Marks a point there: seen, worth a look, not yet a track. */
+  pointAt: (lat: number, lon: number) => void
   copyPoint: (lat: number, lon: number) => void
 }
 
@@ -56,6 +58,7 @@ export function groundMenu(at: GroundPoint, a: MenuActions): MenuItem[] {
   return [
     { label: 'New Zone', onSelect: () => a.drawZone('polygon') },
     { label: 'Add Track', onSelect: () => a.trackAt(at.lat, at.lon) },
+    { label: 'Mark Point', onSelect: () => a.pointAt(at.lat, at.lon) },
     { label: 'Copy Coordinates', meta: `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, onSelect: () => a.copyPoint(at.lat, at.lon) },
   ]
 }

@@ -31,7 +31,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, THREAT_PATH, THREAT_RANGE_PATH, trackToEntity, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, pointToEntity, THREAT_PATH, THREAT_RANGE_PATH, trackToEntity, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -43,6 +43,9 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { munitionFor } from './data/supplies'
 import { isSignalStale, type Signal } from './data/signals'
 import SignalDetail from './components/SignalDetail'
+import PointDetail from './components/PointDetail'
+import { markedPoint, type Point } from './data/points'
+import { PointState } from './gen/c2/v1alpha/entity_pb'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -58,7 +61,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, signals, zones, teams, rules, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client } = useNodePicture()
   const telemetry = useTelemetry(assets)
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
@@ -211,6 +214,36 @@ export default function App() {
       const t = { ...manualTrack(tracks, id, s.lat, s.lon, time), ...(s.uncertainty ? { uncertainty: s.uncertainty, uncertaintyAt: time } : {}) }
       act({ case: 'publishEntity', value: { entity: trackToEntity(t, time) } })
       act({ case: 'overrideEntity', value: { entityId: s.id, fieldPath: SIGNAL_TRACK_PATH, value: create(EntitySchema, { signal: { trackId: id } }) } })
+      setSelectedId(id)
+    },
+    [act, tracks, time, setSelectedId],
+  )
+  // A point: marked by an operator (theirs to publish, kept until dismissed), dismissed or taken back, or made a
+  // track, each decision an override so the point's publisher doesn't undo it.
+  const markPoint = useCallback(
+    (lat: number, lon: number) => {
+      const id = `poi-${crypto.randomUUID()}`
+      act({ case: 'publishEntity', value: { entity: pointToEntity(markedPoint(points, id, lat, lon, 'Operator', time), time) } })
+      setSelectedId(id)
+    },
+    [act, points, time, setSelectedId],
+  )
+  const notePoint = useCallback((p: Point, note: string) => act({ case: 'publishEntity', value: { entity: pointToEntity({ ...p, note }, time) } }), [act, time])
+  const dismissPoint = useCallback(
+    (id: string, dismissed: boolean) =>
+      act({
+        case: 'overrideEntity',
+        value: { entityId: id, fieldPath: POINT_STATE_PATH, value: create(EntitySchema, { pointOfInterest: { state: dismissed ? PointState.DISMISSED : PointState.OPEN } }) },
+      }),
+    [act],
+  )
+  const trackFromPoint = useCallback(
+    (p: Point) => {
+      const id = `trk-${crypto.randomUUID()}`
+      const t = { ...manualTrack(tracks, id, p.lat, p.lon, time), ...(p.uncertainty ? { uncertainty: p.uncertainty, uncertaintyAt: time } : {}) }
+      act({ case: 'publishEntity', value: { entity: trackToEntity(t, time) } })
+      act({ case: 'overrideEntity', value: { entityId: p.id, fieldPath: POINT_TRACK_PATH, value: create(EntitySchema, { pointOfInterest: { trackId: id } }) } })
+      act({ case: 'overrideEntity', value: { entityId: p.id, fieldPath: POINT_STATE_PATH, value: create(EntitySchema, { pointOfInterest: { state: PointState.TRACKED } }) } })
       setSelectedId(id)
     },
     [act, tracks, time, setSelectedId],
@@ -641,6 +674,7 @@ export default function App() {
       setTasking(null)
       setDrawing(shape)
     },
+    pointAt: markPoint,
     trackAt: (lat, lon) => {
       const id = `trk-${crypto.randomUUID()}`
       act({ case: 'publishEntity', value: { entity: trackToEntity(manualTrack(tracks, id, lat, lon, time), time) } })
@@ -739,6 +773,13 @@ export default function App() {
   }
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
   const selectedSignal = signals.find((s) => s.id === selectedId) ?? null
+  const selectedPoint = points.find((p) => p.id === selectedId) ?? null
+  // The points an order is looking at now: Investigate aims at a point as at a track.
+  const investigating = useMemo(
+    () => new Set(tasks.filter((t) => isActive(t) && t.spec.type === 'investigate').map((t) => (t.spec as { trackId: string }).trackId)),
+    [tasks],
+  )
+  const pointCapable = useWhoCan(client, 'investigate', selectedPoint?.state === 'open' ? selectedPoint.id : null)
   const selectedTeam = teams.find((t) => t.id === selectedId) ?? null
   // An order selected in the Tasks table opens in the inspector; one the node has since dropped says so.
   const selectedTask = tasks.find((t) => t.id === selectedId) ?? null
@@ -797,6 +838,7 @@ export default function App() {
             tasks={tasks}
             tracks={mapTracks}
             signals={signals}
+            points={points}
             zones={zones}
             alerts={alerts}
             time={time}
@@ -852,6 +894,8 @@ export default function App() {
             tasks={tasks}
             tracks={tracks}
             signals={signals}
+            points={points}
+            investigating={investigating}
             suggestions={suggestions}
             zones={zones}
             teams={teams}
@@ -938,6 +982,20 @@ export default function App() {
               onSetRule={(r) => act({ case: 'publishEntity', value: { entity: ruleToEntity(r) } })}
               onDeleteRule={(id) => act({ case: 'deleteEntity', value: { entityId: id } })}
               intent={zoneIntent?.id === selectedZone.id ? zoneIntent : null}
+            />
+          ) : selectedPoint ? (
+            <PointDetail
+              point={selectedPoint}
+              track={tracks.find((t) => t.id === selectedPoint.trackId) ?? null}
+              investigating={investigating.has(selectedPoint.id)}
+              time={time}
+              capable={pointCapable}
+              onSelect={select}
+              onInvestigate={(assetId) => order(assetId, { type: 'investigate', trackId: selectedPoint.id, trackName: selectedPoint.name })}
+              onMakeTrack={() => trackFromPoint(selectedPoint)}
+              onDismiss={(d) => dismissPoint(selectedPoint.id, d)}
+              // Only a mark an operator made says what it is in their words; a sensor's or TAK's note is theirs.
+              onNote={selectedPoint.kept && selectedPoint.markedBy === 'Operator' ? (note) => notePoint(selectedPoint, note) : null}
             />
           ) : selectedSignal ? (
             <SignalDetail

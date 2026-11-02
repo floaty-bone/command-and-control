@@ -54,7 +54,7 @@ pub fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "give_order",
-            description: "Give an asset or a team an order. A team's order is split between its members by the node. Investigate needs a track, search a zone; move_to and orbit a place (a name, or lat and lon). Optionally for later and for a while. Engage is never yours to give: say the operator must.",
+            description: "Give an asset or a team an order. A team's order is split between its members by the node. Investigate needs a track or a point, search a zone; move_to and orbit a place (a name, or lat and lon). Optionally for later and for a while. Engage is never yours to give: say the operator must.",
             schema: json!({"type": "object", "properties": {
                 "to": s("The asset or team."),
                 "order": {"type": "string", "enum": ["move_to", "hold", "orbit", "investigate", "search", "return_to_base"]},
@@ -656,7 +656,9 @@ fn give_order(p: &Picture, input: &Value) -> Result<Action, String> {
             )
         }
         "investigate" => {
-            let t = entity(p, target, Template::Track, "track")?;
+            // A track, or a point someone marked: both are somewhere to go and look.
+            let t = entity(p, target, Template::Track, "track")
+                .or_else(|_| entity(p, target, Template::Point, "track or point"))?;
             (
                 Spec::Investigate(c2_node::pb::Investigate {
                     track_id: t.entity_id.clone(),

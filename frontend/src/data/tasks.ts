@@ -7,6 +7,7 @@ import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, KNOT_MS, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { sense, type Track } from './tracks'
 import { hear, type Signal } from './signals'
+import { glimpse, type Point } from './points'
 import { fired, fliesSorties, isRearming, munitionFor, type Munition } from './supplies'
 import { contains, outline, zoneCenter, type LatLon, type Zone } from './zones'
 
@@ -296,6 +297,9 @@ export interface World {
   /** What the fleet's receivers hear: emitters, seen or not, by frequency. */
   signals: Signal[]
   signalsOpened: number
+  /** Marked points: the sensors' glimpses, and operators' and TAK users' marks the node has passed on. */
+  points: Point[]
+  pointsOpened: number
   /** Operator-drawn areas: keep-in, keep-out, watch and loiter. */
   zones: Zone[]
   /** Zone rules being broken now, then recently cleared ones. */
@@ -328,11 +332,15 @@ export function leftText(s: number): string {
 export const isActive = (t: Task) => t.status === 'created' || t.status === 'sent' || t.status === 'wilco' || t.status === 'executing'
 
 /** Where an order sends its asset, or null if it doesn't send it anywhere (an orbit is a ring, not a place). */
-export function destination(spec: TaskSpec, tracks: Track[] = []): LatLon | null {
+export function destination(spec: TaskSpec, tracks: Track[] = [], points: Point[] = []): LatLon | null {
   if (spec.type === 'moveTo') return spec.point
-  // Aimed at a track since merged into another, it follows the merged track.
+  // Aimed at a track since merged into another, it follows the merged track; Investigate may be aimed at a point.
   if (spec.type === 'investigate' || spec.type === 'engage')
-    return tracks.find((t) => t.id === spec.trackId || t.members?.some((m) => m.id === spec.trackId)) ?? null
+    return (
+      tracks.find((t) => t.id === spec.trackId || t.members?.some((m) => m.id === spec.trackId)) ??
+      (spec.type === 'investigate' ? points.find((p) => p.id === spec.trackId && p.state !== 'dismissed') : undefined) ??
+      null
+    )
   if (spec.type === 'returnToBase') return BASE
   return null
 }
@@ -373,7 +381,7 @@ export function assignTask(world: World, assetId: string, spec: TaskSpec): World
 export function adoptTask(world: World, given: Task): World {
   const { assetId, spec } = given
   const asset = world.assets.find((a) => a.id === assetId)
-  const to = destination(spec, world.tracks)
+  const to = destination(spec, world.tracks, world.points)
   const task: Task = {
     ...given,
     // Known from the moment the order is given, so the distance never reads as zero while the
@@ -545,7 +553,7 @@ export function stepWorld(world: World, dt: number): World {
       }
       return { ...task, status: 'cancelled', cancelRequested: false, error: { code: 'cancelled', message: 'Cancelled by operator' } }
     }
-    const to = destination(task.spec, world.tracks)
+    const to = destination(task.spec, world.tracks, world.points)
     const remainingM = to ? metresBetween(asset.lat, asset.lon, to.lat, to.lon) : null
     // The handshake stages keep the distance current without steering anything: the agent has the
     // order but has not started on it.
@@ -566,7 +574,9 @@ export function stepWorld(world: World, dt: number): World {
     if (task.spec.type === 'investigate' || task.spec.type === 'engage') {
       // No destination means the track is gone: dropped for going unseen too long.
       if (!to || remainingM === null) {
-        return { ...task, status: 'failed', remainingM: null, error: { code: 'failed', message: `Lost ${task.spec.trackName}` } }
+        const id = task.spec.trackId
+        const dismissed = world.points.some((p) => p.id === id && p.state === 'dismissed')
+        return { ...task, status: 'failed', remainingM: null, error: { code: 'failed', message: dismissed ? 'Point dismissed' : `Lost ${task.spec.trackName}` } }
       }
       if (task.spec.type === 'engage') return engage(task, asset, to, remainingM)
       // Aircraft circle it as it moves; vehicles close to stand-off and stop, keeping it in sensor.
@@ -652,9 +662,11 @@ export function stepWorld(world: World, dt: number): World {
   const sensed = sense(world.tracks, world.tracksOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
   // And the receivers listen, from where they are now, to what is keyed now.
   const heard = hear(world.signals, world.signalsOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
+  // And what the sensors glimpse past their range becomes a point.
+  const marked = glimpse(world.points, world.pointsOpened, contacts, moved.filter((a) => !silent.has(a.id)), sensed.tracks, time)
   // Then the rules, against where everything is after this tick's move and sweep.
   const alerted = evaluate(world.alerts, world.alertsRaised, world.zones, moved, sensed.tracks, time)
-  return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed, ...heard, ...alerted }
+  return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed, ...heard, ...marked, ...alerted }
 }
 
 /**
@@ -690,6 +702,8 @@ export function initialWorld(zones: Zone[]): World {
     tracksOpened: 0,
     signals: [],
     signalsOpened: 0,
+    points: [],
+    pointsOpened: 0,
     zones,
     alerts: [],
     alertsRaised: 0,

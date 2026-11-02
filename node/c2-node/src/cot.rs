@@ -26,8 +26,8 @@ use crate::node::{Event, Node};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
     Aliases, ClientRole, Disposition, Entity, Environment, ErrorEllipse, Location,
-    LocationUncertainty, MilView, Ontology, OverrideEntity, PlatformType, Position, PublishEntity,
-    Template,
+    LocationUncertainty, MilView, Ontology, OverrideEntity, PlatformType, PointOfInterest,
+    PointState, Position, PublishEntity, Template,
 };
 use crate::store::ChangeKind;
 
@@ -61,6 +61,10 @@ fn bridged(e: &Entity) -> bool {
 /// hostile ground track. None for anything else, which isn't sent.
 pub fn cot_type(e: &Entity) -> Option<String> {
     let ontology = e.ontology.as_ref()?;
+    // A point of interest is a spot-map marker on a TAK screen.
+    if ontology.template() == Template::Point {
+        return Some("b-m-p-s-m".into());
+    }
     if !matches!(ontology.template(), Template::Asset | Template::Track) {
         return None;
     }
@@ -291,6 +295,54 @@ pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &
     // The protocol's own, such as the `t-x-c-t` ping.
     if r.kind.starts_with("t-x-") {
         return Ok(Inbound::Nothing);
+    }
+    // A marker a TAK user drops on the map (a spot or a waypoint) is a point of interest they marked; one of ours
+    // sent back is nothing new.
+    if ours.is_none() && (r.kind.starts_with("b-m-p-s-m") || r.kind.starts_with("b-m-p-w")) {
+        let stale = r.stale_ms.unwrap_or(now_ms + STALE_MS).max(now_ms) + TAK_GRACE_MS;
+        let name = if r.callsign.is_empty() {
+            &r.uid
+        } else {
+            &r.callsign
+        };
+        return Ok(Inbound::Position(Entity {
+            entity_id: format!("{TAK_PREFIX}{}", r.uid),
+            is_live: true,
+            expiry_time: Some(Timestamp {
+                seconds: stale.div_euclid(1000),
+                nanos: (stale.rem_euclid(1000) * 1_000_000) as i32,
+            }),
+            ontology: Some(Ontology {
+                template: Template::Point as i32,
+                ..Default::default()
+            }),
+            aliases: Some(Aliases {
+                name: name.chars().take(64).collect(),
+            }),
+            location: Some(Location {
+                position: Some(Position {
+                    lat_deg: r.lat,
+                    lon_deg: r.lon,
+                    alt_hae_m: r.hae,
+                }),
+                ..Default::default()
+            }),
+            location_uncertainty: r.ce.map(|ce| LocationUncertainty {
+                position_error_ellipse: Some(ErrorEllipse {
+                    probability: 0.95,
+                    semi_major_m: ce,
+                    semi_minor_m: ce,
+                    orientation_deg: 0.0,
+                }),
+            }),
+            point_of_interest: Some(PointOfInterest {
+                note: "Marked on TAK".into(),
+                state: PointState::Open as i32,
+                marked_by: name.chars().take(64).collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
     }
     let letter = r
         .kind
@@ -669,6 +721,26 @@ mod tests {
             xml.contains("ce=\"46.2\"") || xml.contains("ce=\"46.3\""),
             "{xml}"
         );
+    }
+
+    #[test]
+    fn a_marker_comes_in_as_a_point_and_ours_go_out_as_markers() {
+        let marker = SA
+            .replace("type=\"a-f-G-U-C\"", "type=\"b-m-p-s-m\"")
+            .replace("callsign=\"VIPER\"", "callsign=\"Ridge\"");
+        let r = parse(marker.as_bytes()).unwrap();
+        let Ok(Inbound::Position(e)) = take(&r, None, NOW) else {
+            panic!("a point");
+        };
+        assert_eq!(e.ontology.as_ref().unwrap().template(), Template::Point);
+        let poi = e.point_of_interest.as_ref().unwrap();
+        assert_eq!(
+            (poi.marked_by.as_str(), poi.state()),
+            ("Ridge", PointState::Open)
+        );
+        let mut ours = e.clone();
+        ours.provenance = None;
+        assert!(event(&ours, NOW).unwrap().contains("type=\"b-m-p-s-m\""));
     }
 
     #[test]

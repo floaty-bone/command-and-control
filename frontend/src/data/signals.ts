@@ -29,8 +29,8 @@ export interface Signal {
   uncertaintyAt?: number
   /** The track an operator made from it. */
   trackId?: string
-  /** The simulator's own: each receiver's slowly wandering bearing error on it, in standard deviations. */
-  wander?: Record<string, number>
+  /** The simulator's own: each receiver's slowly wandering bearing error on it, in standard deviations, and when. */
+  wander?: Record<string, { w: number; at: number }>
 }
 
 /** One asset's bearing to an emitter, as heard at one moment. */
@@ -100,12 +100,17 @@ export function hear(signals: Signal[], opened: number, contacts: Contact[], ass
       }
       // A weak signal's bearing is rougher.
       const sigma = rf.bearingSigmaDeg * (rssi < -95 ? 2 : rssi < -85 ? 1.4 : 1)
-      const keep = s.wander![a.id] === undefined ? 0 : Math.exp(-1 / WANDER_S)
-      const w = (s.wander![a.id] ?? 0) * keep + Math.sqrt(1 - keep * keep) * normal()
-      s.wander![a.id] = w
+      // It wanders on by the time since this receiver last heard it, heard or not in between: a minute's silence
+      // leaves little of the last burst's error.
+      const was = s.wander![a.id]
+      const keep = was ? Math.exp(-(time - was.at) / WANDER_S) : 0
+      const w = (was?.w ?? 0) * keep + Math.sqrt(1 - keep * keep) * normal()
+      s.wander![a.id] = { w, at: time }
       s.lastHeard = time
+      // Every receiver takes its bearing in the same slots, as a direction-finding net does, so the bearings a fix
+      // is made of were taken together, not up to a slot apart on something moving.
       const last = s.lines.filter((l) => l.assetId === a.id).at(-1)
-      if (last && time - last.at < LINE_EVERY_S) continue
+      if (last && Math.floor(time / LINE_EVERY_S) === Math.floor(last.at / LINE_EVERY_S)) continue
       s.lines.push({
         assetId: a.id,
         origin: { lat: a.lat, lon: a.lon },
@@ -135,7 +140,8 @@ function located(s: Signal, time: number): Partial<Pick<Signal, 'fixed' | 'lat' 
   // Each receiver's newest bearing: its older ones share its error, so they add little but false confidence.
   const fresh = s.lines.filter((l, i) => time - l.at <= FIX_FROM_S && !s.lines.slice(i + 1).some((m) => m.assetId === l.assetId))
   const f = fixOf(fresh)
-  if (f) return { fixed: true, ...f, uncertaintyAt: time }
+  // As of when its bearings were taken: where the emitter was then.
+  if (f) return { fixed: true, ...f, uncertaintyAt: Math.max(...fresh.map((l) => l.at)) }
   // Nothing fresh to fix it by: its last fix stands, as of when it was made, and fades with the signal.
   return s.fixed ? {} : { fixed: false, lat: undefined, lon: undefined, uncertainty: undefined, uncertaintyAt: undefined }
 }

@@ -101,6 +101,12 @@ pub fn why_not(asset: &Entity, t: TaskType, target: Target) -> Option<String> {
         if t == TaskType::Engage && ours {
             return Some("Believed friendly".into());
         }
+        // A point is only somewhere to look: nothing is fired at it until it is a track.
+        if t == TaskType::Engage
+            && track.ontology.as_ref().map(|o| o.template()) == Some(Template::Point)
+        {
+            return Some("Not a track".into());
+        }
     }
     if t == TaskType::Engage && asset.supplies.is_some() && munition_for(asset).is_none() {
         return Some("No munitions".into());

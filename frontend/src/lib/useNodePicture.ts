@@ -8,8 +8,9 @@ import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
 import type { Track } from '../data/tracks'
 import type { Signal } from '../data/signals'
+import type { Point } from '../data/points'
 import type { Zone } from '../data/zones'
-import { entityToAsset, entityToRule, entityToSignal, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
+import { entityToAsset, entityToPoint, entityToRule, entityToSignal, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
 import { takeLegacyZones } from './legacyZones'
 import { NodeClient } from './nodeClient'
 
@@ -27,6 +28,8 @@ export interface NodePicture {
   tracks: Track[]
   /** Emitters the receivers hear, oldest first. */
   signals: Signal[]
+  /** Marked points: sensors' glimpses, operators' and TAK users' marks, oldest first. */
+  points: Point[]
   zones: Zone[]
   teams: Team[]
   rules: Rule[]
@@ -97,6 +100,7 @@ const EMPTY: NodePicture = {
   tasks: [],
   tracks: [],
   signals: [],
+  points: [],
   zones: [],
   teams: [],
   rules: [],
@@ -116,6 +120,7 @@ export function useNodePicture(): NodePicture {
     const assets = new Map<string, Asset>()
     const tracks = new Map<string, Track>()
     const signals = new Map<string, Signal>()
+    const points = new Map<string, Point>()
     const zones = new Map<string, Zone>()
     const teams = new Map<string, Team>()
     const rules = new Map<string, Rule>()
@@ -126,7 +131,7 @@ export function useNodePicture(): NodePicture {
     let dirty = true
     // Which collections changed since the last flush. An array whose contents haven't changed keeps
     // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
-    const changed = { assets: true, tracks: true, signals: true, zones: true, teams: true, rules: true, tasks: true, alerts: true }
+    const changed = { assets: true, tracks: true, signals: true, points: true, zones: true, teams: true, rules: true, tasks: true, alerts: true }
     let offsetMs = 0
     let ready = false
     // When the link went down (or the page started), so that a first connection doesn't flash offline.
@@ -135,12 +140,13 @@ export function useNodePicture(): NodePicture {
 
     const publish = () => {
       const c = { ...changed }
-      changed.assets = changed.tracks = changed.signals = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = false
+      changed.assets = changed.tracks = changed.signals = changed.points = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = false
       setPicture((p) => ({
         ...p,
         assets: c.assets ? [...assets.values()] : p.assets,
         tracks: c.tracks ? [...tracks.values()].sort((a, b) => a.firstSeen - b.firstSeen) : p.tracks,
         signals: c.signals ? [...signals.values()].sort((a, b) => a.firstHeard - b.firstHeard) : p.signals,
+        points: c.points ? [...points.values()].sort((a, b) => a.at - b.at) : p.points,
         zones: c.zones ? [...zones.values()] : p.zones,
         rules: c.rules ? [...rules.values()] : p.rules,
         teams: c.teams ? [...teams.values()].sort((a, b) => a.name.localeCompare(b.name)) : p.teams,
@@ -172,6 +178,11 @@ export function useNodePicture(): NodePicture {
           else signals.set(e.entityId, entityToSignal(e))
           changed.signals = true
           break
+        case Template.POINT:
+          if (gone) points.delete(e.entityId)
+          else points.set(e.entityId, entityToPoint(e))
+          changed.points = true
+          break
         case Template.GEO:
           if (gone) zones.delete(e.entityId)
           else zones.set(e.entityId, entityToZone(e))
@@ -193,10 +204,11 @@ export function useNodePicture(): NodePicture {
             assets.delete(e.entityId)
             tracks.delete(e.entityId)
             signals.delete(e.entityId)
+            points.delete(e.entityId)
             zones.delete(e.entityId)
             teams.delete(e.entityId)
             rules.delete(e.entityId)
-            changed.assets = changed.tracks = changed.signals = changed.zones = changed.teams = changed.rules = true
+            changed.assets = changed.tracks = changed.signals = changed.points = changed.zones = changed.teams = changed.rules = true
           }
       }
       dirty = true

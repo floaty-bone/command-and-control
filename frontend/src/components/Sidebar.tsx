@@ -6,6 +6,7 @@ import { teamOf, type Team } from '../data/teams'
 import type { TeamOrder } from '../data/teamOrders'
 import type { Track } from '../data/tracks'
 import { frequencyText, type Signal } from '../data/signals'
+import type { Point } from '../data/points'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
@@ -26,6 +27,9 @@ interface Props {
   tracks: Track[]
   /** Emitters heard: under the tracks, in the same list. */
   signals: Signal[]
+  /** Marked points, under the signals; and those an order is investigating. */
+  points: Point[]
+  investigating: Set<string>
   /** For each track, the one it is probably the same as. */
   suggestions: Map<string, Track>
   zones: Zone[]
@@ -83,6 +87,8 @@ export default function Sidebar({
   tasks,
   tracks,
   signals,
+  points,
+  investigating,
   suggestions,
   zones,
   teams,
@@ -257,6 +263,8 @@ export default function Sidebar({
               tracks={shown.tracks}
               // Searched by name or frequency, like a track by its name.
               signals={signals.filter((s) => !terms.length || terms.every((w) => `${s.name} ${frequencyText(s.freqMHz)}`.toLowerCase().includes(w)))}
+              points={points.filter((p) => !terms.length || terms.every((w) => `${p.name} ${p.note} ${p.markedBy}`.toLowerCase().includes(w)))}
+              investigating={investigating}
               suggestions={suggestions}
               time={time}
               selectedId={selectedId}

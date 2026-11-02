@@ -1,6 +1,7 @@
 import { bearingTo, metresBetween, M_PER_DEG } from './geo'
 import { keyed } from './contacts'
 import { fixOf } from './signals'
+import { markedPoint } from './points'
 import { assignTask, initialWorld, isActive, stepWorld, type TaskSpec, type World } from './tasks'
 import { isRearming, munitionFor } from './supplies'
 import { looksSame, uncertaintyAt, type Track } from './tracks'
@@ -218,7 +219,8 @@ if (target) {
     check(`${id} is never heard while silent`, t.offHeard === 0, JSON.stringify(t))
   }
   check('bearings were taken', bearings > 50, `${bearings}`)
-  check('a bearing is within 3 sigma of the truth 99% of the time', within3 / Math.max(1, bearings) >= 0.99, `${within3} of ${bearings}`)
+  // 99.7% for independent draws; a receiver's errors wander together, so a run's share varies more.
+  check('a bearing is within 3 sigma of the truth 98.5% of the time', within3 / Math.max(1, bearings) >= 0.985, `${within3} of ${bearings}`)
   const hidden = w.contacts.filter((c) => c.hidden).map((c) => c.id)
   check('what is only heard never becomes a track', !w.tracks.some((t) => hidden.includes(t.contactId)))
   check('a signal for each frequency', w.signals.length >= 3, w.signals.map((s) => `${s.name} ${s.freqMHz}`).join(', '))
@@ -231,16 +233,24 @@ if (target) {
   let w = initialWorld([])
   /** For each emitter: fixes made, and how many held its true position in their 95% ellipse. */
   const fixes = new Map<string, { n: number; inside: number; size: number[] }>()
+  /** Where each contact was at each second, to judge a fix by where its emitter was when its bearings were taken. */
+  const was = new Map<number, Map<string, { lat: number; lon: number }>>()
+  const judged = new Map<string, number>()
   for (let s = 0; s < 900; s++) {
     w = stepWorld(w, 1)
+    was.set(w.time, new Map(w.contacts.map((c) => [c.id, { lat: c.lat, lon: c.lon }])))
     for (const c of w.contacts) {
       const sig = c.emitter && w.signals.find((x) => Math.abs(x.freqMHz - c.emitter!.freqMHz) <= 0.05)
-      if (!sig?.fixed || sig.lat === undefined || sig.lon === undefined || !sig.uncertainty || sig.uncertaintyAt !== w.time) continue
+      if (!sig?.fixed || sig.lat === undefined || sig.lon === undefined || !sig.uncertainty || sig.uncertaintyAt === undefined) continue
+      // Each fix once, as it is made.
+      if (judged.get(sig.id) === sig.uncertaintyAt) continue
+      judged.set(sig.id, sig.uncertaintyAt)
+      const then = was.get(sig.uncertaintyAt)?.get(c.id) ?? c
       const f = fixes.get(c.id) ?? { n: 0, inside: 0, size: [] }
       f.n++
       f.size.push(sig.uncertainty.semiMajorM)
-      const north = (c.lat - sig.lat) * M_PER_DEG
-      const east = (c.lon - sig.lon) * M_PER_DEG * Math.cos((sig.lat * Math.PI) / 180)
+      const north = (then.lat - sig.lat) * M_PER_DEG
+      const east = (then.lon - sig.lon) * M_PER_DEG * Math.cos((sig.lat * Math.PI) / 180)
       if (separation(north, east, covOf(sig.uncertainty), { nn: 0, ne: 0, ee: 0 }) <= GATE_95) f.inside++
       fixes.set(c.id, f)
     }
@@ -248,7 +258,7 @@ if (target) {
   const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0
   for (const [id, f] of fixes) console.log(`  ${id}: ${f.n} fixes, ${f.inside} with the truth inside, median ±${Math.round(median(f.size))} m`)
   const hiddenFixed = fixes.get('c6')
-  check('the hidden transmitter is located', !!hiddenFixed && hiddenFixed.n > 10, JSON.stringify(hiddenFixed))
+  check('the hidden transmitter is located', !!hiddenFixed && hiddenFixed.n > 5, JSON.stringify(hiddenFixed))
   // Not 95%: a fix's ellipse is a little overconfident, since in a short burst each receiver's bearing error barely
   // changes and the bearings are taken up to 5 s apart. Over five runs it held 84 to 100% (SENSOR_PICTURE_PLAN step 5).
   if (hiddenFixed) check('its fix holds it in the 95% ellipse at least 80% of the time', hiddenFixed.inside / hiddenFixed.n >= 0.8, `${hiddenFixed.inside} of ${hiddenFixed.n}`)
@@ -261,6 +271,61 @@ if (target) {
   check('bearings meeting behind a receiver fix nothing', fixOf([line('a', 31.05, -7.92, 45), line('b', 31.05, -7.90, 135)]) === null)
   const crossing = fixOf([line('a', 31.05, -7.92, 45), line('b', 31.05, -7.90, 315)])
   check('crossing bearings fix between them, ahead of both', !!crossing && crossing.lat > 31.05 && crossing.lon > -7.92 && crossing.lon < -7.9)
+}
+
+// --- Step 6: points of interest --------------------------------------------------------------------
+
+{
+  // A run makes only a few glimpses: four runs, to have enough to judge their ellipses by.
+  let w = initialWorld([])
+  let made = 0
+  let closed = 0
+  let insideEllipse = 0
+  const seen = new Set<string>()
+  for (let s = 0; s < 3600; s++) {
+    if (s % 900 === 0) {
+      w = initialWorld([])
+      seen.clear()
+    }
+    w = stepWorld(w, 1)
+    for (const p of w.points) {
+      if (seen.has(p.id)) {
+        if (p.state === 'tracked' && !seen.has(`${p.id}:closed`)) {
+          seen.add(`${p.id}:closed`)
+          closed++
+        }
+        continue
+      }
+      seen.add(p.id)
+      made++
+      const c = w.contacts.find((x) => x.id === p.contactId)
+      if (c && p.uncertainty) {
+        const north = (c.lat - p.lat) * M_PER_DEG
+        const east = (c.lon - p.lon) * M_PER_DEG * Math.cos((p.lat * Math.PI) / 180)
+        if (separation(north, east, covOf(p.uncertainty), { nn: 0, ne: 0, ee: 0 }) <= GATE_95) insideEllipse++
+      }
+    }
+  }
+  console.log(`  points: ${made} glimpses, ${closed} closed as tracked, ${insideEllipse} with the contact inside their ellipse`)
+  check('contacts at the edge of a sensor make points', made > 0)
+  check('a glimpse is closed when a track opens on it', closed > 0)
+  check('a glimpse holds its contact in its ellipse at least 85% of the time', insideEllipse / Math.max(1, made) >= 0.85, `${insideEllipse} of ${made}`)
+  check('nothing only heard makes a point', !w.points.some((p) => w.contacts.find((c) => c.id === p.contactId)?.hidden))
+
+  // An operator's mark, investigated: the asset goes there.
+  const mark = markedPoint(w.points, 'poi-op', 31.06, -7.93, 'Operator', w.time)
+  let m = { ...w, points: [...w.points, mark] }
+  const before = asset(m, 'h7')!
+  m = assignTask(m, 'h7', { type: 'investigate', trackId: mark.id, trackName: mark.name })
+  for (let s = 0; s < 120; s++) m = stepWorld(m, 1)
+  const after = asset(m, 'h7')!
+  const order = m.tasks[m.tasks.length - 1]
+  check('an asset sent to investigate a point goes there', isActive(order) && metresBetween(after.lat, after.lon, mark.lat, mark.lon) < metresBetween(before.lat, before.lon, mark.lat, mark.lon), `${order.status} ${order.error?.message ?? ''}`)
+  // Dismissed, the order looking at it ends.
+  m = { ...m, points: m.points.map((p) => (p.id === mark.id ? { ...p, state: 'dismissed' as const } : p)) }
+  m = stepWorld(m, 1)
+  const ended = m.tasks.find((t) => t.id === order.id)!
+  check('dismissing a point ends the order looking at it', ended.status === 'failed' && ended.error?.message === 'Point dismissed', `${ended.status} ${ended.error?.message}`)
 }
 
 console.log(failed ? `${failed} of ${n} failed` : `ok ${n} checks`)

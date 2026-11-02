@@ -32,6 +32,8 @@ import {
   protoToTask,
   setEpoch,
   signalToEntity,
+  pointToEntity,
+  entityToPoint,
   taskToProto,
   trackToEntity,
 } from '../src/proto/convert'
@@ -78,6 +80,9 @@ const sentAlerts = new Map<string, string>()
 let publishedTracks = new Set<string>()
 let publishedAssets = new Set<string>()
 let publishedSignals = new Set<string>()
+let publishedPoints = new Set<string>()
+/** Points marked by others (operators, TAK users), held only so orders can be aimed at them. */
+const foreignPoints = new Set<string>()
 /** Assets their node flies through a flight controller, as last reported: planned for here, not moved. */
 const flown = new Map<string, Flown>()
 
@@ -91,10 +96,13 @@ const fail = (what: string) => (e: unknown) => {
   console.warn(`sim: ${what} refused: ${m}`)
 }
 
-/** A task as the node sees it: track ids carry the run prefix. */
+/** Whether a target is the simulation's own (a track it sensed, a point it glimpsed), so goes out under its run's id. */
+const ownTarget = (id: string) => world.tracks.some((x) => x.id === id) || world.points.some((p) => p.id === id && !foreignPoints.has(p.id))
+
+/** A task as the node sees it: the simulation's own tracks and points carry the run prefix; anyone else's don't. */
 function onWire(t: Task): Task {
   const s = t.spec
-  if (s.type === 'investigate' || s.type === 'engage') return { ...t, spec: { ...s, trackId: wire(s.trackId) } }
+  if ((s.type === 'investigate' || s.type === 'engage') && ownTarget(s.trackId)) return { ...t, spec: { ...s, trackId: wire(s.trackId) } }
   return t
 }
 
@@ -122,6 +130,23 @@ client.onEntity = (type, e) => {
     if (type === EventType.DELETED) zones.delete(e.entityId)
     else zones.set(e.entityId, entityToZone(e))
     world = withZones(world, [...zones.values()])
+    return
+  }
+  if (template === Template.POINT) {
+    const own = unwire(e.entityId)
+    if (type === EventType.DELETED) {
+      if (own === null) world = { ...world, points: world.points.filter((p) => p.id !== e.entityId) }
+      return
+    }
+    const p = entityToPoint(e)
+    // One of ours: only what operators decided of it (dismissed, or a track made) comes back. Anyone else's (an
+    // operator's mark, a TAK user's) is somewhere an order may send an asset.
+    if (own !== null) {
+      world = { ...world, points: world.points.map((x) => (x.id === own ? { ...x, state: p.state, trackId: p.trackId ?? x.trackId } : x)) }
+    } else {
+      foreignPoints.add(e.entityId)
+      world = { ...world, points: [...world.points.filter((x) => x.id !== e.entityId), p] }
+    }
     return
   }
   if (template === Template.TRACK && type !== EventType.DELETED) {
@@ -200,7 +225,7 @@ async function start() {
   console.log(`sim: connected to ${URL} as "${NAME}" (run ${run})`)
   // Tracks are subscribed to only to read operators' overrides back.
   // Assets only for those a flight controller flies: where they really are.
-  await client.subscribe({ templates: [Template.GEO, Template.TRACK, Template.ASSET], tasks: true, alerts: true })
+  await client.subscribe({ templates: [Template.GEO, Template.TRACK, Template.ASSET, Template.POINT], tasks: true, alerts: true })
   console.log(`sim: ${zones.size} zones from the node`)
 
   // An alert from a run that died is active forever otherwise: nothing else would clear it.
@@ -368,6 +393,20 @@ function tick() {
     if (!heardNow.has(id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: wire(id) } })
   }
   publishedSignals = heardNow
+
+  // Points: the sensors' glimpses, under this run's ids; others' marks are theirs to publish.
+  const markedNow = new Set<string>()
+  for (const p of world.points) {
+    if (foreignPoints.has(p.id)) continue
+    markedNow.add(p.id)
+    const entity = pointToEntity(p, world.time)
+    entity.entityId = wire(p.id)
+    publish(`point ${p.name}`, { case: 'publishEntity', value: { entity } })
+  }
+  for (const id of publishedPoints) {
+    if (!markedNow.has(id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: wire(id) } })
+  }
+  publishedPoints = markedNow
 
   // Alerts, when they have changed.
   for (const a of world.alerts) {

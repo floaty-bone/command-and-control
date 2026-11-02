@@ -1,6 +1,7 @@
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import { frequencyText, isSignalStale, type Signal } from '../data/signals'
+import { DISMISSED_SHOWN_S, type Point } from '../data/points'
 import { agoShort, isStale, type Track } from '../data/tracks'
 import { plusMinus } from '../data/uncertainty'
 import type { MenuTarget } from '../lib/menus'
@@ -13,6 +14,10 @@ interface Props {
   tracks: Track[]
   /** Emitters heard, perhaps never seen: their own group under the tracks. */
   signals: Signal[]
+  /** Marked points, seen and not yet tracks: a group of their own under the signals. */
+  points: Point[]
+  /** The points an order is investigating now. */
+  investigating: Set<string>
   /** For each track, the one it is probably the same as: a quiet hint on its row. */
   suggestions: Map<string, Track>
   /** Simulation clock, for how long ago each track was last seen. */
@@ -34,14 +39,19 @@ const THREAT: Record<Disposition, number> = {
   friendly: 6,
 }
 
-/** What the sensors know of, one row each: a track, or a signal heard. */
-type Row = { kind: 'track'; t: Track } | { kind: 'signal'; s: Signal }
+/** What the sensors know of, one row each: a track, a signal heard, or a point marked. */
+type Row = { kind: 'track'; t: Track } | { kind: 'signal'; s: Signal } | { kind: 'point'; p: Point }
 
-const nameOf = (r: Row) => (r.kind === 'track' ? r.t.name : r.s.name)
-const seenOf = (r: Row) => (r.kind === 'track' ? r.t.lastSeen : r.s.lastHeard)
+const idOf = (r: Row) => (r.kind === 'track' ? r.t.id : r.kind === 'signal' ? r.s.id : r.p.id)
+const nameOf = (r: Row) => (r.kind === 'track' ? r.t.name : r.kind === 'signal' ? r.s.name : r.p.name)
+const seenOf = (r: Row) => (r.kind === 'track' ? r.t.lastSeen : r.kind === 'signal' ? r.s.lastHeard : r.p.at)
+/** What a column says of a point: its note, then where it stands. */
+const POINT_STATE_LABEL: Record<Point['state'], string> = { open: 'Open', tracked: 'Tracked', dismissed: 'Dismissed' }
 
-export default function TrackPanel({ tracks, signals, suggestions, time, selectedId, onSelect, onMenu }: Props) {
-  if (!tracks.length && !signals.length) {
+export default function TrackPanel({ tracks, signals, points, investigating, suggestions, time, selectedId, onSelect, onMenu }: Props) {
+  // A dismissed point stays a while, dimmed, so it can be taken back; then it leaves the list.
+  const shownPoints = points.filter((p) => p.state !== 'dismissed' || time - (p.decided?.at ?? p.at) < DISMISSED_SHOWN_S)
+  if (!tracks.length && !signals.length && !shownPoints.length) {
     return <p className="sidebar__empty">Nothing sensed yet.</p>
   }
   const columns: Column<Row>[] = [
@@ -55,8 +65,8 @@ export default function TrackPanel({ tracks, signals, suggestions, time, selecte
       width: '74px',
       primary: true,
       cell: (r) =>
-        r.kind === 'signal' ? (
-          <span>{r.s.name}</span>
+        r.kind !== 'track' ? (
+          <span>{nameOf(r)}</span>
         ) : (
           <>
             <span>{r.t.name}</span>
@@ -72,21 +82,32 @@ export default function TrackPanel({ tracks, signals, suggestions, time, selecte
       // A track that is probably another one says so here, in the accent, until merged or kept apart. A signal
       // shows its frequency, which is all that is known of what it is.
       cell: (r) =>
-        r.kind === 'signal' ? (
+        r.kind === 'point' ? (
+          <span title={r.p.note}>{r.p.note || `Marked by ${r.p.markedBy}`}</span>
+        ) : r.kind === 'signal' ? (
           <span className="mono">{frequencyText(r.s.freqMHz)}</span>
         ) : suggestions.has(r.t.id) ? (
           <span className="table__hint">Same as {suggestions.get(r.t.id)?.name}?</span>
         ) : (
           <span>{PLATFORM_LABEL[r.t.platform]}</span>
         ),
-      sort: (a, b) =>
-        byText(a.kind === 'track' ? PLATFORM_LABEL[a.t.platform] : frequencyText(a.s.freqMHz), b.kind === 'track' ? PLATFORM_LABEL[b.t.platform] : frequencyText(b.s.freqMHz)),
+      sort: (a, b) => byText(platformOf(a), platformOf(b)),
     },
     {
       label: 'Disposition',
       width: 'minmax(0, 1fr)',
       // For a signal: where it is, if its lines fix it, else how many lines there are.
-      cell: (r) => <span>{r.kind === 'track' ? DISPOSITION_LABEL[r.t.disposition] : signalState(r.s)}</span>,
+      cell: (r) => (
+        <span>
+          {r.kind === 'track'
+            ? DISPOSITION_LABEL[r.t.disposition]
+            : r.kind === 'signal'
+              ? signalState(r.s)
+              : r.p.state === 'open' && investigating.has(r.p.id)
+                ? 'Investigating'
+                : POINT_STATE_LABEL[r.p.state]}
+        </span>
+      ),
       sort: (a, b) => (a.kind === 'track' ? THREAT[a.t.disposition] : 9) - (b.kind === 'track' ? THREAT[b.t.disposition] : 9),
     },
     {
@@ -101,6 +122,7 @@ export default function TrackPanel({ tracks, signals, suggestions, time, selecte
   ]
   const groups = [{ key: 'tracks', label: signals.length ? 'Tracks' : '', rows: [...tracks].reverse().map((t): Row => ({ kind: 'track', t })) }]
   if (signals.length) groups.push({ key: 'signals', label: 'Signals', rows: [...signals].reverse().map((s): Row => ({ kind: 'signal', s })) })
+  if (shownPoints.length) groups.push({ key: 'points', label: 'Points', rows: [...shownPoints].reverse().map((p): Row => ({ kind: 'point', p })) })
   // Unsorted, newest first and otherwise in the order they were opened: a list that re-sorted itself
   // every time a sensor gained or lost a contact would move rows out from under the cursor.
   return (
@@ -108,11 +130,13 @@ export default function TrackPanel({ tracks, signals, suggestions, time, selecte
       id="tracks"
       columns={columns}
       groups={groups.filter((g) => g.rows.length)}
-      rowKey={(r) => (r.kind === 'track' ? r.t.id : r.s.id)}
-      isSelected={(r) => (r.kind === 'track' ? r.t.id : r.s.id) === selectedId}
-      rowClass={(r) => (r.kind === 'track' ? isStale(r.t, time) : isSignalStale(r.s, time)) && 'row--stale'}
+      rowKey={idOf}
+      isSelected={(r) => idOf(r) === selectedId}
+      rowClass={(r) =>
+        (r.kind === 'track' ? isStale(r.t, time) : r.kind === 'signal' ? isSignalStale(r.s, time) : r.p.state !== 'open') && 'row--stale'
+      }
       rowTitle={(r) => (r.kind === 'track' && r.t.source ? `${r.t.name} · from ${r.t.source}` : undefined)}
-      onSelect={(r) => onSelect(r.kind === 'track' ? r.t.id : r.s.id)}
+      onSelect={(r) => onSelect(idOf(r))}
       onMenu={(e, r) => r.kind === 'track' && onMenu(e, { type: 'track', id: r.t.id })}
     />
   )
@@ -124,3 +148,6 @@ function signalState(s: Signal): string {
   const n = new Set(s.lines.map((l) => l.assetId)).size
   return n ? `${n} ${n === 1 ? 'bearing' : 'bearings'}` : 'Unheard'
 }
+
+/** What a row says under Platform, for sorting: a track's platform, a signal's frequency, a point's note. */
+const platformOf = (r: Row) => (r.kind === 'track' ? PLATFORM_LABEL[r.t.platform] : r.kind === 'signal' ? frequencyText(r.s.freqMHz) : r.p.note)

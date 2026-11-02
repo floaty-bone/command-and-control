@@ -59,6 +59,31 @@ message Entity {
   Supplies supplies = 31;
   // What is heard of a TEMPLATE_SIGNAL entity: its frequency and the lines of bearing on it.
   Signal signal = 32;
+  // What a TEMPLATE_POINT entity marks, and what has become of it.
+  PointOfInterest point_of_interest = 33;
+}
+
+// Something seen, not yet a track (Lattice's sensor point of interest): a sensor's glimpse, a TAK user's marker or
+// an operator's mark. Where it is is in `location`, with its ellipse.
+message PointOfInterest {
+  // What it is thought to be, as whoever marked it said: "Edge of ALPHA-1's view".
+  string note = 1;
+  // An override when an operator dismisses it or takes it back.
+  PointState state = 2;
+  // The track made from it, by entity id; an override when an operator makes one.
+  string track_id = 3;
+  // Who marked it: an asset's callsign, a TAK callsign, an operator's node.
+  string marked_by = 4;
+}
+
+enum PointState {
+  POINT_STATE_UNSPECIFIED = 0;
+  // Worth a look.
+  POINT_STATE_OPEN = 1;
+  // A track has been made of it, or opened where it is.
+  POINT_STATE_TRACKED = 2;
+  // Nothing there worth keeping.
+  POINT_STATE_DISMISSED = 3;
 }
 
 // An emitter heard (Lattice's `signal`, much reduced): one frequency, as the assets that hear it hear it. Its
