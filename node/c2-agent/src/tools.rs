@@ -31,6 +31,11 @@ pub fn specs() -> Vec<ToolSpec> {
             schema: json!({"type": "object", "properties": {"filter": filter}}),
         },
         ToolSpec {
+            name: "list_signals",
+            description: "Emitters our receivers hear, perhaps never seen, one line each: name [id], frequency, strength, each asset's latest bearing, where it is if the bearings fix it, last heard.",
+            schema: json!({"type": "object", "properties": {"filter": filter}}),
+        },
+        ToolSpec {
             name: "list_zones",
             description: "Zones on the map: name [id], kind (keep-in, keep-out, watch, loiter), shape and where.",
             schema: json!({"type": "object", "properties": {}}),
@@ -114,6 +119,13 @@ pub async fn run(link: &Link, name: &str, input: &Value) -> Result<String, Strin
                     &text("filter"),
                     "tracks",
                 )),
+                "list_signals" => Ok(rows(
+                    p.of(Template::Signal)
+                        .into_iter()
+                        .map(|e| p.signal_line(e, now)),
+                    &text("filter"),
+                    "signals",
+                )),
                 "list_zones" => Ok(rows(
                     p.of(Template::Geo).into_iter().map(|e| p.zone_line(e)),
                     "",
@@ -173,6 +185,7 @@ pub fn step_text(name: &str, input: &Value) -> String {
         "briefing" => "Read the briefing".into(),
         "list_assets" => filtered("assets"),
         "list_tracks" => filtered("tracks"),
+        "list_signals" => filtered("signals"),
         "list_zones" => "Listed zones".into(),
         "list_teams" => "Listed teams".into(),
         "list_alerts" => "Listed alerts".into(),
@@ -216,11 +229,17 @@ fn briefing(p: &Picture, now: i64) -> String {
         .iter()
         .filter(|e| picture::disposition(e) == "hostile")
         .count();
+    let signals = p.of(Template::Signal);
+    let located = signals
+        .iter()
+        .filter(|e| e.signal.as_ref().is_some_and(|s| s.fixed))
+        .count();
     // The time, for orders given for later: the model has no clock of its own.
     let mut out = vec![format!(
-        "{} assets ({offline} offline), {} tracks ({hostile} hostile), {} zones, {} teams. Now {}.",
+        "{} assets ({offline} offline), {} tracks ({hostile} hostile), {} signals ({located} located), {} zones, {} teams. Now {}.",
         assets.len(),
         tracks.len(),
+        signals.len(),
         p.of(Template::Geo).len(),
         p.of(Template::Team).len(),
         c2_node::tasks::utc_minute(now)

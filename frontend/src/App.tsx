@@ -41,6 +41,8 @@ import WhenPopover from './components/WhenPopover'
 import ConfirmPopover from './components/ConfirmPopover'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { munitionFor } from './data/supplies'
+import { isSignalStale } from './data/signals'
+import SignalDetail from './components/SignalDetail'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -56,7 +58,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, zones, teams, rules, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, signals, zones, teams, rules, alerts, nodeOffline, peers, link, client } = useNodePicture()
   const telemetry = useTelemetry(assets)
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
@@ -723,6 +725,7 @@ export default function App() {
     engage: useWhoCan(client, 'engage', selectedTrack?.id ?? null),
   }
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
+  const selectedSignal = signals.find((s) => s.id === selectedId) ?? null
   const selectedTeam = teams.find((t) => t.id === selectedId) ?? null
   // An order selected in the Tasks table opens in the inspector; one the node has since dropped says so.
   const selectedTask = tasks.find((t) => t.id === selectedId) ?? null
@@ -780,6 +783,7 @@ export default function App() {
             assets={assets}
             tasks={tasks}
             tracks={mapTracks}
+            signals={signals}
             zones={zones}
             alerts={alerts}
             time={time}
@@ -821,7 +825,7 @@ export default function App() {
         <IconRail
           tab={railTab}
           collapsed={left.width === 0}
-          trackCount={tracks.filter(isHeld).length}
+          trackCount={tracks.filter(isHeld).length + signals.filter((s) => !isSignalStale(s, time)).length}
           alertCount={attention.length}
           alertLevel={attentionLevel}
           taskCount={tasks.filter(isActive).length}
@@ -834,6 +838,7 @@ export default function App() {
             assets={assets}
             tasks={tasks}
             tracks={tracks}
+            signals={signals}
             suggestions={suggestions}
             zones={zones}
             teams={teams}
@@ -921,6 +926,8 @@ export default function App() {
               onDeleteRule={(id) => act({ case: 'deleteEntity', value: { entityId: id } })}
               intent={zoneIntent?.id === selectedZone.id ? zoneIntent : null}
             />
+          ) : selectedSignal ? (
+            <SignalDetail signal={selectedSignal} assets={assets} time={time} onSelect={select} />
           ) : selectedTrack ? (
             <TrackDetail
               track={selectedTrack}

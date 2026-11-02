@@ -12,6 +12,7 @@ export const GROUND_ROBOT: VehicleType = {
   power: { source: 'battery', enduranceMin: 360, idleDraw: 1 / 3 },
   cruiseKnots: 25,
   sensor: { name: 'Forward camera', halfAngleDeg: 45, rangeM: 700, error: { rangeSigmaM: 5, rangeShare: 0.08, bearingSigmaDeg: 0.3 } },
+  rf: { name: 'RF receiver', rangeM: 5000, bearingSigmaDeg: 5, bandMHz: [30, 6000] },
   orders: ['moveTo', 'hold', 'investigate', 'engage', 'returnToBase'],
   munitions: [{ id: 'rounds', name: 'Rounds', capacity: 200, perEngage: 20, rangeM: 600 }],
   engage: 'once',

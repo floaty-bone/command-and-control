@@ -7,8 +7,9 @@ import type { Task } from '../data/tasks'
 import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
 import type { Track } from '../data/tracks'
+import type { Signal } from '../data/signals'
 import type { Zone } from '../data/zones'
-import { entityToAsset, entityToRule, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
+import { entityToAsset, entityToRule, entityToSignal, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
 import { takeLegacyZones } from './legacyZones'
 import { NodeClient } from './nodeClient'
 
@@ -24,6 +25,8 @@ export interface NodePicture {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  /** Emitters the receivers hear, oldest first. */
+  signals: Signal[]
   zones: Zone[]
   teams: Team[]
   rules: Rule[]
@@ -93,6 +96,7 @@ const EMPTY: NodePicture = {
   assets: [],
   tasks: [],
   tracks: [],
+  signals: [],
   zones: [],
   teams: [],
   rules: [],
@@ -111,6 +115,7 @@ export function useNodePicture(): NodePicture {
     const client = new NodeClient(URL, { role: ClientRole.OPERATOR, name: 'browser' })
     const assets = new Map<string, Asset>()
     const tracks = new Map<string, Track>()
+    const signals = new Map<string, Signal>()
     const zones = new Map<string, Zone>()
     const teams = new Map<string, Team>()
     const rules = new Map<string, Rule>()
@@ -121,7 +126,7 @@ export function useNodePicture(): NodePicture {
     let dirty = true
     // Which collections changed since the last flush. An array whose contents haven't changed keeps
     // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
-    const changed = { assets: true, tracks: true, zones: true, teams: true, rules: true, tasks: true, alerts: true }
+    const changed = { assets: true, tracks: true, signals: true, zones: true, teams: true, rules: true, tasks: true, alerts: true }
     let offsetMs = 0
     let ready = false
     // When the link went down (or the page started), so that a first connection doesn't flash offline.
@@ -130,11 +135,12 @@ export function useNodePicture(): NodePicture {
 
     const publish = () => {
       const c = { ...changed }
-      changed.assets = changed.tracks = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = false
+      changed.assets = changed.tracks = changed.signals = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = false
       setPicture((p) => ({
         ...p,
         assets: c.assets ? [...assets.values()] : p.assets,
         tracks: c.tracks ? [...tracks.values()].sort((a, b) => a.firstSeen - b.firstSeen) : p.tracks,
+        signals: c.signals ? [...signals.values()].sort((a, b) => a.firstHeard - b.firstHeard) : p.signals,
         zones: c.zones ? [...zones.values()] : p.zones,
         rules: c.rules ? [...rules.values()] : p.rules,
         teams: c.teams ? [...teams.values()].sort((a, b) => a.name.localeCompare(b.name)) : p.teams,
@@ -161,6 +167,11 @@ export function useNodePicture(): NodePicture {
           else tracks.set(e.entityId, entityToTrack(e))
           changed.tracks = true
           break
+        case Template.SIGNAL:
+          if (gone) signals.delete(e.entityId)
+          else signals.set(e.entityId, entityToSignal(e))
+          changed.signals = true
+          break
         case Template.GEO:
           if (gone) zones.delete(e.entityId)
           else zones.set(e.entityId, entityToZone(e))
@@ -181,10 +192,11 @@ export function useNodePicture(): NodePicture {
           if (gone) {
             assets.delete(e.entityId)
             tracks.delete(e.entityId)
+            signals.delete(e.entityId)
             zones.delete(e.entityId)
             teams.delete(e.entityId)
             rules.delete(e.entityId)
-            changed.assets = changed.tracks = changed.zones = changed.teams = changed.rules = true
+            changed.assets = changed.tracks = changed.signals = changed.zones = changed.teams = changed.rules = true
           }
       }
       dirty = true

@@ -195,6 +195,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Supplies supplies = 31;
    */
   supplies?: Supplies | undefined;
+
+  /**
+   * What is heard of a TEMPLATE_SIGNAL entity: its frequency and the lines of bearing on it.
+   *
+   * @generated from field: c2.v1alpha.Signal signal = 32;
+   */
+  signal?: Signal | undefined;
 };
 
 /**
@@ -202,6 +209,109 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * An emitter heard (Lattice's `signal`, much reduced): one frequency, as the assets that hear it hear it. Its
+ * position is in `location`, with its ellipse, only once lines from different places fix it.
+ *
+ * @generated from message c2.v1alpha.Signal
+ */
+export declare type Signal = Message<"c2.v1alpha.Signal"> & {
+  /**
+   * @generated from field: double frequency_mhz = 1;
+   */
+  frequencyMhz: number;
+
+  /**
+   * The strongest it has been heard lately, dBm.
+   *
+   * @generated from field: double rssi_dbm = 2;
+   */
+  rssiDbm: number;
+
+  /**
+   * What each asset has heard of it lately, newest last.
+   *
+   * @generated from field: repeated c2.v1alpha.LineOfBearing lines = 3;
+   */
+  lines: LineOfBearing[];
+
+  /**
+   * Located from its lines: `location` and `location_uncertainty` hold where.
+   *
+   * @generated from field: bool fixed = 4;
+   */
+  fixed: boolean;
+
+  /**
+   * The track an operator made from it, by entity id; an override.
+   *
+   * @generated from field: string track_id = 5;
+   */
+  trackId: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Signal.
+ * Use `create(SignalSchema)` to create a new message.
+ */
+export declare const SignalSchema: GenMessage<Signal>;
+
+/**
+ * One asset's bearing to an emitter, as it heard it at one moment.
+ *
+ * @generated from message c2.v1alpha.LineOfBearing
+ */
+export declare type LineOfBearing = Message<"c2.v1alpha.LineOfBearing"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * Where the asset was when it heard it.
+   *
+   * @generated from field: c2.v1alpha.LatLon origin = 2;
+   */
+  origin?: LatLon | undefined;
+
+  /**
+   * Degrees clockwise from true north.
+   *
+   * @generated from field: double bearing_deg = 3;
+   */
+  bearingDeg: number;
+
+  /**
+   * One standard deviation of the bearing, degrees.
+   *
+   * @generated from field: double sigma_deg = 4;
+   */
+  sigmaDeg: number;
+
+  /**
+   * As far as the receiver hears: the line ends here.
+   *
+   * @generated from field: double max_range_m = 5;
+   */
+  maxRangeM: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp time = 6;
+   */
+  time?: Timestamp | undefined;
+
+  /**
+   * @generated from field: double rssi_dbm = 7;
+   */
+  rssiDbm: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.LineOfBearing.
+ * Use `create(LineOfBearingSchema)` to create a new message.
+ */
+export declare const LineOfBearingSchema: GenMessage<LineOfBearing>;
 
 /**
  * Lattice's `supplies`, munitions only: fuel is the PowerState of an asset that runs on it.
@@ -1383,6 +1493,20 @@ export enum Template {
    * @generated from enum value: TEMPLATE_RULE = 5;
    */
   RULE = 5,
+
+  /**
+   * An emitter heard, perhaps not seen: its lines of bearing, and where they fix it.
+   *
+   * @generated from enum value: TEMPLATE_SIGNAL = 6;
+   */
+  SIGNAL = 6,
+
+  /**
+   * Something a sensor or an operator has marked: seen, not yet a track.
+   *
+   * @generated from enum value: TEMPLATE_POINT = 7;
+   */
+  POINT = 7,
 }
 
 /**
@@ -1660,6 +1784,13 @@ export enum SensorType {
    * @generated from enum value: SENSOR_TYPE_RADAR = 2;
    */
   RADAR = 2,
+
+  /**
+   * A receiver that takes bearings on emitters.
+   *
+   * @generated from enum value: SENSOR_TYPE_RF = 3;
+   */
+  RF = 3,
 }
 
 /**

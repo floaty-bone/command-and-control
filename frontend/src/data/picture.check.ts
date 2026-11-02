@@ -1,4 +1,5 @@
-import { metresBetween, M_PER_DEG } from './geo'
+import { bearingTo, metresBetween, M_PER_DEG } from './geo'
+import { keyed } from './contacts'
 import { assignTask, initialWorld, isActive, stepWorld, type TaskSpec, type World } from './tasks'
 import { isRearming, munitionFor } from './supplies'
 import { looksSame, uncertaintyAt, type Track } from './tracks'
@@ -177,6 +178,50 @@ if (target) {
   check('the delta wing strikes, is turned round at home, and strikes again', strikes >= 2 && rearmed, `${strikes} strikes, rearmed ${rearmed}`)
   check('being turned round, it takes no other order', refusedWhileRearming === 'Rearming', refusedWhileRearming)
   console.log(`  strikes: robot ${robot.notes.length} notes; quadcopter dropped then expended; delta wing ${strikes} strikes`)
+}
+
+// --- Step 4: signals -------------------------------------------------------------------------------
+
+{
+  let w = initialWorld([])
+  /** For each emitter, ticks it was keyed and in some receiver's reach, and ticks it was heard then; and when off. */
+  const on = new Map<string, { inReach: number; heard: number; offHeard: number }>()
+  let bearings = 0
+  let within3 = 0
+  const seenLines = new Set<string>()
+  for (let s = 0; s < 600; s++) {
+    w = stepWorld(w, 1)
+    for (const c of w.contacts) {
+      if (!c.emitter) continue
+      const tally = on.get(c.id) ?? { inReach: 0, heard: 0, offHeard: 0 }
+      const sig = w.signals.find((x) => Math.abs(x.freqMHz - c.emitter!.freqMHz) <= 0.05)
+      const heardNow = sig?.lastHeard === w.time
+      if (keyed(c.emitter, w.time)) {
+        tally.inReach++
+        if (heardNow) tally.heard++
+      } else if (heardNow) tally.offHeard++
+      on.set(c.id, tally)
+      // Every new line: how far off the true bearing from where it was taken, in its own sigmas.
+      for (const l of sig?.lines ?? []) {
+        const key = `${sig!.id}:${l.assetId}:${l.at}`
+        if (l.at !== w.time || seenLines.has(key)) continue
+        seenLines.add(key)
+        bearings++
+        const truth = bearingTo(l.origin.lat, l.origin.lon, c.lat, c.lon)
+        if (Math.abs(((l.bearingDeg - truth + 540) % 360) - 180) <= 3 * l.sigmaDeg) within3++
+      }
+    }
+  }
+  for (const [id, t] of on) {
+    check(`${id} is heard while it transmits`, t.heard > 0, JSON.stringify(t))
+    check(`${id} is never heard while silent`, t.offHeard === 0, JSON.stringify(t))
+  }
+  check('bearings were taken', bearings > 50, `${bearings}`)
+  check('a bearing is within 3 sigma of the truth 99% of the time', within3 / Math.max(1, bearings) >= 0.99, `${within3} of ${bearings}`)
+  const hidden = w.contacts.filter((c) => c.hidden).map((c) => c.id)
+  check('what is only heard never becomes a track', !w.tracks.some((t) => hidden.includes(t.contactId)))
+  check('a signal for each frequency', w.signals.length >= 3, w.signals.map((s) => `${s.name} ${s.freqMHz}`).join(', '))
+  console.log(`  signals: ${w.signals.map((s) => `${s.name} ${s.freqMHz} MHz ${s.lines.length} lines`).join('; ')}; ${within3}/${bearings} bearings within 3σ`)
 }
 
 console.log(failed ? `${failed} of ${n} failed` : `ok ${n} checks`)

@@ -60,6 +60,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type 
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
 import { QUIET_S, reachOf, type Asset } from '../data/assets'
 import { canFire } from '../data/supplies'
+import { isSignalStale, type Bearing, type Signal } from '../data/signals'
 import { sensorOf } from '../data/sensors'
 import { isAirborne } from '../data/contacts'
 import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
@@ -108,6 +109,8 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  /** Emitters heard: their lines of bearing, faint, the selected one's bright. */
+  signals: Signal[]
   zones: Zone[]
   /** Active ones colour the zone they're about. */
   alerts: Alert[]
@@ -237,6 +240,7 @@ export default function MapView({
   assets,
   tasks,
   tracks,
+  signals,
   zones,
   alerts,
   time,
@@ -276,7 +280,7 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
+  const live = useRef({ assets, tasks, tracks, signals, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -285,7 +289,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; previews: Props['previews'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
+    live.current = { assets, tasks, tracks, signals, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.previews === previews) return
     synced.current = { assets, tasks, tracks, zones, selectedId, previews }
@@ -696,6 +700,30 @@ export default function MapView({
             add(`reach:${a.id}`, onScreen(mid.lat, mid.lon, height, shape), assetColor(a), 0.45 * dim, true, 'Reach & return')
           }
           add(`home:${a.id}`, onScreen(reach.home.lat, reach.home.lon, groundAt(reach.home.lat, reach.home.lon) ?? height, circle(60)), assetColor(a), 0.35 * dim, false)
+        }
+      }
+      // Lines of bearing: the newest from each asset hearing a signal, or every recent one, with its ±σ wedge, for
+      // the selected signal. Each runs out from where the asset was, as far as it hears.
+      for (const s of live.current.signals) {
+        const selected = s.id === selectedId
+        // Another signal's lines are barely there, and only while it is heard: the map isn't a web of them.
+        if (!selected && isSignalStale(s, time)) continue
+        const newest = (l: Bearing, i: number) => !s.lines.slice(i + 1).some((m) => m.assetId === l.assetId)
+        const lines = selected ? s.lines : s.lines.filter(newest)
+        for (const [i, l] of lines.entries()) {
+          const latest = !selected || newest(l, i)
+          const opacity = selected ? (latest ? 0.85 : 0.18) : 0.2
+          const height = groundAt(l.origin.lat, l.origin.lon) ?? 0
+          const ray = (deg: number) => {
+            const end = advance(l.origin.lat, l.origin.lon, deg, l.maxRangeM)
+            return { north: (end.lat - l.origin.lat) * M_PER_DEG, east: (end.lon - l.origin.lon) * M_PER_DEG * Math.cos((l.origin.lat * Math.PI) / 180) }
+          }
+          const key = `${s.id}:${l.assetId}:${l.at}`
+          add(`bearing:${key}`, onScreen(l.origin.lat, l.origin.lon, height, [{ north: 0, east: 0 }, ray(l.bearingDeg)]), DISPOSITION_COLOR.unknown, opacity, false)
+          if (selected && latest) {
+            const wedge = [{ north: 0, east: 0 }, ray(l.bearingDeg - l.sigmaDeg), ray(l.bearingDeg + l.sigmaDeg)]
+            add(`wedge:${key}`, onScreen(l.origin.lat, l.origin.lon, height, wedge), DISPOSITION_COLOR.unknown, 0.25, true)
+          }
         }
       }
       for (const t of tracks) {
@@ -2104,7 +2132,7 @@ export default function MapView({
     return () => window.removeEventListener('keydown', onKey)
   }, [drawing, onCancelDraw])
 
-  // Fly to the selected asset, track or zone.
+  // Fly to the selected asset, track, signal or zone.
   useEffect(() => {
     const viewer = viewerRef.current
     const zone = live.current.zones.find((z) => z.id === selectedId)
@@ -2126,6 +2154,18 @@ export default function MapView({
       const sphere = BoundingSphere.fromPoints(members.map((m) => Cartesian3.fromDegrees(m.lon, m.lat, m.alt * EXAGGERATION)))
       viewer.camera.flyToBoundingSphere(sphere, {
         offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(9_000, sphere.radius * 3)),
+        duration: 1.2,
+      })
+      return
+    }
+    // A signal: where its bearings fix it, or else where they were taken from, wide enough to see them cross.
+    const signal = live.current.signals.find((s) => s.id === selectedId)
+    if (viewer && signal) {
+      const from = signal.fixed && signal.lat !== undefined && signal.lon !== undefined ? [{ lat: signal.lat, lon: signal.lon }] : signal.lines.map((l) => l.origin)
+      if (!from.length) return
+      const sphere = BoundingSphere.fromPoints(from.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, 3300 * EXAGGERATION)))
+      viewer.camera.flyToBoundingSphere(sphere, {
+        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(14_000, sphere.radius * 3)),
         duration: 1.2,
       })
       return

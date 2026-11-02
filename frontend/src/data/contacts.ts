@@ -41,7 +41,23 @@ export interface Contact {
   route: Waypoint[]
   /** Index into `route` of the waypoint it is heading for. */
   leg: number
+  /** A radio it keys on and off, heard by RF receivers as a signal. */
+  emitter?: Emitter
+  /** Nothing the cameras pick out: only heard, never a track. */
+  hidden?: boolean
 }
+
+/** A transmitter: its frequency and power, keyed on for `onS` and off for `offS` in turn, starting `phaseS` in. */
+export interface Emitter {
+  freqMHz: number
+  powerDbm: number
+  onS: number
+  offS: number
+  phaseS?: number
+}
+
+/** Whether an emitter is transmitting at `time`. */
+export const keyed = (e: Emitter, time: number) => e.offS <= 0 || (time + (e.phaseS ?? 0)) % (e.onS + e.offS) < e.onS
 
 /** Roughly the valley floor round Imlil, where these routes run. */
 const GROUND_ALT_M = 3300
@@ -53,6 +69,7 @@ const contact = (
   speed: number,
   route: Waypoint[],
   alt = GROUND_ALT_M,
+  more: Pick<Contact, 'emitter' | 'hidden'> = {},
 ): Contact => ({
   id,
   platform,
@@ -63,6 +80,7 @@ const contact = (
   speed,
   route,
   leg: 1,
+  ...more,
 })
 
 /** A rough circle of waypoints, for a contact that orbits. */
@@ -73,22 +91,40 @@ const ring = (lat: number, lon: number, radiusM: number, points: number): Waypoi
 // assets' sensor ranges. Each passes close to DELTA-4, the one asset that stands still, so
 // there is always something to pick up even after the moving assets have wandered off.
 export const INITIAL_CONTACTS: Contact[] = [
-  contact('c1', 'vehicle', 'hostile', 18, [
-    { lat: 31.062, lon: -7.93 },
-    { lat: 31.056, lon: -7.918 },
-    { lat: 31.045, lon: -7.915 },
-    { lat: 31.04, lon: -7.93 },
-  ]),
+  contact(
+    'c1',
+    'vehicle',
+    'hostile',
+    18,
+    [
+      { lat: 31.062, lon: -7.93 },
+      { lat: 31.056, lon: -7.918 },
+      { lat: 31.045, lon: -7.915 },
+      { lat: 31.04, lon: -7.93 },
+    ],
+    GROUND_ALT_M,
+    { emitter: { freqMHz: 433.9, powerDbm: 37, onS: 20, offS: 40 } },
+  ),
   contact('c2', 'person', 'neutral', 2, [
     { lat: 31.0585, lon: -7.912 },
     { lat: 31.0615, lon: -7.904 },
   ]),
-  contact('c3', 'uav', 'hostile', 45, ring(31.052, -7.914, 2000, 10), 4300),
+  // Its control link is always on.
+  contact('c3', 'uav', 'hostile', 45, ring(31.052, -7.914, 2000, 10), 4300, { emitter: { freqMHz: 2437, powerDbm: 20, onS: 1, offS: 0 } }),
   contact('c4', 'animal', 'neutral', 1.5, [
     { lat: 31.044, lon: -7.926 },
     { lat: 31.048, lon: -7.92 },
   ]),
   contact('c5', 'car', 'suspicious', 6, ring(31.0545, -7.9175, 250, 6)),
+  // Heard, never seen: a transmitter hidden in the hills to the west, and someone on foot with a radio.
+  contact('c6', 'vehicle', 'hostile', 0, [{ lat: 31.058, lon: -7.944 }, { lat: 31.058, lon: -7.944 }], 3700, {
+    hidden: true,
+    emitter: { freqMHz: 868.3, powerDbm: 30, onS: 10, offS: 50, phaseS: 25 },
+  }),
+  contact('c7', 'person', 'suspicious', 2, [{ lat: 31.036, lon: -7.902 }, { lat: 31.039, lon: -7.896 }], 3100, {
+    hidden: true,
+    emitter: { freqMHz: 446.1, powerDbm: 27, onS: 30, offS: 90, phaseS: 60 },
+  }),
 ]
 
 /** Moves each contact `dt` seconds along its route, turning at each waypoint. */

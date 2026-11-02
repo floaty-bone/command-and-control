@@ -304,6 +304,63 @@ impl Picture {
         parts.join(" · ")
     }
 
+    pub fn signal_line(&self, e: &Entity, now: i64) -> String {
+        let Some(s) = &e.signal else {
+            return format!("{} [{}]", name(e), e.entity_id);
+        };
+        let mut parts = vec![
+            format!("{} [{}]", name(e), e.entity_id),
+            format!("{:.3} MHz", s.frequency_mhz),
+            format!("{:.0} dBm", s.rssi_dbm),
+        ];
+        // Each asset's latest bearing.
+        let mut latest: Vec<&c2_node::pb::LineOfBearing> = Vec::new();
+        for l in s.lines.iter().rev() {
+            if !latest.iter().any(|x| x.asset_id == l.asset_id) {
+                latest.push(l);
+            }
+        }
+        if !latest.is_empty() {
+            let b: Vec<String> = latest
+                .iter()
+                .map(|l| {
+                    format!(
+                        "{} {:03.0}° ±{:.0}°",
+                        self.name_of(&l.asset_id),
+                        l.bearing_deg,
+                        l.sigma_deg
+                    )
+                })
+                .collect();
+            parts.push(format!("bearings: {}", b.join(", ")));
+        }
+        if s.fixed
+            && let Some(p) = position(e)
+        {
+            match c2_node::uncertainty::at(e, now) {
+                Some(u) => parts.push(format!(
+                    "located at {} {}",
+                    at(p),
+                    c2_node::uncertainty::plus_minus(&u)
+                )),
+                None => parts.push(format!("located at {}", at(p))),
+            }
+        } else {
+            parts.push("not located".into());
+        }
+        if !s.track_id.is_empty() {
+            parts.push(format!("made track {}", self.name_of(&s.track_id)));
+        }
+        if let Some(heard) = e
+            .tracked
+            .as_ref()
+            .and_then(|t| t.last_measurement_time.as_ref())
+        {
+            parts.push(format!("heard {}", ago(now, ms(heard))));
+        }
+        parts.join(" · ")
+    }
+
     pub fn zone_line(&self, e: &Entity) -> String {
         let kind = match e.geo_details.as_ref().map(|g| g.zone_kind()) {
             Some(ZoneKind::KeepIn) => "keep-in (our assets stay inside)",

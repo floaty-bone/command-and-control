@@ -6,6 +6,7 @@ import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, KNOT_MS, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { sense, type Track } from './tracks'
+import { hear, type Signal } from './signals'
 import { fired, fliesSorties, isRearming, munitionFor, type Munition } from './supplies'
 import { contains, outline, zoneCenter, type LatLon, type Zone } from './zones'
 
@@ -292,6 +293,9 @@ export interface World {
   tracks: Track[]
   /** Tracks opened so far, for TRK-001 numbering, on the same pattern as `issued`. */
   tracksOpened: number
+  /** What the fleet's receivers hear: emitters, seen or not, by frequency. */
+  signals: Signal[]
+  signalsOpened: number
   /** Operator-drawn areas: keep-in, keep-out, watch and loiter. */
   zones: Zone[]
   /** Zone rules being broken now, then recently cleared ones. */
@@ -646,9 +650,11 @@ export function stepWorld(world: World, dt: number): World {
   const moved = stepAssets(ordered, dt, time).map((a, i) => (isRearming(a, time) ? { ...a, battery: ordered[i].battery } : a))
   const contacts = stepContacts(world.contacts, dt)
   const sensed = sense(world.tracks, world.tracksOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
+  // And the receivers listen, from where they are now, to what is keyed now.
+  const heard = hear(world.signals, world.signalsOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
   // Then the rules, against where everything is after this tick's move and sweep.
   const alerted = evaluate(world.alerts, world.alertsRaised, world.zones, moved, sensed.tracks, time)
-  return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed, ...alerted }
+  return { ...world, time, assets: moved, tasks: stepped, contacts, ...sensed, ...heard, ...alerted }
 }
 
 /**
@@ -682,6 +688,8 @@ export function initialWorld(zones: Zone[]): World {
     contacts: INITIAL_CONTACTS,
     tracks: [],
     tracksOpened: 0,
+    signals: [],
+    signalsOpened: 0,
     zones,
     alerts: [],
     alertsRaised: 0,

@@ -57,6 +57,37 @@ message Entity {
   LocationUncertainty location_uncertainty = 30;
   // What it carries to fire, and when it is being turned round at home.
   Supplies supplies = 31;
+  // What is heard of a TEMPLATE_SIGNAL entity: its frequency and the lines of bearing on it.
+  Signal signal = 32;
+}
+
+// An emitter heard (Lattice's `signal`, much reduced): one frequency, as the assets that hear it hear it. Its
+// position is in `location`, with its ellipse, only once lines from different places fix it.
+message Signal {
+  double frequency_mhz = 1;
+  // The strongest it has been heard lately, dBm.
+  double rssi_dbm = 2;
+  // What each asset has heard of it lately, newest last.
+  repeated LineOfBearing lines = 3;
+  // Located from its lines: `location` and `location_uncertainty` hold where.
+  bool fixed = 4;
+  // The track an operator made from it, by entity id; an override.
+  string track_id = 5;
+}
+
+// One asset's bearing to an emitter, as it heard it at one moment.
+message LineOfBearing {
+  string asset_id = 1;
+  // Where the asset was when it heard it.
+  LatLon origin = 2;
+  // Degrees clockwise from true north.
+  double bearing_deg = 3;
+  // One standard deviation of the bearing, degrees.
+  double sigma_deg = 4;
+  // As far as the receiver hears: the line ends here.
+  double max_range_m = 5;
+  google.protobuf.Timestamp time = 6;
+  double rssi_dbm = 7;
 }
 
 // Lattice's `supplies`, munitions only: fuel is the PowerState of an asset that runs on it.
@@ -143,6 +174,10 @@ enum Template {
   TEMPLATE_TEAM = 4;
   // A standing order: when something happens in the picture, an order goes out by itself.
   TEMPLATE_RULE = 5;
+  // An emitter heard, perhaps not seen: its lines of bearing, and where they fix it.
+  TEMPLATE_SIGNAL = 6;
+  // Something a sensor or an operator has marked: seen, not yet a track.
+  TEMPLATE_POINT = 7;
 }
 
 // What the thing physically is. Drives the icon.
@@ -320,6 +355,8 @@ enum SensorType {
   SENSOR_TYPE_UNSPECIFIED = 0;
   SENSOR_TYPE_CAMERA = 1;
   SENSOR_TYPE_RADAR = 2;
+  // A receiver that takes bearings on emitters.
+  SENSOR_TYPE_RF = 3;
 }
 
 enum OperationalState {

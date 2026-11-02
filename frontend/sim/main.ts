@@ -31,6 +31,7 @@ import {
   epoch,
   protoToTask,
   setEpoch,
+  signalToEntity,
   taskToProto,
   trackToEntity,
 } from '../src/proto/convert'
@@ -76,6 +77,7 @@ const sentTasks = new Map<string, string>()
 const sentAlerts = new Map<string, string>()
 let publishedTracks = new Set<string>()
 let publishedAssets = new Set<string>()
+let publishedSignals = new Set<string>()
 /** Assets their node flies through a flight controller, as last reported: planned for here, not moved. */
 const flown = new Map<string, Flown>()
 
@@ -353,6 +355,19 @@ function tick() {
   }
   publishedTracks = now
   takeStills()
+
+  // Signals: what the receivers hear, under this run's ids like tracks; a dropped one is deleted.
+  const heardNow = new Set<string>()
+  for (const s of world.signals) {
+    heardNow.add(s.id)
+    const entity = signalToEntity(s, world.time)
+    entity.entityId = wire(s.id)
+    publish(`signal ${s.name}`, { case: 'publishEntity', value: { entity } })
+  }
+  for (const id of publishedSignals) {
+    if (!heardNow.has(id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: wire(id) } })
+  }
+  publishedSignals = heardNow
 
   // Alerts, when they have changed.
   for (const a of world.alerts) {

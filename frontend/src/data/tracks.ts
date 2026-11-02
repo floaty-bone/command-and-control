@@ -248,6 +248,8 @@ export function sense(
   let count = opened
 
   for (const c of contacts) {
+    // Only heard: no camera picks it out.
+    if (c.hidden) continue
     for (const picture of PICTURES) {
       const key = keyOf(c.id, picture)
       const trackedBy = assets

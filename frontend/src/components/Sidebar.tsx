@@ -5,6 +5,7 @@ import { isActive as isTaskActive, type Task } from '../data/tasks'
 import { teamOf, type Team } from '../data/teams'
 import type { TeamOrder } from '../data/teamOrders'
 import type { Track } from '../data/tracks'
+import { frequencyText, type Signal } from '../data/signals'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
@@ -23,6 +24,8 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
+  /** Emitters heard: under the tracks, in the same list. */
+  signals: Signal[]
   /** For each track, the one it is probably the same as. */
   suggestions: Map<string, Track>
   zones: Zone[]
@@ -79,6 +82,7 @@ export default function Sidebar({
   assets,
   tasks,
   tracks,
+  signals,
   suggestions,
   zones,
   teams,
@@ -248,7 +252,18 @@ export default function Sidebar({
       ) : (
         <>
           {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} />}
-          {tab === 'tracks' && <TrackPanel tracks={shown.tracks} suggestions={suggestions} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
+          {tab === 'tracks' && (
+            <TrackPanel
+              tracks={shown.tracks}
+              // Searched by name or frequency, like a track by its name.
+              signals={signals.filter((s) => !terms.length || terms.every((w) => `${s.name} ${frequencyText(s.freqMHz)}`.toLowerCase().includes(w)))}
+              suggestions={suggestions}
+              time={time}
+              selectedId={selectedId}
+              onSelect={onSelect}
+              onMenu={onMenu}
+            />
+          )}
           {tab === 'zones' && (
             <ZonePanel
               zones={shown.zones}

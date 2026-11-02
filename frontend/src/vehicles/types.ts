@@ -59,6 +59,16 @@ export interface VehicleType {
     /** How far off what it sees may be: what each track's ellipse is made of. */
     error: SensorError
   }
+  /** A receiver that takes bearings on what it hears, for one that carries one. */
+  rf?: {
+    name: string
+    /** How far it hears a strong emitter: its lines of bearing end here. */
+    rangeM: number
+    /** One standard deviation of a bearing on a clear signal. */
+    bearingSigmaDeg: number
+    /** What it can tune to, MHz. */
+    bandMHz: [number, number]
+  }
   /** Its task catalog: the only orders it can be given. */
   orders: TaskType[]
   /** How wide an ordered orbit is, for one that orbits. */

@@ -43,6 +43,7 @@ import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
 import { BASE, catalogFor, orbitRadiusOf, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
 import type { Decision, Track } from '../data/tracks'
+import { SIGNAL_DROP_S, type Signal } from '../data/signals'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { vehicleOf } from '../vehicles'
 import { isVehicleTypeId } from '../vehicles'
@@ -179,6 +180,7 @@ const deciderOf = (p: Provenance | undefined) => {
 
 export function assetToEntity(a: Asset): Entity {
   const sensor = sensorOf(a)
+  const rf = vehicleOf(a).rf
   return create(EntitySchema, {
     entityId: a.id,
     isLive: true,
@@ -210,6 +212,18 @@ export function assetToEntity(a: Asset): Entity {
           fieldOfView: { rangeM: sensor.rangeM, maxRangeM: a.sensorRange, halfAngleDeg: sensor.halfAngleDeg, headingDeg: sensor.heading },
           video: a.video ? { url: a.video.url, status: a.video.live ? StreamStatus.LIVE : StreamStatus.INACTIVE } : undefined,
         },
+        // Its receiver, for one that takes bearings: all round, as far as it hears.
+        ...(rf && !a.source
+          ? [
+              {
+                sensorId: `${a.id}-rf`,
+                name: rf.name,
+                type: SensorType.RF,
+                operationalState: SENSOR_STATE.to(sensor.state === 'off' ? 'off' : 'operational'),
+                fieldOfView: { rangeM: sensor.state === 'off' ? 0 : rf.rangeM, maxRangeM: rf.rangeM, halfAngleDeg: 180 },
+              },
+            ]
+          : []),
       ],
     },
     // What it can be given, and how fast it gets there and how wide it circles: what the node judges orders by.
@@ -461,6 +475,77 @@ export function entityToTrack(e: Entity): Track {
     // Brought in by a gateway's Lattice adapter, as "<gateway>/lattice".
     ...(e.provenance?.integrationName.split('/').pop() === 'lattice' ? { source: 'Lattice' } : {}),
     ...(e.provenance?.integrationName.split('/').pop() === 'operator' ? { source: 'Operator' } : {}),
+  }
+}
+
+// --- Signals -----------------------------------------------------------------------------------
+
+/** A signal as its publisher sends it, as of simulation second `now`. Dropped five minutes unheard. */
+export function signalToEntity(s: Signal, now: number): Entity {
+  return create(EntitySchema, {
+    entityId: s.id,
+    isLive: true,
+    expiryTime: toTime(s.lastHeard + SIGNAL_DROP_S),
+    provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(now) },
+    createdTime: toTime(s.firstHeard),
+    ontology: { template: Template.SIGNAL },
+    aliases: { name: s.name },
+    milView: { disposition: PbDisposition.UNKNOWN },
+    ...(s.fixed && s.lat !== undefined && s.lon !== undefined
+      ? {
+          location: { position: { latDeg: s.lat, lonDeg: s.lon } },
+          locationUncertainty: s.uncertainty ? { positionErrorEllipse: s.uncertainty } : undefined,
+        }
+      : {}),
+    // When it was last heard rides in `tracked`, as a track's last measurement does.
+    tracked: { firstSeenTime: toTime(s.firstHeard), lastMeasurementTime: toTime(s.lastHeard) },
+    signal: {
+      frequencyMhz: s.freqMHz,
+      rssiDbm: s.rssiDbm,
+      fixed: s.fixed,
+      trackId: s.trackId ?? '',
+      lines: s.lines.map((l) => ({
+        assetId: l.assetId,
+        origin: { latDeg: l.origin.lat, lonDeg: l.origin.lon },
+        bearingDeg: l.bearingDeg,
+        sigmaDeg: l.sigmaDeg,
+        maxRangeM: l.maxRangeM,
+        time: toTime(l.at),
+        rssiDbm: l.rssiDbm,
+      })),
+    },
+  })
+}
+
+export function entityToSignal(e: Entity): Signal {
+  const s = e.signal
+  const p = e.location?.position
+  const ellipse = e.locationUncertainty?.positionErrorEllipse
+  return {
+    id: e.entityId,
+    name: e.aliases?.name ?? '',
+    freqMHz: s?.frequencyMhz ?? 0,
+    rssiDbm: s?.rssiDbm ?? 0,
+    lines: (s?.lines ?? []).map((l) => ({
+      assetId: l.assetId,
+      origin: { lat: l.origin?.latDeg ?? 0, lon: l.origin?.lonDeg ?? 0 },
+      bearingDeg: l.bearingDeg,
+      sigmaDeg: l.sigmaDeg,
+      maxRangeM: l.maxRangeM,
+      at: fromTime(l.time),
+      rssiDbm: l.rssiDbm,
+    })),
+    firstHeard: fromTime(e.tracked?.firstSeenTime),
+    lastHeard: fromTime(e.tracked?.lastMeasurementTime),
+    fixed: !!s?.fixed,
+    ...(s?.fixed && p ? { lat: p.latDeg, lon: p.lonDeg } : {}),
+    ...(s?.fixed && ellipse && ellipse.semiMajorM > 0
+      ? {
+          uncertainty: { probability: ellipse.probability || 0.95, semiMajorM: ellipse.semiMajorM, semiMinorM: ellipse.semiMinorM, orientationDeg: ellipse.orientationDeg },
+          uncertaintyAt: fromHlc(e.provenance?.sourceUpdateTime),
+        }
+      : {}),
+    ...(s?.trackId ? { trackId: s.trackId } : {}),
   }
 }
 

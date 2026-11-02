@@ -333,7 +333,7 @@ back (11.1 of 10.0 km)`), Return to base never refused for it, the endurance war
 round it and home; TRK-005 marked a threat with `2` km shows `Threat 2.0 km` on the map, ops-2's screen shows the
 range as 2, and clearing the range and the flag removes the ring.
 
-### Step 4 — Signals of interest
+### Step 4 — Signals of interest ✅
 
 **What the operator sees.** Some emitters are heard before, or without, being seen. The Tracks tab gains groups:
 `Tracks`, `Signals` (and `Points`, step 6), each with its own header, as the Tasks table has `Active` and `Recent`.
@@ -382,6 +382,21 @@ line's bearing error stays within 3σ on 99% of lines; the hidden contacts never
 Chrome: the Signals group, a signal's lines on the map, its detail with bearings.
 
 *Done when:* emitters are heard, each as a signal with its lines of bearing on the map and in the list.
+
+*As built (2026-11-02):* as designed, with these changes. Tracks and signals share one table with one set of
+columns (a signal shows its frequency under Platform and `4 bearings` or `Located ±80 m` under Disposition), in two
+groups. On the map another signal's lines are barely there (20%) and only while it is heard; the selected signal's
+newest bearing from each asset is bright with its ±σ wedge, its older ones faint. Its panel lists the newest bearing
+from each asset, not every line. Selecting a signal brings the map to it: its fix, or where its bearings were taken.
+The RF receiver goes out as each hearing asset's second sensor (`SENSOR_TYPE_RF`). Lines are taken at most every
+5 s per asset. The node needed no change beyond the schema.
+
+*Verified (2026-11-02):* `check:picture` 41/41: each of the four emitters is heard while it transmits and never
+while silent; 1,012 of 1,014 bearings within 3σ of the truth; the two hidden emitters never become tracks; a signal
+per frequency. Agent tests (with `list_signals` and the briefing's count). In headless Chrome on the demo: the
+Signals group under the tracks (`SIG-003 868.3 MHz 5 bearings now`); SIG-003's panel `Strength −69 dBm DELTA-4`,
+its bearings `ECHO-5 324° ±5°, DELTA-4 273° ±5°, CHARLIE-3 279° ±5°, GOLF-7 267° ±3°`; on the map its four
+bearings run west toward the hidden transmitter, the other signals' lines faint.
 
 ### Step 5 — Fixes from bearings
 
