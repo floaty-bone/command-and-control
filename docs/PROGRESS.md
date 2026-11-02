@@ -91,7 +91,7 @@ it, delete `node/pki` and the nodes' databases.
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
 | 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | ✅ Done (6/6) |
 | 10 | An agent with any node: optional, shipped and run by the node | to write | Proposed |
-| 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md) | Planned, for review |
+| 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md) | Under way |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
 
@@ -101,7 +101,7 @@ Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missio
 
 What the sensors know, shown as they know it: how sure a position is, what each asset carries, how far it reaches,
 the emitters heard but not seen, and the points a sensor marks. Closes benchmark gaps E5, E6, E14, E17 and E18.
-Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md), with six open choices for the user.
+Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md), decided with the user 2026-11-02 (the assets' roles).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |

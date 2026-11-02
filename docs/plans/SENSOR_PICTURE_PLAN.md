@@ -32,6 +32,23 @@ fields an operator may correct (`store.rs`); TAK in and out (`cot.rs`); the agen
   Tools changing changes the agent's fingerprint, so model cards go out of date: qualification is re-run once, at
   the end of the item (step 6), not after every step.
 
+### Decided with the user (2026-11-02)
+
+**The assets' roles**, which set their sensors, loads and how they engage:
+
+- **Delta wing** (VTOL, turbojet): strike and delivery. Carries up to 20 kg: one 20 kg guided munition (later also
+  a few quadcopters to drop). It strikes, comes home, refuels and rearms, and goes back on its own.
+- **Helicopter**: ISR first, with high-end optics, so the best sensor and an RF receiver. It carries a lot, but to
+  transport and support ground units, not to drop: it carries no munitions and doesn't engage. Worth protecting.
+- **Quadcopter**: cheap light tactical ISR, drops and one-way attack. Expendable.
+
+**The choices the plan left open,** decided by me as the user asked: an Engage strikes once and completes, except
+the delta wing's, which flies sorties until stopped; generic munition names (`Guided 20 kg`, `Drop`, `One-way`,
+`Rounds`); resupply at home after a turnaround; RF receivers on the helicopter and the ground robots; a signal stale
+after 30 s and dropped after 5 minutes unheard; threat rings for every track that has one. Sensors by role: the
+helicopter's turret reaches 2.4 km with 3 m + 0.5% of range and 0.15° error; the quadcopter's 1.5 km, 10 m + 1.5%,
+0.6°; the delta wing's 2 km, 8 m + 1%, 0.4°.
+
 It's split into six steps. Each ships something visible and leaves the app working.
 
 ### Wire changes, all steps (`entity.proto`)
@@ -76,8 +93,7 @@ no longer are.
 **Simulator** (`data/tracks.ts`, `data/sensors.ts`, `vehicles/`):
 
 - Each vehicle type's sensor gains its error: `error: { rangeSigmaM, rangeShare, bearingSigmaDeg }` (one standard
-  deviation along and across the line of sight; range error grows with range). Defaults: EO/IR turret 8 m + 1% of
-  range, 0.4°; forward camera 5 m + 8% of range (one camera judges distance poorly), 0.3°; surface radar 5 m + 0%,
+  deviation along and across the line of sight; range error grows with range). Defaults: the air turrets by role (above); forward camera 5 m + 8% of range (one camera judges distance poorly), 0.3°; surface radar 5 m + 0%,
   1.5° (a radar judges range well, bearing poorly).
 - `sense` keeps, per track, a 2×2 position covariance (north, east) and the error it has drawn. Each tick a holder
   sees it, its measurement covariance (rotated to the line of sight) is fused in (information form: sum of
@@ -127,55 +143,84 @@ at three zooms (hidden wide, shown close, selected), the detail line, and a merg
 
 **Fuel is already there.** `PowerState` with `POWER_TYPE_FUEL` is a tank's percentage and runtime (ALPHA-1 runs
 on fuel today), so fuel gets no second component: the benchmark's `supplies.fuel` gallons and requirements add
-nothing a decision here needs. This step adds **munitions**, and makes what an asset carries count.
+nothing a decision here needs. This step adds **munitions**, makes what an asset carries count, and gives the
+assets their roles (see *Decided with the user* above).
 
 **What the operator sees.**
 
-- **Asset detail:** one `Munitions` line per type: `Guided  3 of 4`, quiet when full; `None` in caution colour when
-  empty. Absent for an asset that carries none.
+- **Asset detail:** one `Munitions` line per type: `Guided 20 kg  1 of 1`, quiet when full; `None` in caution
+  colour when empty; `Rearming · 1:20` while it is turned round at home. Absent for an asset that carries none.
 - **Engage candidates** (track detail's Engage section, the context menu's Engage list): each candidate shows what
-  it has left: `ALPHA-1 · 1.2 km · 3 Guided`. One with none is listed last, dimmed, `No munitions` as its reason, like
-  one too low on power now.
-- **An Engage fires once.** Today Engage circles closer for ever. Now, once the asset is within its munition's
-  range of the track and the order is executing, it fires: one engagement's worth is spent, the order's history
-  says `Fired 1 Guided (2 left)`, and the order completes, `Engaged`. The track stays: there is no damage model,
-  so what happened to the target is for the operator to judge (by stills, by video). *(Open choice 1.)*
+  it would use: `HOTEL-8 · 1.2 km · Drop`. Expendable assets come first, then the rest, each nearest first; one
+  that can't is listed last, dimmed, with its reason (`No munitions`, `Rearming`), like one too low on power now.
+- **A one-way attack asks first.** When a quadcopter has no drop left, its candidate reads `One-way`, and choosing
+  it asks in the confirm popover: `HOTEL-8 won't come back. Engage TRK-003?`. Done, the asset is spent: it leaves
+  the picture, and the order completes `Expended on TRK-003`.
+- **An Engage strikes once.** Once the asset is within its munition's range of the track and the order is executing,
+  it fires: one engagement's worth is spent, the order's history says `Dropped 1 Drop (0 left)`, and the order
+  completes, `Engaged`. The track stays: there is no damage model, so what happened is for the operator to judge
+  (by stills, by video). **The delta wing flies sorties instead:** its Engage goes on until stopped or the track is
+  lost: strike, home, turned round (refuelled and rearmed), back to the track, strike again; each strike and each
+  turnaround in the order's history, its activity `Striking`, `Returning to rearm`, `Rearming`, `Returning to target`.
+- **Turnaround at home.** Any asset that completes Return to base (or comes home on a sortie) is refuelled or
+  recharged and rearmed after a turnaround (demo-scale: 2 minutes), during which it takes no order but Hold or a
+  stop (`Rearming`).
 - **A problem**, through the node's problems: `Munitions · 1 engagement left` (caution) when only one engagement's
   worth is left of every type, `Munitions · None left` (caution) when empty. Never for an asset without Engage in
-  its catalog.
+  its catalog, and not for a quadcopter whose one-way remains (that is a choice, not a problem).
 
-**Simulator.** Each vehicle type declares its load: `munitions: [{ id, name, capacity, perEngage, rangeM }]`.
-Defaults, deliberately generic *(open choice 2)*: delta wing `Guided` 4, 1 each, 3 km; helicopter `Guided` 4, 1
-each, 2.5 km; quadcopter `Drop` 2, 1 each, 0 m (directly overhead: within 50 m); ground robot `Rounds` 200, 20 each,
-600 m. The sea vessel carries none. Each asset starts full except ECHO-5 (`Rounds` 20: one engagement left, so the
-problem shows from the start). The sim spends and publishes `supplies`; no resupply (open choice 3).
+**Simulator.** Each vehicle type declares its load and its role:
+
+| Type | Role | Munitions (each: per engagement, reach) | Expendable | Engage |
+| ---- | ---- | --------------------------------------- | ---------- | ------ |
+| Delta wing | strike and delivery: 20 kg payload, out and back on its own | `Guided 20 kg` ×1 (1, 6 km glide) | no | sorties |
+| Helicopter | ISR with high-end optics; transport and ground support | none: Engage leaves its catalog | no | — |
+| Quadcopter | light tactical ISR; drops; one-way attack | `Drop` ×1 (1, overhead), `One-way` ×1 (the airframe, its own reach) | yes | once |
+| Ground robot | ground presence | `Rounds` ×200 (20, 600 m) | no | once |
+
+*Overhead* is within 50 m. The fleet gains **two quadcopters, HOTEL-8 and INDIA-9**, cheap and simulated (not flown
+through a flight controller), so a one-way attack spends one of them and never BRAVO-2, the quadcopter the firmware
+flies (it is offered no one-way: a flown asset's airframe isn't the simulator's to spend). Each asset starts full
+except ECHO-5 (`Rounds` 20: one engagement left, so the problem shows from the start). The sim spends and publishes
+`supplies`; an expended asset is deleted (`deleteEntity`) after its last report.
+
+**Wire.** `TaskCatalog.expendable = 5` (bool), published with the catalog. `Munition.one_way = 7` (bool): firing it
+spends the asset. `Engage.one_way = 3` (bool) on the order.
 
 **Node.**
 
-- `capable::why_not` for Engage: an asset with a `supplies` component whose every munition is below its
-  `per_engage` → `No munitions`. An asset with no `supplies` component isn't judged on it (we don't know what it
-  carries: a TAK user, another system).
-- `Candidate` gains `munitions: string` (`3 Guided`, the munition with most engagements left), filled for Engage
-  only, so every client prints the same.
-- `problems.rs` as above. Team orders (`team_orders.rs`) split an Engage only among members that can take it, which
-  follows from `why_not`.
+- `capable::why_not` for Engage: an asset with a `supplies` component and nothing it can fire → `No munitions`.
+  An asset with no `supplies` component isn't judged on it (we don't know what it carries: a TAK user, another
+  system). Any order but Hold and Return to base while it is rearming → `Rearming` (the asset says so in its
+  `supplies`: `rearm_until`, a timestamp, field 2).
+- `candidates` for Engage sorts expendable first among those that can, then nearest. `Candidate` gains
+  `munition: string` (`Drop`, `Guided 20 kg`, `One-way`), what it would use, and `one_way: bool`, so every client
+  prints and confirms the same.
+- **A one-way Engage must say so.** The node refuses an Engage whose asset would use its one-way when the order's
+  `one_way` isn't set (`HOTEL-8 would not come back`), so no client, rule or agent spends an airframe by accident.
+- `problems.rs` as above.
 
-**Agent.** `asset_line` gains `munitions: 3 Guided` for an asset that carries any; `who_can` answers carry the
-reason. Engage stays never the agent's.
+**Agent.** `asset_line` gains `munitions: 1 Drop, one-way` and `rearming`; `who_can` answers carry the munition and
+the reasons. Engage stays never the agent's.
 
 **Edge cases.** A second Engage of the same track by the same asset fires again (it is a new order). An Engage given
-while out of range waits in Executing until in range, as now it closes. An asset that loses its link mid-Engage fires
+while out of range closes on the track as now and fires when in range. An asset that loses its link mid-Engage fires
 or not as the asset decides; the order's history says so when it is heard again. A `per_engage` of 0 is read as 1.
+Stopping a sortie Engage mid-turnaround ends it and the turnaround still finishes.
 
-**Out of scope.** Resupply and rearming; fuel quantities beyond `PowerState`; munition effects and battle damage;
-choosing which munition to use (the first with engagements left, in the order declared).
+**Out of scope.** Carrying and dropping quadcopters from the delta wing, and the helicopter's transport (later:
+assets that carry and launch assets, and a deliver order); fuel quantities beyond `PowerState`; munition effects
+and battle damage; picking a munition by hand (the first in the declared order with engagements left; one-way only
+last and only when confirmed); risk beyond the expendable flag.
 
-**How it is checked.** `sim:picture` adds: an Engage spends `per_engage` once and completes; an empty asset is
-refused by the node with `No munitions` and listed last by `who_can`. Node tests for `why_not`, the candidate's
-text and both problems. In the browser: the asset's lines, ECHO-5's problem, an Engage list with counts and a
-refused one.
+**How it is checked.** `sim:picture` adds: an Engage spends `per_engage` once and completes; a delta wing's Engage
+strikes, turns round and strikes again; an unconfirmed one-way is refused and a confirmed one removes the asset; an
+empty asset is refused with `No munitions` and listed last by `who_can`; expendable first. Node tests for `why_not`,
+the ordering, the one-way gate and both problems. In the browser: the asset's lines, ECHO-5's problem, an Engage
+list with munitions, the one-way confirmation.
 
-*Done when:* what an asset carries is on the wire, Engage spends it, and nothing sends an empty asset to engage.
+*Done when:* what an asset carries is on the wire, Engage spends it as each asset's role says, and nothing spends an
+airframe or sends an empty asset without a person saying so.
 
 ### Step 3 — Range rings
 
@@ -251,7 +296,7 @@ selects the asset.
   hills at 868.3 MHz, on 10 s / off 50 s, and a walker with a radio at 446.1 MHz on a short route, on 30 s / off 90 s.
 - **An RF receiver** on some vehicle types: `rf: { name: 'RF receiver', rangeM, bearingSigmaDeg, bandMHz }` published
   as a second `Sensor` (`SENSOR_TYPE_RF`, all round, its range). Default: helicopter (8 km, 3°), ground robot
-  (5 km, 5°); not the delta wing or quadcopter *(open choice 4)*. So GOLF-7 and the ground robots hear; DELTA-4,
+  (5 km, 5°); not the delta wing or quadcopter. So GOLF-7 and the ground robots hear; DELTA-4,
   which stands still, is the listening post.
 - **Detection** each tick: a receiver hears an emitter that is on, in its band, within its range, and above −100 dBm
   by free-space loss (`P − 20 log₁₀ d_km − 20 log₁₀ f_MHz − 32.44`). The bearing is the true one plus an error from
@@ -259,7 +304,7 @@ selects the asset.
 - **Signals from detections.** The sim's RF picture associates detections by frequency, within 0.05 MHz, not by
   which emitter made them (it doesn't know): two emitters on one frequency make one signal. One `TEMPLATE_SIGNAL`
   entity per frequency, named `SIG-001` on; it keeps each asset's lines for 60 s, republishes while any line is that
-  fresh, goes stale after 30 s unheard and is dropped after 5 minutes unheard *(open choice 5)*.
+  fresh, goes stale after 30 s unheard and is dropped after 5 minutes unheard.
 
 **Node.** Stores and replicates them like any entity; `capable` and rules ignore them (they have no position yet).
 `rules.rs` already watches tracks only.
@@ -378,24 +423,10 @@ undo; the qualifier's two new scenarios.
 
 ---
 
-## Open choices (the user's)
-
-1. **Does an Engage end once it fires?** Recommended: yes, it completes after one engagement (the track stays, there
-   is no damage model). The alternative keeps Engage continuous and fires each time it comes round, which empties an
-   asset quickly.
-2. **The munition names and loads.** Generic by design (`Guided`, `Drop`, `Rounds`) with the numbers above.
-3. **Resupply.** Recommended: none in this item; assets restart full with the demo. The alternative refills
-   munitions when Return to base completes.
-4. **Who carries an RF receiver.** Recommended: the helicopter and the ground robots.
-5. **How long a signal lasts.** Stale after 30 s unheard, dropped after 5 minutes (intermittent emitters need the
-   longer memory).
-6. **Threat rings for every track, or only the selected.** Recommended: every track with a threat range, since
-   an operator set it to be seen.
-
 ## Not in this item
 
 - An automatic correlator, and fusion across nodes and sources (ARCHITECTURE §7).
 - Velocity and altitude uncertainty, predictions (§4.5).
 - Sensor modes and frustums (E16), spectrum analysis, emitter identification.
-- Resupply, battle damage, weapon effects.
+- Battle damage, weapon effects; assets that carry, drop or launch other assets; transport.
 - The agent setting threat ranges, making tracks from signals or marking points.
