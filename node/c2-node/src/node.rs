@@ -1761,11 +1761,24 @@ impl State {
             .filter(|e| capable::is_asset(e) && e.task_catalog.is_some())?;
         let spec = c.spec.as_ref()?;
         let aimed = self.aimed(spec);
-        capable::why_not(
+        let why = capable::why_not(
             &asset,
             team_orders::type_of(spec),
             target(spec, aimed.as_ref()),
-        )
+        );
+        if why.is_some() {
+            return why;
+        }
+        // Spending an airframe is a person's word, given on the order itself.
+        match &spec.spec {
+            Some(crate::pb::task_spec::Spec::Engage(e))
+                if !e.one_way && capable::munition_for(&asset).is_some_and(|m| m.one_way) =>
+            {
+                let name = asset.aliases.as_ref().map_or("", |a| a.name.as_str());
+                Some(format!("{name} would not come back"))
+            }
+            _ => None,
+        }
     }
 
     /// How an order to a team splits between its members, or `None` if the assignee isn't a team.

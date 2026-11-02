@@ -1,5 +1,6 @@
 import { metresBetween, M_PER_DEG } from './geo'
-import { initialWorld, stepWorld, type World } from './tasks'
+import { assignTask, initialWorld, isActive, stepWorld, type TaskSpec, type World } from './tasks'
+import { isRearming, munitionFor } from './supplies'
 import { looksSame, uncertaintyAt, type Track } from './tracks'
 import { covOf, ellipseOf, fuse, GATE_95, measured, separation, type Cov } from './uncertainty'
 
@@ -98,6 +99,85 @@ const other = measured(500, 90, err)
 const area = (c: Cov) => ellipseOf(c).semiMajorM * ellipseOf(c).semiMinorM
 check('two holders give a smaller ellipse than either', area(fuse(one, other)) < Math.min(area(one), area(other)) / 2)
 check('one camera is long along its line of sight', Math.abs(ellipseOf(one).orientationDeg - 0) < 1 && ellipseOf(one).semiMajorM > 5 * ellipseOf(one).semiMinorM)
+
+// --- Step 2: munitions -----------------------------------------------------------------------------
+
+/** Gives an order and runs until it ends (or `maxS`), noting each thing the asset says on the way. */
+function carry(from: World, assetId: string, spec: TaskSpec, maxS = 900) {
+  let w = assignTask(from, assetId, spec)
+  const id = w.tasks[w.tasks.length - 1].id
+  const notes: string[] = []
+  for (let s = 0; s < maxS; s++) {
+    const t = w.tasks.find((x) => x.id === id)!
+    if (!isActive(t)) break
+    w = stepWorld(w, 1)
+    const note = w.tasks.find((x) => x.id === id)!.note
+    if (note && note !== notes[notes.length - 1]) notes.push(note)
+  }
+  return { world: w, task: w.tasks.find((x) => x.id === id)!, notes }
+}
+const asset = (w: World, id: string) => w.assets.find((a) => a.id === id)
+/** The held track of a ground contact the most sensors hold: one that won't be lost mid-check. */
+const steady = (w: World) =>
+  [...w.tracks].filter((t) => t.trackedBy.length && t.platform !== 'uav').sort((a, b) => b.trackedBy.length - a.trackedBy.length)[0]
+
+let w2 = initialWorld([])
+for (let s = 0; s < 30; s++) w2 = stepWorld(w2, 1)
+const target = steady(w2)
+check('a steady track to engage', !!target)
+if (target) {
+  const at: TaskSpec = { type: 'engage', trackId: target.id, trackName: target.name }
+
+  // A ground robot fires once, 20 rounds, and is done.
+  const robot = carry(w2, 'g6', at)
+  check('a ground robot strikes once and completes', robot.task.status === 'complete', `${robot.task.status} ${robot.task.error?.message ?? ''}`)
+  check('it says what it fired', robot.notes.some((x) => x.startsWith('Fired 20 Rounds')), robot.notes.join(' | '))
+  check('it spent one engagement', asset(robot.world, 'g6')?.munitions?.[0].quantity === 180)
+
+  // A quadcopter drops first; then, its drop gone, it won't spend itself unless a person says so.
+  const drop = carry(w2, 'q8', at)
+  check('a quadcopter drops and completes', drop.task.status === 'complete' && drop.notes.some((x) => x.startsWith('Dropped 1 Drop')), drop.notes.join(' | '))
+  const refused = assignTask(drop.world, 'q8', at)
+  const r = refused.tasks[refused.tasks.length - 1]
+  check('a one-way attack nobody allowed is refused', r.status === 'rejected' && r.error?.message === 'HOTEL-8 would not come back', r.error?.message)
+  check('what it would fire now is itself', munitionFor(asset(drop.world, 'q8')!)?.oneWay === true)
+  const oneWay = carry(drop.world, 'q8', { ...at, oneWay: true })
+  check('allowed, it is expended on the track', oneWay.task.status === 'complete' && oneWay.notes.includes(`Expended on ${target.name}`), oneWay.notes.join(' | '))
+  const after = stepWorld(oneWay.world, 1)
+  check('and is gone from the picture', !asset(after, 'q8'))
+
+  // BRAVO-2 is flown by its firmware: it has no one-way to spend.
+  check("BRAVO-2 carries no one-way", !asset(w2, 'a2')?.munitions?.some((m) => m.oneWay))
+
+  // An empty asset is refused.
+  const empty = { ...w2, assets: w2.assets.map((a) => (a.id === 'g6' ? { ...a, munitions: a.munitions?.map((m) => ({ ...m, quantity: 0 })) } : a)) }
+  const none = assignTask(empty, 'g6', at)
+  check('an asset with nothing to fire is refused', none.tasks[none.tasks.length - 1].error?.message === 'No munitions')
+
+  // The delta wing flies sorties: strike, home, turned round, back, strike again.
+  let strikes = 0
+  let seen = ''
+  let w3 = assignTask(w2, 'a1', at)
+  const sid = w3.tasks[w3.tasks.length - 1].id
+  let rearmed = false
+  let refusedWhileRearming = ''
+  for (let s = 0; s < 1200 && strikes < 2; s++) {
+    w3 = stepWorld(w3, 1)
+    const t = w3.tasks.find((x) => x.id === sid)!
+    if (!isActive(t)) break
+    if (t.note !== seen && t.note?.startsWith('Fired')) strikes++
+    seen = t.note ?? ''
+    const a1 = asset(w3, 'a1')!
+    if (isRearming(a1, w3.time) && !refusedWhileRearming) {
+      rearmed = true
+      const probe = assignTask(w3, 'a1', { type: 'moveTo', point: { lat: 31.05, lon: -7.91 } })
+      refusedWhileRearming = probe.tasks[probe.tasks.length - 1].error?.message ?? 'not refused'
+    }
+  }
+  check('the delta wing strikes, is turned round at home, and strikes again', strikes >= 2 && rearmed, `${strikes} strikes, rearmed ${rearmed}`)
+  check('being turned round, it takes no other order', refusedWhileRearming === 'Rearming', refusedWhileRearming)
+  console.log(`  strikes: robot ${robot.notes.length} notes; quadcopter dropped then expended; delta wing ${strikes} strikes`)
+}
 
 console.log(failed ? `${failed} of ${n} failed` : `ok ${n} checks`)
 process.exit(failed ? 1 : 0)

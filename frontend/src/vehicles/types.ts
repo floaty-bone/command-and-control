@@ -6,6 +6,20 @@ import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 /** The vehicle types there are. An asset names its own (`Asset.type`), and the wire carries it. */
 export type VehicleTypeId = 'delta-vtol' | 'quadcopter' | 'helicopter' | 'ground-robot'
 
+/** One kind of munition in a vehicle's full load. */
+export interface Load {
+  id: string
+  /** As an operator calls it: "Guided 20 kg". */
+  name: string
+  capacity: number
+  /** What one engagement spends. */
+  perEngage: number
+  /** How far from its target it is fired; 0 for directly overhead. */
+  rangeM: number
+  /** Firing it spends the airframe. */
+  oneWay?: boolean
+}
+
 /** How an asset is moving, worked out from its last two reports, for its telemetry model. */
 export interface Motion {
   /** Degrees a second, clockwise positive. */
@@ -49,6 +63,15 @@ export interface VehicleType {
   orders: TaskType[]
   /** How wide an ordered orbit is, for one that orbits. */
   orbitRadiusM?: number
+  /** What it carries to fire, full, in the order it fires them; none for one that doesn't engage. */
+  munitions?: Load[]
+  /** Cheap enough to send first where there is risk. */
+  expendable?: boolean
+  /**
+   * How it engages: `once`, one strike and the order is done; `sorties`, strike, home to rearm and back,
+   * until stopped (the delta wing's job).
+   */
+  engage?: 'once' | 'sorties'
   /** What it reports about itself in detail: only the systems it has. */
   telemetry: (asset: Asset, motion: Motion, time: number) => VehicleTelemetry
 }

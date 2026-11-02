@@ -46,6 +46,7 @@ fn asset(id: &str, lat: f64, cruise_mps: f64, power: f64) -> Entity {
                 .into(),
             cruise_mps,
             orbit_radius_m: 800.0,
+            ..Default::default()
         }),
         power_state: Some(PowerState {
             percent_remaining: power,

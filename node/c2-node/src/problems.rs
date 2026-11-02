@@ -4,6 +4,7 @@
 
 use crate::pb::{
     ConnectionStatus, Entity, HealthStatus, PowerType, Problem, ProblemLevel, Problems, Reading,
+    TaskType,
 };
 
 /// Silence this long, short of the link timing out, is worth knowing about: a few missed reports.
@@ -71,9 +72,40 @@ pub fn of(e: &Entity, now_ms: i64) -> Problems {
             detail,
         ));
     }
+    problems.extend(munitions(e, now_ms));
     // Stable: within a level, the order they were found in.
     problems.sort_by_key(|p| p.level() != ProblemLevel::Warning);
     Problems { problems }
+}
+
+/// Running out of what it fires, for an asset that engages: none left, or one engagement left of a load that
+/// had more. Not while it is being rearmed, and not while a one-way attack remains (that is a choice, not a
+/// problem).
+fn munitions(e: &Entity, now_ms: i64) -> Option<Problem> {
+    let supplies = e.supplies.as_ref()?;
+    if !crate::capable::in_catalog(e, TaskType::Engage) || crate::capable::rearming(e, now_ms) {
+        return None;
+    }
+    let engagements = |n: u32, m: &crate::pb::Munition| n / m.per_engage.max(1);
+    let fire = || supplies.munitions.iter().filter(|m| !m.one_way);
+    let left: u32 = fire().map(|m| engagements(m.quantity, m)).sum();
+    let full: u32 = fire().map(|m| engagements(m.capacity, m)).sum();
+    let one_way = supplies
+        .munitions
+        .iter()
+        .any(|m| m.one_way && m.quantity >= m.per_engage.max(1));
+    let detail = match left {
+        _ if one_way => return None,
+        0 => "None left".to_string(),
+        1 if full > 1 => "1 engagement left".to_string(),
+        _ => return None,
+    };
+    Some(problem(
+        "munitions",
+        ProblemLevel::Caution,
+        "Munitions",
+        detail,
+    ))
 }
 
 /// The asset's power, as an operator calls it.
@@ -215,6 +247,48 @@ mod tests {
         assert_eq!(p[0].what, "Engine Voltage");
         assert_eq!(p[0].detail, "1.0 V");
         assert_eq!(p[1].detail, "Low: 21% · 50 min left");
+    }
+
+    #[test]
+    fn running_out_of_munitions_but_not_a_full_load_of_one_nor_a_one_way_left() {
+        use crate::pb::{Munition, Supplies, TaskCatalog};
+        let with = |quantity: u32, capacity: u32, per_engage: u32, one_way: Option<u32>| {
+            let mut a = asset(100_000);
+            a.task_catalog = Some(TaskCatalog {
+                task_types: vec![TaskType::Engage as i32],
+                ..Default::default()
+            });
+            let mut munitions = vec![Munition {
+                name: "Rounds".into(),
+                quantity,
+                capacity,
+                per_engage,
+                ..Default::default()
+            }];
+            if let Some(q) = one_way {
+                munitions.push(Munition {
+                    name: "One-way".into(),
+                    quantity: q,
+                    capacity: 1,
+                    per_engage: 1,
+                    one_way: true,
+                    ..Default::default()
+                });
+            }
+            a.supplies = Some(Supplies {
+                munitions,
+                rearm_until: None,
+            });
+            of(&a, 100_500).problems
+        };
+        assert_eq!(with(20, 200, 20, None)[0].detail, "1 engagement left");
+        assert_eq!(with(0, 1, 1, None)[0].detail, "None left");
+        assert!(with(1, 1, 1, None).is_empty(), "a full load of one strike");
+        assert!(
+            with(0, 1, 1, Some(1)).is_empty(),
+            "the one-way is still there"
+        );
+        assert_eq!(with(0, 1, 1, Some(0))[0].what, "Munitions");
     }
 
     #[test]

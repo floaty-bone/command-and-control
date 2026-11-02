@@ -55,6 +55,32 @@ message Entity {
   Problems problems = 29;
   // How far off its position may be, as its publisher measured it.
   LocationUncertainty location_uncertainty = 30;
+  // What it carries to fire, and when it is being turned round at home.
+  Supplies supplies = 31;
+}
+
+// Lattice's `supplies`, munitions only: fuel is the PowerState of an asset that runs on it.
+message Supplies {
+  repeated Munition munitions = 1;
+  // Being refuelled or recharged and rearmed at home until then: it takes no order but Hold or Return to base.
+  google.protobuf.Timestamp rearm_until = 2;
+}
+
+// One kind of munition an asset carries.
+message Munition {
+  // Stable, such as "drop".
+  string id = 1;
+  // As an operator calls it: "Guided 20 kg", "Drop".
+  string name = 2;
+  uint32 quantity = 3;
+  // A full load.
+  uint32 capacity = 4;
+  // What one engagement spends.
+  uint32 per_engage = 5;
+  // How far from its target it can be fired; 0 for directly overhead.
+  double range_m = 6;
+  // Firing it spends the asset itself: a one-way attack.
+  bool one_way = 7;
 }
 
 // How sure a position is (Lattice's `locationUncertainty`, the ellipse only). As of the provenance's
@@ -417,6 +443,8 @@ message TaskCatalog {
   double cruise_mps = 2;
   // How wide an orbit it flies, for one that orbits.
   double orbit_radius_m = 3;
+  // Cheap enough to send first where there is risk: Engage offers these before the rest.
+  bool expendable = 5;
 }
 
 // Something wrong with the machine itself, fused to one short line, warnings first. A healthy asset has none.

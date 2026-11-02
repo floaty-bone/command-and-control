@@ -2,11 +2,12 @@ import { CONTINGENCY_ACTIVITY, kindLabel, type Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { DISPOSITION_LABEL } from '../data/disposition'
 import { metresBetween } from '../data/geo'
+import { isRearming, munitionFor } from '../data/supplies'
 import type { Track } from '../data/tracks'
 import { contains, type Zone } from '../data/zones'
 import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, catalogFor, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
+import { activity, catalogFor, countdown, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
 import { shortTime, type When } from '../data/when'
 import ScheduledOrder from './ScheduledOrder'
 import type { Sample } from '../lib/useTelemetry'
@@ -84,7 +85,7 @@ export default function DetailPanel(props: Props) {
   const failed = failure && failure.error?.code !== 'cancelled' ? failure : null
   const problems = problemsOf(asset, time)
   // What it is and what it is doing, in one line under its name.
-  const doing = health === 'offline' ? HEALTH_LABEL.offline : asset.source ? HEALTH_LABEL[health] : activity(asset, task)
+  const doing = health === 'offline' ? HEALTH_LABEL.offline : asset.source ? HEALTH_LABEL[health] : activity(asset, task, time)
 
   return (
     <aside className="inspector">
@@ -170,10 +171,22 @@ export default function DetailPanel(props: Props) {
               {task.progress !== undefined && <Prop label="Progress">{Math.round(task.progress * 100)}%</Prop>}
               {task.remainingM !== null && <Prop label="Remaining">{(task.remainingM / 1000).toFixed(1)} km</Prop>}
               {task.note && (
-                <Prop label="Note" tone="warn">
+                // A strike's report or where a sortie is says what happened; anything else is a caution.
+                <Prop label="Note" tone={task.spec.type === 'engage' ? undefined : 'warn'}>
                   {task.note}
                 </Prop>
               )}
+            </Section>
+          )}
+          {/* What it has left to fire, and its turnaround at home. */}
+          {asset.munitions && (
+            <Section title="Munitions">
+              {asset.munitions.map((m) => (
+                <Prop key={m.id} label={m.name} tone={m.quantity === 0 && !m.oneWay ? 'warn' : m.quantity === m.capacity ? 'quiet' : undefined}>
+                  {m.oneWay ? (m.quantity > 0 ? 'Ready' : 'None') : m.quantity === 0 ? 'None' : `${m.quantity} of ${m.capacity}`}
+                </Prop>
+              ))}
+              {isRearming(asset, time) && <Prop label="Rearming">{countdown((asset.rearmUntil ?? time) - time)}</Prop>}
             </Section>
           )}
           {/* What it will do later, each with when, to move, start now or stop before it starts. */}
@@ -242,11 +255,15 @@ function EngageReview(props: { asset: Asset; spec: Extract<TaskSpec, { type: 'en
   const { asset, spec, tracks, onConfirm, onCancel } = props
   const track = tracks.find((t) => t.id === spec.trackId)
   const km = track ? (metresBetween(asset.lat, asset.lon, track.lat, track.lon) / 1000).toFixed(1) : null
+  const m = munitionFor(asset)
   return (
     <div className="inspector__strip inspector__strip--danger" role="alertdialog" aria-label="Confirm engage">
       <span className="inspector__strip-text">
+        {/* Spending the airframe is said first: it is what the operator is agreeing to. */}
+        {m?.oneWay && <>{asset.callsign} won't come back. </>}
         Engage <strong>{spec.trackName}</strong>
         {track && ` · ${DISPOSITION_LABEL[track.disposition]} · ${km} km`}
+        {m && !m.oneWay && ` · ${m.name}`}
       </span>
       <RowButton onClick={onCancel} title="Cancel (Esc)">
         Cancel

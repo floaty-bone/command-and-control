@@ -16,7 +16,8 @@ export const HELICOPTER: VehicleType = {
   power: { source: 'battery', enduranceMin: 130, idleDraw: 0.9 },
   cruiseKnots: 70,
   sensor: { name: 'EO/IR turret', halfAngleDeg: 180, rangeM: 2400, error: { rangeSigmaM: 3, rangeShare: 0.005, bearingSigmaDeg: 0.15 } },
-  orders: ['moveTo', 'hold', 'orbit', 'investigate', 'search', 'engage', 'returnToBase'],
+  // No Engage: in its battery fit it carries nothing to fire.
+  orders: ['moveTo', 'hold', 'orbit', 'investigate', 'search', 'returnToBase'],
   orbitRadiusM: 600,
   telemetry: (asset, motion, time) => {
     const g = gauges(asset, time)

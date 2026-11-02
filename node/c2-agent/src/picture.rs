@@ -168,6 +168,31 @@ impl Picture {
                 left.unwrap_or_default()
             ));
         }
+        if let Some(s) = &e.supplies {
+            let left: Vec<String> = s
+                .munitions
+                .iter()
+                .filter(|m| m.quantity > 0)
+                .map(|m| {
+                    if m.one_way {
+                        "one-way attack (spends the airframe)".to_string()
+                    } else {
+                        format!("{} {}", m.quantity, m.name)
+                    }
+                })
+                .collect();
+            parts.push(if left.is_empty() {
+                "munitions: none".into()
+            } else {
+                format!("munitions: {}", left.join(", "))
+            });
+            if c2_node::capable::rearming(e, now) {
+                parts.push("rearming at base".into());
+            }
+        }
+        if e.task_catalog.as_ref().is_some_and(|c| c.expendable) {
+            parts.push("expendable".into());
+        }
         parts.push(match self.order_of(&e.entity_id) {
             Some(t) => format!("order: {}", self.order_text(t, now)),
             None => "no order".into(),

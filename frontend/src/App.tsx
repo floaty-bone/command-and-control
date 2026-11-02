@@ -40,6 +40,7 @@ import { endAt, NOW, passed, startAt, whenLabel, type When } from './data/when'
 import WhenPopover from './components/WhenPopover'
 import ConfirmPopover from './components/ConfirmPopover'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
+import { munitionFor } from './data/supplies'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapStyle } from './lib/useMapStyle'
@@ -953,7 +954,10 @@ export default function App() {
               activity={selected ? activityOf(selected.id) : []}
               engage={selected && pendingEngage?.assetId === selected.id ? pendingEngage.spec : null}
               onConfirmEngage={() => {
-                if (pendingEngage) send(pendingEngage.assetId, pendingEngage.spec, when)
+                // Confirming a strike that would spend the airframe, said in the review, is what allows it.
+                const by = assets.find((a) => a.id === pendingEngage?.assetId)
+                const oneWay = !!by && !!munitionFor(by)?.oneWay
+                if (pendingEngage) send(pendingEngage.assetId, { ...pendingEngage.spec, ...(oneWay ? { oneWay } : {}) }, when)
                 setWhen(NOW)
                 setPendingEngage(null)
               }}

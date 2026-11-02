@@ -23,9 +23,9 @@ export const isVehicleTypeId = (id: string): id is VehicleTypeId => id in VEHICL
  * says, named after the domain. Nothing is simulated or ordered with these; they only answer questions.
  */
 const BY_DOMAIN: Record<AssetKind, VehicleType> = {
-  air: { ...DELTA_VTOL, name: 'Air', firmware: undefined },
-  ground: { ...GROUND_ROBOT, name: 'Ground' },
-  sea: { ...GROUND_ROBOT, name: 'Sea', kind: 'sea', sensor: { name: 'Surface radar', halfAngleDeg: 180, rangeM: 3000, error: { rangeSigmaM: 5, rangeShare: 0, bearingSigmaDeg: 1.5 } }, orders: ['moveTo', 'hold', 'returnToBase'] },
+  air: { ...DELTA_VTOL, name: 'Air', firmware: undefined, munitions: undefined, engage: undefined },
+  ground: { ...GROUND_ROBOT, name: 'Ground', munitions: undefined, engage: undefined },
+  sea: { ...GROUND_ROBOT, name: 'Sea', kind: 'sea', sensor: { name: 'Surface radar', halfAngleDeg: 180, rangeM: 3000, error: { rangeSigmaM: 5, rangeShare: 0, bearingSigmaDeg: 1.5 } }, orders: ['moveTo', 'hold', 'returnToBase'], munitions: undefined, engage: undefined },
 }
 
 /** The asset's vehicle type: its own, or its domain's when it has none we know. */

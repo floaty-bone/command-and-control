@@ -188,6 +188,7 @@ mod tests {
                     .into(),
                 cruise_mps: cruise,
                 orbit_radius_m: radius,
+                ..Default::default()
             }),
             power_state: Some(PowerState {
                 percent_remaining: power,

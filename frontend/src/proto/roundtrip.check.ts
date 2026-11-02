@@ -18,9 +18,9 @@ import { acknowledge } from '../data/alerts'
 
 /** Fields only the simulator has, which the wire deliberately doesn't carry. */
 const SIM_ONLY: Record<string, string[]> = {
-  asset: ['status', 'anchor'],
+  asset: ['status', 'anchor', 'expended'],
   track: ['contactId', 'picture', 'cov', 'wander'],
-  task: ['route', 'routeIndex', 'routeLengthM'],
+  task: ['route', 'routeIndex', 'routeLengthM', 'sortie'],
   zone: [],
   alert: [],
 }

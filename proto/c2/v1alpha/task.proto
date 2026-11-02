@@ -71,6 +71,8 @@ enum TaskLogKind {
   TASK_LOG_KIND_CANCEL_REQUESTED = 5;
   // Moved to new times before it started. The detail says from and to, as UTC times.
   TASK_LOG_KIND_RESCHEDULED = 6;
+  // What the asset says it did along the way, in its note: a strike, a turnaround.
+  TASK_LOG_KIND_REPORT = 7;
 }
 
 // What the order is. One message per order type, so each carries exactly what it needs.
@@ -114,6 +116,9 @@ message Investigate {
 message Engage {
   string track_id = 1;
   string track_name = 2;
+  // A person has said the asset may be spent on it, when all it has left to fire is itself. Without it the node
+  // refuses an Engage that would spend the airframe.
+  bool one_way = 3;
 }
 
 // Sweep a zone.

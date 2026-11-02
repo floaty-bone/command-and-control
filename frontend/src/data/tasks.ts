@@ -6,6 +6,7 @@ import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, KNOT_MS, M_PER_DEG, metresBetween, orbitHeading } from './geo'
 import { sense, type Track } from './tracks'
+import { fired, fliesSorties, isRearming, munitionFor, type Munition } from './supplies'
 import { contains, outline, zoneCenter, type LatLon, type Zone } from './zones'
 
 /**
@@ -20,7 +21,8 @@ export type TaskSpec =
   // A team member's share keeps its place on the ring: `phaseDeg` round it each `lapS` seconds.
   | { type: 'orbit'; center: LatLon; radiusM: number; phaseDeg?: number; lapS?: number }
   | { type: 'investigate'; trackId: string; trackName: string }
-  | { type: 'engage'; trackId: string; trackName: string }
+  // `oneWay`: a person allowed the asset to be spent on it, when all it has left to fire is itself.
+  | { type: 'engage'; trackId: string; trackName: string; oneWay?: boolean }
   // A team member's share sweeps strip `lane` (0 at the south) of `lanes` equal ones.
   | { type: 'search'; zoneId: string; zoneName: string; lane?: number; lanes?: number }
 
@@ -105,13 +107,27 @@ const routeLength = (from: LatLon, route: LatLon[]) => {
 const STANDOFF_M = 250
 
 /** Why an asset won't take this order, or null if it will. Judged by the asset, not the planner. */
-export function refusal(asset: Asset, spec: TaskSpec): string | null {
+export function refusal(asset: Asset, spec: TaskSpec, time: number): string | null {
   // An asset out of contact isn't refused here: its node holds the order until it is heard again.
   if (asset.battery < LOW_BATTERY && spec.type !== 'returnToBase') {
     return `${POWER_LABEL[asset.power]} ${Math.round(asset.battery)}%: returning to base only`
   }
+  if (isRearming(asset, time) && spec.type !== 'hold' && spec.type !== 'returnToBase') return 'Rearming'
+  if (spec.type === 'engage') {
+    const m = munitionFor(asset)
+    // A delta wing with nothing left goes home to rearm first; anything else has nothing to fire.
+    if (!m && !fliesSorties(asset)) return 'No munitions'
+    if (m?.oneWay && !spec.oneWay) return `${asset.callsign} would not come back`
+  }
   return null
 }
+
+/** How close an asset has to be to fire what goes directly overhead. */
+const OVERHEAD_M = 50
+/** How long an asset is turned round at home: refuelled or recharged, and rearmed. Demo-scale. */
+export const TURNAROUND_S = 120
+/** What a delta wing's Engage says it is doing between strikes; the panel reads it as its activity. */
+const SORTIE = { home: 'Returning to rearm', rearming: 'Rearming', out: 'Returning to target' } as const
 
 /** What an order's state reads as: "Pending" while it waits to reach the asset, "Cancelling" while a stop awaits its answer. */
 export const statusLabel = (t: Task) =>
@@ -181,6 +197,8 @@ export interface Task {
   /** For a member's share of an order to a team: that order's id, and the team. */
   parentId?: string
   teamId?: string
+  /** The simulator's own: where a delta wing's Engage is between strikes. */
+  sortie?: 'home' | 'rearming' | 'out'
   /** An order for later: when it starts, in seconds on the node's clock. It waits as Scheduled until then. */
   startAt?: number
   /** When it ends if it hasn't by itself. */
@@ -189,7 +207,8 @@ export interface Task {
 
 /** One entry in an order's history. */
 export interface TaskLogEntry {
-  kind: 'created' | 'held' | 'delivered' | 'status' | 'cancelRequested' | 'rescheduled'
+  // `report`: what the asset says it did along the way, such as a strike; the detail says what.
+  kind: 'created' | 'held' | 'delivered' | 'status' | 'cancelRequested' | 'rescheduled' | 'report'
   /** "<node>/<client>" for an operator or agent, a node id for a node acting itself. */
   by: string
   /** Simulation seconds. */
@@ -226,6 +245,7 @@ export function logWhat(e: TaskLogEntry): string {
   if (e.kind === 'delivered') return 'Delivered'
   if (e.kind === 'cancelRequested') return 'Stop asked'
   if (e.kind === 'rescheduled') return 'Moved'
+  if (e.kind === 'report') return e.detail ?? 'Reported'
   // How it ended badly says it all: "Cancelled before it started", "Refused: link down".
   if (endedBadly(e) && e.detail) return e.detail
   return TASK_STATUS_LABEL[e.status ?? 'created']
@@ -234,7 +254,7 @@ export function logWhat(e: TaskLogEntry): string {
 /** The rest of an entry, if it says more: why, what replaced it, from when to when. */
 export function logDetail(e: TaskLogEntry): string {
   if (e.kind === 'held') return 'its node out of reach'
-  if (endedBadly(e)) return ''
+  if (endedBadly(e) || e.kind === 'report') return ''
   return localTimes(e.detail ?? '')
 }
 
@@ -248,6 +268,7 @@ export function logText(e: TaskLogEntry): string {
   if (e.kind === 'cancelRequested') return 'Stop asked'
   // Its times, written in UTC by the node, read in the display's zone.
   if (e.kind === 'rescheduled') return `Moved · ${localTimes(e.detail ?? '')}`
+  if (e.kind === 'report') return e.detail ?? 'Reported'
   const status = e.status ?? 'created'
   // An ended order's reason says more than "Failed"; a live one's note says why it carries on.
   if (e.detail && (status === 'failed' || status === 'rejected' || status === 'cancelled')) return e.detail
@@ -364,7 +385,7 @@ export function adoptTask(world: World, given: Task): World {
     task.routeLengthM = routeLength(asset, task.route)
     task.remainingM = task.routeLengthM
   }
-  const why = asset && refusal(asset, spec)
+  const why = asset && refusal(asset, spec, world.time)
   if (why) {
     // Refused: it never starts, and what the asset was already doing carries on.
     return {
@@ -422,13 +443,16 @@ export function targetLabel(spec: TaskSpec): string | null {
   return null
 }
 
-/** What an asset is doing, in a few words: its order's activity, or what it does without one. */
-export function activity(asset: Asset, task: Task | null): string {
+/** What an asset is doing, in a few words at `time`: its order's activity, or what it does without one. */
+export function activity(asset: Asset, task: Task | null, time: number): string {
   // Its flight controller has taken over: that is what it is doing, whatever it was ordered.
   const contingency = asset.autopilot?.contingency
   if (contingency) return CONTINGENCY_ACTIVITY[contingency]
   // An order that hasn't reached it yet says nothing about what it is doing.
   if (task?.pending) return 'Order pending'
+  if (isRearming(asset, time)) return 'Rearming'
+  // A delta wing between strikes says where it is in its sortie.
+  if (task?.spec.type === 'engage' && Object.values(SORTIE).some((s) => s === task.note)) return task.note!
   if (task) return TASK_DEFS[task.spec.type].activity
   return asset.kind === 'air' ? 'Circling' : 'Standing by'
 }
@@ -439,7 +463,9 @@ export function activity(asset: Asset, task: Task | null): string {
  * track one tick behind its order.
  */
 export function stepWorld(world: World, dt: number): World {
-  const { assets, tasks } = world
+  // An asset spent on a one-way attack made its last report on the tick it struck.
+  const assets = world.assets.filter((a) => !a.expended)
+  const { tasks } = world
   const time = world.time + dt
   const byId = new Map(assets.map((a) => [a.id, a]))
   // Assets sending nothing this tick. Everything downstream leaves them alone: their order does not
@@ -450,6 +476,55 @@ export function stepWorld(world: World, dt: number): World {
   const steering = new Map<string, number | null>()
   /** Speed in knots for an asset keeping its place on a team's orbit; others fly at their own. */
   const pace = new Map<string, number>()
+  /** What each asset fired this tick, those that came home to be turned round, and those spent. */
+  const fires = new Map<string, Munition>()
+  const turnaround = new Set<string>()
+  const spent = new Set<string>()
+
+  /**
+   * An Engage: close on the track and fire what it would fire once in range. Most assets are then done; a
+   * delta wing flies sorties, home to be turned round and back to strike again, until it is stopped.
+   */
+  const engage = (task: Task, asset: Asset, to: LatLon, remainingM: number): Task => {
+    if (task.spec.type !== 'engage') return task
+    const name = task.spec.trackName
+    if (task.sortie === 'home' || task.sortie === 'rearming') {
+      const home = metresBetween(asset.lat, asset.lon, BASE.lat, BASE.lon)
+      if (task.sortie === 'home' && home > ARRIVAL_M) {
+        steering.set(asset.id, bearingTo(asset.lat, asset.lon, BASE.lat, BASE.lon))
+        return { ...task, remainingM: home }
+      }
+      steering.set(asset.id, null)
+      if (task.sortie === 'home') {
+        turnaround.add(asset.id)
+        return { ...task, sortie: 'rearming', note: SORTIE.rearming, remainingM: 0 }
+      }
+      // Turned round once its rearm time has passed and it has been refilled.
+      return isRearming(asset, time) ? task : { ...task, sortie: 'out', note: SORTIE.out, remainingM }
+    }
+    const m = munitionFor(asset)
+    if (!m || (m.oneWay && !task.spec.oneWay)) {
+      if (fliesSorties(asset)) return { ...task, sortie: 'home', note: SORTIE.home }
+      return { ...task, status: 'failed', remainingM: null, error: { code: 'failed', message: 'No munitions' } }
+    }
+    if (remainingM <= Math.max(m.rangeM, OVERHEAD_M)) {
+      fires.set(asset.id, m)
+      const left = Math.max(0, m.quantity - Math.max(1, m.perEngage))
+      if (m.oneWay) {
+        spent.add(asset.id)
+        return { ...task, status: 'complete', remainingM: 0, note: `Expended on ${name}` }
+      }
+      const verb = m.rangeM > 0 ? 'Fired' : 'Dropped'
+      const said = `${verb} ${Math.max(1, m.perEngage)} ${m.name} at ${name} (${left} left)`
+      if (fliesSorties(asset)) return { ...task, sortie: 'home', note: said, remainingM }
+      return { ...task, status: 'complete', remainingM: 0, note: said }
+    }
+    // Aircraft fly at it, vehicles close to inside their range and stop.
+    if (asset.kind === 'air') steering.set(asset.id, bearingTo(asset.lat, asset.lon, to.lat, to.lon))
+    else steering.set(asset.id, remainingM > Math.max(m.rangeM * 0.8, OVERHEAD_M) ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
+    // A note from its last strike gives way to where it is now once it is on its way again.
+    return { ...task, remainingM, note: task.sortie === 'out' ? SORTIE.out : task.note }
+  }
 
   const stepped = tasks.map((task): Task => {
     if (!isActive(task)) return task
@@ -489,11 +564,10 @@ export function stepWorld(world: World, dt: number): World {
       if (!to || remainingM === null) {
         return { ...task, status: 'failed', remainingM: null, error: { code: 'failed', message: `Lost ${task.spec.trackName}` } }
       }
+      if (task.spec.type === 'engage') return engage(task, asset, to, remainingM)
       // Aircraft circle it as it moves; vehicles close to stand-off and stop, keeping it in sensor.
-      // Engaging stands in closer than investigating.
-      const closer = task.spec.type === 'engage'
-      if (asset.kind === 'air') steering.set(asset.id, orbitHeading(asset.lat, asset.lon, to, closer ? 400 : orbitRadiusOf(asset)))
-      else steering.set(asset.id, remainingM > (closer ? 120 : STANDOFF_M) ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
+      if (asset.kind === 'air') steering.set(asset.id, orbitHeading(asset.lat, asset.lon, to, orbitRadiusOf(asset)))
+      else steering.set(asset.id, remainingM > STANDOFF_M ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
       return { ...task, remainingM }
     }
     if (task.spec.type === 'orbit') {
@@ -514,13 +588,33 @@ export function stepWorld(world: World, dt: number): World {
       steering.set(asset.id, null)
       return task
     }
-    if (remainingM !== null && remainingM <= ARRIVAL_M) return { ...task, status: 'complete', remainingM: 0 }
+    if (remainingM !== null && remainingM <= ARRIVAL_M) {
+      // Home: turned round, refuelled or recharged and rearmed, before it takes another order.
+      if (task.spec.type === 'returnToBase') turnaround.add(asset.id)
+      return { ...task, status: 'complete', remainingM: 0 }
+    }
     steering.set(asset.id, bearingTo(asset.lat, asset.lon, to.lat, to.lon))
     return { ...task, remainingM }
   })
 
-  const ordered = assets.map((asset): Asset => {
-    if (silent.has(asset.id)) return asset
+  /** An asset with this tick's strikes spent, a turnaround begun or finished (refilled), or spent itself. */
+  const supplied = (a: Asset): Asset => {
+    let out = a
+    const m = fires.get(a.id)
+    if (m && out.munitions) out = { ...out, munitions: fired(out.munitions, m) }
+    if (spent.has(a.id)) out = { ...out, expended: true }
+    if (turnaround.has(a.id)) return { ...out, rearmUntil: time + TURNAROUND_S }
+    if (out.rearmUntil !== undefined && time >= out.rearmUntil) {
+      out = { ...out, rearmUntil: undefined, battery: 100, munitions: out.munitions?.map((x) => ({ ...x, quantity: x.capacity })) }
+    }
+    return out
+  }
+
+  const ordered = assets.map((before): Asset => {
+    if (silent.has(before.id)) return before
+    const asset = supplied(before)
+    // Being turned round at home: on the ground or the pad, drawing nothing, going nowhere.
+    if (isRearming(asset, time)) return { ...asset, speed: 0, status: 'idle', anchor: undefined }
     const heading = steering.get(asset.id)
     if (heading === null) return { ...asset, speed: 0, status: 'active', anchor: undefined }
     if (heading !== undefined) {
@@ -548,7 +642,8 @@ export function stepWorld(world: World, dt: number): World {
   // Everything moves first, then the sensors look: a track reports where a contact is now, from
   // where the asset holding it is now. A sensor we aren't hearing from holds nothing — its last
   // report is already in the track, which now ages and goes stale like any other.
-  const moved = stepAssets(ordered, dt, time)
+  // One being turned round draws nothing while it waits.
+  const moved = stepAssets(ordered, dt, time).map((a, i) => (isRearming(a, time) ? { ...a, battery: ordered[i].battery } : a))
   const contacts = stepContacts(world.contacts, dt)
   const sensed = sense(world.tracks, world.tracksOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
   // Then the rules, against where everything is after this tick's move and sweep.

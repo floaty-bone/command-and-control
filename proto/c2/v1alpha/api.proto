@@ -513,6 +513,10 @@ message Candidate {
   bool offline = 6;
   // Can take it, but is on another order, which this one would replace.
   bool busy = 7;
+  // For Engage, what it would fire: "Drop", "Guided 20 kg", "One-way".
+  string munition = 8;
+  // For Engage, firing spends the asset: the order must say a person allowed it (`Engage.one_way`).
+  bool one_way = 9;
 }
 
 // Where an entity has been, from the group's gateway: its positions between two times. A node

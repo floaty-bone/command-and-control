@@ -159,7 +159,7 @@ its title; zoomed in, the two pictures' tracks of one vehicle each with its elli
 brighter, and `Same as TRK-012?` offered in the list; a stale track's ellipse dashed and large; small ellipses
 not drawn at a wider view.
 
-### Step 2 — Fuel and munitions
+### Step 2 — Fuel and munitions ✅
 
 **Fuel is already there.** `PowerState` with `POWER_TYPE_FUEL` is a tank's percentage and runtime (ALPHA-1 runs
 on fuel today), so fuel gets no second component: the benchmark's `supplies.fuel` gallons and requirements add
@@ -241,6 +241,28 @@ list with munitions, the one-way confirmation.
 
 *Done when:* what an asset carries is on the wire, Engage spends it as each asset's role says, and nothing spends an
 airframe or sends an empty asset without a person saying so.
+
+*As built (2026-11-02):* as designed, with these changes. The helicopter has no Engage at all (its battery fit, as
+the user explained it), so it carries no munitions. Assets that can't engage aren't listed in the Engage lists:
+those lists already offer only the assets that can, and the node's reason stays in `who_can` for the agent. The
+one-way gate lives where the node judges an order given to one asset (`refusal` in `node.rs`), since Engage is
+never given to a team. What the asset says along the way travels in the order's note and the node writes each new
+one into the history as a new entry kind, `TASK_LOG_KIND_REPORT` ("Dropped 1 Drop at TRK-005 (0 left)", "Returning
+to rearm", "Rearming", "Returning to target"); a sortie's note is also its activity in the panel. The munitions
+problem stays quiet for a full load of one strike (the delta wing's), while rearming, and while a one-way attack
+remains. A rearming asset draws no power and stands still.
+
+*Verified (2026-11-02):* `check:picture` 29/29: a ground robot fires 20 rounds once and completes; a quadcopter
+drops, is then refused a one-way attack nobody allowed (`HOTEL-8 would not come back`), and allowed, is expended and
+gone from the picture; BRAVO-2 carries no one-way; an empty asset is refused `No munitions`; the delta wing strikes,
+is turned round at home (refusing a Move to with `Rearming`) and strikes again. Node tests (what an Engage fires,
+expendable first for Engage only, `No munitions`, `Rearming`, the munitions problem in its cases) and agent tests
+pass. `check:schema` round-trips the supplies, the catalog's `expendable` and the Engage's `one_way`. In headless
+Chrome on the demo: ECHO-5's problem `Munitions · 1 engagement left`; GOLF-7 without Engage; a track's Engage list
+`INDIA-9 Drop 0.6 km · HOTEL-8 Drop 1.1 km · BRAVO-2 Drop · ALPHA-1 Guided 20 kg · DELTA-4 Rounds …`, the cheap
+first; the review `Engage TRK-005 · Unknown · 1.1 km · Drop`, confirmed, and HOTEL-8's order history `Dropped 1 Drop
+at TRK-005 (0 left)`, `Complete`; its panel then `Drop None · One-way Ready`, the list `HOTEL-8 One-way` first, and
+the review `HOTEL-8 won't come back. Engage TRK-005 …` (cancelled).
 
 ### Step 3 — Range rings
 

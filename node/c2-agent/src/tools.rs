@@ -488,6 +488,10 @@ async fn who_can(link: &Link, input: &Value) -> Result<String, String> {
         }
         if !c.why.is_empty() {
             parts.push(format!("can't: {}", c.why));
+        } else if c.one_way {
+            parts.push("would fire itself: a one-way attack, which only a person may allow".into());
+        } else if !c.munition.is_empty() {
+            parts.push(format!("would fire: {}", c.munition));
         }
         if c.offline {
             parts.push("offline: the order would wait for it".into());

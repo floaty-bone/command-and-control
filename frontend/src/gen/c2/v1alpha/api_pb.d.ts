@@ -1618,6 +1618,20 @@ export declare type Candidate = Message<"c2.v1alpha.Candidate"> & {
    * @generated from field: bool busy = 7;
    */
   busy: boolean;
+
+  /**
+   * For Engage, what it would fire: "Drop", "Guided 20 kg", "One-way".
+   *
+   * @generated from field: string munition = 8;
+   */
+  munition: string;
+
+  /**
+   * For Engage, firing spends the asset: the order must say a person allowed it (`Engage.one_way`).
+   *
+   * @generated from field: bool one_way = 9;
+   */
+  oneWay: boolean;
 };
 
 /**

@@ -1,4 +1,5 @@
 import type { Problem } from './attention'
+import type { Munition } from './supplies'
 import type { Disposition } from './disposition'
 import { advance, KNOT_MS } from './geo'
 import type { VehicleTelemetry } from './vehicleTelemetry'
@@ -57,6 +58,14 @@ export interface Asset {
   telemetry?: VehicleTelemetry
   /** What is wrong with it, as the node works it out (`problems`); none when healthy. */
   problems?: Problem[]
+  /** What it carries to fire (`supplies`), in the order it fires them; absent for one that carries nothing. */
+  munitions?: Munition[]
+  /** Simulation seconds it is being turned round at home until: refuelled or recharged and rearmed. */
+  rearmUntil?: number
+  /** Cheap enough to send first where there is risk (`taskCatalog.expendable`). */
+  expendable?: boolean
+  /** Spent on a one-way attack: gone from the picture after its last report. */
+  expended?: boolean
 }
 
 /** Where a browser plays an asset's camera, and whether there is anything to see. */

@@ -182,7 +182,7 @@ export default function TeamDetail(props: Props) {
                 <button className="prop-pick team-member__pick" onClick={() => onSelect(a.id)}>
                   <span className={`dot dot--${HEALTH_DOT[h]}`} />
                   {a.callsign}
-                  <span className="prop-meta">{h === 'offline' ? HEALTH_LABEL.offline : activity(a, taskFor(tasks, a.id))}</span>
+                  <span className="prop-meta">{h === 'offline' ? HEALTH_LABEL.offline : activity(a, taskFor(tasks, a.id), time)}</span>
                 </button>
                 <button
                   className="team-member__remove"

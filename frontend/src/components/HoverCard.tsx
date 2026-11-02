@@ -66,7 +66,7 @@ export default function HoverCard({ asset, task, next, track, time, x, y }: Prop
           {asset.callsign}
         </div>
         <div className="hover-card__meta">
-          {kindLabel(asset)} · {offline || asset.source ? HEALTH_LABEL[health] : activity(asset, task)}
+          {kindLabel(asset)} · {offline || asset.source ? HEALTH_LABEL[health] : activity(asset, task, time)}
         </div>
         {/* What it will do next, and when: an order for later isn't visible on the map until it starts. */}
         {next?.startAt && (

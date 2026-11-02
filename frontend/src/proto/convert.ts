@@ -212,7 +212,27 @@ export function assetToEntity(a: Asset): Entity {
     // What it can be given, and how fast it gets there and how wide it circles: what the node judges orders by.
     taskCatalog: a.source
       ? { taskTypes: [] }
-      : { taskTypes: catalogFor(a).map(TASK_TYPE.to), cruiseMps: vehicleOf(a).cruiseKnots * KNOT_MS, orbitRadiusM: orbitRadiusOf(a) },
+      : {
+          taskTypes: catalogFor(a).map(TASK_TYPE.to),
+          cruiseMps: vehicleOf(a).cruiseKnots * KNOT_MS,
+          orbitRadiusM: orbitRadiusOf(a),
+          expendable: !!a.expendable,
+        },
+    supplies:
+      a.munitions || a.rearmUntil !== undefined
+        ? {
+            munitions: (a.munitions ?? []).map((m) => ({
+              id: m.id,
+              name: m.name,
+              quantity: m.quantity,
+              capacity: m.capacity,
+              perEngage: m.perEngage,
+              rangeM: m.rangeM,
+              oneWay: !!m.oneWay,
+            })),
+            rearmUntil: a.rearmUntil !== undefined ? toTime(a.rearmUntil) : undefined,
+          }
+        : undefined,
     telemetry: a.telemetry && {
       attitude: { pitchDeg: a.telemetry.attitude.pitch, rollDeg: a.telemetry.attitude.roll, verticalSpeedMps: a.telemetry.attitude.verticalSpeed },
       readings: a.telemetry.readings,
@@ -274,6 +294,21 @@ export function entityToAsset(e: Entity): Asset {
     ...(video?.url ? { video: { url: video.url, live: video.status === StreamStatus.LIVE } } : {}),
     ...(e.telemetry ? { telemetry: telemetryOf(e) } : {}),
     ...(e.problems ? { problems: e.problems.problems.map(problemOf) } : {}),
+    ...(e.supplies?.munitions.length
+      ? {
+          munitions: e.supplies.munitions.map((m) => ({
+            id: m.id,
+            name: m.name,
+            quantity: m.quantity,
+            capacity: m.capacity,
+            perEngage: m.perEngage,
+            rangeM: m.rangeM,
+            ...(m.oneWay ? { oneWay: true } : {}),
+          })),
+        }
+      : {}),
+    ...(e.supplies?.rearmUntil ? { rearmUntil: fromTime(e.supplies.rearmUntil) } : {}),
+    ...(e.taskCatalog?.expendable ? { expendable: true } : {}),
   }
 }
 
@@ -531,7 +566,7 @@ export function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSch
     case 'investigate':
       return { case: 'investigate', value: { trackId: spec.trackId, trackName: spec.trackName } }
     case 'engage':
-      return { case: 'engage', value: { trackId: spec.trackId, trackName: spec.trackName } }
+      return { case: 'engage', value: { trackId: spec.trackId, trackName: spec.trackName, oneWay: !!spec.oneWay } }
     case 'search':
       return { case: 'search', value: { zoneId: spec.zoneId, zoneName: spec.zoneName, lane: spec.lane ?? 0, lanes: spec.lanes ?? 0 } }
   }
@@ -549,7 +584,7 @@ export function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
     case 'investigate':
       return { type: 'investigate', trackId: spec.value.trackId, trackName: spec.value.trackName }
     case 'engage':
-      return { type: 'engage', trackId: spec.value.trackId, trackName: spec.value.trackName }
+      return { type: 'engage', trackId: spec.value.trackId, trackName: spec.value.trackName, ...(spec.value.oneWay ? { oneWay: true } : {}) }
     case 'search': {
       const { lane, lanes } = spec.value
       return { type: 'search', zoneId: spec.value.zoneId, zoneName: spec.value.zoneName, ...(lanes > 1 ? { lane, lanes } : {}) }
@@ -623,6 +658,7 @@ const LOG_KIND: Partial<Record<TaskLogKind, TaskLogEntry['kind']>> = {
   [TaskLogKind.STATUS]: 'status',
   [TaskLogKind.CANCEL_REQUESTED]: 'cancelRequested',
   [TaskLogKind.RESCHEDULED]: 'rescheduled',
+  [TaskLogKind.REPORT]: 'report',
 }
 
 // --- Alerts ------------------------------------------------------------------------------------

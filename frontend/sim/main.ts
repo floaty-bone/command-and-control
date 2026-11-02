@@ -75,6 +75,7 @@ const versions = new Map<string, number>()
 const sentTasks = new Map<string, string>()
 const sentAlerts = new Map<string, string>()
 let publishedTracks = new Set<string>()
+let publishedAssets = new Set<string>()
 /** Assets their node flies through a flight controller, as last reported: planned for here, not moved. */
 const flown = new Map<string, Flown>()
 
@@ -324,7 +325,12 @@ function tick() {
     sends.push(client.request(body).catch(fail(what)))
   }
 
-  // Assets. One that is silent sends nothing: the node marks it offline once it has gone quiet.
+  // Assets. One that is silent sends nothing: the node marks it offline once it has gone quiet. One spent on a
+  // one-way attack sends its last report and is then deleted.
+  for (const id of publishedAssets) {
+    if (!world.assets.some((a) => a.id === id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: id } })
+  }
+  publishedAssets = new Set(world.assets.map((a) => a.id))
   for (const a of world.assets) {
     if (isSilent(a.id, world.time)) continue
     const telemetry = simulateTelemetry(a, previous.get(a.id), world.time)

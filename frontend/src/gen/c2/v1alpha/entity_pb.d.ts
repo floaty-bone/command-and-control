@@ -188,6 +188,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.LocationUncertainty location_uncertainty = 30;
    */
   locationUncertainty?: LocationUncertainty | undefined;
+
+  /**
+   * What it carries to fire, and when it is being turned round at home.
+   *
+   * @generated from field: c2.v1alpha.Supplies supplies = 31;
+   */
+  supplies?: Supplies | undefined;
 };
 
 /**
@@ -195,6 +202,91 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * Lattice's `supplies`, munitions only: fuel is the PowerState of an asset that runs on it.
+ *
+ * @generated from message c2.v1alpha.Supplies
+ */
+export declare type Supplies = Message<"c2.v1alpha.Supplies"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.Munition munitions = 1;
+   */
+  munitions: Munition[];
+
+  /**
+   * Being refuelled or recharged and rearmed at home until then: it takes no order but Hold or Return to base.
+   *
+   * @generated from field: google.protobuf.Timestamp rearm_until = 2;
+   */
+  rearmUntil?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.Supplies.
+ * Use `create(SuppliesSchema)` to create a new message.
+ */
+export declare const SuppliesSchema: GenMessage<Supplies>;
+
+/**
+ * One kind of munition an asset carries.
+ *
+ * @generated from message c2.v1alpha.Munition
+ */
+export declare type Munition = Message<"c2.v1alpha.Munition"> & {
+  /**
+   * Stable, such as "drop".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * As an operator calls it: "Guided 20 kg", "Drop".
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: uint32 quantity = 3;
+   */
+  quantity: number;
+
+  /**
+   * A full load.
+   *
+   * @generated from field: uint32 capacity = 4;
+   */
+  capacity: number;
+
+  /**
+   * What one engagement spends.
+   *
+   * @generated from field: uint32 per_engage = 5;
+   */
+  perEngage: number;
+
+  /**
+   * How far from its target it can be fired; 0 for directly overhead.
+   *
+   * @generated from field: double range_m = 6;
+   */
+  rangeM: number;
+
+  /**
+   * Firing it spends the asset itself: a one-way attack.
+   *
+   * @generated from field: bool one_way = 7;
+   */
+  oneWay: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.Munition.
+ * Use `create(MunitionSchema)` to create a new message.
+ */
+export declare const MunitionSchema: GenMessage<Munition>;
 
 /**
  * How sure a position is (Lattice's `locationUncertainty`, the ellipse only). As of the provenance's
@@ -1106,6 +1198,13 @@ export declare type TaskCatalog = Message<"c2.v1alpha.TaskCatalog"> & {
    * @generated from field: double orbit_radius_m = 3;
    */
   orbitRadiusM: number;
+
+  /**
+   * Cheap enough to send first where there is risk: Engage offers these before the rest.
+   *
+   * @generated from field: bool expendable = 5;
+   */
+  expendable: boolean;
 };
 
 /**

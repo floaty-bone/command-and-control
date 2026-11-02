@@ -173,7 +173,8 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
           {s.capable.map((c) => (
             <button key={c.assetId} className="prop-pick" title={`${s.label} with ${c.callsign}`} onClick={() => onOrder(s.type, c.assetId)}>
               {c.callsign}
-              <span className="prop-meta">{(c.distanceM / 1000).toFixed(1)} km</span>
+              {/* For Engage, what it would fire: the cheap come first, and a one-way attack says so. */}
+              <span className="prop-meta">{[c.munition, `${(c.distanceM / 1000).toFixed(1)} km`].filter(Boolean).join(' · ')}</span>
             </button>
           ))}
         </Section>

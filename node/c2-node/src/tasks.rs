@@ -621,7 +621,13 @@ impl Tasks {
         }
         // The history is the node's to write: the agent's report adds to it only by what changed.
         task.history = held.history.clone();
+        // What the asset says it did along the way (a strike, a turnaround), once each time it says something new.
+        let reported = !task.note.is_empty() && task.note != held.note;
         if task.status != held.status {
+            if reported && task.error.is_none() {
+                let note = task.note.clone();
+                log(&mut task, TaskLogKind::Report, stamp, note);
+            }
             let why = task
                 .error
                 .as_ref()
@@ -632,6 +638,9 @@ impl Tasks {
             // The agent refused to stop, and says why in its note.
             let why = task.note.clone();
             log(&mut task, TaskLogKind::Status, stamp, why);
+        } else if reported {
+            let note = task.note.clone();
+            log(&mut task, TaskLogKind::Report, stamp, note);
         }
         Ok(vec![self.insert(task, false)])
     }

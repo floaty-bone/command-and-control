@@ -362,6 +362,14 @@ export declare type Engage = Message<"c2.v1alpha.Engage"> & {
    * @generated from field: string track_name = 2;
    */
   trackName: string;
+
+  /**
+   * A person has said the asset may be spent on it, when all it has left to fire is itself. Without it the node
+   * refuses an Engage that would spend the airframe.
+   *
+   * @generated from field: bool one_way = 3;
+   */
+  oneWay: boolean;
 };
 
 /**
@@ -512,6 +520,13 @@ export enum TaskLogKind {
    * @generated from enum value: TASK_LOG_KIND_RESCHEDULED = 6;
    */
   RESCHEDULED = 6,
+
+  /**
+   * What the asset says it did along the way, in its note: a strike, a turnaround.
+   *
+   * @generated from enum value: TASK_LOG_KIND_REPORT = 7;
+   */
+  REPORT = 7,
 }
 
 /**

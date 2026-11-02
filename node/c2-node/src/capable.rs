@@ -3,8 +3,8 @@
 //! (their catalog, cruise speed, power and domain), never from a table of vehicle types.
 
 use crate::pb::{
-    Candidate, ConnectionStatus, Disposition, Entity, Environment, LatLon, TaskType, Template,
-    geo_shape,
+    Candidate, ConnectionStatus, Disposition, Entity, Environment, LatLon, Munition, TaskType,
+    Template, geo_shape,
 };
 
 /// Below this much power an asset takes nothing but Return to base.
@@ -102,6 +102,12 @@ pub fn why_not(asset: &Entity, t: TaskType, target: Target) -> Option<String> {
             return Some("Believed friendly".into());
         }
     }
+    if t == TaskType::Engage && asset.supplies.is_some() && munition_for(asset).is_none() {
+        return Some("No munitions".into());
+    }
+    if rearming(asset, now_ms()) && !matches!(t, TaskType::Hold | TaskType::ReturnToBase) {
+        return Some("Rearming".into());
+    }
     let power = asset.power_state.as_ref().map(|p| p.percent_remaining);
     if let Some(pct) = power.filter(|&p| p < LOW_POWER)
         && t != TaskType::ReturnToBase
@@ -112,6 +118,37 @@ pub fn why_not(asset: &Entity, t: TaskType, target: Target) -> Option<String> {
     None
 }
 
+/// What an Engage by this asset would fire (SENSOR_PICTURE_PLAN step 2): the first munition in its load with an
+/// engagement left, its one-way attack (the airframe) only when nothing else is left. None when it carries
+/// nothing it can fire, or says nothing of what it carries. The browser's `munitionFor` is the same rule.
+pub fn munition_for(e: &Entity) -> Option<&Munition> {
+    let left: Vec<&Munition> = e
+        .supplies
+        .as_ref()?
+        .munitions
+        .iter()
+        .filter(|m| m.quantity >= m.per_engage.max(1))
+        .collect();
+    left.iter()
+        .find(|m| !m.one_way)
+        .or_else(|| left.iter().find(|m| m.one_way))
+        .copied()
+}
+
+/// Being turned round at home (refuelled or recharged, and rearmed) at `now_ms`.
+pub fn rearming(e: &Entity, now_ms: i64) -> bool {
+    e.supplies
+        .as_ref()
+        .and_then(|s| s.rearm_until.as_ref())
+        .is_some_and(|t| t.seconds * 1000 + i64::from(t.nanos) / 1_000_000 > now_ms)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 /// Every asset with this order in its catalog, those that can take it first, each nearest first.
 pub fn candidates<'a>(
     assets: impl IntoIterator<Item = &'a Entity>,
@@ -120,10 +157,14 @@ pub fn candidates<'a>(
     busy: impl Fn(&str) -> bool,
 ) -> Vec<Candidate> {
     let at = target_position(target);
+    let mut assets_expendable: Vec<String> = Vec::new();
     let mut list: Vec<Candidate> = assets
         .into_iter()
         .filter(|e| is_asset(e) && in_catalog(e, t))
         .map(|e| {
+            if e.task_catalog.as_ref().is_some_and(|c| c.expendable) {
+                assets_expendable.push(e.entity_id.clone());
+            }
             let distance_m = match (at, position(e)) {
                 (Some((la, lo)), Some((lb, lob))) => distance_m(lb, lob, la, lo),
                 _ => 0.0,
@@ -145,12 +186,21 @@ pub fn candidates<'a>(
                 why: why_not(e, t, target).unwrap_or_default(),
                 offline: is_offline(e),
                 busy: busy(&e.entity_id),
+                munition: if t == TaskType::Engage {
+                    munition_for(e).map(|m| m.name.clone()).unwrap_or_default()
+                } else {
+                    String::new()
+                },
+                one_way: t == TaskType::Engage && munition_for(e).is_some_and(|m| m.one_way),
             }
         })
         .collect();
+    // For Engage, the expendable go first: where there is risk, the cheap asset is the one to send.
+    let expendable = |id: &str| t == TaskType::Engage && assets_expendable.iter().any(|x| x == id);
     list.sort_by(|a, b| {
         (!a.why.is_empty())
             .cmp(&!b.why.is_empty())
+            .then(expendable(&b.asset_id).cmp(&expendable(&a.asset_id)))
             .then(a.distance_m.total_cmp(&b.distance_m))
     });
     list
@@ -160,7 +210,8 @@ pub fn candidates<'a>(
 mod tests {
     use super::*;
     use crate::pb::{
-        Aliases, Location, MilView, Ontology, PlatformType, Position, PowerState, TaskCatalog,
+        Aliases, Location, MilView, Ontology, PlatformType, Position, PowerState, Supplies,
+        TaskCatalog,
     };
 
     fn asset(id: &str, lat: f64, air: bool, types: &[TaskType], power: f64) -> Entity {
@@ -193,6 +244,7 @@ mod tests {
                 task_types: types.iter().map(|t| *t as i32).collect(),
                 cruise_mps: 20.0,
                 orbit_radius_m: 800.0,
+                ..Default::default()
             }),
             power_state: Some(PowerState {
                 percent_remaining: power,
@@ -253,6 +305,102 @@ mod tests {
         assert_eq!(list[3].why, "Battery 20%: returning to base only");
         // 0.01° of latitude at 20 m/s.
         assert_eq!(list[0].eta_s, 56);
+    }
+
+    fn armed(mut e: Entity, load: &[(&str, u32, bool)], expendable: bool) -> Entity {
+        e.supplies = Some(Supplies {
+            munitions: load
+                .iter()
+                .map(|(name, quantity, one_way)| Munition {
+                    id: name.to_lowercase(),
+                    name: (*name).into(),
+                    quantity: *quantity,
+                    capacity: 1,
+                    per_engage: 1,
+                    one_way: *one_way,
+                    ..Default::default()
+                })
+                .collect(),
+            rearm_until: None,
+        });
+        e.task_catalog.as_mut().unwrap().expendable = expendable;
+        e
+    }
+
+    #[test]
+    fn engage_fires_what_it_has_the_airframe_last_and_offers_the_cheap_first() {
+        let hostile = track(false, Disposition::Hostile);
+        let quad = armed(
+            asset("quad", 0.02, true, LOOK, 90.0),
+            &[("Drop", 0, false), ("One-way", 1, true)],
+            true,
+        );
+        let wing = armed(
+            asset("wing", 0.01, true, LOOK, 90.0),
+            &[("Guided 20 kg", 1, false)],
+            false,
+        );
+        let empty = armed(
+            asset("empty", 0.0, true, LOOK, 90.0),
+            &[("Rounds", 0, false)],
+            false,
+        );
+        // Says nothing of what it carries: not judged on it.
+        let other = asset("other", 0.03, true, LOOK, 90.0);
+        assert_eq!(
+            munition_for(&quad).map(|m| m.name.as_str()),
+            Some("One-way")
+        );
+        assert_eq!(
+            why_not(&empty, TaskType::Engage, Target::Track(&hostile)).as_deref(),
+            Some("No munitions")
+        );
+        assert_eq!(
+            why_not(&empty, TaskType::Investigate, Target::Track(&hostile)),
+            None
+        );
+        let list = candidates(
+            [&wing, &quad, &empty, &other],
+            TaskType::Engage,
+            Target::Track(&hostile),
+            |_| false,
+        );
+        let ids: Vec<&str> = list.iter().map(|c| c.asset_id.as_str()).collect();
+        assert_eq!(ids, ["quad", "wing", "other", "empty"]);
+        assert!(list[0].one_way);
+        assert_eq!(list[0].munition, "One-way");
+        assert_eq!(
+            (list[1].munition.as_str(), list[1].one_way),
+            ("Guided 20 kg", false)
+        );
+        // Investigating isn't a risk: nearest first, whoever is cheap.
+        let look = candidates(
+            [&wing, &quad],
+            TaskType::Investigate,
+            Target::Track(&hostile),
+            |_| false,
+        );
+        assert_eq!(look[0].asset_id, "wing");
+        assert!(look[0].munition.is_empty());
+    }
+
+    #[test]
+    fn being_turned_round_it_takes_only_hold_or_home() {
+        let mut a = asset("a", 0.0, true, LOOK, 90.0);
+        let later = now_ms() + 60_000;
+        a.supplies = Some(Supplies {
+            rearm_until: Some(prost_types::Timestamp {
+                seconds: later / 1000,
+                nanos: 0,
+            }),
+            ..Default::default()
+        });
+        let hostile = track(false, Disposition::Hostile);
+        assert_eq!(
+            why_not(&a, TaskType::Investigate, Target::Track(&hostile)).as_deref(),
+            Some("Rearming")
+        );
+        assert_eq!(why_not(&a, TaskType::ReturnToBase, Target::None), None);
     }
 
     #[test]

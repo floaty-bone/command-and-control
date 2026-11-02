@@ -199,7 +199,7 @@ export function trackMenu(track: Track, capable: TrackCapable, tracks: Track[], 
     if (!capable[s.type].length) continue
     const choices = capable[s.type].map((c) => ({
       label: c.callsign,
-      meta: `${(c.distanceM / 1000).toFixed(1)} km`,
+      meta: [c.munition, `${(c.distanceM / 1000).toFixed(1)} km`].filter(Boolean).join(' · '),
       onSelect: () => a.orderOnTrack(s.type, c.assetId, track.id),
     }))
     // Only one could go: no list to choose from, so the row is the order.
