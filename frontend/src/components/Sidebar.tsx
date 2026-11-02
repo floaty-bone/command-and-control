@@ -8,7 +8,7 @@ import type { Track } from '../data/tracks'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
-import { MODES, type AgentState } from '../lib/useAgent'
+import { modesFor, shownMode, type AgentState } from '../lib/useAgent'
 import AgentPanel from './AgentPanel'
 import Select from './Select'
 import AlertPanel from './AlertPanel'
@@ -155,16 +155,25 @@ export default function Sidebar({
             {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. The
                 agent's panel says which model serves the node instead. */}
             {tab === 'agent' ? (
-              <span className="sidebar__count">{agent.presence?.up ? agent.presence.model : 'None'}</span>
+              <span className="sidebar__count" title={agent.presence?.up ? agent.presence.qualification : undefined}>
+                {agent.presence?.up ? agent.presence.model : 'None'}
+              </span>
             ) : (
               <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
             )}
-            {tab === 'agent' && agent.presence?.up && (
+            {/* What its model is qualified for bounds the modes: one that only looks has none, one that
+                proposes only Ask each, which is said rather than offered. */}
+            {tab === 'agent' && agent.presence?.up && modesFor(agent.presence).length < 2 && (
+              <span className="sidebar__count" title={agent.presence.qualification}>
+                {modesFor(agent.presence)[0]?.label ?? 'Looks only'}
+              </span>
+            )}
+            {tab === 'agent' && agent.presence?.up && modesFor(agent.presence).length > 1 && (
               <Select
                 className="agent-mode"
                 title="What the agent may do without asking, in the jobs you start"
-                value={String(agent.mode)}
-                options={MODES}
+                value={String(shownMode(agent.presence, agent.mode))}
+                options={modesFor(agent.presence)}
                 onChange={(m) => agent.setMode(Number(m))}
               />
             )}

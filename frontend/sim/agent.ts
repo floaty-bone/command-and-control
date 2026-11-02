@@ -150,7 +150,7 @@ async function main() {
 
   const build = spawnSync('cargo', ['build', '-q', '-j', '2', '-p', 'c2-agent', '--manifest-path', '../node/Cargo.toml'], { stdio: 'inherit', shell: true })
   if (!process.env.C2_AGENT_BIN && build.status !== 0) throw new Error('c2-agent did not build')
-  const start = () => spawn(BIN, ['--node', URL, '--model', `script:${script}`, '--jobs', join(dir, 'jobs')], { stdio: 'inherit' })
+  const start = () => spawn(BIN, ['--node', URL, '--model', `script:${script}`, '--jobs', join(dir, 'jobs'), '--qualify'], { stdio: 'inherit' })
   let agent = start()
   try {
     await until('the agent serving the node', 20_000, () => up)

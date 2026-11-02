@@ -327,6 +327,20 @@ export declare type Hello = Message<"c2.v1alpha.Hello"> & {
    * @generated from field: string model = 3;
    */
   model: string;
+
+  /**
+   * For an agent: what its model is qualified to do (AGENT_PLAN step 6). Unset is AGENT_AUTHORITY_LOOK.
+   *
+   * @generated from field: c2.v1alpha.AgentAuthority authority = 4;
+   */
+  authority: AgentAuthority;
+
+  /**
+   * For an agent: its qualification in one line, "Qualified 2026-11-02: 11 of 13", or why it has none.
+   *
+   * @generated from field: string qualification = 5;
+   */
+  qualification: string;
 };
 
 /**
@@ -1457,6 +1471,16 @@ export declare type AgentPresence = Message<"c2.v1alpha.AgentPresence"> & {
    * @generated from field: string model = 2;
    */
   model: string;
+
+  /**
+   * @generated from field: c2.v1alpha.AgentAuthority authority = 3;
+   */
+  authority: AgentAuthority;
+
+  /**
+   * @generated from field: string qualification = 4;
+   */
+  qualification: string;
 };
 
 /**
@@ -2057,4 +2081,43 @@ export enum AgentEventKind {
  * Describes the enum c2.v1alpha.AgentEventKind.
  */
 export declare const AgentEventKindSchema: GenEnum<AgentEventKind>;
+
+/**
+ * What an agent's model is qualified to do, from its score on the qualification scenarios (AGENT_PLAN step 6).
+ * Engage is on none of them.
+ *
+ * @generated from enum c2.v1alpha.AgentAuthority
+ */
+export enum AgentAuthority {
+  /**
+   * @generated from enum value: AGENT_AUTHORITY_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The looking tools only: every change refused.
+   *
+   * @generated from enum value: AGENT_AUTHORITY_LOOK = 1;
+   */
+  LOOK = 1,
+
+  /**
+   * Changes, each put to the operator: every job's mode is AGENT_MODE_EACH.
+   *
+   * @generated from enum value: AGENT_AUTHORITY_PROPOSE = 2;
+   */
+  PROPOSE = 2,
+
+  /**
+   * Every mode: orders within limits the operator approved go on its own.
+   *
+   * @generated from enum value: AGENT_AUTHORITY_ACT = 3;
+   */
+  ACT = 3,
+}
+
+/**
+ * Describes the enum c2.v1alpha.AgentAuthority.
+ */
+export declare const AgentAuthoritySchema: GenEnum<AgentAuthority>;
 

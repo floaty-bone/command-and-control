@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ClientMessage } from '../gen/c2/v1alpha/api_pb'
 import {
+  AgentAuthority,
   AgentEventKind,
   AgentJobState,
   AgentMode,
@@ -71,6 +72,17 @@ export const MODES = [
   { value: String(AgentMode.PLAN), label: 'Plan' },
   { value: String(AgentMode.OWN), label: 'On its own' },
 ]
+
+/**
+ * The modes the agent's qualification allows (AGENT_PLAN step 6): every one for a model qualified to act,
+ * only Ask each for one qualified to propose, none for one that only looks.
+ */
+export const modesFor = (presence: AgentPresence | null) =>
+  presence?.authority === AgentAuthority.ACT ? MODES : presence?.authority === AgentAuthority.PROPOSE ? MODES.slice(0, 1) : []
+
+/** The mode shown for a job or an ask: below acting, every change is put to the operator. */
+export const shownMode = (presence: AgentPresence | null, mode: AgentMode) =>
+  presence?.authority === AgentAuthority.ACT ? mode : AgentMode.EACH
 
 const savedMode = () => {
   try {

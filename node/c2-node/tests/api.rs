@@ -12,8 +12,8 @@ use c2_node::pb::{
     server_message::Body as Down, task_spec,
 };
 use c2_node::pb::{
-    AgentAsk, AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentReport, Entity,
-    Provenance,
+    AgentAsk, AgentAuthority, AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs,
+    AgentMode, AgentReport, Entity, Provenance,
 };
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
@@ -38,6 +38,20 @@ struct Client {
 
 impl Client {
     async fn connect(addr: SocketAddr, role: ClientRole, name: &str) -> Client {
+        // An agent qualified to act, unless a test says otherwise.
+        let authority = match role {
+            ClientRole::Agent => AgentAuthority::Act,
+            _ => AgentAuthority::Unspecified,
+        };
+        Client::connect_as(addr, role, name, authority).await
+    }
+
+    async fn connect_as(
+        addr: SocketAddr,
+        role: ClientRole,
+        name: &str,
+        authority: AgentAuthority,
+    ) -> Client {
         let (ws, _) = connect_async(format!("ws://{addr}/api")).await.unwrap();
         let mut c = Client {
             ws,
@@ -55,6 +69,8 @@ impl Client {
                 } else {
                     String::new()
                 },
+                authority: authority as i32,
+                qualification: String::new(),
             }),
         )
         .await;
@@ -545,7 +561,7 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
         body: Some(Body::Hello(Hello {
             role: ClientRole::Agent as i32,
             name: "agent-2".into(),
-            model: String::new(),
+            ..Default::default()
         })),
         on_behalf_of: String::new(),
     };
@@ -743,4 +759,79 @@ async fn an_askers_jobs_reach_only_them_and_wait_for_a_client_that_comes_later()
         .await
         .unwrap_err();
     assert_eq!(refused, "No agent serves this node");
+}
+
+#[tokio::test]
+async fn an_agent_is_held_to_what_its_model_is_qualified_for() {
+    let addr = start().await;
+    let ask = |mode: AgentMode| {
+        Body::AgentAsk(AgentAsk {
+            conversation_id: String::new(),
+            text: "hello".into(),
+            mode: mode as i32,
+        })
+    };
+    let zone = || {
+        publish(Entity {
+            no_expiry: true,
+            ..entity("z-1", Template::Geo, "NO-FLY")
+        })
+    };
+
+    // Unqualified, it may only look: operators hear so, and its changes are refused.
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    op.subscribe(Subscribe::default()).await;
+    assert!(matches!(next_agent(&mut op).await, Down::AgentPresence(p) if !p.up));
+    let mut agent = Client::connect_as(
+        addr,
+        ClientRole::Agent,
+        "agent",
+        AgentAuthority::Unspecified,
+    )
+    .await;
+    agent.subscribe(Subscribe::default()).await;
+    assert!(matches!(next_agent(&mut op).await,
+        Down::AgentPresence(p) if p.up && p.authority() == AgentAuthority::Look));
+    agent.acting_for = "test/browser".into();
+    assert_eq!(
+        agent.request(zone()).await.unwrap_err(),
+        "This agent may only look"
+    );
+    drop(agent);
+    assert!(matches!(next_agent(&mut op).await, Down::AgentPresence(p) if !p.up));
+
+    // Qualified to propose: it may change things, but every ask reaches it as Ask each.
+    let mut agent =
+        Client::connect_as(addr, ClientRole::Agent, "agent", AgentAuthority::Propose).await;
+    agent.subscribe(Subscribe::default()).await;
+    assert!(matches!(next_agent(&mut op).await,
+        Down::AgentPresence(p) if p.authority() == AgentAuthority::Propose));
+    op.request(ask(AgentMode::Own)).await.unwrap();
+    loop {
+        if let Down::AgentRequest(r) = next_agent(&mut agent).await {
+            assert_eq!(r.mode(), AgentMode::Each);
+            break;
+        }
+    }
+    agent.acting_for = "test/browser".into();
+    agent.request(zone()).await.unwrap();
+    drop(agent);
+    // Past the echo of its ask.
+    loop {
+        if let Down::AgentPresence(p) = next_agent(&mut op).await {
+            assert!(!p.up);
+            break;
+        }
+    }
+
+    // Qualified to act: the operator's mode goes through as they picked it.
+    let mut agent = Client::connect(addr, ClientRole::Agent, "agent").await;
+    agent.subscribe(Subscribe::default()).await;
+    op.request(ask(AgentMode::Own)).await.unwrap();
+    loop {
+        if let Down::AgentRequest(r) = next_agent(&mut agent).await {
+            assert_eq!(r.mode(), AgentMode::Own);
+            break;
+        }
+    }
 }

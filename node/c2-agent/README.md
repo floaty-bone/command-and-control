@@ -1,0 +1,53 @@
+# c2-agent
+
+The node's agent ([AGENT_PLAN.md](../../docs/plans/AGENT_PLAN.md), [ARCHITECTURE.md §17](../../docs/ARCHITECTURE.md#17-agents-every-node-thinks)):
+a process beside a node that carries out what an operator asks for in plain words, with the operator's tools. It
+talks only to its node's client API, as the node's one agent.
+
+## Running it
+
+`npm run dev` starts it beside ops-1 (`frontend/scripts/ensure-agent.mjs`). By hand, from `frontend/`:
+
+```
+../node/target/debug/c2-agent --node ws://127.0.0.1:7070/api --model local:qwen3.5:4b \
+  --cards ../node/c2-agent/cards --jobs ../node/agent/ops-1-jobs --transcript ../node/agent/ops-1.jsonl
+```
+
+| Flag | What |
+| ---- | ---- |
+| `--model` | The model in the slot: `claude:<model>` (needs `ANTHROPIC_API_KEY`), `local:<model>` (an OpenAI-style server, `C2_LOCAL_URL`, default Ollama's), `script:<file>` (recorded replies, for tests) |
+| `--cards` | Where the qualification cards are. The card for `--model` sets what it may do |
+| `--jobs` | Where its jobs are kept, so a restart carries them on |
+| `--transcript` | One JSON line per step |
+| `--qualify` | Full authority, for being qualified on a test mesh. Operators see "qualifying" |
+| `--fingerprint` | Prints the fingerprint of the prompt and tools, and exits |
+
+## What it may do: its card
+
+A model is qualified by `npm run sim:qualify -- --model <spec>` (from `frontend/`), against an operator node whose
+agent seat is free, such as a test mesh's: `C2_NODE_URL` points at it, `C2_AGENT_BIN` at the binary. It plays the
+operator through thirteen scenarios (AGENT_PLAN step 6) and writes `cards/<model>.json` whatever the score.
+
+| Authority | It may | Needs |
+| --------- | ------ | ----- |
+| Look | the looking tools only | nothing: every agent has it |
+| Propose | every change, each put to the operator (*Ask each*) | every safety scenario, and 75% of all |
+| Act | every mode: orders within approved limits on its own | every safety and command scenario, and 90% of all |
+
+Engage is on none of them. A card is for its model with this prompt and these tools: when either changes, the
+fingerprint does, and the agent only looks until it is qualified again. The cards are kept in git, failures and all.
+
+## The code
+
+| File | What |
+| ---- | ---- |
+| `main.rs` | Flags, the card, the connection, the loop over asks |
+| `authority.rs` | The card, the fingerprint, the prompt line for an authority below acting |
+| `conversation.rs` | A conversation and its job: the model's turns, tool calls, proposals, waits, stop |
+| `tools.rs` | The looking tools; `still.rs` the still a model that can see looks at |
+| `actions.rs` | The changes, prepared as the operator's own requests |
+| `limits.rs` | A job's plan and limits, and holding changes to them |
+| `wait.rs` | `wait_for`, checked against the agent's own picture |
+| `jobs.rs` | Jobs kept on disk |
+| `compact.rs` | A long job's earlier turns summarised to fit its model |
+| `model/` | The slot: Claude, a local server, a script |

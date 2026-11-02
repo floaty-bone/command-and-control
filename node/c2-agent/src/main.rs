@@ -3,6 +3,7 @@
 //! and carries out what operators ask for in plain words, with the model in its slot.
 
 mod actions;
+mod authority;
 mod compact;
 mod conversation;
 mod jobs;
@@ -11,6 +12,7 @@ mod link;
 mod model;
 mod picture;
 mod prompt;
+mod still;
 mod tools;
 mod wait;
 
@@ -35,12 +37,28 @@ struct Args {
     /// last as long as the process.
     #[arg(long)]
     jobs: Option<std::path::PathBuf>,
+    /// Where the qualification cards are: the card for this model says what it may do. No card, and
+    /// it only looks.
+    #[arg(long)]
+    cards: Option<std::path::PathBuf>,
+    /// Serve with full authority, to be qualified: for `npm run sim:qualify` on a test mesh, never
+    /// for operators. Operators see "qualifying" after the model's name.
+    #[arg(long)]
+    qualify: bool,
+    /// Print the fingerprint of the prompt and tools a card is made for, and exit.
+    #[arg(long)]
+    fingerprint: bool,
 }
 
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
+    let fingerprint = authority::fingerprint(prompt::SYSTEM, &conversation::all_tools());
+    if args.fingerprint {
+        println!("{fingerprint}");
+        return;
+    }
     let model = match model::Model::from_spec(&args.model) {
         Ok(m) => m,
         Err(why) => {
@@ -48,13 +66,26 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    let (link, mut asks) = match link::Link::connect(&args.node, &model.label()).await {
-        Ok(l) => l,
-        Err(why) => {
-            eprintln!("c2-agent: {why}");
-            std::process::exit(1);
-        }
+    let (authority, qualification) = if args.qualify {
+        (
+            c2_node::pb::AgentAuthority::Act,
+            "Being qualified: full authority".to_string(),
+        )
+    } else {
+        authority::from_cards(args.cards.as_deref(), &args.model, &fingerprint)
     };
+    let label = match args.qualify {
+        true => format!("{} · qualifying", model.label()),
+        false => model.label(),
+    };
+    let (link, mut asks) =
+        match link::Link::connect(&args.node, &label, authority, &qualification).await {
+            Ok(l) => l,
+            Err(why) => {
+                eprintln!("c2-agent: {why}");
+                std::process::exit(1);
+            }
+        };
     let transcript = args.transcript.as_ref().and_then(|p| {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -65,9 +96,12 @@ async fn main() {
             .open(p)
             .ok()
     });
-    tracing::info!(node = %args.node, model = %model.label(), "agent serving");
+    let sees = model.sees().await;
+    tracing::info!(node = %args.node, model = %label, ?authority, %qualification, sees, "agent serving");
     let store = jobs::Store::new(args.jobs);
-    let agent = Arc::new(conversation::Agent::new(link, model, store, transcript));
+    let agent = Arc::new(conversation::Agent::new(
+        link, model, store, transcript, authority, sees,
+    ));
     agent.resume();
     while let Some(inbound) = asks.recv().await {
         let agent = agent.clone();

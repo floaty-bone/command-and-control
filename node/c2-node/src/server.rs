@@ -352,7 +352,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
     tracing::info!(name = %owner, ?role, "client connected");
     // One agent a node: a second is told why and turned away.
     if role == ClientRole::Agent
-        && let Err(why) = node.seat_agent(&owner, &hello.model)
+        && let Err(why) = node.seat_agent(&owner, &hello)
     {
         let _ = socket.send(encode(reject("", &why))).await;
         tracing::warn!(name = %owner, %why, "agent turned away");

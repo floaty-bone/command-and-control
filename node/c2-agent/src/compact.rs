@@ -13,6 +13,8 @@ use crate::picture::{Picture, is_live, spec_text};
 
 /// What the agent estimates a token is, in characters: on the safe side for English and JSON.
 const CHARS_PER_TOKEN: f64 = 3.5;
+/// A picture, counted as about 1,600 tokens.
+const IMAGE_CHARS: usize = 5_600;
 /// Past this share of the budget, a job compacts...
 const COMPACT_AT: f64 = 0.7;
 /// ...to about this share of it, the prompt and tools included, so it runs a while before the next.
@@ -44,6 +46,7 @@ fn tokens(t: &Turn) -> usize {
             Block::Text(x) => x.len(),
             Block::Call { name, input, .. } => name.len() + input.to_string().len(),
             Block::Result { content, .. } => content.len(),
+            Block::Image { .. } => IMAGE_CHARS,
         })
         .sum();
     (chars as f64 / CHARS_PER_TOKEN).ceil() as usize + 4

@@ -31,6 +31,13 @@ pub enum Block {
         content: String,
         is_error: bool,
     },
+    /// A picture a tool fetched, after its answer, for a model that can see (`look_at_still`).
+    Image {
+        /// "image/jpeg", "image/png" or "image/webp".
+        media_type: String,
+        /// The bytes, in base64.
+        data: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -104,6 +111,15 @@ impl Model {
             Model::Claude(c) => c.model.clone(),
             Model::Local(l) => format!("{} (local)", l.model),
             Model::Script(_) => "script".into(),
+        }
+    }
+
+    /// Whether the model can see pictures, so is offered `look_at_still`.
+    pub async fn sees(&self) -> bool {
+        match self {
+            Model::Claude(_) => true,
+            Model::Local(l) => l.sees().await,
+            Model::Script(_) => false,
         }
     }
 

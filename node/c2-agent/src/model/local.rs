@@ -75,11 +75,25 @@ impl Local {
             "reasoning_effort": if self.think { "medium" } else { "none" },
             "stream": false,
         });
-        let v = self.post(&body).await?;
+        let v = self.post(&self.path, &body).await?;
         reply(&v)
     }
 
-    async fn post(&self, body: &Value) -> Result<Value, String> {
+    /// Whether the model can see pictures: Ollama lists `vision` in its capabilities. Another server,
+    /// or no answer, is taken as no.
+    pub async fn sees(&self) -> bool {
+        let root = self.path.trim_end_matches("/chat/completions");
+        let root = root.strip_suffix("/v1").unwrap_or(root);
+        let show = format!("{root}/api/show");
+        match self.post(&show, &json!({"model": self.model})).await {
+            Ok(v) => v["capabilities"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|x| x == "vision")),
+            Err(_) => false,
+        }
+    }
+
+    async fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
         let tcp = TcpStream::connect((self.host.as_str(), self.port))
             .await
             .map_err(|e| {
@@ -96,7 +110,7 @@ impl Local {
         });
         let request = hyper::Request::builder()
             .method(Method::POST)
-            .uri(&self.path)
+            .uri(path)
             .header(HOST, format!("{}:{}", self.host, self.port))
             .header(CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body.to_string())))
@@ -169,6 +183,10 @@ fn wire(t: &Turn) -> Vec<Value> {
                 };
                 json!({"role": "tool", "tool_call_id": id, "content": content})
             }
+            Block::Image { media_type, data } => json!({"role": "user", "content": [{
+                "type": "image_url",
+                "image_url": {"url": format!("data:{media_type};base64,{data}")},
+            }]}),
             Block::Call { .. } => json!({"role": "user", "content": ""}),
         })
         .collect()

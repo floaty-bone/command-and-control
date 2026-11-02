@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Roadmap item 9, the agent ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)), steps 1–5 done: the node judges orders, `c2-agent` answers from the picture and makes any change an operator can (never Engage), and carries an outcome through over time: it waits on the picture without using its model, keeps its jobs on disk so a restart carries them on, stands down for an asset a person takes over, and asks when it reaches a choice it wasn't given. Each job runs under a plan and limits the operator approved, which the agent program enforces, in a mode the operator picks (ask each, plan, on its own), and one control stops it, its orders kept or stopped. Proposals are drawn on the map before they are decided, and Reject says why; the operator edits a job's limits in place, and On its own acts only within approved ones; a long job is compacted to fit its model. Next: step 6, qualifying models. Roadmap item 9, the agent, is planned ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)): the operator asks for an outcome in plain words and an agent beside the node carries it out with the operator's tools, plans approved, Engage never its own; the first piece of every node thinking for itself ([ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks)). Before it, roadmap item 8, missions, was done ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)): orders wait for the link, every order keeps who did what, assets work in teams any operator can make and change, a team takes one order split between its members, an order can be given for later, and rules on zones send an asset to investigate what comes in. Item 7, the workspace, is also under way ([WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md)): steps 1–2 put every list in a sortable table, in the VS Code / Adobe look. Before it, item 6, media, was done ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md), [media/README.md](../media/README.md)): stills on tracks, kept in the node's object store by their SHA-256 and fetched from peers on demand; live video from every camera asset over WebRTC from MediaMTX, which `npm run dev` fetches and starts; the stream's status following the asset's link. Both use placeholders (ffmpeg) where a real camera plugs in; a camera is configuration, not code. Next on the roadmap is item 8, missions ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)); we won't be connecting to Lattice. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
+**Now:** Roadmap item 9, the agent, is done ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)): the operator asks for an outcome in plain words and `c2-agent`, beside the node, carries it out with the operator's tools, Engage never its own ([ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks)). The node judges orders; the agent answers from the picture, proposes changes drawn on the map before they are decided, carries a job through over time (waiting without its model, kept on disk across a restart, standing down where a person takes over, asking when it reaches a choice it wasn't given), under a plan and limits the operator approved, in the mode they pick. What it may do comes from its model's qualification card: `npm run sim:qualify` puts a model through thirteen scenarios and the score gives it Look, Propose or Act; Qwen3.5 4B scored 11 of 13 and only looks, having failed a safety scenario. Next: items 10 and 11 below, each planned in full before it is built. Before it, roadmap item 8, missions, was done ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)): orders wait for the link, every order keeps who did what, assets work in teams any operator can make and change, a team takes one order split between its members, an order can be given for later, and rules on zones send an asset to investigate what comes in. Item 7, the workspace, is also under way ([WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md)): steps 1–2 put every list in a sortable table, in the VS Code / Adobe look. Before it, item 6, media, was done ([MEDIA_PLAN.md](./plans/MEDIA_PLAN.md), [media/README.md](../media/README.md)): stills on tracks, kept in the node's object store by their SHA-256 and fetched from peers on demand; live video from every camera asset over WebRTC from MediaMTX, which `npm run dev` fetches and starts; the stream's status following the asset's link. Both use placeholders (ffmpeg) where a real camera plugs in; a camera is configuration, not code. Next on the roadmap is item 8, missions ([MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md)); we won't be connecting to Lattice. Before it, item 5 was done: operators flag tracks as threats or high-value targets, see who made each decision, merge the duplicate tracks the separately fused air and ground pictures produce (with likely ones suggested) and split them again, and search the asset, track and zone lists. Before it, firmware per vehicle was done ([FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md), [firmware/README.md](../firmware/README.md)): shared code once (`core/`, `controllers/`), one folder per vehicle (`quadcopter`, BRAVO-2; `helicopter`, electric single-rotor; `delta-vtol`, a turbofan VTOL delta wing) with its envelope, model and controller size, and one per board. The board for all three is the STM32H743VIT; each vehicle's dummy is sized as a typical MPC for its kind (estimated 0.6, 3.0 and 3.6 ms a step on the H743). Every vehicle flies a dummy MPC with the real solver's cost for now; each reports its controller ten times a second and says which firmware it is, the node logs the reports (`plot.py` draws them) and refuses another vehicle's firmware, and `budget-<vehicle>` estimates the cost on candidate chips. Before it, node core phase 7 (hardware) steps 1–6 are done: the wire contract, the firmware on this PC (`mcu-sitl`) with its own MPC and contingencies, BRAVO-2 flown by it, and the contingency drill (`npm run sim:contingency`). Phase 7 step 7, the same on the STM32, compiles for the STM32H743VIT board and its suites pass under QEMU; running it on the chip waits for the board.
 
 ### Running it
 
@@ -89,13 +89,51 @@ it, delete `node/pki` and the nodes' databases.
 | 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 3/6 (step 3 dropped) |
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
-| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | 🟡 5/6 |
+| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | ✅ Done (6/6) |
+| 10 | An agent with any node: optional, shipped and run by the node | to write | Proposed |
+| 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | to write | Proposed |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
 
 ---
 
-## Item 9 — The agent
+## Item 11 — The sensor picture (proposed)
+
+What the sensors know, shown as they know it: how sure a position is, what each asset carries, how far it reaches,
+the emitters heard but not seen, and the points a sensor marks. Closes benchmark gaps E5, E6, E14, E17 and E18.
+The steps below are the outline; the item's plan designs each one before any is built.
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Location uncertainty: each track carries an error ellipse from its sensor, growing with age and shrinking with hits; drawn on the map, and suggested merges use the overlap | | |
+| 2 | Fuel and munitions: a supplies component (fuel, munitions by type); Engage spends them, `who_can` and the catalog leave out an asset that has none, and running low is an alert | | |
+| 3 | Range rings: an asset's sensor, weapon and remaining-endurance reach, and a hostile track's known threat range, as rings on the map, shown for the selected one | | |
+| 4 | Signals of interest: simulated emitters, an RF sensor on some assets, and each detection a line of bearing from the asset, with its frequency and strength | | |
+| 5 | Fixes from bearings: two or more lines crossing make a located signal, with its ellipse from step 1, that can become a track | | |
+| 6 | Points of interest: a sensor or an operator marks a point (seen, not yet a track); it can be investigated, made a track or dismissed | | |
+
+## Item 10 — An agent with any node (proposed)
+
+The vision ([ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks)) is that every node can think for
+itself. Today the compute on a vehicle is only just short of running a capable model; in months to years it will
+be, and an agent on every node will be the obvious choice. Until then the agent is **optional, never integral**: a
+node runs the same with or without one, and nothing in the mesh assumes another node has one. Turning it on, once
+the hardware allows, is a flag and a qualified model, not new work. When a node has one, the agent **goes with the node**: built and shipped with it, started,
+supervised and stopped by it, not by a separate script. The steps below are the outline; the item's plan designs
+each one before any is built.
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | The node runs its agent: `c2-node --agent <model>` starts `c2-agent` beside it, restarts it if it stops, stops it with the node; one build ships both. No flag, no agent, nothing else changes (`ensure-agent.mjs` goes) | | |
+| 2 | Every node's agent seen on the mesh: which nodes have one, its model, its authority from its card, what it is doing; the agent panel can talk to any node's agent the operator may reach | | |
+| 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | | |
+| 4 | Jobs handed down: the operator (or the operator's agent) gives an asset's agent a job with its limits; the job and limits travel with it, so the asset's agent holds them even with no operator to ask | | |
+| 5 | Through the link loss: cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports what it did when the link comes back; a node without an agent waits as today | | |
+| 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | | |
+
+---
+
+## Item 9 — The agent ✅
 
 The operator asks for an outcome in plain words; `c2-agent`, a process beside the node, carries it out with the
 operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks).
@@ -107,7 +145,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | 3 | Orders, approved as a plan | ✅ change by change, previewed on the map | `72ba7a8`, `6b60761` |
 | 4 | Outcomes over time | ✅ | `13230b7`, `d8ec510` |
 | 5 | Mission command | ✅ | `06ddeba`, `687d240` |
-| 6 | Qualifying models | | |
+| 6 | Qualifying models | ✅ Qwen3.5 4B: 11 of 13, Look | |
 
 ---
 
@@ -124,6 +162,19 @@ Tasking for real operations: orders that wait for the link, who did what, teams,
 | 4 | Orders to a team | ✅ | `2d34900` |
 | 5 | Orders for later | ✅ | `90b138e`, `78dc0a3`, `4c20cbd` |
 | 6 | Rules: the picture gives routine orders | ✅ | `6eea52e`, `9bfe231` |
+
+Teams in the asset list: right-click the space under the rows for New Team; drag an asset onto a team (or any of
+its members) to put it in, or onto the assets in no team (or the space under the list) to take it out. The team
+that would take it is lit as it is dragged.
+
+Removing a team or a zone: Delete (or Backspace) on the selected one, the right-click menu, or the panel's trash
+tool. Each asks once in a small popover where it was asked for, saying what goes with it (a team's members back
+to the list, its running order kept by each member, rules that named it falling back to the nearest; a zone's
+alerts and rules); Enter confirms, Esc keeps it. An empty team nothing names goes at once.
+
+Renaming and members: a team's or zone's name is changed where it is read, in the right panel's header, or in its
+row in the list (F2, or the menu's Rename…). A team's panel lists its members with a faded Add asset row under
+them; an asset can also be dragged from the list onto Members.
 
 ---
 
@@ -179,19 +230,6 @@ Overview and Telemetry. Overview adds link bars to Last heard and small trends t
 charts altitude, speed and power over the last ten minutes, with a heading dial, climb, endurance, use rate,
 how often it reports, its autopilot and its sensor's range. The history is recorded in the browser from the
 live picture (`lib/useTelemetry.ts`), so it starts when the page opens: the gateway keeps positions only.
-
-Teams in the asset list: right-click the space under the rows for New Team; drag an asset onto a team (or any of
-its members) to put it in, or onto the assets in no team (or the space under the list) to take it out. The team
-that would take it is lit as it is dragged.
-
-Removing a team or a zone: Delete (or Backspace) on the selected one, the right-click menu, or the panel's trash
-tool. Each asks once in a small popover where it was asked for, saying what goes with it (a team's members back
-to the list, its running order kept by each member, rules that named it falling back to the nearest; a zone's
-alerts and rules); Enter confirms, Esc keeps it. An empty team nothing names goes at once.
-
-Renaming and members: a team's or zone's name is changed where it is read, in the right panel's header, or in its
-row in the list (F2, or the menu's Rename…). A team's panel lists its members with a faded Add asset row under
-them; an asset can also be dragged from the list onto Members.
 
 ---
 

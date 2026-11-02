@@ -19,6 +19,7 @@
     "sim:rule": "rolldown sim/rule.ts --format esm --platform node --file node_modules/.cache/rule.mjs --log-level warn && node node_modules/.cache/rule.mjs",
     "sim:team": "rolldown sim/team.ts --format esm --platform node --file node_modules/.cache/team.mjs --log-level warn && node node_modules/.cache/team.mjs",
     "sim:agent": "rolldown sim/agent.ts --format esm --platform node --file node_modules/.cache/agent.mjs --log-level warn && node node_modules/.cache/agent.mjs",
+    "sim:qualify": "rolldown sim/qualify.ts --format esm --platform node --file node_modules/.cache/qualify.mjs --log-level warn && node node_modules/.cache/qualify.mjs",
     "sim:ask": "rolldown sim/ask.ts --format esm --platform node --file node_modules/.cache/ask.mjs --log-level warn && node node_modules/.cache/ask.mjs",
     "sim:partition": "rolldown sim/partition.ts --format esm --platform node --file node_modules/.cache/partition.mjs --log-level warn && node node_modules/.cache/partition.mjs",
     "revoke": "rolldown sim/revoke.ts --format esm --platform node --file node_modules/.cache/revoke.mjs --log-level warn && node node_modules/.cache/revoke.mjs",

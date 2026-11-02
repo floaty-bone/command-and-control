@@ -488,7 +488,11 @@ gives it the tools its role allows; it talks to the node only through the client
 **The model sits in a slot,** as the MPC does in the firmware: a cloud model now, a local one when it qualifies.
 Each vehicle's model is sized to its power budget the way its controller is sized to its chip. A small quadcopter
 may carry a tiny model or none and rely on its team's lead; a delta wing or helicopter can carry a capable one.
-Qualification scenarios score a model, and the score sets what it may do.
+Qualification scenarios score a model, and the score sets what it may do: look, propose (every change put to
+the operator) or act (orders within approved limits on its own). The card is for that model with that prompt and
+those tools, by their fingerprint; a model without a valid card only looks. The agent says its authority to its
+node, which refuses a looking agent's changes and holds a proposing one to asking each time
+([AGENT_PLAN step 6](./plans/AGENT_PLAN.md#step-6--qualifying-models)).
 
 **Never in the control loop.** A model is too slow, too variable and too hard to certify to fly a vehicle. The
 agent works at the mission layer: it chooses tasks, where to go and what to look at, and reads the scene. Its output

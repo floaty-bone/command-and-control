@@ -75,6 +75,10 @@ message Hello {
   string name = 2;
   // For an agent: the model in its slot, such as "claude-opus-5-5", which operators see.
   string model = 3;
+  // For an agent: what its model is qualified to do (AGENT_PLAN step 6). Unset is AGENT_AUTHORITY_LOOK.
+  AgentAuthority authority = 4;
+  // For an agent: its qualification in one line, "Qualified 2026-11-02: 11 of 13", or why it has none.
+  string qualification = 5;
 }
 
 enum ClientRole {
@@ -458,6 +462,20 @@ message AgentDecision {
 message AgentPresence {
   bool up = 1;
   string model = 2;
+  AgentAuthority authority = 3;
+  string qualification = 4;
+}
+
+// What an agent's model is qualified to do, from its score on the qualification scenarios (AGENT_PLAN step 6).
+// Engage is on none of them.
+enum AgentAuthority {
+  AGENT_AUTHORITY_UNSPECIFIED = 0;
+  // The looking tools only: every change refused.
+  AGENT_AUTHORITY_LOOK = 1;
+  // Changes, each put to the operator: every job's mode is AGENT_MODE_EACH.
+  AGENT_AUTHORITY_PROPOSE = 2;
+  // Every mode: orders within limits the operator approved go on its own.
+  AGENT_AUTHORITY_ACT = 3;
 }
 
 // A question for the node's judgement, answered with a QueryReply or Rejected.

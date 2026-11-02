@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use c2_node::pb::{
-    AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentLimits, AgentMode,
-    AgentRequest, AgentSteer, CancelTask, ClientMessage, Template, client_message::Body,
+    AgentAuthority, AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentLimits,
+    AgentMode, AgentRequest, AgentSteer, CancelTask, ClientMessage, Template, client_message::Body,
 };
 use prost::Message as _;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, oneshot};
@@ -23,7 +23,7 @@ use crate::link::Link;
 use crate::model::{Block, Model, Role, Stop, ToolSpec, Turn};
 use crate::picture::{Found, is_live, now_ms, spec_text, template};
 use crate::prompt::SYSTEM;
-use crate::{actions, compact, limits, tools, wait};
+use crate::{actions, authority, compact, limits, still, tools, wait};
 
 /// Model turns a job may take between waking and its next wait, question or answer.
 const MAX_TURNS: usize = 16;
@@ -42,6 +42,11 @@ pub struct Agent {
     pub link: Link,
     pub model: Model,
     pub tools: Vec<ToolSpec>,
+    /// What the model is qualified to do: Look offers it the looking tools only, Propose puts every
+    /// change to the operator.
+    authority: AgentAuthority,
+    /// The prompt, with a line saying the authority when it is below acting.
+    system: String,
     /// Each conversation and its job, by conversation id. One ask at a time in a conversation.
     jobs: Mutex<HashMap<String, Arc<AsyncMutex<Job>>>>,
     /// How each open job stands, for the operators' job lists: by conversation, with its asker.
@@ -69,13 +74,21 @@ enum Decided {
 }
 
 impl Agent {
-    pub fn new(link: Link, model: Model, store: Store, transcript: Option<std::fs::File>) -> Agent {
-        let tools: Vec<ToolSpec> = tools::specs()
+    pub fn new(
+        link: Link,
+        model: Model,
+        store: Store,
+        transcript: Option<std::fs::File>,
+        authority: AgentAuthority,
+        sees: bool,
+    ) -> Agent {
+        let tools: Vec<ToolSpec> = all_tools()
             .into_iter()
-            .chain(actions::specs())
-            .chain([limits::spec(), wait::spec(), ask_spec()])
+            .filter(|t| authority != AgentAuthority::Look || is_looking(t.name))
+            .filter(|t| sees || t.name != "look_at_still")
             .collect();
-        let fixed_chars = SYSTEM.len()
+        let system = format!("{SYSTEM}{}", authority::prompt_line(authority));
+        let fixed_chars = system.len()
             + tools
                 .iter()
                 .map(|t| t.name.len() + t.description.len() + t.schema.to_string().len())
@@ -92,6 +105,8 @@ impl Agent {
             fixed_chars,
             model,
             tools,
+            authority,
+            system,
             jobs: Mutex::default(),
             board: Mutex::default(),
             inbox: Mutex::default(),
@@ -176,6 +191,7 @@ impl Agent {
         }
         // A new ask is a new job: its own mode, and no plan, limits or stand-downs yet.
         let mode = match AgentMode::try_from(ask.mode) {
+            _ if self.authority != AgentAuthority::Act => AgentMode::Each as i32,
             Ok(AgentMode::Each | AgentMode::Own) => ask.mode,
             _ => AgentMode::Plan as i32,
         };
@@ -254,7 +270,10 @@ impl Agent {
                         .await;
                     self.publish(&asker).await;
                 }
-            } else if AgentMode::try_from(s.mode).is_ok_and(|m| m != AgentMode::Unspecified) {
+            } else if AgentMode::try_from(s.mode).is_ok_and(|m| {
+                m == AgentMode::Each
+                    || (m != AgentMode::Unspecified && self.authority == AgentAuthority::Act)
+            }) {
                 self.modes.lock().expect("modes").insert(id.clone(), s.mode);
                 let row = self
                     .board
@@ -354,8 +373,13 @@ impl Agent {
             // The last turn's calls not answered yet: answer them, one at a time, keeping each.
             let calls = pending(job);
             if !calls.is_empty() {
+                let mut pictures = Vec::new();
                 for (id, name, input) in calls {
-                    let (content, is_error) = self.call(job, &id, &name, &input).await;
+                    let (content, is_error) = if name == "look_at_still" {
+                        self.look(job, &name, &input, &mut pictures).await
+                    } else {
+                        self.call(job, &id, &name, &input).await
+                    };
                     job.results.push(Block::Result {
                         id,
                         content,
@@ -364,6 +388,8 @@ impl Agent {
                     self.save(job);
                 }
                 let mut results = std::mem::take(&mut job.results);
+                // A picture follows every answer, as the model's adapters want it.
+                results.extend(pictures);
                 self.take_limits(job).await;
                 results.extend(
                     std::mem::take(&mut job.notices)
@@ -380,7 +406,7 @@ impl Agent {
             }
             job.model_turns += 1;
             self.fit(job);
-            let reply = match self.model.turn(SYSTEM, &self.tools, &job.turns).await {
+            let reply = match self.model.turn(&self.system, &self.tools, &job.turns).await {
                 Ok(r) => r,
                 // Nothing from this turn joins the conversation; the ask can simply be made again.
                 Err(why) => return self.end(job, AgentEventKind::Failed, why).await,
@@ -424,6 +450,29 @@ impl Agent {
         }
     }
 
+    /// A still, for a model that can see: what it is told, the picture kept aside to follow the
+    /// answers.
+    async fn look(
+        &self,
+        job: &Job,
+        name: &str,
+        input: &serde_json::Value,
+        pictures: &mut Vec<Block>,
+    ) -> (String, bool) {
+        if !self.tools.iter().any(|t| t.name == name) {
+            return ("This model can't see pictures".into(), true);
+        }
+        self.say(job, AgentEventKind::Step, still::step_text(input), name)
+            .await;
+        match still::run(&self.link, input).await {
+            Ok((told, picture)) => {
+                pictures.push(picture);
+                (as_data(&told), false)
+            }
+            Err(why) => (why, true),
+        }
+    }
+
     /// One tool call, answered: what the model is told, and whether it counts as a failure.
     async fn call(
         &self,
@@ -432,6 +481,12 @@ impl Agent {
         name: &str,
         input: &serde_json::Value,
     ) -> (String, bool) {
+        if self.authority == AgentAuthority::Look && !is_looking(name) {
+            return (
+                "This agent may only look: its model isn't qualified to change anything.".into(),
+                true,
+            );
+        }
         match name {
             "wait_for" => self.wait(job, id, input).await,
             "ask_operator" => self.question(job, id, input).await,
@@ -1031,7 +1086,11 @@ impl Agent {
         self.publish(&job.asker).await;
     }
 
+    /// Below acting, every change is put to the operator, whatever mode a job was kept with.
     fn mode_of(&self, job: &Job) -> i32 {
+        if self.authority != AgentAuthority::Act {
+            return AgentMode::Each as i32;
+        }
         self.modes
             .lock()
             .expect("modes")
@@ -1161,6 +1220,20 @@ impl Agent {
         });
         let _ = writeln!(file.lock().expect("transcript"), "{line}");
     }
+}
+
+/// Every tool, in the order the fingerprint takes them: what a model is qualified with.
+pub fn all_tools() -> Vec<ToolSpec> {
+    tools::specs()
+        .into_iter()
+        .chain(actions::specs())
+        .chain([limits::spec(), wait::spec(), ask_spec(), still::spec()])
+        .collect()
+}
+
+/// A tool that only looks: all an unqualified agent is offered.
+fn is_looking(name: &str) -> bool {
+    name == "look_at_still" || tools::specs().iter().any(|t| t.name == name)
 }
 
 fn ask_spec() -> ToolSpec {

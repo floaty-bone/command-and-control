@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AgentEventKind, AgentJobState, type AgentJob, type AgentMode } from '../gen/c2/v1alpha/api_pb'
 import { localTimes } from '../data/when'
-import { MODES, type AgentLine, type AgentState } from '../lib/useAgent'
+import { modesFor, shownMode, type AgentLine, type AgentState } from '../lib/useAgent'
 import Select from './Select'
 import LimitsPopover, { type Bounds, type LimitKind } from './LimitsPopover'
 import './AgentPanel.css'
@@ -96,6 +96,8 @@ export default function AgentPanel({ agent, names, onSelect, focusKey, onPoint, 
               onDecide={(approve, note) => agent.decide(j, approve, note)}
               onPoint={onPoint}
               onFrame={onFrame}
+              modes={modesFor(agent.presence)}
+              mode={shownMode(agent.presence, j.mode)}
               onMode={(m) => agent.setJobMode(j.conversationId, m)}
               onLimits={(b) => agent.setJobLimits(j.conversationId, b)}
               options={options}
@@ -191,6 +193,8 @@ function Job({
   onDecide,
   onPoint,
   onFrame,
+  modes,
+  mode,
   onMode,
   onLimits,
   options,
@@ -204,6 +208,8 @@ function Job({
   onDecide: (approve: boolean, note?: string) => void
   onPoint: (proposalId: string | null) => void
   onFrame: (proposalId: string) => void
+  modes: { value: string; label: string }[]
+  mode: AgentMode
   onMode: (mode: AgentMode) => void
   onLimits: (b: Bounds) => void
   options: LimitOptions
@@ -219,13 +225,15 @@ function Job({
         <button className="agent__job-ask" onClick={onOpen} title={job.ask}>
           {job.purpose || job.ask}
         </button>
-        <Select
-          className="agent-mode"
-          title="What the agent may do in this job without asking"
-          value={String(job.mode)}
-          options={MODES}
-          onChange={(m) => onMode(Number(m))}
-        />
+        {modes.length > 1 && (
+          <Select
+            className="agent-mode"
+            title="What the agent may do in this job without asking"
+            value={String(mode)}
+            options={modes}
+            onChange={(m) => onMode(Number(m))}
+          />
+        )}
         <span className="agent__time">{clock(Number(job.sinceMs))}</span>
         <button className="agent__job-stop" aria-label="Stop this job" title="Stop this job" onClick={onStop}>
           <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">

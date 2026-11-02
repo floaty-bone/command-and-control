@@ -83,9 +83,21 @@ pub enum Event {
 pub struct AgentSeat {
     pub owner: String,
     pub model: String,
+    /// What its model is qualified to do, as the agent says, and the line saying why.
+    pub authority: crate::pb::AgentAuthority,
+    pub qualification: String,
     /// The last word on each asker's jobs, by asker: for a client that connects after it was said.
     /// Gone with the agent, which says them again when it comes back.
     pub jobs: HashMap<String, crate::pb::AgentJobs>,
+}
+
+/// The mode an ask or a steer reaches the agent with: an agent qualified only to propose puts every
+/// change to the operator, whatever mode they picked. (A Look agent's changes are refused outright.)
+fn held_mode(authority: crate::pb::AgentAuthority, mode: i32) -> i32 {
+    match authority {
+        crate::pb::AgentAuthority::Act => mode,
+        _ => crate::pb::AgentMode::Each as i32,
+    }
 }
 
 /// What an order is aimed at: the track or zone it names (`aimed`), or its point.
@@ -513,19 +525,31 @@ impl Node {
         crate::pb::AgentPresence {
             up: seat.is_some(),
             model: seat.as_ref().map(|s| s.model.clone()).unwrap_or_default(),
+            authority: seat.as_ref().map_or(0, |s| s.authority as i32),
+            qualification: seat
+                .as_ref()
+                .map(|s| s.qualification.clone())
+                .unwrap_or_default(),
         }
     }
 
-    /// Seats an agent, if the seat is free. Every client hears that it is up.
-    pub fn seat_agent(&self, owner: &str, model: &str) -> Result<(), String> {
+    /// Seats an agent, if the seat is free. Every client hears that it is up, and what it may do.
+    pub fn seat_agent(&self, owner: &str, hello: &crate::pb::Hello) -> Result<(), String> {
         {
             let mut seat = self.agent.lock().expect("agent seat");
             if let Some(s) = seat.as_ref() {
                 return Err(format!("{} already serves this node", s.owner));
             }
+            // Unset is the least: looking.
+            let authority = match hello.authority() {
+                crate::pb::AgentAuthority::Unspecified => crate::pb::AgentAuthority::Look,
+                a => a,
+            };
             *seat = Some(AgentSeat {
                 owner: owner.to_string(),
-                model: model.to_string(),
+                model: hello.model.clone(),
+                authority,
+                qualification: hello.qualification.clone(),
                 jobs: HashMap::new(),
             });
         }
@@ -539,6 +563,12 @@ impl Node {
     pub fn agent_jobs(&self, asker: &str) -> Option<crate::pb::AgentJobs> {
         let seat = self.agent.lock().expect("agent seat");
         seat.as_ref().and_then(|s| s.jobs.get(asker).cloned())
+    }
+
+    /// What the seated agent may do; none seated, None.
+    fn agent_authority(&self) -> Option<crate::pb::AgentAuthority> {
+        let seat = self.agent.lock().expect("agent seat");
+        seat.as_ref().map(|s| s.authority)
     }
 
     /// Frees the seat when its agent leaves.
@@ -558,9 +588,9 @@ impl Node {
     /// An operator's ask: shown to the asker as taken, and passed to the agent. Answers with the
     /// conversation's id, a new one when the ask starts one.
     pub fn ask_agent(&self, asker: &str, ask: crate::pb::AgentAsk) -> Result<String, String> {
-        if self.agent.lock().expect("agent seat").is_none() {
+        let Some(authority) = self.agent_authority() else {
             return Err("No agent serves this node".into());
-        }
+        };
         let text = ask.text.trim().to_string();
         if text.is_empty() {
             return Err("Nothing asked".into());
@@ -583,7 +613,7 @@ impl Node {
             conversation_id: id.clone(),
             text,
             asker: asker.to_string(),
-            mode: ask.mode,
+            mode: held_mode(authority, ask.mode),
         };
         let _ = self.events.send(Arc::new(Event::AgentRequest(request)));
         Ok(id)
@@ -613,10 +643,13 @@ impl Node {
     /// An operator steering their jobs, for the agent, saying who: the agent checks they are the
     /// jobs' asker.
     pub fn steer_agent(&self, by: &str, mut s: crate::pb::AgentSteer) -> Result<String, String> {
-        if self.agent.lock().expect("agent seat").is_none() {
+        let Some(authority) = self.agent_authority() else {
             return Err("No agent serves this node".into());
-        }
+        };
         s.by = by.to_string();
+        if s.mode != 0 {
+            s.mode = held_mode(authority, s.mode);
+        }
         let id = s.conversation_id.clone();
         let _ = self.events.send(Arc::new(Event::AgentSteer(s)));
         Ok(id)
@@ -634,6 +667,12 @@ impl Node {
     ) -> Result<(String, Vec<LeftOut>), String> {
         if asker.is_empty() || !asker.contains('/') || asker.contains(" for ") {
             return Err("An agent changes things only for an operator".into());
+        }
+        if !matches!(
+            self.agent_authority(),
+            Some(crate::pb::AgentAuthority::Act | crate::pb::AgentAuthority::Propose)
+        ) {
+            return Err("This agent may only look".into());
         }
         let collaborative = |t: Option<Template>| {
             matches!(t, Some(Template::Geo | Template::Team | Template::Rule))

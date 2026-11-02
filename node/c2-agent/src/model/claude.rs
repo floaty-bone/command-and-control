@@ -188,6 +188,10 @@ fn wire(t: &Turn) -> Value {
             Block::Result { id, content, is_error } => {
                 json!({"type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error})
             }
+            Block::Image { media_type, data } => json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": media_type, "data": data},
+            }),
         })
         .collect();
     let role = if t.role == Role::User {

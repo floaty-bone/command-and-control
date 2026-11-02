@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use c2_node::pb::{
-    AgentDecision, AgentEvent, AgentJobs, AgentReport, AgentRequest, AgentSteer, ClientMessage,
-    ClientRole, EventType, Hello, ServerMessage, Subscribe, client_message::Body,
+    AgentAuthority, AgentDecision, AgentEvent, AgentJobs, AgentReport, AgentRequest, AgentSteer,
+    ClientMessage, ClientRole, EventType, Hello, ServerMessage, Subscribe, client_message::Body,
     server_message::Body as Down,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -37,6 +37,8 @@ pub struct Link {
     pending: Pending,
     next: Arc<AtomicU64>,
     pub picture: Arc<Mutex<Picture>>,
+    /// The node's own address over HTTP, for its object store: `http://host:port`.
+    pub http: String,
 }
 
 impl Link {
@@ -46,6 +48,8 @@ impl Link {
     pub async fn connect(
         url: &str,
         model: &str,
+        authority: AgentAuthority,
+        qualification: &str,
     ) -> Result<(Link, mpsc::UnboundedReceiver<Inbound>), String> {
         let (ws, _) = connect_async(url)
             .await
@@ -57,6 +61,8 @@ impl Link {
                 role: ClientRole::Agent as i32,
                 name: "agent".into(),
                 model: model.into(),
+                authority: authority as i32,
+                qualification: qualification.into(),
             })),
             on_behalf_of: String::new(),
         };
@@ -87,6 +93,11 @@ impl Link {
             pending: Arc::default(),
             next: Arc::default(),
             picture: Arc::default(),
+            http: url
+                .replacen("ws://", "http://", 1)
+                .replacen("wss://", "https://", 1)
+                .trim_end_matches("/api")
+                .to_string(),
         };
         let (asks, asked) = mpsc::unbounded_channel();
         let (picture, pending) = (link.picture.clone(), link.pending.clone());
