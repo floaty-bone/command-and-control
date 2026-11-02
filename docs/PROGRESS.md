@@ -91,7 +91,7 @@ it, delete `node/pki` and the nodes' databases.
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
 | 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | ✅ Done (6/6) |
 | 10 | An agent with any node: optional, shipped and run by the node | to write | Proposed |
-| 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | to write | Proposed |
+| 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md) | Planned, for review |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
 
@@ -101,13 +101,13 @@ Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missio
 
 What the sensors know, shown as they know it: how sure a position is, what each asset carries, how far it reaches,
 the emitters heard but not seen, and the points a sensor marks. Closes benchmark gaps E5, E6, E14, E17 and E18.
-The steps below are the outline; the item's plan designs each one before any is built.
+Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md), with six open choices for the user.
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Location uncertainty: each track carries an error ellipse from its sensor, growing with age and shrinking with hits; drawn on the map, and suggested merges use the overlap | | |
-| 2 | Fuel and munitions: a supplies component (fuel, munitions by type); Engage spends them, `who_can` and the catalog leave out an asset that has none, and running low is an alert | | |
-| 3 | Range rings: an asset's sensor, weapon and remaining-endurance reach, and a hostile track's known threat range, as rings on the map, shown for the selected one | | |
+| 2 | Fuel and munitions: fuel stays in `PowerState`; a supplies component of munitions by type; Engage fires once and spends them, the node refuses an asset with none, and running low is a problem | | |
+| 3 | Range rings: the selected asset's weapon reach and where it can go and still get home; a track's threat range, set by an operator, on every screen; the node refuses orders it can't get back from | | |
 | 4 | Signals of interest: simulated emitters, an RF sensor on some assets, and each detection a line of bearing from the asset, with its frequency and strength | | |
 | 5 | Fixes from bearings: two or more lines crossing make a located signal, with its ellipse from step 1, that can become a track | | |
 | 6 | Points of interest: a sensor or an operator marks a point (seen, not yet a track); it can be investigated, made a track or dismissed | | |
