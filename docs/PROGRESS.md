@@ -165,7 +165,7 @@ patterns, it also lists its context (the zones it is in, its target, the tracks 
 engage for the operator's confirmation in a review strip whichever way it was ordered, and keeps a folded log of
 its recent activity (its orders' handshake, alerts raised and cleared).
 
-**Restyle after Ableton Live and Cubase (uncommitted).** `CLAUDE.md` now names Ableton Live (every pixel
+**Restyle after Ableton Live and Cubase** (`290346c`). `CLAUDE.md` now names Ableton Live (every pixel
 intentional) and Cubase (depth without clutter) as the references for feel, never their music-specific parts.
 Across the frontend: flat surfaces in hairline frames; 3 px corners on controls and 4 px on what floats; buttons
 framed, filling only on hover, with no blue or red blocks (primary is a brighter grey, destructive red text in a
@@ -179,6 +179,19 @@ Overview and Telemetry. Overview adds link bars to Last heard and small trends t
 charts altitude, speed and power over the last ten minutes, with a heading dial, climb, endurance, use rate,
 how often it reports, its autopilot and its sensor's range. The history is recorded in the browser from the
 live picture (`lib/useTelemetry.ts`), so it starts when the page opens: the gateway keeps positions only.
+
+Teams in the asset list: right-click the space under the rows for New Team; drag an asset onto a team (or any of
+its members) to put it in, or onto the assets in no team (or the space under the list) to take it out. The team
+that would take it is lit as it is dragged.
+
+Removing a team or a zone: Delete (or Backspace) on the selected one, the right-click menu, or the panel's trash
+tool. Each asks once in a small popover where it was asked for, saying what goes with it (a team's members back
+to the list, its running order kept by each member, rules that named it falling back to the nearest; a zone's
+alerts and rules); Enter confirms, Esc keeps it. An empty team nothing names goes at once.
+
+Renaming and members: a team's or zone's name is changed where it is read, in the right panel's header, or in its
+row in the list (F2, or the menu's Rename…). A team's panel lists its members with a faded Add asset row under
+them; an asset can also be dragged from the list onto Members.
 
 ---
 

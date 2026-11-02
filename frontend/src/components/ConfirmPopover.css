@@ -1,0 +1,25 @@
+/* A check before removing something: the menus' surface, a line of what happens, and its two buttons. */
+.confirm-pop {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 220px;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+/* The name stands out by brightness, not weight. */
+.confirm-pop__text strong {
+  font-weight: 400;
+  color: var(--text);
+}
+.confirm-pop__buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}

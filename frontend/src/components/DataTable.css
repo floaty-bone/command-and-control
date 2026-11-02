@@ -9,6 +9,11 @@
   font-size: 11px;
 }
 
+/* A table that takes the panel's height, so the space under its rows takes a right-click and a drop. */
+.table--fill {
+  flex: 1 1 auto;
+}
+
 .table__head,
 .table__row {
   display: grid;
@@ -184,6 +189,29 @@
 .table__row--parent[aria-expanded='false'] .table__chevron {
   transform: none;
 }
+/* A name being changed in its row: the field fills the cell at the row's height. */
+.field.table__rename {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin-left: -7px;
+  border-color: var(--accent);
+}
+
 .table__row--child .table__cell--primary {
   padding-left: 16px;
+}
+
+/* Dragging a row: it dims where it was, and what would take it is lit with a hairline of the accent. */
+.table__row--dragged {
+  opacity: 0.45;
+}
+.table__row--drop,
+.table__row--drop:hover {
+  background: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* Dropped on the table itself: out of whatever it was in, back among the rows in nothing. */
+.table--drop {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }

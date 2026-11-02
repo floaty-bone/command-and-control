@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepLayout, layout } from '../lib/layout'
 import './Inspector.css'
 
@@ -7,20 +7,75 @@ import './Inspector.css'
  * the subject and its tools, sections that fold, and rows of label and value on one grid.
  */
 
-/** The panel header: what is selected, what kind of thing it is, and the few tools that act on it. */
-export function InspectorHead({ icon, name, sub, children }: { icon: ReactNode; name: string; sub: string; children?: ReactNode }) {
+/** A name that can be changed: Enter or leaving keeps it, Esc puts it back, an empty name isn't one. */
+export interface Rename {
+  max: number
+  onRename: (name: string) => void
+  /** Changes when the name should take the keyboard, as after Rename… or a new team. */
+  focus?: number
+}
+
+/**
+ * The panel header: what is selected, what kind of thing it is, and the few tools that act on it. A
+ * name that can be changed is changed where it is read, in place, as a layer or a track is named.
+ */
+export function InspectorHead({ icon, name, sub, rename, children }: { icon: ReactNode; name: string; sub: string; rename?: Rename; children?: ReactNode }) {
   return (
     <div className="inspector__head">
       {icon}
-      <h2 className="inspector__name">{name}</h2>
+      {rename ? <NameField name={name} {...rename} /> : <h2 className="inspector__name">{name}</h2>}
       <span className="inspector__sub">{sub}</span>
       {children && <span className="inspector__tools">{children}</span>}
     </div>
   )
 }
 
+function NameField({ name, max, onRename, focus }: Rename & { name: string }) {
+  const [draft, setDraft] = useState(name)
+  // A new name from outside (this rename, or another operator's) resets the draft in place: remounting
+  // would take the focus again for the same rename and keep Delete typing into the field.
+  const [shown, setShown] = useState(name)
+  if (name !== shown) {
+    setShown(name)
+    setDraft(name)
+  }
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    field.current?.focus()
+    field.current?.select()
+  }, [focus])
+  const commit = () => {
+    const next = draft.trim()
+    if (next && next !== name) onRename(next)
+    else setDraft(name)
+  }
+  return (
+    <input
+      ref={field}
+      className="inspector__name inspector__name--edit"
+      aria-label="Name"
+      title="Rename"
+      value={draft}
+      maxLength={max}
+      spellCheck={false}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          setDraft(name)
+          // After the draft is put back, so the blur doesn't keep what was typed.
+          const el = e.currentTarget
+          requestAnimationFrame(() => el.blur())
+        }
+      }}
+    />
+  )
+}
+
 /** A small icon tool in a header, as VS Code's view titles hold them. */
-export function Tool({ label, onClick, pressed, danger, children }: { label: string; onClick: () => void; pressed?: boolean; danger?: boolean; children: ReactNode }) {
+export function Tool({ label, onClick, pressed, danger, children }: { label: string; onClick: (e: React.MouseEvent<HTMLButtonElement>) => void; pressed?: boolean; danger?: boolean; children: ReactNode }) {
   return (
     <button
       className={`inspector__tool${danger ? ' inspector__tool--danger' : ''}`}
@@ -29,7 +84,7 @@ export function Tool({ label, onClick, pressed, danger, children }: { label: str
       aria-pressed={pressed}
       onClick={(e) => {
         e.stopPropagation()
-        onClick()
+        onClick(e)
       }}
     >
       {children}
@@ -45,7 +100,21 @@ const unfolded = new Set<string>(layout().unfolded)
  * A titled group of rows that folds; `tools` sit at the right of its title, such as Stop on an order.
  * A detail section starts `closed` until the operator opens it.
  */
-export function Section({ title, tools, closed, children }: { title: string; tools?: ReactNode; closed?: boolean; children: ReactNode }) {
+export function Section({
+  title,
+  tools,
+  closed,
+  onDropId,
+  children,
+}: {
+  title: string
+  tools?: ReactNode
+  closed?: boolean
+  /** Takes a row dragged in from a list, by its id: an asset onto a team's members. */
+  onDropId?: (id: string) => void
+  children: ReactNode
+}) {
+  const [over, setOver] = useState(false)
   const [open, setOpen] = useState(closed ? unfolded.has(title) : !folded.has(title))
   const toggle = () => {
     if (open) {
@@ -59,7 +128,27 @@ export function Section({ title, tools, closed, children }: { title: string; too
     keepLayout({ folded: [...folded], unfolded: [...unfolded] })
   }
   return (
-    <section className="prop-section">
+    <section
+      className={`prop-section${over ? ' prop-section--drop' : ''}`}
+      onDragOver={
+        onDropId &&
+        ((e) => {
+          if (!e.dataTransfer.types.includes('text/plain')) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+          setOver(true)
+        })
+      }
+      onDragLeave={onDropId && ((e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false))}
+      onDrop={
+        onDropId &&
+        ((e) => {
+          e.preventDefault()
+          setOver(false)
+          onDropId(e.dataTransfer.getData('text/plain'))
+        })
+      }
+    >
       <div className="prop-section__head">
         <button className="prop-section__title" aria-expanded={open} onClick={toggle}>
           <svg className="prop-section__chevron" width="8" height="8" viewBox="0 0 8 8" aria-hidden>

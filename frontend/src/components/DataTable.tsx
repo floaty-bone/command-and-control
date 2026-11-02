@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { keepLayout, layout } from '../lib/layout'
 import './DataTable.css'
 
@@ -40,6 +40,31 @@ interface Props<T> {
   onMenu: (e: React.MouseEvent, row: T) => void
   /** Rows listed under this one, which folds them, as a team's members under the team. Null for a plain row. */
   childrenOf?: (row: T) => T[] | null
+  /** Right-click on the table but not on a row, such as the space below the last one. */
+  onMenuEmpty?: (e: React.MouseEvent) => void
+  /** Rows that can be dragged onto others, as an asset into a team. */
+  drag?: Drag<T>
+  /** The row whose name is being changed in place, in its primary cell. */
+  rename?: RowRename<T>
+}
+
+export interface RowRename<T> {
+  /** The key of the row being renamed, or null. */
+  key: string | null
+  nameOf: (row: T) => string
+  max: number
+  /** The new name, or null when it was left as it was. */
+  done: (row: T, name: string | null) => void
+}
+
+export interface Drag<T> {
+  canDrag: (row: T) => boolean
+  /**
+   * Where a row dragged over `over` (null: over no row) would land, as the key of the row that takes it,
+   * or '' for the table itself. Null where it can't be dropped, such as where it already is.
+   */
+  target: (dragged: T, over: T | null) => string | null
+  drop: (dragged: T, target: string) => void
 }
 
 type Sort ={ label: string; desc: boolean } | null
@@ -55,7 +80,22 @@ const sorts = new Map<string, Sort>(Object.entries(layout().sorts ?? {}))
  * A header click sorts by that column, again reverses it, and a third time goes back to the order the
  * rows came in, which is the one each panel chose for an operator. Rows sort within their group.
  */
-export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, rowClass, rowTitle, onSelect, onActivate, onMenu, childrenOf }: Props<T>) {
+export default function DataTable<T>({
+  id,
+  columns,
+  groups,
+  rowKey,
+  isSelected,
+  rowClass,
+  rowTitle,
+  onSelect,
+  onActivate,
+  onMenu,
+  childrenOf,
+  onMenuEmpty,
+  drag,
+  rename,
+}: Props<T>) {
   // Folded groups are kept across reloads; a folded row (a team's shares) only while the page is open.
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(layout().groups?.[id]))
   const [sort, setSortState] = useState<Sort>(() => sorts.get(id) ?? null)
@@ -77,6 +117,30 @@ export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, 
     else if (!sort.desc) setSort({ label: c.label, desc: true })
     else setSort(null)
   }
+  // The row being dragged, and the key of what it would land in: a row, or '' for the table.
+  const [dragged, setDragged] = useState<T | null>(null)
+  const [dropAt, setDropAt] = useState<string | null>(null)
+  const over = (e: React.DragEvent, r: T | null) => {
+    if (dragged === null || !drag) return
+    e.stopPropagation()
+    const at = drag.target(dragged, r)
+    if (at !== null) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+    }
+    setDropAt(at)
+  }
+  const endDrag = () => {
+    setDragged(null)
+    setDropAt(null)
+  }
+  const dropOn = (e: React.DragEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (dragged !== null && dropAt !== null) drag?.drop(dragged, dropAt)
+    endDrag()
+  }
+
   const by = sort && columns.find((c) => c.label === sort.label)?.sort
   const order = (rows: T[]) => (by ? [...rows].sort((a, b) => (sort.desc ? by(b, a) : by(a, b))) : rows)
 
@@ -87,21 +151,50 @@ export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, 
       .join(' ')
 
   // A parent row's chevron, or a child's indent, sits at the start of the primary cell.
-  const row = (r: T, depth: 0 | 1, kids: T[] | null) => {
+  const row = (r: T, depth: 0 | 1, kids: T[] | null, parent: string | null) => {
     const key = rowKey(r)
     const open = !folded.has(`row:${key}`)
+    const renaming = rename?.key === key
+    const canDrag = !renaming && !!drag?.canDrag(r)
+    // The row that would take the drop is lit, and the rows under it with it, as the one place it goes.
+    const lit = dropAt !== null && dropAt !== '' && (dropAt === key || dropAt === parent)
     return (
       <div
         key={key}
         role="row"
+        data-key={key}
         aria-expanded={kids ? open : undefined}
-        className={['table__row', depth && 'table__row--child', kids && 'table__row--parent', isSelected(r) && 'table__row--selected', rowClass?.(r)]
+        className={[
+          'table__row',
+          depth && 'table__row--child',
+          kids && 'table__row--parent',
+          isSelected(r) && 'table__row--selected',
+          lit && 'table__row--drop',
+          dragged !== null && rowKey(dragged) === key && 'table__row--dragged',
+          rowClass?.(r),
+        ]
           .filter(Boolean)
           .join(' ')}
         title={rowTitle?.(r)}
         onClick={() => onSelect(r)}
         onDoubleClick={() => onActivate?.(r)}
-        onContextMenu={(e) => onMenu(e, r)}
+        onContextMenu={(e) => {
+          e.stopPropagation()
+          onMenu(e, r)
+        }}
+        draggable={canDrag || undefined}
+        onDragStart={
+          canDrag
+            ? (e) => {
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', key)
+                setDragged(r)
+              }
+            : undefined
+        }
+        onDragEnd={endDrag}
+        onDragOver={(e) => over(e, r)}
+        onDrop={dropOn}
       >
         {columns.map((c, i) => (
           <span key={i} className={cellClass(c)} role="cell">
@@ -119,7 +212,7 @@ export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, 
                 </svg>
               </button>
             )}
-            {c.cell(r)}
+            {c.primary && renaming ? <RowName name={rename.nameOf(r)} max={rename.max} done={(name) => rename.done(r, name)} /> : c.cell(r)}
           </span>
         ))}
       </div>
@@ -128,12 +221,22 @@ export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, 
   const rows = (list: T[]) =>
     order(list).flatMap((r) => {
       const kids = childrenOf?.(r) ?? null
-      const shown = kids && !folded.has(`row:${rowKey(r)}`) ? order(kids).map((k) => row(k, 1, null)) : []
-      return [row(r, 0, kids), ...shown]
+      const shown = kids && !folded.has(`row:${rowKey(r)}`) ? order(kids).map((k) => row(k, 1, null, rowKey(r))) : []
+      return [row(r, 0, kids, null), ...shown]
     })
 
   return (
-    <div className="table" role="table" style={style}>
+    <div
+      className={['table', (onMenuEmpty || drag) && 'table--fill', dropAt === '' && 'table--drop'].filter(Boolean).join(' ')}
+      role="table"
+      style={style}
+      onContextMenu={onMenuEmpty}
+      onDragOver={(e) => over(e, null)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropAt(null)
+      }}
+      onDrop={dropOn}
+    >
       <div className="table__head" role="row">
         {columns.map((c, i) => {
           const sorted = sort?.label === c.label
@@ -176,5 +279,40 @@ export default function DataTable<T>({ id, columns, groups, rowKey, isSelected, 
           )
         })}
     </div>
+  )
+}
+
+/** A name changed in its row: it takes the keyboard with the name selected; Enter or leaving keeps it, Esc doesn't. */
+function RowName({ name, max, done }: { name: string; max: number; done: (name: string | null) => void }) {
+  const [draft, setDraft] = useState(name)
+  const field = useRef<HTMLInputElement>(null)
+  const finished = useRef(false)
+  useEffect(() => {
+    field.current?.focus()
+    field.current?.select()
+  }, [])
+  const finish = (name: string | null) => {
+    if (finished.current) return
+    finished.current = true
+    done(name)
+  }
+  return (
+    <input
+      ref={field}
+      className="field table__rename"
+      aria-label="Name"
+      value={draft}
+      maxLength={max}
+      spellCheck={false}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => finish(draft.trim() && draft.trim() !== name ? draft.trim() : null)}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') finish(null)
+      }}
+    />
   )
 }

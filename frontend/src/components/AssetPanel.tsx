@@ -1,6 +1,6 @@
 import { kindLabel, type Asset } from '../data/assets'
 import { HEALTH_DOT, HEALTH_LABEL, HEALTH_RANK, healthOf } from '../data/health'
-import { membersOf, teamHealth, teamHealthText, type Team } from '../data/teams'
+import { membersOf, TEAM_NAME_MAX, teamHealth, teamHealthText, teamOf, type Team } from '../data/teams'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
@@ -14,6 +14,11 @@ interface Props {
   onSelect: (id: string) => void
   /** Right-click on a row: App decides what that row's menu holds. */
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
+  /** Puts the asset in the team, out of any other; null takes it out of its team. */
+  onSetTeam: (assetId: string, teamId: string | null) => void
+  /** The team being renamed in its row, and where its new name goes (null: kept as it was). */
+  renaming: string | null
+  onRenamed: (id: string, name: string | null) => void
 }
 
 /** A line in the list: a team, with its members under it, or an asset. */
@@ -69,14 +74,20 @@ const columns: Column<Row>[] = [
   },
 ]
 
-/** Teams first, each over its members, then the assets in no team. */
-export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu }: Props) {
+/**
+ * Teams first, each over its members, then the assets in no team. An asset is dragged onto a team, or
+ * onto any of its members, to put it in that team; onto the assets in no team, or the space under the
+ * list, to take it out. A right-click under the list makes a team.
+ */
+export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu, onSetTeam, renaming, onRenamed }: Props) {
   const teamed = new Set(teams.flatMap((t) => t.memberIds))
   const rows: Row[] = [
     ...teams.map((team) => ({ team, members: membersOf(team, assets) })),
     ...assets.filter((a) => !teamed.has(a.id)).map((asset) => ({ asset })),
   ]
   const idOf = (r: Row) => ('team' in r ? r.team.id : r.asset.id)
+  // The team a row stands in: its own, a member's, or '' for an asset in none.
+  const teamIdOf = (r: Row) => ('team' in r ? r.team.id : (teamOf(teams, r.asset.id)?.id ?? ''))
   return (
     <DataTable
       id="assets"
@@ -88,6 +99,16 @@ export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu
       rowClass={(r) => healthOfRow(r) === 'offline' && 'row--stale'}
       onSelect={(r) => onSelect(idOf(r))}
       onMenu={(e, r) => onMenu(e, { type: 'team' in r ? 'team' : 'asset', id: idOf(r) })}
+      onMenuEmpty={(e) => onMenu(e, { type: 'assets', id: '' })}
+      rename={{ key: renaming, nameOf, max: TEAM_NAME_MAX, done: (r, name) => onRenamed(idOf(r), name) }}
+      drag={{
+        canDrag: (r) => 'asset' in r,
+        target: (d, over) => {
+          const to = over ? teamIdOf(over) : ''
+          return to === teamIdOf(d) ? null : to
+        },
+        drop: (d, to) => 'asset' in d && onSetTeam(d.asset.id, to || null),
+      }}
     />
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
@@ -6,9 +6,9 @@ import { activity, isActive, statusLabel, targetLabel, TASK_DEFS, TASK_STATUS_LA
 import type { When } from '../data/when'
 import ScheduledOrder from './ScheduledOrder'
 import { teamCatalog, type TeamOrder } from '../data/teamOrders'
-import { membersOf, TEAM_NAME_MAX, teamHealth, teamOf, type Team } from '../data/teams'
+import { membersOf, TEAM_NAME_MAX, teamHealth, teamHealthText, teamOf, type Team } from '../data/teams'
+import ContextMenu from './ContextMenu'
 import { InspectorHead, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
-import Select from './Select'
 import TaskGlyph from './TaskGlyph'
 import WhenTool from './WhenTool'
 
@@ -22,7 +22,10 @@ interface Props {
   onRename: (name: string) => void
   /** The members as they should be now. */
   onSetMembers: (memberIds: string[]) => void
-  onDisband: () => void
+  /** Puts an asset in the team, out of any other it is in. */
+  onAdd: (assetId: string) => void
+  /** Asks, in a popover at the point given, whether to disband it. */
+  onDisband: (x: number, y: number) => void
   /** The team's latest order, running or not. */
   order: TeamOrder | null
   /** The order being placed on the map, if one is. */
@@ -35,11 +38,9 @@ interface Props {
   onWhen: (w: When) => void
   /** Moves the team's order for later, every share of it, in place. */
   onReschedule: (taskId: string, w: When) => void
-  /** Set by a context-menu pick or a new team: focus the name, or open the disband confirmation. */
-  intent: { type: 'rename' | 'delete'; n: number } | null
+  /** Set by Rename… or a new team: the name takes the keyboard. */
+  intent: { type: 'rename'; n: number } | null
 }
-
-const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
 
 /**
  * The right panel for a selected team: its members' problems in one place first, as an asset's panel
@@ -47,28 +48,10 @@ const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.t
  * per team and per menu request, like a zone's, so a name draft never carries over.
  */
 export default function TeamDetail(props: Props) {
-  const { team, teams, assets, tasks, time, onSelect, onRename, onSetMembers, onDisband, intent } = props
+  const { team, teams, assets, tasks, time, onSelect, onRename, onSetMembers, onAdd, onDisband, intent } = props
   const { order, picking, onOrder, onCancel, onStop, when, onWhen, onReschedule } = props
-  const [name, setName] = useState(team.name)
-  const [confirming, setConfirming] = useState(intent?.type === 'delete')
-  const nameField = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (intent?.type !== 'rename') return
-    nameField.current?.focus()
-    nameField.current?.select()
-  }, [intent])
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (typing(e)) return
-      if (!confirming && e.key === 'Delete') setConfirming(true)
-      else if (confirming && e.key === 'Enter') onDisband()
-      else if (confirming && e.key === 'Escape') setConfirming(false)
-      else return
-      e.preventDefault()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [confirming, onDisband])
+  // The + in Members: the assets it could take, where the + is.
+  const [adding, setAdding] = useState<{ x: number; y: number } | null>(null)
 
   const members = membersOf(team, assets)
   const health = teamHealth(members)
@@ -76,43 +59,33 @@ export default function TeamDetail(props: Props) {
   const problems = members
     .flatMap((a) => problemsOf(a, time).map((p) => ({ ...p, who: a.callsign, key: `${a.id}:${p.id}` })))
     .sort((a, b) => (a.level === b.level ? 0 : a.level === 'warning' ? -1 : 1))
-  // Assets it could take: any not already in a team. Taking one from another team is the asset's own menu.
-  const free = assets.filter((a) => !teamOf(teams, a.id) && !a.source)
+  // Assets it could take: ours, not in it already. Those in no team come first; one from another team says which.
+  const others = assets.filter((a) => !a.source && !team.memberIds.includes(a.id))
+  const candidates = [...others.filter((a) => !teamOf(teams, a.id)), ...others.filter((a) => teamOf(teams, a.id))]
   const live = order && isActive({ status: order.status } as Task) ? order : null
   const later = order?.status === 'scheduled'
   const catalog = teamCatalog(members)
   const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? '—'
-
-  const commit = () => {
-    const next = name.trim()
-    if (next && next !== team.name) onRename(next)
-    else setName(team.name)
-  }
 
   return (
     <aside className="inspector">
       <InspectorHead
         icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />}
         name={team.name}
-        sub={`Team · ${members.length} ${members.length === 1 ? 'asset' : 'assets'}`}
+        sub={`Team · ${members.length} ${members.length === 1 ? 'asset' : 'assets'}${health === 'healthy' ? '' : ` · ${teamHealthText(members)}`}`}
+        rename={{ max: TEAM_NAME_MAX, onRename, focus: intent?.n }}
       >
-        <Tool label="Disband team (Del)" danger pressed={confirming} onClick={() => setConfirming(!confirming)}>
+        <Tool
+          label="Disband team (Del)"
+          danger
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            onDisband(r.right - 220, r.bottom + 4)
+          }}
+        >
           <TrashIcon />
         </Tool>
       </InspectorHead>
-      {confirming && (
-        <div className="inspector__strip inspector__strip--danger" role="alertdialog" aria-label="Disband team">
-          <span className="inspector__strip-text">
-            Disband <strong>{team.name}</strong>? Its assets stay as they are.
-          </span>
-          <RowButton onClick={() => setConfirming(false)} title="Keep it (Esc)">
-            Cancel
-          </RowButton>
-          <button className="btn prop-button prop-button--danger" title="Disband (Enter)" onClick={onDisband}>
-            Disband
-          </button>
-        </div>
-      )}
 
       {problems.length > 0 && (
         <div className="attention" role="status">
@@ -198,31 +171,9 @@ export default function TeamDetail(props: Props) {
         </Section>
       )}
 
-      <Section title="Team">
-        <Prop label="Name">
-          <input
-            id="team-name"
-            ref={nameField}
-            className="field"
-            aria-label="Name"
-            value={name}
-            maxLength={TEAM_NAME_MAX}
-            spellCheck={false}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-              if (e.key === 'Escape') {
-                setName(team.name)
-                e.currentTarget.blur()
-              }
-            }}
-          />
-        </Prop>
-        <Prop label="Health">{HEALTH_LABEL[health]}</Prop>
-      </Section>
-
-      <Section title="Members">
+      {/* Who is in it: each one click from its own panel, × to take it out. An asset joins from the
+          quiet row under them, or dragged in from the list. */}
+      <Section title="Members" onDropId={(id) => others.some((a) => a.id === id) && onAdd(id)}>
         {members.length ? (
           members.map((a) => {
             const h = healthOf(a)
@@ -247,19 +198,32 @@ export default function TeamDetail(props: Props) {
             )
           })
         ) : (
-          <p className="prop-empty">No assets yet</p>
+          <p className="prop-empty">None yet: drag assets here</p>
         )}
-        {free.length > 0 && (
-          <Prop label="Add">
-            <Select
-              id="team-add"
-              value=""
-              options={[{ value: '', label: 'Asset…' }, ...free.map((a) => ({ value: a.id, label: a.callsign }))]}
-              onChange={(id) => id && onSetMembers([...team.memberIds, id])}
-            />
-          </Prop>
+        {candidates.length > 0 && (
+          <button
+            className="prop-pick team-add"
+            aria-expanded={adding !== null}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              setAdding(adding ? null : { x: r.left + 12, y: r.bottom })
+            }}
+          >
+            <svg className="team-add__icon" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+              <path d="M4 .5v7M.5 4h7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            </svg>
+            Add asset
+          </button>
         )}
       </Section>
+      {adding && (
+        <ContextMenu
+          x={adding.x}
+          y={adding.y}
+          items={candidates.map((a) => ({ label: a.callsign, meta: teamOf(teams, a.id)?.name, onSelect: () => onAdd(a.id) }))}
+          onClose={() => setAdding(null)}
+        />
+      )}
     </aside>
   )
 }

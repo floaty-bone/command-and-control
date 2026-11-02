@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import ContextMenu, { type MenuItem } from './components/ContextMenu'
 import DetailPanel from './components/DetailPanel'
 import HoverCard from './components/HoverCard'
@@ -20,7 +20,7 @@ import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
 import { useAgent } from './lib/useAgent'
-import { alertMenu, assetMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
+import { alertMenu, assetMenu, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
@@ -38,6 +38,7 @@ import type { DrawShape } from './map/ZoneDrawer'
 import { isActive, isScheduled, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type Task, type TaskSpec, type TaskType } from './data/tasks'
 import { endAt, NOW, passed, startAt, whenLabel, type When } from './data/when'
 import WhenPopover from './components/WhenPopover'
+import ConfirmPopover from './components/ConfirmPopover'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
@@ -89,7 +90,7 @@ export default function App() {
   const menuAt = useRef({ x: 0, y: 0 })
   // The asset or track under the pointer, for the hover card.
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null)
-  const [zoneIntent, setZoneIntent] = useState<{ id: string; type: 'rename' | 'delete'; n: number } | null>(null)
+  const [zoneIntent, setZoneIntent] = useState<{ id: string; type: 'rename'; n: number } | null>(null)
   const map = useRef<MapHandle>(null)
   const [mapStyle, setMapStyle] = useMapStyle()
   const left = usePanelWidth('panel-left', 360, 300, 640)
@@ -465,13 +466,14 @@ export default function App() {
     [selectedId, publishZone],
   )
   // A zone's rules go with it: they watch nothing without it.
-  const deleteSelectedZone = useCallback(() => {
-    if (selectedId) {
-      for (const r of rules.filter((x) => x.zoneId === selectedId)) act({ case: 'deleteEntity', value: { entityId: r.id } })
-      act({ case: 'deleteEntity', value: { entityId: selectedId } })
-    }
-    setSelectedId(null)
-  }, [selectedId, rules, act, setSelectedId])
+  const removeZone = useCallback(
+    (id: string) => {
+      for (const r of rules.filter((x) => x.zoneId === id)) act({ case: 'deleteEntity', value: { entityId: r.id } })
+      act({ case: 'deleteEntity', value: { entityId: id } })
+      if (selectedId === id) setSelectedId(null)
+    },
+    [selectedId, rules, act, setSelectedId],
+  )
 
   // A new team, with the given asset in it (out of its old team), selected with its name ready to type.
   const newTeam = (assetId: string | null) => {
@@ -482,9 +484,94 @@ export default function App() {
     askZone(id, 'rename')
   }
 
+  // Removing a team or a zone asks once, where it was asked for: at the menu, beside the selected row,
+  // or under the panel's tool. The question says what goes with it. An empty team that nothing names
+  // loses nothing, so it goes at once.
+  const [confirm, setConfirm] = useState<{ x: number; y: number; text: ReactNode; verb: string; onConfirm: () => void } | null>(null)
+  const closeConfirm = useCallback(() => setConfirm(null), [])
+  const askRemove = useCallback(
+    (id: string, at?: { x: number; y: number }) => {
+      const where = () => {
+        const row = document.querySelector('.overlay--left .table__row--selected')?.getBoundingClientRect()
+        if (row?.width) return { x: row.left + 24, y: row.bottom + 2 }
+        const tool = document.querySelector('.inspector__tool--danger')?.getBoundingClientRect()
+        if (tool?.width) return { x: tool.right - 220, y: tool.bottom + 4 }
+        return { x: window.innerWidth / 2 - 110, y: window.innerHeight / 3 }
+      }
+      const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+      const team = teams.find((t) => t.id === id)
+      if (team) {
+        const remove = () => {
+          act({ case: 'deleteEntity', value: { entityId: id } })
+          if (selectedId === id) setSelectedId(null)
+        }
+        const n = membersOf(team, assets).length
+        const live = liveTeamOrder(ordersOfTeams, team)
+        const naming = rules.filter((r) => r.responderId === id).length
+        if (!n && !live && !naming) return remove()
+        const text = (
+          <>
+            Disband <strong>{team.name}</strong>?{n > 0 && ` ${n === 1 ? 'Its asset goes' : `Its ${n} assets go`} back to the list.`}
+            {live && ` Each keeps its part of ${TASK_DEFS[live.type].label}.`}
+            {naming > 0 && ` ${plural(naming, 'rule', 'rules')} sending it will send the nearest instead.`}
+          </>
+        )
+        return setConfirm({ ...(at ?? where()), text, verb: 'Disband', onConfirm: remove })
+      }
+      const zone = zones.find((z) => z.id === id)
+      if (zone) {
+        const n = rules.filter((r) => r.zoneId === id).length
+        const text = (
+          <>
+            Delete <strong>{zone.name}</strong>? Its alerts clear{n === 1 ? ' and its rule goes' : n > 1 ? ` and its ${n} rules go` : ''} with it.
+          </>
+        )
+        setConfirm({ ...(at ?? where()), text, verb: 'Delete', onConfirm: () => removeZone(id) })
+      }
+    },
+    [teams, zones, assets, rules, ordersOfTeams, act, selectedId, setSelectedId, removeZone],
+  )
+  // Renaming a team or a zone happens where its name is read: in its row, when the left list shows it,
+  // or else in the right panel's header.
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const rename = (id: string) => {
+    setTasking(null)
+    setSelectedId(id)
+    const row = document.querySelector(`.overlay--left [data-key="${CSS.escape(id)}"]`)?.getBoundingClientRect()
+    if (row?.width) setRenaming(id)
+    else askZone(id, 'rename')
+  }
+  const renamed = (id: string, name: string | null) => {
+    setRenaming(null)
+    if (!name) return
+    const team = teams.find((t) => t.id === id)
+    if (team) publishTeam({ ...team, name })
+    else publishZone(id, (z) => renameZone([z], id, name)[0])
+  }
+  // Delete (or Backspace) removes the selected team or zone, and F2 renames it, as in any editor,
+  // unless a field has the keys.
+  const renameRef = useRef(rename)
+  useEffect(() => {
+    renameRef.current = rename
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace' && e.key !== 'F2') return
+      const t = e.target
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable)) return
+      if (drawing || confirm || menu || !selectedId) return
+      if (!teams.some((x) => x.id === selectedId) && !zones.some((x) => x.id === selectedId)) return
+      e.preventDefault()
+      if (e.key === 'F2') renameRef.current(selectedId)
+      else askRemove(selectedId)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawing, confirm, menu, selectedId, teams, zones, askRemove])
+
   // Right-click menus. Each names the same calls the panels use, aimed at an id rather than at
-  // whatever happens to be selected. A zone's or a team's rename and delete open its panel to ask.
-  const askZone = (id: string, type: 'rename' | 'delete') => {
+  // whatever happens to be selected. A zone's or a team's rename opens its panel with the name to type.
+  const askZone = (id: string, type: 'rename') => {
     setSelectedId(id)
     if (right.width === 0) right.toggle()
     setZoneIntent({ id, type, n: Date.now() })
@@ -512,9 +599,9 @@ export default function App() {
       const track = tracks.find((t) => t.id === trackId)
       if (track) order(assetId, { type, trackId: track.id, trackName: track.name })
     },
-    renameZone: (id) => askZone(id, 'rename'),
+    renameZone: rename,
     setZoneKind: (id, kind) => publishZone(id, (z) => setZoneKind([z], id, kind)[0]),
-    deleteZone: (id) => askZone(id, 'delete'),
+    deleteZone: (id) => askRemove(id, menuAt.current),
     acknowledge: acknowledgeAlert,
     resume: resumeAsset,
     armContingency: (id, c) => act({ case: 'setContingency', value: { entityId: id, action: CONTINGENCY.to(c) } }),
@@ -523,8 +610,8 @@ export default function App() {
     cancelTask,
     startNow,
     retime: (task) => setRetiming({ id: task.id, startAt: task.startAt, endAt: task.endAt, ...menuAt.current }),
-    renameTeam: (id) => askZone(id, 'rename'),
-    disbandTeam: (id) => askZone(id, 'delete'),
+    renameTeam: rename,
+    disbandTeam: (id) => askRemove(id, menuAt.current),
     drawZone: (shape) => {
       setTasking(null)
       setDrawing(shape)
@@ -574,6 +661,8 @@ export default function App() {
       const team = teams.find((t) => t.id === target.id)
       if (team) items = teamMenu(team, membersOf(team, assets), liveTeamOrder(ordersOfTeams, team), menuActions)
       subjectId = target.id
+    } else if (target.type === 'assets') {
+      items = assetsMenu(menuActions)
     } else if (target.type === 'alert') {
       const alert = alerts.find((a) => a.id === target.id)
       if (alert) items = alertMenu(alert, menuActions)
@@ -743,6 +832,9 @@ export default function App() {
             selectedId={selectedId}
             onSelect={select}
             onNewTeam={() => newTeam(selected?.id ?? null)}
+            onSetTeam={setTeam}
+            renaming={renaming}
+            onRenamed={renamed}
             onAcknowledge={acknowledgeAlert}
             onAcknowledgeAll={acknowledgeAllAlerts}
             drawing={drawing !== null}
@@ -788,10 +880,8 @@ export default function App() {
               onSelect={select}
               onRename={(name) => publishTeam({ ...selectedTeam, name })}
               onSetMembers={(memberIds) => publishTeam({ ...selectedTeam, memberIds })}
-              onDisband={() => {
-                act({ case: 'deleteEntity', value: { entityId: selectedTeam.id } })
-                setSelectedId(null)
-              }}
+              onAdd={(id) => setTeam(id, selectedTeam.id)}
+              onDisband={(x, y) => askRemove(selectedTeam.id, { x, y })}
               order={ordersOfTeams.find((o) => o.teamId === selectedTeam.id) ?? null}
               picking={tasking?.assetId === selectedTeam.id ? tasking.type : null}
               onOrder={startOrder}
@@ -812,7 +902,7 @@ export default function App() {
               onSelect={select}
               onRename={renameSelectedZone}
               onSetKind={setSelectedZoneKind}
-              onDelete={deleteSelectedZone}
+              onDelete={(x, y) => askRemove(selectedZone.id, { x, y })}
               rules={rules.filter((r) => r.zoneId === selectedZone.id)}
               teams={teams}
               tasks={tasks}
@@ -875,6 +965,11 @@ export default function App() {
         <ResizeHandle side="right" width={right.width} onChange={right.setWidth} onToggle={right.toggle} />
       </main>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
+      {confirm && (
+        <ConfirmPopover x={confirm.x} y={confirm.y} verb={confirm.verb} onConfirm={confirm.onConfirm} onClose={closeConfirm}>
+          {confirm.text}
+        </ConfirmPopover>
+      )}
       {retiming && (
         <WhenPopover
           x={retiming.x}

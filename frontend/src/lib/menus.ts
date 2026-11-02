@@ -32,8 +32,8 @@ export interface MenuActions {
   armContingency: (assetId: string, contingency: Contingency) => void
   /** Puts the asset in the team, out of any other; null takes it out of its team. */
   setTeam: (assetId: string, teamId: string | null) => void
-  /** A new team with this asset in it, named and selected. */
-  newTeam: (assetId: string) => void
+  /** A new team, with this asset in it if one is given, named and selected. */
+  newTeam: (assetId: string | null) => void
   /** Stops one order by its id, such as an order for later before it starts. */
   cancelTask: (taskId: string) => void
   /** Starts an order for later now, keeping its end. */
@@ -60,7 +60,13 @@ export function groundMenu(at: GroundPoint, a: MenuActions): MenuItem[] {
   ]
 }
 
-export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task' | 'team'; id: string }
+/** `assets` is the asset list itself, right-clicked where there is no row. */
+export type MenuTarget = { type: 'asset' | 'track' | 'zone' | 'alert' | 'task' | 'team' | 'assets'; id: string }
+
+/** The asset list, away from any row: what can be made there. */
+export function assetsMenu(a: MenuActions): MenuItem[] {
+  return [{ label: 'New Team', onSelect: () => a.newTeam(null) }]
+}
 
 const ZONE_KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
 

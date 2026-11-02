@@ -33,6 +33,32 @@
   font-weight: 590;
   white-space: nowrap;
 }
+/* A name that can be changed reads as the name until pointed at: a hairline on hover, the field on focus. */
+.inspector__name--edit {
+  field-sizing: content;
+  min-width: 3ch;
+  max-width: 60%;
+  height: 20px;
+  margin-left: -4px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 590;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.inspector__name--edit:hover {
+  border-color: var(--separator);
+}
+.inspector__name--edit:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: rgba(0, 0, 0, 0.22);
+}
 .inspector__sub {
   min-width: 0;
   overflow: hidden;
@@ -507,6 +533,11 @@
 }
 
 /* A team's member: a row to pick it by, with a small control at its end to take it out, seen on hover. */
+/* A section taking a row dragged onto it: a hairline of the accent, as a list's drop. */
+.prop-section--drop {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 .team-member {
   display: flex;
   align-items: center;
@@ -533,6 +564,19 @@
 }
 .team-member__remove:hover {
   color: var(--text);
+}
+/* Under the members, the way to add one: a row like theirs, faded until pointed at. Its + sits where
+   their lights do, so the names line up. */
+.prop-pick.team-add {
+  color: var(--text-tertiary);
+}
+.team-add__icon {
+  flex: none;
+  margin: 0 -1px;
+}
+.prop-pick.team-add:hover,
+.prop-pick.team-add[aria-expanded='true'] {
+  color: var(--text-secondary);
 }
 /* Whose problem it is reads brightest; what it is, quieter after it. */
 .attention__sub {

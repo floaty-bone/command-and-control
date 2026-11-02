@@ -38,6 +38,11 @@ interface Props {
   onNewZone: () => void
   onCancelDraw: () => void
   onNewTeam: () => void
+  /** Puts an asset in a team, or out of its team with null. */
+  onSetTeam: (assetId: string, teamId: string | null) => void
+  /** The team or zone being renamed in its row, and where its new name goes (null: kept as it was). */
+  renaming: string | null
+  onRenamed: (id: string, name: string | null) => void
   /** Stop an asset's live order. */
   onStop: (assetId: string) => void
   onCancelTask: (taskId: string) => void
@@ -87,6 +92,9 @@ export default function Sidebar({
   onNewZone,
   onCancelDraw,
   onNewTeam,
+  onSetTeam,
+  renaming,
+  onRenamed,
   onStop,
   onCancelTask,
   teamOrders,
@@ -230,7 +238,7 @@ export default function Sidebar({
         <p className="sidebar__empty">Nothing matches “{query.trim()}”.</p>
       ) : (
         <>
-          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
+          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} />}
           {tab === 'tracks' && <TrackPanel tracks={shown.tracks} suggestions={suggestions} time={time} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} />}
           {tab === 'zones' && (
             <ZonePanel
@@ -241,6 +249,8 @@ export default function Sidebar({
               selectedId={selectedId}
               onSelect={onSelect}
               onMenu={onMenu}
+              renaming={renaming}
+              onRenamed={onRenamed}
             />
           )}
           {tab === 'alerts' && (

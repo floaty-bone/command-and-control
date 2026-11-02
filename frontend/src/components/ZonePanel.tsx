@@ -1,7 +1,7 @@
 import { isActive, worstLevel, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Track } from '../data/tracks'
-import { contains, ZONE_KIND_LABEL, type Zone } from '../data/zones'
+import { contains, ZONE_KIND_LABEL, ZONE_NAME_MAX, type Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
@@ -18,10 +18,13 @@ interface Props {
   onSelect: (id: string) => void
   /** Right-click on a row: App decides what that row's menu holds. */
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
+  /** The zone being renamed in its row, and where its new name goes (null: kept as it was). */
+  renaming: string | null
+  onRenamed: (id: string, name: string | null) => void
 }
 
 /** The zones. A new one is started from the + in the panel header (Sidebar). */
-export default function ZonePanel({ zones, assets, tracks, alerts, selectedId, onSelect, onMenu }: Props) {
+export default function ZonePanel({ zones, assets, tracks, alerts, selectedId, onSelect, onMenu, renaming, onRenamed }: Props) {
   if (!zones.length) {
     return <p className="sidebar__empty">No zones yet.</p>
   }
@@ -52,6 +55,7 @@ export default function ZonePanel({ zones, assets, tracks, alerts, selectedId, o
       isSelected={(z) => z.id === selectedId}
       onSelect={(z) => onSelect(z.id)}
       onMenu={(e, z) => onMenu(e, { type: 'zone', id: z.id })}
+      rename={{ key: renaming, nameOf: (z) => z.name, max: ZONE_NAME_MAX, done: (z, name) => onRenamed(z.id, name) }}
     />
   )
 }
