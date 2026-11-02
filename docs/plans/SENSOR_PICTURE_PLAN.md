@@ -38,8 +38,11 @@ fields an operator may correct (`store.rs`); TAK in and out (`cot.rs`); the agen
 
 - **Delta wing** (VTOL, turbojet): strike and delivery. Carries up to 20 kg: one 20 kg guided munition (later also
   a few quadcopters to drop). It strikes, comes home, refuels and rearms, and goes back on its own.
-- **Helicopter**: ISR first, with high-end optics, so the best sensor and an RF receiver. It carries a lot, but to
-  transport and support ground units, not to drop: it carries no munitions and doesn't engage. Worth protecting.
+- **Helicopter**: ISR first, with high-end optics, so the best sensor and an RF receiver. It carries a lot of
+  payload: ideally to support ground units; it can carry drops, but that isn't its job; and when its payload isn't
+  needed, it carries extra batteries to stay up longer. Worth protecting. In this item it flies the battery fit
+  (endurance 90 → 130 minutes, no munitions, no Engage); choosing a fit (batteries, cargo, drops) comes with the
+  later transport item.
 - **Quadcopter**: cheap light tactical ISR, drops and one-way attack. Expendable.
 
 **The choices the plan left open,** decided by me as the user asked: an Engage strikes once and completes, except
@@ -174,7 +177,7 @@ assets their roles (see *Decided with the user* above).
 | Type | Role | Munitions (each: per engagement, reach) | Expendable | Engage |
 | ---- | ---- | --------------------------------------- | ---------- | ------ |
 | Delta wing | strike and delivery: 20 kg payload, out and back on its own | `Guided 20 kg` ×1 (1, 6 km glide) | no | sorties |
-| Helicopter | ISR with high-end optics; transport and ground support | none: Engage leaves its catalog | no | — |
+| Helicopter | ISR with high-end optics; payload for ground support, else extra batteries | none in the battery fit it flies here: Engage leaves its catalog, endurance 130 min | no | — |
 | Quadcopter | light tactical ISR; drops; one-way attack | `Drop` ×1 (1, overhead), `One-way` ×1 (the airframe, its own reach) | yes | once |
 | Ground robot | ground presence | `Rounds` ×200 (20, 600 m) | no | once |
 
