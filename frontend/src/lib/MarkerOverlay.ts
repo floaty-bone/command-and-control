@@ -12,11 +12,18 @@ export interface ProjectedTrack {
   disposition: Disposition
   /** Unseen for a while: drawn faded at its last known position, with no heading. */
   stale: boolean
+  /** Seconds since it was last seen: a stale track's ellipse fades with it. */
+  age: number
   selected: boolean
   /** Operators' flags: a red dot off the frame's top right for a threat, a star off its top left for high value. */
   threat: boolean
   highValue: boolean
+  /** Its error ellipse's outline in window pixels, x and y in turn; null when not drawn. */
+  ellipse: Float32Array | null
 }
+
+/** Points round an ellipse's outline (`outlineOf`'s default). */
+const ELLIPSE_POINTS = 48
 
 const TRACK_R = 9 // px: nominal frame radius
 const STROKE = 1.75 // px: frame and heading-tick line weight
@@ -61,6 +68,9 @@ interface TrackObjects {
   threat: THREE.Group
   highValue: THREE.Group
   disposition: Disposition | null
+  /** The error ellipse, in window space rather than in the group: a hairline round it and a faint wash inside. */
+  ring: THREE.LineLoop
+  wash: THREE.Mesh
 }
 
 export interface ProjectedMarker {
@@ -274,8 +284,44 @@ export class MarkerOverlay {
     const highValue = flag(this.starGeo, COLORS.text, -TRACK_R * 1.05)
     group.add(fill, frame, tick, cage, threat, highValue)
     group.traverse((child) => (child.renderOrder = 1))
-    this.scene.add(group)
-    return { group, fill, frame, tick, cage, threat, highValue, disposition: null }
+    // The ellipse's points move every frame, so each track has its own buffers: the outline, and a fan from
+    // the centre (the last vertex) round it for the wash.
+    const ringGeo = new THREE.BufferGeometry()
+    ringGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ELLIPSE_POINTS * 3), 3))
+    const ring = new THREE.LineLoop(ringGeo, new THREE.LineDashedMaterial({ transparent: true, dashSize: 4, gapSize: 3 }))
+    const washGeo = new THREE.BufferGeometry()
+    washGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((ELLIPSE_POINTS + 1) * 3), 3))
+    washGeo.setIndex(Array.from({ length: ELLIPSE_POINTS }, (_, i) => [ELLIPSE_POINTS, i, (i + 1) % ELLIPSE_POINTS]).flat())
+    const wash = new THREE.Mesh(washGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }))
+    for (const m of [ring, wash]) m.frustumCulled = false
+    this.scene.add(wash, ring, group)
+    return { group, fill, frame, tick, cage, threat, highValue, disposition: null, ring, wash }
+  }
+
+  /** Lays a track's ellipse on screen, or hides it. */
+  private placeEllipse(o: TrackObjects, t: ProjectedTrack) {
+    const shown = !!t.ellipse
+    o.ring.visible = shown
+    o.wash.visible = shown
+    if (!t.ellipse) return
+    const ring = o.ring.geometry.getAttribute('position') as THREE.BufferAttribute
+    const wash = o.wash.geometry.getAttribute('position') as THREE.BufferAttribute
+    for (let i = 0; i < ELLIPSE_POINTS; i++) {
+      const x = t.ellipse[i * 2]
+      const y = this.height - t.ellipse[i * 2 + 1]
+      ring.setXYZ(i, x, y, 0)
+      wash.setXYZ(i, x, y, 0)
+    }
+    wash.setXYZ(ELLIPSE_POINTS, t.x, this.height - t.y, 0)
+    ring.needsUpdate = true
+    wash.needsUpdate = true
+    // Quiet unless selected; a stale one is dashed and fades as it ages and grows.
+    const fade = t.stale ? Math.max(0.3, 1 - t.age / 30) : 1
+    const line = o.ring.material as THREE.LineDashedMaterial
+    line.opacity = (t.selected ? 0.7 : 0.35) * fade
+    line.gapSize = t.stale ? 3 : 0
+    if (t.stale) o.ring.computeLineDistances()
+    ;(o.wash.material as THREE.MeshBasicMaterial).opacity = (t.selected ? 0.1 : 0.06) * fade
   }
 
   updateTracks(items: ProjectedTrack[], time: number) {
@@ -292,7 +338,8 @@ export class MarkerOverlay {
         o.frame.geometry = this.frameGeo[frame]
         o.fill.geometry = this.fillGeo[frame]
         const color = DISPOSITION_COLOR[t.disposition]
-        for (const m of [o.fill, o.frame, o.tick]) (m.material as THREE.MeshBasicMaterial).color.setHex(color)
+        for (const m of [o.fill, o.frame, o.tick, o.wash]) (m.material as THREE.MeshBasicMaterial).color.setHex(color)
+        ;(o.ring.material as THREE.LineDashedMaterial).color.setHex(color)
         o.disposition = t.disposition
       }
       o.group.position.set(t.x, this.height - t.y, 0)
@@ -306,9 +353,13 @@ export class MarkerOverlay {
       o.threat.visible = t.threat
       o.highValue.visible = t.highValue
       o.group.visible = true
+      this.placeEllipse(o, t)
     }
     for (const [id, o] of this.tracks) {
-      if (!seen.has(id)) o.group.visible = false
+      if (seen.has(id)) continue
+      o.group.visible = false
+      o.ring.visible = false
+      o.wash.visible = false
     }
   }
 

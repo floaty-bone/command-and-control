@@ -1,5 +1,6 @@
 import type { Asset, AssetKind, PowerSource } from '../data/assets'
 import type { TaskType } from '../data/tasks'
+import type { SensorError } from '../data/uncertainty'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 
 /** The vehicle types there are. An asset names its own (`Asset.type`), and the wire carries it. */
@@ -41,6 +42,8 @@ export interface VehicleType {
     /** Half the field of view; 180 sees all round. */
     halfAngleDeg: number
     rangeM: number
+    /** How far off what it sees may be: what each track's ellipse is made of. */
+    error: SensorError
   }
   /** Its task catalog: the only orders it can be given. */
   orders: TaskType[]

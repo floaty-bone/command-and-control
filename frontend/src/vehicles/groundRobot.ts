@@ -11,7 +11,7 @@ export const GROUND_ROBOT: VehicleType = {
   kind: 'ground',
   power: { source: 'battery', enduranceMin: 360, idleDraw: 1 / 3 },
   cruiseKnots: 25,
-  sensor: { name: 'Forward camera', halfAngleDeg: 45, rangeM: 700 },
+  sensor: { name: 'Forward camera', halfAngleDeg: 45, rangeM: 700, error: { rangeSigmaM: 5, rangeShare: 0.08, bearingSigmaDeg: 0.3 } },
   orders: ['moveTo', 'hold', 'investigate', 'engage', 'returnToBase'],
   telemetry: (asset, motion, time) => {
     const g = gauges(asset, time)

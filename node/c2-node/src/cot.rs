@@ -25,8 +25,9 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::node::{Event, Node};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
-    Aliases, ClientRole, Disposition, Entity, Environment, Location, MilView, Ontology,
-    OverrideEntity, PlatformType, Position, PublishEntity, Template,
+    Aliases, ClientRole, Disposition, Entity, Environment, ErrorEllipse, Location,
+    LocationUncertainty, MilView, Ontology, OverrideEntity, PlatformType, Position, PublishEntity,
+    Template,
 };
 use crate::store::ChangeKind;
 
@@ -37,6 +38,8 @@ pub const MULTICAST: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 2, 3, 1), 6969);
 const SA_EVERY: Duration = Duration::from_secs(5);
 /// How long a TAK client keeps showing something that carries no expiry of its own.
 const STALE_MS: i64 = 60_000;
+/// What CoT writes for an error nobody knows.
+const UNKNOWN_CE: f64 = 9_999_999.0;
 /// The client name a bridge publishes under, so what it brings in carries `<node>/cot` as its
 /// provenance. A bridge never sends those back out.
 pub const INTEGRATION: &str = "cot";
@@ -137,7 +140,7 @@ pub fn event(e: &Entity, now_ms: i64) -> Option<String> {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <event version=\"2.0\" uid=\"{uid}\" type=\"{kind}\" how=\"m-g\" time=\"{time}\" \
          start=\"{start}\" stale=\"{stale}\">\
-         <point lat=\"{lat:.7}\" lon=\"{lon:.7}\" hae=\"{hae:.1}\" ce=\"9999999.0\" le=\"9999999.0\"/>\
+         <point lat=\"{lat:.7}\" lon=\"{lon:.7}\" hae=\"{hae:.1}\" ce=\"{ce:.1}\" le=\"9999999.0\"/>\
          <detail><contact callsign=\"{callsign}\"/>\
          <track course=\"{course:.1}\" speed=\"{speed:.2}\"/></detail></event>",
         uid = escape(&e.entity_id),
@@ -147,6 +150,8 @@ pub fn event(e: &Entity, now_ms: i64) -> Option<String> {
         lat = p.lat_deg,
         lon = p.lon_deg,
         hae = p.alt_hae_m,
+        // The ellipse's long semi-axis as the circle round it; TAK's "unknown" when there is none.
+        ce = crate::uncertainty::at(e, now_ms).map_or(UNKNOWN_CE, |u| u.semi_major_m),
         callsign = escape(callsign),
         course = location.heading_deg.rem_euclid(360.0),
         speed = location.speed_mps.max(0.0),
@@ -201,6 +206,8 @@ pub struct Report {
     pub callsign: String,
     pub course: f64,
     pub speed: f64,
+    /// The circle it is within, metres; None when the sender doesn't know.
+    pub ce: Option<f64>,
 }
 
 /// Reads one event. None unless it is well-formed CoT: UTF-8 XML with an `event` root that has a
@@ -242,6 +249,7 @@ pub fn parse(xml: &[u8]) -> Option<Report> {
                 r.lat = num("lat")?;
                 r.lon = num("lon")?;
                 r.hae = num("hae").filter(|h| h.abs() < 1e6).unwrap_or(0.0);
+                r.ce = num("ce").filter(|c| *c > 0.0 && *c < UNKNOWN_CE);
             }
             "contact" => r.callsign = get("callsign").unwrap_or("").to_string(),
             "track" => {
@@ -349,6 +357,15 @@ pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &
             } else {
                 0.0
             },
+        }),
+        // CoT names no probability for its circle; it is read as ours.
+        location_uncertainty: r.ce.map(|ce| LocationUncertainty {
+            position_error_ellipse: Some(ErrorEllipse {
+                probability: 0.95,
+                semi_major_m: ce,
+                semi_minor_m: ce,
+                orientation_deg: 0.0,
+            }),
         }),
         ..Default::default()
     }))
@@ -635,6 +652,26 @@ mod tests {
     }
 
     #[test]
+    fn its_error_goes_out_as_the_circle_round_its_ellipse() {
+        let mut e = entity(Template::Track, PlatformType::Car, Disposition::Hostile);
+        assert!(event(&e, NOW).unwrap().contains("ce=\"9999999.0\""));
+        e.location_uncertainty = Some(LocationUncertainty {
+            position_error_ellipse: Some(ErrorEllipse {
+                probability: 0.95,
+                semi_major_m: 40.0,
+                semi_minor_m: 12.0,
+                orientation_deg: 65.0,
+            }),
+        });
+        // Published half a second before now, at 12.5 m/s: grown by 6.25 m.
+        let xml = event(&e, NOW).unwrap();
+        assert!(
+            xml.contains("ce=\"46.2\"") || xml.contains("ce=\"46.3\""),
+            "{xml}"
+        );
+    }
+
+    #[test]
     fn a_deleted_entity_goes_out_stale() {
         let mut e = entity(Template::Track, PlatformType::Car, Disposition::Hostile);
         e.is_live = false;
@@ -697,6 +734,18 @@ mod tests {
         assert_eq!(e.aliases.unwrap().name, "VIPER");
         assert_eq!(e.ontology.unwrap().template(), Template::Asset);
         assert_eq!(e.mil_view.unwrap().disposition(), Disposition::Friendly);
+        // TAK's "unknown" error is no ellipse; a real one is a circle.
+        assert!(e.location_uncertainty.is_none());
+        let fixed = parse(SA.replace("ce=\"9999999.0\"", "ce=\"12.5\"").as_bytes()).unwrap();
+        let Ok(Inbound::Position(f)) = take(&fixed, None, NOW) else {
+            panic!("a position");
+        };
+        let u = f
+            .location_uncertainty
+            .unwrap()
+            .position_error_ellipse
+            .unwrap();
+        assert_eq!((u.semi_major_m, u.semi_minor_m), (12.5, 12.5));
         // Two minutes past its own stale.
         assert_eq!(
             ms(e.expiry_time.as_ref().unwrap()),

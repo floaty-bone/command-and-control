@@ -24,4 +24,5 @@ pub mod store;
 pub mod tasks;
 pub mod team_orders;
 pub mod teams;
+pub mod uncertainty;
 pub mod zones;

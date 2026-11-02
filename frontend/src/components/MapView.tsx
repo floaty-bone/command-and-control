@@ -61,9 +61,10 @@ import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } fr
 import { QUIET_S, type Asset } from '../data/assets'
 import { sensorOf } from '../data/sensors'
 import { isAirborne } from '../data/contacts'
-import { isStale, type Track } from '../data/tracks'
+import { isStale, uncertaintyAt, type Track } from '../data/tracks'
+import { MAX_M, outlineOf } from '../data/uncertainty'
 import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { advance, metresBetween } from '../data/geo'
+import { advance, metresBetween, M_PER_DEG } from '../data/geo'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
 import type { Preview } from '../data/preview'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedTrack } from '../lib/MarkerOverlay'
@@ -619,6 +620,30 @@ export default function MapView({
     const boundsScratch = new BoundingSphere()
     const occluder = new EllipsoidalOccluder(Ellipsoid.WGS84, Cartesian3.ZERO)
     let projected: { id: string; x: number; y: number }[] = []
+    /**
+     * A track's error ellipse as screen points, each corner projected from the ground so it lies right at any
+     * pitch and heading. None when its long axis would be under 8 px (nothing to add at a wide view), or past
+     * the ellipse's cap (as good as unknown), unless the track is selected.
+     */
+    const ellipseOnScreen = (t: Track, x: number, y: number, selected: boolean): Float32Array | null => {
+      const e = uncertaintyAt(t, live.current.time)
+      if (!e || (!selected && e.semiMajorM >= MAX_M)) return null
+      const height = trackHeights.get(t.id) ?? drawHeight(t.alt)
+      const cosLat = Math.cos((t.lat * Math.PI) / 180)
+      const points = outlineOf(e)
+      const out = new Float32Array(points.length * 2)
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i]
+        const at = Cartesian3.fromDegrees(t.lon + p.east / (M_PER_DEG * cosLat), t.lat + p.north / M_PER_DEG, height, Ellipsoid.WGS84, scratch)
+        const w = SceneTransforms.worldToWindowCoordinates(scene, at, winScratch)
+        if (!w) return null
+        out[i * 2] = w.x
+        out[i * 2 + 1] = w.y
+      }
+      // The first point is the end of the long axis.
+      if (!selected && Math.hypot(out[0] - x, out[1] - y) < 8) return null
+      return out
+    }
     const t0 = performance.now()
     const draw = () => {
       const { assets, selectedId, selectedGroup } = live.current
@@ -674,19 +699,23 @@ export default function MapView({
         if (!occluder.isPointVisible(pos)) continue
         const win = SceneTransforms.worldToWindowCoordinates(scene, pos, winScratch)
         if (!win) continue
+        const [x, y] = [win.x, win.y]
+        const selected = t.id === selectedId
         trackItems.push({
           id: t.id,
-          x: win.x,
-          y: win.y,
+          x,
+          y,
           heading: t.heading,
           moving: t.speed > 0,
           disposition: t.disposition,
           stale: isStale(t, live.current.time),
-          selected: t.id === selectedId,
+          age: live.current.time - t.lastSeen,
+          selected,
           threat: t.threat,
           highValue: t.highValue,
+          ellipse: ellipseOnScreen(t, x, y, selected),
         })
-        projected.push({ id: t.id, x: win.x, y: win.y })
+        projected.push({ id: t.id, x, y })
       }
       const time = (performance.now() - t0) / 1000
       overlay.update(items, time)

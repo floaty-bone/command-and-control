@@ -73,7 +73,7 @@ And: `Template.TEMPLATE_SIGNAL = 6`, `TEMPLATE_POINT = 7`; `SensorType.SENSOR_TY
 
 ## Steps
 
-### Step 1 — Location uncertainty
+### Step 1 — Location uncertainty ✅
 
 **What the operator sees.** Every track has a faint ellipse round it on the ground: how far off its position might
 be, with 95% confidence. A track held by one camera from far away has a long thin ellipse along the camera's line of
@@ -141,6 +141,23 @@ that an unseen track's ellipse grows by about speed × age; that two holders giv
 at three zooms (hidden wide, shown close, selected), the detail line, and a merge suggested on overlap.
 
 *Done when:* every track on the map carries an ellipse that is honest about its error, and merges are suggested by it.
+
+*As built (2026-11-02):* as designed, with these changes. The `±` has its own quiet row, `Error ±20 m`, under
+Position (beside the coordinates it was cut off in the inspector's column), with the full ellipse as its title; the
+hover card puts it first in its figures line. The check is `npm run check:picture`, a pure run of the demo world
+with no node (like `check:when`), not a `sim:` check: it asks what only the simulator knows, the truth. Fused looks
+are floored at a quarter of one look's variance (`LOOKS`): repeated looks share error, so averaging them can't make a
+track sharper than that. The sensors by role are in (helicopter 2.4 km, quadcopter 1.5 km), and the helicopter's
+battery fit (130 minutes). The maths is `data/uncertainty.ts` and, for readers in the node, `uncertainty.rs`.
+
+*Verified (2026-11-02):* `check:picture` 16/16, run five times: the truth inside the 95% ellipse on 94.0–96.8% of
+3,344 held track-ticks over 10 minutes; an unseen moving track grows on every tick; two pictures of one contact
+overlap and far-apart tracks don't; two cameras at right angles give a smaller ellipse than either. `check:schema`
+round-trips the ellipse. Node tests (the reader's growth and its cap, `±` text, CoT `ce` out and in) and agent
+tests pass. In headless Chrome on the demo: the inspector's `Error ±15 m` with `95%: 15 × 9 m, long axis 051°` as
+its title; zoomed in, the two pictures' tracks of one vehicle each with its ellipse, overlapping, the selected one
+brighter, and `Same as TRK-012?` offered in the list; a stale track's ellipse dashed and large; small ellipses
+not drawn at a wider view.
 
 ### Step 2 — Fuel and munitions
 

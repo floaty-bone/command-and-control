@@ -226,7 +226,19 @@ impl Picture {
         }
         parts.push(what.join(", "));
         if let Some(p) = position(e) {
-            parts.push(at(p));
+            match c2_node::uncertainty::at(e, now) {
+                Some(u) if u.semi_major_m >= 500.0 => parts.push(format!(
+                    "{} {} (position uncertain)",
+                    at(p),
+                    c2_node::uncertainty::plus_minus(&u)
+                )),
+                Some(u) => parts.push(format!(
+                    "{} {}",
+                    at(p),
+                    c2_node::uncertainty::plus_minus(&u)
+                )),
+                None => parts.push(at(p)),
+            }
         }
         if let Some(l) = &e.location {
             parts.push(format!(

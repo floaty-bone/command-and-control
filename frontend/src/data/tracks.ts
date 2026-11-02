@@ -1,8 +1,24 @@
 import type { Asset } from './assets'
 import type { Contact, Platform } from './contacts'
 import type { Disposition } from './disposition'
-import { advance, metresBetween } from './geo'
+import { bearingTo, KNOT_MS, metresBetween, M_PER_DEG } from './geo'
 import { covers } from './sensors'
+import {
+  cholesky,
+  covOf,
+  ellipseOf,
+  fuse as fuseCov,
+  GATE_95,
+  grow,
+  intersect,
+  measured,
+  round,
+  separation,
+  widened,
+  type Cov,
+  type Ellipse,
+} from './uncertainty'
+import { vehicleOf } from '../vehicles'
 
 /**
  * Something the fleet has sensed — Lattice's `TEMPLATE_TRACK`. A track is not under our control
@@ -59,6 +75,13 @@ export interface Track {
   members?: { id: string; name: string; merged?: Decided }[]
   /** Pictures taken of it, oldest first (`media`). Absent when there are none. */
   media?: Still[]
+  /** How far off its position may be (`locationUncertainty`), as of `uncertaintyAt`; none for one placed by hand. */
+  uncertainty?: Ellipse
+  /** Simulation seconds the ellipse is as of: a reader grows it by the track's speed for the time since. */
+  uncertaintyAt?: number
+  /** The simulator's own: its position covariance as of the last hit, and the error its position wanders by. */
+  cov?: Cov
+  wander?: { n: number; e: number }
 }
 
 /** A picture of something, held in the nodes' object store under the SHA-256 of its bytes. */
@@ -81,11 +104,47 @@ const pictureOf = (a: Asset): Picture => (a.kind === 'air' ? 'air' : 'ground')
 const keyOf = (contactId: string, picture: Picture = 'air') => `${contactId}/${picture}`
 
 /**
- * Each picture's steady error on a contact: 25 m in a direction of its own, so two tracks of one
- * contact sit apart on the map, as real sensors' would, instead of hiding one under the other.
+ * A track's position error wanders rather than jumps: a slow random walk with this time constant, laid on the
+ * track's own covariance, so the dot drifts inside its ellipse and the ellipse holds the truth as often as it
+ * says. Each picture's error is its own, so two tracks of one contact sit apart, as real sensors' would.
  */
-const BIAS_M = 25
-const biasDeg = (key: string) => [...key].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7)
+const WANDER_S = 20
+/** Between hits a moving contact blurs by this share of its speed (1σ, metres per √second). */
+const PROCESS = 0.3
+/** Looks at one contact share error (the same sensor, much the same angle), so fusing them gains this much at
+ * most: the ellipse never gets smaller than half a single look's across. */
+const LOOKS = 4
+
+/** A unit normal, by Box-Muller. */
+const normal = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random())
+
+/** What the holders' sensors measure of a contact, fused: each sensor's error along and across its line of sight. */
+function measurement(holders: Asset[], lat: number, lon: number): Cov {
+  return holders
+    .map((a) => measured(metresBetween(a.lat, a.lon, lat, lon), bearingTo(a.lat, a.lon, lat, lon), vehicleOf(a).sensor.error))
+    .reduce(fuseCov)
+}
+
+const det = (c: Cov) => c.nn * c.ee - c.ne * c.ne
+
+/** The track's covariance after a hit: what it was, blurred by the time since, fused with this measurement. */
+function filtered(was: Cov | undefined, gapS: number, speedMps: number, seen: Cov): Cov {
+  if (!was) return seen
+  // Unseen for more than a tick, it could have gone anywhere its speed took it.
+  const blur = speedMps * (PROCESS * Math.sqrt(gapS) + (gapS > 1.5 ? gapS / 2.45 : 0))
+  const next = fuseCov(grow(was, blur), seen)
+  const floor = { nn: seen.nn / LOOKS, ne: seen.ne / LOOKS, ee: seen.ee / LOOKS }
+  return det(next) < det(floor) ? floor : next
+}
+
+/**
+ * How far off a track's position may be at `time`, as any reader works it out: its ellipse, grown by its speed
+ * for the time since it was published. Null for one with none (an operator's, another system's).
+ */
+export function uncertaintyAt(t: Track, time: number): Ellipse | null {
+  if (!t.uncertainty) return null
+  return widened(t.uncertainty, t.speed * KNOT_MS * Math.max(0, time - (t.uncertaintyAt ?? time)))
+}
 
 /** A track an operator places by hand: unknown, held by no sensor, and kept until removed. */
 export function manualTrack(tracks: Track[], id: string, lat: number, lon: number, time: number): Track {
@@ -195,12 +254,38 @@ export function sense(
       const existing = byKey.get(key)
       if (!trackedBy.length) {
         if (existing && time - existing.lastSeen <= DROP_S) {
-          next.set(key, { ...existing, trackedBy: [], quality: Math.max(0, existing.quality - 1) })
+          // Unseen, it grows by how far it could have gone since its last hit.
+          const uncertainty = existing.cov
+            ? widened(ellipseOf(existing.cov), existing.speed * KNOT_MS * (time - existing.lastSeen))
+            : existing.uncertainty
+          next.set(key, { ...existing, trackedBy: [], quality: Math.max(0, existing.quality - 1), uncertainty, uncertaintyAt: time })
         }
         continue
       }
-      const at = advance(c.lat, c.lon, biasDeg(key), BIAS_M)
-      const seen = { lat: at.lat, lon: at.lon, alt: c.alt, heading: c.heading, speed: c.speed, lastSeen: time, trackedBy }
+      const holders = assets.filter((a) => trackedBy.includes(a.id))
+      const gap = existing ? time - existing.lastSeen : 0
+      const cov = filtered(existing?.cov, gap, c.speed * KNOT_MS, measurement(holders, c.lat, c.lon))
+      // The error walks on from where it was by as much as the time since lets it, and is laid on the
+      // covariance as it is now: a wider ellipse spreads it, a tighter one pulls it in.
+      const keep = existing?.wander ? Math.exp(-gap / WANDER_S) : 0
+      const fresh = Math.sqrt(1 - keep * keep)
+      const wander = { n: (existing?.wander?.n ?? 0) * keep + fresh * normal(), e: (existing?.wander?.e ?? 0) * keep + fresh * normal() }
+      const l = cholesky(cov)
+      const north = l.a * wander.n
+      const east = l.b * wander.n + l.d * wander.e
+      const seen = {
+        lat: c.lat + north / M_PER_DEG,
+        lon: c.lon + east / (M_PER_DEG * Math.cos((c.lat * Math.PI) / 180)),
+        alt: c.alt,
+        heading: c.heading,
+        speed: c.speed,
+        lastSeen: time,
+        trackedBy,
+        cov,
+        wander,
+        uncertainty: ellipseOf(cov),
+        uncertaintyAt: time,
+      }
       if (existing) {
         next.set(key, {
           ...existing,
@@ -286,6 +371,13 @@ export function fuse(tracks: Track[]): Track[] {
         hits: Math.max(...group.map((m) => m.hits)),
         quality: Math.max(...group.map((m) => m.quality)),
         trackedBy: [...new Set(group.flatMap((m) => m.trackedBy))],
+        // The members' ellipses together, by covariance intersection: the two pictures may share error.
+        ...(group.every((m) => m.uncertainty)
+          ? {
+              uncertainty: ellipseOf(group.map((m) => covOf(uncertaintyAt(m, freshest.lastSeen)!)).reduce(intersect)),
+              uncertaintyAt: freshest.lastSeen,
+            }
+          : { uncertainty: undefined, uncertaintyAt: undefined }),
         // Every member's pictures, in the order they were taken.
         ...(group.some((m) => m.media?.length)
           ? { media: group.flatMap((m) => m.media ?? []).sort((a, b) => a.at - b.at) }
@@ -313,8 +405,11 @@ export const mergeCandidates = (t: Track, tracks: Track[]) =>
 /** Metres, the way a list row says them: "40 m", "1.2 km". */
 export const distanceText = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`)
 
-/** Two tracks this close, of one kind and going the same way, are probably one thing… */
-export const SUGGEST_RANGE_M = 150
+/**
+ * Two tracks whose ellipses overlap, of one kind and going the same way, are probably one thing… A track with no
+ * ellipse (an operator's, another system's) counts as a circle this wide (1σ): two of them overlap within 150 m.
+ */
+const NO_ELLIPSE = round(150 / Math.sqrt(2 * GATE_95))
 const SUGGEST_HEADING_DEG = 30
 /** …once they have stayed that way this long, so contacts crossing paths aren't offered. */
 export const SUGGEST_AFTER_S = 5
@@ -324,10 +419,21 @@ export function looksSame(a: Track, b: Track, time: number) {
   if (a.platform !== b.platform || a.source || b.source) return false
   if (a.decorrelatedFrom === b.id || b.decorrelatedFrom === a.id) return false
   if (isStale(a, time) || isStale(b, time)) return false
-  if (metresBetween(a.lat, a.lon, b.lat, b.lon) > SUGGEST_RANGE_M) return false
+  if (!overlap(a, b, time)) return false
   // A contact standing still has no heading worth comparing.
   if (a.speed < 1 && b.speed < 1) return true
   return Math.abs(((a.heading - b.heading + 540) % 360) - 180) <= SUGGEST_HEADING_DEG
+}
+
+/** Whether two tracks' ellipses say they could be at one place. */
+function overlap(a: Track, b: Track, time: number) {
+  const cov = (t: Track) => {
+    const e = uncertaintyAt(t, time)
+    return e ? covOf(e) : NO_ELLIPSE
+  }
+  const north = (b.lat - a.lat) * M_PER_DEG
+  const east = (b.lon - a.lon) * M_PER_DEG * Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180)
+  return separation(north, east, cov(a), cov(b)) <= GATE_95
 }
 
 /**

@@ -5,7 +5,8 @@ import FrameIcon from './FrameIcon'
 import Stills from './Stills'
 import type { Candidate } from '../gen/c2/v1alpha/api_pb'
 import { metresBetween } from '../data/geo'
-import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
+import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, uncertaintyAt, type Track, type TrackFlag } from '../data/tracks'
+import { ellipseText, plusMinus } from '../data/uncertainty'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 import './FlagMark.css'
@@ -46,6 +47,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
     { type: 'engage' as const, label: 'Engage', capable: capable.engage },
   ].filter((s) => s.capable.length)
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
+  const uncertain = uncertaintyAt(t, time)
 
   return (
     <aside className="inspector">
@@ -110,6 +112,11 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
       <Section title="Kinematics">
         <Prop label="Platform">{PLATFORM_LABEL[t.platform]}</Prop>
         <Prop label="Position">{`${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`}</Prop>
+        {uncertain && (
+          <Prop label="Error">
+            <span title={ellipseText(uncertain)}>{plusMinus(uncertain)}</span>
+          </Prop>
+        )}
         {/* A ground contact's altitude is just the terrain under it, which the map already shows. */}
         {isAirborne(t.platform) && <Prop label="Altitude">{Math.round(t.alt)} m</Prop>}
         <Prop label="Heading">{Math.round(t.heading)}°</Prop>

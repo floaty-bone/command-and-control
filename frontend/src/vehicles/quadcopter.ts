@@ -12,7 +12,7 @@ export const QUADCOPTER: VehicleType = {
   firmware: 'quadcopter',
   power: { source: 'battery', enduranceMin: 90, idleDraw: 0.85 },
   cruiseKnots: 40,
-  sensor: { name: 'EO/IR turret', halfAngleDeg: 180, rangeM: 1800 },
+  sensor: { name: 'EO/IR turret', halfAngleDeg: 180, rangeM: 1500, error: { rangeSigmaM: 10, rangeShare: 0.015, bearingSigmaDeg: 0.6 } },
   orders: ['moveTo', 'hold', 'orbit', 'investigate', 'search', 'engage', 'returnToBase'],
   orbitRadiusM: 400,
   telemetry: (asset, motion, time) => {

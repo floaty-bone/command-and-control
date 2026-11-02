@@ -181,6 +181,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Problems problems = 29;
    */
   problems?: Problems | undefined;
+
+  /**
+   * How far off its position may be, as its publisher measured it.
+   *
+   * @generated from field: c2.v1alpha.LocationUncertainty location_uncertainty = 30;
+   */
+  locationUncertainty?: LocationUncertainty | undefined;
 };
 
 /**
@@ -188,6 +195,62 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * How sure a position is (Lattice's `locationUncertainty`, the ellipse only). As of the provenance's
+ * source_update_time: a reader grows it by the thing's speed for the time since.
+ *
+ * @generated from message c2.v1alpha.LocationUncertainty
+ */
+export declare type LocationUncertainty = Message<"c2.v1alpha.LocationUncertainty"> & {
+  /**
+   * @generated from field: c2.v1alpha.ErrorEllipse position_error_ellipse = 1;
+   */
+  positionErrorEllipse?: ErrorEllipse | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.LocationUncertainty.
+ * Use `create(LocationUncertaintySchema)` to create a new message.
+ */
+export declare const LocationUncertaintySchema: GenMessage<LocationUncertainty>;
+
+/**
+ * The ground the thing is within, with this probability.
+ *
+ * @generated from message c2.v1alpha.ErrorEllipse
+ */
+export declare type ErrorEllipse = Message<"c2.v1alpha.ErrorEllipse"> & {
+  /**
+   * 0.95 for the ellipse that holds it 95% of the time.
+   *
+   * @generated from field: double probability = 1;
+   */
+  probability: number;
+
+  /**
+   * @generated from field: double semi_major_m = 2;
+   */
+  semiMajorM: number;
+
+  /**
+   * @generated from field: double semi_minor_m = 3;
+   */
+  semiMinorM: number;
+
+  /**
+   * The long axis, degrees clockwise from true north.
+   *
+   * @generated from field: double orientation_deg = 4;
+   */
+  orientationDeg: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.ErrorEllipse.
+ * Use `create(ErrorEllipseSchema)` to create a new message.
+ */
+export declare const ErrorEllipseSchema: GenMessage<ErrorEllipse>;
 
 /**
  * A rule: a track entering a zone sends the nearest asset that can to deal with it. It fires once

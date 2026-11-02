@@ -330,6 +330,8 @@ export function trackToEntity(t: Track, now: number): Entity {
       headingDeg: t.heading,
       speedMps: t.speed * KNOT_MS,
     },
+    // As of this publish: the sim grows an unseen track's ellipse up to now before sending it.
+    locationUncertainty: t.uncertainty ? { positionErrorEllipse: t.uncertainty } : undefined,
     tracked: {
       quality: t.quality,
       sensorHits: t.hits,
@@ -360,6 +362,7 @@ export function trackToEntity(t: Track, now: number): Entity {
 
 export function entityToTrack(e: Entity): Track {
   const p = e.location?.position
+  const ellipse = e.locationUncertainty?.positionErrorEllipse
   const decisions: Track['decisions'] = {}
   for (const [k, path] of Object.entries(DECISION_PATH)) {
     const o = e.overrides?.overrides.find((x) => x.fieldPath === path)
@@ -397,6 +400,18 @@ export function entityToTrack(e: Entity): Track {
     hits: e.tracked?.sensorHits ?? 0,
     quality: e.tracked?.quality ?? 0,
     trackedBy: [...(e.tracked?.trackedBy ?? [])],
+    // The ellipse is as of the publish; a reader grows it from then (`uncertaintyAt`).
+    ...(ellipse && ellipse.semiMajorM > 0
+      ? {
+          uncertainty: {
+            probability: ellipse.probability || 0.95,
+            semiMajorM: ellipse.semiMajorM,
+            semiMinorM: ellipse.semiMinorM,
+            orientationDeg: ellipse.orientationDeg,
+          },
+          uncertaintyAt: fromHlc(e.provenance?.sourceUpdateTime),
+        }
+      : {}),
     // Brought in by a gateway's Lattice adapter, as "<gateway>/lattice".
     ...(e.provenance?.integrationName.split('/').pop() === 'lattice' ? { source: 'Lattice' } : {}),
     ...(e.provenance?.integrationName.split('/').pop() === 'operator' ? { source: 'Operator' } : {}),

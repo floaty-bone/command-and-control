@@ -5,7 +5,8 @@ import { DISPOSITION_LABEL } from '../data/disposition'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, targetLabel, TASK_DEFS, type Task } from '../data/tasks'
 import { timeText } from '../data/when'
-import { ago, flagsOf, isStale, type Track } from '../data/tracks'
+import { ago, flagsOf, isStale, uncertaintyAt, type Track } from '../data/tracks'
+import { plusMinus } from '../data/uncertainty'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import { PowerBar } from './Telemetry'
 import './HoverCard.css'
@@ -91,6 +92,7 @@ export default function HoverCard({ asset, task, next, track, time, x, y }: Prop
   }
 
   if (track) {
+    const uncertain = uncertaintyAt(track, time)
     return (
       <div ref={ref} className={`hover-card${isStale(track, time) ? ' hover-card--stale' : ''}`} role="tooltip">
         <div className="hover-card__title">
@@ -102,7 +104,7 @@ export default function HoverCard({ asset, task, next, track, time, x, y }: Prop
           {track.source && ` · ${track.source}`}
         </div>
         <div className="mono hover-card__values">
-          {Math.round(track.speed)} kn · {ago(time, track.lastSeen)}
+          {[uncertain && plusMinus(uncertain), `${Math.round(track.speed)} kn`, ago(time, track.lastSeen)].filter(Boolean).join(' · ')}
         </div>
       </div>
     )

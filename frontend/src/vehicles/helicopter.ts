@@ -3,17 +3,19 @@ import type { VehicleType } from './types'
 
 /**
  * An electric single-rotor helicopter on a 12-cell pack: faster and longer-legged than the quadcopter, and
- * like it able to hover. A governed main rotor and a tail rotor rather than four motors, so its telemetry
- * is rotor speed, not motor power. Its firmware is `firmware/vehicles/helicopter`.
+ * like it able to hover. Its job is ISR, with the best optics in the fleet; its payload goes to supporting ground
+ * units, and when that isn't needed, to extra batteries, which is the fit it flies here. A governed main rotor
+ * and a tail rotor rather than four motors, so its telemetry is rotor speed, not motor power. Its firmware is
+ * `firmware/vehicles/helicopter`.
  */
 export const HELICOPTER: VehicleType = {
   id: 'helicopter',
   name: 'Helicopter',
   kind: 'air',
   firmware: 'helicopter',
-  power: { source: 'battery', enduranceMin: 90, idleDraw: 0.9 },
+  power: { source: 'battery', enduranceMin: 130, idleDraw: 0.9 },
   cruiseKnots: 70,
-  sensor: { name: 'EO/IR turret', halfAngleDeg: 180, rangeM: 1800 },
+  sensor: { name: 'EO/IR turret', halfAngleDeg: 180, rangeM: 2400, error: { rangeSigmaM: 3, rangeShare: 0.005, bearingSigmaDeg: 0.15 } },
   orders: ['moveTo', 'hold', 'orbit', 'investigate', 'search', 'engage', 'returnToBase'],
   orbitRadiusM: 600,
   telemetry: (asset, motion, time) => {
