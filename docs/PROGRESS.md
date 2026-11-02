@@ -145,7 +145,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 | 3 | Orders, approved as a plan | ✅ change by change, previewed on the map | `72ba7a8`, `6b60761` |
 | 4 | Outcomes over time | ✅ | `13230b7`, `d8ec510` |
 | 5 | Mission command | ✅ | `06ddeba`, `687d240` |
-| 6 | Qualifying models | ✅ Qwen3.5 4B: 11 of 13, Look | |
+| 6 | Qualifying models | ✅ Qwen3.5 4B: 11 of 13, Look | `e496d8a` |
 
 ---
 
