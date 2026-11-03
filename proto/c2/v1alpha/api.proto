@@ -362,6 +362,9 @@ message AgentRequest {
   string text = 2;
   string asker = 3;
   AgentMode mode = 4;
+  // A job given to this node's asset (NODE_AGENT_PLAN step 4): its task id, which is also the conversation's.
+  // The agent carries it out within the job's limits, as an approved plan; the asker is who gave it.
+  string job_id = 5;
 }
 
 // From the agent: one event in a conversation, which the node passes on to the asker's clients only.

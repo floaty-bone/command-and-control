@@ -247,6 +247,12 @@ export declare type TaskSpec = Message<"c2.v1alpha.TaskSpec"> & {
      */
     value: ReturnToBase;
     case: "returnToBase";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.Job job = 8;
+     */
+    value: Job;
+    case: "job";
   } | { case: undefined; value?: undefined };
 };
 
@@ -427,6 +433,62 @@ export declare type ReturnToBase = Message<"c2.v1alpha.ReturnToBase"> & {
 export declare const ReturnToBaseSchema: GenMessage<ReturnToBase>;
 
 /**
+ * A job for the asset's own agent (NODE_AGENT_PLAN step 4): what is wanted, in the giver's words, and the limits
+ * it is carried out within. The agent gives the orders, each a child of the job (parent_task_id); the job sits
+ * beside them rather than being the asset's live order. Only for an asset whose node runs an agent that may take
+ * it; it travels as any order does, held while the asset's node is out of reach.
+ *
+ * @generated from message c2.v1alpha.Job
+ */
+export declare type Job = Message<"c2.v1alpha.Job"> & {
+  /**
+   * @generated from field: string intent = 1;
+   */
+  intent: string;
+
+  /**
+   * The assets it may order, by id: always the assignee, and for a team's lead its members (step 6).
+   *
+   * @generated from field: repeated string asset_ids = 2;
+   */
+  assetIds: string[];
+
+  /**
+   * The zone its orders stay in; empty for anywhere.
+   *
+   * @generated from field: string area_id = 3;
+   */
+  areaId: string;
+
+  /**
+   * The most orders it may give; 0 for no limit.
+   *
+   * @generated from field: uint32 max_orders = 4;
+   */
+  maxOrders: number;
+
+  /**
+   * No order after this, milliseconds since the epoch, and the job ends; 0 for no end.
+   *
+   * @generated from field: int64 until_ms = 5;
+   */
+  untilMs: bigint;
+
+  /**
+   * Orders within the limits on its own; otherwise each is put to the giver first.
+   *
+   * @generated from field: bool on_its_own = 6;
+   */
+  onItsOwn: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.Job.
+ * Use `create(JobSchema)` to create a new message.
+ */
+export declare const JobSchema: GenMessage<Job>;
+
+/**
  * @generated from message c2.v1alpha.TaskError
  */
 export declare type TaskError = Message<"c2.v1alpha.TaskError"> & {
@@ -579,6 +641,11 @@ export enum TaskType {
    * @generated from enum value: TASK_TYPE_RETURN_TO_BASE = 7;
    */
   RETURN_TO_BASE = 7,
+
+  /**
+   * @generated from enum value: TASK_TYPE_JOB = 8;
+   */
+  JOB = 8,
 }
 
 /**

@@ -692,6 +692,7 @@ fn order_name(t: &Task) -> &'static str {
         Some(task_spec::Spec::Engage(_)) => "engage",
         Some(task_spec::Spec::Search(_)) => "search",
         Some(task_spec::Spec::ReturnToBase(_)) => "return_to_base",
+        Some(task_spec::Spec::Job(_)) => "job",
         None => "",
     }
 }

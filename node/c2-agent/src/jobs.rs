@@ -48,6 +48,10 @@ pub struct Job {
     /// What the model is to be told with its next turn: the operator's changes to its limits.
     #[serde(default)]
     pub notices: Vec<String>,
+    /// The job order it carries out, when it is one handed to this node's asset (NODE_AGENT_PLAN step 4): its
+    /// orders are the job's children.
+    #[serde(default)]
+    pub job_id: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -1,4 +1,5 @@
-import type { AgentPresence } from '../gen/c2/v1alpha/api_pb'
+import { AgentAuthority, type AgentPresence } from '../gen/c2/v1alpha/api_pb'
+import JobForm from './JobForm'
 import { agentLabel } from '../lib/useAgent'
 import { CONTINGENCY_ACTIVITY, kindLabel, type Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
@@ -62,6 +63,11 @@ interface Props {
   /** The agent its node runs, if one does (NODE_AGENT_PLAN step 2), and opening the agent panel on it. */
   agent: AgentPresence | null
   onOpenAgent: () => void
+  /** The job its agent is carrying out (step 4), the form to give one open or not, and giving and stopping one. */
+  job: Task | null
+  jobOpen: boolean
+  onJobOpen: (open: boolean) => void
+  onGiveJob: (spec: Extract<TaskSpec, { type: 'job' }>, untilMs: number) => Promise<unknown>
 }
 
 /** How far around it a track counts as near, in metres. */
@@ -76,7 +82,9 @@ const NEAR_M = 1000
 export default function DetailPanel(props: Props) {
   const { asset, time, task, failure, picking, onOrder, onStop, onCancel, onResume } = props
   const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage, when, onWhen } = props
-  const { scheduled, onReschedule, onStartNow, onCancelTask, agent, onOpenAgent } = props
+  const { scheduled, onReschedule, onStartNow, onCancelTask, agent, onOpenAgent, job, jobOpen, onJobOpen, onGiveJob } = props
+  // A job needs an agent that may at least propose: one that only looks takes none.
+  const takesJobs = !!agent?.up && (agent.authority === AgentAuthority.ACT || agent.authority === AgentAuthority.PROPOSE)
   if (!asset) {
     return (
       <aside className="inspector">
@@ -230,12 +238,45 @@ export default function DetailPanel(props: Props) {
 
           {/* Its node's agent: what it runs and what it is doing; the panel opens on it to talk to it. */}
           {agent?.up && (
-            <Section title="Agent">
+            <Section
+              title="Agent"
+              tools={
+                takesJobs &&
+                !jobOpen && (
+                  <Tool label="Give a job" onClick={() => onJobOpen(true)}>
+                    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                      <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                    </svg>
+                  </Tool>
+                )
+              }
+            >
               <Prop label={agent.model}>
                 <button className="prop-link" title={agent.qualification} onClick={onOpenAgent}>
                   {agentLabel(agent).split(' · ').at(-1)} · {agent.doing || 'Idle'}
                 </button>
               </Prop>
+              {job && job.spec.type === 'job' && (
+                <Prop label="Job">
+                  <span className="prop-text" title={job.spec.intent}>
+                    {job.note || job.spec.intent}
+                  </span>
+                  {!job.cancelRequested && (
+                    <RowButton onClick={() => onCancelTask(job.id)} title="Stop this job and its orders">
+                      Stop
+                    </RowButton>
+                  )}
+                </Prop>
+              )}
+              {jobOpen && (
+                <JobForm
+                  assetId={asset.id}
+                  agent={agent}
+                  zones={zones.map((z) => ({ id: z.id, name: z.name }))}
+                  onGive={onGiveJob}
+                  onClose={() => onJobOpen(false)}
+                />
+              )}
             </Section>
           )}
 

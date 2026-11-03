@@ -12,6 +12,7 @@ pub mod db;
 pub mod history;
 pub mod hlc;
 pub mod impair;
+pub mod jobs;
 pub mod lattice;
 pub mod mcu;
 pub mod mesh;

@@ -26,6 +26,7 @@ pub fn type_of(spec: &TaskSpec) -> TaskType {
         Some(task_spec::Spec::Engage(_)) => TaskType::Engage,
         Some(task_spec::Spec::Search(_)) => TaskType::Search,
         Some(task_spec::Spec::ReturnToBase(_)) => TaskType::ReturnToBase,
+        Some(task_spec::Spec::Job(_)) => TaskType::Job,
         None => TaskType::Unspecified,
     }
 }

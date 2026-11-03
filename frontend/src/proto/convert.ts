@@ -141,6 +141,7 @@ export const TASK_TYPE = table<TaskType, PbTaskType>({
   engage: PbTaskType.ENGAGE,
   search: PbTaskType.SEARCH,
   returnToBase: PbTaskType.RETURN_TO_BASE,
+  job: PbTaskType.JOB,
 })
 const ALERT_LEVEL = table<AlertLevel, PbAlertLevel>({
   advisory: PbAlertLevel.ADVISORY,
@@ -722,6 +723,10 @@ export function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSch
       return { case: 'engage', value: { trackId: spec.trackId, trackName: spec.trackName, oneWay: !!spec.oneWay } }
     case 'search':
       return { case: 'search', value: { zoneId: spec.zoneId, zoneName: spec.zoneName, lane: spec.lane ?? 0, lanes: spec.lanes ?? 0 } }
+    case 'job': {
+      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn } = spec
+      return { case: 'job', value: { intent, assetIds, areaId, maxOrders, untilMs: BigInt(Math.round(untilMs)), onItsOwn } }
+    }
   }
 }
 
@@ -744,6 +749,10 @@ export function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
     }
     case 'returnToBase':
       return { type: 'returnToBase' }
+    case 'job': {
+      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn } = spec.value
+      return { type: 'job', intent, assetIds, areaId, maxOrders, untilMs: Number(untilMs), onItsOwn }
+    }
     default:
       return { type: 'hold' }
   }

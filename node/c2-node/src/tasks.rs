@@ -211,12 +211,23 @@ impl Tasks {
 
     /// The order an asset is carrying out now, if any.
     pub fn live_for(&self, assignee_id: &str) -> Option<&Task> {
+        self.live(assignee_id, false)
+    }
+
+    /// The asset's running job (NODE_AGENT_PLAN step 4). A job sits beside the asset's orders rather than
+    /// being one: its own orders replace each other, never the job.
+    pub fn live_job_for(&self, assignee_id: &str) -> Option<&Task> {
+        self.live(assignee_id, true)
+    }
+
+    fn live(&self, assignee_id: &str, job: bool) -> Option<&Task> {
         self.order
             .iter()
             .rev()
             .filter_map(|id| self.by_id.get(id))
             .find(|t| {
                 t.assignee_id == assignee_id
+                    && crate::jobs::is_job(t) == job
                     && !is_terminal(t.status())
                     && t.status() != TaskStatus::Scheduled
             })
@@ -244,7 +255,7 @@ impl Tasks {
         let mut changes = Vec::new();
         for id in ids {
             let mut task = self.by_id[&id].clone();
-            changes.extend(self.replace_live(&task.assignee_id, stamp));
+            changes.extend(self.replace(&task.assignee_id, crate::jobs::is_job(&task), stamp));
             task.status = TaskStatus::Created as i32;
             task.status_version += 1;
             let delivery = match in_contact(&task.assignee_id) {
@@ -283,6 +294,7 @@ impl Tasks {
                         | task_spec::Spec::Orbit(_)
                         | task_spec::Spec::Investigate(_)
                         | task_spec::Spec::Engage(_)
+                        | task_spec::Spec::Job(_)
                 )
             );
             task.status_version += 1;
@@ -322,9 +334,10 @@ impl Tasks {
         }
         // An order for later replaces nothing yet, and doesn't go to the asset until it starts.
         let later = order.start_ms.is_some_and(|s| s > order.now_ms);
+        let job = crate::jobs::of_spec(&spec).is_some();
         let mut changes: Vec<TaskChange> = match later {
             true => Vec::new(),
-            false => self.replace_live(assignee_id, stamp).into_iter().collect(),
+            false => self.replace(assignee_id, job, stamp).into_iter().collect(),
         };
         let (status, delivery) = match (later, order.delivered) {
             (true, _) => (TaskStatus::Scheduled, DeliveryState::Unspecified),
@@ -475,7 +488,12 @@ impl Tasks {
 
     /// Ends the assignee's live order, if any, as replaced.
     fn replace_live(&mut self, assignee_id: &str, stamp: &Stamp) -> Option<TaskChange> {
-        let live = self.live_for(assignee_id).map(|t| t.task_id.clone())?;
+        self.replace(assignee_id, false, stamp)
+    }
+
+    /// Ends the assignee's live order, or with `job` its running job, if any, as replaced.
+    fn replace(&mut self, assignee_id: &str, job: bool, stamp: &Stamp) -> Option<TaskChange> {
+        let live = self.live(assignee_id, job).map(|t| t.task_id.clone())?;
         let task = self.by_id.get_mut(&live).expect("live task exists");
         task.status = TaskStatus::Replaced as i32;
         task.status_version += 1;

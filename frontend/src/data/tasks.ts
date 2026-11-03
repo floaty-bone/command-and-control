@@ -27,6 +27,8 @@ export type TaskSpec =
   | { type: 'engage'; trackId: string; trackName: string; oneWay?: boolean }
   // A team member's share sweeps strip `lane` (0 at the south) of `lanes` equal ones.
   | { type: 'search'; zoneId: string; zoneName: string; lane?: number; lanes?: number }
+  // For the asset's own agent (NODE_AGENT_PLAN step 4): what is wanted and its limits; the agent gives the orders.
+  | { type: 'job'; intent: string; assetIds: string[]; areaId: string; maxOrders: number; untilMs: number; onItsOwn: boolean }
 
 export type TaskType = TaskSpec['type']
 
@@ -49,6 +51,8 @@ export const TASK_DEFS: Record<
   // Closer in than Investigate, and only against something that isn't ours (the node's `capable::why_not`).
   engage: { label: 'Engage', activity: 'Engaging', target: 'track', continuous: true },
   returnToBase: { label: 'Return to base', activity: 'Returning to base', target: null, continuous: false },
+  // Not in any vehicle's catalog: it goes to the asset's agent, which only a node with one has.
+  job: { label: 'Job', activity: 'On a job', target: null, continuous: true },
 }
 
 const TASK_TYPES = Object.keys(TASK_DEFS) as TaskType[]
@@ -441,13 +445,18 @@ export function stopTask(world: World, assetId: string): World {
 export const lastFailure = (tasks: Task[], assetId: string | null) =>
   [...tasks].reverse().find((t) => t.assetId === assetId && t.error) ?? null
 
-/** The active task for an asset, if it has one. */
+/** The active task for an asset, if it has one. A job sits beside it, not in its place: see `jobFor`. */
 export const taskFor = (tasks: Task[], assetId: string | null) =>
-  tasks.find((t) => t.assetId === assetId && isActive(t) && !isScheduled(t)) ?? null
+  tasks.find((t) => t.assetId === assetId && isActive(t) && !isScheduled(t) && t.spec.type !== 'job') ?? null
+
+/** The job an asset's agent is carrying out, if it has one (NODE_AGENT_PLAN step 4). */
+export const jobFor = (tasks: Task[], assetId: string | null) =>
+  tasks.find((t) => t.assetId === assetId && isActive(t) && !isScheduled(t) && t.spec.type === 'job') ?? null
 
 /** What an order is aimed at, for reading in a panel: a place, "Base", or null for one with no target. */
 export function targetLabel(spec: TaskSpec): string | null {
   if (spec.type === 'returnToBase') return 'Base'
+  if (spec.type === 'job') return spec.intent
   if (spec.type === 'search') return spec.zoneName
   if (spec.type === 'investigate' || spec.type === 'engage') return spec.trackName
   if (spec.type === 'orbit') return `${spec.center.lat.toFixed(4)}°, ${spec.center.lon.toFixed(4)}°`

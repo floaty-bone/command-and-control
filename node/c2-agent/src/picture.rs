@@ -131,7 +131,7 @@ impl Picture {
         let mut live: Vec<&Task> = self
             .tasks
             .values()
-            .filter(|t| t.assignee_id == asset_id && is_live(t))
+            .filter(|t| t.assignee_id == asset_id && is_live(t) && !c2_node::jobs::is_job(t))
             .collect();
         live.sort_by_key(|t| {
             (
@@ -607,6 +607,7 @@ pub fn spec_text(p: &Picture, t: &Task) -> String {
             format!("Search {}{strip}", or_name(p, &s.zone_id, &s.zone_name))
         }
         Some(Spec::ReturnToBase(_)) => "Return to base".into(),
+        Some(Spec::Job(j)) => format!("Job: {}", clean(&j.intent)),
         None => "Order".into(),
     }
 }

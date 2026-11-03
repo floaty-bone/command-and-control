@@ -245,6 +245,9 @@ pub struct Node {
     pub peer_agents: std::sync::Mutex<BTreeMap<String, crate::pb::AgentPresence>>,
     /// The last word from another node's agent on an asker's jobs here, by (that node, asker).
     pub remote_jobs: std::sync::Mutex<HashMap<(String, String), crate::pb::AgentJobs>>,
+    /// Jobs for this node's assets handed to its agent and not yet ended (NODE_AGENT_PLAN step 4). Not kept:
+    /// after a restart they are handed over again, and the agent, which keeps its jobs, carries them on.
+    pub jobs_running: std::sync::Mutex<HashSet<String>>,
     /// The last order id this node made, as its millisecond: each new one is later than the last.
     last_order_ms: std::sync::atomic::AtomicI64,
 }
@@ -344,6 +347,7 @@ impl Node {
             role: OnceLock::new(),
             peer_agents: std::sync::Mutex::new(BTreeMap::new()),
             remote_jobs: std::sync::Mutex::new(HashMap::new()),
+            jobs_running: std::sync::Mutex::new(HashSet::new()),
             last_order_ms: std::sync::atomic::AtomicI64::new(0),
         })
     }
@@ -425,6 +429,12 @@ impl Node {
             .is_some_and(|s| tasks::ms(s) > Node::now_ms() + tasks::MAX_AHEAD_MS)
         {
             return Err("More than 7 days ahead".into());
+        }
+        if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
+            let st = self.state.lock().await;
+            if let Some(why) = self.job_refusal(&st, &c) {
+                return Err(why);
+            }
         }
         let plan = match role {
             ClientRole::Operator => {
@@ -760,6 +770,8 @@ impl Node {
             }
             *seat = None;
         }
+        // Handed over again to the agent that comes next, which carries on what it kept.
+        self.jobs_running.lock().expect("jobs running").clear();
         let _ = self
             .events
             .send(Arc::new(Event::AgentPresence(self.agent_presence())));
@@ -800,6 +812,7 @@ impl Node {
             text,
             asker: asker.to_string(),
             mode,
+            job_id: String::new(),
         };
         let _ = self.events.send(Arc::new(Event::AgentRequest(request)));
         Ok(id)
@@ -913,6 +926,275 @@ impl Node {
         }
     }
 
+    /// Why a job can't go to its asset, if it can't (NODE_AGENT_PLAN step 4): it goes to one asset, whose node
+    /// runs an agent that may take it, as this node last heard. One for a node out of reach is judged on its last
+    /// presence, and again by that node when it arrives.
+    fn job_refusal(&self, st: &State, c: &CreateTask) -> Option<String> {
+        let job = c.spec.as_ref().and_then(crate::jobs::of_spec)?;
+        if st.teams.get(&c.assignee_id).is_some_and(teams::is_live) {
+            return Some("A job goes to one asset".into());
+        }
+        let Some((owner, asset)) = st.store.published(&c.assignee_id) else {
+            return Some("No such asset".into());
+        };
+        let name = asset
+            .aliases
+            .as_ref()
+            .map_or(c.assignee_id.as_str(), |a| a.name.as_str());
+        let home = node_of(owner);
+        let presence = match home == self.node_id || !owner.contains('/') {
+            true => Some(self.agent_presence()).filter(|p| p.up),
+            false => self
+                .peer_agents
+                .lock()
+                .expect("peer agents")
+                .get(home)
+                .cloned(),
+        };
+        let Some(agent) = presence else {
+            return Some(format!("{name} has no agent"));
+        };
+        let needs = match job.on_its_own {
+            true => crate::pb::AgentAuthority::Act,
+            false => crate::pb::AgentAuthority::Propose,
+        };
+        let may = match agent.authority() {
+            crate::pb::AgentAuthority::Act => true,
+            crate::pb::AgentAuthority::Propose => needs == crate::pb::AgentAuthority::Propose,
+            _ => false,
+        };
+        match may {
+            true => None,
+            false if agent.authority() == crate::pb::AgentAuthority::Propose => {
+                Some(format!("{name}'s agent may only propose: give it Ask each"))
+            }
+            false => Some(format!("{name}'s agent may only look")),
+        }
+    }
+
+    /// Holds an order this node's agent gives to the job it names, if it names one (NODE_AGENT_PLAN step 4).
+    fn within_job(&self, st: &State, c: &CreateTask) -> Result<(), String> {
+        if c.parent_task_id.is_empty() {
+            return Ok(());
+        }
+        let Some(parent) = st.tasks.get(&c.parent_task_id) else {
+            return Err("No such job".into());
+        };
+        let Some(job) = crate::jobs::of(parent) else {
+            return Ok(());
+        };
+        if tasks::is_terminal(parent.status()) {
+            return Err("The job has ended".into());
+        }
+        let spec = c.spec.as_ref().ok_or("no order")?;
+        let given = st
+            .tasks
+            .all()
+            .iter()
+            .filter(|t| t.parent_task_id == parent.task_id)
+            .count() as u32;
+        let area = (!job.area_id.is_empty())
+            .then(|| st.store.get(&job.area_id))
+            .flatten();
+        let aimed = st.aimed(spec);
+        let now = Node::now_ms();
+        crate::jobs::check(
+            job,
+            given,
+            &c.assignee_id,
+            spec,
+            area.as_ref(),
+            aimed.as_ref(),
+            now,
+        )
+    }
+
+    /// What this node's agent said in a job's conversation, onto the job (NODE_AGENT_PLAN step 4): its answer
+    /// ends it done, a failure ends it failed, and what it says along the way is the job's report.
+    async fn job_said(&self, e: &crate::pb::AgentEvent) {
+        use crate::pb::AgentEventKind as K;
+        let kind = K::try_from(e.kind).unwrap_or(K::Unspecified);
+        let text = e
+            .text
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect::<String>();
+        let (status, error) = match kind {
+            K::Answer => (TaskStatus::DoneOk, None),
+            K::Failed => (TaskStatus::DoneNotOk, Some(TaskErrorCode::Failed)),
+            K::Note | K::Waiting | K::Question => (TaskStatus::Unspecified, None),
+            K::Step if !e.proposal_id.is_empty() || e.text.starts_with("On its own") => {
+                (TaskStatus::Unspecified, None)
+            }
+            _ => return,
+        };
+        let mut st = self.state.lock().await;
+        let Some(job) = st
+            .tasks
+            .get(&e.conversation_id)
+            .filter(|t| crate::jobs::is_job(t) && !tasks::is_terminal(t.status()))
+            .cloned()
+        else {
+            return;
+        };
+        if status != TaskStatus::Unspecified {
+            self.jobs_running
+                .lock()
+                .expect("jobs running")
+                .remove(&job.task_id);
+        }
+        let mut task = job.clone();
+        task.status_version += 1;
+        task.note = text.clone();
+        if status != TaskStatus::Unspecified {
+            task.status = status as i32;
+        }
+        if let Some(code) = error {
+            task.error = Some(crate::pb::TaskError {
+                code: code as i32,
+                message: text,
+            });
+        }
+        let stamp = tasks::Stamp {
+            by: owner_key(&self.node_id, "agent"),
+            at: st.clock.now(),
+        };
+        if let Ok(changes) = st.tasks.update(task, &stamp) {
+            st.share_tasks(changes.iter().map(|c| &c.task));
+            let events = changes.into_iter().map(Event::Task).collect();
+            self.announce(&mut st, Outcome::new("", events));
+        }
+    }
+
+    /// Jobs for this node's own assets (NODE_AGENT_PLAN step 4), every couple of seconds: one delivered and not
+    /// yet handed over goes to the agent, if one serves the node, and is executing; one a person stopped ends;
+    /// one that ended (stopped, past its time, replaced) ends its conversation, and the orders it gave stop.
+    pub async fn run_jobs(&self) {
+        let authority = self.agent_authority();
+        let mut said: Vec<Event> = Vec::new();
+        {
+            let mut st = self.state.lock().await;
+            let me = self.node_id.clone();
+            let mine: Vec<crate::pb::Task> = st
+                .tasks
+                .all()
+                .into_iter()
+                .filter(|t| crate::jobs::is_job(t) && !tasks::is_pending(t))
+                .filter(|t| {
+                    st.entity_home(&me, &t.assignee_id).is_none() && !st.held_here(&t.task_id)
+                })
+                .collect();
+            let mut changes = Vec::new();
+            for t in mine {
+                let running = self
+                    .jobs_running
+                    .lock()
+                    .expect("jobs running")
+                    .contains(&t.task_id);
+                let mut ended = tasks::is_terminal(t.status());
+                if !ended && t.cancel_requested {
+                    // A person stopped it: the agent is told below, and the job's orders stop with it.
+                    let by = t
+                        .history
+                        .iter()
+                        .rev()
+                        .find(|h| h.kind() == crate::pb::TaskLogKind::CancelRequested)
+                        .map(|h| h.by.clone())
+                        .unwrap_or_default();
+                    let why = format!("Stopped by {by}");
+                    let mut task = t.clone();
+                    task.status = TaskStatus::DoneNotOk as i32;
+                    task.status_version += 1;
+                    task.cancel_requested = false;
+                    task.error = Some(crate::pb::TaskError {
+                        code: TaskErrorCode::Cancelled as i32,
+                        message: why,
+                    });
+                    let stamp = st.node_stamp();
+                    if let Ok(c) = st.tasks.update(task, &stamp) {
+                        changes.extend(c);
+                    }
+                    ended = true;
+                }
+                if ended && running {
+                    self.jobs_running
+                        .lock()
+                        .expect("jobs running")
+                        .remove(&t.task_id);
+                    said.push(Event::AgentSteer(crate::pb::AgentSteer {
+                        conversation_id: t.task_id.clone(),
+                        stop: true,
+                        stop_orders: false,
+                        by: owner_key(&me, "node"),
+                        ..Default::default()
+                    }));
+                    let children: Vec<String> = st
+                        .tasks
+                        .all()
+                        .into_iter()
+                        .filter(|c| {
+                            c.parent_task_id == t.task_id && !tasks::is_terminal(c.status())
+                        })
+                        .map(|c| c.task_id)
+                        .collect();
+                    for id in children {
+                        let stamp = st.node_stamp();
+                        if let Ok(c) = st.tasks.cancel(&id, &stamp) {
+                            changes.push(c);
+                        }
+                    }
+                    continue;
+                }
+                let Some(authority) = authority.filter(|_| !ended && !running) else {
+                    continue;
+                };
+                let Some(job) = crate::jobs::of(&t) else {
+                    continue;
+                };
+                let mode = match job.on_its_own && authority == crate::pb::AgentAuthority::Act {
+                    true => crate::pb::AgentMode::Own,
+                    false => crate::pb::AgentMode::Each,
+                };
+                let giver = t
+                    .provenance
+                    .as_ref()
+                    .map(|p| p.integration_name.clone())
+                    .unwrap_or_default();
+                said.push(Event::AgentRequest(crate::pb::AgentRequest {
+                    conversation_id: t.task_id.clone(),
+                    text: job.intent.clone(),
+                    asker: owner_key(&me, &giver),
+                    mode: mode as i32,
+                    job_id: t.task_id.clone(),
+                }));
+                self.jobs_running
+                    .lock()
+                    .expect("jobs running")
+                    .insert(t.task_id.clone());
+                if t.status() != TaskStatus::Executing {
+                    let mut task = t.clone();
+                    task.status = TaskStatus::Executing as i32;
+                    task.status_version += 1;
+                    let stamp = st.node_stamp();
+                    if let Ok(c) = st.tasks.update(task, &stamp) {
+                        changes.extend(c);
+                    }
+                }
+            }
+            if !changes.is_empty() {
+                st.share_tasks(changes.iter().map(|c| &c.task));
+                let events = changes.into_iter().map(Event::Task).collect();
+                self.announce(&mut st, Outcome::new("", events));
+            }
+        }
+        for e in said {
+            let _ = self.events.send(Arc::new(e));
+        }
+    }
+
     /// Whether this is an asset's node (a vehicle's), whose agent serves its own assets only.
     pub fn is_asset_node(&self) -> bool {
         self.role.get().is_some_and(|r| r == "asset")
@@ -949,7 +1231,7 @@ impl Node {
             names.join(", ")
         };
         match body {
-            Request::CreateTask(c) if own(&c.assignee_id) => Ok(()),
+            Request::CreateTask(c) if own(&c.assignee_id) => self.within_job(&st, c),
             Request::CreateTask(_) => Err(format!("This agent orders only its own: {}", ours())),
             Request::CancelTask(c) => match st.tasks.get(&c.task_id) {
                 Some(t) if own(&t.assignee_id) => Ok(()),
@@ -963,7 +1245,7 @@ impl Node {
     }
 
     /// The agent's report of a step in a conversation, for the asker's clients.
-    pub fn agent_report(
+    pub async fn agent_report(
         &self,
         owner: &str,
         report: crate::pb::AgentReport,
@@ -1001,6 +1283,7 @@ impl Node {
             event.time_ms = Node::now_ms();
         }
         event.node_id = self.node_id.clone();
+        self.job_said(&event).await;
         let id = event.conversation_id.clone();
         let _ = self.events.send(Arc::new(Event::AgentEvent(event)));
         Ok(id)
@@ -1999,6 +2282,10 @@ impl State {
     /// Why the asset an order is for can't take it, if this node holds the asset and it can't. One
     /// that advertises no catalog says nothing about itself, and is left to judge for itself.
     fn refusal(&self, c: &CreateTask) -> Option<String> {
+        // A job is for the asset's agent, not the asset: `job_refusal` judges it.
+        if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
+            return None;
+        }
         let asset = self
             .store
             .get(&c.assignee_id)
@@ -2775,6 +3062,7 @@ pub fn spawn_delivery(node: Arc<Node>) {
         loop {
             tick.tick().await;
             node.deliver_waiting().await;
+            node.run_jobs().await;
         }
     });
 }

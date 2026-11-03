@@ -1746,6 +1746,7 @@ async fn an_operator_talks_to_another_nodes_agent_over_the_mesh() {
             jobs: None,
         },
     )
+    .await
     .unwrap();
     let heard = next_event(&mut on_b, 5, |e| match e {
         Event::AgentEvent(e) if e.kind == AgentEventKind::Answer as i32 => Some(e.clone()),
@@ -1855,4 +1856,157 @@ async fn an_assets_agent_orders_its_own_asset_and_nothing_else() {
     })
     .await;
     assert_eq!(mode, Some(c2_node::pb::AgentMode::Each as i32));
+}
+
+/// A job for `asset`: on its own, at most `max` orders.
+fn job_for(asset: &str, max: u32) -> CreateTask {
+    CreateTask {
+        assignee_id: asset.into(),
+        spec: Some(TaskSpec {
+            spec: Some(task_spec::Spec::Job(c2_node::pb::Job {
+                intent: "Watch AO".into(),
+                asset_ids: vec![asset.into()],
+                max_orders: max,
+                on_its_own: true,
+                ..Default::default()
+            })),
+        }),
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_goes_to_the_assets_agent_which_works_within_it() {
+    use c2_node::pb::{AgentAuthority, AgentEvent, AgentEventKind, AgentReport, Hello};
+    let (a, _ma) = node("asset-2", "asset", 17675, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17676, &[17675]).await;
+    // What hands a job to the agent, every couple of seconds.
+    c2_node::node::spawn_delivery(a.clone());
+    assert!(
+        eventually(6, async || peer_up(&b, "asset-2").await
+            && peer_up(&a, "ops-1").await)
+        .await
+    );
+    let seen = async || {
+        a.apply(Workload, "asset-2/sim", publish(asset("golf-7", "GOLF-7")))
+            .await
+            .unwrap();
+        b.apply(Workload, "ops-1/sim", publish(asset("other-1", "OTHER-1")))
+            .await
+            .unwrap();
+        get(&b, "golf-7").await.is_some()
+    };
+    assert!(eventually(10, seen).await);
+
+    // No agent there yet: refused, saying so.
+    let give = |c: CreateTask| b.order(Operator, "ops-1/browser", c);
+    assert_eq!(
+        give(job_for("golf-7", 1)).await.unwrap_err(),
+        "GOLF-7 has no agent"
+    );
+    let mut hello = Hello {
+        role: c2_node::pb::ClientRole::Agent as i32,
+        name: "agent".into(),
+        model: "script".into(),
+        authority: AgentAuthority::Look as i32,
+        ..Default::default()
+    };
+    a.seat_agent("asset-2/agent", &hello).unwrap();
+    let looks = async || {
+        give(job_for("golf-7", 1)).await.err().as_deref() == Some("GOLF-7's agent may only look")
+    };
+    assert!(eventually(6, looks).await);
+    a.unseat_agent("asset-2/agent");
+    hello.authority = AgentAuthority::Act as i32;
+    a.seat_agent("asset-2/agent", &hello).unwrap();
+    let mut on_a = a.events.subscribe();
+    let given = async || give(job_for("golf-7", 1)).await.ok().map(|(id, _)| id);
+    let mut id = None;
+    for _ in 0..30 {
+        id = given().await;
+        if id.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let id = id.expect("the job was taken");
+
+    // It reaches the asset's agent, on its own, and is executing.
+    let request = next_event(&mut on_a, 8, |e| match e {
+        Event::AgentRequest(r) if r.job_id == id => Some(r.clone()),
+        _ => None,
+    })
+    .await
+    .expect("the agent was handed the job");
+    assert_eq!(request.asker, "ops-1/browser");
+    assert_eq!(request.mode, c2_node::pb::AgentMode::Own as i32);
+    assert_eq!(request.text, "Watch AO");
+    let executing = async || {
+        task(&b, &id)
+            .await
+            .is_some_and(|t| t.status() == TaskStatus::Executing)
+    };
+    assert!(eventually(6, executing).await);
+
+    // Its orders are its children, held to its limits: one order, then no more.
+    let child = |asset: &str| {
+        let Body::CreateTask(mut c) = hold_for(asset) else {
+            unreachable!()
+        };
+        c.parent_task_id = id.clone();
+        Body::CreateTask(c)
+    };
+    let change = |body| a.agent_change("asset-2/agent", "ops-1/browser", body);
+    let first = change(child("golf-7")).await.unwrap().0;
+    assert_eq!(
+        change(child("golf-7")).await.unwrap_err(),
+        "The job's 1 orders are given"
+    );
+    // A job is not the asset's live order: its own order didn't replace it.
+    assert_eq!(task(&a, &id).await.unwrap().status(), TaskStatus::Executing);
+
+    // What the agent says along the way is the job's report, which reaches the giver's node.
+    let note = AgentEvent {
+        conversation_id: id.clone(),
+        asker: "ops-1/browser".into(),
+        kind: AgentEventKind::Note as i32,
+        text: "Orbiting AO; nothing new".into(),
+        ..Default::default()
+    };
+    a.agent_report(
+        "asset-2/agent",
+        AgentReport {
+            event: Some(note),
+            jobs: None,
+        },
+    )
+    .await
+    .unwrap();
+    let reported = async || {
+        task(&b, &id).await.is_some_and(|t| {
+            t.history
+                .iter()
+                .any(|h| h.kind() == TaskLogKind::Report && h.detail == "Orbiting AO; nothing new")
+        })
+    };
+    assert!(eventually(6, reported).await);
+
+    // Stopped by the giver: the job ends, its agent is told, and its order stops.
+    let cancel = Body::CancelTask(CancelTask {
+        task_id: id.clone(),
+    });
+    b.apply(Operator, "ops-1/browser", cancel).await.unwrap();
+    let steer = next_event(&mut on_a, 8, |e| match e {
+        Event::AgentSteer(s) if s.conversation_id == id && s.stop => Some(s.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(steer.is_some(), "the agent was told to stop");
+    let ended = task(&a, &id).await.unwrap();
+    assert_eq!(ended.status(), TaskStatus::DoneNotOk);
+    assert_eq!(ended.error.unwrap().message, "Stopped by ops-1/browser");
+    assert!(
+        task(&a, &first).await.unwrap().cancel_requested
+            || c2_node::tasks::is_terminal(task(&a, &first).await.unwrap().status())
+    );
 }

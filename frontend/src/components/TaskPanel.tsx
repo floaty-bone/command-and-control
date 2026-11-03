@@ -64,7 +64,8 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
 
   const callsign = (t: Task) => assets.find((a) => a.id === t.assetId)?.callsign ?? '—'
   const teamName = (o: TeamOrder) => teams.find((t) => t.id === o.teamId)?.name ?? 'Team'
-  const status = (t: Task) => (t.error ? t.error.message : statusLabel(t))
+  // A running job says what its agent last reported.
+  const status = (t: Task) => (t.error ? t.error.message : t.spec.type === 'job' && isActive(t) && t.note ? t.note : statusLabel(t))
   // An order for later says when it starts, as a time: the countdown is the next column's.
   const statusOf = (r: Row) =>
     later(r) ? `Starts ${timeText(startAt(r), time)}` : 'task' in r ? status(r.task) : (r.order.why ?? TASK_STATUS_LABEL[r.order.status])
@@ -131,7 +132,9 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
               className="btn table__action"
               onClick={(e) => {
                 e.stopPropagation()
-                onStop('task' in r ? r.task.assetId : r.order.teamId)
+                // A job stops by itself, not the order its asset is on.
+                if ('task' in r && r.task.spec.type === 'job') onCancelTask(r.task.id)
+                else onStop('task' in r ? r.task.assetId : r.order.teamId)
               }}
             >
               Stop
@@ -149,7 +152,10 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
   // A team's order stands where its newest share would, its shares under it; the rest are rows of their own.
   const shown = new Set(tasks.map((t) => t.id))
   const orders = teamOrders.filter((o) => o.shares.some((t) => shown.has(t.id)))
-  const all: Row[] = [...orders.map((order) => ({ order })), ...newest.filter((t) => !t.parentId).map((task) => ({ task }))]
+  // A job's orders stand under it, as a team's shares do (NODE_AGENT_PLAN step 4).
+  const jobs = new Set(tasks.filter((t) => t.spec.type === 'job').map((t) => t.id))
+  const underJob = (t: Task) => !!t.parentId && jobs.has(t.parentId)
+  const all: Row[] = [...orders.map((order) => ({ order })), ...newest.filter((t) => !t.teamId && !underJob(t)).map((task) => ({ task }))]
   // Each filter offers only what the rows hold; a team's order counts as its team.
   const statusKey = (r: Row) => (later(r) ? 'Scheduled' : TASK_STATUS_LABEL[stateOf(r)])
   const values = (f: (r: Row) => string) => [...new Set(all.map(f))].sort(byText)
@@ -190,7 +196,13 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
         { key: 'recent', label: 'Recent', rows: rows.filter((r) => !live(r) && !later(r)).sort(byNewest).slice(0, HISTORY) },
       ]}
       rowKey={idOf}
-      childrenOf={(r) => ('order' in r ? r.order.shares.map((task) => ({ task })) : null)}
+      childrenOf={(r) =>
+        'order' in r
+          ? r.order.shares.map((task) => ({ task }))
+          : r.task.spec.type === 'job'
+            ? newest.filter((t) => t.parentId === r.task.id).map((task) => ({ task }))
+            : null
+      }
       isSelected={selected}
       rowClass={(r) => !live(r) && !later(r) && 'row--stale'}
       rowTitle={(r) => ('task' in r ? r.task.error?.message : r.order.why)}

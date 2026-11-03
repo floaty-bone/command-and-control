@@ -26,6 +26,7 @@ pub struct Action {
 
 const ACTIONS: &[&str] = &[
     "give_order",
+    "give_job",
     "stop_order",
     "reschedule_order",
     "create_zone",
@@ -66,6 +67,18 @@ pub fn specs() -> Vec<ToolSpec> {
                 "for_minutes": {"type": "number", "description": "When it ends if it hasn't by itself, counted from its start."},
                 "end_at": s("An exact end in UTC, as 2026-11-02T08:00Z, instead of for_minutes.")
             }, "required": ["to", "order"]}),
+        },
+        ToolSpec {
+            name: "give_job",
+            description: "Hand an asset's own agent a job: what is wanted, in a sentence, and the limits it works within. Its agent gives the asset's orders itself, on its own node, and carries on if the link drops. Only for an asset marked as having an agent that may take it. Prefer it to ordering the asset yourself when the work outlasts the link or needs watching.",
+            schema: json!({"type": "object", "properties": {
+                "to": s("The asset."),
+                "intent": s("What the job is for, in one sentence."),
+                "area": s("The zone its orders stay in."),
+                "for_minutes": {"type": "number", "description": "How long the job runs."},
+                "max_orders": {"type": "integer", "description": "The most orders it may give."},
+                "on_its_own": {"type": "boolean", "description": "Its agent orders within the limits without asking; otherwise it asks the operator each time."}
+            }, "required": ["to", "intent"]}),
         },
         ToolSpec {
             name: "reschedule_order",
@@ -188,6 +201,7 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
     };
     match tool {
         "give_order" => give_order(p, input),
+        "give_job" => give_job(p, input),
         "stop_order" => stop_order(p, &text("of")),
         "reschedule_order" => reschedule_order(p, input),
         "create_zone" => {
@@ -614,6 +628,70 @@ pub async fn carry_out(
         out.push_str(&format!(" Left out: {}.", who.join(", ")));
     }
     Ok((out, made))
+}
+
+/// A job for an asset's own agent (NODE_AGENT_PLAN step 4): what is wanted and its limits, which the asset's agent
+/// carries out on its own node, on through a lost link.
+fn give_job(p: &Picture, input: &Value) -> Result<Action, String> {
+    let to = input["to"].as_str().unwrap_or_default().trim();
+    let who = match p.find(to) {
+        Some(Found::Entity(e)) if template(e) == Template::Asset => e,
+        _ => return Err(format!("No asset called {to}")),
+    };
+    let intent = input["intent"].as_str().unwrap_or_default().trim();
+    if intent.is_empty() {
+        return Err("Say what the job is for".into());
+    }
+    let area = match input["area"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(a) => Some(entity(p, a, Template::Geo, "zone")?),
+        None => None,
+    };
+    let minutes = input["for_minutes"].as_f64().filter(|m| *m > 0.0);
+    let until_ms = minutes.map_or(0, |m| now_ms() + (m * 60_000.0) as i64);
+    let max_orders = input["max_orders"].as_u64().unwrap_or(0) as u32;
+    let on_its_own = input["on_its_own"].as_bool().unwrap_or(false);
+    let job = c2_node::pb::Job {
+        intent: intent.to_string(),
+        asset_ids: vec![who.entity_id.clone()],
+        area_id: area.map(|z| z.entity_id.clone()).unwrap_or_default(),
+        max_orders,
+        until_ms,
+        on_its_own,
+    };
+    let order = CreateTask {
+        assignee_id: who.entity_id.clone(),
+        spec: Some(TaskSpec {
+            spec: Some(task_spec::Spec::Job(job)),
+        }),
+        complete_before: (until_ms > 0).then(|| c2_node::tasks::timestamp(until_ms)),
+        ..Default::default()
+    };
+    let mut bounds = Vec::new();
+    if let Some(z) = area {
+        bounds.push(format!("in {}", name(z)));
+    }
+    if max_orders > 0 {
+        bounds.push(format!("at most {max_orders} orders"));
+    }
+    if let Some(m) = minutes {
+        bounds.push(format!("for {m:.0} min"));
+    }
+    bounds.push(
+        if on_its_own {
+            "on its own"
+        } else {
+            "asking each"
+        }
+        .into(),
+    );
+    Ok(Action {
+        summary: format!("{}: Job: {intent} ({})", name(who), bounds.join(" · ")),
+        requests: vec![Body::CreateTask(order)],
+    })
 }
 
 fn give_order(p: &Picture, input: &Value) -> Result<Action, String> {

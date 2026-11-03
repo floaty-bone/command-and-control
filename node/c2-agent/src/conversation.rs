@@ -154,6 +154,17 @@ impl Agent {
     /// One ask: the operator's words for a job that is listening, or a new ask carried through to
     /// an answer.
     pub async fn handle(self: Arc<Self>, ask: AgentRequest) {
+        // A job handed over again (its node restarted, or this agent did) that is already carried on.
+        let carried = !ask.job_id.is_empty()
+            && self
+                .jobs
+                .lock()
+                .expect("jobs")
+                .get(&ask.conversation_id)
+                .is_some_and(|j| j.try_lock().map_or(true, |j| j.open));
+        if carried {
+            return;
+        }
         let listening = self
             .inbox
             .lock()
@@ -211,8 +222,42 @@ impl Agent {
         job.stood_down.clear();
         job.plan = None;
         job.limits = Limits::default();
+        job.job_id = ask.job_id.clone();
+        if !job.job_id.is_empty() {
+            // A job comes with its limits, approved by whoever gave it: carried out as an approved plan.
+            let (plan, limits) = self.job_limits(&ask).await;
+            job.plan = Some(plan);
+            job.limits = limits;
+        }
         self.set(&mut job, State::Working).await;
         self.launch(job);
+    }
+
+    /// A job's purpose and limits, from the job order in the picture (waiting a moment for it to arrive).
+    async fn job_limits(&self, ask: &AgentRequest) -> (crate::jobs::Plan, Limits) {
+        let plan = crate::jobs::Plan {
+            purpose: ask.text.clone(),
+            steps: Vec::new(),
+            approved: true,
+        };
+        for _ in 0..20 {
+            {
+                let p = self.link.picture.lock().expect("picture");
+                if let Some(job) = p.tasks.get(&ask.job_id).and_then(c2_node::jobs::of) {
+                    let bounds = AgentLimits {
+                        asset_ids: job.asset_ids.clone(),
+                        area_id: job.area_id.clone(),
+                        max_orders: job.max_orders,
+                        until_ms: job.until_ms,
+                        given: 0,
+                    };
+                    return (plan, limits::from_operator(&p, &bounds, 0));
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        tracing::warn!(job = %ask.job_id, "the job isn't in the picture: carried out with no limits but its node's");
+        (plan, Limits::default())
     }
 
     /// Runs a job in a task of its own, which the operator's stop can end wherever it is.
@@ -727,7 +772,10 @@ impl Agent {
     ) -> (String, bool) {
         self.take_limits(job).await;
         // Orders, stopping them and moving them are reversible; everything else is always put to the operator.
-        let reversible = matches!(tool, "give_order" | "stop_order" | "reschedule_order");
+        let reversible = matches!(
+            tool,
+            "give_order" | "stop_order" | "reschedule_order" | "give_job"
+        );
         let planned = job.plan.as_ref().is_some_and(|p| p.approved);
         let mode = AgentMode::try_from(self.mode_of(job)).unwrap_or(AgentMode::Plan);
         // On its own, it gives orders only within limits the operator approved: a plan comes first.
@@ -748,7 +796,7 @@ impl Agent {
                     (a, within)
                 })
         };
-        let (action, outside) = match prepared {
+        let (mut action, outside) = match prepared {
             Ok((a, Ok(()))) => (a, None),
             // Held to the limits on its own: the operator sees what was kept from happening, not only the model.
             Ok((a, Err(why))) if mode == AgentMode::Own => {
@@ -781,6 +829,16 @@ impl Agent {
             self.say(job, AgentEventKind::Step, step, tool).await;
             self.set(job, State::Working).await;
             return (told, true);
+        }
+        // A job's orders are its children, which its node holds to the job's limits.
+        if !job.job_id.is_empty() {
+            for r in &mut action.requests {
+                if let Body::CreateTask(c) = r
+                    && c.parent_task_id.is_empty()
+                {
+                    c.parent_task_id = job.job_id.clone();
+                }
+            }
         }
         let orders = limits::orders_in(&action);
         let asker = job.asker.clone();

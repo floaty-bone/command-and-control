@@ -1,0 +1,58 @@
+/* A job, written in place under the Agent row: compact, on the inspector's grid. */
+.job-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: 2px var(--s3) var(--s1) calc(var(--s3) + 14px);
+}
+.job-form__intent {
+  width: 100%;
+}
+.job-form__limits {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.job-form .select {
+  height: 20px;
+}
+.job-form__area {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.job-form__mode {
+  flex: none;
+  width: auto;
+}
+.job-form__mode-text {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.job-form__num {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+.job-form__num .field {
+  width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.job-form__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.job-form__why {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--orange);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

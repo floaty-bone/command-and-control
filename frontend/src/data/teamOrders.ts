@@ -51,7 +51,8 @@ export function rollUp(shares: Task[], callsign: (id: string) => string): Pick<T
 /** Every team order the tasks hold, newest first, by the order its first share was given in. */
 export function teamOrders(tasks: Task[], callsign: (id: string) => string): TeamOrder[] {
   const byParent = new Map<string, Task[]>()
-  for (const t of tasks) if (t.parentId) byParent.set(t.parentId, [...(byParent.get(t.parentId) ?? []), t])
+  // A team's shares carry its team; a job's orders (NODE_AGENT_PLAN step 4) carry their job as parent but no team.
+  for (const t of tasks) if (t.parentId && t.teamId) byParent.set(t.parentId, [...(byParent.get(t.parentId) ?? []), t])
   return [...byParent]
     .map(([id, shares]): TeamOrder => {
       const progress = shares.filter((t) => t.progress !== undefined)

@@ -36,7 +36,7 @@ import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HI
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
-import { isActive, isScheduled, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type Task, type TaskSpec, type TaskType } from './data/tasks'
+import { isActive, isScheduled, jobFor, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type Task, type TaskSpec, type TaskType } from './data/tasks'
 import { endAt, NOW, passed, startAt, whenLabel, type When } from './data/when'
 import WhenPopover from './components/WhenPopover'
 import ConfirmPopover from './components/ConfirmPopover'
@@ -143,6 +143,8 @@ export default function App() {
   )
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
+  // The asset whose inspector has the job form open (NODE_AGENT_PLAN step 4).
+  const [jobFormFor, setJobFormFor] = useState<string | null>(null)
   const [pendingEngage, setPendingEngage] = useState<{ assetId: string; spec: Extract<TaskSpec, { type: 'engage' }> } | null>(null)
   // An order to a team goes to the team: the node splits it between the members, each share naming the
   // team order it is part of. A member that can't take it is left out, and the operator told which and why.
@@ -1054,6 +1056,16 @@ export default function App() {
               onStartNow={startNow}
               onCancelTask={cancelTask}
               agent={(selected?.node && agent.agents.find((a) => a.nodeId === selected.node)) || null}
+              job={jobFor(tasks, selectedId)}
+              jobOpen={!!selected && jobFormFor === selected.id}
+              onJobOpen={(open) => setJobFormFor(open && selected ? selected.id : null)}
+              onGiveJob={(spec, untilMs) => {
+                if (!client || !selected) return Promise.reject(new Error('Not connected to the node'))
+                const completeBefore = untilMs ? { completeBefore: timestampFromMs(untilMs) } : {}
+                return client
+                  .request({ case: 'createTask', value: { assigneeId: selected.id, spec: { spec: specToProto(spec) }, ...completeBefore } })
+                  .then(showOrders)
+              }}
               onOpenAgent={() => {
                 if (!selected?.node) return
                 agent.setTarget(selected.node)

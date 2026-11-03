@@ -445,7 +445,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
-                    Body::AgentReport(r) if role == ClientRole::Agent => match node.agent_report(&owner, r) {
+                    Body::AgentReport(r) if role == ClientRole::Agent => match node.agent_report(&owner, r).await {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },

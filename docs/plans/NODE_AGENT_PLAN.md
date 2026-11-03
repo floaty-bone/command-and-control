@@ -269,7 +269,7 @@ rest unchanged; the panel's dropdown lists ops-1, asset-2 · GOLF-7 and asset-3 
 "what is in your sensor's view" from its own sensor; asked to send DELTA-4 somewhere it refuses, and the node
 refuses the same request sent by hand. `sim:smoke`, `sim:partition` and the rest still pass with the new nodes.
 
-### Step 4 — Jobs handed down
+### Step 4 — Jobs handed down ✅
 
 The operator, or the operator's agent, gives an asset's agent a job with its limits. The job and limits travel
 with it, so the asset's agent holds them with no operator to ask.
@@ -315,6 +315,44 @@ with it, so the asset's agent holds them with no operator to ask.
 *Edge cases:* a job given while the asset runs an operator's order replaces it as any order does; the job's
 assignee goes offline (its node can't be heard) and the job waits as an order does; the agent restarts mid-job and
 carries it on from disk, as jobs already do; the job's node restarts and gives it to its agent again.
+
+*As built (2026-11-03):* as designed, with these differences. **A job sits beside the asset's orders, not in
+their place:** an asset has one live order, and a job's own orders would otherwise replace the job. So
+`Tasks::live_for` skips jobs, a new job replaces only the asset's running job (`live_job_for`), and the browser's
+`taskFor` likewise (`jobFor` finds the job). **On the wire** the job is `Job` in `TaskSpec` (`task.proto`: intent,
+`asset_ids`, `area_id`, `max_orders`, `until_ms`, `on_its_own`), not `JobSpec` with `AgentLimits`, which would have
+made `task.proto` import `api.proto`; the mode is `on_its_own` (On its own or Ask each). `AgentRequest` gains
+`job_id`. **Who can take one** is judged where it is given (`job_refusal`, from the agent presences of step 2): one
+asset, not a team ("A job goes to one asset"); its node has an agent ("GOLF-7 has no agent"); an agent that only
+looks takes none ("GOLF-7's agent may only look"), one that proposes only *Ask each*. **On the asset's node**
+`run_jobs` (every 2 s, with delivery) hands each delivered job to its agent once (`jobs_running`, not kept: after a
+restart it is handed over again and the agent, which keeps its jobs, ignores one it already carries) and marks it
+Executing; a job a person stopped ends "Stopped by ops-1/browser"; a job that ended (stopped, past its time,
+replaced) ends its conversation (`AgentSteer` stop) and its orders are stopped. **The agent's words become the
+job's:** its answer completes the job, a failure fails it, and its notes, waits, questions and the changes it made
+are the job's `note` and `REPORT` entries (`job_said`), which replicate with the job. **Limits** are held by the
+agent program (the job arrives as an approved plan with those limits) and by the node (`jobs::check`: the assets
+it names, its count, its time, its area), for every order that names the job as its parent. A job's time is also
+its `complete_before`, so it ends as any timed order does (a job counts as continuous: "Its end time").
+**In the browser** "Give a job" is a + in the inspector's Agent section (for an agent that may at least propose):
+an inline form of one line for what it is for, a line of limits (In a zone or Anywhere, minutes, orders) and the
+mode with Cancel and Give; Enter gives it. The running job shows in that section with its last report and a
+Stop. In Tasks the job is a row (glyph the agent's prompt) whose status is its last report, its orders nested under
+it as a team's shares are; team orders are now grouped by their team, not by any parent. The right-click menu
+does not offer it yet: the inspector is one click away. **The operator's agent** has `give_job` (the operator's
+fingerprint changed with it, so Qwen3.5 4B's card is out of date until step 6 re-qualifies it; it looks either
+way). The simulator ignores jobs: the vehicle flies the orders, not the job.
+
+*Verified:* node tests (`jobs::check`: the assets, count, time and area; a mesh test: a job refused with no agent
+and with a looking one, given with an acting one, handed to asset-2's agent on its own as the giver's, executing at
+ops-1; its first order taken and its second refused "The job's 1 orders are given"; the job still executing after
+its own order; the agent's note at ops-1 as a REPORT; stopped from ops-1, the agent told to stop, the job "Stopped
+by ops-1/browser" and its order stopped). On a test mesh (asset-2 with a script agent and a test card giving it
+Act), in headless Chrome: GOLF-7's inspector gave "Watch AO for anything new", In AO, 30 min, On its own; Tasks
+showed the job ("Waiting for 30 min to pass", by ops-t) with its Orbit under it (by Agent); Stop in the inspector
+ended the job and its orbit. Killing asset-2's agent mid-test brought a new one in 4 s (step 1). `check:picture`
+and `check:when` pass; `check:schema` fails only on `home` and `movingRuntimeS`, as before.
+*Seen on the way:* task names are per node, so ops-1's TASK-003 and asset-1's can both show; the ids differ.
 
 *Out of scope:* jobs to a team (step 6); a job that changes its own limits (the operator edits them, as today).
 

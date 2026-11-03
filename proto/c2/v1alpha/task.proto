@@ -85,6 +85,7 @@ message TaskSpec {
     Engage engage = 5;
     Search search = 6;
     ReturnToBase return_to_base = 7;
+    Job job = 8;
   }
 }
 
@@ -133,6 +134,24 @@ message Search {
 
 message ReturnToBase {}
 
+// A job for the asset's own agent (NODE_AGENT_PLAN step 4): what is wanted, in the giver's words, and the limits
+// it is carried out within. The agent gives the orders, each a child of the job (parent_task_id); the job sits
+// beside them rather than being the asset's live order. Only for an asset whose node runs an agent that may take
+// it; it travels as any order does, held while the asset's node is out of reach.
+message Job {
+  string intent = 1;
+  // The assets it may order, by id: always the assignee, and for a team's lead its members (step 6).
+  repeated string asset_ids = 2;
+  // The zone its orders stay in; empty for anywhere.
+  string area_id = 3;
+  // The most orders it may give; 0 for no limit.
+  uint32 max_orders = 4;
+  // No order after this, milliseconds since the epoch, and the job ends; 0 for no end.
+  int64 until_ms = 5;
+  // Orders within the limits on its own; otherwise each is put to the giver first.
+  bool on_its_own = 6;
+}
+
 // The order types, for an asset's catalog: the only orders it can be given.
 enum TaskType {
   TASK_TYPE_UNSPECIFIED = 0;
@@ -143,6 +162,7 @@ enum TaskType {
   TASK_TYPE_ENGAGE = 5;
   TASK_TYPE_SEARCH = 6;
   TASK_TYPE_RETURN_TO_BASE = 7;
+  TASK_TYPE_JOB = 8;
 }
 
 // Lattice's lifecycle. The asset moves it from MACHINE_RECEIPT on; terminal states never change.

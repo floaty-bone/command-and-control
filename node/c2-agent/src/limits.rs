@@ -262,7 +262,7 @@ fn aimed_at(p: &Picture, spec: Option<&task_spec::Spec>) -> Option<(f64, f64)> {
         Spec::Investigate(i) => p.entities.get(&i.track_id).and_then(position),
         Spec::Engage(e) => p.entities.get(&e.track_id).and_then(position),
         Spec::Search(s) => p.entities.get(&s.zone_id).and_then(centre),
-        Spec::Hold(_) | Spec::ReturnToBase(_) => None,
+        Spec::Hold(_) | Spec::ReturnToBase(_) | Spec::Job(_) => None,
     }
 }
 

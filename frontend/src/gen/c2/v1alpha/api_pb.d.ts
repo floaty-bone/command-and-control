@@ -1210,6 +1210,14 @@ export declare type AgentRequest = Message<"c2.v1alpha.AgentRequest"> & {
    * @generated from field: c2.v1alpha.AgentMode mode = 4;
    */
   mode: AgentMode;
+
+  /**
+   * A job given to this node's asset (NODE_AGENT_PLAN step 4): its task id, which is also the conversation's.
+   * The agent carries it out within the job's limits, as an approved plan; the asker is who gave it.
+   *
+   * @generated from field: string job_id = 5;
+   */
+  jobId: string;
 };
 
 /**

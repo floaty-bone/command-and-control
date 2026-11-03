@@ -29,6 +29,7 @@ pub fn label(t: TaskType) -> &'static str {
         TaskType::Engage => "Engage",
         TaskType::Search => "Search",
         TaskType::ReturnToBase => "Return to base",
+        TaskType::Job => "Job",
         TaskType::Unspecified => "Order",
     }
 }

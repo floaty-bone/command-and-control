@@ -180,6 +180,8 @@ client.onEntity = (type, e) => {
 const onTask = (from: NodeClient) => (type: EventType, pb: PbTask) => {
   if (type === EventType.PREEXISTING) return
   if (clientOf(pb.assigneeId) !== from) return
+  // A job is for the asset's agent, which gives the orders the vehicle flies (NODE_AGENT_PLAN step 4).
+  if (pb.spec?.spec.case === 'job') return
   const t = fromWire(protoToTask(pb))
   const held = world.tasks.find((x) => x.id === t.id)
 
