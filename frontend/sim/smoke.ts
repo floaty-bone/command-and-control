@@ -88,8 +88,8 @@ async function main() {
   for (const z of INITIAL_ZONES) {
     await client.request({ case: 'publishEntity', value: { entity: zoneToEntity(z) } })
   }
-  await until('a CHARLIE-3 zone alert', 180_000, () => [...alerts.values()].find((a) => a.subjectName === 'CHARLIE-3'))
-  pass('zones accepted; CHARLIE-3 raised a zone alert')
+  await until('an ALPHA-1 zone alert', 180_000, () => [...alerts.values()].find((a) => a.subjectName === 'ALPHA-1'))
+  pass('zones accepted; ALPHA-1 raised a zone alert')
 
   // 3. An order walks the handshake.
   const delta = byName(assets, 'DELTA-4')

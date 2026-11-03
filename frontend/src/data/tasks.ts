@@ -679,14 +679,12 @@ export function withZones(world: World, zones: Zone[]): World {
 }
 
 // The orders the fleet is already carrying out when the demo opens, so the picture starts as a
-// picture of work rather than of vehicles wandering. Every destination is inside AO, and CHARLIE-3's
-// route runs through NO-GO, so a keep-out Warning is raised and then clears in the first few minutes.
+// picture of work rather than of vehicles wandering. Every destination is inside AO, and ALPHA-1's
+// route runs through NO-GO, so a keep-out Warning is raised and then clears in the first minute.
 const OPENING_ORDERS: [string, TaskSpec][] = [
   ['a1', { type: 'moveTo', point: { lat: 31.058, lon: -7.918 } }],
   ['a2', { type: 'moveTo', point: { lat: 31.044, lon: -7.912 } }],
-  ['g3', { type: 'moveTo', point: { lat: 31.049, lon: -7.892 } }],
   ['g4', { type: 'hold' }],
-  ['g5', { type: 'returnToBase' }],
   ['g6', { type: 'moveTo', point: { lat: 31.045, lon: -7.925 } }],
 ]
 

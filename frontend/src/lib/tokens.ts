@@ -22,17 +22,24 @@ export const DISPOSITION_VAR: Record<Disposition, string> = {
   pending: 'var(--unknown)',
 }
 
-// Mirrors the disposition tokens in index.css. Assumed friendly shares friendly's colour and
-// pending shares unknown's, as MIL-STD-2525 frames do.
+// The map's disposition colours: index.css's hues as light, luminous tints, since the map draws its marks as thin
+// lit lines with a glow rather than as filled shapes (the panels keep the quieter tokens). Assumed friendly shares
+// friendly's colour and pending shares unknown's, as MIL-STD-2525 frames do.
 export const DISPOSITION_COLOR: Record<Disposition, number> = {
-  friendly: 0x64d2ff,
-  assumedFriendly: 0x64d2ff,
-  neutral: 0x30d158,
-  suspicious: 0xff9f0a,
-  hostile: 0xff453a,
-  unknown: 0xffd60a,
-  pending: 0xffd60a,
+  friendly: 0x5ce1ff,
+  assumedFriendly: 0x5ce1ff,
+  neutral: 0x5cffae,
+  suspicious: 0xffae5c,
+  hostile: 0xff5c7c,
+  unknown: 0xffe866,
+  pending: 0xffe866,
 }
+
+/** Orders on the map (objective stakes, legs, search paths): a pale blue apart from friendly's cyan. */
+export const OBJECTIVE_COLOR = '#8ab4ff'
+
+/** The map marks' keyline and needle: near black, opaque, so an edge is a hard edge rather than a haze. */
+export const INK = 0x0b0b0c
 
 /**
  * An asset we are out of contact with, on the map: the secondary grey, which already means "not

@@ -16,7 +16,7 @@ Everything particular to a kind of vehicle lives here, one file per type. The re
 | `delta-vtol` | Air | Jet fuel | `firmware/vehicles/delta-vtol` | ALPHA-1 |
 | `quadcopter` | Air | Battery, 6 cells | `firmware/vehicles/quadcopter` | BRAVO-2 (flown through its firmware) |
 | `helicopter` | Air | Battery, 12 cells | `firmware/vehicles/helicopter` | GOLF-7 |
-| `ground-robot` | Ground | Battery, 12 cells | none | CHARLIE-3 to FOXTROT-6 |
+| `ground-robot` | Ground | Battery, 12 cells | none | DELTA-4 and FOXTROT-6 |
 
 ## Adding a vehicle
 

@@ -105,16 +105,8 @@ export const INITIAL_CONTACTS: Contact[] = [
     GROUND_ALT_M,
     { emitter: { freqMHz: 433.9, powerDbm: 37, onS: 20, offS: 40 } },
   ),
-  contact('c2', 'person', 'neutral', 2, [
-    { lat: 31.0585, lon: -7.912 },
-    { lat: 31.0615, lon: -7.904 },
-  ]),
   // Its control link is always on.
   contact('c3', 'uav', 'hostile', 45, ring(31.052, -7.914, 2000, 10), 4300, { emitter: { freqMHz: 2437, powerDbm: 20, onS: 1, offS: 0 } }),
-  contact('c4', 'animal', 'neutral', 1.5, [
-    { lat: 31.044, lon: -7.926 },
-    { lat: 31.048, lon: -7.92 },
-  ]),
   contact('c5', 'car', 'suspicious', 6, ring(31.0545, -7.9175, 250, 6)),
   // Heard, never seen: a transmitter hidden in the hills to the west, and someone on foot with a radio.
   contact('c6', 'vehicle', 'hostile', 0, [{ lat: 31.058, lon: -7.944 }, { lat: 31.058, lon: -7.944 }], 3700, {

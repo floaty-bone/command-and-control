@@ -423,6 +423,10 @@ given to the track made from it. The override `signal.track_id` joins the list i
 
 **Agent.** `list_signals` says `located at …, ±80 m` and its track if it has one.
 
+*Changed (2026-11-03):* a selected located signal shows only its mark and ellipse; its lines of bearing, which
+looked like a mess round the fix, are drawn one at a time while the operator points at a bearing in its panel. An
+unlocated signal still shows the newest line from each asset, since they are all there is to say where it is.
+
 **Edge cases.** Two emitters on one frequency make a fix between them or none; the ellipse is the warning, and the
 detail lists the lines so an operator can tell. Lines that don't cross (parallel, or crossing behind an origin)
 give no fix. A fix outside every line's range is discarded.

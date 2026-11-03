@@ -2,7 +2,7 @@
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { PMTiles } from 'pmtiles'
-import type { Area, FeatureTile, LonLat, MapFeatures, Place, PlaceKind, Road, RoadClass } from './features'
+import type { Area, FeatureTile, LonLat, MapFeatures, Place, PlaceKind, Road, RoadClass, WaterClass, Waterway } from './features'
 
 export interface TerrainRequest {
   kind: 'terrain'
@@ -16,7 +16,7 @@ export interface TerrainRequest {
   coastline?: string
 }
 
-/** Names, roads, built-up areas and buildings from a set of vector tiles (see map/features.ts). */
+/** Names, roads, rivers, built-up areas and buildings from a set of vector tiles (see map/features.ts). */
 export interface FeaturesRequest {
   kind: 'features'
   id: number
@@ -189,6 +189,7 @@ function cross(a: LonLat, c: LonLat, axis: 0 | 1, v: number): LonLat {
 async function features(req: FeaturesRequest): Promise<MapFeatures> {
   const places = new Map<string, Place>()
   const roads: Road[] = []
+  const waterways: Waterway[] = []
   const areas: Area[] = []
   const buildings: LonLat[][] = []
   await Promise.all(
@@ -236,6 +237,17 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
         })
       }
 
+      if (t.waterways.length) {
+        // Rivers through tunnels and culverts are underground: left out, as they don't show on the ground.
+        each('waterway', (f) => {
+          const cls = f.properties.class as WaterClass
+          if (f.type !== 2 || !t.waterways.includes(cls) || f.properties.brunnel === 'tunnel') return
+          const g = geometry(f)
+          const lines = (g.type === 'LineString' ? [g.coordinates] : g.coordinates) as LonLat[][]
+          for (const path of lines) if (path.length > 1) waterways.push({ cls, path })
+        })
+      }
+
       if (t.areas) {
         each('landuse', (f) => {
           if (f.type !== 3 || !BUILT_UP.includes(String(f.properties.class))) return
@@ -275,7 +287,7 @@ async function features(req: FeaturesRequest): Promise<MapFeatures> {
       }
     }),
   )
-  return { places: [...places.values()], roads, areas, buildings }
+  return { places: [...places.values()], roads, waterways, areas, buildings }
 }
 
 /** Open PMTiles archives by URL: each keeps its directory cached, so a tile costs one range request. */

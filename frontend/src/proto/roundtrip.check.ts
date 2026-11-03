@@ -83,9 +83,8 @@ for (let t = 1; t <= 600; t++) {
     const track = w.tracks[0]
     w = assignTask(w, 'a1', { type: 'orbit', center: { lat: 31.05, lon: -7.91 }, radiusM: 800 })
     w = assignTask(w, 'a2', { type: 'search', zoneId: zone.id, zoneName: zone.name })
-    if (track) w = assignTask(w, 'g3', { type: 'investigate', trackId: track.id, trackName: track.name })
+    if (track) w = assignTask(w, 'h7', { type: 'investigate', trackId: track.id, trackName: track.name })
     if (track) w = assignTask(w, 'g4', { type: 'engage', trackId: track.id, trackName: track.name })
-    w = assignTask(w, 'g5', { type: 'moveTo', point: { lat: 31.05, lon: -7.92 } }) // refused: low battery
     if (track) w = { ...w, tracks: classify(w.tracks, track.id, 'hostile', w.time) }
     if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, threat: true, highValue: true, decisions: { ...t.decisions, threat: { by: 'ops-2', at: w.time } } } : t)) }
     // Two stills on the first track.
@@ -100,7 +99,7 @@ for (let t = 1; t <= 600; t++) {
         ),
       }
   }
-  if (t === 100) w = stopTask(w, 'g3')
+  if (t === 100) w = stopTask(w, 'h7')
   if (t === 120) w = assignTask(w, 'g6', { type: 'hold' }) // refused: link down
   if (t === 130 && w.alerts[0]) w = { ...w, alerts: acknowledge(w.alerts, w.alerts[0].id) }
   for (const task of w.tasks) seen.add(`${task.spec.type}:${task.status}`)

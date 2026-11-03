@@ -351,3 +351,144 @@
   min-width: 0;
   padding: 0;
 }
+
+/* The map's settings, below the map strip: a brightness row, then the layers as a list of switches, each a
+   compact row like the tables'. */
+.map-settings {
+  position: fixed;
+  z-index: 100;
+  width: 200px;
+  padding: 4px 0;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
+  font-size: 11px;
+}
+.map-settings__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 22px;
+  padding: 0 10px;
+}
+.map-settings__label {
+  color: var(--text-secondary);
+}
+/* A group's label, semibold like the Tasks table's, over a hairline. */
+.map-settings__group {
+  margin-top: 4px;
+  padding: 6px 10px 2px;
+  border-top: 1px solid var(--separator);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.map-settings__toggle {
+  border: 0;
+  background: none;
+  color: var(--text-value);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.map-settings__toggle:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+.map-settings__toggle[aria-checked='false'] {
+  color: var(--text-secondary);
+}
+.map-settings__toggle:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+/* Hollow when off, filled when on: the switch shows its own state, in the quiet greys. */
+.map-settings__check {
+  flex: none;
+}
+.map-settings__check rect {
+  fill: none;
+  stroke: var(--text-tertiary);
+}
+.map-settings__check[data-on='true'] rect {
+  fill: var(--text-value);
+  stroke: var(--text-value);
+}
+.map-settings__check path {
+  fill: none;
+  stroke: var(--bg-elevated);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.map-settings__toggle:disabled .map-settings__check {
+  opacity: 0.5;
+}
+/* A hairline track filled to the value in the quiet grey, and a small round handle: no accent, it is a
+   setting, not something live. */
+.map-settings__slider {
+  flex: 1;
+  min-width: 0;
+  height: 12px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+.map-settings__slider::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(to right, var(--text-secondary) var(--fill), var(--separator) var(--fill));
+}
+.map-settings__slider::-moz-range-track {
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(to right, var(--text-secondary) var(--fill), var(--separator) var(--fill));
+}
+.map-settings__slider::-webkit-slider-thumb {
+  width: 8px;
+  height: 8px;
+  margin-top: -3px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  appearance: none;
+}
+.map-settings__slider::-moz-range-thumb {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+/* The value, which resets it when changed: tabular, so the row doesn't shift as it moves. */
+.map-settings__value,
+.map-settings__reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-value);
+  font: inherit;
+}
+.map-settings__value {
+  width: 32px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.map-settings__foot {
+  margin-top: 4px;
+  padding: 6px 10px 2px;
+  border-top: 1px solid var(--separator);
+}
+.map-settings__reset {
+  color: var(--text-secondary);
+}
+.map-settings__value:not(:disabled):hover,
+.map-settings__reset:not(:disabled):hover {
+  color: var(--text);
+}
+.map-settings__value:disabled,
+.map-settings__reset:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+}

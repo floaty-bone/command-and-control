@@ -36,7 +36,6 @@ import {
   LabelStyle,
   Material,
   Math as CesiumMath,
-  CatmullRomSpline,
   PerInstanceColorAppearance,
   PolygonGeometry,
   PolygonHierarchy,
@@ -45,6 +44,7 @@ import {
   PolylineMaterialAppearance,
   Primitive,
   PolylineDashMaterialProperty,
+  PolylineGlowMaterialProperty,
   CallbackProperty,
   Rectangle,
   SceneTransforms,
@@ -81,6 +81,7 @@ import {
   type Area,
   type FeatureSource,
   type FeatureTier,
+  type WaterClass,
   type MapFeatures,
   type Place,
   type PlaceKind,
@@ -88,6 +89,7 @@ import {
   type RoadClass,
   type TileId,
 } from '../map/features'
+import { DEFAULT_DISPLAY, type MapDisplay, type MapLayers } from '../lib/useMapStyle'
 import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { DraftOverlay } from '../map/DraftOverlay'
@@ -95,7 +97,7 @@ import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
 import { ZoneLineMaterialProperty } from '../map/zoneLine'
 import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
-import { ALERT_COLOR, DISPOSITION_COLOR, OFFLINE_COLOR } from '../lib/tokens'
+import { ALERT_COLOR, DISPOSITION_COLOR, OBJECTIVE_COLOR as OBJECTIVE_CSS, OFFLINE_COLOR } from '../lib/tokens'
 import './MapView.css'
 
 export interface MapHandle {
@@ -110,8 +112,10 @@ interface Props {
   assets: Asset[]
   tasks: Task[]
   tracks: Track[]
-  /** Emitters heard: their lines of bearing, faint, the selected one's bright. */
+  /** Emitters heard: a located one's mark, and the selected one's ellipse or, unlocated, its lines of bearing. */
   signals: Signal[]
+  /** The asset whose bearing on the selected signal is pointed at in its panel: that one line, even once located. */
+  shownBearing?: string | null
   /** Marked points: a small hollow diamond each, with its ellipse; dismissed ones not drawn. */
   points: Point[]
   zones: Zone[]
@@ -138,6 +142,8 @@ interface Props {
   onDrawn: (shape: ZoneShape) => void
   onCancelDraw: () => void
   mapStyle: MapStyle
+  /** How bright the ground is drawn and which of its layers are shown. */
+  display?: MapDisplay
   /** Where the selected asset or track has been, drawn faintly under it; null for none. */
   trail?: MapTrail | null
   /** The agent's proposals waiting for a decision, drawn dashed; `bright` the one pointed at. */
@@ -153,6 +159,16 @@ export interface MapTrail {
   onGround: boolean
 }
 
+/** A selected item's brackets and name tag on the map, at window pixels. */
+interface Tag {
+  key: string
+  x: number
+  y: number
+  label: string
+  color: number
+}
+/** How opaque an asset's 3D body is: a tinted glass under its outline. */
+const BODY_ALPHA = 0.28
 /** The trail sits this many true metres off the ground, clear of z-fighting with it. */
 const TRAIL_LIFT_M = 8
 // Kept out of the literal: Cesium honours it on polylines, but its typings don't list it there.
@@ -189,16 +205,19 @@ const PREFETCH_REGIONS = [
 // is low enough for what it carries to show.
 const FEATURE_TIERS: FeatureTier[] = [
   // City and town names, from far out.
-  { zoom: 8, radiusM: 250_000, maxHeightM: 400_000, places: ['city', 'town'], roads: [], areas: false, buildings: false },
-  // Main roads and built-up areas.
+  { zoom: 8, radiusM: 250_000, maxHeightM: 400_000, places: ['city', 'town'], roads: [], waterways: [], areas: false, buildings: false },
+  // Main roads, rivers and built-up areas.
   {
     zoom: 11, radiusM: 60_000, maxHeightM: 250_000,
-    places: [], roads: ['motorway', 'trunk', 'primary', 'secondary'], areas: true, buildings: false,
+    places: [], roads: ['motorway', 'trunk', 'primary', 'secondary'], waterways: ['river', 'canal'], areas: true, buildings: false,
   },
-  // Villages, peaks and lesser roads.
-  { zoom: 12, radiusM: 20_000, maxHeightM: 60_000, places: ['village', 'peak'], roads: ['tertiary'], areas: false, buildings: false },
+  // Villages, peaks, lesser roads and streams.
+  {
+    zoom: 12, radiusM: 20_000, maxHeightM: 60_000,
+    places: ['village', 'peak'], roads: ['tertiary'], waterways: ['stream'], areas: false, buildings: false,
+  },
   // Streets and building outlines, near the ground only.
-  { zoom: 14, radiusM: 4_000, maxHeightM: 10_000, places: [], roads: ['minor', 'service'], areas: false, buildings: true },
+  { zoom: 14, radiusM: 4_000, maxHeightM: 10_000, places: [], roads: ['minor', 'service'], waterways: [], areas: false, buildings: true },
 ]
 const basemap = getBasemap()
 
@@ -232,6 +251,18 @@ const ROAD_STYLE: Record<RoadClass, { color: string; width: number; maxM: number
   minor: { color: '#7c7c82', width: 1, maxM: 15_000 },
   service: { color: '#6e6e74', width: 1, maxM: 8_000 },
 }
+/**
+ * Rivers and streams: a cool grey, a shade apart from the roads' neutral one so water never reads as a road,
+ * and thinner and quieter than a road of the same reach.
+ */
+const WATER_STYLE: Record<WaterClass, { color: string; width: number; maxM: number }> = {
+  river: { color: '#8c98a6', width: 1.25, maxM: 300_000 },
+  canal: { color: '#8c98a6', width: 1, maxM: 60_000 },
+  stream: { color: '#77818c', width: 1, maxM: 25_000 },
+}
+/** The ground detail drawn as lines, each its own primitive per tile so each can be shown or hidden. */
+type LineKind = 'roads' | 'rivers'
+const LINE_KINDS: LineKind[] = ['roads', 'rivers']
 /** A 0xRRGGBB token as a Cesium colour. */
 const cesiumColor = (hex: number) => Color.fromBytes((hex >> 16) & 255, (hex >> 8) & 255, hex & 255)
 
@@ -244,6 +275,7 @@ export default function MapView({
   tasks,
   tracks,
   signals,
+  shownBearing = null,
   points,
   zones,
   alerts,
@@ -261,6 +293,7 @@ export default function MapView({
   onDrawn,
   onCancelDraw,
   mapStyle,
+  display = DEFAULT_DISPLAY,
   trail = null,
   previews = NO_PREVIEWS,
   ref,
@@ -276,6 +309,10 @@ export default function MapView({
   /** Shows or hides the terrain style's ground detail (names, roads, built-up areas). */
   const detailRef = useRef<((on: boolean) => void) | null>(null)
   const groundRef = useRef<Material | null>(null)
+  // The display settings, read by the map's own code (kept current by the effect below); and its call to
+  // re-show the layers.
+  const displayRef = useRef(display)
+  const applyLayersRef = useRef<(() => void) | null>(null)
   /** The drawn ground height at a point, once the viewer is up, for what is placed outside it. */
   const groundAtRef = useRef<GroundHeight | null>(null)
   /** The zone being drawn, as the coordinate panel reads it; null when nothing is being drawn. */
@@ -284,19 +321,19 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, signals, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
+  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
   // `onSelect` must always be current. Without this guard each of those renders re-synced every
   // entity and requested a full globe render for a
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
-  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; previews: Props['previews'] } | null>(null)
+  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; shownBearing: string | null; previews: Props['previews'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, signals, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
+    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
     const was = synced.current
-    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.previews === previews) return
-    synced.current = { assets, tasks, tracks, zones, selectedId, previews }
+    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.shownBearing === shownBearing && was.previews === previews) return
+    synced.current = { assets, tasks, tracks, zones, selectedId, shownBearing, previews }
     // The fleet moved or the selection changed: only the marker layer needs redrawing. Heights
     // first, so the redraw places markers on this tick's terrain rather than the last one's.
     syncAltitude.current?.()
@@ -530,6 +567,14 @@ export default function MapView({
         light.direction,
       )
       Cartesian3.normalize(light.direction, light.direction)
+
+      // The ground's distance fade is in multiples of the camera's height above the ground under it.
+      const ground = groundRef.current
+      if (ground) {
+        const at = camera.positionCartographic
+        const below = groundAt(CesiumMath.toDegrees(at.latitude), CesiumMath.toDegrees(at.longitude)) ?? 0
+        ground.uniforms.eyeM = Math.max(500, at.height - below)
+      }
     })
     // Cesium's default. Lower looks crisper but asks for roughly twice the tiles, and the constant
     // refine-and-evict churn is what shows up as tiles popping in while the camera moves.
@@ -668,10 +713,12 @@ export default function MapView({
      * and still get home (an ellipse with the asset and home as its foci); for every track an operator has given
      * a threat range, that range, widened as its position grows uncertain.
      */
-    const ringsNow = (): { rings: ProjectedRing[]; labels: { text: string; x: number; y: number }[] } => {
+    const ringsNow = (): { rings: ProjectedRing[]; labels: { text: string; x: number; y: number }[]; tags: Tag[] } => {
       const { assets, tracks, selectedId, time } = live.current
       const rings: ProjectedRing[] = []
       const labels: { text: string; x: number; y: number }[] = []
+      // The selected signal's or point's brackets and name, as an asset's or track's are.
+      const tags: Tag[] = []
       const add = (key: string, pts: Float32Array | null, color: number, opacity: number, dashed: boolean, label?: string) => {
         if (!pts) return
         rings.push({ key, points: pts, color, opacity, dashed })
@@ -713,6 +760,7 @@ export default function MapView({
         const opacity = p.state === 'tracked' ? 0.4 : selected ? 1 : 0.85
         add(`poi:${p.id}`, new Float32Array([x, y - r, x + r, y, x, y + r, x - r, y]), DISPOSITION_COLOR.unknown, opacity, false)
         if (selected && p.uncertainty) add(`poierr:${p.id}`, onScreen(p.lat, p.lon, height, outlineOf(p.uncertainty)), DISPOSITION_COLOR.unknown, 0.6 * opacity, false)
+        if (selected) tags.push({ key: p.id, x, y, label: p.name, color: DISPOSITION_COLOR.unknown })
         projected.push({ id: p.id, x, y })
       }
       // A located signal: a small ring with a dot at its fix and a click target like a track's; its ellipse only
@@ -736,18 +784,20 @@ export default function MapView({
         add(`fix:${s.id}`, around(7), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
         add(`fixdot:${s.id}`, around(1.5), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
         if (selected && s.uncertainty) add(`fixerr:${s.id}`, onScreen(s.lat, s.lon, height, outlineOf(s.uncertainty)), DISPOSITION_COLOR.unknown, 0.6 * faded, false)
+        if (selected) tags.push({ key: s.id, x, y, label: s.name, color: DISPOSITION_COLOR.unknown })
         projected.push({ id: s.id, x, y })
       }
       // Lines of bearing: the selected signal's only, the newest from each asset that hears it, from where the asset
-      // was. Once located, each stops just past the fix rather than running on as far as the asset hears; the ±σ is
-      // in the panel. Every signal's lines at once, or every recent one, each tens of kilometres long, were a web.
+      // was, while they are all there is to say where it is. Once located the ellipse says it better, so only the
+      // one pointed at in the panel is drawn, stopping just past the fix; the ±σ is in the panel. Every signal's
+      // lines at once, or every recent one, each tens of kilometres long, were a web.
       const heard = live.current.signals.find((s) => s.id === selectedId)
       if (heard) {
         const s = heard
-        const newest = s.lines.filter((l, i) => !s.lines.slice(i + 1).some((m) => m.assetId === l.assetId))
+        const fixed = s.fixed && s.lat !== undefined && s.lon !== undefined
+        const newest = s.lines.filter((l, i) => !s.lines.slice(i + 1).some((m) => m.assetId === l.assetId) && (!fixed || l.assetId === live.current.shownBearing))
         const faded = isSignalStale(s, time) ? 0.5 : 1
         for (const l of newest) {
-          const fixed = s.fixed && s.lat !== undefined && s.lon !== undefined
           const past = fixed ? metresBetween(l.origin.lat, l.origin.lon, s.lat!, s.lon!) + 2 * (s.uncertainty?.semiMajorM ?? 0) : Infinity
           const end = advance(l.origin.lat, l.origin.lon, l.bearingDeg, Math.min(l.maxRangeM, past))
           const ray = { north: (end.lat - l.origin.lat) * M_PER_DEG, east: (end.lon - l.origin.lon) * M_PER_DEG * Math.cos((l.origin.lat * Math.PI) / 180) }
@@ -763,7 +813,7 @@ export default function MapView({
         const height = trackHeights.get(t.id) ?? drawHeight(t.alt)
         add(`threat:${t.id}`, onScreen(t.lat, t.lon, height, circle(t.threatRangeM + grown)), DISPOSITION_COLOR[t.disposition], selected ? 0.85 : 0.45, false, selected ? `Threat ${distanceText(t.threatRangeM)}` : undefined)
       }
-      return { rings, labels }
+      return { rings, labels, tags }
     }
     /** Puts the rings' labels on the map: a few at most, so plain spans are cheaper than anything clever. */
     const placeRingLabels = (labels: { text: string; x: number; y: number }[]) => {
@@ -777,7 +827,6 @@ export default function MapView({
         el.style.transform = `translate(${Math.round(l.x)}px, ${Math.round(l.y)}px) translate(-50%, -120%)`
       })
     }
-    const t0 = performance.now()
     const draw = () => {
       const { assets, selectedId, selectedGroup } = live.current
       occluder.cameraPosition = camera.positionWC
@@ -820,6 +869,8 @@ export default function MapView({
           fovX: groundWin?.x ?? x,
           fovY: groundWin?.y ?? y,
           rangePx: metersPerPixel > 0 && !quiet && !a.source ? sensor.rangeM / metersPerPixel : 0,
+          // A team's members are all bracketed; only the one selected by itself is named.
+          label: a.id === selectedId ? a.callsign : null,
           halfAngleDeg: sensor.halfAngleDeg,
           dim: sensor.state === 'degraded',
           squash,
@@ -838,7 +889,8 @@ export default function MapView({
           id: t.id,
           x,
           y,
-          heading: t.heading,
+          // Relative to the screen, as an asset's is, so the tick points the right way however the camera is turned.
+          heading: t.heading - CesiumMath.toDegrees(camera.heading),
           moving: t.speed > 0,
           disposition: t.disposition,
           stale: isStale(t, live.current.time),
@@ -847,132 +899,25 @@ export default function MapView({
           threat: t.threat,
           highValue: t.highValue,
           ellipse: ellipseOnScreen(t, selected),
+          label: selected ? t.name : null,
         })
         projected.push({ id: t.id, x, y })
       }
-      const time = (performance.now() - t0) / 1000
-      const { rings, labels } = ringsNow()
+      const { rings, labels, tags } = ringsNow()
       overlay.updateRings(rings)
+      overlay.updateTags(tags)
       placeRingLabels(labels)
-      overlay.update(items, time)
-      overlay.updateTracks(trackItems, time)
+      overlay.update(items)
+      overlay.updateTracks(trackItems)
       overlay.render()
     }
     drawOverlay.current = draw
-
-    // --- Planned trajectory (Alpha-1) --------------------------------------
-    // A route from Alpha-1's start, down out of the High Atlas to Marrakech
-    // (~65 km), following the valley road's bends rather than a straight
-    // shot. A handful of hand-picked anchors sketch that shape; they're far
-    // too sparse and uneven to draw directly (visible elbows, uneven speed),
-    // so a spline through them is resampled into waypoints ~1 km apart, and
-    // that *resampled* point set is what actually gets splined into the
-    // drawn curve and sampled again every ~100 m for the polyline — dense
-    // enough to read as one smooth curve, not a faceted line. It's flown at
-    // a constant height above the ground (not a fixed MSL altitude), so the
-    // line should drop with the terrain as it descends from the mountains.
-    const haversineMeters = (lat1: number, lon1: number, lat2: number, lon2: number) => {
-      const M_PER_DEG = 111_320
-      const dLat = (lat2 - lat1) * M_PER_DEG
-      const dLon = (lon2 - lon1) * M_PER_DEG * Math.cos((((lat1 + lat2) / 2) * Math.PI) / 180)
-      return Math.hypot(dLat, dLon)
-    }
-    /** Builds a Catmull-Rom spline through lat/lon points, chord-length parameterized. */
-    const splineThrough = (points: { lat: number; lon: number }[]) => {
-      const times = [0]
-      for (let i = 1; i < points.length; i++) {
-        times.push(times[i - 1] + haversineMeters(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon))
-      }
-      return {
-        spline: new CatmullRomSpline({ points: points.map((p) => new Cartesian3(p.lon, p.lat, 0)), times }),
-        length: times[times.length - 1],
-      }
-    }
-    const a1Start = live.current.assets.find((a) => a.id === 'a1')
-    let trajectoryLine: ReturnType<typeof viewer.entities.add> | null = null
-    const MARRAKECH = { lat: 31.6258, lon: -7.9891 }
-    const MARRAKECH_GROUND_M = 466 // true metres; the plain Marrakech sits on
-    /** Resamples the loose, hand-picked route shape into waypoints ~1 km apart, then splines through those. */
-    const buildTrajectoryRoute = (start: { lat: number; lon: number }) => {
-      // Loose shape of the valley road: Imlil, Asni, Tahannaout, then out onto the plain.
-      const routeShape = [
-        start,
-        { lat: 31.095, lon: -7.93 },
-        { lat: 31.139, lon: -7.913 },
-        { lat: 31.263, lon: -7.973 },
-        { lat: 31.347, lon: -7.953 },
-        { lat: 31.47, lon: -7.95 },
-        { lat: 31.57, lon: -7.96 },
-        MARRAKECH,
-      ]
-      const shape = splineThrough(routeShape)
-      const ANCHOR_SPACING_M = 1000
-      const anchorCount = Math.round(shape.length / ANCHOR_SPACING_M)
-      const scratch1 = new Cartesian3()
-      const anchors: { lat: number; lon: number }[] = []
-      for (let i = 0; i <= anchorCount; i++) {
-        const { x: lon, y: lat } = shape.spline.evaluate((i / anchorCount) * shape.length, scratch1)
-        anchors.push({ lat, lon })
-      }
-      return splineThrough(anchors)
-    }
-    const trajectoryRoute = a1Start ? buildTrajectoryRoute(a1Start) : null
-    // Fine enough that the drawn chords disappear into the curve at any reasonable zoom. 100 m,
-    // not 25: the route's tightest bend has a radius of kilometres, so at 25 m each chord deviated
-    // from the curve by well under a millimetre of ground — invisible at every zoom, while the
-    // polyline carried four times the vertices (and, at 2.5 px wide, four times the expanded quads
-    // the polyline shader has to run over the whole 65 km).
-    const TRAJECTORY_SPACING_M = 100
-    const trajectorySampleCount = trajectoryRoute ? Math.round(trajectoryRoute.length / TRAJECTORY_SPACING_M) : 0
-    const trajectoryScratch = new Cartesian3()
-    // The route's shape and clearance only depend on Alpha-1's fixed start point, not on how the
-    // fleet moves — recomputing every tick just re-samples the same (or, before the terrain tile
-    // under the start point has streamed in, a fallback-vs-real) height and redraws the line,
-    // which is what read as it flickering/popping. Settle on a height once real terrain is
-    // available, then leave the line alone.
-    let trajectorySettled = false
-    const syncTrajectory = () => {
-      if (!a1Start || !trajectoryRoute || trajectorySettled) return
-      const startGround = groundAt(a1Start.lat, a1Start.lon)
-      const startGroundTrue = startGround !== undefined ? startGround / EXAGGERATION : 3000
-      trajectorySettled = startGround !== undefined
-      const clearanceTrue = a1Start.alt - startGroundTrue
-      const positions: Cartesian3[] = []
-      for (let i = 0; i <= trajectorySampleCount; i++) {
-        const frac = i / trajectorySampleCount
-        const s = frac * trajectoryRoute.length
-        const { x: lon, y: lat } = trajectoryRoute.spline.evaluate(s, trajectoryScratch)
-        const groundTrue = startGroundTrue + (MARRAKECH_GROUND_M - startGroundTrue) * frac
-        positions.push(Cartesian3.fromDegrees(lon, lat, drawHeight(groundTrue + clearanceTrue)))
-      }
-      const color = cesiumColor(DISPOSITION_COLOR[a1Start.disposition])
-      if (!trajectoryLine) {
-        trajectoryLine = viewer.entities.add({
-          id: 'trajectory-a1',
-          polyline: {
-            positions,
-            // Hairline, like the trajectory traces in flight-tracker apps: MSAA + FXAA keep a
-            // ~1 px line clean, and anything thicker starts to read as a ribbon over the terrain.
-            width: 1.2,
-            // A plain solid fill, not PolylineOutlineMaterialProperty: that material paints the
-            // line (and its outline) from a small procedural texture stretched along its length,
-            // which is exactly what was showing up as visible square "pixels" — texels, really —
-            // once the line ran for tens of kilometres. A flat color has nothing to stretch.
-            material: new ColorMaterialProperty(color),
-            arcType: ArcType.NONE,
-            clampToGround: false,
-          },
-        })
-      } else if (trajectoryLine.polyline) {
-        trajectoryLine.polyline.positions = positions as never
-      }
-    }
 
     // --- Tasks --------------------------------------------------------------
     // Each live order draws as a stake standing on the objective, labelled with the task and the
     // stage of its acknowledgement handshake, and a dashed leg from the assignee to it. Together
     // they answer the question the task list can't: where, on this ground, is it being sent.
-    const OBJECTIVE_COLOR = Color.fromCssColorString('#0a84ff')
+    const OBJECTIVE_COLOR = Color.fromCssColorString(OBJECTIVE_CSS)
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
     const taskEntities = new Map<
       string,
@@ -1126,8 +1071,7 @@ export default function MapView({
               ...tag(LABEL_TEXT),
             },
           })
-          // Dashed, so the leg reads as intent rather than as a path already flown — the solid
-          // line on the map is Alpha-1's planned trajectory, and the two must not be confused.
+          // Dashed, so the leg reads as intent rather than as a path already flown.
           const leg = viewer.entities.add({
             id: `objective-leg-${task.id}`,
             polyline: {
@@ -1165,7 +1109,7 @@ export default function MapView({
     // alone (see docs/plans/ZONES_PLAN.md): every strong colour on this map already means a disposition.
     //
     // The outline is an ordinary polyline sampled every ~40 m and lifted just off the terrain, with
-    // depth testing off like the trajectory and task legs, so it reads through ridges rather than
+    // depth testing off like the task legs, so it reads through ridges rather than
     // vanishing behind them. Cesium's ground-clamped polylines were the obvious tool but never drew
     // here (with this terrain provider and vertical exaggeration they came up empty), and sampling
     // the terrain is something this file already does for every asset. The fill is a ground-clamped
@@ -1452,20 +1396,33 @@ export default function MapView({
       /** null while the tile is loading. */
       features: MapFeatures | null
       labels: { place: Place; label: Label }[]
-      roads: Primitive | null
-      pendingRoads: Primitive | null
+      /** Its roads and its rivers, each the one on screen and a re-draped one being built to replace it. */
+      lines: Record<LineKind, { shown: Primitive | null; pending: Primitive | null }>
       areas: GroundPrimitive | null
       buildings: Primitive | null
       /** When it was last in range of the camera. */
       used: number
     }
     const chunks = new Map<string, Chunk>()
-    const primitivesOf = (c: Chunk) => [c.roads, c.pendingRoads, c.areas, c.buildings]
+    /** Whether a layer is drawn: the terrain style is on, and the operator hasn't turned it off. */
+    const layerShown = (layer: keyof MapLayers) => detailShown && displayRef.current[layer]
+    const placeShown = (p: Place) => displayRef.current[p.kind === 'peak' ? 'peaks' : 'places']
+    /** Shows or hides every layer's pieces as the style and the operator's choices say. */
+    const applyLayers = () => {
+      placeLabels.show = detailShown
+      for (const c of chunks.values()) {
+        for (const { place, label } of c.labels) label.show = placeShown(place)
+        for (const kind of LINE_KINDS) for (const p of [c.lines[kind].shown, c.lines[kind].pending]) if (p) p.show = layerShown(kind)
+        if (c.areas) c.areas.show = layerShown('builtUp')
+        if (c.buildings) c.buildings.show = layerShown('buildings')
+      }
+      scene.requestRender()
+    }
     detailRef.current = (on) => {
       detailShown = on
-      placeLabels.show = on
-      for (const c of chunks.values()) for (const p of primitivesOf(c)) if (p) p.show = on
+      applyLayers()
     }
+    applyLayersRef.current = applyLayers
 
     const PLACE_LIFT_M = 30 // true metres above the ground, so the text never dips into a slope
     const placePosition = ({ lat, lon }: Place) =>
@@ -1485,6 +1442,7 @@ export default function MapView({
         scale: LABEL_SCALE,
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
         distanceDisplayCondition: new DistanceDisplayCondition(0, style.maxM),
+        show: placeShown(place),
       })
       return { place, label }
     }
@@ -1514,25 +1472,29 @@ export default function MapView({
       out.push(onGround(lon, lat, ROAD_LIFT_M))
       return out
     }
-    const buildRoads = (c: Chunk) => {
-      const roads = c.features?.roads
-      if (!roads?.length) return
-      // Built off the main thread; the one on screen stays until this one is ready (swapRoads).
-      if (c.pendingRoads) scene.primitives.remove(c.pendingRoads)
-      c.pendingRoads = scene.primitives.add(
+    /** A tile's roads or its rivers, draped as lines, each in its class's style. */
+    const buildLines = (c: Chunk, kind: LineKind) => {
+      const items = kind === 'roads'
+        ? (c.features?.roads ?? []).map((r) => ({ path: r.path, style: ROAD_STYLE[r.cls] }))
+        : (c.features?.waterways ?? []).map((w) => ({ path: w.path, style: WATER_STYLE[w.cls] }))
+      if (!items.length) return
+      const lines = c.lines[kind]
+      // Built off the main thread; the one on screen stays until this one is ready (swapLines).
+      if (lines.pending) scene.primitives.remove(lines.pending)
+      lines.pending = scene.primitives.add(
         new Primitive({
-          geometryInstances: roads.map(
-            (r) =>
+          geometryInstances: items.map(
+            ({ path, style }) =>
               new GeometryInstance({
                 geometry: new PolylineGeometry({
-                  positions: drape(r.path),
-                  width: ROAD_STYLE[r.cls].width,
+                  positions: drape(path),
+                  width: style.width,
                   arcType: ArcType.NONE,
                   vertexFormat: PolylineMaterialAppearance.VERTEX_FORMAT,
                 }),
                 attributes: {
-                  color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(ROAD_STYLE[r.cls].color)),
-                  distanceDisplayCondition: new DistanceDisplayConditionGeometryInstanceAttribute(0, ROAD_STYLE[r.cls].maxM),
+                  color: ColorGeometryInstanceAttribute.fromColor(Color.fromCssColorString(style.color)),
+                  distanceDisplayCondition: new DistanceDisplayConditionGeometryInstanceAttribute(0, style.maxM),
                 },
               }),
           ),
@@ -1540,7 +1502,7 @@ export default function MapView({
           depthFailAppearance: new PolylineMaterialAppearance({
             material: Material.fromType('Color', { color: Color.fromCssColorString('#a8a8ae').withAlpha(0.18) }),
           }),
-          show: detailShown,
+          show: layerShown(kind),
         }),
       ) as Primitive
     }
@@ -1587,7 +1549,7 @@ export default function MapView({
           }),
           appearance: new PerInstanceColorAppearance({ flat: true, translucent: true }),
           asynchronous: false, // a raw geometry can't go to Cesium's workers; it needs no tessellating anyway
-          show: detailShown,
+          show: layerShown('buildings'),
         }),
       ) as Primitive
       if (c.buildings) scene.primitives.remove(c.buildings)
@@ -1611,7 +1573,7 @@ export default function MapView({
               ),
               appearance: new PerInstanceColorAppearance({ flat: true, translucent: true }),
               classificationType: ClassificationType.TERRAIN,
-              show: detailShown,
+              show: layerShown('builtUp'),
             }),
           ) as GroundPrimitive)
         : null
@@ -1620,13 +1582,13 @@ export default function MapView({
       c.features = features
       c.labels = features.places.map(addPlace)
       c.areas = addAreas(features.areas)
-      buildRoads(c)
+      for (const kind of LINE_KINDS) buildLines(c, kind)
       buildBuildings(c)
       scene.requestRender()
     }
     const dropChunk = (c: Chunk) => {
       for (const { label } of c.labels) placeLabels.remove(label)
-      for (const p of [c.roads, c.pendingRoads, c.buildings]) if (p) scene.primitives.remove(p)
+      for (const p of [...LINE_KINDS.flatMap((k) => [c.lines[k].shown, c.lines[k].pending]), c.buildings]) if (p) scene.primitives.remove(p)
       if (c.areas) scene.groundPrimitives.remove(c.areas)
       chunks.delete(c.key)
     }
@@ -1656,7 +1618,8 @@ export default function MapView({
         const { tier, tile, key } = queue.shift()!
         if (chunks.has(key)) continue
         const chunk: Chunk = {
-          key, tier, features: null, labels: [], roads: null, pendingRoads: null, areas: null, buildings: null,
+          key, tier, features: null, labels: [], areas: null, buildings: null,
+          lines: { roads: { shown: null, pending: null }, rivers: { shown: null, pending: null } },
           used: performance.now(),
         }
         chunks.set(key, chunk)
@@ -1733,7 +1696,7 @@ export default function MapView({
         if (viewer.isDestroyed()) return
         for (const c of chunks.values()) {
           if (c.used < detailEpoch || !c.features) continue
-          buildRoads(c)
+          for (const kind of LINE_KINDS) buildLines(c, kind)
           buildBuildings(c)
         }
         scene.requestRender()
@@ -1744,23 +1707,26 @@ export default function MapView({
       for (const c of chunks.values()) for (const { place, label } of c.labels) label.position = placePosition(place)
       if (chunks.size) scheduleDrape()
     }
-    /** Swaps in re-draped roads once they're built; keeps frames coming until then. */
-    const swapRoads = () => {
+    /** Swaps in re-draped roads and rivers once they're built; keeps frames coming until then. */
+    const swapLines = () => {
       for (const c of chunks.values()) {
-        if (!c.pendingRoads) continue
-        if (!c.pendingRoads.ready) {
+        for (const kind of LINE_KINDS) {
+          const lines = c.lines[kind]
+          if (!lines.pending) continue
+          if (!lines.pending.ready) {
+            scene.requestRender()
+            continue
+          }
+          if (lines.shown) scene.primitives.remove(lines.shown)
+          lines.shown = lines.pending
+          lines.pending = null
           scene.requestRender()
-          continue
         }
-        if (c.roads) scene.primitives.remove(c.roads)
-        c.roads = c.pendingRoads
-        c.pendingRoads = null
-        scene.requestRender()
       }
     }
 
     // --- Altitude poles ----------------------------------------------------
-    // Real 3D entities (not screen-space): a dashed line from the ground straight
+    // Real 3D entities (not screen-space): a solid hairline from the ground straight
     // up to the asset, plus a label with its altitude, so height reads correctly
     // from any camera angle.
     const poles = new Map<string, { label: ReturnType<typeof viewer.entities.add> }>()
@@ -1782,11 +1748,8 @@ export default function MapView({
             id: `pole-${a.id}`,
             polyline: {
               positions: [ground, top],
-              width: 1.5,
-              material: new PolylineDashMaterialProperty({
-                color: Color.fromCssColorString('#e5e5ea').withAlpha(0.55),
-                dashLength: 8,
-              }),
+              width: 1,
+              material: new ColorMaterialProperty(Color.fromCssColorString('#f5f5f7').withAlpha(0.3)),
             },
           })
           const label = viewer.entities.add({
@@ -1838,13 +1801,13 @@ export default function MapView({
             id: `body-${a.id}`,
             position,
             orientation,
+            // Glass rather than paint: a faint tinted body, so close up it sits behind the overlay's lit mark
+            // rather than reading as a solid lump of colour. No outline: its slices drew as hatching.
             cylinder: {
               length: 90,
               topRadius: 0,
               bottomRadius: 26,
-              material: new ColorMaterialProperty(color),
-              outline: true,
-              outlineColor: Color.BLACK.withAlpha(0.5),
+              material: new ColorMaterialProperty(color.withAlpha(BODY_ALPHA)),
               heightReference: HeightReference.NONE,
             },
           })
@@ -1856,7 +1819,7 @@ export default function MapView({
           // Only on an actual colour change: swapping in a new material makes Cesium rebuild the
           // cylinder's primitive, and the colour is the same one it already has on every other tick.
           if (body.color !== rgb && body.entity.cylinder) {
-            body.entity.cylinder.material = new ColorMaterialProperty(color) as never
+            body.entity.cylinder.material = new ColorMaterialProperty(color.withAlpha(BODY_ALPHA)) as never
             body.color = rgb
           }
         }
@@ -1891,7 +1854,6 @@ export default function MapView({
     resolveHeights()
     syncBodies()
     syncAltitudePoles()
-    syncTrajectory()
     syncTasks()
     syncZones()
     syncPreviews()
@@ -1907,10 +1869,9 @@ export default function MapView({
       const previewsChanged = syncPreviews()
       // Nothing moved, no order or zone changed and nothing left the fleet: leave the frame as it is.
       const labelsChanged = syncLabels()
-      if (!dirty.size && !tasksChanged && !zonesChanged && !previewsChanged && !labelsChanged && trajectorySettled && bodies.size === live.current.assets.length) return
+      if (!dirty.size && !tasksChanged && !zonesChanged && !previewsChanged && !labelsChanged && bodies.size === live.current.assets.length) return
       syncBodies()
       syncAltitudePoles()
-      syncTrajectory()
       // One request for the whole sync, rather than one per sub-step.
       scene.requestRender()
     }
@@ -1923,7 +1884,7 @@ export default function MapView({
     const removePostRender = scene.postRender.addEventListener(() => {
       if (!live.current.selectedId) draw()
       drawDraft()
-      swapRoads()
+      swapLines()
     })
 
     // --- Interaction ------------------------------------------------------
@@ -2043,6 +2004,7 @@ export default function MapView({
     return () => {
       cancelAnimationFrame(raf)
       detailRef.current = null
+      applyLayersRef.current = null
       clearTimeout(drapeTimer)
       camera.moveEnd.removeEventListener(updateDetail)
       handler.destroy()
@@ -2061,8 +2023,6 @@ export default function MapView({
       poles.clear()
       taskEntities.clear()
       zoneEntities.clear()
-      if (trajectoryLine) viewer.entities.remove(trajectoryLine)
-      trajectoryLine = null
       observer.disconnect()
       overlay.dispose()
       viewer.destroy()
@@ -2110,6 +2070,26 @@ export default function MapView({
     }
   }, [mapStyle])
 
+  // The operator's display settings. Brightness is the terrain style's ground, or the satellite imagery (the
+  // terrain style's imagery layers are its place names, which stay as they are); the layers are the terrain
+  // style's own detail and contours.
+  const { brightness, contours } = display
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    const terrain = mapStyle === 'terrain'
+    if (groundRef.current) {
+      groundRef.current.uniforms.brightness = brightness
+      groundRef.current.uniforms.contours = contours ? 1 : 0
+    }
+    for (let i = 0; i < viewer.imageryLayers.length; i++) viewer.imageryLayers.get(i).brightness = terrain ? 1 : brightness
+    viewer.scene.requestRender()
+  }, [brightness, contours, mapStyle])
+  useEffect(() => {
+    displayRef.current = display
+    applyLayersRef.current?.()
+  }, [display])
+
   // The selected asset's or track's trail: a hairline in its colour, faint, so it reads as where it
   // has been rather than as a route. Ground trails follow the terrain as sampled now.
   useEffect(() => {
@@ -2127,14 +2107,15 @@ export default function MapView({
       const height = ground !== undefined ? ground + TRAIL_LIFT_M * EXAGGERATION : p.alt * EXAGGERATION
       return Cartesian3.fromDegrees(p.lon, p.lat, height)
     })
-    const material = new ColorMaterialProperty(cesiumColor(trail.color).withAlpha(0.55))
+    // A thin lit line in a soft glow, like the marks it leads to.
+    const material = new PolylineGlowMaterialProperty({ color: cesiumColor(trail.color).withAlpha(0.5), glowPower: 0.3 })
     if (existing?.polyline) {
       existing.polyline.positions = positions as never
       existing.polyline.material = material
     } else {
       viewer.entities.add({
         id: 'trail',
-        polyline: { positions, width: 1.5, material, arcType: ArcType.NONE, ...NO_DEPTH_TEST },
+        polyline: { positions, width: 3, material, arcType: ArcType.NONE, ...NO_DEPTH_TEST },
       })
     }
     viewer.scene.requestRender()
@@ -2161,63 +2142,8 @@ export default function MapView({
     return () => window.removeEventListener('keydown', onKey)
   }, [drawing, onCancelDraw])
 
-  // Fly to the selected asset, track, signal or zone.
-  useEffect(() => {
-    const viewer = viewerRef.current
-    const zone = live.current.zones.find((z) => z.id === selectedId)
-    if (viewer && zone) {
-      // Frame the whole zone: a sphere round its outline at the area's rough ground height, seen
-      // from far enough back to fit it, at the same pitch and bearing as an asset fly-to.
-      const ring = outline(zone, 200).map((p) => Cartesian3.fromDegrees(p.lon, p.lat, 3300 * EXAGGERATION))
-      const sphere = BoundingSphere.fromPoints(ring)
-      viewer.camera.flyToBoundingSphere(sphere, {
-        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(4_000, sphere.radius * 3)),
-        duration: 1.2,
-      })
-      return
-    }
-    // A team: frame its members together, close enough to tell them apart.
-    const group = live.current.selectedGroup
-    const members = group ? live.current.assets.filter((x) => group.includes(x.id)) : []
-    if (viewer && members.length) {
-      const sphere = BoundingSphere.fromPoints(members.map((m) => Cartesian3.fromDegrees(m.lon, m.lat, m.alt * EXAGGERATION)))
-      viewer.camera.flyToBoundingSphere(sphere, {
-        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(9_000, sphere.radius * 3)),
-        duration: 1.2,
-      })
-      return
-    }
-    // A signal: where its bearings fix it, or else where they were taken from, wide enough to see them cross.
-    const signal = live.current.signals.find((s) => s.id === selectedId)
-    if (viewer && signal) {
-      const from = signal.fixed && signal.lat !== undefined && signal.lon !== undefined ? [{ lat: signal.lat, lon: signal.lon }] : signal.lines.map((l) => l.origin)
-      if (!from.length) return
-      const sphere = BoundingSphere.fromPoints(from.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, 3300 * EXAGGERATION)))
-      viewer.camera.flyToBoundingSphere(sphere, {
-        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), Math.max(14_000, sphere.radius * 3)),
-        duration: 1.2,
-      })
-      return
-    }
-    const point = live.current.points.find((x) => x.id === selectedId)
-    const a =
-      live.current.assets.find((x) => x.id === selectedId) ??
-      live.current.tracks.find((x) => x.id === selectedId) ??
-      (point && { lat: point.lat, lon: point.lon, alt: groundAtRef.current?.(point.lat, point.lon) ?? 3300 })
-    if (!viewer || !a) return
-    // Orbit in on the selection itself, keeping the current bearing so the view doesn't spin.
-    // (The camera used to be placed 0.6° south at 180 km, which at this pitch framed a point some
-    // 60 km north — Marrakech — with the whole fleet a few pixels at the bottom of the screen.)
-    // ~9 km out shows the selection with its neighbours and its sensor cone. Altitude
-    // is the nominal one, exaggerated like the terrain: close enough to aim at from this range.
-    viewer.camera.flyToBoundingSphere(
-      new BoundingSphere(Cartesian3.fromDegrees(a.lon, a.lat, a.alt * EXAGGERATION), 0),
-      {
-        offset: new HeadingPitchRange(viewer.camera.heading, CesiumMath.toRadians(-50), 9_000),
-        duration: 1.2,
-      },
-    )
-  }, [selectedId])
+  // Selecting anything leaves the camera where the operator put it: no fly-to, for a zone, team, signal, point, asset
+  // or track alike. The view moves only when asked (Reset, or framing an agent's proposal).
 
   return (
     <div className={`map${picking || drawing ? ' map--picking' : ''}`}>

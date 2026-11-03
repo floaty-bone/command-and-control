@@ -18,6 +18,12 @@ export function groundMaterial(exaggeration: number) {
         line: Color.fromCssColorString('#f5f5f7'),
         horizon: Color.fromCssColorString('#1c1c1f'),
         exaggeration,
+        // The camera's height above the ground under it, in drawn metres, set every frame (MapView).
+        eyeM: 8800,
+        // The operator's brightness, 1 as tuned.
+        brightness: 1,
+        // 1 to draw the contour lines, 0 for bare ground.
+        contours: 1,
       },
       source: /* glsl */ `
         // Opacity of a contour line every interval metres, one widthPx wide, at height h.
@@ -43,8 +49,8 @@ export function groundMaterial(exaggeration: number) {
           vec3 color = base.rgb * mix(0.62, 1.12, lit);
 
           float h = materialInput.height / exaggeration; // true metres
-          color = mix(color, line.rgb, 0.1 * contour(h, 50.0, 1.0));
-          color = mix(color, line.rgb, 0.28 * contour(h, 250.0, 1.0));
+          color = mix(color, line.rgb, 0.1 * contours * contour(h, 50.0, 1.0));
+          color = mix(color, line.rgb, 0.28 * contours * contour(h, 250.0, 1.0));
 
           // The sea: its lighter grey is the 0 m contour covering the flat sea. The terrain
           // decoder sets the sea to exactly 0 m from the OpenStreetMap coastline and keeps all
@@ -62,9 +68,11 @@ export function groundMaterial(exaggeration: number) {
           seaColor = mix(mix(seaColor, line.rgb, 0.1), line.rgb, 0.28);
           color = mix(color, seaColor, sea);
 
-          // Far ground sinks toward the background, so ridgelines stack up in depth.
-          float far = smoothstep(25000.0, 200000.0, length(p));
-          m.diffuse = mix(color, horizon.rgb, 0.7 * far);
+          // Far ground sinks toward the background, so ridgelines stack up in depth. In multiples of the
+          // camera's height, not in kilometres: at the operating view's ~9 km that is the 25-200 km it was
+          // tuned at, and the map is lit the same at every zoom instead of darkening as the camera rises.
+          float far = smoothstep(2.9 * eyeM, 23.0 * eyeM, length(p));
+          m.diffuse = mix(color, horizon.rgb, 0.7 * far) * brightness;
           m.alpha = 1.0;
           return m;
         }

@@ -199,7 +199,7 @@ const corridor = (a: LatLon, b: LatLon, halfWidthM: number): LatLon[] => {
 
 // Seeded so the picture means something before anyone draws. Placed against the simulation
 // (see docs/plans/ZONES_PLAN.md): the moving assets leave AO at staggered times in the first six
-// minutes, ALPHA-1 clips NO-GO at ~30 s and CHARLIE-3 drives through it at ~2-3 min, and ROAD
+// minutes, ALPHA-1 flies through NO-GO in the first half minute, and ROAD
 // lies over the hostile pickup's westbound leg.
 export const INITIAL_ZONES: Zone[] = [
   {

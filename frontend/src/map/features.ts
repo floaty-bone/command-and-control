@@ -2,6 +2,8 @@ import { loadFeatures } from './tileWorkerClient'
 
 export type PlaceKind = 'city' | 'town' | 'village' | 'peak'
 export type RoadClass = 'motorway' | 'trunk' | 'primary' | 'secondary' | 'tertiary' | 'minor' | 'service'
+/** OpenMapTiles' waterway classes this map draws, largest first. */
+export type WaterClass = 'river' | 'canal' | 'stream'
 export type LonLat = [number, number]
 
 /** A named settlement or peak. */
@@ -27,9 +29,16 @@ export interface Area {
   holes: LonLat[][]
 }
 
+/** A river, canal or stream: a line, like a road. */
+export interface Waterway {
+  cls: WaterClass
+  path: LonLat[]
+}
+
 export interface MapFeatures {
   places: Place[]
   roads: Road[]
+  waterways: Waterway[]
   areas: Area[]
   /** Building footprints, every ring an outline (outer edges and courtyards alike). */
   buildings: LonLat[][]
@@ -48,6 +57,7 @@ export interface FeatureTier {
   maxHeightM: number
   places: PlaceKind[]
   roads: RoadClass[]
+  waterways: WaterClass[]
   areas: boolean
   buildings: boolean
 }
@@ -123,15 +133,15 @@ export async function featureSource(
 }
 
 /**
- * The terrain style's ground detail (names, roads, built-up areas, buildings) from one
+ * The terrain style's ground detail (names, roads, rivers, built-up areas, buildings) from one
  * OpenMapTiles-schema vector tile, read in a tile worker. All of it is drawn as geometry and text
  * rather than baked into image tiles, so it is as sharp as the rest of the interface and never
  * sits blurry while a tile loads.
  */
 export async function fetchFeatureTile(source: FeatureSource, tier: FeatureTier, { x, y, z }: TileId): Promise<MapFeatures> {
-  const { places, roads, areas, buildings } = tier
+  const { places, roads, waterways, areas, buildings } = tier
   const url = source.template.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
-  const tile: FeatureTile = { url, x, y, z, places, roads, areas, buildings }
+  const tile: FeatureTile = { url, x, y, z, places, roads, waterways, areas, buildings }
   if (buildings && source.buildingsArchive) tile.buildingsArchive = source.buildingsArchive
   const features = await loadFeatures([tile])
   return { ...features, places: thin(features.places) }

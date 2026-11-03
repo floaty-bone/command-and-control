@@ -1,6 +1,9 @@
 import * as THREE from 'three'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { FRAME, type Disposition, type Frame } from '../data/disposition'
-import { COLORS, DISPOSITION_COLOR } from './tokens'
+import { COLORS, DISPOSITION_COLOR, INK } from './tokens'
 
 export interface ProjectedTrack {
   id: string
@@ -20,6 +23,8 @@ export interface ProjectedTrack {
   highValue: boolean
   /** Its error ellipse's outline in window pixels, x and y in turn; null when not drawn. */
   ellipse: Float32Array | null
+  /** Its name, tagged beside it while selected; null otherwise. */
+  label: string | null
 }
 
 /** Points round an ellipse's outline (`outlineOf`'s default). */
@@ -37,47 +42,232 @@ export interface ProjectedRing {
 }
 
 const TRACK_R = 5 // px: nominal mark radius
-const STROKE = 1.25 // px: heading-tick line weight
+const STROKE = 1.5 // px: a mark's lit line, and its heading tick
 
-/** Outline of each frame, as points round the centre, sized so all four read as the same size. */
-const framePoints = (frame: Frame): THREE.Vector2[] => {
-  const around = (n: number, r: (a: number) => number) =>
-    Array.from({ length: n }, (_, i) => {
-      const a = (i / n) * Math.PI * 2
-      return new THREE.Vector2(Math.cos(a) * r(a), Math.sin(a) * r(a))
-    })
-  switch (frame) {
-    case 'circle':
-      return around(48, () => TRACK_R)
-    case 'diamond':
-      return around(4, () => TRACK_R * 1.3)
-    case 'square':
-      return around(4, () => TRACK_R * 1.2).map((p) => p.rotateAround(new THREE.Vector2(), Math.PI / 4))
-    case 'quatrefoil':
-      // Four lobes on the axes: a polar rose, which every ray from the centre crosses once, so
-      // shrinking it toward the centre (below) still gives an even stroke.
-      return around(96, (a) => TRACK_R * (1 + 0.18 * Math.cos(4 * a)))
+const ASSET_R = 5 // px: an asset's ring
+
+/**
+ * Half the selection brackets' square, in px, and the length and weight of each arm: whole pixels, so with the
+ * brackets snapped to a whole pixel (`placeSelection`) every edge falls on one and stays as sharp as the tag.
+ */
+const BRACKET = { half: 10, arm: 4, weight: 1 }
+
+/**
+ * The selection brackets: four corner Ls round the mark, as filled rectangles so each edge falls on a pixel
+ * rather than being a line's soft quad. `pad` grows each rectangle all round, for the keyline under them.
+ */
+const bracketGeometry = (pad = 0) => {
+  const { half: h, arm: a, weight: w } = BRACKET
+  const shapes: THREE.Shape[] = []
+  const rect = (x0: number, y0: number, x1: number, y1: number) => {
+    const [l, r, b, t] = [Math.min(x0, x1) - pad, Math.max(x0, x1) + pad, Math.min(y0, y1) - pad, Math.max(y0, y1) + pad]
+    shapes.push(new THREE.Shape([new THREE.Vector2(l, b), new THREE.Vector2(r, b), new THREE.Vector2(r, t), new THREE.Vector2(l, t)]))
   }
+  for (const sx of [-1, 1])
+    for (const sy of [-1, 1]) {
+      rect(sx * h, sy * h, sx * (h - a), sy * (h - w))
+      rect(sx * h, sy * h, sx * (h - w), sy * (h - a))
+    }
+  return new THREE.ShapeGeometry(shapes)
 }
 
-const KEYLINE = 1 // px: the dark edge round a mark, which keeps it crisp on any terrain
+/** The name tag's type: the interface's mono at 10px, capitals, on a block of the mark's own colour. */
+const TAG_FONT = `600 10px 'SF Mono', ui-monospace, 'JetBrains Mono Variable', Menlo, monospace`
+const TAG_H = 14 // px
+const TAG_PAD = 4 // px either side of the text
+const TAG_GAP = 4 // px from the brackets
 
-/** A solid mark in the frame's shape, `edge` px larger all round for the keyline under it. */
-const frameGeometry = (frame: Frame, edge = 0) =>
-  new THREE.ShapeGeometry(new THREE.Shape(framePoints(frame).map((p) => p.multiplyScalar(1 + edge / TRACK_R))))
+const SHAPE: Record<Frame, number> = { circle: 0, diamond: 1, square: 2, quatrefoil: 3 }
+/** Half the square a mark is drawn in: room for the frame, its heading tick and the glow round both. */
+const GLYPH_HALF = 26
+
+/**
+ * Every mark on the map, drawn as a distance field in px round its centre: a thin lit line with a whiter core,
+ * a tight glow in its colour (gone within 3.5 px), a faint tint inside, and a soft shade under it all that lifts it off light ground.
+ * The heading tick is part of the same field, so it glows with the frame. The four frames are sized
+ * to read as one size: a circle, a diamond and a square on their points' radii 1.3 and 1.2 R, and a four-lobed rose.
+ */
+const GLYPH_VERTEX = /* glsl */ `
+  varying vec2 vP;
+  void main() {
+    vP = position.xy;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+const GLYPH_FRAGMENT = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform int uShape;
+  uniform float uR;
+  uniform float uStroke;
+  uniform float uFill;
+  uniform float uCore;
+  uniform float uGlow;
+  uniform float uHeading;
+  uniform vec2 uTick;
+  varying vec2 vP;
+
+  float frame(vec2 p) {
+    if (uShape == 1) return (abs(p.x) + abs(p.y) - uR * 1.3) * 0.7071;
+    if (uShape == 2) {
+      vec2 d = abs(p) - vec2(uR * 1.2 * 0.7071);
+      return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+    }
+    float r = length(p);
+    if (uShape == 3) return r - uR * (1.0 + 0.18 * cos(4.0 * atan(p.y, p.x)));
+    return r - uR;
+  }
+
+  void over(inout vec4 acc, vec3 c, float a) {
+    acc.rgb = c * a + acc.rgb * (1.0 - a);
+    acc.a = a + acc.a * (1.0 - a);
+  }
+
+  void main() {
+    float d = frame(vP);
+    float line = abs(d);
+    if (uTick.y > uTick.x) {
+      vec2 dir = vec2(sin(uHeading), cos(uHeading));
+      float t = clamp(dot(vP, dir), uTick.x, uTick.y);
+      line = min(line, length(vP - dir * t));
+    }
+    float aa = 0.6;
+    float half_ = uStroke * 0.5;
+    float out_ = max(line - half_, 0.0);
+    vec4 acc = vec4(0.0);
+    // Glow and shade both end within a few px of the line: a long soft tail looked like fog once marks crowded
+    // together zoomed out.
+    float reach = 1.0 - smoothstep(1.5, 3.5, out_);
+    over(acc, vec3(0.0), 0.2 * exp(-out_ / 1.2) * reach);
+    over(acc, uColor, uGlow * exp(-out_ / 1.0) * reach);
+    over(acc, uColor, uFill * (1.0 - smoothstep(-aa, aa, d)));
+    over(acc, mix(uColor, vec3(1.0), 0.35), 1.0 - smoothstep(half_ - aa, half_ + aa, line));
+    over(acc, mix(uColor, vec3(1.0), 0.8), 1.0 - smoothstep(uCore - aa, uCore + aa, length(vP)));
+    if (acc.a < 0.003) discard;
+    gl_FragColor = vec4(acc.rgb / acc.a, acc.a * uOpacity);
+  }
+`
+
+/** What one mark looks like; anything left out keeps its value. */
+interface GlyphLook {
+  color?: number
+  opacity?: number
+  shape?: Frame
+  r?: number
+  fill?: number
+  core?: number
+  glow?: number
+  /** Heading on screen, degrees clockwise from up. */
+  heading?: number
+  /** The heading tick, from and to px out from the centre; [0, 0] for none. */
+  tick?: [number, number]
+}
+
+/**
+ * A sensor's field of view, on a unit-radius shape: nearly clear at the asset and brightening toward the edge of its
+ * range, so it reads as a lit boundary round open ground rather than a tinted sheet over it.
+ */
+const coneMaterial = () =>
+  new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+      varying vec2 vP;
+      void main() {
+        vP = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vP;
+      void main() {
+        // Per pixel: the shape's triangles have their corners on the rim, so a radius interpolated from them is 1.
+        gl_FragColor = vec4(uColor, uOpacity * (0.08 + 0.92 * pow(length(vP), 8.0)));
+      }
+    `,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: { uColor: { value: new THREE.Color() }, uOpacity: { value: 0.1 } },
+  })
+
+/** Thin lines' width, in CSS px: a hairline that still reads at 1x. */
+const HAIRLINE = 1.1
+
+/**
+ * Segment pairs (x0 y0 z0 x1 y1 z1 each) joining `n` points given as x, y in turn, back to the first if `closed`.
+ * `flip` is the window height when the points are window pixels (y down), to turn them into the overlay's y up.
+ */
+const segmentsOf = (xy: ArrayLike<number>, n: number, closed: boolean, flip?: number, out?: Float32Array) => {
+  const count = closed ? n : n - 1
+  const seg = out && out.length === count * 6 ? out : new Float32Array(count * 6)
+  const y = (i: number) => (flip === undefined ? xy[i * 2 + 1] : flip - xy[i * 2 + 1])
+  for (let i = 0; i < count; i++) {
+    const j = (i + 1) % n
+    seg.set([xy[i * 2], y(i), 0, xy[j * 2], y(j), 0], i * 6)
+  }
+  return seg
+}
+
+/**
+ * Lays new points on a line, rewriting its buffer in place when the count is unchanged (they move every frame).
+ * Dashes are measured afresh, since they run along the line.
+ */
+const setLine = (line: LineSegments2, xy: ArrayLike<number>, n: number, closed: boolean, flip: number) => {
+  const geo = line.geometry as LineSegmentsGeometry
+  const held = geo.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute | undefined
+  const before = held?.data.array as Float32Array | undefined
+  const seg = segmentsOf(xy, n, closed, flip, before)
+  if (held && seg === before) held.data.needsUpdate = true
+  else geo.setPositions(seg)
+  if ((line.material as LineMaterial).dashed) line.computeLineDistances()
+}
+
+const glyphMaterial = () =>
+  new THREE.ShaderMaterial({
+    vertexShader: GLYPH_VERTEX,
+    fragmentShader: GLYPH_FRAGMENT,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      uColor: { value: new THREE.Color() },
+      uOpacity: { value: 1 },
+      uShape: { value: 0 },
+      uR: { value: TRACK_R },
+      uStroke: { value: STROKE },
+      uFill: { value: 0 },
+      uCore: { value: 0 },
+      uGlow: { value: 0.45 },
+      uHeading: { value: 0 },
+      uTick: { value: new THREE.Vector2() },
+    },
+  })
+
+const setGlyph = (mesh: THREE.Mesh, look: GlyphLook) => {
+  const u = (mesh.material as THREE.ShaderMaterial).uniforms
+  if (look.color !== undefined) u.uColor.value.setHex(look.color)
+  if (look.opacity !== undefined) u.uOpacity.value = look.opacity
+  if (look.shape !== undefined) u.uShape.value = SHAPE[look.shape]
+  if (look.r !== undefined) u.uR.value = look.r
+  if (look.fill !== undefined) u.uFill.value = look.fill
+  if (look.core !== undefined) u.uCore.value = look.core
+  if (look.glow !== undefined) u.uGlow.value = look.glow
+  if (look.heading !== undefined) u.uHeading.value = THREE.MathUtils.degToRad(look.heading)
+  if (look.tick) u.uTick.value.set(look.tick[0], look.tick[1])
+}
 
 interface TrackObjects {
   group: THREE.Group
-  keyline: THREE.Mesh
-  frame: THREE.Mesh
-  tick: THREE.Mesh
-  cage: THREE.Mesh
+  /** The frame and its heading tick, one lit mark. */
+  glyph: THREE.Mesh
+  select: Selection
   /** The flags, each a mark over a dark disc that parts it from the frame and the ground. */
   threat: THREE.Group
   highValue: THREE.Group
   disposition: Disposition | null
   /** The error ellipse, in window space rather than in the group: a hairline round it and a faint wash inside. */
-  ring: THREE.LineLoop
+  ring: LineSegments2
   wash: THREE.Mesh
 }
 
@@ -93,6 +283,8 @@ export interface ProjectedMarker {
   fovY: number
   /** Sensor range in screen pixels at that point, 0 for no coverage; only drawn when selected. */
   rangePx: number
+  /** Its callsign, tagged beside it while selected; null otherwise. */
+  label: string | null
   /** Field of view either side of the heading, in degrees; 180 is all the way round. */
   halfAngleDeg: number
   /** A degraded sensor, drawn fainter than a working one. */
@@ -108,20 +300,32 @@ interface MarkerObjects {
   /** Turns the shape to the heading, inside the flattening, so it turns as the ground would. */
   spin: THREE.Group
   /** The outline: the two edges and the arc between them, or just the rim when it sees all round. */
-  edge: THREE.LineLoop
+  edge: LineSegments2
   cone: THREE.Mesh
   halfAngleDeg: number | null
-  dot: THREE.Mesh
-  /** A dark ring under the dot, so it reads as one sharp mark rather than melting into its body and the ground. */
-  dotEdge: THREE.Mesh
-  cage: THREE.Mesh
+  /** A lit ring with a bright centre and a tick the way the asset faces. */
+  glyph: THREE.Mesh
+  select: Selection
+}
+
+/** What marks the selection: corner brackets over a keyline, and the name tag beside them. */
+interface Selection {
+  group: THREE.Group
+  /** The brackets and their keyline, moved as one to land on a whole pixel. */
+  brackets: THREE.Group
+  tag: THREE.Mesh
+  /** What the tag shows now, so its texture is only swapped when that changes. */
+  tagKey: string | null
 }
 
 /**
  * Transparent Three.js layer drawn on top of the Cesium globe. Markers are
  * positioned in screen space from Cesium's projection each frame. The aircraft
  * body itself is a real 3D Cesium entity (see MapView); this layer only draws
- * the ground-plane sensor field of view, a click target dot, and the selection cage.
+ * the ground-plane sensor field of view, a click target, and the selection's brackets and tag.
+ *
+ * The marks are lit lines rather than painted shapes: a thin bright outline in a tight glow, a faint tint inside,
+ * nothing that wobbles. Selection is shown by what is added round a mark, not by the mark growing or pulsing.
  */
 export class MarkerOverlay {
   private renderer: THREE.WebGLRenderer
@@ -131,13 +335,17 @@ export class MarkerOverlay {
   private width = 1
   private height = 1
 
-  private dotGeo = new THREE.CircleGeometry(4, 24)
-  private dotEdgeGeo = new THREE.CircleGeometry(4 + KEYLINE, 24)
+  private glyphGeo = new THREE.PlaneGeometry(GLYPH_HALF * 2, GLYPH_HALF * 2)
+  private bracketGeo = bracketGeometry()
+  private bracketEdgeGeo = bracketGeometry(1)
+  private tagGeo = new THREE.PlaneGeometry(1, 1)
+  /** Name tags drawn once per name and colour, then reused. */
+  private tagTextures = new Map<string, { texture: THREE.CanvasTexture; width: number }>()
   // Unit-radius field-of-view shapes (nose-forward), one per half angle, scaled per marker by the
   // sensor's pixel radius at render time: a faint fill, and its outline as a line, not a mesh band:
   // a band is a fixed fraction of the radius, so zoomed in it swelled into a thick soft stripe.
   // A line stays one pixel at any size.
-  private fovGeo = new Map<number, { cone: THREE.ShapeGeometry; edge: THREE.BufferGeometry }>()
+  private fovGeo = new Map<number, { cone: THREE.ShapeGeometry; edge: LineSegmentsGeometry }>()
   private fovShape(halfAngleDeg: number) {
     const cached = this.fovGeo.get(halfAngleDeg)
     if (cached) return cached
@@ -159,26 +367,18 @@ export class MarkerOverlay {
     const geo = {
       cone: new THREE.ShapeGeometry(s, round ? 48 : 12),
       // A wedge's outline runs out from the centre and back; a full circle is just its rim.
-      edge: new THREE.BufferGeometry().setFromPoints(round ? arc : [new THREE.Vector3(0, 0, 0), ...arc]),
+      edge: new LineSegmentsGeometry().setPositions(
+        segmentsOf((round ? arc : [new THREE.Vector3(), ...arc]).flatMap((p) => [p.x, p.y]), arc.length + (round ? 0 : 1), true),
+      ),
     }
     this.fovGeo.set(halfAngleDeg, geo)
     return geo
   }
-  private cageGeo = new THREE.OctahedronGeometry(14)
 
   private tracks = new Map<string, TrackObjects>()
-  private rings = new Map<string, THREE.LineLoop>()
-  private frameGeo = Object.fromEntries(
-    (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, frameGeometry(f)]),
-  ) as Record<Frame, THREE.ShapeGeometry>
-  private keylineGeo = Object.fromEntries(
-    (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, frameGeometry(f, KEYLINE)]),
-  ) as Record<Frame, THREE.ShapeGeometry>
-  // Heading tick: a short hairline standing off the mark, pointing the way the contact is moving.
-  private tickGeo = new THREE.PlaneGeometry(STROKE, 5).translate(0, TRACK_R * 1.3 + 4.5, 0)
-  // Flag marks, off the frame's upper corners, where the heading tick only passes on a diagonal.
+  private rings = new Map<string, LineSegments2>()
+  // The high-value flag: a star over a soft dark disc.
   private flagBackGeo = new THREE.CircleGeometry(5.5, 24)
-  private threatGeo = new THREE.CircleGeometry(3.5, 24)
   private starGeo = new THREE.ShapeGeometry(
     new THREE.Shape(
       Array.from({ length: 10 }, (_, i) => {
@@ -189,17 +389,102 @@ export class MarkerOverlay {
     ),
   )
 
+  /** Every line's material, so each learns the window's size: their widths are in its pixels. */
+  private lineMaterials = new Set<LineMaterial>()
+  private lineMaterial(dashSize = 0, gapSize = 0) {
+    const m = new LineMaterial({ linewidth: HAIRLINE, transparent: true, dashed: dashSize > 0, dashSize, gapSize })
+    m.resolution.set(this.width, this.height)
+    this.lineMaterials.add(m)
+    return m
+  }
+  /** A line in the window's pixels, never culled: its points are rewritten every frame. */
+  private line(material: LineMaterial) {
+    const line = new LineSegments2(new LineSegmentsGeometry(), material)
+    line.frustumCulled = false
+    return line
+  }
+
   constructor(canvas: HTMLCanvasElement) {
     // Same GPU as Cesium (which asks for high-performance), so dual-GPU laptops don't split the work.
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // Supersampled 2x, as the globe under it is: drawn at twice the screen's pixels and smoothed by the browser
+    // on the way down, so a hairline ellipse or a mark's edge has no stair steps even where MSAA is thin or absent.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio * 2, 4))
     this.renderer.setClearColor(0x000000, 0)
+  }
+
+  /** A name tag's texture: the name in capitals, in ink, on a block of `color`, drawn at the buffer's density. */
+  private tagTexture(text: string, color: number) {
+    const key = `${text}|${color}`
+    const held = this.tagTextures.get(key)
+    if (held) return held
+    const scale = Math.ceil(this.renderer.getPixelRatio())
+    const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')!
+    ctx.font = TAG_FONT
+    const label = text.toUpperCase()
+    const width = Math.ceil(ctx.measureText(label).width) + TAG_PAD * 2
+    canvas.width = width * scale
+    canvas.height = TAG_H * scale
+    ctx.scale(scale, scale)
+    ctx.fillStyle = hex(color)
+    ctx.fillRect(0, 0, width, TAG_H)
+    ctx.font = TAG_FONT
+    ctx.fillStyle = hex(INK)
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, TAG_PAD, TAG_H / 2 + 0.5)
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.minFilter = THREE.LinearFilter
+    texture.generateMipmaps = false
+    texture.colorSpace = THREE.SRGBColorSpace
+    const made = { texture, width }
+    this.tagTextures.set(key, made)
+    return made
+  }
+
+  private createSelection(): Selection {
+    const group = new THREE.Group()
+    const brackets = new THREE.Group()
+    brackets.add(
+      new THREE.Mesh(this.bracketEdgeGeo, new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.55 })),
+      new THREE.Mesh(this.bracketGeo, new THREE.MeshBasicMaterial({ color: COLORS.text, transparent: true })),
+    )
+    const tag = new THREE.Mesh(this.tagGeo, new THREE.MeshBasicMaterial({ transparent: true }))
+    group.add(brackets, tag)
+    group.traverse((child) => (child.renderOrder = 2))
+    return { group, brackets, tag, tagKey: null }
+  }
+
+  /**
+   * Shows or hides the selection round a mark at window-space (x, y): the brackets, and the tag to their
+   * right, its corner snapped to a whole pixel so the type stays sharp while the mark glides.
+   */
+  private placeSelection(sel: Selection, selected: boolean, label: string | null, color: number, x: number, y: number) {
+    sel.group.visible = selected
+    if (!selected) return
+    sel.brackets.position.set(Math.round(x) - x, Math.round(y) - y, 0)
+    sel.tag.visible = !!label
+    if (!label) return
+    const key = `${label}|${color}`
+    const { texture, width } = this.tagTexture(label, color)
+    if (sel.tagKey !== key) {
+      const m = sel.tag.material as THREE.MeshBasicMaterial
+      m.map = texture
+      m.needsUpdate = true
+      sel.tagKey = key
+    }
+    sel.tag.scale.set(width, TAG_H, 1)
+    const left = Math.round(x) + BRACKET.half + TAG_GAP
+    const top = Math.round(y - TAG_H / 2)
+    sel.tag.position.set(left + width / 2 - x, top + TAG_H / 2 - y, 0)
   }
 
   resize(width: number, height: number) {
     this.width = width
     this.height = height
     this.renderer.setSize(width, height, false)
+    for (const m of this.lineMaterials) m.resolution.set(width, height)
     this.camera.right = width
     this.camera.top = height
     this.camera.updateProjectionMatrix()
@@ -209,26 +494,22 @@ export class MarkerOverlay {
     const group = new THREE.Group()
     const fov = new THREE.Group()
     const spin = new THREE.Group()
-    const edge = new THREE.LineLoop(undefined, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 }))
-    const cone = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.12 }))
-    // Transparent (at full opacity) so it is drawn in the same pass as its edge, and after it.
-    const dot = new THREE.Mesh(this.dotGeo, new THREE.MeshBasicMaterial({ transparent: true }))
-    const dotEdge = new THREE.Mesh(this.dotEdgeGeo, new THREE.MeshBasicMaterial({ color: COLORS.bg, transparent: true, opacity: 0.7 }))
-    dot.renderOrder = 1
-    const cage = new THREE.Mesh(
-      this.cageGeo,
-      new THREE.MeshBasicMaterial({ color: COLORS.accent, wireframe: true }),
-    )
-    // Render order: field of view under the click-target dot, selection cage on top. The field of
+    const edge = new LineSegments2(undefined, this.lineMaterial())
+    const cone = new THREE.Mesh(undefined, coneMaterial())
+    const glyph = new THREE.Mesh(this.glyphGeo, glyphMaterial())
+    setGlyph(glyph, { r: ASSET_R, fill: 0.08, core: 1.6, tick: [ASSET_R + 2, ASSET_R + 7] })
+    glyph.renderOrder = 1
+    const select = this.createSelection()
+    // Render order: field of view under the mark, the selection on top. The field of
     // view is its own group, since it sits on the ground rather than at the asset.
     spin.add(edge, cone)
     fov.add(spin)
-    group.add(dotEdge, dot, cage)
+    group.add(glyph, select.group)
     this.scene.add(fov, group)
-    return { group, fov, spin, edge, cone, dot, dotEdge, cage, halfAngleDeg: null }
+    return { group, fov, spin, edge, cone, glyph, select, halfAngleDeg: null }
   }
 
-  update(items: ProjectedMarker[], time: number) {
+  update(items: ProjectedMarker[]) {
     const seen = new Set<string>()
     for (const m of items) {
       seen.add(m.id)
@@ -238,9 +519,10 @@ export class MarkerOverlay {
         this.markers.set(m.id, o)
       }
       o.group.position.set(m.x, this.height - m.y, 0)
-      ;(o.dot.material as THREE.MeshBasicMaterial).color.setHex(m.color)
-      ;(o.edge.material as THREE.LineBasicMaterial).color.setHex(m.color)
-      ;(o.cone.material as THREE.MeshBasicMaterial).color.setHex(m.color)
+      setGlyph(o.glyph, { color: m.color, heading: m.heading, glow: m.selected ? 0.6 : 0.42 })
+      ;(o.edge.material as LineMaterial).color.setHex(m.color)
+      const cone = (o.cone.material as THREE.ShaderMaterial).uniforms
+      cone.uColor.value.setHex(m.color)
       // The field of view is shown for the selected asset only: a fleet's worth of them is clutter,
       // and the one the operator is looking at is the one whose coverage they want. Zoomed in, the
       // range is thousands of pixels: a translucent wash over the whole screen, which is pure
@@ -257,15 +539,10 @@ export class MarkerOverlay {
         o.fov.position.set(m.fovX, this.height - m.fovY, 0)
         o.fov.scale.set(m.rangePx, m.rangePx * m.squash, 1)
         o.spin.rotation.z = -THREE.MathUtils.degToRad(m.heading)
-        ;(o.cone.material as THREE.MeshBasicMaterial).opacity = m.dim ? 0.05 : 0.12
-        ;(o.edge.material as THREE.LineBasicMaterial).opacity = m.dim ? 0.3 : 0.7
+        cone.uOpacity.value = m.dim ? 0.05 : 0.1
+        ;(o.edge.material as LineMaterial).opacity = m.dim ? 0.25 : 0.55
       }
-      o.cage.visible = m.selected
-      o.cage.rotation.x = time * 0.8
-      o.cage.rotation.y = time * 1.1
-      const pulse = m.selected ? 1 + 0.15 * Math.sin(time * 3) : 1
-      o.dot.scale.setScalar(m.selected ? 1.5 * pulse : 1)
-      o.dotEdge.scale.copy(o.dot.scale)
+      this.placeSelection(o.select, m.selected, m.label, m.color, m.x, this.height - m.y)
       o.group.visible = true
     }
     for (const [id, o] of this.markers) {
@@ -277,41 +554,37 @@ export class MarkerOverlay {
 
   private createTrack(): TrackObjects {
     const group = new THREE.Group()
-    // A small solid mark with a dark edge, like an asset's dot: an outline with a tinted wash read as a hazy blob
-    // on grey terrain, where a solid mark stays sharp on light and dark ground alike.
-    const keyline = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ color: COLORS.bg, transparent: true, opacity: 0.7 }))
-    // Transparent (at full opacity) only so these join the transparent pass, which three.js draws
-    // after every opaque mesh: with renderOrder below, that puts tracks over the asset layer's
-    // translucent sensor cones rather than under them.
-    const frame = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true }))
-    const tick = new THREE.Mesh(this.tickGeo, new THREE.MeshBasicMaterial({ transparent: true }))
-    const cage = new THREE.Mesh(
-      this.cageGeo,
-      new THREE.MeshBasicMaterial({ color: COLORS.accent, wireframe: true, transparent: true }),
+    // The frame as a lit outline with only a hint of tint inside, so the ground shows through; unlike an asset's,
+    // no bright centre. Transparent, with renderOrder below, so tracks draw over the sensor cones.
+    const glyph = new THREE.Mesh(this.glyphGeo, glyphMaterial())
+    setGlyph(glyph, { r: TRACK_R, fill: 0.06 })
+    const select = this.createSelection()
+    // The flags, off the frame's upper corners, where the heading tick only passes on a diagonal: a lit dot for a
+    // threat, a star over a soft dark disc for high value.
+    const threat = new THREE.Group()
+    const threatDot = new THREE.Mesh(this.glyphGeo, glyphMaterial())
+    setGlyph(threatDot, { color: DISPOSITION_COLOR.hostile, r: 2.4, fill: 0.9, core: 1, glow: 0.6 })
+    threat.add(threatDot)
+    threat.position.set(TRACK_R * 1.6, TRACK_R * 1.6, 0)
+    const highValue = new THREE.Group()
+    highValue.add(
+      new THREE.Mesh(this.flagBackGeo, new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.45 })),
+      new THREE.Mesh(this.starGeo, new THREE.MeshBasicMaterial({ color: COLORS.text, transparent: true })),
     )
-    const flag = (geo: THREE.BufferGeometry, color: number, x: number) => {
-      const mark = new THREE.Group()
-      const back = new THREE.Mesh(this.flagBackGeo, new THREE.MeshBasicMaterial({ color: COLORS.bg, transparent: true, opacity: 0.85 }))
-      mark.add(back, new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true })))
-      mark.position.set(x, TRACK_R * 1.6, 0)
-      return mark
-    }
-    const threat = flag(this.threatGeo, COLORS.red, TRACK_R * 1.6)
-    const highValue = flag(this.starGeo, COLORS.text, -TRACK_R * 1.6)
-    group.add(keyline, frame, tick, cage, threat, highValue)
+    highValue.position.set(-TRACK_R * 1.6, TRACK_R * 1.6, 0)
+    group.add(glyph, threat, highValue)
     group.traverse((child) => (child.renderOrder = 1))
+    group.add(select.group)
     // The ellipse's points move every frame, so each track has its own buffers: the outline, and a fan from
     // the centre (the last vertex) round it for the wash.
-    const ringGeo = new THREE.BufferGeometry()
-    ringGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ELLIPSE_POINTS * 3), 3))
-    const ring = new THREE.LineLoop(ringGeo, new THREE.LineDashedMaterial({ transparent: true, dashSize: 4, gapSize: 3 }))
+    const ring = this.line(this.lineMaterial(4, 3))
     const washGeo = new THREE.BufferGeometry()
     washGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((ELLIPSE_POINTS + 1) * 3), 3))
     washGeo.setIndex(Array.from({ length: ELLIPSE_POINTS }, (_, i) => [ELLIPSE_POINTS, i, (i + 1) % ELLIPSE_POINTS]).flat())
     const wash = new THREE.Mesh(washGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }))
-    for (const m of [ring, wash]) m.frustumCulled = false
+    wash.frustumCulled = false
     this.scene.add(wash, ring, group)
-    return { group, keyline, frame, tick, cage, threat, highValue, disposition: null, ring, wash }
+    return { group, glyph, select, threat, highValue, disposition: null, ring, wash }
   }
 
   /** Lays a track's ellipse on screen, or hides it. */
@@ -320,27 +593,20 @@ export class MarkerOverlay {
     o.ring.visible = shown
     o.wash.visible = shown
     if (!t.ellipse) return
-    const ring = o.ring.geometry.getAttribute('position') as THREE.BufferAttribute
     const wash = o.wash.geometry.getAttribute('position') as THREE.BufferAttribute
-    for (let i = 0; i < ELLIPSE_POINTS; i++) {
-      const x = t.ellipse[i * 2]
-      const y = this.height - t.ellipse[i * 2 + 1]
-      ring.setXYZ(i, x, y, 0)
-      wash.setXYZ(i, x, y, 0)
-    }
+    for (let i = 0; i < ELLIPSE_POINTS; i++) wash.setXYZ(i, t.ellipse[i * 2], this.height - t.ellipse[i * 2 + 1], 0)
     wash.setXYZ(ELLIPSE_POINTS, t.x, this.height - t.y, 0)
-    ring.needsUpdate = true
     wash.needsUpdate = true
-    // Quiet unless selected; a stale one is dashed and fades as it ages and grows.
+    // Quiet unless selected; a stale one is dashed and fades as it ages and grows. (A gap of 0 is a solid line.)
     const fade = t.stale ? Math.max(0.3, 1 - t.age / 30) : 1
-    const line = o.ring.material as THREE.LineDashedMaterial
+    const line = o.ring.material as LineMaterial
     line.opacity = (t.selected ? 0.7 : 0.35) * fade
     line.gapSize = t.stale ? 3 : 0
-    if (t.stale) o.ring.computeLineDistances()
-    ;(o.wash.material as THREE.MeshBasicMaterial).opacity = (t.selected ? 0.1 : 0.06) * fade
+    setLine(o.ring, t.ellipse, ELLIPSE_POINTS, true, this.height)
+    ;(o.wash.material as THREE.MeshBasicMaterial).opacity = (t.selected ? 0.06 : 0.035) * fade
   }
 
-  updateTracks(items: ProjectedTrack[], time: number) {
+  updateTracks(items: ProjectedTrack[]) {
     const seen = new Set<string>()
     for (const t of items) {
       seen.add(t.id)
@@ -350,22 +616,22 @@ export class MarkerOverlay {
         this.tracks.set(t.id, o)
       }
       if (o.disposition !== t.disposition) {
-        const frame = FRAME[t.disposition]
-        o.frame.geometry = this.frameGeo[frame]
-        o.keyline.geometry = this.keylineGeo[frame]
         const color = DISPOSITION_COLOR[t.disposition]
-        for (const m of [o.frame, o.tick, o.wash]) (m.material as THREE.MeshBasicMaterial).color.setHex(color)
-        ;(o.ring.material as THREE.LineDashedMaterial).color.setHex(color)
+        setGlyph(o.glyph, { shape: FRAME[t.disposition], color })
+        ;(o.wash.material as THREE.MeshBasicMaterial).color.setHex(color)
+        ;(o.ring.material as LineMaterial).color.setHex(color)
         o.disposition = t.disposition
       }
       o.group.position.set(t.x, this.height - t.y, 0)
-      ;(o.frame.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.45 : 1
-      ;(o.keyline.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.3 : 0.7
-      o.tick.visible = t.moving && !t.stale
-      o.tick.rotation.z = -THREE.MathUtils.degToRad(t.heading)
-      o.cage.visible = t.selected
-      o.cage.rotation.x = time * 0.8
-      o.cage.rotation.y = time * 1.1
+      // The tick stands just off the frame's furthest point (the diamond's), so it reads the same on every shape.
+      const moving = t.moving && !t.stale
+      setGlyph(o.glyph, {
+        opacity: t.stale ? 0.45 : 1,
+        glow: t.stale ? 0.2 : t.selected ? 0.6 : 0.42,
+        heading: t.heading,
+        tick: moving ? [TRACK_R * 1.3 + 2, TRACK_R * 1.3 + 7] : [0, 0],
+      })
+      this.placeSelection(o.select, t.selected, t.label, DISPOSITION_COLOR[t.disposition], t.x, this.height - t.y)
       o.threat.visible = t.threat
       o.highValue.visible = t.highValue
       o.group.visible = true
@@ -379,34 +645,43 @@ export class MarkerOverlay {
     }
   }
 
+  /** Brackets and a name tag for each of these, in window pixels (y down): a selected signal or point. */
+  private tags = new Map<string, Selection>()
+  updateTags(items: { key: string; x: number; y: number; label: string; color: number }[]) {
+    const seen = new Set<string>()
+    for (const t of items) {
+      seen.add(t.key)
+      let sel = this.tags.get(t.key)
+      if (!sel) {
+        sel = this.createSelection()
+        this.scene.add(sel.group)
+        this.tags.set(t.key, sel)
+      }
+      const y = this.height - t.y
+      sel.group.position.set(t.x, y, 0)
+      this.placeSelection(sel, true, t.label, t.color, t.x, y)
+    }
+    for (const [key, sel] of this.tags) if (!seen.has(key)) sel.group.visible = false
+  }
+
   /** Draws these rings and hides any not among them. */
   updateRings(items: ProjectedRing[]) {
     const seen = new Set<string>()
     for (const r of items) {
       seen.add(r.key)
-      const n = r.points.length / 2
       let line = this.rings.get(r.key)
-      const held = line?.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
-      if (!line || !held || held.count !== n) {
-        if (line) {
-          this.scene.remove(line)
-          line.geometry.dispose()
-        }
-        const geo = new THREE.BufferGeometry()
-        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3))
-        line = new THREE.LineLoop(geo, new THREE.LineDashedMaterial({ transparent: true, dashSize: 5, gapSize: 4 }))
-        line.frustumCulled = false
+      if (!line) {
+        line = this.line(this.lineMaterial(5, 4))
         this.scene.add(line)
         this.rings.set(r.key, line)
       }
-      const at = line.geometry.getAttribute('position') as THREE.BufferAttribute
-      for (let i = 0; i < n; i++) at.setXYZ(i, r.points[i * 2], this.height - r.points[i * 2 + 1], 0)
-      at.needsUpdate = true
-      const m = line.material as THREE.LineDashedMaterial
+      const m = line.material as LineMaterial
       m.color.setHex(r.color)
       m.opacity = r.opacity
       m.gapSize = r.dashed ? 4 : 0
-      if (r.dashed) line.computeLineDistances()
+      // Two points are a line of bearing, not a loop.
+      const n = r.points.length / 2
+      setLine(line, r.points, n, n > 2, this.height)
       line.visible = true
     }
     for (const [key, line] of this.rings) if (!seen.has(key)) line.visible = false
@@ -417,16 +692,15 @@ export class MarkerOverlay {
   }
 
   dispose() {
-    this.dotGeo.dispose()
-    this.dotEdgeGeo.dispose()
+    for (const g of [this.glyphGeo, this.bracketGeo, this.bracketEdgeGeo, this.tagGeo]) g.dispose()
+    for (const t of this.tagTextures.values()) t.texture.dispose()
     for (const g of this.fovGeo.values()) {
       g.cone.dispose()
       g.edge.dispose()
     }
-    this.cageGeo.dispose()
-    this.tickGeo.dispose()
-    for (const g of [this.flagBackGeo, this.threatGeo, this.starGeo]) g.dispose()
-    for (const g of [...Object.values(this.frameGeo), ...Object.values(this.keylineGeo)]) g.dispose()
+    for (const g of [this.flagBackGeo, this.starGeo]) g.dispose()
+    for (const line of [...this.rings.values(), ...[...this.tracks.values()].map((o) => o.ring)]) line.geometry.dispose()
+    for (const m of this.lineMaterials) m.dispose()
     this.renderer.dispose()
   }
 }

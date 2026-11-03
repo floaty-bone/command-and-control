@@ -5,6 +5,7 @@ import HoverCard from './components/HoverCard'
 import IconRail, { RAIL_TABS, type RailTab } from './components/IconRail'
 import type { MapHandle, MapTrail } from './components/MapView'
 import MapStylePicker from './components/MapStylePicker'
+import MapSettings from './components/MapSettings'
 import ResizeHandle from './components/ResizeHandle'
 import Sidebar from './components/Sidebar'
 import { trackMatches, words } from './data/search'
@@ -48,7 +49,7 @@ import { markedPoint, type Point } from './data/points'
 import { PointState } from './gen/c2/v1alpha/entity_pb'
 import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
-import { useMapStyle } from './lib/useMapStyle'
+import { useMapDisplay, useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
 import './components/ui.css'
 import './App.css'
@@ -99,6 +100,7 @@ export default function App() {
   const [zoneIntent, setZoneIntent] = useState<{ id: string; type: 'rename'; n: number } | null>(null)
   const map = useRef<MapHandle>(null)
   const [mapStyle, setMapStyle] = useMapStyle()
+  const [mapDisplay, setMapDisplay] = useMapDisplay()
   const left = usePanelWidth('panel-left', 360, 300, 640)
   const right = usePanelWidth('panel-right', 264, 200, 520)
 
@@ -773,6 +775,9 @@ export default function App() {
   }
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
   const selectedSignal = signals.find((s) => s.id === selectedId) ?? null
+  // The bearing pointed at in a signal's panel, by its asset; only while that signal is selected.
+  const [bearingPointed, setBearingPointed] = useState<{ signalId: string; assetId: string } | null>(null)
+  const shownBearing = bearingPointed && bearingPointed.signalId === selectedId ? bearingPointed.assetId : null
   const selectedPoint = points.find((p) => p.id === selectedId) ?? null
   // The points an order is looking at now: Investigate aims at a point as at a track.
   const investigating = useMemo(
@@ -838,6 +843,7 @@ export default function App() {
             tasks={tasks}
             tracks={mapTracks}
             signals={signals}
+            shownBearing={shownBearing}
             points={points}
             zones={zones}
             alerts={alerts}
@@ -867,11 +873,14 @@ export default function App() {
             onDrawn={zoneDrawn}
             onCancelDraw={cancelDrawing}
             mapStyle={mapStyle}
+            display={mapDisplay}
           />
           </Suspense>
         </div>
         <div className="app__map-controls">
           <MapStylePicker value={mapStyle} onChange={setMapStyle} />
+          <span className="app__map-controls-divider" />
+          <MapSettings value={mapDisplay} onChange={setMapDisplay} terrain={mapStyle === 'terrain'} />
           <span className="app__map-controls-divider" />
           <button className="btn btn--quiet btn--icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
           <button className="btn btn--quiet btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
@@ -1005,6 +1014,7 @@ export default function App() {
               time={time}
               onSelect={select}
               onMakeTrack={() => trackFromSignal(selectedSignal)}
+              onShowBearing={(assetId) => setBearingPointed(assetId ? { signalId: selectedSignal.id, assetId } : null)}
             />
           ) : selectedTrack ? (
             <TrackDetail
@@ -1100,7 +1110,7 @@ export default function App() {
   )
 }
 
-/** What the operator is picking on the map, with the asset's name the bright part: "Click the track CHARLIE-3 should engage". */
+/** What the operator is picking on the map, with the asset's name the bright part: "Click the track DELTA-4 should engage". */
 function PickPrompt({ type, callsign, when, now }: { type: TaskType; callsign: string | undefined; when: When; now: number }) {
   const name = <strong>{callsign ?? 'the asset'}</strong>
   const target = TASK_DEFS[type].target

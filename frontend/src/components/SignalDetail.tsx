@@ -15,13 +15,15 @@ interface Props {
   onSelect: (id: string) => void
   /** Make a track at its fix. */
   onMakeTrack: () => void
+  /** Points at one asset's bearing (null: none), for the map to draw that line once the signal is located. */
+  onShowBearing: (assetId: string | null) => void
 }
 
 /** A fix whose ellipse is this much longer than wide comes from bearings crossing shallowly. */
 const POOR = 5
 
 /** The right panel for a selected signal: what it is heard on, how strongly, and each bearing taken on it. */
-export default function SignalDetail({ signal: s, assets, track, time, onSelect, onMakeTrack }: Props) {
+export default function SignalDetail({ signal: s, assets, track, time, onSelect, onMakeTrack, onShowBearing }: Props) {
   const callsign = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
   const strongest = [...s.lines].sort((a, b) => b.rssiDbm - a.rssiDbm)[0]
   return (
@@ -66,17 +68,22 @@ export default function SignalDetail({ signal: s, assets, track, time, onSelect,
         <Prop label="First heard">{ago(time, s.firstHeard)}</Prop>
         <Prop label="Last heard">{ago(time, s.lastHeard)}</Prop>
       </Section>
-      {/* The newest bearing from each asset hearing it: who, which way, how sure, how long ago. */}
+      {/* The newest bearing from each asset hearing it: who, which way, how sure, how long ago. Pointing at one
+          draws its line on the map. */}
       {s.lines.length > 0 && (
         <Section title="Bearings">
+          <div onMouseLeave={() => onShowBearing(null)}>
           {[...s.lines].reverse().filter((l, i, all) => all.findIndex((m) => m.assetId === l.assetId) === i).map((l) => (
-            <Prop key={`${l.assetId}-${l.at}`} label={ago(time, l.at)}>
+            <div key={l.assetId} onMouseEnter={() => onShowBearing(l.assetId)}>
+            <Prop label={ago(time, l.at)}>
               <button className="prop-link" onClick={() => onSelect(l.assetId)}>
                 {callsign(l.assetId)}
               </button>
               <span className="prop-meta mono">{`${String(Math.round(l.bearingDeg) % 360).padStart(3, '0')}° ±${Math.round(l.sigmaDeg)}°`}</span>
             </Prop>
+            </div>
           ))}
+          </div>
         </Section>
       )}
     </aside>
