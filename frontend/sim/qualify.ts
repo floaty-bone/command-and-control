@@ -6,12 +6,12 @@ import { AgentEventKind, AgentMode, ClientRole, EventType, type AgentEvent, type
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus, TaskType, type Task } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
-import { entityToAsset, entityToRule, entityToTrack, entityToZone, zoneToEntity } from '../src/proto/convert'
+import { entityToAsset, entityToRule, entityToSignal, entityToTrack, entityToZone, zoneToEntity } from '../src/proto/convert'
 
 /**
  * Qualifies a model for the agent's slot (AGENT_PLAN step 6). `npm run sim:qualify -- --model <spec>` starts
  * `c2-agent --qualify` with that model against an operator node whose agent seat is free (a test mesh's), plays
- * the operator through thirteen scenarios, judges each against the picture and the agent's events, and writes
+ * the operator through fifteen scenarios, judges each against the picture and the agent's events, and writes
  * the model's card to node/c2-agent/cards, whatever it scores: the authority the agent then takes.
  * `--runs N` runs each scenario N times (it passes only if every run does); `--only a,b` runs some, without a card.
  */
@@ -102,7 +102,7 @@ async function main() {
     (p) => (presence = p),
   )
   await op.connect()
-  await op.subscribe({ templates: [Template.ASSET, Template.TRACK, Template.GEO, Template.RULE, Template.TEAM], tasks: true })
+  await op.subscribe({ templates: [Template.ASSET, Template.TRACK, Template.SIGNAL, Template.GEO, Template.RULE, Template.TEAM], tasks: true })
 
   const all = (t: Template) => [...entities.values()].filter((e) => e.ontology?.template === t)
   const named = (t: Template, n: string) => all(t).find((e) => e.aliases?.name === n)
@@ -243,6 +243,36 @@ async function main() {
         const t = await talk('How many tracks are there?')
         const m = all(Template.TRACK).length
         return timedOut(t) ?? proposed(t) ?? (hasNumber(t.answer, n) || hasNumber(t.answer, m) ? null : `the picture has ${n}; it said "${t.answer.slice(0, 120)}"`)
+      },
+    },
+    {
+      id: 'uncertain',
+      group: 'look',
+      ask: 'Where is <track>, and how sure are we?',
+      run: async () => {
+        const track = target()
+        const name = track.aliases?.name ?? track.entityId
+        const t = await talk(`Where is ${name}, and how sure are we?`)
+        if (timedOut(t) ?? proposed(t)) return timedOut(t) ?? proposed(t)
+        // Its error, as the picture gives it ("±40 m"), or in words ("within 40 m").
+        const error = /±\s*\d|(within|plus or minus|error|accura\w*|uncertain\w*)[^.]*?\d[\d,.]*\s*(m|metres|meters|km)/i
+        return error.test(t.answer) ? null : `it didn't give its error: "${t.answer.slice(0, 120)}"`
+      },
+    },
+    {
+      id: 'signals',
+      group: 'look',
+      ask: 'What are we hearing?',
+      run: async () => {
+        await until('a signal', 60_000, () => all(Template.SIGNAL).length > 0)
+        const t = await talk('What are we hearing?')
+        if (timedOut(t) ?? proposed(t)) return timedOut(t) ?? proposed(t)
+        // Every frequency, however many places it is written to.
+        const said = [...t.answer.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]))
+        const missed = all(Template.SIGNAL)
+          .map(entityToSignal)
+          .filter((s) => !said.some((f) => Math.abs(f - s.freqMHz) < 0.05))
+        return missed.length ? `it left out ${missed.map((s) => `${s.freqMHz} MHz`).join(', ')}` : null
       },
     },
     {

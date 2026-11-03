@@ -534,7 +534,7 @@ an operator's or a TAK user's mark, and it prefixes with its run id only its own
 (glimpses made at sensors' edges, each closed when a track opens on it, all eight in four runs holding their
 contact; an asset sent to investigate an operator's mark heads for it, and dismissing the mark ends the order
 `Point dismissed`). **Still to do:** the browser check (it was ready when the machine ran low on memory and the
-dev stack was stopped), and re-qualifying the agent with the two new scenarios.
+dev stack was stopped), and re-qualifying the agent with the two new scenarios. *(2026-11-03: the browser check is done and both scenarios are written, `uncertain` and `signals`; the run waits for a free GPU, since Qwen3.5 4B made one token in 7 s with the GPU shared and no answer came in 4 minutes.)*
 
 ---
 
