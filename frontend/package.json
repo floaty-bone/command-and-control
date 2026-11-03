@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n node,mcu,media,agent,sim,web -c blue,yellow,cyan,red,green,magenta \"node scripts/ensure-node.mjs\" \"node scripts/ensure-mcu.mjs\" \"node scripts/ensure-media.mjs\" \"node scripts/ensure-agent.mjs\" \"npm run sim\" \"npm run dev:web\"",
+    "dev": "concurrently -k -n node,mcu,media,sim,web -c blue,yellow,cyan,green,magenta \"node scripts/ensure-node.mjs\" \"node scripts/ensure-mcu.mjs\" \"node scripts/ensure-media.mjs\" \"npm run sim\" \"npm run dev:web\"",
     "dev:web": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",

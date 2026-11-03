@@ -7,15 +7,18 @@
 //   that Lattice environment (`cargo run --example lattice_mock` in node/ serves a stand-in).
 // They find each other over Zenoh on localhost (7447 to 7450), on mutual-TLS links. Each needs
 // a key and certificates from the group's CA: `c2-node pki` makes what is missing in node/pki first.
+// ops-1 runs an agent beside it (`--agent`, NODE_AGENT_PLAN step 1), with the model scripts/model.mjs picks; the
+// node starts, restarts and stops it, keeping its jobs and transcript in node/agent/ops-1.
 // Restarts a node that stops, after 10 s. Stays alive either way so `concurrently -k` doesn't tear down sim/web.
 import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
+import { agentModel } from './model.mjs'
 
 const NODES = [
   // Flies BRAVO-2 through the flight controller ensure-mcu.mjs starts, which must run quadcopter's firmware; its home
   // is where the demo has it. The controller's reports go to node/logs/mcu-a2.csv.
   { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [], mcu: ['tcp:127.0.0.1:5760', 'a2', '31.0536,-7.9018,5000', 'quadcopter'] },
-  { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447] },
+  { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447], agent: true },
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
   { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true, cot: 8087 },
@@ -45,6 +48,8 @@ if (toStart.length > 0) {
   if (keys.status !== 0) process.exit(keys.status ?? 1)
 }
 
+const MODEL = toStart.some((n) => n.agent) ? await agentModel() : null
+
 /** A node that stops is started again after this long: the watchdog ARCHITECTURE.md §2.2 gives each node. */
 const RESTART_MS = 10_000
 
@@ -56,6 +61,7 @@ function start(n) {
   for (const p of n.connect) args.push('--connect', `tls/127.0.0.1:${p}`)
   if (n.history) args.push('--history', '../node/history')
   if (n.cot) args.push('--cot-tcp', n.cot)
+  if (n.agent && MODEL) args.push('--agent', MODEL)
   if (n.role === 'gateway' && process.env.LATTICE_URL) args.push('--lattice-url', process.env.LATTICE_URL)
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])
   if (n.mcu) {

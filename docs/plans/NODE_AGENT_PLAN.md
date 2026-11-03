@@ -70,19 +70,21 @@ at the end (step 6), for both roles, as in item 11.
 
 ## Steps
 
-### Step 1 — The node runs its agent
+### Step 1 — The node runs its agent ✅
 
 `c2-node --agent <model>` starts `c2-agent` beside it, keeps it running and stops it with the node. One build
 ships both.
 
 - **Flags on `c2-node`:** `--agent <model spec>` (as `c2-agent --model`: `claude:…`, `local:…`, `script:…`),
   `--agent-cards <dir>` (default: `cards` beside the binary, then `node/c2-agent/cards` in a checkout), and
-  `--agent-dir <dir>` for its jobs and transcript (default: beside `--db`, `<db stem>-agent/`). No `--agent`, no
+  `--agent-dir <dir>` for its jobs and transcript (default: `agent/<db stem>/` beside `--db`, a folder git
+  already ignores). No `--agent`, no
   agent: the node does exactly what it does today.
 - **Finding the binary:** `c2-agent` next to `c2-node`'s own executable (`std::env::current_exe()`); one
   `cargo build` of the workspace builds both into `target/<profile>/`. Missing, the node logs once ("no c2-agent
   beside c2-node, so no agent") and runs without one; it never fails to start over its agent.
 - **Supervision** (`c2-node/src/agent_proc.rs`): started once the client API listens, as a child process with
+  `--supervised` (hidden: exit when stdin closes, plain log lines),
   `--node ws://127.0.0.1:<port>/api`, `--model`, `--cards`, `--jobs <dir>/jobs`, `--transcript
   <dir>/transcript.jsonl`. If it exits, it is started again after 2 s, doubling to at most 60 s while it keeps
   failing within a minute of starting (the `Backoff` shape the node already has), reset once it has run a
@@ -99,6 +101,20 @@ ships both.
   Ollama check moves into a small `scripts/model.mjs` that `ensure-node.mjs` uses.
 - **Docs:** the agent's README (`Running it`), ARCHITECTURE §17 (the node supervises its agent), PROGRESS'
   "Running it".
+
+*As built (2026-11-03):* as designed, with one simplification: the agent exits when its node does through the stdin
+pipe alone, on every OS, so there is no job object or `PR_SET_PDEATHSIG` (the pipe's write end is the node's only,
+and the OS closes it however the node ends). tokio's `Child::wait` closes a child's stdin before waiting, which
+told the agent at once that its node had stopped; the supervisor takes the handle and holds it instead.
+`scripts/model.mjs` picks the model as `ensure-agent.mjs` did; `ensure-node.mjs` gives it to ops-1.
+
+*Verified:* node tests (`tests/agent_proc.rs`: a program that exits is started again, with the wait growing; one
+that runs is started once and stopped; a missing one doesn't stop the node; the default folder) and the full node
+and agent suites. On a test node (`ops-t`, side-test build, `--agent script:…`): the agent was seated and its lines
+appeared in the node's log as `agent: …`; killing the agent's process brought a new one within 4 s; killing the
+node's process with `Stop-Process -Force` left no `c2-agent` of its own running. `scripts/model.mjs` picks
+`local:qwen3.5:4b` here. **Not yet seen:** `npm run dev` itself, since the user's stack was running; it takes the
+change the next time it starts.
 
 *Out of scope:* restarting the node when its agent misbehaves; limiting the agent's memory or CPU (left to the OS:
 a process boundary is the isolation §2.3 asks for).
@@ -339,11 +355,14 @@ heal-and-split checks one lead; a team of only asset-1's assets is refused with 
 
 ---
 
-## Decided with the user
+## Decided with the user (2026-11-03)
 
-Nothing yet: the choices below are the user's.
+The user took every recommendation below ("implement"): asset-2 (GOLF-7) and asset-3 (ALPHA-1) with agents and
+asset-1 without; a 4B-class model on the helicopter and delta wing, none on the quadcopter and ground robot; jobs
+*On its own* or *Ask each*; Return to base at a job's end by default; a lead lost after 30 s; the lead by card
+score, then member order; jobs shown with the script model and `--qualify` while Qwen3.5 4B only looks.
 
-## Open choices
+## The choices, as they were put
 
 1. **The demo's nodes (step 3).** Add asset-2 (GOLF-7) and asset-3 (ALPHA-1) with agents, keeping asset-1 for the
    small ones without one (recommended: it shows both kinds, and the lead handover in step 6 needs two agents on

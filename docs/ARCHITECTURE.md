@@ -482,7 +482,7 @@ assumes that future and works today.
 
 **One agent program, beside every node.** `c2-agent` runs as a workload next to its node (§2.3): on the operator's
 laptop, the gateway, and later each asset. Never inside the node core: inference runs out of memory, faults on the
-GPU and takes seconds, and the core holds the picture and the links (§1 principle 4). The node supervises it and
+GPU and takes seconds, and the core holds the picture and the links (§1 principle 4). The node supervises it (`c2-node --agent <model>`: started, restarted and stopped with the node) and
 gives it the tools its role allows; it talks to the node only through the client API (§9), like any other client.
 
 **The model sits in a slot,** as the MPC does in the firmware: a cloud model now, a local one when it qualifies.

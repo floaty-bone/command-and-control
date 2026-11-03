@@ -6,7 +6,14 @@ talks only to its node's client API, as the node's one agent.
 
 ## Running it
 
-`npm run dev` starts it beside ops-1 (`frontend/scripts/ensure-agent.mjs`). By hand, from `frontend/`:
+A node runs its own: `c2-node --agent <model>` starts `c2-agent` from beside its executable, starts it again if it
+stops (after 2 s, doubling to a minute while it keeps failing), and stops it with the node; the agent's stdin is a
+pipe from the node, so it exits however the node ends. Its jobs and transcript go to `agent/<db name>/` beside the
+node's database (`--agent-dir` to change it), its cards are found beside the binary or in the checkout
+(`--agent-cards`), and its log lines appear in the node's as `agent:`. `npm run dev` gives ops-1 one
+(`frontend/scripts/model.mjs` picks the model). Without `--agent` a node has none and runs as before.
+
+By hand, for qualifying against a test mesh, from `frontend/`:
 
 ```
 ../node/target/debug/c2-agent --node ws://127.0.0.1:7070/api --model local:qwen3.5:4b \

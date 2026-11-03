@@ -91,6 +91,20 @@ struct Args {
     /// A CSV file to append the controller's reports to, ten rows a second (firmware/tools/plot.py draws it).
     #[arg(long, requires = "mcu")]
     mcu_log: Option<std::path::PathBuf>,
+
+    /// Run an agent beside this node, with this model in its slot (`claude:<model>`, `local:<model>`,
+    /// `script:<file>`): the node starts `c2-agent` from beside its own executable, starts it again if
+    /// it stops, and stops it with the node. Without it, no agent.
+    #[arg(long)]
+    agent: Option<String>,
+
+    /// Where the agent's qualification cards are. Default: `cards` beside the binary, or the checkout's.
+    #[arg(long, requires = "agent")]
+    agent_cards: Option<std::path::PathBuf>,
+
+    /// Where the agent keeps its jobs and transcript. Default: `agent/<db name>` beside the database.
+    #[arg(long, requires = "agent")]
+    agent_dir: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::Subcommand)]
@@ -281,9 +295,35 @@ async fn main() -> std::io::Result<()> {
     }
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", args.port)).await?;
     tracing::info!("serving ws://0.0.0.0:{}/api", args.port);
-    server::serve_until(listener, node, async {
+    let agent = args.agent.as_deref().and_then(|model| {
+        let Some(bin) = c2_node::agent_proc::agent_bin() else {
+            tracing::warn!("no c2-agent beside c2-node, so no agent");
+            return None;
+        };
+        let cards = args
+            .agent_cards
+            .clone()
+            .or_else(|| c2_node::agent_proc::default_cards(&bin));
+        let dir = args
+            .agent_dir
+            .clone()
+            .unwrap_or_else(|| c2_node::agent_proc::default_dir(&args.db));
+        tracing::info!(model, dir = %dir.display(), "running an agent beside the node");
+        let program = c2_node::agent_proc::Program {
+            args: c2_node::agent_proc::agent_args(args.port, model, cards.as_deref(), &dir),
+            bin,
+            first_wait: c2_node::agent_proc::FIRST_WAIT,
+            longest_wait: c2_node::agent_proc::LONGEST_WAIT,
+        };
+        Some(c2_node::agent_proc::Supervisor::spawn(program))
+    });
+    let served = server::serve_until(listener, node, async {
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!("shutting down");
     })
-    .await
+    .await;
+    if let Some(agent) = agent {
+        agent.stop().await;
+    }
+    served
 }

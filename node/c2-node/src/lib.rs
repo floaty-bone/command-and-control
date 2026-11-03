@@ -2,6 +2,7 @@ pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/c2.v1alpha.rs"));
 }
 
+pub mod agent_proc;
 pub mod alerts;
 pub mod backoff;
 pub mod capable;

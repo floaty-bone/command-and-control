@@ -50,11 +50,12 @@ The gateway mirrors the picture to a Lattice environment with `--lattice-url <ur
 lattice_mock` in `node/` serves a stand-in on `127.0.0.1:8100` (token `demo`) with three entities of its own, and
 prints what it holds from us every 5 s.
 
-`npm run dev` also starts the agent beside ops-1: with Claude when `ANTHROPIC_API_KEY` is set (`C2_AGENT_EFFORT` its
+ops-1 also runs an agent: `npm run dev` starts ops-1 with `--agent <model>`, and the node starts `c2-agent` beside it,
+starts it again if it stops and stops it with itself (NODE_AGENT_PLAN step 1). The model is Claude when `ANTHROPIC_API_KEY` is set (`C2_AGENT_EFFORT` its
 effort, default medium), otherwise with the local model, Qwen3.5 4B on Ollama, starting Ollama's server if needed
 (`C2_AGENT_MODEL` picks any model: `claude:<model>`, `local:<model>`, `script:<file>`). Ctrl+K opens its panel;
-`npm run sim:ask -- "What needs my attention?"` asks it from the terminal. Its transcript
-goes to `node/agent/ops-1.jsonl`. `npm run sim:agent` checks it with a scripted model and no key, against an operator
+`npm run sim:ask -- "What needs my attention?"` asks it from the terminal. Its transcript and jobs
+go to `node/agent/ops-1/`, and its log lines into ops-1's, as `agent:`. `npm run sim:agent` checks it with a scripted model and no key, against an operator
 node whose agent seat is free (a test mesh's, or the demo's started without a key).
 `npm run sim:audit` gives an order from ops-2, stops it from ops-1, and checks both operators hold the same history.
 `npm run sim:delivery` gives FOXTROT-6 orders while it is silent: one due in 8 s ends Not delivered, a Move to waits
@@ -90,7 +91,7 @@ it, delete `node/pki` and the nodes' databases.
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 3/6 (step 3 dropped) |
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
 | 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | ✅ Done (6/6) |
-| 10 | An agent with any node: optional, shipped and run by the node | to write | Proposed |
+| 10 | An agent with any node: optional, shipped and run by the node | [NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md) | In progress (1/6) |
 | 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md) | ✅ Done (6/6) |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
@@ -124,7 +125,7 @@ supervised and stopped by it, not by a separate script. Every step is designed i
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | The node runs its agent: `c2-node --agent <model>` starts `c2-agent` beside it, restarts it if it stops, stops it with the node; one build ships both. No flag, no agent, nothing else changes (`ensure-agent.mjs` goes) | | |
+| 1 | The node runs its agent: `c2-node --agent <model>` starts `c2-agent` beside it, restarts it if it stops, stops it with the node; one build ships both. No flag, no agent, nothing else changes (`ensure-agent.mjs` goes) | ✅ | |
 | 2 | Every node's agent seen on the mesh: which nodes have one, its model, its authority from its card, what it is doing; the agent panel can talk to any node's agent the operator may reach | | |
 | 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | | |
 | 4 | Jobs handed down: the operator (or the operator's agent) gives an asset's agent a job with its limits; the job and limits travel with it, so the asset's agent holds them even with no operator to ask | | |

@@ -48,12 +48,25 @@ struct Args {
     /// Print the fingerprint of the prompt and tools a card is made for, and exit.
     #[arg(long)]
     fingerprint: bool,
+    /// Run as its node's child (`c2-node --agent`): exit when stdin closes, which it does however the
+    /// node ends, and log plain lines for the node to pass on under its own time.
+    #[arg(long, hide = true)]
+    supervised: bool,
 }
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
+    if args.supervised {
+        tracing_subscriber::fmt()
+            .with_target(false)
+            .without_time()
+            .with_ansi(false)
+            .init();
+        tokio::spawn(exit_with_node());
+    } else {
+        tracing_subscriber::fmt().with_target(false).init();
+    }
     let fingerprint = authority::fingerprint(prompt::SYSTEM, &conversation::all_tools());
     if args.fingerprint {
         println!("{fingerprint}");
@@ -112,4 +125,14 @@ async fn main() {
     }
     // The node went away: the launcher starts the agent again.
     std::process::exit(1);
+}
+
+/// Reads stdin until the node closes it, then exits: the node has stopped, so its agent does too.
+async fn exit_with_node() {
+    use tokio::io::AsyncReadExt as _;
+    let mut stdin = tokio::io::stdin();
+    let mut buf = [0u8; 64];
+    while matches!(stdin.read(&mut buf).await, Ok(n) if n > 0) {}
+    tracing::info!("the node stopped");
+    std::process::exit(0);
 }
