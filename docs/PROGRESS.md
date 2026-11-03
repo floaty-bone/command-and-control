@@ -128,7 +128,7 @@ supervised and stopped by it, not by a separate script. Every step is designed i
 | ---- | ---- | ------ | ------ |
 | 1 | The node runs its agent: `c2-node --agent <model>` starts `c2-agent` beside it, restarts it if it stops, stops it with the node; one build ships both. No flag, no agent, nothing else changes (`ensure-agent.mjs` goes) | ✅ | `cbb4b52` |
 | 2 | Every node's agent seen on the mesh: which nodes have one, its model, its authority from its card, what it is doing; the agent panel can talk to any node's agent the operator may reach | ✅ | `8c43d76` |
-| 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | ✅ | |
+| 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | ✅ | `063a506` |
 | 4 | Jobs handed down: the operator (or the operator's agent) gives an asset's agent a job with its limits; the job and limits travel with it, so the asset's agent holds them even with no operator to ask | | |
 | 5 | Through the link loss: cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports what it did when the link comes back; a node without an agent waits as today | | |
 | 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | | |
