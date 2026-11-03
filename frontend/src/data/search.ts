@@ -2,6 +2,7 @@ import { kindLabel, type Asset } from './assets'
 import { isAirborne, PLATFORM_LABEL } from './contacts'
 import { DISPOSITION_LABEL } from './disposition'
 import { HEALTH_LABEL, healthOf } from './health'
+import { identityWords } from './identity'
 import { statusLabel, TASK_DEFS, whoOf, type Task } from './tasks'
 import { flagsOf, type Track } from './tracks'
 import { contains, ZONE_KIND_LABEL, type Zone } from './zones'
@@ -32,11 +33,12 @@ export const trackMatches = (t: Track, terms: string[], zones: Zone[]) =>
     t.source,
     ...(t.members ?? []).map((m) => m.name),
     ...zonesAt(zones, t.lat, t.lon),
+    ...identityWords(t),
   ])
 
 /** `team` is the name of the team it is in, so typing a team's name lists the team. */
 export const assetMatches = (a: Asset, terms: string[], zones: Zone[], team?: string) =>
-  !terms.length || matches(terms, [a.callsign, kindLabel(a), HEALTH_LABEL[healthOf(a)], team, ...zonesAt(zones, a.lat, a.lon)])
+  !terms.length || matches(terms, [a.callsign, kindLabel(a), HEALTH_LABEL[healthOf(a)], team, ...zonesAt(zones, a.lat, a.lon), ...identityWords(a)])
 
 export const zoneMatches = (z: Zone, terms: string[]) => !terms.length || matches(terms, [z.name, ZONE_KIND_LABEL[z.kind]])
 

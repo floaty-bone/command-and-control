@@ -157,7 +157,10 @@ fn entity(id: &str, template: Template, name: &str) -> Entity {
             template: template as i32,
             ..Default::default()
         }),
-        aliases: Some(Aliases { name: name.into() }),
+        aliases: Some(Aliases {
+            name: name.into(),
+            ..Default::default()
+        }),
         location: Some(Location::default()),
         health: Some(Health::default()),
         ..Default::default()

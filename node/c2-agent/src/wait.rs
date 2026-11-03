@@ -316,7 +316,10 @@ mod tests {
     fn thing(id: &str, t: Template, name: &str, at: Option<(f64, f64)>) -> Entity {
         Entity {
             entity_id: id.into(),
-            aliases: Some(Aliases { name: name.into() }),
+            aliases: Some(Aliases {
+                name: name.into(),
+                ..Default::default()
+            }),
             ontology: Some(Ontology {
                 template: t as i32,
                 ..Default::default()

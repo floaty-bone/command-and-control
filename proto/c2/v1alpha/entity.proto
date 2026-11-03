@@ -61,6 +61,68 @@ message Entity {
   Signal signal = 32;
   // What a TEMPLATE_POINT entity marks, and what has become of it.
   PointOfInterest point_of_interest = 33;
+  // What its transponder says: its own codes on an asset, an interrogator's last reply on a track.
+  TransponderCodes transponder_codes = 34;
+  // Flags on it: set by its publisher, and the operator's own (exercise, emergency, starred) as overrides.
+  Indicators indicators = 35;
+  // Its NATO symbol, only where the publisher knows better than the one worked out from its disposition,
+  // domain and platform: a TAK user's own type, a Lattice entity's.
+  Symbology symbology = 36;
+}
+
+// Lattice's `transponderCodes`. Codes are kept as Lattice keeps them: Mode 3/A as its four octal digits read as
+// a decimal number (7700), the Mode S address as its 24-bit number.
+message TransponderCodes {
+  uint32 mode1 = 1;
+  uint32 mode2 = 2;
+  uint32 mode3 = 3;
+  InterrogationResponse mode4_interrogation_response = 4;
+  Mode5 mode5 = 5;
+  ModeS mode_s = 6;
+  // When an interrogator last heard it, for a track: unset on an asset's own codes.
+  google.protobuf.Timestamp interrogated_time = 7;
+  // The asset that asked, by entity id.
+  string interrogated_by = 8;
+}
+
+message Mode5 {
+  InterrogationResponse mode5_interrogation_response = 1;
+  uint32 mode5 = 2;
+  uint32 mode5_platform_id = 3;
+}
+
+message ModeS {
+  // The flight id it broadcasts, such as "CNM482".
+  string id = 1;
+  uint32 address = 2;
+}
+
+// How it answered an authenticated interrogation.
+enum InterrogationResponse {
+  // Not asked.
+  INTERROGATION_RESPONSE_UNSPECIFIED = 0;
+  // A valid reply: a friend.
+  INTERROGATION_RESPONSE_CORRECT = 1;
+  // A reply that fails authentication.
+  INTERROGATION_RESPONSE_INCORRECT = 2;
+  INTERROGATION_RESPONSE_NO_RESPONSE = 3;
+}
+
+// Lattice's `indicators`, the four an operator works with.
+message Indicators {
+  // Made up by a simulator, not sensed.
+  bool simulated = 1;
+  // Part of an exercise, not the real thing.
+  bool exercise = 2;
+  // In distress, as an operator declared. An emergency squawk is read from its codes, not set here.
+  bool emergency = 3;
+  // An operator has asked every operator to watch it.
+  bool starred = 4;
+}
+
+message Symbology {
+  // A 15-character MIL-STD-2525C symbol identification code, such as "SHAPMFQ--------".
+  string mil_std_2525c = 1;
 }
 
 // Something seen, not yet a track (Lattice's sensor point of interest): a sensor's glimpse, a TAK user's marker or
@@ -220,6 +282,27 @@ enum PlatformType {
 message Aliases {
   // The display name: a callsign for an asset, TRK-001 for a track, a zone's name.
   string name = 1;
+  // Every other name it goes by: a search for any of them finds it.
+  repeated AlternateId alternate_ids = 2;
+}
+
+message AlternateId {
+  string id = 1;
+  AltIdType type = 2;
+}
+
+enum AltIdType {
+  ALT_ID_TYPE_UNSPECIFIED = 0;
+  // Its Mode S address as six hex digits.
+  ALT_ID_TYPE_ICAO = 1;
+  // The flight id it broadcasts.
+  ALT_ID_TYPE_FLIGHT_ID = 2;
+  // Its uid in TAK.
+  ALT_ID_TYPE_TAK_UID = 3;
+  // Its entity id in Lattice.
+  ALT_ID_TYPE_LATTICE_ID = 4;
+  ALT_ID_TYPE_SERIAL_NUMBER = 5;
+  ALT_ID_TYPE_LINK16_TRACK_NUMBER = 6;
 }
 
 // Allegiance and domain.

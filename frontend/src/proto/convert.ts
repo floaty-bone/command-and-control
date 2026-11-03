@@ -3,8 +3,10 @@ import { timestampFromMs, timestampMs, type Timestamp } from '@bufbuild/protobuf
 import { AlertLevel as PbAlertLevel, AlertSchema, type Alert as PbAlert } from '../gen/c2/v1alpha/alert_pb'
 import { HlcSchema, type Hlc, type Provenance } from '../gen/c2/v1alpha/common_pb'
 import {
+  AltIdType,
   ConnectionStatus,
   ContingencyAction,
+  InterrogationResponse,
   Disposition as PbDisposition,
   EntitySchema,
   Environment,
@@ -18,8 +20,12 @@ import {
   PointState,
   Template,
   ZoneKind as PbZoneKind,
+  type Aliases as PbAliases,
   type Entity,
+  IndicatorsSchema,
+  type Indicators,
   type Problem as PbProblem,
+  type TransponderCodes,
 } from '../gen/c2/v1alpha/entity_pb'
 import {
   DeliveryState,
@@ -36,6 +42,7 @@ import type { Alert, AlertLevel } from '../data/alerts'
 import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
 import type { Disposition } from '../data/disposition'
+import { isSquawk, type AltId, type AltIdType as AltIdKind, type Flags, type IffReply, type Transponder } from '../data/identity'
 import type { Problem } from '../data/attention'
 import { KNOT_MS } from '../data/geo'
 import { componentsOf, healthOf, type Health } from '../data/health'
@@ -102,6 +109,19 @@ const DISPOSITION = table<Disposition, PbDisposition>({
   pending: PbDisposition.PENDING,
 })
 /** An asset's kind is its domain. */
+const ALT_ID = table<AltIdKind, AltIdType>({
+  icao: AltIdType.ICAO,
+  flightId: AltIdType.FLIGHT_ID,
+  takUid: AltIdType.TAK_UID,
+  latticeId: AltIdType.LATTICE_ID,
+  serial: AltIdType.SERIAL_NUMBER,
+  link16: AltIdType.LINK16_TRACK_NUMBER,
+})
+const IFF = table<IffReply, InterrogationResponse>({
+  correct: InterrogationResponse.CORRECT,
+  incorrect: InterrogationResponse.INCORRECT,
+  none: InterrogationResponse.NO_RESPONSE,
+})
 const POWER = table<PowerSource, PowerType>({ battery: PowerType.BATTERY, fuel: PowerType.FUEL })
 const ENVIRONMENT = table<AssetKind, Environment>({ air: Environment.AIR, sea: Environment.SURFACE, ground: Environment.LAND })
 const ASSET_PLATFORM: Record<AssetKind, PlatformType> = {
@@ -181,6 +201,68 @@ const deciderOf = (p: Provenance | undefined) => {
   return user || p?.sourceNodeId || 'unknown'
 }
 
+// --- Identity (IDENTITY_PLAN) -------------------------------------------------------------------
+
+/** Its name and every other name it goes by. */
+const aliasesOf = (name: string, altIds: AltId[] | undefined): MessageInitShape<typeof EntitySchema>['aliases'] => ({
+  name,
+  alternateIds: (altIds ?? []).map((a) => ({ id: a.id, type: ALT_ID.to(a.type) })),
+})
+
+const altIdsOf = (a: PbAliases | undefined): AltId[] | undefined =>
+  a?.alternateIds.length ? a.alternateIds.filter((x) => x.type !== AltIdType.UNSPECIFIED).map((x) => ({ id: x.id, type: ALT_ID.from(x.type, 'serial') })) : undefined
+
+const transponderToPb = (t: Transponder | undefined): MessageInitShape<typeof EntitySchema>['transponderCodes'] =>
+  t && {
+    mode3: t.mode3 ?? 0,
+    mode5: t.mode5 && { mode5PlatformId: t.mode5.platformId, mode5InterrogationResponse: t.mode5.reply ? IFF.to(t.mode5.reply) : InterrogationResponse.UNSPECIFIED },
+    modeS: t.modeS && { address: t.modeS.address, id: t.modeS.flightId ?? '' },
+    interrogatedTime: t.asked ? toTime(t.asked.at) : undefined,
+    interrogatedBy: t.asked?.by ?? '',
+  }
+
+/** The codes as the app reads them. A Mode 3/A that isn't four octal digits is malformed, and left out. */
+function transponderOf(t: TransponderCodes | undefined): Transponder | undefined {
+  if (!t) return undefined
+  if (t.mode3 && !isSquawk(t.mode3)) console.warn(`Mode 3/A ${t.mode3} is not an octal code: left out`)
+  const reply = t.mode5?.mode5InterrogationResponse
+  return {
+    ...(t.mode3 && isSquawk(t.mode3) ? { mode3: t.mode3 } : {}),
+    ...(t.mode5 ? { mode5: { platformId: t.mode5.mode5PlatformId, ...(reply ? { reply: IFF.from(reply, 'none') } : {}) } } : {}),
+    ...(t.modeS ? { modeS: { address: t.modeS.address, ...(t.modeS.id ? { flightId: t.modeS.id } : {}) } } : {}),
+    ...(t.interrogatedTime ? { asked: { at: fromTime(t.interrogatedTime), by: t.interrogatedBy } } : {}),
+  }
+}
+
+const flagsToPb = (f: Flags | undefined): MessageInitShape<typeof EntitySchema>['indicators'] =>
+  f && (f.simulated || f.exercise || f.emergency || f.starred)
+    ? { simulated: !!f.simulated, exercise: !!f.exercise, emergency: !!f.emergency, starred: !!f.starred }
+    : undefined
+
+function flagsOf(i: Indicators | undefined): Flags | undefined {
+  if (!i || !(i.simulated || i.exercise || i.emergency || i.starred)) return undefined
+  return {
+    ...(i.simulated ? { simulated: true } : {}),
+    ...(i.exercise ? { exercise: true } : {}),
+    ...(i.emergency ? { emergency: true } : {}),
+    ...(i.starred ? { starred: true } : {}),
+  }
+}
+
+/** Marks an entity as made up by a simulator (`indicators.simulated`), as everything the demo publishes is. */
+export function simulated(e: Entity): Entity {
+  e.indicators = create(IndicatorsSchema, { ...flagsToPb(flagsOf(e.indicators)), simulated: true })
+  return e
+}
+
+/** Who it is, as the app keeps it: only what it has. */
+const identityOf = (e: Entity) => {
+  const transponder = transponderOf(e.transponderCodes)
+  const altIds = altIdsOf(e.aliases)
+  const flags = flagsOf(e.indicators)
+  return { ...(transponder ? { transponder } : {}), ...(altIds ? { altIds } : {}), ...(flags ? { flags } : {}) }
+}
+
 // --- Assets ------------------------------------------------------------------------------------
 
 export function assetToEntity(a: Asset): Entity {
@@ -194,7 +276,9 @@ export function assetToEntity(a: Asset): Entity {
     provenance: { sourceNodeId: SIM_NODE, integrationName: 'sim', sourceUpdateTime: toHlc(a.lastHeard) },
     // Its vehicle type, so every node and window knows what it is: Lattice's free-text exact model.
     ontology: { template: Template.ASSET, platformType: ASSET_PLATFORM[a.kind], specificType: a.type ?? '' },
-    aliases: { name: a.callsign },
+    aliases: aliasesOf(a.callsign, a.altIds),
+    transponderCodes: transponderToPb(a.transponder),
+    indicators: flagsToPb(a.flags),
     milView: { disposition: DISPOSITION.to(a.disposition), environment: ENVIRONMENT.to(a.kind) },
     location: {
       position: { latDeg: a.lat, lonDeg: a.lon, altHaeM: a.alt },
@@ -337,6 +421,7 @@ export function entityToAsset(e: Entity): Asset {
     ...(e.taskCatalog?.expendable ? { expendable: true } : {}),
     ...(e.taskCatalog?.home ? { home: { lat: e.taskCatalog.home.latDeg, lon: e.taskCatalog.home.lonDeg } } : {}),
     ...(e.powerState?.movingRuntimeS ? { movingRuntimeS: e.powerState.movingRuntimeS } : {}),
+    ...identityOf(e),
   }
 }
 
@@ -386,7 +471,9 @@ export function trackToEntity(t: Track, now: number): Entity {
     provenance: { sourceNodeId: SIM_NODE, integrationName: t.source === 'Operator' ? 'operator' : 'sim', sourceUpdateTime: toHlc(now) },
     createdTime: toTime(t.firstSeen),
     ontology: { template: Template.TRACK, platformType: PLATFORM.to(t.platform) },
-    aliases: { name: t.name },
+    aliases: aliasesOf(t.name, t.altIds),
+    transponderCodes: transponderToPb(t.transponder),
+    indicators: flagsToPb(t.flags),
     milView: { disposition: DISPOSITION.to(t.disposition) },
     location: {
       position: { latDeg: t.lat, lonDeg: t.lon, altHaeM: t.alt },
@@ -482,6 +569,7 @@ export function entityToTrack(e: Entity): Track {
     // Brought in by a gateway's Lattice adapter, as "<gateway>/lattice".
     ...(e.provenance?.integrationName.split('/').pop() === 'lattice' ? { source: 'Lattice' } : {}),
     ...(e.provenance?.integrationName.split('/').pop() === 'operator' ? { source: 'Operator' } : {}),
+    ...identityOf(e),
   }
 }
 

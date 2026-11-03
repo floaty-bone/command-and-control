@@ -526,6 +526,22 @@ impl Store {
         {
             p.problems.push(crate::problems::thinking_down());
         }
+        let twin = mode3(&e).and_then(|code| {
+            let (_, o) = self.published.values().find(|(_, o)| {
+                o.entity_id != e.entity_id
+                    && o.is_live
+                    && o.ontology.as_ref().map(|t| t.template()) == Some(Template::Asset)
+                    && mode3(o) == Some(code)
+            })?;
+            let name = o
+                .aliases
+                .as_ref()
+                .map_or(o.entity_id.as_str(), |a| a.name.as_str());
+            Some(crate::problems::shared_code(code, name))
+        });
+        if let (Some(p), Some(twin)) = (e.problems.as_mut(), twin) {
+            p.problems.push(twin);
+        }
         let Some(list) = self.corrections.get(&e.entity_id) else {
             return e;
         };
@@ -545,6 +561,14 @@ impl Store {
         });
         e
     }
+}
+
+/// An entity's own Mode 3/A code, when it has one.
+fn mode3(e: &Entity) -> Option<u32> {
+    e.transponder_codes
+        .as_ref()
+        .map(|t| t.mode3)
+        .filter(|c| *c != 0)
 }
 
 #[cfg(test)]
@@ -574,6 +598,7 @@ mod tests {
             }),
             aliases: Some(Aliases {
                 name: "TRK-001".into(),
+                ..Default::default()
             }),
             ..Default::default()
         }
@@ -595,6 +620,54 @@ mod tests {
             integration_name: "browser".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn two_assets_on_one_code_each_say_so() {
+        use crate::pb::{Ontology, TransponderCodes};
+        let asset = |id: &str, name: &str, code: u32| Entity {
+            entity_id: id.into(),
+            is_live: true,
+            ontology: Some(Ontology {
+                template: Template::Asset as i32,
+                ..Default::default()
+            }),
+            aliases: Some(Aliases {
+                name: name.into(),
+                ..Default::default()
+            }),
+            transponder_codes: Some(TransponderCodes {
+                mode3: code,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let code_problem = |s: &Store, id: &str| {
+            s.get(id)
+                .unwrap()
+                .problems
+                .unwrap()
+                .problems
+                .into_iter()
+                .find(|p| p.id == "code")
+                .map(|p| p.detail)
+        };
+        let mut s = Store::new();
+        s.publish("sim", asset("a1", "ALPHA-1", 4501), at(1))
+            .unwrap();
+        s.publish("sim", asset("h7", "GOLF-7", 4502), at(1))
+            .unwrap();
+        assert_eq!(code_problem(&s, "a1"), None);
+        s.publish("sim", asset("h7", "GOLF-7", 4501), at(2))
+            .unwrap();
+        assert_eq!(
+            code_problem(&s, "a1").as_deref(),
+            Some("4501 also on GOLF-7")
+        );
+        assert_eq!(
+            code_problem(&s, "h7").as_deref(),
+            Some("4501 also on ALPHA-1")
+        );
     }
 
     #[test]

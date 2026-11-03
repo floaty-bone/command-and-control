@@ -806,6 +806,7 @@ mod tests {
                 }),
                 aliases: Some(Aliases {
                     name: id.to_uppercase(),
+                    ..Default::default()
                 }),
                 mil_view: Some(MilView::default()),
                 location: Some(Location {

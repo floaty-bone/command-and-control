@@ -96,6 +96,7 @@ pub fn entity(d: &TeamDoc) -> Entity {
         }),
         aliases: Some(Aliases {
             name: d.name.as_ref().map(|f| f.value.clone()).unwrap_or_default(),
+            ..Default::default()
         }),
         team: Some(Team {
             member_ids: members(d),
@@ -204,7 +205,10 @@ mod tests {
     fn team(name: &str, members: &[&str]) -> Entity {
         Entity {
             entity_id: "t-1".into(),
-            aliases: Some(Aliases { name: name.into() }),
+            aliases: Some(Aliases {
+                name: name.into(),
+                ..Default::default()
+            }),
             team: Some(Team {
                 member_ids: members.iter().map(|m| m.to_string()).collect(),
             }),

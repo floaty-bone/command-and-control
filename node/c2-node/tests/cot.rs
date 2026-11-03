@@ -26,6 +26,7 @@ fn track(id: &str, lat: f64) -> Request {
             }),
             aliases: Some(Aliases {
                 name: id.to_uppercase(),
+                ..Default::default()
             }),
             mil_view: Some(MilView {
                 disposition: Disposition::Hostile as i32,

@@ -197,6 +197,7 @@ async fn a_restart_keeps_what_it_should() {
     let mut renamed = zone();
     renamed.aliases = Some(c2_node::pb::Aliases {
         name: "Renamed".into(),
+        ..Default::default()
     });
     node.apply(Operator, "n1/browser", publish(renamed))
         .await
@@ -278,7 +279,10 @@ async fn a_team_and_a_disbanded_one_survive_a_restart() {
             template: Template::Team as i32,
             ..Default::default()
         }),
-        aliases: Some(c2_node::pb::Aliases { name: name.into() }),
+        aliases: Some(c2_node::pb::Aliases {
+            name: name.into(),
+            ..Default::default()
+        }),
         team: Some(c2_node::pb::Team {
             member_ids: members.iter().map(|m| m.to_string()).collect(),
         }),

@@ -89,6 +89,23 @@ for (let t = 1; t <= 600; t++) {
     if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, threat: true, highValue: true, decisions: { ...t.decisions, threat: { by: 'ops-2', at: w.time } } } : t)) }
     // Two stills on the first track.
     if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, media: [1, 2].map((n) => ({ objectId: String(n).repeat(64), contentType: 'image/jpeg', at: w.time - n, caption: 'From ALPHA-1' })) } : t)) }
+    // Who the first track is (IDENTITY_PLAN): an interrogator's reply, the names it goes by, its flags; and flags on
+    // an asset, whose transponder and serial come with the fleet.
+    if (track)
+      w = {
+        ...w,
+        tracks: w.tracks.map((t) =>
+          t.id === track.id
+            ? {
+                ...t,
+                transponder: { mode3: 7700, mode5: { platformId: 712, reply: 'correct' }, modeS: { address: 0xa1b2c3, flightId: 'CNM482' }, asked: { at: w.time - 3, by: 'h7' } },
+                altIds: [{ type: 'icao', id: 'A1B2C3' }, { type: 'latticeId', id: 'lat-9' }],
+                flags: { exercise: true, starred: true },
+              }
+            : t,
+        ),
+      }
+    w = { ...w, assets: w.assets.map((a) => (a.id === 'a1' ? { ...a, flags: { simulated: true, emergency: true } } : a)) }
     // A merge, and a split: the second and third tracks name the first as primary, and were split from it.
     const [, merged, split] = w.tracks
     if (track && merged && split)

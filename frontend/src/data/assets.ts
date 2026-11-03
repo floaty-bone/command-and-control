@@ -1,3 +1,4 @@
+import type { AltId, Flags, Transponder } from './identity'
 import type { Problem } from './attention'
 import type { Munition } from './supplies'
 import type { Disposition } from './disposition'
@@ -72,6 +73,12 @@ export interface Asset {
   home?: { lat: number; lon: number }
   /** How long it lasts at cruise, as it says (`powerState.movingRuntimeS`); worked out from its type when it doesn't. */
   movingRuntimeS?: number
+  /** Its own transponder codes (`transponderCodes`), for one fitted with one. */
+  transponder?: Transponder
+  /** Every other name it goes by (`aliases.alternateIds`). */
+  altIds?: AltId[]
+  /** Its flags (`indicators`): simulated, exercise, emergency, starred. */
+  flags?: Flags
 }
 
 /** Where a browser plays an asset's camera, and whether there is anything to see. */

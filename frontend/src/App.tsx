@@ -850,6 +850,7 @@ export default function App() {
         link={link}
         onSetLink={(impairment, node) => act({ case: 'setLinkImpairment', value: { impairment, node } })}
         onOpenAlerts={() => selectRailTab('alerts')}
+        simulated={assets.some((a) => a.flags?.simulated) || tracks.some((t) => t.flags?.simulated)}
       />
       <main
         className="app__main"

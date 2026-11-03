@@ -152,6 +152,17 @@ pub fn thinking_down() -> Problem {
     )
 }
 
+/// Its Mode 3/A code is also another asset's (IDENTITY_PLAN step 1): allowed, since codes are set by hand, but
+/// two of ours answering alike can't be told apart by anyone asking.
+pub fn shared_code(code: u32, other: &str) -> Problem {
+    problem(
+        "code",
+        ProblemLevel::Caution,
+        "Code",
+        format!("{code:04} also on {other}"),
+    )
+}
+
 fn problem(id: &str, level: ProblemLevel, what: &str, detail: String) -> Problem {
     Problem {
         id: id.into(),

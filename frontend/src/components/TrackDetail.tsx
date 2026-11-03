@@ -1,3 +1,4 @@
+import Identity from './Identity'
 import { useState } from 'react'
 import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
@@ -60,7 +61,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
       <InspectorHead
         icon={<span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />}
         name={t.name}
-        sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}`}
+        sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}${t.flags?.simulated ? ' · Sim' : ''}`}
       />
       {/* The one thing the app thinks the operator should look at, above everything else. */}
       {suggested && (
@@ -161,6 +162,8 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
           </Prop>
         )}
       </Section>
+
+      <Identity transponder={t.transponder} altIds={t.altIds} />
 
       {!!t.members?.length && (
         <Section title="Includes">

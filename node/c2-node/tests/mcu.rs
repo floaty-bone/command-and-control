@@ -140,6 +140,7 @@ async fn node_flying_firmware(
         }),
         aliases: Some(Aliases {
             name: "BRAVO-2".into(),
+            ..Default::default()
         }),
         ..Default::default()
     };

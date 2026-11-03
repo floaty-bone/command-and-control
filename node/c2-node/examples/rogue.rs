@@ -48,6 +48,7 @@ fn forged(origin: &str, n: u64) -> Vec<u8> {
         }),
         aliases: Some(Aliases {
             name: format!("ROGUE-{n}"),
+            ..Default::default()
         }),
         provenance: Some(Provenance {
             source_node_id: origin.into(),

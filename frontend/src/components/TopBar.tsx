@@ -22,9 +22,11 @@ interface Props {
   link: Link
   onSetLink: (impairment: Impairment, node?: string) => void
   onOpenAlerts: () => void
+  /** Some of the picture is made up by a simulator (`indicators.simulated`), and so says so. */
+  simulated: boolean
 }
 
-export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, link, onSetLink, onOpenAlerts }: Props) {
+export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, link, onSetLink, onOpenAlerts, simulated }: Props) {
   const [linkOpen, setLinkOpen] = useState(false)
   // A revoked node is out on purpose, not unreachable.
   const unreachable = peers.filter((p) => !p.up && !p.revoked)
@@ -40,6 +42,8 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
       {/* The status strip: one joined row of flat cells, Live's transport bar in miniature. Each
           cell's LED carries its state; the count is the bright text, the noun stays quiet. */}
       <div className="topbar__status">
+        {/* Not real: said once, quietly, for as long as any of the picture is simulated. */}
+        {simulated && <span className="topbar__cell topbar__cell--quiet">Simulated</span>}
         {/* Visible from any tab, and one click from the list: an alert shouldn't depend on the
             operator happening to have the right panel open. */}
         {alerts > 0 && alertLevel && (

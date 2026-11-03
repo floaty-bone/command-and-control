@@ -33,8 +33,9 @@ use crate::cot::{iso, parse_iso};
 use crate::node::{Event, Node};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
-    Aliases, ClientRole, DeleteEntity, Disposition, Entity, Environment, Hlc, Location, MilView,
-    Ontology, OverrideEntity, PlatformType, Position, Provenance, PublishEntity, Template, Tracked,
+    Aliases, AltIdType, AlternateId, ClientRole, DeleteEntity, Disposition, Entity, Environment,
+    Hlc, InterrogationResponse, Location, MilView, Ontology, OverrideEntity, PlatformType,
+    Position, Provenance, PublishEntity, Template, Tracked,
 };
 use crate::store::ChangeKind;
 
@@ -173,7 +174,62 @@ pub fn to_lattice(e: &Entity, node_id: &str, now_ms: i64) -> Value {
             v["tracked"]["lastMeasurementTime"] = iso(ms(last)).into();
         }
     }
+    identity(e, &mut v);
     v
+}
+
+/// Who it is beyond its name (IDENTITY_PLAN): the other names it goes by that Lattice has a type for, its
+/// transponder codes, its flags and its symbol, in Lattice's own fields.
+fn identity(e: &Entity, v: &mut Value) {
+    let alt: Vec<Value> = e
+        .aliases
+        .iter()
+        .flat_map(|a| &a.alternate_ids)
+        .filter_map(|a| {
+            let t = match a.r#type() {
+                AltIdType::SerialNumber => "ALT_ID_TYPE_SERIAL_NUMBER",
+                AltIdType::Link16TrackNumber => "ALT_ID_TYPE_LINK16_TRACK_NUMBER",
+                AltIdType::FlightId => "ALT_ID_TYPE_CALLSIGN",
+                // Its own id there, and names Lattice has no type for, stay here.
+                _ => return None,
+            };
+            Some(json!({ "id": a.id, "type": t }))
+        })
+        .collect();
+    if !alt.is_empty() {
+        v["aliases"]["alternateIds"] = alt.into();
+    }
+    if let Some(t) = &e.transponder_codes {
+        let reply = |r: InterrogationResponse| match r {
+            InterrogationResponse::Unspecified => None,
+            r => Some(r.as_str_name()),
+        };
+        let mut codes = json!({ "mode1": t.mode1, "mode2": t.mode2, "mode3": t.mode3 });
+        if let Some(r) = reply(t.mode4_interrogation_response()) {
+            codes["mode4InterrogationResponse"] = r.into();
+        }
+        if let Some(m5) = &t.mode5 {
+            codes["mode5"] = json!({ "mode5": m5.mode5, "mode5PlatformId": m5.mode5_platform_id });
+            if let Some(r) = reply(m5.mode5_interrogation_response()) {
+                codes["mode5"]["mode5InterrogationResponse"] = r.into();
+            }
+        }
+        if let Some(s) = &t.mode_s {
+            codes["modeS"] = json!({ "id": s.id, "address": s.address });
+        }
+        v["transponderCodes"] = codes;
+    }
+    if let Some(i) = &e.indicators {
+        v["indicators"] = json!({
+            "simulated": i.simulated,
+            "exercise": i.exercise,
+            "emergency": i.emergency,
+            "starred": i.starred,
+        });
+    }
+    if let Some(s) = e.symbology.as_ref().filter(|s| !s.mil_std_2525c.is_empty()) {
+        v["symbology"] = json!({ "milStd2525C": s.mil_std_2525c });
+    }
 }
 
 /// A Lattice entity as one of ours, keeping its id, or None if it has no id. Whatever Lattice
@@ -243,6 +299,11 @@ pub fn from_lattice(v: &Value, now_ms: i64) -> Option<Entity> {
         }),
         aliases: Some(Aliases {
             name: str_at(&["aliases", "name"]).chars().take(64).collect(),
+            // Its id in Lattice, as another name it goes by (IDENTITY_PLAN step 1).
+            alternate_ids: vec![AlternateId {
+                id: id.chars().take(128).collect(),
+                r#type: AltIdType::LatticeId as i32,
+            }],
         }),
         mil_view: Some(MilView {
             disposition: disposition as i32,
@@ -753,6 +814,7 @@ mod tests {
             }),
             aliases: Some(Aliases {
                 name: "TRK-001".into(),
+                ..Default::default()
             }),
             mil_view: Some(MilView {
                 disposition: Disposition::Hostile as i32,
@@ -774,6 +836,68 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn who_it_is_goes_out_in_lattices_fields() {
+        use crate::pb::{Indicators, Mode5, ModeS, TransponderCodes};
+        let mut e = track();
+        e.aliases.as_mut().unwrap().alternate_ids = vec![
+            AlternateId {
+                id: "C2-HELI-007".into(),
+                r#type: AltIdType::SerialNumber as i32,
+            },
+            AlternateId {
+                id: "uid-1".into(),
+                r#type: AltIdType::TakUid as i32,
+            },
+        ];
+        e.transponder_codes = Some(TransponderCodes {
+            mode3: 4521,
+            mode5: Some(Mode5 {
+                mode5_interrogation_response: InterrogationResponse::Correct as i32,
+                mode5_platform_id: 712,
+                ..Default::default()
+            }),
+            mode_s: Some(ModeS {
+                id: "CNM482".into(),
+                address: 0xA1B2C3,
+            }),
+            ..Default::default()
+        });
+        e.indicators = Some(Indicators {
+            simulated: true,
+            ..Default::default()
+        });
+        let v = to_lattice(&e, "gw-1", NOW);
+        assert_eq!(
+            v["aliases"]["alternateIds"],
+            json!([{ "id": "C2-HELI-007", "type": "ALT_ID_TYPE_SERIAL_NUMBER" }]),
+            "a TAK uid has no Lattice type and stays here"
+        );
+        assert_eq!(v["transponderCodes"]["mode3"], 4521);
+        assert_eq!(
+            v["transponderCodes"]["mode5"]["mode5InterrogationResponse"],
+            "INTERROGATION_RESPONSE_CORRECT"
+        );
+        assert_eq!(v["transponderCodes"]["modeS"]["address"], 0xA1B2C3);
+        assert_eq!(
+            v["transponderCodes"].get("mode4InterrogationResponse"),
+            None,
+            "not asked is left out"
+        );
+        assert_eq!(v["indicators"]["simulated"], true);
+        assert_eq!(v.get("symbology"), None);
+        assert_eq!(
+            from_lattice(&v, NOW)
+                .unwrap()
+                .aliases
+                .unwrap()
+                .alternate_ids[0]
+                .r#type(),
+            AltIdType::LatticeId,
+            "coming in, its Lattice id is kept"
+        );
     }
 
     #[test]

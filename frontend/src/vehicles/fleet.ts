@@ -1,4 +1,5 @@
 import type { Asset } from '../data/assets'
+import { nthSquawk, ownTransponder } from '../data/identity'
 import { fullLoad, type Munition } from '../data/supplies'
 import { VEHICLES, type VehicleTypeId } from './index'
 
@@ -36,12 +37,15 @@ export function vehicle(
  */
 export const HOME: Record<string, string> = { h7: 'asset-2', a1: 'asset-3' }
 
+/** The fleet's block of Mode 3/A codes (IDENTITY_PLAN step 1): our aircraft are 4501 on, in fleet order. */
+const FIRST_SQUAWK = 4501
+
 // Spread near Imlil, in the High Atlas south of Marrakech: six assets about a kilometre or more apart across AO, so
 // their marks stand apart on the map rather than piling into one knot. Ground
 // altitudes match the terrain there (~3000-3950 m on the slopes of the Toubkal massif); the map
 // re-samples them from the elevation data as the vehicles move, so these are a starting point rather
 // than the source of truth.
-export const INITIAL_ASSETS: Asset[] = [
+export const INITIAL_ASSETS: Asset[] = identify([
   // Starts at AO's eastern edge and flies west across it, clipping NO-GO on the way (a keep-out Warning).
   vehicle('delta-vtol', { id: 'a1', callsign: 'ALPHA-1', status: 'active', lat: 31.0545, lon: -7.888, alt: 5800, heading: 280, speed: 90, battery: 82 }),
   // Flown through its flight controller (`npm run dev` starts quadcopter's firmware for it).
@@ -55,4 +59,17 @@ export const INITIAL_ASSETS: Asset[] = [
   vehicle('ground-robot', { id: 'g6', callsign: 'FOXTROT-6', status: 'active', lat: 31.0419, lon: -7.9091, alt: 3062, heading: 250, speed: 28, battery: 58 }),
   // A cheap quadcopter, simulated rather than flown, to spend where there is risk.
   vehicle('quadcopter', { id: 'q8', callsign: 'HOTEL-8', status: 'idle', lat: 31.041, lon: -7.928, alt: 4500, heading: 90, speed: 30, battery: 95 }),
-]
+])
+
+/**
+ * Each asset's identity: a serial number for every one, and a transponder for each aircraft, its Mode 3/A code the
+ * next in the fleet's block. Ground robots carry none: there is no ground IFF here.
+ */
+function identify(fleet: Asset[]): Asset[] {
+  let aircraft = 0
+  return fleet.map((a, i) => ({
+    ...a,
+    altIds: [{ type: 'serial', id: `C2-${(a.type ?? a.kind).toUpperCase()}-${String(i + 1).padStart(3, '0')}` }],
+    ...(a.kind === 'air' ? { transponder: ownTransponder(a.id, nthSquawk(FIRST_SQUAWK, aircraft++)) } : {}),
+  }))
+}

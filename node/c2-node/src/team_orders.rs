@@ -171,7 +171,10 @@ mod tests {
                 template: Template::Asset as i32,
                 ..Default::default()
             }),
-            aliases: Some(Aliases { name: id.into() }),
+            aliases: Some(Aliases {
+                name: id.into(),
+                ..Default::default()
+            }),
             mil_view: Some(MilView {
                 environment: Environment::Air as i32,
                 ..Default::default()

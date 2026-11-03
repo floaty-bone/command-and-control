@@ -32,7 +32,10 @@ fn of(template: Template, id: &str, name: &str) -> Entity {
             template: template as i32,
             ..Default::default()
         }),
-        aliases: Some(Aliases { name: name.into() }),
+        aliases: Some(Aliases {
+            name: name.into(),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }

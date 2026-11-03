@@ -1,3 +1,4 @@
+import type { AltId, Flags, Transponder } from './identity'
 import type { Asset } from './assets'
 import type { Contact, Platform } from './contacts'
 import type { Disposition } from './disposition'
@@ -29,6 +30,12 @@ export interface Track {
   id: string
   /** TRK-001 and so on: what the operator calls it. */
   name: string
+  /** What an interrogator last heard from its transponder (`transponderCodes`), once asked. */
+  transponder?: Transponder
+  /** Every other name it goes by (`aliases.alternateIds`): a TAK uid, a Lattice id. */
+  altIds?: AltId[]
+  /** Its flags (`indicators`). */
+  flags?: Flags
   /** The contact this track is of: ground truth, which only the simulator knows. */
   contactId: string
   /** Which sensor network fused it; only the simulator knows. A contact both see is two tracks. */

@@ -105,6 +105,7 @@ pub fn entity(d: &ZoneDoc) -> Entity {
         }),
         aliases: Some(Aliases {
             name: d.name.as_ref().map(|f| f.value.clone()).unwrap_or_default(),
+            ..Default::default()
         }),
         geo_shape: d.shape.as_ref().and_then(|f| f.value.clone()),
         geo_details: Some(GeoDetails {
@@ -224,7 +225,10 @@ mod tests {
     fn zone(name: &str, kind: ZoneKind) -> Entity {
         Entity {
             entity_id: "z-1".into(),
-            aliases: Some(Aliases { name: name.into() }),
+            aliases: Some(Aliases {
+                name: name.into(),
+                ..Default::default()
+            }),
             geo_details: Some(GeoDetails {
                 zone_kind: kind as i32,
             }),

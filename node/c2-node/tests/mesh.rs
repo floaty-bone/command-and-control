@@ -117,7 +117,10 @@ fn asset(id: &str, name: &str) -> Entity {
             template: Template::Asset as i32,
             ..Default::default()
         }),
-        aliases: Some(Aliases { name: name.into() }),
+        aliases: Some(Aliases {
+            name: name.into(),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -1368,7 +1371,10 @@ fn team(id: &str, name: &str, members: &[&str]) -> Entity {
             template: Template::Team as i32,
             ..Default::default()
         }),
-        aliases: Some(Aliases { name: name.into() }),
+        aliases: Some(Aliases {
+            name: name.into(),
+            ..Default::default()
+        }),
         team: Some(c2_node::pb::Team {
             member_ids: members.iter().map(|m| m.to_string()).collect(),
         }),
@@ -1940,9 +1946,11 @@ async fn a_job_goes_to_the_assets_agent_which_works_within_it() {
     .expect("the agent was handed the job");
     assert_eq!(request.asker, "ops-1/browser");
     assert_eq!(request.mode, c2_node::pb::AgentMode::Own as i32);
-    assert!(request.text.starts_with("Watch AO
+    assert!(request.text.starts_with(
+        "Watch AO
 
-This is a job for you, GOLF-7's agent"));
+This is a job for you, GOLF-7's agent"
+    ));
     let executing = async || {
         task(&b, &id)
             .await

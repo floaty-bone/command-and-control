@@ -25,9 +25,9 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::node::{Event, Node};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
-    Aliases, ClientRole, Disposition, Entity, Environment, ErrorEllipse, Location,
-    LocationUncertainty, MilView, Ontology, OverrideEntity, PlatformType, PointOfInterest,
-    PointState, Position, PublishEntity, Template,
+    Aliases, AltIdType, AlternateId, ClientRole, Disposition, Entity, Environment, ErrorEllipse,
+    Location, LocationUncertainty, MilView, Ontology, OverrideEntity, PlatformType,
+    PointOfInterest, PointState, Position, PublishEntity, Template,
 };
 use crate::store::ChangeKind;
 
@@ -55,6 +55,17 @@ fn bridged(e: &Entity) -> bool {
     e.provenance
         .as_ref()
         .is_some_and(|p| p.integration_name.rsplit('/').next() == Some(INTEGRATION))
+}
+
+/// What a TAK point or user is called, and its uid in TAK kept as another name it goes by (IDENTITY_PLAN step 1).
+fn tak_aliases(name: &str, uid: &str) -> Aliases {
+    Aliases {
+        name: name.chars().take(64).collect(),
+        alternate_ids: vec![AlternateId {
+            id: uid.chars().take(128).collect(),
+            r#type: AltIdType::TakUid as i32,
+        }],
+    }
 }
 
 /// The CoT type for an asset or track, such as `a-f-A-M-F-Q` for a friendly UAV or `a-h-G` for a
@@ -316,9 +327,7 @@ pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &
                 template: Template::Point as i32,
                 ..Default::default()
             }),
-            aliases: Some(Aliases {
-                name: name.chars().take(64).collect(),
-            }),
+            aliases: Some(tak_aliases(name, &r.uid)),
             location: Some(Location {
                 position: Some(Position {
                     lat_deg: r.lat,
@@ -386,9 +395,7 @@ pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &
             platform_type: PlatformType::Person as i32,
             ..Default::default()
         }),
-        aliases: Some(Aliases {
-            name: name.chars().take(64).collect(),
-        }),
+        aliases: Some(tak_aliases(name, &r.uid)),
         mil_view: Some(MilView {
             disposition: Disposition::Friendly as i32,
             environment: Environment::Land as i32,
@@ -637,6 +644,7 @@ mod tests {
             }),
             aliases: Some(Aliases {
                 name: "TRK-001".into(),
+                ..Default::default()
             }),
             mil_view: Some(MilView {
                 disposition: d as i32,
@@ -756,6 +764,7 @@ mod tests {
         let mut e = entity(Template::Asset, PlatformType::Uav, Disposition::Friendly);
         e.aliases = Some(Aliases {
             name: "A&B \"<x>\"".into(),
+            ..Default::default()
         });
         let xml = event(&e, NOW).unwrap();
         assert!(
@@ -803,7 +812,16 @@ mod tests {
             panic!("a position");
         };
         assert_eq!(e.entity_id, "tak-ANDROID-589520ccfcd20f01");
-        assert_eq!(e.aliases.unwrap().name, "VIPER");
+        let aliases = e.aliases.unwrap();
+        assert_eq!(aliases.name, "VIPER");
+        assert_eq!(
+            (
+                aliases.alternate_ids[0].id.as_str(),
+                aliases.alternate_ids[0].r#type()
+            ),
+            ("ANDROID-589520ccfcd20f01", AltIdType::TakUid),
+            "its TAK uid is another name it goes by"
+        );
         assert_eq!(e.ontology.unwrap().template(), Template::Asset);
         assert_eq!(e.mil_view.unwrap().disposition(), Disposition::Friendly);
         // TAK's "unknown" error is no ellipse; a real one is a circle.

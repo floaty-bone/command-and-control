@@ -27,6 +27,7 @@
     "revoke": "rolldown sim/revoke.ts --format esm --platform node --file node_modules/.cache/revoke.mjs --log-level warn && node node_modules/.cache/revoke.mjs",
     "check:schema": "rolldown src/proto/roundtrip.check.ts --format esm --file node_modules/.cache/roundtrip.mjs --log-level warn && node node_modules/.cache/roundtrip.mjs",
     "check:picture": "rolldown src/data/picture.check.ts --format esm --platform node --file node_modules/.cache/picture.mjs --log-level warn && node node_modules/.cache/picture.mjs",
+    "check:identity": "rolldown src/data/identity.check.ts --format esm --platform node --file node_modules/.cache/identity.mjs --log-level warn && node node_modules/.cache/identity.mjs",
     "check:when": "rolldown src/data/when.check.ts --format esm --platform node --file node_modules/.cache/when.mjs --log-level warn && node node_modules/.cache/when.mjs"
   },
   "dependencies": {

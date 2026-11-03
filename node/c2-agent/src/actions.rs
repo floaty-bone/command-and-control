@@ -259,6 +259,7 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
             if !new_name.is_empty() {
                 changed.aliases = Some(Aliases {
                     name: new_name.clone(),
+                    ..Default::default()
                 });
                 what.push(format!("rename it {new_name}"));
             }
@@ -1078,6 +1079,7 @@ fn base(id: &str, t: Template, name: &str) -> Entity {
         }),
         aliases: Some(Aliases {
             name: name.to_string(),
+            ..Default::default()
         }),
         ..Default::default()
     }

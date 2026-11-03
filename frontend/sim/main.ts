@@ -26,6 +26,7 @@ import type { Still, Track } from '../src/data/tracks'
 import {
   alertToProto,
   assetToEntity,
+  simulated,
   entityToTrack,
   entityToZone,
   epoch,
@@ -398,7 +399,7 @@ function tick() {
     if (isSilent(a.id, world.time) || !clientOf(a.id).connected) continue
     const telemetry = simulateTelemetry(a, previous.get(a.id), world.time)
     previous.set(a.id, { heading: a.heading, alt: a.alt, time: world.time })
-    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity({ ...a, video: videoOf(a), telemetry }) } }, clientOf(a.id))
+    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: simulated(assetToEntity({ ...a, video: videoOf(a), telemetry })) } }, clientOf(a.id))
   }
 
   // Tracks. What is published is what the sensors saw: a classification lives in the node's
@@ -409,6 +410,7 @@ function tick() {
     const media = stills.get(t.id)?.items
     const entity = trackToEntity({ ...t, disposition: 'unknown', decisions: {}, threat: false, highValue: false, primaryId: null, decorrelatedFrom: null, media }, world.time)
     entity.entityId = wire(t.id)
+    simulated(entity)
     publish(`track ${t.name}`, { case: 'publishEntity', value: { entity } })
   }
   for (const id of publishedTracks) {
@@ -423,6 +425,7 @@ function tick() {
     heardNow.add(s.id)
     const entity = signalToEntity(s, world.time)
     entity.entityId = wire(s.id)
+    simulated(entity)
     publish(`signal ${s.name}`, { case: 'publishEntity', value: { entity } })
   }
   for (const id of publishedSignals) {
@@ -437,6 +440,7 @@ function tick() {
     markedNow.add(p.id)
     const entity = pointToEntity(p, world.time)
     entity.entityId = wire(p.id)
+    simulated(entity)
     publish(`point ${p.name}`, { case: 'publishEntity', value: { entity } })
   }
   for (const id of publishedPoints) {

@@ -542,6 +542,7 @@ mod tests {
             }),
             aliases: Some(crate::pb::Aliases {
                 name: "NO-GO".into(),
+                ..Default::default()
             }),
             ..Default::default()
         };

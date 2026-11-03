@@ -209,6 +209,28 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.PointOfInterest point_of_interest = 33;
    */
   pointOfInterest?: PointOfInterest | undefined;
+
+  /**
+   * What its transponder says: its own codes on an asset, an interrogator's last reply on a track.
+   *
+   * @generated from field: c2.v1alpha.TransponderCodes transponder_codes = 34;
+   */
+  transponderCodes?: TransponderCodes | undefined;
+
+  /**
+   * Flags on it: set by its publisher, and the operator's own (exercise, emergency, starred) as overrides.
+   *
+   * @generated from field: c2.v1alpha.Indicators indicators = 35;
+   */
+  indicators?: Indicators | undefined;
+
+  /**
+   * Its NATO symbol, only where the publisher knows better than the one worked out from its disposition,
+   * domain and platform: a TAK user's own type, a Lattice entity's.
+   *
+   * @generated from field: c2.v1alpha.Symbology symbology = 36;
+   */
+  symbology?: Symbology | undefined;
 };
 
 /**
@@ -216,6 +238,172 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * Lattice's `transponderCodes`. Codes are kept as Lattice keeps them: Mode 3/A as its four octal digits read as
+ * a decimal number (7700), the Mode S address as its 24-bit number.
+ *
+ * @generated from message c2.v1alpha.TransponderCodes
+ */
+export declare type TransponderCodes = Message<"c2.v1alpha.TransponderCodes"> & {
+  /**
+   * @generated from field: uint32 mode1 = 1;
+   */
+  mode1: number;
+
+  /**
+   * @generated from field: uint32 mode2 = 2;
+   */
+  mode2: number;
+
+  /**
+   * @generated from field: uint32 mode3 = 3;
+   */
+  mode3: number;
+
+  /**
+   * @generated from field: c2.v1alpha.InterrogationResponse mode4_interrogation_response = 4;
+   */
+  mode4InterrogationResponse: InterrogationResponse;
+
+  /**
+   * @generated from field: c2.v1alpha.Mode5 mode5 = 5;
+   */
+  mode5?: Mode5 | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.ModeS mode_s = 6;
+   */
+  modeS?: ModeS | undefined;
+
+  /**
+   * When an interrogator last heard it, for a track: unset on an asset's own codes.
+   *
+   * @generated from field: google.protobuf.Timestamp interrogated_time = 7;
+   */
+  interrogatedTime?: Timestamp | undefined;
+
+  /**
+   * The asset that asked, by entity id.
+   *
+   * @generated from field: string interrogated_by = 8;
+   */
+  interrogatedBy: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.TransponderCodes.
+ * Use `create(TransponderCodesSchema)` to create a new message.
+ */
+export declare const TransponderCodesSchema: GenMessage<TransponderCodes>;
+
+/**
+ * @generated from message c2.v1alpha.Mode5
+ */
+export declare type Mode5 = Message<"c2.v1alpha.Mode5"> & {
+  /**
+   * @generated from field: c2.v1alpha.InterrogationResponse mode5_interrogation_response = 1;
+   */
+  mode5InterrogationResponse: InterrogationResponse;
+
+  /**
+   * @generated from field: uint32 mode5 = 2;
+   */
+  mode5: number;
+
+  /**
+   * @generated from field: uint32 mode5_platform_id = 3;
+   */
+  mode5PlatformId: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.Mode5.
+ * Use `create(Mode5Schema)` to create a new message.
+ */
+export declare const Mode5Schema: GenMessage<Mode5>;
+
+/**
+ * @generated from message c2.v1alpha.ModeS
+ */
+export declare type ModeS = Message<"c2.v1alpha.ModeS"> & {
+  /**
+   * The flight id it broadcasts, such as "CNM482".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: uint32 address = 2;
+   */
+  address: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.ModeS.
+ * Use `create(ModeSSchema)` to create a new message.
+ */
+export declare const ModeSSchema: GenMessage<ModeS>;
+
+/**
+ * Lattice's `indicators`, the four an operator works with.
+ *
+ * @generated from message c2.v1alpha.Indicators
+ */
+export declare type Indicators = Message<"c2.v1alpha.Indicators"> & {
+  /**
+   * Made up by a simulator, not sensed.
+   *
+   * @generated from field: bool simulated = 1;
+   */
+  simulated: boolean;
+
+  /**
+   * Part of an exercise, not the real thing.
+   *
+   * @generated from field: bool exercise = 2;
+   */
+  exercise: boolean;
+
+  /**
+   * In distress, as an operator declared. An emergency squawk is read from its codes, not set here.
+   *
+   * @generated from field: bool emergency = 3;
+   */
+  emergency: boolean;
+
+  /**
+   * An operator has asked every operator to watch it.
+   *
+   * @generated from field: bool starred = 4;
+   */
+  starred: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.Indicators.
+ * Use `create(IndicatorsSchema)` to create a new message.
+ */
+export declare const IndicatorsSchema: GenMessage<Indicators>;
+
+/**
+ * @generated from message c2.v1alpha.Symbology
+ */
+export declare type Symbology = Message<"c2.v1alpha.Symbology"> & {
+  /**
+   * A 15-character MIL-STD-2525C symbol identification code, such as "SHAPMFQ--------".
+   *
+   * @generated from field: string mil_std_2525c = 1;
+   */
+  milStd2525c: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Symbology.
+ * Use `create(SymbologySchema)` to create a new message.
+ */
+export declare const SymbologySchema: GenMessage<Symbology>;
 
 /**
  * Something seen, not yet a track (Lattice's sensor point of interest): a sensor's glimpse, a TAK user's marker or
@@ -620,6 +808,13 @@ export declare type Aliases = Message<"c2.v1alpha.Aliases"> & {
    * @generated from field: string name = 1;
    */
   name: string;
+
+  /**
+   * Every other name it goes by: a search for any of them finds it.
+   *
+   * @generated from field: repeated c2.v1alpha.AlternateId alternate_ids = 2;
+   */
+  alternateIds: AlternateId[];
 };
 
 /**
@@ -627,6 +822,27 @@ export declare type Aliases = Message<"c2.v1alpha.Aliases"> & {
  * Use `create(AliasesSchema)` to create a new message.
  */
 export declare const AliasesSchema: GenMessage<Aliases>;
+
+/**
+ * @generated from message c2.v1alpha.AlternateId
+ */
+export declare type AlternateId = Message<"c2.v1alpha.AlternateId"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: c2.v1alpha.AltIdType type = 2;
+   */
+  type: AltIdType;
+};
+
+/**
+ * Describes the message c2.v1alpha.AlternateId.
+ * Use `create(AlternateIdSchema)` to create a new message.
+ */
+export declare const AlternateIdSchema: GenMessage<AlternateId>;
 
 /**
  * Allegiance and domain.
@@ -1498,6 +1714,44 @@ export declare type Autopilot = Message<"c2.v1alpha.Autopilot"> & {
 export declare const AutopilotSchema: GenMessage<Autopilot>;
 
 /**
+ * How it answered an authenticated interrogation.
+ *
+ * @generated from enum c2.v1alpha.InterrogationResponse
+ */
+export enum InterrogationResponse {
+  /**
+   * Not asked.
+   *
+   * @generated from enum value: INTERROGATION_RESPONSE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * A valid reply: a friend.
+   *
+   * @generated from enum value: INTERROGATION_RESPONSE_CORRECT = 1;
+   */
+  CORRECT = 1,
+
+  /**
+   * A reply that fails authentication.
+   *
+   * @generated from enum value: INTERROGATION_RESPONSE_INCORRECT = 2;
+   */
+  INCORRECT = 2,
+
+  /**
+   * @generated from enum value: INTERROGATION_RESPONSE_NO_RESPONSE = 3;
+   */
+  NO_RESPONSE = 3,
+}
+
+/**
+ * Describes the enum c2.v1alpha.InterrogationResponse.
+ */
+export declare const InterrogationResponseSchema: GenEnum<InterrogationResponse>;
+
+/**
  * @generated from enum c2.v1alpha.PointState
  */
 export enum PointState {
@@ -1645,6 +1899,59 @@ export enum PlatformType {
  * Describes the enum c2.v1alpha.PlatformType.
  */
 export declare const PlatformTypeSchema: GenEnum<PlatformType>;
+
+/**
+ * @generated from enum c2.v1alpha.AltIdType
+ */
+export enum AltIdType {
+  /**
+   * @generated from enum value: ALT_ID_TYPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Its Mode S address as six hex digits.
+   *
+   * @generated from enum value: ALT_ID_TYPE_ICAO = 1;
+   */
+  ICAO = 1,
+
+  /**
+   * The flight id it broadcasts.
+   *
+   * @generated from enum value: ALT_ID_TYPE_FLIGHT_ID = 2;
+   */
+  FLIGHT_ID = 2,
+
+  /**
+   * Its uid in TAK.
+   *
+   * @generated from enum value: ALT_ID_TYPE_TAK_UID = 3;
+   */
+  TAK_UID = 3,
+
+  /**
+   * Its entity id in Lattice.
+   *
+   * @generated from enum value: ALT_ID_TYPE_LATTICE_ID = 4;
+   */
+  LATTICE_ID = 4,
+
+  /**
+   * @generated from enum value: ALT_ID_TYPE_SERIAL_NUMBER = 5;
+   */
+  SERIAL_NUMBER = 5,
+
+  /**
+   * @generated from enum value: ALT_ID_TYPE_LINK16_TRACK_NUMBER = 6;
+   */
+  LINK16_TRACK_NUMBER = 6,
+}
+
+/**
+ * Describes the enum c2.v1alpha.AltIdType.
+ */
+export declare const AltIdTypeSchema: GenEnum<AltIdType>;
 
 /**
  * @generated from enum c2.v1alpha.Disposition

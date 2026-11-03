@@ -68,6 +68,9 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.topbar__cell--quiet {
+  color: var(--text-tertiary);
+}
 .topbar__cell--button {
   cursor: pointer;
   transition: background 0.1s ease;
