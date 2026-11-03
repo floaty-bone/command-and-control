@@ -142,6 +142,16 @@ fn link(level: ProblemLevel, what: &str, heard_ms: i64) -> Problem {
     }
 }
 
+/// The asset's agent can't think, so its job is held (NODE_AGENT_PLAN step 5). The asset itself is fine: a caution.
+pub fn thinking_down() -> Problem {
+    problem(
+        "agent",
+        ProblemLevel::Caution,
+        "Agent",
+        "Model not answering: holding".into(),
+    )
+}
+
 fn problem(id: &str, level: ProblemLevel, what: &str, detail: String) -> Problem {
     Problem {
         id: id.into(),

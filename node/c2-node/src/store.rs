@@ -143,6 +143,8 @@ pub struct Store {
     /// Operator corrections by entity id. Kept apart from `published`, so they survive the owner's
     /// next publish and the entity expiring and coming back.
     corrections: HashMap<String, Vec<Correction>>,
+    /// Assets whose job's agent says its model isn't answering (NODE_AGENT_PLAN step 5): a problem on each.
+    thinking_down: std::collections::HashSet<String>,
 }
 
 fn source_time(e: &Entity) -> Option<&Hlc> {
@@ -496,11 +498,34 @@ impl Store {
             .collect()
     }
 
+    /// Sets the assets whose job's agent can't think, from the jobs this node holds. The assets whose problems
+    /// changed, as they now are.
+    pub fn set_thinking_down(&mut self, ids: std::collections::HashSet<String>) -> Vec<Change> {
+        let changed: Vec<String> = ids
+            .symmetric_difference(&self.thinking_down)
+            .cloned()
+            .collect();
+        self.thinking_down = ids;
+        changed
+            .iter()
+            .filter_map(|id| self.published.get(id))
+            .map(|(_, e)| Change {
+                kind: ChangeKind::Updated,
+                entity: self.view(e),
+            })
+            .collect()
+    }
+
     fn view(&self, published: &Entity) -> Entity {
         let mut e = published.clone();
         // Derived here, from what this node holds: whatever a publisher sent is ignored.
         e.problems = (e.ontology.as_ref().map(|o| o.template()) == Some(Template::Asset))
             .then(|| crate::problems::of(&e, now_ms()));
+        if self.thinking_down.contains(&e.entity_id)
+            && let Some(p) = e.problems.as_mut()
+        {
+            p.problems.push(crate::problems::thinking_down());
+        }
         let Some(list) = self.corrections.get(&e.entity_id) else {
             return e;
         };

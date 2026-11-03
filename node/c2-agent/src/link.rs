@@ -99,6 +99,8 @@ impl Link {
             next: Arc::default(),
             picture: Arc::new(Mutex::new(Picture {
                 home: welcome.node_id.clone(),
+                // An asset's node is cut off until it hears an operator's: its peers come with the subscription.
+                cut_off_since: (welcome.role == "asset").then(crate::picture::now_ms),
                 ..Default::default()
             })),
             role: welcome.role,
@@ -110,9 +112,10 @@ impl Link {
         };
         let (asks, asked) = mpsc::unbounded_channel();
         let (picture, pending) = (link.picture.clone(), link.pending.clone());
+        let asset_node = link.role == "asset";
         tokio::spawn(async move {
             while let Some(body) = next(&mut stream).await {
-                take(body, &picture, &pending, &asks);
+                take(body, &picture, &pending, &asks, asset_node);
             }
             tracing::warn!("the node closed the connection");
         });
@@ -228,6 +231,7 @@ fn take(
     picture: &Mutex<Picture>,
     pending: &Pending,
     asks: &mpsc::UnboundedSender<Inbound>,
+    asset_node: bool,
 ) {
     let answer = |id: &str, body: Down| {
         if let Some(tx) = pending.lock().expect("pending").remove(id) {
@@ -262,6 +266,14 @@ fn take(
                     .alerts
                     .insert(a.alert_id.clone(), a);
             }
+        }
+        Down::PeerEvent(e) => {
+            picture.lock().expect("picture").peer(
+                &e.node_id,
+                &e.role,
+                e.up && !e.revoked,
+                asset_node,
+            );
         }
         Down::AgentRequest(r) => {
             let _ = asks.send(Inbound::Ask(r));

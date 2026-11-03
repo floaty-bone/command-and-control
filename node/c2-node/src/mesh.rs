@@ -42,6 +42,8 @@ pub const MAX_MESSAGE: usize = 1 << 20;
 pub const DELIVER_WITHIN: Duration = Duration::from_secs(10);
 /// How far apart two nodes' clocks may be for a command's deadline to still be read fairly.
 const CLOCK_SKEW_MS: i64 = 30_000;
+/// The most of an agent's words kept for one operator node out of reach; past it the rest are on the job's log.
+const KEPT_FOR_A_NODE: usize = 500;
 
 #[derive(Clone)]
 pub struct MeshConfig {
@@ -243,13 +245,33 @@ impl Mesh {
         });
         let m = mesh.clone();
         // What this node's agent says to an operator of another node goes to that node (NODE_AGENT_PLAN step 2).
+        // Said while that node is out of reach, it is kept and sent in order when it is heard again (step 5).
         let mut said = m.node.events.subscribe();
         tokio::spawn(async move {
+            let mut kept: HashMap<String, Vec<AgentRelay>> = HashMap::new();
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
             loop {
-                let event = match said.recv().await {
-                    Ok(event) => event,
-                    Err(RecvError::Lagged(_)) => continue,
-                    Err(RecvError::Closed) => break,
+                let event = tokio::select! {
+                    r = said.recv() => match r {
+                        Ok(event) => event,
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    },
+                    _ = tick.tick() => {
+                        if kept.is_empty() {
+                            continue;
+                        }
+                        let up: Vec<String> = {
+                            let st = m.node.state.lock().await;
+                            kept.keys().filter(|n| reachable(&st, n)).cloned().collect()
+                        };
+                        for node in up {
+                            for relay in kept.remove(&node).unwrap_or_default() {
+                                m.send(&format!("agent/{node}"), PeerBody::Agent(relay)).await;
+                            }
+                        }
+                        continue;
+                    }
                 };
                 let me = m.node.node_id.as_str();
                 let (asker, body) = match &*event {
@@ -269,6 +291,14 @@ impl Mesh {
                     to_node: to.to_string(),
                     body: Some(body),
                 };
+                let heard = reachable(&*m.node.state.lock().await, to);
+                if !heard || kept.contains_key(to) {
+                    let list = kept.entry(to.to_string()).or_default();
+                    if list.len() < KEPT_FOR_A_NODE {
+                        list.push(relay);
+                    }
+                    continue;
+                }
                 m.send(&format!("agent/{to}"), PeerBody::Agent(relay)).await;
             }
         });
@@ -1147,6 +1177,12 @@ impl Mesh {
             }
         }
     }
+}
+
+/// Whether what is sent to `node` now can reach it: it is heard, and this node's link to it isn't cut. A node can
+/// hear a peer again a moment before it learns its own cut is lifted, and what it sent meanwhile would be lost.
+fn reachable(st: &crate::node::State, node: &str) -> bool {
+    st.peers.get(node).is_some_and(|p| p.up) && !st.link.cut && !st.link_for(node).cut
 }
 
 /// How urgently `body` goes out; `None` for the harness's link settings, which skip the queue.

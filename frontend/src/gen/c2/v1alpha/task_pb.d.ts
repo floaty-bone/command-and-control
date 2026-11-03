@@ -188,6 +188,13 @@ export declare type TaskLogEntry = Message<"c2.v1alpha.TaskLogEntry"> & {
    * @generated from field: string detail = 5;
    */
   detail: string;
+
+  /**
+   * A report written while its node heard no operator node: the operator sees it only once the link is back.
+   *
+   * @generated from field: bool cut_off = 6;
+   */
+  cutOff: boolean;
 };
 
 /**
@@ -480,6 +487,13 @@ export declare type Job = Message<"c2.v1alpha.Job"> & {
    * @generated from field: bool on_its_own = 6;
    */
   onItsOwn: boolean;
+
+  /**
+   * When its time runs out the asset holds where it is; otherwise it returns to base.
+   *
+   * @generated from field: bool hold_at_end = 7;
+   */
+  holdAtEnd: boolean;
 };
 
 /**

@@ -16,11 +16,14 @@ interface Props {
 
 const OWN = 'own'
 const EACH = 'each'
+const HOME = 'home'
+const HOLD = 'hold'
 
 /**
  * A job for the asset's own agent (NODE_AGENT_PLAN step 4), written in place in the inspector: what it is for,
- * then its limits on one line (the zone its orders stay in, for how long, how many orders) and how much the agent
- * may do without asking. Enter gives it, Escape closes it.
+ * then its limits on one line (the zone its orders stay in, for how long, how many orders), then how much the agent
+ * may do without asking and, for a job with an end, what the asset does then (step 5). Enter gives it, Escape
+ * closes it.
  */
 export default function JobForm({ assetId, agent, zones, onGive, onClose }: Props) {
   const intent = useRef<HTMLInputElement>(null)
@@ -28,6 +31,7 @@ export default function JobForm({ assetId, agent, zones, onGive, onClose }: Prop
   const [area, setArea] = useState('')
   const [minutes, setMinutes] = useState('30')
   const [orders, setOrders] = useState('')
+  const [end, setEnd] = useState(HOME)
   const act = agent.authority === AgentAuthority.ACT
   const [mode, setMode] = useState(act ? OWN : EACH)
   const [why, setWhy] = useState('')
@@ -48,7 +52,7 @@ export default function JobForm({ assetId, agent, zones, onGive, onClose }: Prop
     const untilMs = minutes ? Date.now() + mins * 60_000 : 0
     setGiving(true)
     onGive(
-      { type: 'job', intent: text.trim(), assetIds: [assetId], areaId: area, maxOrders: orders ? cap : 0, untilMs, onItsOwn: mode === OWN },
+      { type: 'job', intent: text.trim(), assetIds: [assetId], areaId: area, maxOrders: orders ? cap : 0, untilMs, onItsOwn: mode === OWN, holdAtEnd: end === HOLD },
       untilMs,
     )
       .then(onClose)
@@ -82,7 +86,7 @@ export default function JobForm({ assetId, agent, zones, onGive, onClose }: Prop
           orders
         </label>
       </div>
-      <div className="job-form__foot">
+      <div className="job-form__limits">
         {act ? (
           <Select
             className="job-form__mode"
@@ -97,6 +101,20 @@ export default function JobForm({ assetId, agent, zones, onGive, onClose }: Prop
         ) : (
           <span className="job-form__mode-text">Ask each</span>
         )}
+        {minutes && (
+          <Select
+            className="job-form__end"
+            title="What the asset does when the time is up"
+            value={end}
+            options={[
+              { value: HOME, label: 'Then home' },
+              { value: HOLD, label: 'Then hold' },
+            ]}
+            onChange={setEnd}
+          />
+        )}
+      </div>
+      <div className="job-form__foot">
         <span className="job-form__why">{why || problem}</span>
         <button className="btn prop-button" onClick={onClose}>
           Cancel

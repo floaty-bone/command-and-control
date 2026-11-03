@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use c2_node::pb::{
     AgentAuthority, AgentEvent, AgentEventKind, AgentJob, AgentJobState, AgentJobs, AgentLimits,
-    AgentMode, AgentRequest, AgentSteer, CancelTask, ClientMessage, Template, client_message::Body,
+    AgentMode, AgentRequest, AgentSteer, CancelTask, ClientMessage, CreateTask, TaskSpec, Template,
+    client_message::Body, task_spec,
 };
 use prost::Message as _;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, oneshot};
@@ -36,6 +37,8 @@ const ANSWER_WITHIN_MS: i64 = 24 * 3600 * 1000;
 const SEEN_WITHIN_MS: i64 = 5_000;
 /// How often a wait looks at the picture. The picture is the agent's own copy: looking costs nothing.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How long a job whose model stopped answering waits before trying it again.
+const THINK_AGAIN: Duration = Duration::from_secs(30);
 
 pub struct Agent {
     pub link: Link,
@@ -418,7 +421,16 @@ impl Agent {
 
     /// Carries a job on from wherever it is to its answer.
     async fn run(&self, job: &mut Job) {
+        // Whether the model has stopped answering, for a job: it holds the asset and tries again.
+        let mut thinking_down = false;
         loop {
+            // A person has the job's asset now: the job stands down, at a point the conversation is whole.
+            if !job.job_id.is_empty() && pending(job).is_empty() {
+                self.stand_down(job).await;
+                if let Some(why) = self.taken(job) {
+                    return self.end(job, AgentEventKind::Answer, why).await;
+                }
+            }
             // The last turn's calls not answered yet: answer them, one at a time, keeping each.
             let calls = pending(job);
             if !calls.is_empty() {
@@ -455,11 +467,37 @@ impl Agent {
             }
             job.model_turns += 1;
             self.fit(job);
+            if !job.job_id.is_empty() {
+                self.link_notice(job);
+            }
             let reply = match self.model.turn(&self.system, &self.tools, &job.turns).await {
                 Ok(r) => r,
+                // A job can't fail for want of thinking: its asset holds, the node shows the problem, and the model
+                // is tried again until it answers or the job's time is up.
+                Err(why) if !job.job_id.is_empty() => {
+                    job.model_turns -= 1;
+                    if !thinking_down {
+                        thinking_down = true;
+                        tracing::warn!(conversation = %job.conversation_id, %why, "the model isn't answering");
+                        self.hold(job, "").await;
+                        let line = format!("{}: holding ({why})", c2_node::jobs::MODEL_DOWN);
+                        self.say(job, AgentEventKind::Note, line, "").await;
+                    }
+                    let end = tokio::time::Instant::now() + THINK_AGAIN;
+                    while tokio::time::Instant::now() < end && self.taken(job).is_none() {
+                        self.stand_down(job).await;
+                        tokio::time::sleep(LOOK_EVERY).await;
+                    }
+                    continue;
+                }
                 // Nothing from this turn joins the conversation; the ask can simply be made again.
                 Err(why) => return self.end(job, AgentEventKind::Failed, why).await,
             };
+            if thinking_down {
+                thinking_down = false;
+                let line = "My model is answering again".to_string();
+                self.say(job, AgentEventKind::Note, line, "").await;
+            }
             for note in &reply.notes {
                 self.say(job, AgentEventKind::Note, note.clone(), "").await;
             }
@@ -608,6 +646,9 @@ impl Agent {
         let mut meanwhile = Vec::new();
         let happened = loop {
             meanwhile.extend(self.stand_down(job).await);
+            if self.taken(job).is_some() {
+                break "A person has your vehicle now: the job stands down.".to_string();
+            }
             self.take_limits(job).await;
             if let Ok(w) = words.try_recv() {
                 break format!("The operator says: {w}");
@@ -666,6 +707,11 @@ impl Agent {
                 }
                 self.say(job, AgentEventKind::Question, q.clone(), "ask_operator")
                     .await;
+                // Cut off, no one can answer yet: the job's asset holds meanwhile.
+                if !job.job_id.is_empty() && self.cut_off().is_some() {
+                    self.hold(job, "cut off, a question waits for the link")
+                        .await;
+                }
                 q
             }
         };
@@ -896,47 +942,74 @@ impl Agent {
                 .encode_to_vec()
             })
             .collect();
-        let (proposal_id, until) = match &job.state {
+        let (mut proposal_id, mut until) = match &job.state {
             State::Deciding {
                 call_id: c,
                 proposal_id,
                 until_ms,
                 ..
             } if c == call_id => (proposal_id.clone(), *until_ms),
-            _ => {
-                static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let id = format!(
-                    "p-{}-{}",
-                    now_ms(),
-                    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            _ => (proposal_id_new(), now_ms() + DECIDE_WITHIN_MS),
+        };
+        let mut asked_before =
+            matches!(&job.state, State::Deciding { call_id: c, .. } if c == call_id);
+        // A job's asset's agent cut off from operators (NODE_AGENT_PLAN step 5): no one can decide, so a proposal
+        // already put is withdrawn, the asset holds, and it is put again, afresh, once the link is back.
+        let a_job = !job.job_id.is_empty();
+        let decision = loop {
+            if a_job && self.cut_off().is_some() {
+                if asked_before {
+                    let line = "Withdrawn: cut off from operators. Put again when the link is back";
+                    let e = self.proposal_event(
+                        job,
+                        tool,
+                        &proposal_id,
+                        AgentEventKind::Step,
+                        line.into(),
+                    );
+                    self.tell(e).await;
+                }
+                if let Some(why) = self.through_the_cut(job, call_id).await {
+                    return Decided::Not {
+                        step: String::new(),
+                        told: why,
+                    };
+                }
+                (proposal_id, until) = (proposal_id_new(), now_ms() + DECIDE_WITHIN_MS);
+                asked_before = false;
+            }
+            // Listen before asking, so a quick decision isn't missed.
+            let listening = self.link.expect_decision(&proposal_id);
+            if !asked_before {
+                let mut e = self.proposal_event(
+                    job,
+                    tool,
+                    &proposal_id,
+                    AgentEventKind::Proposal,
+                    summary.to_string(),
                 );
-                (id, now_ms() + DECIDE_WITHIN_MS)
+                e.changes = decoded(&changes);
+                self.tell(e).await;
+                asked_before = true;
+            }
+            let state = State::Deciding {
+                call_id: call_id.to_string(),
+                proposal_id: proposal_id.clone(),
+                text: summary.to_string(),
+                until_ms: until,
+                changes: changes.clone(),
+            };
+            self.set(job, state).await;
+            let within = Duration::from_millis((until - now_ms()).max(0) as u64);
+            let decided = self.link.decision(&proposal_id, listening, within);
+            if !a_job {
+                break decided.await;
+            }
+            tokio::select! {
+                d = decided => break d,
+                _ = self.until_cut_off() => continue,
             }
         };
-        // Listen before asking, so a quick decision isn't missed.
-        let listening = self.link.expect_decision(&proposal_id);
-        let asked_before = matches!(&job.state, State::Deciding { call_id: c, .. } if c == call_id);
-        if !asked_before {
-            let mut e = self.proposal_event(
-                job,
-                tool,
-                &proposal_id,
-                AgentEventKind::Proposal,
-                summary.to_string(),
-            );
-            e.changes = decoded(&changes);
-            self.tell(e).await;
-        }
-        let state = State::Deciding {
-            call_id: call_id.to_string(),
-            proposal_id: proposal_id.clone(),
-            text: summary.to_string(),
-            until_ms: until,
-            changes,
-        };
-        self.set(job, state).await;
-        let within = Duration::from_millis((until - now_ms()).max(0) as u64);
-        let decision = self.link.decision(&proposal_id, listening, within).await;
         let not = |step: &str, told: String| Decided::Not {
             step: step.to_string(),
             told,
@@ -998,41 +1071,197 @@ impl Agent {
         }
     }
 
+    /// Since when this asset's node has heard no operator node, if it hears none now.
+    fn cut_off(&self) -> Option<i64> {
+        self.link.picture.lock().expect("picture").cut_off_since
+    }
+
+    /// Returns once this node is cut off from operators.
+    async fn until_cut_off(&self) {
+        while self.cut_off().is_none() {
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
+    }
+
+    /// The asset a job handed to this node is for, as the job order names it.
+    fn job_asset(&self, job: &Job) -> Option<String> {
+        if job.job_id.is_empty() {
+            return None;
+        }
+        let p = self.link.picture.lock().expect("picture");
+        p.tasks.get(&job.job_id).map(|t| t.assignee_id.clone())
+    }
+
+    /// How the job ends once a person has its asset: "Stood down for GOLF-7: ops-2/browser ordered it to return to
+    /// base." None while the job still has it.
+    fn taken(&self, job: &Job) -> Option<String> {
+        let asset = self.job_asset(job)?;
+        let why = job.stood_down.get(&asset)?;
+        let name = self.link.picture.lock().expect("picture").name_of(&asset);
+        Some(format!("Stood down for {name}: {why}."))
+    }
+
+    /// Holds the job's asset where it is: the one change an asset's agent may always make under its job, cut off or
+    /// unable to think (NODE_AGENT_PLAN step 5). Not if a person has the asset, nor if it already holds for the job.
+    async fn hold(&self, job: &mut Job, why: &str) {
+        let Some(asset) = self.job_asset(job) else {
+            return;
+        };
+        if job.stood_down.contains_key(&asset) {
+            return;
+        }
+        let (holding, name) = {
+            let p = self.link.picture.lock().expect("picture");
+            let holding = p.tasks.values().any(|t| {
+                t.assignee_id == asset
+                    && t.parent_task_id == job.job_id
+                    && is_live(t)
+                    && t.spec.as_ref().is_some_and(c2_node::jobs::is_hold)
+            });
+            (holding, p.name_of(&asset))
+        };
+        if holding {
+            return;
+        }
+        let body = Body::CreateTask(CreateTask {
+            assignee_id: asset,
+            spec: Some(TaskSpec {
+                spec: Some(task_spec::Spec::Hold(Default::default())),
+            }),
+            parent_task_id: job.job_id.clone(),
+            ..Default::default()
+        });
+        let line = match self.link.request_for(body, &job.asker).await {
+            Ok(c2_node::pb::server_message::Body::Accepted(a)) => {
+                self.until_seen(std::slice::from_ref(&a.id)).await;
+                job.orders.push(a.id);
+                self.save(job);
+                match why {
+                    "" => format!("Holding {name}"),
+                    why => format!("Holding {name}: {why}"),
+                }
+            }
+            Ok(_) => format!("Couldn't hold {name}"),
+            Err(e) => format!("Couldn't hold {name}: {e}"),
+        };
+        self.say(job, AgentEventKind::Step, line, "").await;
+    }
+
+    /// Cut off with a change that needs a person: the job's asset holds, and the job waits for the link, standing
+    /// down meanwhile if a person takes the asset over. What the model is told if it stood down.
+    async fn through_the_cut(&self, job: &mut Job, call_id: &str) -> Option<String> {
+        self.hold(job, "cut off, a change waits for the link").await;
+        let wait = {
+            let p = self.link.picture.lock().expect("picture");
+            wait::begin(&p, &serde_json::json!({"until": "link", "minutes": 1440.0}))
+        };
+        if let Ok(wait) = wait {
+            let state = State::Waiting {
+                call_id: call_id.to_string(),
+                wait,
+            };
+            self.set(job, state).await;
+        }
+        loop {
+            self.stand_down(job).await;
+            if self.taken(job).is_some() {
+                return Some("Nothing was done: a person has your vehicle now.".into());
+            }
+            if self.cut_off().is_none() {
+                break;
+            }
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
+        let line = "The link to operators is back".to_string();
+        self.say(job, AgentEventKind::Step, line, "").await;
+        None
+    }
+
+    /// Tells the model, with its next turn, when its node is cut off from operators or the link is back, once each.
+    fn link_notice(&self, job: &mut Job) {
+        let now = self.cut_off();
+        if now == job.told_cut_off {
+            return;
+        }
+        let line = match now {
+            Some(since) => {
+                let what = match AgentMode::try_from(self.mode_of(job)) {
+                    Ok(AgentMode::Own) => "Carry on within the job's limits",
+                    _ => "Every change waits for the link, and your vehicle holds meanwhile",
+                };
+                format!(
+                    "Cut off from operators since {} UTC: no one can approve a change or answer a question until \
+                     the link is back. {what}.",
+                    clock(since)
+                )
+            }
+            None => "The link to operators is back.".to_string(),
+        };
+        job.told_cut_off = now;
+        if let Some(t) = job.turns.last_mut().filter(|t| t.role == Role::User) {
+            t.blocks.push(Block::Text(line));
+        }
+    }
+
     /// People win: for each of this job's orders a person has stopped or replaced, the job stands
     /// down for that asset and says so, once. What the model should be told.
     async fn stand_down(&self, job: &mut Job) -> Vec<String> {
         let found: Vec<(String, String, String)> = {
             let p = self.link.picture.lock().expect("picture");
-            p.tasks
-                .values()
-                .filter(|t| {
-                    job.orders.contains(&t.task_id) || job.orders.contains(&t.parent_task_id)
+            // A job's asset given an order by a person, any order of theirs since the job: the job stands down for
+            // it (NODE_AGENT_PLAN step 5), whether or not the job had it doing anything.
+            let ordered = p.tasks.get(&job.job_id).and_then(|j| {
+                let since = crate::picture::created(j);
+                let t = p
+                    .tasks
+                    .values()
+                    .filter(|t| t.assignee_id == j.assignee_id && t.parent_task_id != j.task_id)
+                    .filter(|t| !c2_node::jobs::is_job(t) && crate::picture::created(t) > since)
+                    .min_by_key(|t| crate::picture::created(t))?;
+                let by = t.history.first().map(|h| h.by.clone()).unwrap_or_default();
+                (!by.is_empty() && !is_agents(&by)).then(|| {
+                    (
+                        j.assignee_id.clone(),
+                        p.name_of(&j.assignee_id),
+                        format!("{by} ordered it to {}", lowered(spec_text(&p, t))),
+                    )
                 })
-                .filter(|t| !job.stood_down.contains_key(&t.assignee_id))
-                .filter_map(|t| {
-                    let taken = wait::stopped_by(t)
-                        .filter(|by| !is_agents(by))
-                        .map(|by| format!("stopped by {by}"))
-                        .or_else(|| {
-                            (t.status() == c2_node::pb::TaskStatus::Replaced)
-                                .then(|| wait::replaced_by(&p, t))
-                                .flatten()
+            });
+            ordered
+                .into_iter()
+                .chain(
+                    p.tasks
+                        .values()
+                        .filter(|t| {
+                            job.orders.contains(&t.task_id)
+                                || job.orders.contains(&t.parent_task_id)
+                        })
+                        .filter(|t| !job.stood_down.contains_key(&t.assignee_id))
+                        .filter_map(|t| {
+                            let taken = wait::stopped_by(t)
                                 .filter(|by| !is_agents(by))
-                                .map(|by| format!("replaced by an order from {by}"))
-                        })?;
-                    // "Search AO" reads "its search AO": only the order's own word is lowered.
-                    let spec = spec_text(&p, t);
-                    let mut chars = spec.chars();
-                    let what = match chars.next() {
-                        Some(c) => c.to_lowercase().chain(chars).collect(),
-                        None => spec,
-                    };
-                    Some((
-                        t.assignee_id.clone(),
-                        p.name_of(&t.assignee_id),
-                        format!("its {what} was {taken}"),
-                    ))
-                })
+                                .map(|by| format!("stopped by {by}"))
+                                .or_else(|| {
+                                    (t.status() == c2_node::pb::TaskStatus::Replaced)
+                                        .then(|| wait::replaced_by(&p, t))
+                                        .flatten()
+                                        .filter(|by| !is_agents(by))
+                                        .map(|by| format!("replaced by an order from {by}"))
+                                })?;
+                            // "Search AO" reads "its search AO": only the order's own word is lowered.
+                            let spec = spec_text(&p, t);
+                            let mut chars = spec.chars();
+                            let what = match chars.next() {
+                                Some(c) => c.to_lowercase().chain(chars).collect(),
+                                None => spec,
+                            };
+                            Some((
+                                t.assignee_id.clone(),
+                                p.name_of(&t.assignee_id),
+                                format!("its {what} was {taken}"),
+                            ))
+                        }),
+                )
                 .collect()
         };
         let mut told = Vec::new();
@@ -1334,6 +1563,31 @@ fn mode_name(mode: i32) -> &'static str {
         Ok(AgentMode::Each) => "ask before each change",
         Ok(AgentMode::Own) => "orders on its own, within the limits",
         _ => "approve the plan",
+    }
+}
+
+/// A new proposal's id, unique in this run.
+fn proposal_id_new() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "p-{}-{}",
+        now_ms(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+/// A time of day in UTC, "14:02".
+fn clock(ms: i64) -> String {
+    let minutes = ms.div_euclid(60_000).rem_euclid(1440);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// An order's words as they read inside a sentence: "Search AO" reads "search AO", only its own word lowered.
+fn lowered(spec: String) -> String {
+    let mut chars = spec.chars();
+    match chars.next() {
+        Some(c) => c.to_lowercase().chain(chars).collect(),
+        None => spec,
     }
 }
 

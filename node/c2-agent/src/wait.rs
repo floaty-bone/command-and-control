@@ -19,9 +19,9 @@ const MAX_MINUTES: f64 = 24.0 * 60.0;
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "wait_for",
-        description: "Sleep until something happens, then carry on: an order ends (an asset's, a team's or one by its number), a track enters a zone (a named track, or any or any hostile track), an asset has a new problem, an asset's power falls below a percentage, or a time passes. Costs nothing while asleep. Use it to carry an outcome through: give the order, wait for it to end, then do the next thing. Every wait ends after `minutes` at most (default 60), saying so.",
+        description: "Sleep until something happens, then carry on: an order ends (an asset's, a team's or one by its number), a track enters a zone (a named track, or any or any hostile track), an asset has a new problem, an asset's power falls below a percentage, a time passes, or the link to operators is back after being cut off. Costs nothing while asleep. Use it to carry an outcome through: give the order, wait for it to end, then do the next thing. Every wait ends after `minutes` at most (default 60), saying so.",
         schema: json!({"type": "object", "properties": {
-            "until": {"type": "string", "enum": ["order_ends", "track_in_zone", "problem", "power_below", "time"]},
+            "until": {"type": "string", "enum": ["order_ends", "track_in_zone", "problem", "power_below", "time", "link"]},
             "of": {"type": "string", "description": "The asset, team or order (order_ends); the track, or \"any\" or \"hostile\" (track_in_zone); the asset (problem, power_below)."},
             "zone": {"type": "string", "description": "For track_in_zone."},
             "percent": {"type": "number", "description": "For power_below."},
@@ -156,6 +156,7 @@ pub fn begin(p: &Picture, input: &Value) -> Result<Wait, String> {
             }
         }
         "time" => w.text = format!("{minutes:.0} min to pass"),
+        "link" => w.text = "the link to operators".into(),
         other => return Err(format!("Can't wait for {other:?}")),
     }
     Ok(w)
@@ -181,6 +182,10 @@ pub fn check(p: &Picture, w: &Wait, now: i64) -> Option<String> {
                 Some(format!("The order ended. {}.", each.join("; ")))
             }
         }
+        "link" => p
+            .cut_off_since
+            .is_none()
+            .then(|| "The link to operators is up.".to_string()),
         "track_in_zone" => inside(p, w)
             .into_iter()
             .find(|(id, _)| !w.before.contains(id))

@@ -77,7 +77,8 @@ pub fn specs() -> Vec<ToolSpec> {
                 "area": s("The zone its orders stay in."),
                 "for_minutes": {"type": "number", "description": "How long the job runs."},
                 "max_orders": {"type": "integer", "description": "The most orders it may give."},
-                "on_its_own": {"type": "boolean", "description": "Its agent orders within the limits without asking; otherwise it asks the operator each time."}
+                "on_its_own": {"type": "boolean", "description": "Its agent orders within the limits without asking; otherwise it asks the operator each time."},
+                "hold_at_end": {"type": "boolean", "description": "When its time is up the asset holds where it is; otherwise it returns to base."}
             }, "required": ["to", "intent"]}),
         },
         ToolSpec {
@@ -654,6 +655,7 @@ fn give_job(p: &Picture, input: &Value) -> Result<Action, String> {
     let until_ms = minutes.map_or(0, |m| now_ms() + (m * 60_000.0) as i64);
     let max_orders = input["max_orders"].as_u64().unwrap_or(0) as u32;
     let on_its_own = input["on_its_own"].as_bool().unwrap_or(false);
+    let hold_at_end = input["hold_at_end"].as_bool().unwrap_or(false);
     let job = c2_node::pb::Job {
         intent: intent.to_string(),
         asset_ids: vec![who.entity_id.clone()],
@@ -661,6 +663,7 @@ fn give_job(p: &Picture, input: &Value) -> Result<Action, String> {
         max_orders,
         until_ms,
         on_its_own,
+        hold_at_end,
     };
     let order = CreateTask {
         assignee_id: who.entity_id.clone(),
@@ -679,6 +682,14 @@ fn give_job(p: &Picture, input: &Value) -> Result<Action, String> {
     }
     if let Some(m) = minutes {
         bounds.push(format!("for {m:.0} min"));
+        bounds.push(
+            if hold_at_end {
+                "then hold"
+            } else {
+                "then home"
+            }
+            .into(),
+        );
     }
     bounds.push(
         if on_its_own {

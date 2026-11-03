@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { timeText } from '../data/when'
 import type { Asset } from '../data/assets'
+import { unseenCutOff } from '../lib/seenReports'
 import { isActive, isScheduled, leftText, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
 import type { TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
@@ -64,11 +65,20 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
 
   const callsign = (t: Task) => assets.find((a) => a.id === t.assetId)?.callsign ?? '—'
   const teamName = (o: TeamOrder) => teams.find((t) => t.id === o.teamId)?.name ?? 'Team'
-  // A running job says what its agent last reported.
-  const status = (t: Task) => (t.error ? t.error.message : t.spec.type === 'job' && isActive(t) && t.note ? t.note : statusLabel(t))
+  // A job with reports from while its node was cut off says so until they are opened; a running one says what its
+  // agent last reported.
+  const status = (t: Task) => {
+    const missed = t.spec.type === 'job' ? unseenCutOff(t) : 0
+    if (missed) return `Cut off: ${missed}`
+    return t.error ? t.error.message : t.spec.type === 'job' && isActive(t) && t.note ? t.note : statusLabel(t)
+  }
   // An order for later says when it starts, as a time: the countdown is the next column's.
   const statusOf = (r: Row) =>
     later(r) ? `Starts ${timeText(startAt(r), time)}` : 'task' in r ? status(r.task) : (r.order.why ?? TASK_STATUS_LABEL[r.order.status])
+  const missedTitle = (r: Row) => {
+    const n = 'task' in r && r.task.spec.type === 'job' ? unseenCutOff(r.task) : 0
+    return n ? `${n} reported while cut off, not yet opened` : undefined
+  }
   const stateOf = (r: Row) => ('task' in r ? r.task.status : r.order.status)
   const nameOf = (r: Row) => ('task' in r ? r.task.name : r.order.shares[0].name)
   const whoOfRow = (r: Row) => whoOf('task' in r ? r.task.by : r.order.by)
@@ -96,7 +106,9 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
         return (
           <>
             <span className={`dot dot--${DOT[stateOf(r)]}`} />
-            <span className={tone ? `table__${tone}` : undefined}>{statusOf(r)}</span>
+            <span className={tone ? `table__${tone}` : undefined} title={missedTitle(r)}>
+              {statusOf(r)}
+            </span>
           </>
         )
       },

@@ -28,7 +28,7 @@ export type TaskSpec =
   // A team member's share sweeps strip `lane` (0 at the south) of `lanes` equal ones.
   | { type: 'search'; zoneId: string; zoneName: string; lane?: number; lanes?: number }
   // For the asset's own agent (NODE_AGENT_PLAN step 4): what is wanted and its limits; the agent gives the orders.
-  | { type: 'job'; intent: string; assetIds: string[]; areaId: string; maxOrders: number; untilMs: number; onItsOwn: boolean }
+  | { type: 'job'; intent: string; assetIds: string[]; areaId: string; maxOrders: number; untilMs: number; onItsOwn: boolean; holdAtEnd: boolean }
 
 export type TaskType = TaskSpec['type']
 
@@ -223,6 +223,8 @@ export interface TaskLogEntry {
   status?: TaskStatus
   /** Why: a refusal's or failure's reason, or what replaced it. */
   detail?: string
+  /** A report written while its node heard no operator node (NODE_AGENT_PLAN step 5). */
+  cutOff?: boolean
 }
 
 /** Who someone is, for people: a TAK user by the name after the colon, a rule as Rule, anyone else by their node. */

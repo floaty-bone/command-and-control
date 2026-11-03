@@ -22,7 +22,8 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.job-form__mode {
+.job-form__mode,
+.job-form__end {
   flex: none;
   width: auto;
 }

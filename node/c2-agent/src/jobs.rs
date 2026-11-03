@@ -52,6 +52,10 @@ pub struct Job {
     /// orders are the job's children.
     #[serde(default)]
     pub job_id: String,
+    /// The cut-off from operators the model was last told of, by when it began; none while the link is up
+    /// (NODE_AGENT_PLAN step 5).
+    #[serde(default)]
+    pub told_cut_off: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

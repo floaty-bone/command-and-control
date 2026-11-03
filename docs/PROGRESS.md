@@ -116,6 +116,14 @@ Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.m
 
 ## Item 10 — An agent with any node (planned)
 
+**Step 5 done (2026-11-03): through the link loss.** Cut off from every operator node, an asset's agent carries a job
+on within its limits *On its own*, or holds its asset and waits *Asking each* (a proposal out is withdrawn and put
+again once the link is back); a person's order to the asset stands the job down and ends it saying so; reports
+written cut off are marked, reach the operator's node with the job, and the agent's words follow in order once the
+link is back; the Tasks row says "Cut off: N" until the job is opened. At its end time the asset's own node sends it
+home, or holds it, as the job said ("Then home" / "Then hold"). A model that stops answering holds the asset and
+shows a caution on it. `npm run sim:cutoff` checks it on a test mesh of its own. Next is step 6, a team's lead.
+
 *Fixed 2026-11-03: the mesh froze a few seconds after `npm run dev` started.* Two new nodes with empty databases
 (asset-2 and asset-3, step 3) asked every peer for the whole picture at once. Each node took peers' messages from
 Zenoh's default subscriber channel, which holds 256 and then blocks Zenoh's own receive thread; with a SQLite write
@@ -138,7 +146,7 @@ supervised and stopped by it, not by a separate script. Every step is designed i
 | 2 | Every node's agent seen on the mesh: which nodes have one, its model, its authority from its card, what it is doing; the agent panel can talk to any node's agent the operator may reach | ✅ | `8c43d76` |
 | 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | ✅ | `063a506` |
 | 4 | Jobs handed down: the operator (or the operator's agent) gives an asset's agent a job with its limits; the job and limits travel with it, so the asset's agent holds them even with no operator to ask | ✅ | `a74e28f` |
-| 5 | Through the link loss: cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports what it did when the link comes back; a node without an agent waits as today | | |
+| 5 | Through the link loss: cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports what it did when the link comes back; a node without an agent waits as today | ✅ | (this commit) |
 | 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | | |
 
 ---

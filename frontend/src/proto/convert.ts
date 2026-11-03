@@ -724,8 +724,8 @@ export function specToProto(spec: TaskSpec): MessageInitShape<typeof TaskSpecSch
     case 'search':
       return { case: 'search', value: { zoneId: spec.zoneId, zoneName: spec.zoneName, lane: spec.lane ?? 0, lanes: spec.lanes ?? 0 } }
     case 'job': {
-      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn } = spec
-      return { case: 'job', value: { intent, assetIds, areaId, maxOrders, untilMs: BigInt(Math.round(untilMs)), onItsOwn } }
+      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn, holdAtEnd } = spec
+      return { case: 'job', value: { intent, assetIds, areaId, maxOrders, untilMs: BigInt(Math.round(untilMs)), onItsOwn, holdAtEnd } }
     }
   }
 }
@@ -750,8 +750,8 @@ export function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
     case 'returnToBase':
       return { type: 'returnToBase' }
     case 'job': {
-      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn } = spec.value
-      return { type: 'job', intent, assetIds, areaId, maxOrders, untilMs: Number(untilMs), onItsOwn }
+      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn, holdAtEnd } = spec.value
+      return { type: 'job', intent, assetIds, areaId, maxOrders, untilMs: Number(untilMs), onItsOwn, holdAtEnd }
     }
     default:
       return { type: 'hold' }
@@ -805,6 +805,7 @@ export function protoToTask(p: PbTask): Task {
         entry.status = e.status === PbTaskStatus.DONE_NOT_OK ? (error?.code ?? 'failed') : STATUS.from(e.status, 'created')
       }
       if (e.detail) entry.detail = e.detail
+      if (e.cutOff) entry.cutOff = true
       return entry
     })
     const given = task.history.find((e) => e.kind === 'created' || e.kind === 'held')

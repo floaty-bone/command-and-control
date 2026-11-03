@@ -16,6 +16,28 @@ pub struct Picture {
     pub alerts: HashMap<String, Alert>,
     /// The node the agent serves, as it said on welcome: its own assets are published from there.
     pub home: String,
+    /// The other nodes as last heard: (role, up), by node id.
+    pub peers: HashMap<String, (String, bool)>,
+    /// An asset's node hearing no operator node is cut off, since then (NODE_AGENT_PLAN step 5). An operator's
+    /// node never is.
+    pub cut_off_since: Option<i64>,
+}
+
+impl Picture {
+    /// Takes up a peer's coming or going: an asset's node with no operator node up is cut off.
+    pub fn peer(&mut self, node_id: &str, role: &str, up: bool, asset_node: bool) {
+        self.peers
+            .insert(node_id.to_string(), (role.to_string(), up));
+        let heard = self
+            .peers
+            .values()
+            .any(|(role, up)| *up && role == "operator");
+        self.cut_off_since = match (asset_node && !heard, self.cut_off_since) {
+            (false, _) => None,
+            (true, Some(since)) => Some(since),
+            (true, None) => Some(now_ms()),
+        };
+    }
 }
 
 pub fn now_ms() -> i64 {

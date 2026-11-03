@@ -24,9 +24,19 @@ pub fn is_job(t: &Task) -> bool {
     of(t).is_some()
 }
 
+/// What an asset's agent says when its model has stopped answering (NODE_AGENT_PLAN step 5): its node raises it
+/// as a problem on the asset until the agent says anything else.
+pub const MODEL_DOWN: &str = "My model is not answering";
+
+/// A Hold: the one change an agent may always make for its job's asset, whatever the count, so that cut off or
+/// unable to think it can stop where it is (NODE_AGENT_PLAN step 5).
+pub fn is_hold(spec: &TaskSpec) -> bool {
+    matches!(spec.spec, Some(task_spec::Spec::Hold(_)))
+}
+
 /// Why an order can't be given under `job`, if it can't: for an asset the job doesn't name, past its count or
-/// its time, or aimed outside its area. `given` is how many orders the job has given; `area` its zone and `aimed`
-/// the track or zone the order names, as the node holds them.
+/// its time, or aimed outside its area. `given` is how many orders the job has given, its holds left out; `area`
+/// its zone and `aimed` the track or zone the order names, as the node holds them. A Hold isn't counted.
 pub fn check(
     job: &Job,
     given: u32,
@@ -45,7 +55,7 @@ pub fn check(
     if !job.asset_ids.iter().any(|a| a == assignee) {
         return Err("Not an asset the job may order".into());
     }
-    if job.max_orders > 0 && given >= job.max_orders {
+    if job.max_orders > 0 && given >= job.max_orders && !is_hold(spec) {
         return Err(format!("The job's {} orders are given", job.max_orders));
     }
     if job.until_ms > 0 && now_ms >= job.until_ms {
@@ -107,8 +117,9 @@ mod tests {
             check(&j, 0, "a1", &hold, None, None, 0).unwrap_err(),
             "Not an asset the job may order"
         );
+        let rtb = spec(task_spec::Spec::ReturnToBase(Default::default()));
         assert_eq!(
-            check(&j, 2, "h7", &hold, None, None, 0).unwrap_err(),
+            check(&j, 2, "h7", &rtb, None, None, 0).unwrap_err(),
             "The job's 2 orders are given"
         );
         assert_eq!(
@@ -132,6 +143,7 @@ mod tests {
             check(&j, 0, "h7", &to(31.1), Some(&area), None, 0).unwrap_err(),
             "Outside the job's area"
         );
+        assert_eq!(check(&j, 2, "h7", &hold, None, None, 0), Ok(()));
         let nested = spec(task_spec::Spec::Job(job()));
         assert!(check(&j, 0, "h7", &nested, None, None, 0).is_err());
     }

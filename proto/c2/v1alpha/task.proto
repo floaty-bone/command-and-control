@@ -56,6 +56,8 @@ message TaskLogEntry {
   TaskStatus status = 4;
   // Why: a refusal's or failure's reason, or what replaced it.
   string detail = 5;
+  // A report written while its node heard no operator node: the operator sees it only once the link is back.
+  bool cut_off = 6;
 }
 
 enum TaskLogKind {
@@ -150,6 +152,8 @@ message Job {
   int64 until_ms = 5;
   // Orders within the limits on its own; otherwise each is put to the giver first.
   bool on_its_own = 6;
+  // When its time runs out the asset holds where it is; otherwise it returns to base.
+  bool hold_at_end = 7;
 }
 
 // The order types, for an asset's catalog: the only orders it can be given.

@@ -35,6 +35,7 @@ fn log(task: &mut Task, kind: TaskLogKind, stamp: &Stamp, detail: impl Into<Stri
         time: Some(stamp.at.clone()),
         status,
         detail: detail.into(),
+        cut_off: false,
     });
     if task.history.len() > HISTORY_KEPT {
         task.history.remove(1);
@@ -665,6 +666,22 @@ impl Tasks {
             log(&mut task, TaskLogKind::Report, stamp, note);
         }
         Ok(vec![self.insert(task, false)])
+    }
+
+    /// Marks the reports `stamp` wrote on the order as written while its node heard no operator node
+    /// (NODE_AGENT_PLAN step 5). The order as it now stands, if one was marked.
+    pub fn mark_cut_off(&mut self, id: &str, stamp: &Stamp) -> Option<Task> {
+        let task = self.by_id.get_mut(id)?;
+        let mut marked = false;
+        for e in task
+            .history
+            .iter_mut()
+            .filter(|e| e.kind() == TaskLogKind::Report && e.time.as_ref() == Some(&stamp.at))
+        {
+            e.cut_off = true;
+            marked = true;
+        }
+        marked.then(|| task.clone())
     }
 
     /// A task as the node that owns it reports it. Taken if it is new or its version is

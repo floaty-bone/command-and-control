@@ -362,7 +362,7 @@ AO, the Tasks row shows the job with its child, reports reach the inspector, and
 the same on DELTA-4 is absent from its menu; an order outside the limits sent by hand as GOLF-7's agent is refused
 by asset-2.
 
-### Step 5 — Through the link loss
+### Step 5 — Through the link loss ✅
 
 Cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports
 what it did when the link comes back. A node without an agent waits as today.
@@ -400,6 +400,45 @@ off, sees from asset-2's side that the agent keeps ordering within the limits an
 ops-1 has every report in order. Then the same in *Ask each*: GOLF-7 holds and waits. Then a person's order on
 asset-2's side during the cut: the agent stands down. In the browser: the row's "Reported while cut off" count and
 the inspector's reports after a heal.
+
+*As built (2026-11-03):* as designed, with these differences. **Cut off** is an asset's node hearing no operator
+node (`operators_heard`, from peers' presence); the agent keeps the same from the peer events it is sent
+(`Picture::cut_off_since`). The model is told in a line added to its next turn, not in the system prompt, which stays
+cached: "Cut off from operators since 14:02 UTC: … Carry on within the job's limits" (or, asking each, "Every change
+waits for the link, and your vehicle holds meanwhile"), and "The link to operators is back." `wait_for` gains
+`until: link`; the asset prompt gains a line on it (its fingerprint changed with it). **Holding:** a Hold is never
+counted against a job's orders (`jobs::is_hold`), so the agent can always stop its asset; it holds (one Hold child, not
+repeated) when, asking each, a change needs a person and none can be reached, when it asks a question cut off, and
+when its model stops answering. A proposal out when the link drops is withdrawn ("Withdrawn: cut off from
+operators…") and put again as a new proposal once the link is back. **Standing down:** a person's order to the job's
+asset given after the job, of any kind and from anywhere (not the agent, a rule's included), stands the job down
+whether or not the job had given it anything; the job ends done, "Stood down for GOLF-7: asset-c/local ordered it to
+return to base." **Reports:** a report the asset's node writes while cut off is marked (`TaskLogEntry.cut_off`). What
+the agent says to an operator of a node out of reach is kept (up to 500 a node) and sent in order once that node is
+heard and this node's link to it isn't cut (`mesh.rs`, `reachable`: a node hears a peer again a moment before it
+learns its own cut is lifted, and the first try lost everything sent then). The browser's Tasks row reads "Cut off: N"
+(the column is too narrow for "Reported while cut off: N", which is its tooltip) until the job is opened in the
+inspector (remembered per browser, `seenReports.ts`); its history tags those reports "cut off", the job's last word
+included. **The end:** `Job.hold_at_end` (the form's "Then home" / "Then hold", on the mode's row, shown when
+the job has minutes; `give_job`'s `hold_at_end`); when the job's time ends on the asset's node (`timed_out`), the node itself gives
+the asset Return to base, or Hold, filed as "asset-2/node", link or no link. **Model not answering:** the job doesn't
+fail; the asset holds, the agent notes "My model is not answering: holding (…)" and tries again every 30 s, and any
+node holding the job shows a caution on the asset ("Agent: Model not answering: holding") until the agent says
+anything else (`Store::set_thinking_down`, from the jobs' notes).
+
+*Verified:* node tests (`jobs::check`: a hold past the count; a mesh test: a job given at ops-1, the link cut, holds
+past the count, a note written cut off and marked, the model-down caution raised and cleared, healed and the marked
+report at ops-1 and the agent's words relayed, then the job's end time sending GOLF-7 home by asset-2's node).
+`npm run sim:cutoff`, a test mesh of its own (ops-c 7180, asset-c 7181, a scripted agent with `--qualify`): On its
+own, 50 s cut off, the agent gave 3 orders and wrote 6 reports marked cut off, and after the heal ops-c had all 8
+reports in order and heard what was said, in order; Ask each, the proposal withdrawn, GOLF-7 held, put again after
+the heal, approved and orbiting; a person's order on asset-c during the cut stood the job down, the same at ops-c
+after the heal. In headless Chrome on that mesh (`--keep`): the Tasks rows read
+"Cut off: 1" and "Cut off: 4"; opening the Ask-each job showed its history with "Withdrawn: cut off from operators…
+· cut off · asset-c · agent", and its row went back to its status; GOLF-7's job form showed Anywhere · 30 min ·
+orders, then On its own · Then home, then Cancel and Give. The first look had the end choice on the limits row,
+squeezing the zone over the minutes, and the row text cut to "Reporte…": both fixed as above. `check:picture` and `check:when` pass;
+`check:schema` fails only on `home` and `movingRuntimeS`, as before.
 
 ### Step 6 — A team's lead
 

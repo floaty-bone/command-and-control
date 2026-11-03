@@ -1948,13 +1948,16 @@ async fn a_job_goes_to_the_assets_agent_which_works_within_it() {
     };
     assert!(eventually(6, executing).await);
 
-    // Its orders are its children, held to its limits: one order, then no more.
+    // Its orders are its children, held to its limits: one order, then no more (a hold is never counted).
     let child = |asset: &str| {
-        let Body::CreateTask(mut c) = hold_for(asset) else {
-            unreachable!()
-        };
-        c.parent_task_id = id.clone();
-        Body::CreateTask(c)
+        Body::CreateTask(CreateTask {
+            assignee_id: asset.into(),
+            spec: Some(TaskSpec {
+                spec: Some(task_spec::Spec::ReturnToBase(Default::default())),
+            }),
+            parent_task_id: id.clone(),
+            ..Default::default()
+        })
     };
     let change = |body| a.agent_change("asset-2/agent", "ops-1/browser", body);
     let first = change(child("golf-7")).await.unwrap().0;
@@ -2009,4 +2012,170 @@ async fn a_job_goes_to_the_assets_agent_which_works_within_it() {
         task(&a, &first).await.unwrap().cancel_requested
             || c2_node::tasks::is_terminal(task(&a, &first).await.unwrap().status())
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_carries_on_through_a_cut_and_what_it_said_comes_back() {
+    use c2_node::pb::{AgentAuthority, AgentEvent, AgentEventKind, AgentReport, Hello};
+    let (a, _ma) = node("asset-2", "asset", 17677, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17678, &[17677]).await;
+    c2_node::node::spawn_delivery(a.clone());
+    c2_node::node::spawn_delivery(b.clone());
+    assert!(
+        eventually(6, async || peer_up(&b, "asset-2").await
+            && peer_up(&a, "ops-1").await)
+        .await
+    );
+    let seen = async || {
+        a.apply(Workload, "asset-2/sim", publish(asset("golf-7", "GOLF-7")))
+            .await
+            .unwrap();
+        get(&b, "golf-7").await.is_some()
+    };
+    assert!(eventually(10, seen).await);
+    let hello = Hello {
+        role: c2_node::pb::ClientRole::Agent as i32,
+        name: "agent".into(),
+        model: "script".into(),
+        authority: AgentAuthority::Act as i32,
+        ..Default::default()
+    };
+    a.seat_agent("asset-2/agent", &hello).unwrap();
+
+    // A job of one order that ends in 20 s.
+    let until = Node::now_ms() + 20_000;
+    let mut job = job_for("golf-7", 1);
+    if let Some(TaskSpec {
+        spec: Some(task_spec::Spec::Job(j)),
+    }) = job.spec.as_mut()
+    {
+        j.until_ms = until;
+    }
+    job.complete_before = Some(c2_node::tasks::timestamp(until));
+    let mut id = None;
+    for _ in 0..30 {
+        id = b
+            .order(Operator, "ops-1/browser", job.clone())
+            .await
+            .ok()
+            .map(|(id, _)| id);
+        if id.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let id = id.expect("the job was taken");
+    let executing = async || {
+        task(&a, &id)
+            .await
+            .is_some_and(|t| t.status() == TaskStatus::Executing)
+    };
+    assert!(eventually(6, executing).await);
+
+    // Cut off: the asset's node hears no operator.
+    let cut = LinkImpairment {
+        cut: true,
+        ..Default::default()
+    };
+    b.apply(Operator, "ops-1/browser", set_link(cut))
+        .await
+        .unwrap();
+    assert!(eventually(10, async || !peer_up(&a, "ops-1").await).await);
+
+    // A hold is always the agent's to give under its job, past its count.
+    let child = |spec: task_spec::Spec| {
+        Body::CreateTask(CreateTask {
+            assignee_id: "golf-7".into(),
+            spec: Some(TaskSpec { spec: Some(spec) }),
+            parent_task_id: id.clone(),
+            ..Default::default()
+        })
+    };
+    let change = |body| a.agent_change("asset-2/agent", "ops-1/browser", body);
+    change(child(task_spec::Spec::ReturnToBase(Default::default())))
+        .await
+        .unwrap();
+    change(child(task_spec::Spec::Hold(Hold {}))).await.unwrap();
+    change(child(task_spec::Spec::Hold(Hold {}))).await.unwrap();
+
+    // What it says meanwhile is the job's report, marked as said cut off.
+    let say = async |text: &str| {
+        let e = AgentEvent {
+            conversation_id: id.clone(),
+            asker: "ops-1/browser".into(),
+            kind: AgentEventKind::Note as i32,
+            text: text.into(),
+            ..Default::default()
+        };
+        let r = AgentReport {
+            event: Some(e),
+            jobs: None,
+        };
+        a.agent_report("asset-2/agent", r).await.unwrap();
+    };
+    say("Holding over AO").await;
+    let marked = |t: &Task, text: &str| {
+        t.history
+            .iter()
+            .any(|h| h.kind() == TaskLogKind::Report && h.detail == text && h.cut_off)
+    };
+    assert!(marked(&task(&a, &id).await.unwrap(), "Holding over AO"));
+
+    // Its model not answering is a problem on the asset, until it says anything else.
+    let problem = async || {
+        let st = a.state.lock().await;
+        st.store
+            .snapshot()
+            .into_iter()
+            .find(|e| e.entity_id == "golf-7")
+            .and_then(|e| e.problems)
+            .is_some_and(|p| p.problems.iter().any(|p| p.id == "agent"))
+    };
+    say(&format!("{}: holding", c2_node::jobs::MODEL_DOWN)).await;
+    assert!(eventually(6, problem).await);
+    say("My model is answering again").await;
+    assert!(eventually(6, async || !problem().await).await);
+
+    // Healed: the reports reach the giver's node marked, and what the agent said comes in order.
+    let mut on_b = b.events.subscribe();
+    b.apply(
+        Operator,
+        "ops-1/browser",
+        set_link(LinkImpairment::default()),
+    )
+    .await
+    .unwrap();
+    let relayed = next_event(&mut on_b, 15, |e| match e {
+        Event::AgentEvent(e) if e.text == "Holding over AO" => Some(e.node_id.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        relayed.as_deref(),
+        Some("asset-2"),
+        "what it said while cut off came back"
+    );
+    let reported = async || {
+        task(&b, &id)
+            .await
+            .is_some_and(|t| marked(&t, "Holding over AO"))
+    };
+    assert!(eventually(10, reported).await);
+
+    // Its time up, the job ends on the asset's node and the asset goes home.
+    let home = async || {
+        let st = a.state.lock().await;
+        st.tasks.all().into_iter().any(|t| {
+            t.assignee_id == "golf-7"
+                && matches!(
+                    t.spec.as_ref().and_then(|s| s.spec.as_ref()),
+                    Some(task_spec::Spec::ReturnToBase(_))
+                )
+                && t.provenance
+                    .as_ref()
+                    .is_some_and(|p| p.integration_name == "asset-2/node")
+        })
+    };
+    assert!(eventually(30, home).await, "sent home at the job's end");
+    assert_eq!(task(&a, &id).await.unwrap().status(), TaskStatus::DoneOk);
 }

@@ -991,7 +991,10 @@ impl Node {
             .tasks
             .all()
             .iter()
-            .filter(|t| t.parent_task_id == parent.task_id)
+            .filter(|t| {
+                t.parent_task_id == parent.task_id
+                    && !t.spec.as_ref().is_some_and(crate::jobs::is_hold)
+            })
             .count() as u32;
         let area = (!job.area_id.is_empty())
             .then(|| st.store.get(&job.area_id))
@@ -1062,7 +1065,17 @@ impl Node {
             by: owner_key(&self.node_id, "agent"),
             at: st.clock.now(),
         };
-        if let Ok(changes) = st.tasks.update(task, &stamp) {
+        let cut_off = self.is_asset_node() && !operators_heard(&st);
+        if let Ok(mut changes) = st.tasks.update(task, &stamp) {
+            // Said with no operator to hear it: marked, so the operator can tell what they missed.
+            if cut_off && let Some(marked) = st.tasks.mark_cut_off(&job.task_id, &stamp) {
+                for c in changes
+                    .iter_mut()
+                    .filter(|c| c.task.task_id == marked.task_id)
+                {
+                    c.task = marked.clone();
+                }
+            }
             st.share_tasks(changes.iter().map(|c| &c.task));
             let events = changes.into_iter().map(Event::Task).collect();
             self.announce(&mut st, Outcome::new("", events));
@@ -1075,8 +1088,27 @@ impl Node {
     pub async fn run_jobs(&self) {
         let authority = self.agent_authority();
         let mut said: Vec<Event> = Vec::new();
+        // Jobs whose time ran out, for their end: (asset, job, what it does now).
+        let mut at_end: Vec<(String, String, task_spec::Spec)> = Vec::new();
         {
             let mut st = self.state.lock().await;
+            // Any running job whose agent says it can't think is a problem on its asset, wherever the job is held.
+            let down: HashSet<String> = st
+                .tasks
+                .all()
+                .into_iter()
+                .filter(|t| {
+                    crate::jobs::is_job(t)
+                        && !tasks::is_terminal(t.status())
+                        && t.note.starts_with(crate::jobs::MODEL_DOWN)
+                })
+                .map(|t| t.assignee_id)
+                .collect();
+            let changed = st.store.set_thinking_down(down);
+            if !changed.is_empty() {
+                let events = changed.into_iter().map(Event::Entity).collect();
+                self.announce(&mut st, Outcome::new("", events));
+            }
             let me = self.node_id.clone();
             let mine: Vec<crate::pb::Task> = st
                 .tasks
@@ -1131,6 +1163,16 @@ impl Node {
                         by: owner_key(&me, "node"),
                         ..Default::default()
                     }));
+                    // Its time ran out (NODE_AGENT_PLAN step 5): the asset goes home, or holds if the job said so. The
+                    // order replaces whatever the job had it doing, here on its own node, link or no link.
+                    if let Some(job) = crate::jobs::of(&t).filter(|_| timed_out(&t)) {
+                        let end = match job.hold_at_end {
+                            true => task_spec::Spec::Hold(Default::default()),
+                            false => task_spec::Spec::ReturnToBase(Default::default()),
+                        };
+                        at_end.push((t.assignee_id.clone(), t.task_id.clone(), end));
+                        continue;
+                    }
                     let children: Vec<String> = st
                         .tasks
                         .all()
@@ -1192,6 +1234,17 @@ impl Node {
         }
         for e in said {
             let _ = self.events.send(Arc::new(e));
+        }
+        for (asset, job, end) in at_end {
+            let c = CreateTask {
+                assignee_id: asset.clone(),
+                spec: Some(crate::pb::TaskSpec { spec: Some(end) }),
+                ..Default::default()
+            };
+            let by = owner_key(&self.node_id, "node");
+            if let Err(why) = self.order(ClientRole::Operator, &by, c).await {
+                tracing::warn!(%asset, %job, %why, "couldn't end a job's time as it said");
+            }
         }
     }
 
@@ -3000,6 +3053,23 @@ fn alert_stamp(a: &Alert) -> Hlc {
         logical: u32::from(a.acknowledged),
         ..Default::default()
     }
+}
+
+/// Whether an order ended because its end time came, rather than being done, stopped or replaced.
+fn timed_out(t: &Task) -> bool {
+    t.status() == TaskStatus::DoneOk
+        && t.history
+            .iter()
+            .rev()
+            .find(|h| h.kind() == crate::pb::TaskLogKind::Status)
+            .is_some_and(|h| h.detail == "Its end time")
+}
+
+/// Whether this node hears any operator node: an asset's node that hears none is cut off (NODE_AGENT_PLAN step 5).
+pub fn operators_heard(st: &State) -> bool {
+    st.peers
+        .values()
+        .any(|p| p.role == "operator" && p.up && !p.revoked)
 }
 
 /// The node an owner key belongs to: "asset-1" for "asset-1/sim".

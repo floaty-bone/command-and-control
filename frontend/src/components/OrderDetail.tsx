@@ -4,6 +4,7 @@ import type { TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
 import { clockTime, timeText, zulu } from '../data/when'
 import { InspectorHead, Prop, Section, Tool } from './Inspector'
+import { seeCutOff } from '../lib/seenReports'
 import TaskGlyph from './TaskGlyph'
 
 interface Props {
@@ -40,6 +41,8 @@ export default function OrderDetail({ task, order, assets, teams, ruleZone, time
       </aside>
     )
   }
+  // Open, a job's reports from while it was cut off are seen.
+  if (task?.spec.type === 'job') seeCutOff(task)
   const first = task ?? order!.shares[0]
   const spec = first.spec
   const name = task ? task.name : `${teams.find((t) => t.id === order!.teamId)?.name ?? 'Team'}'s order`
@@ -128,6 +131,7 @@ export default function OrderDetail({ task, order, assets, teams, ruleZone, time
                   <span className="order-log__what" role="cell">
                     <span className={bad ? 'order-log__what--warn' : undefined}>{logWhat(e)}</span>
                     {detail && <span className="order-log__detail"> · {detail}</span>}
+                    {e.cutOff && <span className="order-log__who" title="Written while its node heard no operator"> · cut off</span>}
                     <span className="order-log__who"> · {whoFull(e.by, ruleZone)}</span>
                   </span>
                 </div>
