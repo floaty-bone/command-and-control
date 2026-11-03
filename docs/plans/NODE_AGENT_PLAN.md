@@ -189,7 +189,7 @@ chat (§17, mission command).
 dropdown lists both; an ask to asset-1's agent from ops-1's browser is answered in the panel; cutting asset-1's link
 dims it and an ask is refused with the reason. `sim:agent` gains a remote ask.
 
-### Step 3 — An asset's agent
+### Step 3 — An asset's agent ✅
 
 An agent beside an asset's node, with tools for its own asset only, and a model sized to the vehicle.
 
@@ -229,6 +229,38 @@ An agent beside an asset's node, with tools for its own asset only, and a model 
 
 *Edge cases:* a node home to no assets yet (starting up) has an agent with nothing to order, and says so;
 an asset moving between nodes (not done today) is out of scope.
+
+*As built (2026-11-03):* as designed, with these differences. **The role reaches the agent as a flag**
+(`c2-agent --role asset`, passed by its node), not from `Welcome`, because the card (and so the authority the agent
+says in its hello) depends on it; `Welcome` now carries the node's role too, and the agent warns if they differ.
+**No `NodePresence.assets`:** the agent knows its own vehicle from the picture (an asset whose owner key is its node's,
+marked "yours" in its asset lines), and the browser from each asset's owner key, so the prompt names no vehicle and
+one card serves every vehicle of the role. **The asset role's tools** are the looking tools, `give_order` and
+`stop_order` (to its own vehicle; marking points of interest is left for later), `wait_for`, `ask_operator` and
+`look_at_still`; its prompt is `prompt::ASSET`. Cards carry their role (`"role": "asset"`; a card without one is
+the operator's), and the fingerprints differ: operator `958b0f1ff08e6627` (unchanged, so Qwen3.5 4B's card still
+holds), asset `814a5555007aff8d`. **The node** (`asset_agent_may`) takes from an asset node's agent orders to the
+assets it is home to and stops of theirs, nothing else ("This agent orders only its own: GOLF-7"), and an ask in
+words always reaches it as *Ask each*. **A model per vehicle** is not in `vehicles/` yet: the demo gives asset-2 and
+asset-3 the same model as ops-1 (`scripts/model.mjs`), sharing one local model server.
+**The simulator** opens one client per home (`HOME` in `fleet.ts`: GOLF-7 on asset-2, ALPHA-1 on asset-3; URLs from
+`C2_HOME_URLS`, the demo's by default, none when only `C2_NODE_URL` is set), publishes each asset and reports its
+orders through its home, and takes an order only from its asset's home.
+*Found on the way:* an order a workload registers (the simulator's opening orders) was numbered `task-N` by every
+node, so two asset nodes made two `task-1`s, which collided in the simulator ("a task's assignee can't change") and
+would have in the mesh; they are now `<node>-task-N`.
+
+*Verified:* node tests (an asset node's agent gives its own vehicle a hold, filed "asset-2/agent for
+ops-1/browser"; is refused another node's asset and a zone; an ask with *On its own* reaches it as *Ask each*), agent
+tests (its own vehicle "yours", another node's not, nor one whose node name only starts the same). On a test mesh
+shaped like the new demo (asset-t, ops-t, asset-2 and asset-3, the last two and ops-t with script agents, the
+simulator with `C2_HOME_URLS`): the simulator published GOLF-7 from asset-2 and ALPHA-1 from asset-3 (their owner keys
+`asset-2/sim`, `asset-3/sim`), the rest from asset-t; ops-t listed three agents with their roles; an order from
+ops-t to GOLF-7 went to asset-2 and was Executing; asset-2's agent answered an ask from ops-t. In headless Chrome
+the dropdown listed "ops-t · script · Look", "asset-2 · script · Look", "asset-3 · script · Look", and only ALPHA-1
+and GOLF-7 carried the agent mark. `sim:smoke` passed on that mesh (run right after the simulator starts, as it
+must be: ALPHA-1 crosses NO-GO early in a run). **Not yet seen:** `npm run dev` with the new nodes, since the user's stack was
+running.
 
 *Out of scope:* other nodes' assets (step 6); speaking up unasked.
 

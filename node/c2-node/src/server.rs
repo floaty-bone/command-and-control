@@ -362,6 +362,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
     let welcome = Welcome {
         node_id: node.node_id.clone(),
         time: Some(time),
+        role: node.role.get().cloned().unwrap_or_default(),
     };
     if socket
         .send(encode(server_message::Body::Welcome(welcome)))

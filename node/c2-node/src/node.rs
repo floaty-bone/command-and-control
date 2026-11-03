@@ -790,11 +790,16 @@ impl Node {
             ..Default::default()
         };
         let _ = self.events.send(Arc::new(Event::AgentEvent(asked)));
+        // An asset's agent acts on its own only under a job (NODE_AGENT_PLAN step 4): asked in words, it asks first.
+        let mode = match self.is_asset_node() {
+            true => crate::pb::AgentMode::Each as i32,
+            false => held_mode(authority, ask.mode),
+        };
         let request = crate::pb::AgentRequest {
             conversation_id: id.clone(),
             text,
             asker: asker.to_string(),
-            mode: held_mode(authority, ask.mode),
+            mode,
         };
         let _ = self.events.send(Arc::new(Event::AgentRequest(request)));
         Ok(id)
@@ -855,6 +860,9 @@ impl Node {
         ) {
             return Err("This agent may only look".into());
         }
+        if self.is_asset_node() {
+            self.asset_agent_may(&body).await?;
+        }
         let collaborative = |t: Option<Template>| {
             matches!(t, Some(Template::Geo | Template::Team | Template::Rule))
         };
@@ -902,6 +910,55 @@ impl Node {
                 .apply(ClientRole::Operator, &by, other)
                 .await
                 .map(|id| (id, Vec::new())),
+        }
+    }
+
+    /// Whether this is an asset's node (a vehicle's), whose agent serves its own assets only.
+    pub fn is_asset_node(&self) -> bool {
+        self.role.get().is_some_and(|r| r == "asset")
+    }
+
+    /// What an asset node's agent may change (NODE_AGENT_PLAN step 3): orders to the assets this node is
+    /// home to, and stopping theirs. Not zones, teams, rules or track decisions, which are the operators'
+    /// picture to keep, and never another node's asset: a vehicle's agent stops at its vehicle.
+    async fn asset_agent_may(&self, body: &Request) -> Result<(), String> {
+        let st = self.state.lock().await;
+        let own = |id: &str| {
+            st.store
+                .published(id)
+                .is_some_and(|(o, _)| is_local(&self.node_id, o) && o.contains('/'))
+        };
+        let ours = || {
+            let mut names: Vec<String> = st
+                .store
+                .all_published()
+                .filter(|(o, e)| {
+                    is_local(&self.node_id, o)
+                        && o.contains('/')
+                        && e.ontology
+                            .as_ref()
+                            .is_some_and(|t| t.template() == Template::Asset)
+                })
+                .map(|(_, e)| {
+                    e.aliases
+                        .as_ref()
+                        .map_or(e.entity_id.clone(), |a| a.name.clone())
+                })
+                .collect();
+            names.sort();
+            names.join(", ")
+        };
+        match body {
+            Request::CreateTask(c) if own(&c.assignee_id) => Ok(()),
+            Request::CreateTask(_) => Err(format!("This agent orders only its own: {}", ours())),
+            Request::CancelTask(c) => match st.tasks.get(&c.task_id) {
+                Some(t) if own(&t.assignee_id) => Ok(()),
+                _ => Err(format!(
+                    "This agent stops only the orders of its own: {}",
+                    ours()
+                )),
+            },
+            _ => Err("An asset's agent only gives and stops its own asset's orders".into()),
         }
     }
 

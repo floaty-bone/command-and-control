@@ -1776,3 +1776,83 @@ async fn an_operator_talks_to_another_nodes_agent_over_the_mesh() {
     );
     assert!(b.agent_presences().iter().all(|p| p.node_id != "asset-1"));
 }
+
+/// An order to hold for `asset`.
+fn hold_for(asset: &str) -> Body {
+    let Body::CreateTask(mut c) = hold() else {
+        unreachable!()
+    };
+    c.assignee_id = asset.into();
+    Body::CreateTask(c)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_assets_agent_orders_its_own_asset_and_nothing_else() {
+    use c2_node::pb::{AgentAuthority, Hello};
+    let (a, _ma) = node("asset-1", "asset", 17673, &[]).await;
+    let (b, _mb) = node("asset-2", "asset", 17674, &[17673]).await;
+    assert!(eventually(6, async || peer_up(&a, "asset-2").await).await);
+    a.apply(
+        Workload,
+        "asset-1/sim",
+        publish(asset("alpha-1", "ALPHA-1")),
+    )
+    .await
+    .unwrap();
+    b.apply(Workload, "asset-2/sim", publish(asset("golf-7", "GOLF-7")))
+        .await
+        .unwrap();
+    let hello = Hello {
+        role: c2_node::pb::ClientRole::Agent as i32,
+        name: "agent".into(),
+        model: "script".into(),
+        authority: AgentAuthority::Act as i32,
+        ..Default::default()
+    };
+    b.seat_agent("asset-2/agent", &hello).unwrap();
+    let change = |body| b.agent_change("asset-2/agent", "ops-1/browser", body);
+
+    // Its own vehicle: given, as the operator's, by the agent.
+    let id = change(hold_for("golf-7")).await.unwrap().0;
+    let by = task(&b, &id)
+        .await
+        .unwrap()
+        .provenance
+        .unwrap()
+        .integration_name;
+    assert_eq!(by, "asset-2/agent for ops-1/browser");
+    // Another node's asset: refused, saying which is its own.
+    assert_eq!(
+        change(hold_for("alpha-1")).await.unwrap_err(),
+        "This agent orders only its own: GOLF-7"
+    );
+    // The operators' picture: not its to change.
+    let zone = publish(Entity {
+        entity_id: "zone-x".into(),
+        ontology: Some(Ontology {
+            template: Template::Geo as i32,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert!(
+        change(zone)
+            .await
+            .unwrap_err()
+            .contains("only gives and stops")
+    );
+    // Asked in words, it asks before each change, whatever mode the operator picked.
+    let mut on_b = b.events.subscribe();
+    let ask = c2_node::pb::AgentAsk {
+        text: "hold".into(),
+        mode: c2_node::pb::AgentMode::Own as i32,
+        ..Default::default()
+    };
+    b.ask_agent("ops-1/browser", ask).unwrap();
+    let mode = next_event(&mut on_b, 5, |e| match e {
+        Event::AgentRequest(r) => Some(r.mode),
+        _ => None,
+    })
+    .await;
+    assert_eq!(mode, Some(c2_node::pb::AgentMode::Each as i32));
+}

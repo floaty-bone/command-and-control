@@ -39,6 +39,8 @@ pub struct Link {
     pub picture: Arc<Mutex<Picture>>,
     /// The node's own address over HTTP, for its object store: `http://host:port`.
     pub http: String,
+    /// The node's role, as it said on welcome.
+    pub role: String,
 }
 
 impl Link {
@@ -72,11 +74,11 @@ impl Link {
         sink.send(Message::Binary(hello.encode_to_vec().into()))
             .await
             .map_err(|e| e.to_string())?;
-        match next(&mut stream).await {
-            Some(Down::Welcome(_)) => {}
+        let welcome = match next(&mut stream).await {
+            Some(Down::Welcome(w)) => w,
             Some(Down::Rejected(r)) => return Err(r.reason),
             _ => return Err("the node didn't welcome the agent".into()),
-        }
+        };
 
         let (out, mut outbox) = mpsc::unbounded_channel::<ClientMessage>();
         tokio::spawn(async move {
@@ -95,7 +97,11 @@ impl Link {
             out,
             pending: Arc::default(),
             next: Arc::default(),
-            picture: Arc::default(),
+            picture: Arc::new(Mutex::new(Picture {
+                home: welcome.node_id.clone(),
+                ..Default::default()
+            })),
+            role: welcome.role,
             http: url
                 .replacen("ws://", "http://", 1)
                 .replacen("wss://", "https://", 1)

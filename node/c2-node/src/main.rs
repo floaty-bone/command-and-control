@@ -310,7 +310,13 @@ async fn main() -> std::io::Result<()> {
             .unwrap_or_else(|| c2_node::agent_proc::default_dir(&args.db));
         tracing::info!(model, dir = %dir.display(), "running an agent beside the node");
         let program = c2_node::agent_proc::Program {
-            args: c2_node::agent_proc::agent_args(args.port, model, cards.as_deref(), &dir),
+            args: c2_node::agent_proc::agent_args(
+                args.port,
+                node.role.get().map_or("operator", String::as_str),
+                model,
+                cards.as_deref(),
+                &dir,
+            ),
             bin,
             first_wait: c2_node::agent_proc::FIRST_WAIT,
             longest_wait: c2_node::agent_proc::LONGEST_WAIT,

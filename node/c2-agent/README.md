@@ -10,8 +10,12 @@ A node runs its own: `c2-node --agent <model>` starts `c2-agent` from beside its
 stops (after 2 s, doubling to a minute while it keeps failing), and stops it with the node; the agent's stdin is a
 pipe from the node, so it exits however the node ends. Its jobs and transcript go to `agent/<db name>/` beside the
 node's database (`--agent-dir` to change it), its cards are found beside the binary or in the checkout
-(`--agent-cards`), and its log lines appear in the node's as `agent:`. `npm run dev` gives ops-1 one
-(`frontend/scripts/model.mjs` picks the model). Without `--agent` a node has none and runs as before.
+(`--agent-cards`), and its log lines appear in the node's as `agent:`. `npm run dev` gives ops-1, asset-2 and asset-3
+one each (`frontend/scripts/model.mjs` picks the model). Without `--agent` a node has none and runs as before.
+
+**Roles.** The node passes its role (`--role`): an operator's (or gateway's) agent has the operator's tools; an
+asset's agent (`prompt::ASSET`) looks, and gives and stops orders for its own vehicle only, the asset its picture
+marks "yours", which its node enforces too. A card is for one role (`"role"` in the card; none is the operator's).
 
 By hand, for qualifying against a test mesh, from `frontend/`:
 

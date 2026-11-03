@@ -2,7 +2,7 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import type { Alert as PbAlert } from '../src/gen/c2/v1alpha/alert_pb'
 import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Template } from '../src/gen/c2/v1alpha/entity_pb'
-import { TaskStatus as PbTaskStatus } from '../src/gen/c2/v1alpha/task_pb'
+import { TaskStatus as PbTaskStatus, type Task as PbTask } from '../src/gen/c2/v1alpha/task_pb'
 import { acknowledge } from '../src/data/alerts'
 import { isSilent, type Asset, type Video } from '../src/data/assets'
 import { sensorOf } from '../src/data/sensors'
@@ -38,7 +38,7 @@ import {
   trackToEntity,
 } from '../src/proto/convert'
 import { simulateTelemetry, type Previous } from '../src/vehicles'
-import { INITIAL_ASSETS } from '../src/vehicles/fleet'
+import { HOME, INITIAL_ASSETS } from '../src/vehicles/fleet'
 
 /**
  * The simulation as a workload on a node: it publishes assets, tracks and alerts, carries out the
@@ -64,8 +64,8 @@ const wire = (id: string) => `${run}-${id}`
 /** The simulation's id for a wire id, or null if it belongs to another run. */
 const unwire = (id: string) => (id.startsWith(`${run}-`) ? id.slice(run.length + 1) : null)
 
-/** The node numbers tasks `task-N` and names them `TASK-NNN`; this mirrors it for a registered one. */
-const nodeName = (taskId: string) => `TASK-${taskId.replace(/^task-/, '').padStart(3, '0')}`
+/** The node numbers a registered task `<node>-task-N` and names it `TASK-NNN`; this mirrors it. */
+const nodeName = (taskId: string) => `TASK-${(/(\d+)$/.exec(taskId)?.[1] ?? '0').padStart(3, '0')}`
 
 // --- State --------------------------------------------------------------------------------------
 
@@ -87,6 +87,21 @@ const foreignPoints = new Set<string>()
 const flown = new Map<string, Flown>()
 
 const client = new NodeClient(URL, { role: ClientRole.WORKLOAD, name: NAME })
+
+/**
+ * The other asset nodes, by id: each publishes the assets whose home it is and carries out their orders. The demo's
+ * (`npm run dev`) are asset-2 and asset-3; `C2_HOME_URLS` ("asset-2=ws://…,asset-3=ws://…") names others, and a test
+ * mesh that sets only `C2_NODE_URL` has none, so every asset is published there.
+ */
+const HOME_URLS: Record<string, string> = Object.fromEntries(
+  (process.env.C2_HOME_URLS ?? (process.env.C2_NODE_URL ? '' : 'asset-2=ws://localhost:7074/api,asset-3=ws://localhost:7075/api'))
+    .split(',')
+    .filter(Boolean)
+    .map((kv) => kv.split('=') as [string, string]),
+)
+const homeClients = new Map(Object.entries(HOME_URLS).map(([node, url]) => [node, new NodeClient(url, { role: ClientRole.WORKLOAD, name: NAME })]))
+/** The client for the node an asset is published from. */
+const clientOf = (assetId: string) => homeClients.get(HOME[assetId] ?? '') ?? client
 
 const fail = (what: string) => (e: unknown) => {
   const m = e instanceof Error ? e.message : String(e)
@@ -161,8 +176,10 @@ client.onEntity = (type, e) => {
   }
 }
 
-client.onTask = (type, pb) => {
+/** An order as one node told it: taken only from the asset's home, where it is the asset's own. */
+const onTask = (from: NodeClient) => (type: EventType, pb: PbTask) => {
   if (type === EventType.PREEXISTING) return
+  if (clientOf(pb.assigneeId) !== from) return
   const t = fromWire(protoToTask(pb))
   const held = world.tasks.find((x) => x.id === t.id)
 
@@ -190,6 +207,14 @@ client.onTask = (type, pb) => {
     return
   }
   if (pb.cancelRequested && !held.cancelRequested) world = stopTask(world, held.assetId)
+}
+client.onTask = onTask(client)
+for (const [node, c] of homeClients) {
+  c.onTask = onTask(c)
+  c.onStatus = (up) => {
+    console.log(up ? `sim: ${node} link up` : `sim: ${node} link down`)
+    if (up) sentTasks.clear()
+  }
 }
 
 /** Alerts that were active when this run started and belong to an earlier one. */
@@ -227,6 +252,14 @@ async function start() {
   // Assets only for those a flight controller flies: where they really are.
   await client.subscribe({ templates: [Template.GEO, Template.TRACK, Template.ASSET, Template.POINT], tasks: true, alerts: true })
   console.log(`sim: ${zones.size} zones from the node`)
+  // Each other home is connected to as it comes; until then its assets wait, as a vehicle's node that is down.
+  for (const [node, c] of homeClients) {
+    c.connect()
+      // Its orders only: an empty template list would bring every entity.
+      .then(() => c.subscribe({ templates: [Template.ASSET], components: ['aliases'], tasks: true }))
+      .then(() => console.log(`sim: publishing ${Object.keys(HOME).filter((id) => HOME[id] === node).join(', ')} from ${node}`))
+      .catch((e) => console.warn(`sim: ${node}: ${e instanceof Error ? e.message : e}`))
+  }
 
   // An alert from a run that died is active forever otherwise: nothing else would clear it.
   starting = false
@@ -243,7 +276,7 @@ async function start() {
     // Under an id of this run's own: `task-1` is the node's namespace, and it may already hold one.
     pb.taskId = wire(task.id)
     pb.statusVersion = 1n
-    const id = await client.request({ case: 'updateTask', value: { task: pb } })
+    const id = await clientOf(task.assetId).request({ case: 'updateTask', value: { task: pb } })
     world = renameTask(world, task.id, id, nodeName(id))
     versions.set(id, 1)
     const renamed = world.tasks.find((t) => t.id === id)
@@ -348,21 +381,22 @@ function tick() {
   world = withFlown(stepWorld(withFlown(world, flown), dt), flown)
   if (!client.connected) return
   const sends: Promise<unknown>[] = []
-  const publish = (what: string, body: Parameters<NodeClient['request']>[0]) => {
-    sends.push(client.request(body).catch(fail(what)))
+  const publish = (what: string, body: Parameters<NodeClient['request']>[0], via = client) => {
+    sends.push(via.request(body).catch(fail(what)))
   }
 
   // Assets. One that is silent sends nothing: the node marks it offline once it has gone quiet. One spent on a
   // one-way attack sends its last report and is then deleted.
   for (const id of publishedAssets) {
-    if (!world.assets.some((a) => a.id === id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: id } })
+    if (!world.assets.some((a) => a.id === id)) publish(`delete ${id}`, { case: 'deleteEntity', value: { entityId: id } }, clientOf(id))
   }
   publishedAssets = new Set(world.assets.map((a) => a.id))
   for (const a of world.assets) {
-    if (isSilent(a.id, world.time)) continue
+    // Silent, or its home node isn't up: nothing is heard from it.
+    if (isSilent(a.id, world.time) || !clientOf(a.id).connected) continue
     const telemetry = simulateTelemetry(a, previous.get(a.id), world.time)
     previous.set(a.id, { heading: a.heading, alt: a.alt, time: world.time })
-    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity({ ...a, video: videoOf(a), telemetry }) } })
+    publish(`asset ${a.callsign}`, { case: 'publishEntity', value: { entity: assetToEntity({ ...a, video: videoOf(a), telemetry }) } }, clientOf(a.id))
   }
 
   // Tracks. What is published is what the sensors saw: a classification lives in the node's
@@ -422,14 +456,14 @@ function tick() {
   // Tasks, when they have changed, each with a status version one higher than the last.
   for (const t of world.tasks) {
     const json = JSON.stringify(t)
-    if (sentTasks.get(t.id) === json) continue
+    if (sentTasks.get(t.id) === json || !clientOf(t.assetId).connected) continue
     const version = (versions.get(t.id) ?? 0) + 1
     const pb = taskToProto(onWire(t))
     pb.statusVersion = BigInt(version)
     versions.set(t.id, version)
     sentTasks.set(t.id, json)
     sends.push(
-      client.request({ case: 'updateTask', value: { task: pb } }).catch((e) => {
+      clientOf(t.assetId).request({ case: 'updateTask', value: { task: pb } }).catch((e) => {
         // The node holds a newer version than we thought: take its number and send again next tick.
         const held = /not newer than (\d+)/.exec(e instanceof Error ? e.message : '')
         if (held) {

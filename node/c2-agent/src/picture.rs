@@ -14,6 +14,8 @@ pub struct Picture {
     pub entities: HashMap<String, Entity>,
     pub tasks: HashMap<String, Task>,
     pub alerts: HashMap<String, Alert>,
+    /// The node the agent serves, as it said on welcome: its own assets are published from there.
+    pub home: String,
 }
 
 pub fn now_ms() -> i64 {
@@ -140,8 +142,21 @@ impl Picture {
         live.first().copied()
     }
 
+    /// Whether `e` is published from the agent's own node: an asset's agent's own vehicle.
+    pub fn is_own(&self, e: &Entity) -> bool {
+        let owner = e.provenance.as_ref().map(|p| p.integration_name.as_str());
+        !self.home.is_empty()
+            && owner.is_some_and(|o| {
+                o.strip_prefix(&self.home)
+                    .is_some_and(|r| r.starts_with('/'))
+            })
+    }
+
     pub fn asset_line(&self, e: &Entity, now: i64) -> String {
         let mut parts = vec![format!("{} [{}]", name(e), e.entity_id)];
+        if self.is_own(e) {
+            parts.push("yours".into());
+        }
         let kind = e
             .ontology
             .as_ref()
@@ -601,5 +616,51 @@ fn or_name(p: &Picture, id: &str, given: &str) -> String {
         Some(e) => name(e),
         None if !given.is_empty() => clean(given),
         None => id.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use c2_node::pb::{Aliases, Ontology, Provenance};
+
+    fn asset(id: &str, name: &str, owner: &str) -> Entity {
+        Entity {
+            entity_id: id.into(),
+            aliases: Some(Aliases {
+                name: name.into(),
+                ..Default::default()
+            }),
+            ontology: Some(Ontology {
+                template: Template::Asset as i32,
+                ..Default::default()
+            }),
+            provenance: Some(Provenance {
+                integration_name: owner.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_assets_agent_sees_its_own_vehicle_as_yours() {
+        let p = Picture {
+            home: "asset-2".into(),
+            ..Default::default()
+        };
+        let golf = asset("h7", "GOLF-7", "asset-2/sim");
+        let alpha = asset("a1", "ALPHA-1", "asset-3/sim");
+        // A node whose name starts the same is not its node.
+        let other = asset("x", "X-1", "asset-20/sim");
+        assert!(p.asset_line(&golf, 0).contains("yours"));
+        assert!(!p.asset_line(&alpha, 0).contains("yours"));
+        assert!(!p.is_own(&other));
+        // An operator's agent, whose node is home to no asset, calls none its own.
+        let ops = Picture {
+            home: "ops-1".into(),
+            ..Default::default()
+        };
+        assert!(!ops.is_own(&golf));
     }
 }

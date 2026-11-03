@@ -182,6 +182,8 @@ message AcknowledgeAlert {
 message Welcome {
   string node_id = 1;
   Hlc time = 2;
+  // The node's role, as its certificate gives it: "operator", "asset", "gateway". An agent's tools follow it.
+  string role = 3;
 }
 
 enum EventType {

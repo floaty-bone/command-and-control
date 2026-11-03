@@ -29,6 +29,13 @@ export function vehicle(
   }
 }
 
+/**
+ * The node each asset is published from, its home, where none is asset-1 (NODE_AGENT_PLAN step 3). In the field every
+ * vehicle is its own node; the demo gives one to each vehicle that can carry a model (the helicopter and the delta
+ * wing), each running an agent, and keeps the small ones together on asset-1, with none.
+ */
+export const HOME: Record<string, string> = { h7: 'asset-2', a1: 'asset-3' }
+
 // Spread near Imlil, in the High Atlas south of Marrakech: six assets about a kilometre or more apart across AO, so
 // their marks stand apart on the map rather than piling into one knot. Ground
 // altitudes match the terrain there (~3000-3950 m on the slopes of the Toubkal massif); the map

@@ -22,7 +22,6 @@ use crate::jobs::{Job, Limits, State, Store};
 use crate::link::Link;
 use crate::model::{Block, Model, Role, Stop, ToolSpec, Turn};
 use crate::picture::{Found, is_live, now_ms, spec_text, template};
-use crate::prompt::SYSTEM;
 use crate::{actions, authority, compact, limits, still, tools, wait};
 
 /// Model turns a job may take between waking and its next wait, question or answer.
@@ -81,13 +80,18 @@ impl Agent {
         transcript: Option<std::fs::File>,
         authority: AgentAuthority,
         sees: bool,
+        role: &str,
     ) -> Agent {
-        let tools: Vec<ToolSpec> = all_tools()
+        let tools: Vec<ToolSpec> = tools_for(role)
             .into_iter()
             .filter(|t| authority != AgentAuthority::Look || is_looking(t.name))
             .filter(|t| sees || t.name != "look_at_still")
             .collect();
-        let system = format!("{SYSTEM}{}", authority::prompt_line(authority));
+        let system = format!(
+            "{}{}",
+            crate::prompt::system(role),
+            authority::prompt_line(authority)
+        );
         let fixed_chars = system.len()
             + tools
                 .iter()
@@ -1232,6 +1236,24 @@ pub fn all_tools() -> Vec<ToolSpec> {
         .chain(actions::specs())
         .chain([limits::spec(), wait::spec(), ask_spec(), still::spec()])
         .collect()
+}
+
+/// The tools for an agent in `role`. An asset's (NODE_AGENT_PLAN step 3) looks, and gives and stops its own
+/// vehicle's orders; it has no plan to propose (a job brings its limits) and nothing of the operators' picture to
+/// change.
+pub fn tools_for(role: &str) -> Vec<ToolSpec> {
+    match role {
+        "asset" => tools::specs()
+            .into_iter()
+            .chain(
+                actions::specs()
+                    .into_iter()
+                    .filter(|t| matches!(t.name, "give_order" | "stop_order")),
+            )
+            .chain([wait::spec(), ask_spec(), still::spec()])
+            .collect(),
+        _ => all_tools(),
+    }
 }
 
 /// A tool that only looks: all an unqualified agent is offered.

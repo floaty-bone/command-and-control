@@ -659,6 +659,13 @@ export declare type Welcome = Message<"c2.v1alpha.Welcome"> & {
    * @generated from field: c2.v1alpha.Hlc time = 2;
    */
   time?: Hlc | undefined;
+
+  /**
+   * The node's role, as its certificate gives it: "operator", "asset", "gateway". An agent's tools follow it.
+   *
+   * @generated from field: string role = 3;
+   */
+  role: string;
 };
 
 /**

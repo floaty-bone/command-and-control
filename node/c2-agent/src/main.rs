@@ -52,6 +52,10 @@ struct Args {
     /// node ends, and log plain lines for the node to pass on under its own time.
     #[arg(long, hide = true)]
     supervised: bool,
+    /// Its node's role, which sets its tools and prompt: `operator` (also a gateway's) or `asset`, whose agent
+    /// serves its own vehicle only. Its node passes it; a card is for one role.
+    #[arg(long, default_value = "operator")]
+    role: String,
 }
 
 #[tokio::main]
@@ -67,7 +71,10 @@ async fn main() {
     } else {
         tracing_subscriber::fmt().with_target(false).init();
     }
-    let fingerprint = authority::fingerprint(prompt::SYSTEM, &conversation::all_tools());
+    let fingerprint = authority::fingerprint(
+        prompt::system(&args.role),
+        &conversation::tools_for(&args.role),
+    );
     if args.fingerprint {
         println!("{fingerprint}");
         return;
@@ -85,11 +92,11 @@ async fn main() {
             "Being qualified: full authority".to_string(),
         )
     } else {
-        authority::from_cards(args.cards.as_deref(), &args.model, &fingerprint)
+        authority::from_cards(args.cards.as_deref(), &args.model, &args.role, &fingerprint)
     };
     let score = match args.qualify {
         true => (0, 0),
-        false => authority::score(args.cards.as_deref(), &args.model, &fingerprint),
+        false => authority::score(args.cards.as_deref(), &args.model, &args.role, &fingerprint),
     };
     let label = match args.qualify {
         true => format!("{} · qualifying", model.label()),
@@ -116,8 +123,11 @@ async fn main() {
     let sees = model.sees().await;
     tracing::info!(node = %args.node, model = %label, ?authority, %qualification, sees, "agent serving");
     let store = jobs::Store::new(args.jobs);
+    if !link.role.is_empty() && (link.role == "asset") != (args.role == "asset") {
+        tracing::warn!(node = %link.role, agent = %args.role, "the agent's role isn't its node's");
+    }
     let agent = Arc::new(conversation::Agent::new(
-        link, model, store, transcript, authority, sees,
+        link, model, store, transcript, authority, sees, &args.role,
     ));
     agent.resume();
     while let Some(inbound) = asks.recv().await {

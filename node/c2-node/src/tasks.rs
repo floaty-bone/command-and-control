@@ -461,8 +461,12 @@ impl Tasks {
         }
         let mut task = task;
         task.status_version = task.status_version.max(1);
-        // The agent's own id is replaced by one of the node's.
-        task.task_id.clear();
+        // The agent's own id is replaced by one of the node's, which says the node: two asset nodes each
+        // register their workloads' orders, and their numbers must not meet in the mesh (NODE_AGENT_PLAN step 3).
+        task.task_id = match stamp.at.node_id.is_empty() {
+            true => String::new(),
+            false => format!("{}-task-{}", stamp.at.node_id, self.issued + 1),
+        };
         task.history.clear();
         log(&mut task, TaskLogKind::Created, stamp, "");
         changes.push(self.number_and_insert(task));

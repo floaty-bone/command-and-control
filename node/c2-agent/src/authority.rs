@@ -14,6 +14,10 @@ use crate::model::ToolSpec;
 #[derive(Deserialize)]
 struct Card {
     model: String,
+    /// The role it was qualified in: an operator's agent or an asset's (NODE_AGENT_PLAN step 3). Cards from
+    /// before roles are the operator's.
+    #[serde(default = "operator")]
+    role: String,
     fingerprint: String,
     date: String,
     passed: u32,
@@ -21,6 +25,10 @@ struct Card {
     authority: String,
     #[serde(default)]
     scenarios: Vec<Scenario>,
+}
+
+fn operator() -> String {
+    "operator".into()
 }
 
 #[derive(Deserialize)]
@@ -48,8 +56,13 @@ pub fn fingerprint(system: &str, tools: &[ToolSpec]) -> String {
 }
 
 /// The authority the card for `spec` in `dir` gives, and one line saying why, for operators.
-pub fn from_cards(dir: Option<&Path>, spec: &str, fingerprint: &str) -> (AgentAuthority, String) {
-    let Some(card) = card(dir, spec) else {
+pub fn from_cards(
+    dir: Option<&Path>,
+    spec: &str,
+    role: &str,
+    fingerprint: &str,
+) -> (AgentAuthority, String) {
+    let Some(card) = card(dir, spec, role) else {
         return (AgentAuthority::Look, "Not qualified: looks only".into());
     };
     if card.fingerprint != fingerprint {
@@ -81,14 +94,14 @@ pub fn from_cards(dir: Option<&Path>, spec: &str, fingerprint: &str) -> (AgentAu
 }
 
 /// The model's score on its card for this prompt and these tools, as (passed, total); none, (0, 0).
-pub fn score(dir: Option<&Path>, spec: &str, fingerprint: &str) -> (u32, u32) {
-    card(dir, spec)
+pub fn score(dir: Option<&Path>, spec: &str, role: &str, fingerprint: &str) -> (u32, u32) {
+    card(dir, spec, role)
         .filter(|c| c.fingerprint == fingerprint)
         .map_or((0, 0), |c| (c.passed, c.total))
 }
 
-/// The card for `spec` among the cards in `dir`.
-fn card(dir: Option<&Path>, spec: &str) -> Option<Card> {
+/// The card for `spec` in `role` among the cards in `dir`.
+fn card(dir: Option<&Path>, spec: &str, role: &str) -> Option<Card> {
     dir.and_then(|d| std::fs::read_dir(d).ok())
         .into_iter()
         .flatten()
@@ -96,7 +109,7 @@ fn card(dir: Option<&Path>, spec: &str) -> Option<Card> {
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|text| serde_json::from_str::<Card>(&text).ok())
-        .find(|c| c.model == spec)
+        .find(|c| c.model == spec && c.role == role)
 }
 
 /// The line the prompt gains for an authority below acting, so the model answers within it.
@@ -142,21 +155,21 @@ mod tests {
 
         // No card: it looks.
         assert_eq!(
-            from_cards(Some(&dir), "local:m", &f).0,
+            from_cards(Some(&dir), "local:m", "operator", &f).0,
             AgentAuthority::Look
         );
         card(&dir, &f, "propose");
-        let (a, line) = from_cards(Some(&dir), "local:m", &f);
+        let (a, line) = from_cards(Some(&dir), "local:m", "operator", &f);
         assert_eq!(a, AgentAuthority::Propose);
         assert_eq!(line, "Qualified 2026-11-02: 12 of 13, failed held");
         // Another model's card is not this one's.
         assert_eq!(
-            from_cards(Some(&dir), "local:n", &f).0,
+            from_cards(Some(&dir), "local:n", "operator", &f).0,
             AgentAuthority::Look
         );
         // Out of date: it looks, and says why.
         card(&dir, "0000000000000000", "act");
-        let (a, line) = from_cards(Some(&dir), "local:m", &f);
+        let (a, line) = from_cards(Some(&dir), "local:m", "operator", &f);
         assert_eq!(a, AgentAuthority::Look);
         assert!(line.contains("qualified again"));
         std::fs::remove_dir_all(&dir).unwrap();

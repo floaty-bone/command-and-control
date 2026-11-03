@@ -64,10 +64,18 @@ pub fn default_dir(db: &Path) -> PathBuf {
         .join(stem.as_ref())
 }
 
-/// The agent's flags, for a node serving its client API on `port`.
-pub fn agent_args(port: u16, model: &str, cards: Option<&Path>, dir: &Path) -> Vec<String> {
+/// The agent's flags, for a node in `role` serving its client API on `port`.
+pub fn agent_args(
+    port: u16,
+    role: &str,
+    model: &str,
+    cards: Option<&Path>,
+    dir: &Path,
+) -> Vec<String> {
     let mut args = vec![
         "--supervised".to_string(),
+        "--role".into(),
+        role.into(),
         "--node".into(),
         format!("ws://127.0.0.1:{port}/api"),
         "--model".into(),

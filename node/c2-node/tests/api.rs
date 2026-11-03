@@ -460,7 +460,7 @@ async fn an_order_the_agent_brings_is_named_by_the_node() {
         }))
         .await
         .unwrap();
-    assert_eq!(first, "task-1");
+    assert_eq!(first, "test-task-1");
     // The sim restarting registers its opening order again; it doesn't collide.
     let second = sim
         .request(Body::UpdateTask(UpdateTask {
@@ -468,7 +468,7 @@ async fn an_order_the_agent_brings_is_named_by_the_node() {
         }))
         .await
         .unwrap();
-    assert_eq!(second, "task-2");
+    assert_eq!(second, "test-task-2");
 }
 
 /// A plain HTTP GET, for the object route: the status line and the body.

@@ -10,10 +10,11 @@ The target architecture — nodes, the mesh, the data model and how we diverge f
 
 ### Running it
 
-One command, from `frontend/`: `npm run dev` starts four nodes, the simulator and the web app together
-(`concurrently`): `asset-1` (port 7071, where the simulator publishes), `ops-1` (port 7070, the browser's) and
-`ops-2` (port 7072, a second operator linked only to ops-1) and `gw-1` (port 7073, the group's gateway, linked to
-ops-1), joined by Zenoh on localhost ports 7447 to 7450. It starts MediaMTX on port 8889 for the cameras' live video
+One command, from `frontend/`: `npm run dev` starts six nodes, the simulator and the web app together
+(`concurrently`): `asset-1` (port 7071, where the simulator publishes the small vehicles), `ops-1` (port 7070, the
+browser's), `ops-2` (port 7072, a second operator linked only to ops-1), `gw-1` (port 7073, the group's gateway,
+linked to ops-1), and `asset-2` (7074, GOLF-7) and `asset-3` (7075, ALPHA-1), a node per vehicle that carries a
+model, each linked to asset-1 and running its own agent; joined by Zenoh on localhost ports 7447 to 7452. It starts MediaMTX on port 8889 for the cameras' live video
 (downloaded into `media/bin` on first run; the pictures are ffmpeg placeholders, see `media/mediamtx.yml`). It also builds and starts `mcu-sitl-quadcopter`, BRAVO-2's
 flight controller firmware on this PC, on `127.0.0.1:5760`: asset-1 flies BRAVO-2 through it (`--mcu`), checks it
 is quadcopter's firmware and logs its controller to `node/logs/mcu-a2.csv`. Building it needs
@@ -91,7 +92,7 @@ it, delete `node/pki` and the nodes' databases.
 | 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 3/6 (step 3 dropped) |
 | 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
 | 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | ✅ Done (6/6) |
-| 10 | An agent with any node: optional, shipped and run by the node | [NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md) | In progress (2/6) |
+| 10 | An agent with any node: optional, shipped and run by the node | [NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md) | In progress (3/6) |
 | 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md) | ✅ Done (6/6) |
 
 Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
@@ -126,8 +127,8 @@ supervised and stopped by it, not by a separate script. Every step is designed i
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | The node runs its agent: `c2-node --agent <model>` starts `c2-agent` beside it, restarts it if it stops, stops it with the node; one build ships both. No flag, no agent, nothing else changes (`ensure-agent.mjs` goes) | ✅ | `cbb4b52` |
-| 2 | Every node's agent seen on the mesh: which nodes have one, its model, its authority from its card, what it is doing; the agent panel can talk to any node's agent the operator may reach | ✅ | |
-| 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | | |
+| 2 | Every node's agent seen on the mesh: which nodes have one, its model, its authority from its card, what it is doing; the agent panel can talk to any node's agent the operator may reach | ✅ | `8c43d76` |
+| 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | ✅ | |
 | 4 | Jobs handed down: the operator (or the operator's agent) gives an asset's agent a job with its limits; the job and limits travel with it, so the asset's agent holds them even with no operator to ask | | |
 | 5 | Through the link loss: cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports what it did when the link comes back; a node without an agent waits as today | | |
 | 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | | |

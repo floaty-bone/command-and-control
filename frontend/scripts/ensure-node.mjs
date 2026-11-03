@@ -1,14 +1,15 @@
-// Start the four demo nodes, each unless one is already listening on its port:
+// Start the six demo nodes, each unless one is already listening on its port:
 //   asset-1 on 7071, where the simulator publishes; ops-1 on 7070, which the browser uses; ops-2
 //   on 7072, a second operator linked only to ops-1, which relays for it; gw-1 on 7073, the
 //   group's gateway, linked to ops-1, holding everything and keeping its history in
 //   node/history/gw-1 as Parquet, and serving the picture to TAK clients as Cursor-on-Target on
-//   TCP 8087. asset-1 flies BRAVO-2 through the flight controller ensure-mcu.mjs starts. With LATTICE_URL and LATTICE_TOKEN set, gw-1 also mirrors the picture to and from
+//   TCP 8087; asset-2 on 7074 (GOLF-7) and asset-3 on 7075 (ALPHA-1), each linked to asset-1. asset-1 flies BRAVO-2 through the flight controller ensure-mcu.mjs starts. With LATTICE_URL and LATTICE_TOKEN set, gw-1 also mirrors the picture to and from
 //   that Lattice environment (`cargo run --example lattice_mock` in node/ serves a stand-in).
-// They find each other over Zenoh on localhost (7447 to 7450), on mutual-TLS links. Each needs
+// They find each other over Zenoh on localhost (7447 to 7452), on mutual-TLS links. Each needs
 // a key and certificates from the group's CA: `c2-node pki` makes what is missing in node/pki first.
-// ops-1 runs an agent beside it (`--agent`, NODE_AGENT_PLAN step 1), with the model scripts/model.mjs picks; the
-// node starts, restarts and stops it, keeping its jobs and transcript in node/agent/ops-1.
+// ops-1, asset-2 and asset-3 run an agent beside them (`--agent`, NODE_AGENT_PLAN steps 1 and 3), all with the
+// model scripts/model.mjs picks, sharing one local model server; each node starts, restarts and stops its own,
+// keeping its jobs and transcript in node/agent/<node>.
 // Restarts a node that stops, after 10 s. Stays alive either way so `concurrently -k` doesn't tear down sim/web.
 import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
@@ -22,6 +23,11 @@ const NODES = [
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
   { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true, cot: 8087 },
+  // A node per vehicle that can carry a model (NODE_AGENT_PLAN step 3), each with its agent: GOLF-7, the helicopter,
+  // and ALPHA-1, the delta wing. The simulator publishes them there (`HOME` in vehicles/fleet.ts). The small ones
+  // stay together on asset-1, with no agent.
+  { id: 'asset-2', role: 'asset', port: 7074, zenoh: 7451, connect: [7447], agent: true },
+  { id: 'asset-3', role: 'asset', port: 7075, zenoh: 7452, connect: [7447], agent: true },
 ]
 
 const listening = (port) =>
