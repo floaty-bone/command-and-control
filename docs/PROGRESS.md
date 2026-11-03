@@ -95,7 +95,7 @@ it, delete `node/pki` and the nodes' databases.
 | 10 | An agent with any node: optional, shipped and run by the node | [NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md) | ✅ Done (6/6) |
 | 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md) | ✅ Done (6/6) |
 
-Benchmark scorecard: **✅ 31 · 🟡 20 · ❌ 13** of 64 (after item 8: missions).
+Benchmark scorecard: **✅ 36 · 🟡 20 · ❌ 8** of 64 (after item 11: the sensor picture).
 
 ---
 

@@ -453,8 +453,8 @@ These are the operator-facing behaviours the guides show or imply:
 | E2 | Asset kinds and icons by platform type | `ontology.platformType` (10+ types) | 🟡 air/sea/ground only |
 | E3 | Disposition / environment / nationality and colour coding | `milView` | ✅ disposition (no environment / nationality) |
 | E4 | Tracks (non-friendly detected objects) | `TEMPLATE_TRACK` | ✅ |
-| E5 | Sensor points of interest | `TEMPLATE_SENSOR_POINT_OF_INTEREST` | ❌ |
-| E6 | Signals of interest with lines of bearing | `TEMPLATE_SIGNAL_OF_INTEREST`, `signal` | ❌ |
+| E5 | Sensor points of interest | `TEMPLATE_SENSOR_POINT_OF_INTEREST` | ✅ marked by sensors, TAK users and operators; investigated, made a track or dismissed |
+| E6 | Signals of interest with lines of bearing | `TEMPLATE_SIGNAL_OF_INTEREST`, `signal` | ✅ RF receivers' lines of bearing, crossing bearings locate a signal, which can become a track |
 | E7 | Geo-entities: point, line, polygon, ellipse, ellipsoid | `TEMPLATE_GEO`, `geoShape` | 🟡 polygon + circle, drawn by the operator |
 | E8 | Control areas: keep-in, keep-out, loiter, ditch; hazard/engagement/bullseye/landing zone | `geoDetails` | 🟡 keep-in, keep-out, loiter + watch, with breach alerts |
 | E9 | Entity expiry / staleness and delete handling | `expiryTime`, `isLive`, events | ✅ tracks stale at 5 s, drop at 30 s |
@@ -462,11 +462,11 @@ These are the operator-facing behaviours the guides show or imply:
 | E11 | Health roll-up plus per-component health | `health.healthStatus`, `components` | ✅ battery, datalink, sensor, mobility |
 | E12 | Active alerts (advisory / caution / warning) | `health.activeAlerts` | ✅ zone and asset-health alerts, three levels, acknowledge |
 | E13 | Power: percentage, runtime-to-empty, voltage | `powerState` | 🟡 battery % and runtime; no voltage |
-| E14 | Fuel and munitions | `supplies` | ❌ |
+| E14 | Fuel and munitions | `supplies` | ✅ fuel in power, munitions by type, spent by Engage as each role says; running low is a problem |
 | E15 | Sensor list with type and operational state | `sensors` | ✅ one sensor per asset: operational / degraded / off |
 | E16 | Sensor field-of-view frustums (search/track modes) | `sensors[].fieldsOfView` | 🟡 ground disc or wedge that drives sensing; no modes |
-| E17 | Range rings | `visualDetails.rangeRings` | ❌ |
-| E18 | Location uncertainty ellipses | `locationUncertainty` | ❌ |
+| E17 | Range rings | `visualDetails.rangeRings` | ✅ the selected asset's weapon reach and return range; a threat's range on every screen |
+| E18 | Location uncertainty ellipses | `locationUncertainty` | ✅ a 95% ellipse per track and located signal, growing while unseen |
 | E19 | Velocity / attitude vectors | `velocityEnu`, `attitudeEnu` | 🟡 heading only |
 | E20 | Track quality, sensor hits, RCS, strength | `tracked` | 🟡 quality + hits |
 | E21 | Track correlation / decorrelation (manual and automated) | `correlation` | 🟡 manual merge and split, suggested merges; no automatic correlator |
@@ -525,7 +525,7 @@ These are the operator-facing behaviours the guides show or imply:
 | P3 | Lattice SDK integration (talk to a real or Sandboxes environment) | REST SDK (TypeScript) | 🟡 the gateway mirrors the picture to Lattice; tried only against a stand-in |
 | P4 | Auth, TLS, retries, schema registry | §6 | — (not counted; the mesh has mTLS, signed commands and revocation) |
 
-**Tally:** ✅ 31 · 🟡 20 · ❌ 13 of 64 operator-relevant features, after item 8 (✅ 30 · 🟡 20 · ❌ 14 after item 8 step 5; ✅ 29 · 🟡 20 · ❌ 15 after item 8 step 4; ✅ 26 · 🟡 21 · ❌ 17 after item 8 step 3; ✅ 26 · 🟡 20 · ❌ 18 after item 8 step 2; ✅ 25 · 🟡 20 · ❌ 19 after item 8 step 1; ✅ 24 · 🟡 20 · ❌ 20 after item 6; ✅ 22 · 🟡 19 · ❌ 23 after item 5; ✅ 19 · 🟡 18 · ❌ 27 after the node core; ✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
+**Tally:** ✅ 36 · 🟡 20 · ❌ 8 of 64 operator-relevant features, after item 11 (✅ 31 · 🟡 20 · ❌ 13 after item 8; ✅ 30 · 🟡 20 · ❌ 14 after item 8 step 5; ✅ 29 · 🟡 20 · ❌ 15 after item 8 step 4; ✅ 26 · 🟡 21 · ❌ 17 after item 8 step 3; ✅ 26 · 🟡 20 · ❌ 18 after item 8 step 2; ✅ 25 · 🟡 20 · ❌ 19 after item 8 step 1; ✅ 24 · 🟡 20 · ❌ 20 after item 6; ✅ 22 · 🟡 19 · ❌ 23 after item 5; ✅ 19 · 🟡 18 · ❌ 27 after the node core; ✅ 18 · 🟡 17 · ❌ 29 after item 4; ✅ 13 · 🟡 20 · ❌ 31 after item 3; ✅ 6 · 🟡 20 · ❌ 38 after item 2; ✅ 6 · 🟡 18 · ❌ 40 after item 1; ✅ 3 · 🟡 15 · ❌ 46 at the start).
 
 ---
 
