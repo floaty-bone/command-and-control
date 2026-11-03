@@ -36,8 +36,8 @@ export interface ProjectedRing {
   dashed: boolean
 }
 
-const TRACK_R = 9 // px: nominal frame radius
-const STROKE = 1.75 // px: frame and heading-tick line weight
+const TRACK_R = 5 // px: nominal mark radius
+const STROKE = 1.25 // px: heading-tick line weight
 
 /** Outline of each frame, as points round the centre, sized so all four read as the same size. */
 const framePoints = (frame: Frame): THREE.Vector2[] => {
@@ -56,22 +56,19 @@ const framePoints = (frame: Frame): THREE.Vector2[] => {
     case 'quatrefoil':
       // Four lobes on the axes: a polar rose, which every ray from the centre crosses once, so
       // shrinking it toward the centre (below) still gives an even stroke.
-      return around(96, (a) => TRACK_R * (1 + 0.22 * Math.cos(4 * a)))
+      return around(96, (a) => TRACK_R * (1 + 0.18 * Math.cos(4 * a)))
   }
 }
 
-/** A stroked outline: the shape with a slightly shrunk copy of itself cut out as a hole. */
-const frameGeometry = (frame: Frame) => {
-  const outer = framePoints(frame)
-  const shape = new THREE.Shape(outer)
-  const inset = 1 - STROKE / TRACK_R
-  shape.holes.push(new THREE.Path(outer.map((p) => p.clone().multiplyScalar(inset)).reverse()))
-  return new THREE.ShapeGeometry(shape)
-}
+const KEYLINE = 1 // px: the dark edge round a mark, which keeps it crisp on any terrain
+
+/** A solid mark in the frame's shape, `edge` px larger all round for the keyline under it. */
+const frameGeometry = (frame: Frame, edge = 0) =>
+  new THREE.ShapeGeometry(new THREE.Shape(framePoints(frame).map((p) => p.multiplyScalar(1 + edge / TRACK_R))))
 
 interface TrackObjects {
   group: THREE.Group
-  fill: THREE.Mesh
+  keyline: THREE.Mesh
   frame: THREE.Mesh
   tick: THREE.Mesh
   cage: THREE.Mesh
@@ -115,6 +112,8 @@ interface MarkerObjects {
   cone: THREE.Mesh
   halfAngleDeg: number | null
   dot: THREE.Mesh
+  /** A dark ring under the dot, so it reads as one sharp mark rather than melting into its body and the ground. */
+  dotEdge: THREE.Mesh
   cage: THREE.Mesh
 }
 
@@ -133,6 +132,7 @@ export class MarkerOverlay {
   private height = 1
 
   private dotGeo = new THREE.CircleGeometry(4, 24)
+  private dotEdgeGeo = new THREE.CircleGeometry(4 + KEYLINE, 24)
   // Unit-radius field-of-view shapes (nose-forward), one per half angle, scaled per marker by the
   // sensor's pixel radius at render time: a faint fill, and its outline as a line, not a mesh band:
   // a band is a fixed fraction of the radius, so zoomed in it swelled into a thick soft stripe.
@@ -171,11 +171,11 @@ export class MarkerOverlay {
   private frameGeo = Object.fromEntries(
     (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, frameGeometry(f)]),
   ) as Record<Frame, THREE.ShapeGeometry>
-  private fillGeo = Object.fromEntries(
-    (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, new THREE.ShapeGeometry(new THREE.Shape(framePoints(f)))]),
+  private keylineGeo = Object.fromEntries(
+    (['circle', 'diamond', 'square', 'quatrefoil'] as const).map((f) => [f, frameGeometry(f, KEYLINE)]),
   ) as Record<Frame, THREE.ShapeGeometry>
-  // Heading tick: a short stroke standing off the frame, pointing the way the contact is moving.
-  private tickGeo = new THREE.PlaneGeometry(STROKE, TRACK_R * 0.9).translate(0, TRACK_R * 1.75, 0)
+  // Heading tick: a short hairline standing off the mark, pointing the way the contact is moving.
+  private tickGeo = new THREE.PlaneGeometry(STROKE, 5).translate(0, TRACK_R * 1.3 + 4.5, 0)
   // Flag marks, off the frame's upper corners, where the heading tick only passes on a diagonal.
   private flagBackGeo = new THREE.CircleGeometry(5.5, 24)
   private threatGeo = new THREE.CircleGeometry(3.5, 24)
@@ -211,7 +211,10 @@ export class MarkerOverlay {
     const spin = new THREE.Group()
     const edge = new THREE.LineLoop(undefined, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 }))
     const cone = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.12 }))
-    const dot = new THREE.Mesh(this.dotGeo, new THREE.MeshBasicMaterial())
+    // Transparent (at full opacity) so it is drawn in the same pass as its edge, and after it.
+    const dot = new THREE.Mesh(this.dotGeo, new THREE.MeshBasicMaterial({ transparent: true }))
+    const dotEdge = new THREE.Mesh(this.dotEdgeGeo, new THREE.MeshBasicMaterial({ color: COLORS.bg, transparent: true, opacity: 0.7 }))
+    dot.renderOrder = 1
     const cage = new THREE.Mesh(
       this.cageGeo,
       new THREE.MeshBasicMaterial({ color: COLORS.accent, wireframe: true }),
@@ -220,9 +223,9 @@ export class MarkerOverlay {
     // view is its own group, since it sits on the ground rather than at the asset.
     spin.add(edge, cone)
     fov.add(spin)
-    group.add(dot, cage)
+    group.add(dotEdge, dot, cage)
     this.scene.add(fov, group)
-    return { group, fov, spin, edge, cone, dot, cage, halfAngleDeg: null }
+    return { group, fov, spin, edge, cone, dot, dotEdge, cage, halfAngleDeg: null }
   }
 
   update(items: ProjectedMarker[], time: number) {
@@ -262,6 +265,7 @@ export class MarkerOverlay {
       o.cage.rotation.y = time * 1.1
       const pulse = m.selected ? 1 + 0.15 * Math.sin(time * 3) : 1
       o.dot.scale.setScalar(m.selected ? 1.5 * pulse : 1)
+      o.dotEdge.scale.copy(o.dot.scale)
       o.group.visible = true
     }
     for (const [id, o] of this.markers) {
@@ -273,9 +277,9 @@ export class MarkerOverlay {
 
   private createTrack(): TrackObjects {
     const group = new THREE.Group()
-    // A faint wash inside the frame: enough to lift the symbol off busy terrain, not enough to
-    // read as a filled (and so, by convention, different) symbol.
-    const fill = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.18 }))
+    // A small solid mark with a dark edge, like an asset's dot: an outline with a tinted wash read as a hazy blob
+    // on grey terrain, where a solid mark stays sharp on light and dark ground alike.
+    const keyline = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ color: COLORS.bg, transparent: true, opacity: 0.7 }))
     // Transparent (at full opacity) only so these join the transparent pass, which three.js draws
     // after every opaque mesh: with renderOrder below, that puts tracks over the asset layer's
     // translucent sensor cones rather than under them.
@@ -289,12 +293,12 @@ export class MarkerOverlay {
       const mark = new THREE.Group()
       const back = new THREE.Mesh(this.flagBackGeo, new THREE.MeshBasicMaterial({ color: COLORS.bg, transparent: true, opacity: 0.85 }))
       mark.add(back, new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true })))
-      mark.position.set(x, TRACK_R * 1.05, 0)
+      mark.position.set(x, TRACK_R * 1.6, 0)
       return mark
     }
-    const threat = flag(this.threatGeo, COLORS.red, TRACK_R * 1.05)
-    const highValue = flag(this.starGeo, COLORS.text, -TRACK_R * 1.05)
-    group.add(fill, frame, tick, cage, threat, highValue)
+    const threat = flag(this.threatGeo, COLORS.red, TRACK_R * 1.6)
+    const highValue = flag(this.starGeo, COLORS.text, -TRACK_R * 1.6)
+    group.add(keyline, frame, tick, cage, threat, highValue)
     group.traverse((child) => (child.renderOrder = 1))
     // The ellipse's points move every frame, so each track has its own buffers: the outline, and a fan from
     // the centre (the last vertex) round it for the wash.
@@ -307,7 +311,7 @@ export class MarkerOverlay {
     const wash = new THREE.Mesh(washGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }))
     for (const m of [ring, wash]) m.frustumCulled = false
     this.scene.add(wash, ring, group)
-    return { group, fill, frame, tick, cage, threat, highValue, disposition: null, ring, wash }
+    return { group, keyline, frame, tick, cage, threat, highValue, disposition: null, ring, wash }
   }
 
   /** Lays a track's ellipse on screen, or hides it. */
@@ -348,15 +352,15 @@ export class MarkerOverlay {
       if (o.disposition !== t.disposition) {
         const frame = FRAME[t.disposition]
         o.frame.geometry = this.frameGeo[frame]
-        o.fill.geometry = this.fillGeo[frame]
+        o.keyline.geometry = this.keylineGeo[frame]
         const color = DISPOSITION_COLOR[t.disposition]
-        for (const m of [o.fill, o.frame, o.tick, o.wash]) (m.material as THREE.MeshBasicMaterial).color.setHex(color)
+        for (const m of [o.frame, o.tick, o.wash]) (m.material as THREE.MeshBasicMaterial).color.setHex(color)
         ;(o.ring.material as THREE.LineDashedMaterial).color.setHex(color)
         o.disposition = t.disposition
       }
       o.group.position.set(t.x, this.height - t.y, 0)
-      ;(o.frame.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.4 : 1
-      ;(o.fill.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.06 : 0.18
+      ;(o.frame.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.45 : 1
+      ;(o.keyline.material as THREE.MeshBasicMaterial).opacity = t.stale ? 0.3 : 0.7
       o.tick.visible = t.moving && !t.stale
       o.tick.rotation.z = -THREE.MathUtils.degToRad(t.heading)
       o.cage.visible = t.selected
@@ -414,6 +418,7 @@ export class MarkerOverlay {
 
   dispose() {
     this.dotGeo.dispose()
+    this.dotEdgeGeo.dispose()
     for (const g of this.fovGeo.values()) {
       g.cone.dispose()
       g.edge.dispose()
@@ -421,7 +426,7 @@ export class MarkerOverlay {
     this.cageGeo.dispose()
     this.tickGeo.dispose()
     for (const g of [this.flagBackGeo, this.threatGeo, this.starGeo]) g.dispose()
-    for (const g of [...Object.values(this.frameGeo), ...Object.values(this.fillGeo)]) g.dispose()
+    for (const g of [...Object.values(this.frameGeo), ...Object.values(this.keylineGeo)]) g.dispose()
     this.renderer.dispose()
   }
 }

@@ -60,12 +60,12 @@ import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type 
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
 import { QUIET_S, reachOf, type Asset } from '../data/assets'
 import { canFire } from '../data/supplies'
-import { isSignalStale, type Bearing, type Signal } from '../data/signals'
+import { isSignalStale, type Signal } from '../data/signals'
 import type { Point } from '../data/points'
 import { sensorOf } from '../data/sensors'
 import { isAirborne } from '../data/contacts'
 import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
-import { MAX_M, outlineOf } from '../data/uncertainty'
+import { outlineOf } from '../data/uncertainty'
 import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
 import { advance, bearingTo, metresBetween, M_PER_DEG } from '../data/geo'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
@@ -632,16 +632,11 @@ export default function MapView({
     let projected: { id: string; x: number; y: number }[] = []
     /**
      * A track's error ellipse as screen points, each corner projected from the ground so it lies right at any
-     * pitch and heading. None when its long axis would be under 8 px (nothing to add at a wide view), or past
-     * the ellipse's cap (as good as unknown), unless the track is selected.
+     * pitch and heading. The selected track's only: a loop round every track turned the map into a tangle.
      */
-    const ellipseOnScreen = (t: Track, x: number, y: number, selected: boolean): Float32Array | null => {
-      const e = uncertaintyAt(t, live.current.time)
-      if (!e || (!selected && e.semiMajorM >= MAX_M)) return null
-      const out = onScreen(t.lat, t.lon, trackHeights.get(t.id) ?? drawHeight(t.alt), outlineOf(e))
-      // The first point is the end of the long axis.
-      if (!out || (!selected && Math.hypot(out[0] - x, out[1] - y) < 8)) return null
-      return out
+    const ellipseOnScreen = (t: Track, selected: boolean): Float32Array | null => {
+      const e = selected ? uncertaintyAt(t, live.current.time) : null
+      return e ? onScreen(t.lat, t.lon, trackHeights.get(t.id) ?? drawHeight(t.alt), outlineOf(e)) : null
     }
     /** Points metres north and east of a place, at a height, as window pixels; null if any is off the view. */
     const onScreen = (lat: number, lon: number, height: number, points: { north: number; east: number }[]): Float32Array | null => {
@@ -706,9 +701,7 @@ export default function MapView({
           add(`home:${a.id}`, onScreen(reach.home.lat, reach.home.lon, groundAt(reach.home.lat, reach.home.lon) ?? height, circle(60)), assetColor(a), 0.35 * dim, false)
         }
       }
-      // Lines of bearing: the newest from each asset hearing a signal, or every recent one, with its ±σ wedge, for
-      // the selected signal. Each runs out from where the asset was, as far as it hears.
-      // A point: a small hollow diamond, its ellipse round it, and a click target like a track's.
+      // A point: a small hollow diamond and a click target like a track's; its ellipse only when selected.
       for (const p of live.current.points) {
         if (p.state === 'dismissed') continue
         const selected = p.id === selectedId
@@ -719,14 +712,11 @@ export default function MapView({
         const r = selected ? 8 : 6
         const opacity = p.state === 'tracked' ? 0.4 : selected ? 1 : 0.85
         add(`poi:${p.id}`, new Float32Array([x, y - r, x + r, y, x, y + r, x - r, y]), DISPOSITION_COLOR.unknown, opacity, false)
-        if (p.uncertainty) {
-          const e = onScreen(p.lat, p.lon, height, outlineOf(p.uncertainty))
-          // Only where it adds something: an ellipse wider than the mark itself.
-          if (e && (selected || Math.hypot(e[0] - x, e[1] - y) > r * 1.5)) add(`poierr:${p.id}`, e, DISPOSITION_COLOR.unknown, (selected ? 0.6 : 0.3) * opacity, false)
-        }
+        if (selected && p.uncertainty) add(`poierr:${p.id}`, onScreen(p.lat, p.lon, height, outlineOf(p.uncertainty)), DISPOSITION_COLOR.unknown, 0.6 * opacity, false)
         projected.push({ id: p.id, x, y })
       }
-      // A located signal: a small ring with a dot at its fix, its ellipse round it, and a click target like a track's.
+      // A located signal: a small ring with a dot at its fix and a click target like a track's; its ellipse only
+      // when selected.
       for (const s of live.current.signals) {
         if (!s.fixed || s.lat === undefined || s.lon === undefined) continue
         const selected = s.id === selectedId
@@ -745,29 +735,24 @@ export default function MapView({
         const faded = isSignalStale(s, time) ? 0.5 : 1
         add(`fix:${s.id}`, around(7), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
         add(`fixdot:${s.id}`, around(1.5), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
-        if (s.uncertainty) add(`fixerr:${s.id}`, onScreen(s.lat, s.lon, height, outlineOf(s.uncertainty)), DISPOSITION_COLOR.unknown, (selected ? 0.6 : 0.3) * faded, false)
+        if (selected && s.uncertainty) add(`fixerr:${s.id}`, onScreen(s.lat, s.lon, height, outlineOf(s.uncertainty)), DISPOSITION_COLOR.unknown, 0.6 * faded, false)
         projected.push({ id: s.id, x, y })
       }
-      for (const s of live.current.signals) {
-        const selected = s.id === selectedId
-        // Another signal's lines are barely there, and only while it is heard: the map isn't a web of them.
-        if (!selected && isSignalStale(s, time)) continue
-        const newest = (l: Bearing, i: number) => !s.lines.slice(i + 1).some((m) => m.assetId === l.assetId)
-        const lines = selected ? s.lines : s.lines.filter(newest)
-        for (const [i, l] of lines.entries()) {
-          const latest = !selected || newest(l, i)
-          const opacity = selected ? (latest ? 0.85 : 0.18) : 0.2
+      // Lines of bearing: the selected signal's only, the newest from each asset that hears it, from where the asset
+      // was. Once located, each stops just past the fix rather than running on as far as the asset hears; the ±σ is
+      // in the panel. Every signal's lines at once, or every recent one, each tens of kilometres long, were a web.
+      const heard = live.current.signals.find((s) => s.id === selectedId)
+      if (heard) {
+        const s = heard
+        const newest = s.lines.filter((l, i) => !s.lines.slice(i + 1).some((m) => m.assetId === l.assetId))
+        const faded = isSignalStale(s, time) ? 0.5 : 1
+        for (const l of newest) {
+          const fixed = s.fixed && s.lat !== undefined && s.lon !== undefined
+          const past = fixed ? metresBetween(l.origin.lat, l.origin.lon, s.lat!, s.lon!) + 2 * (s.uncertainty?.semiMajorM ?? 0) : Infinity
+          const end = advance(l.origin.lat, l.origin.lon, l.bearingDeg, Math.min(l.maxRangeM, past))
+          const ray = { north: (end.lat - l.origin.lat) * M_PER_DEG, east: (end.lon - l.origin.lon) * M_PER_DEG * Math.cos((l.origin.lat * Math.PI) / 180) }
           const height = groundAt(l.origin.lat, l.origin.lon) ?? 0
-          const ray = (deg: number) => {
-            const end = advance(l.origin.lat, l.origin.lon, deg, l.maxRangeM)
-            return { north: (end.lat - l.origin.lat) * M_PER_DEG, east: (end.lon - l.origin.lon) * M_PER_DEG * Math.cos((l.origin.lat * Math.PI) / 180) }
-          }
-          const key = `${s.id}:${l.assetId}:${l.at}`
-          add(`bearing:${key}`, onScreen(l.origin.lat, l.origin.lon, height, [{ north: 0, east: 0 }, ray(l.bearingDeg)]), DISPOSITION_COLOR.unknown, opacity, false)
-          if (selected && latest) {
-            const wedge = [{ north: 0, east: 0 }, ray(l.bearingDeg - l.sigmaDeg), ray(l.bearingDeg + l.sigmaDeg)]
-            add(`wedge:${key}`, onScreen(l.origin.lat, l.origin.lon, height, wedge), DISPOSITION_COLOR.unknown, 0.25, true)
-          }
+          add(`bearing:${s.id}:${l.assetId}`, onScreen(l.origin.lat, l.origin.lon, height, [{ north: 0, east: 0 }, ray]), DISPOSITION_COLOR.unknown, 0.7 * faded, false)
         }
       }
       for (const t of tracks) {
@@ -861,7 +846,7 @@ export default function MapView({
           selected,
           threat: t.threat,
           highValue: t.highValue,
-          ellipse: ellipseOnScreen(t, x, y, selected),
+          ellipse: ellipseOnScreen(t, selected),
         })
         projected.push({ id: t.id, x, y })
       }

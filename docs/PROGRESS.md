@@ -110,7 +110,7 @@ Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.m
 | 3 | Range rings: the selected asset's weapon reach and where it can go and still get home; a track's threat range, set by an operator, on every screen; the node refuses orders it can't get back from | ✅ | `a75254f` |
 | 4 | Signals of interest: simulated emitters, an RF sensor on some assets, and each detection a line of bearing from the asset, with its frequency and strength | ✅ | `2a04f27` |
 | 5 | Fixes from bearings: two or more lines crossing make a located signal, with its ellipse from step 1, that can become a track | ✅ | `1a00e4a` |
-| 6 | Points of interest: a sensor or an operator marks a point (seen, not yet a track); it can be investigated, made a track or dismissed | Built; browser check and re-qualifying to do | (this commit) |
+| 6 | Points of interest: a sensor or an operator marks a point (seen, not yet a track); it can be investigated, made a track or dismissed. Map cleaned up after a browser check: bearings and error ellipses for the selected item only, tracks as small solid marks | Built and seen in a browser; re-qualifying to do | `bfc3613` |
 
 ## Item 10 — An agent with any node (proposed)
 
