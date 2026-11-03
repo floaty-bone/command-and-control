@@ -114,7 +114,16 @@ Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.m
 | 5 | Fixes from bearings: two or more lines crossing make a located signal, with its ellipse from step 1, that can become a track | ✅ | `1a00e4a` |
 | 6 | Points of interest: a sensor or an operator marks a point (seen, not yet a track); it can be investigated, made a track or dismissed. Map cleaned up after a browser check: bearings and error ellipses for the selected item only, tracks as small solid marks | ✅ Qwen3.5 4B re-qualified: 13 of 15, Look | `bfc3613`, `90ca94d`, `5780f03` |
 
-## Item 10 — An agent with any node (planned)
+## Item 10 — An agent with any node ✅
+
+**Step 6 done (2026-11-03): a team's lead; item 10 is done.** A team's job goes to the member whose node has the
+best-qualified agent that may take it, with the others after it in a succession; the lead orders every member, and
+their nodes take orders from an asset's node only as a team job's lead. When no lead has been heard with its agent
+for 30 s, the next member that is alive takes over and says so on the job; after a split heals, the earlier one in
+the succession keeps the lead and the other stands down; with no one left, the operator is warned. In the browser:
+a + in a team's Orders header gives it a job; its Tasks row reads "Lead: ALPHA-1" with its stints under it, and the
+inspector lists who leads and who is next. `npm run sim:lead` checks it on a mesh of its own; `sim:qualify -- --role
+asset` qualifies an asset's agent. Qwen3.5 4B: 4 of 6 as an asset's agent, 12 of 15 as an operator's, Look in both.
 
 **Step 5 done (2026-11-03): through the link loss.** Cut off from every operator node, an asset's agent carries a job
 on within its limits *On its own*, or holds its asset and waits *Asking each* (a proposal out is withdrawn and put
@@ -147,7 +156,7 @@ supervised and stopped by it, not by a separate script. Every step is designed i
 | 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | ✅ | `063a506` |
 | 4 | Jobs handed down: the operator (or the operator's agent) gives an asset's agent a job with its limits; the job and limits travel with it, so the asset's agent holds them even with no operator to ask | ✅ | `a74e28f` |
 | 5 | Through the link loss: cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports what it did when the link comes back; a node without an agent waits as today | ✅ | `97b548a` |
-| 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | | |
+| 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | ✅ Qwen3.5 4B: Look in both roles | (this commit) |
 
 ---
 

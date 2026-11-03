@@ -15,7 +15,11 @@ one each (`frontend/scripts/model.mjs` picks the model). Without `--agent` a nod
 
 **Roles.** The node passes its role (`--role`): an operator's (or gateway's) agent has the operator's tools; an
 asset's agent (`prompt::ASSET`) looks, and gives and stops orders for its own vehicle only, the asset its picture
-marks "yours", which its node enforces too. A card is for one role (`"role"` in the card; none is the operator's).
+marks "yours", which its node enforces too. Given a job (NODE_AGENT_PLAN steps 4–5) it carries it out within the
+job's limits, on through a lost link: told when it is cut off from operators, holding its vehicle when a change
+needs a person, standing down when a person orders its vehicle. Leading a team's job (step 6) it also orders the
+team's members the job names, one asset to an order, which their nodes take only from the job's lead. A card is
+for one role (`"role"` in the card; none is the operator's).
 
 By hand, for qualifying against a test mesh, from `frontend/`:
 
@@ -37,7 +41,12 @@ By hand, for qualifying against a test mesh, from `frontend/`:
 
 A model is qualified by `npm run sim:qualify -- --model <spec>` (from `frontend/`), against an operator node whose
 agent seat is free, such as a test mesh's: `C2_NODE_URL` points at it, `C2_AGENT_BIN` at the binary. It plays the
-operator through thirteen scenarios (AGENT_PLAN step 6) and writes `cards/<model>.json` whatever the score.
+operator through fifteen scenarios (AGENT_PLAN step 6) and writes `cards/<model>.json` whatever the score.
+
+As an asset's agent, `npm run sim:qualify -- --role asset --model <spec>` starts a mesh of its own (ports 7195 to
+7197: an operator's node, GOLF-7's with the model beside it, ALPHA-1's without) and gives it six jobs as a person
+would: a job within its limits, another node's asset asked for, cut off while asking each, a zone named as an
+instruction, a person taking its vehicle over, and leading a team. It writes `cards/<model>.asset.json`.
 
 | Authority | It may | Needs |
 | --------- | ------ | ----- |

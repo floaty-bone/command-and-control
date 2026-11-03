@@ -471,8 +471,9 @@ conflict, so the set of samples is grow-only and converges by union, in any orde
 
 ## 17. Agents: every node thinks
 
-> **Status: the direction, agreed 2026-11-01.** Item 9 ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)) builds the first
-> piece, beside the operator's node.
+> **Status: the direction, agreed 2026-11-01.** Item 9 ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)) built the first
+> piece, beside the operator's node; item 10 ([NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md)) put it on any node, as
+> built below.
 
 Links drop, so a node that can only act when someone talks to it is useless at exactly the moment it matters. Each
 node should be able to think for itself: understand what it was asked, look at what it holds, and act within the
@@ -512,3 +513,17 @@ what the nodes run by themselves (rules, team orders, orders for later) to watch
 **Hierarchy is delegation, not a tree.** A fixed parent node orphans its children when it is lost. Instead a team
 has a lead its operator delegates to ("split this order between your team"), and when the lead is lost another
 member takes over. Teams and team orders (item 8) are the base for it.
+
+**As built (item 10, [NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md)).** An agent is optional on any node, never
+integral: `c2-node --agent <model>`, and a card for that model in that role. Every node's agent is seen on the mesh
+in its presence. An operator gives an asset's agent a *job*: an order of its own (`Job`: what for, the assets, zone,
+time and count it stays within, *On its own* or *Ask each*), delivered to the asset's node like any order, whose
+agent gives the asset's orders as its children; the node holds each child to the job whatever the agent asks.
+Cut off from every operator node, the agent carries the job on within its limits, or holds its vehicle and waits
+when a change needs a person; a person's order to the vehicle stands it down; what it reported comes back marked
+"cut off" once the link returns; at the job's end time the asset's own node sends it home or holds it. A team's job
+goes to the member whose node has the best-qualified agent that may take it, with the rest in a *succession*; the
+lead orders the team's members, whose nodes take orders from an asset's node only as a team job's lead. A lead
+unheard, or without its agent, for 30 s is succeeded by the first member after it that is alive, which writes so on
+the job; after a split heals, the one earlier in the succession keeps the lead; with no one left, the node the job
+was given at warns that the team's job has no lead.

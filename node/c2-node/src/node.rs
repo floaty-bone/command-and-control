@@ -248,6 +248,8 @@ pub struct Node {
     /// Jobs for this node's assets handed to its agent and not yet ended (NODE_AGENT_PLAN step 4). Not kept:
     /// after a restart they are handed over again, and the agent, which keeps its jobs, carries them on.
     pub jobs_running: std::sync::Mutex<HashSet<String>>,
+    /// Since when each team's job has had no lead this node can hear, by the team's job id (NODE_AGENT_PLAN step 6).
+    pub lead_lost: std::sync::Mutex<HashMap<String, i64>>,
     /// The last order id this node made, as its millisecond: each new one is later than the last.
     last_order_ms: std::sync::atomic::AtomicI64,
 }
@@ -348,6 +350,7 @@ impl Node {
             peer_agents: std::sync::Mutex::new(BTreeMap::new()),
             remote_jobs: std::sync::Mutex::new(HashMap::new()),
             jobs_running: std::sync::Mutex::new(HashSet::new()),
+            lead_lost: std::sync::Mutex::new(HashMap::new()),
             last_order_ms: std::sync::atomic::AtomicI64::new(0),
         })
     }
@@ -430,8 +433,12 @@ impl Node {
         {
             return Err("More than 7 days ahead".into());
         }
+        let mut c = c;
         if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
             let st = self.state.lock().await;
+            if let Some(share) = self.team_job(&st, &c)? {
+                c = share;
+            }
             if let Some(why) = self.job_refusal(&st, &c) {
                 return Err(why);
             }
@@ -934,15 +941,26 @@ impl Node {
         if st.teams.get(&c.assignee_id).is_some_and(teams::is_live) {
             return Some("A job goes to one asset".into());
         }
-        let Some((owner, asset)) = st.store.published(&c.assignee_id) else {
+        let Some((_, asset)) = st.store.published(&c.assignee_id) else {
             return Some("No such asset".into());
         };
         let name = asset
             .aliases
             .as_ref()
             .map_or(c.assignee_id.as_str(), |a| a.name.as_str());
+        let Some(agent) = self.agent_of(st, &c.assignee_id) else {
+            return Some(format!("{name} has no agent"));
+        };
+        may_take(&agent, job.on_its_own)
+            .err()
+            .map(|why| format!("{name}'s agent {why}"))
+    }
+
+    /// The agent on the node an asset is home to, as this node last heard it; none if it has none or is out of reach.
+    fn agent_of(&self, st: &State, asset_id: &str) -> Option<crate::pb::AgentPresence> {
+        let (owner, _) = st.store.published(asset_id)?;
         let home = node_of(owner);
-        let presence = match home == self.node_id || !owner.contains('/') {
+        match home == self.node_id || !owner.contains('/') {
             true => Some(self.agent_presence()).filter(|p| p.up),
             false => self
                 .peer_agents
@@ -950,25 +968,92 @@ impl Node {
                 .expect("peer agents")
                 .get(home)
                 .cloned(),
+        }
+    }
+
+    /// A job given to a team (NODE_AGENT_PLAN step 6), as the order for its lead: the member whose node has an agent
+    /// that may take it, best card score first, then the team's own order. The job carries every such member in that
+    /// order, its succession, and may order every member; it goes under a team's job id of its own, as a team order's
+    /// shares do. None for a job to one asset.
+    fn team_job(&self, st: &State, c: &CreateTask) -> Result<Option<CreateTask>, String> {
+        let Some(job) = c.spec.as_ref().and_then(crate::jobs::of_spec) else {
+            return Ok(None);
         };
-        let Some(agent) = presence else {
-            return Some(format!("{name} has no agent"));
+        let Some(doc) = st.teams.get(&c.assignee_id).filter(|d| teams::is_live(d)) else {
+            return Ok(None);
         };
-        let needs = match job.on_its_own {
-            true => crate::pb::AgentAuthority::Act,
-            false => crate::pb::AgentAuthority::Propose,
+        let members = teams::members(doc);
+        let mut able: Vec<(usize, f64, String)> = members
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                let agent = self.agent_of(st, id)?;
+                may_take(&agent, job.on_its_own).ok()?;
+                let score = match agent.total {
+                    0 => 0.0,
+                    total => f64::from(agent.score) / f64::from(total),
+                };
+                Some((i, score, id.clone()))
+            })
+            .collect();
+        let team = teams::entity(doc)
+            .aliases
+            .map(|a| a.name)
+            .unwrap_or_default();
+        if able.is_empty() {
+            return Err(format!(
+                "No one in {team} has an agent that may take it: give the team an order"
+            ));
+        }
+        able.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut job = job.clone();
+        job.succession = able.into_iter().map(|(_, _, id)| id).collect();
+        job.asset_ids = members;
+        Ok(Some(CreateTask {
+            assignee_id: job.succession[0].clone(),
+            parent_task_id: format!("teamjob-{}-{}", self.node_id, Node::now_ms()),
+            team_id: c.assignee_id.clone(),
+            spec: Some(crate::pb::TaskSpec {
+                spec: Some(task_spec::Spec::Job(job)),
+            }),
+            ..c.clone()
+        }))
+    }
+
+    /// Whether an asset node may give this order here (NODE_AGENT_PLAN step 6): only as the lead of a team's job, to
+    /// a member the job names and within its limits, or stopping an order it gave under it.
+    pub async fn from_lead(&self, issuer: &str, body: &Request) -> Result<(), String> {
+        let st = self.state.lock().await;
+        let led_from = |parent: &str| {
+            st.tasks.get(parent).filter(|t| {
+                crate::jobs::is_team_job(t)
+                    && !tasks::is_terminal(t.status())
+                    && st
+                        .store
+                        .published(&t.assignee_id)
+                        .is_some_and(|(o, _)| node_of(o) == issuer)
+            })
         };
-        let may = match agent.authority() {
-            crate::pb::AgentAuthority::Act => true,
-            crate::pb::AgentAuthority::Propose => needs == crate::pb::AgentAuthority::Propose,
-            _ => false,
-        };
-        match may {
-            true => None,
-            false if agent.authority() == crate::pb::AgentAuthority::Propose => {
-                Some(format!("{name}'s agent may only propose: give it Ask each"))
+        let not =
+            || format!("Not permitted: {issuer} gives orders only as the lead of a team's job");
+        match body {
+            Request::CreateTask(c) => {
+                led_from(&c.parent_task_id).ok_or_else(not)?;
+                self.within_job(&st, c)
             }
-            false => Some(format!("{name}'s agent may only look")),
+            // Its orders are stopped from the lead's node when the job ends too.
+            Request::CancelTask(c) => {
+                let t = st.tasks.get(&c.task_id).ok_or("No such order")?;
+                let gave = st.tasks.get(&t.parent_task_id).is_some_and(|p| {
+                    crate::jobs::is_team_job(p)
+                        && st
+                            .store
+                            .published(&p.assignee_id)
+                            .is_some_and(|(o, _)| node_of(o) == issuer)
+                });
+                gave.then_some(()).ok_or_else(not)
+            }
+            _ => Err(not()),
         }
     }
 
@@ -1090,6 +1175,8 @@ impl Node {
         let mut said: Vec<Event> = Vec::new();
         // Jobs whose time ran out, for their end: (asset, job, what it does now).
         let mut at_end: Vec<(String, String, task_spec::Spec)> = Vec::new();
+        // Orders of ended jobs to assets of other nodes, to stop there.
+        let mut elsewhere: Vec<String> = Vec::new();
         {
             let mut st = self.state.lock().await;
             // Any running job whose agent says it can't think is a problem on its asset, wherever the job is held.
@@ -1183,6 +1270,15 @@ impl Node {
                         .map(|c| c.task_id)
                         .collect();
                     for id in children {
+                        // A lead's orders to members on other nodes are stopped there (NODE_AGENT_PLAN step 6).
+                        let home = st
+                            .tasks
+                            .get(&id)
+                            .and_then(|c| st.entity_home(&me, &c.assignee_id));
+                        if home.is_some() {
+                            elsewhere.push(id);
+                            continue;
+                        }
                         let stamp = st.node_stamp();
                         if let Ok(c) = st.tasks.cancel(&id, &stamp) {
                             changes.push(c);
@@ -1207,7 +1303,7 @@ impl Node {
                     .unwrap_or_default();
                 said.push(Event::AgentRequest(crate::pb::AgentRequest {
                     conversation_id: t.task_id.clone(),
-                    text: job.intent.clone(),
+                    text: job_text(&st, &t, job),
                     asker: owner_key(&me, &giver),
                     mode: mode as i32,
                     job_id: t.task_id.clone(),
@@ -1235,6 +1331,19 @@ impl Node {
         for e in said {
             let _ = self.events.send(Arc::new(e));
         }
+        for task_id in elsewhere {
+            let stop = Request::CancelTask(crate::pb::CancelTask { task_id });
+            if let Err(why) = self
+                .apply(
+                    ClientRole::Operator,
+                    &owner_key(&self.node_id, "node"),
+                    stop,
+                )
+                .await
+            {
+                tracing::warn!(%why, "couldn't stop an ended job's order");
+            }
+        }
         for (asset, job, end) in at_end {
             let c = CreateTask {
                 assignee_id: asset.clone(),
@@ -1244,6 +1353,227 @@ impl Node {
             let by = owner_key(&self.node_id, "node");
             if let Err(why) = self.order(ClientRole::Operator, &by, c).await {
                 tracing::warn!(%asset, %job, %why, "couldn't end a job's time as it said");
+            }
+        }
+    }
+
+    /// Team's jobs (NODE_AGENT_PLAN step 6), every couple of seconds, on every node. A lead is alive while its node is
+    /// heard and has its agent. A lead here stands down for a live one earlier in the succession (after a split, the
+    /// earlier keeps the lead). When no lead has been alive for `LEAD_LOST_MS`, the first member in the succession
+    /// that is alive takes over, if it is this node's: a new stint at the job, under the same team's job id, with a
+    /// report saying so. With no one alive at all, the node the job was given at warns that the team's job has no lead.
+    pub async fn run_leads(&self) {
+        let now = Node::now_ms();
+        let me = self.node_id.clone();
+        let mut takeovers: Vec<(CreateTask, String, String)> = Vec::new();
+        {
+            let mut st = self.state.lock().await;
+            let shares: Vec<Task> = st
+                .tasks
+                .all()
+                .into_iter()
+                .filter(|t| crate::jobs::is_team_job(t) && !tasks::is_terminal(t.status()))
+                .collect();
+            let mut groups: BTreeMap<String, Vec<Task>> = BTreeMap::new();
+            for t in shares {
+                groups.entry(t.parent_task_id.clone()).or_default().push(t);
+            }
+            let here = |st: &State, asset: &str| {
+                st.store
+                    .published(asset)
+                    .is_some_and(|(o, _)| node_of(o) == me)
+            };
+            let alive = |st: &State, asset: &str| {
+                let Some((owner, _)) = st.store.published(asset) else {
+                    return false;
+                };
+                let home = node_of(owner);
+                match home == me {
+                    true => self.agent_presence().up,
+                    false => {
+                        st.peers.get(home).is_some_and(|p| p.up)
+                            && self
+                                .peer_agents
+                                .lock()
+                                .expect("peer agents")
+                                .contains_key(home)
+                    }
+                }
+            };
+            let name = |st: &State, id: &str| {
+                st.store
+                    .get(id)
+                    .and_then(|e| e.aliases)
+                    .map_or(id.to_string(), |a| a.name)
+            };
+            let mut changes = Vec::new();
+            let mut alerts = Vec::new();
+            let mut stopped = Vec::new();
+            for (group, list) in &groups {
+                let Some(job) = crate::jobs::of(&list[0]).cloned() else {
+                    continue;
+                };
+                let rank = |asset: &str| {
+                    job.succession
+                        .iter()
+                        .position(|m| m == asset)
+                        .unwrap_or(usize::MAX)
+                };
+                // Two leads after a split: the one here stands down for an earlier one that is alive.
+                let mine: Vec<&Task> = list.iter().filter(|t| here(&st, &t.assignee_id)).collect();
+                for mine in mine {
+                    let earlier = list.iter().find(|o| {
+                        rank(&o.assignee_id) < rank(&mine.assignee_id) && alive(&st, &o.assignee_id)
+                    });
+                    if let Some(o) = earlier {
+                        let why = format!("Stood down: {} leads", name(&st, &o.assignee_id));
+                        let mut task = mine.clone();
+                        task.status = TaskStatus::DoneOk as i32;
+                        task.status_version += 1;
+                        task.note = why;
+                        let stamp = st.node_stamp();
+                        if let Ok(c) = st.tasks.update(task, &stamp) {
+                            changes.extend(c);
+                        }
+                        stopped.push(mine.task_id.clone());
+                    }
+                }
+                let giver = list[0]
+                    .provenance
+                    .as_ref()
+                    .map(|p| p.integration_name.clone())
+                    .unwrap_or_default();
+                let alert_id = format!("nolead-{group}");
+                if list.iter().any(|t| alive(&st, &t.assignee_id)) {
+                    self.lead_lost.lock().expect("lead lost").remove(group);
+                    if let Some(a) = clear_alert(&mut st, &alert_id) {
+                        alerts.push(a);
+                    }
+                    continue;
+                }
+                let since = *self
+                    .lead_lost
+                    .lock()
+                    .expect("lead lost")
+                    .entry(group.clone())
+                    .or_insert(now);
+                if now - since < crate::jobs::LEAD_LOST_MS {
+                    continue;
+                }
+                let lead = list
+                    .iter()
+                    .min_by_key(|t| rank(&t.assignee_id))
+                    .expect("a share");
+                match job.succession.iter().find(|m| alive(&st, m)) {
+                    Some(next)
+                        if here(&st, next) && !list.iter().any(|t| &t.assignee_id == next) =>
+                    {
+                        let report = format!(
+                            "{} leads: {} unheard since {}",
+                            name(&st, next),
+                            name(&st, &lead.assignee_id),
+                            clock(since)
+                        );
+                        let c = CreateTask {
+                            assignee_id: next.clone(),
+                            spec: lead.spec.clone(),
+                            parent_task_id: group.clone(),
+                            team_id: lead.team_id.clone(),
+                            complete_before: lead.complete_before,
+                            ..Default::default()
+                        };
+                        takeovers.push((c, giver.clone(), report));
+                    }
+                    // No one left: the operators are told, by the node the job was given at.
+                    None if node_of(&giver) == me => {
+                        let team = st
+                            .teams
+                            .get(&lead.team_id)
+                            .and_then(|d| teams::entity(d).aliases)
+                            .map(|a| a.name)
+                            .unwrap_or_else(|| "The team".into());
+                        if st
+                            .alerts
+                            .get(&alert_id)
+                            .is_none_or(|a| a.cleared_time.is_some())
+                        {
+                            let alert = Alert {
+                                alert_id: alert_id.clone(),
+                                level: crate::pb::AlertLevel::Warning as i32,
+                                subject_id: lead.team_id.clone(),
+                                subject_name: team.clone(),
+                                rule: "Team's job".into(),
+                                detail: format!("{team}'s job has no lead"),
+                                raised_time: Some(tasks::timestamp(now)),
+                                ..Default::default()
+                            };
+                            let (alert, created) = st.alerts.publish(alert);
+                            st.outbound.push(PeerBody::Alert(alert.clone()));
+                            alerts.push(Event::Alert { alert, created });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // A team's job that has ended has no lead to want.
+            let ended: Vec<String> = st
+                .alerts
+                .all()
+                .into_iter()
+                .filter(|a| a.cleared_time.is_none())
+                .filter_map(|a| a.alert_id.strip_prefix("nolead-").map(str::to_string))
+                .filter(|g| !groups.contains_key(g))
+                .collect();
+            for g in ended {
+                if let Some(a) = clear_alert(&mut st, &format!("nolead-{g}")) {
+                    alerts.push(a);
+                }
+            }
+            let mut said = Vec::new();
+            for id in stopped {
+                if self.jobs_running.lock().expect("jobs running").remove(&id) {
+                    said.push(Event::AgentSteer(crate::pb::AgentSteer {
+                        conversation_id: id,
+                        stop: true,
+                        stop_orders: false,
+                        by: owner_key(&me, "node"),
+                        ..Default::default()
+                    }));
+                }
+            }
+            if !changes.is_empty() || !alerts.is_empty() {
+                st.share_tasks(changes.iter().map(|c| &c.task));
+                let mut events: Vec<Event> = changes.into_iter().map(Event::Task).collect();
+                events.extend(alerts);
+                self.announce(&mut st, Outcome::new("", events));
+            }
+            for e in said {
+                let _ = self.events.send(Arc::new(e));
+            }
+        }
+        // The new lead's stint, as the job's giver gave it, with the report of the takeover first.
+        for (c, giver, report) in takeovers {
+            let group = c.parent_task_id.clone();
+            match self
+                .apply_here(ClientRole::Operator, &giver, Request::CreateTask(c))
+                .await
+            {
+                Ok(id) => {
+                    tracing::info!(%group, %id, %report, "took over a team's job");
+                    let mut st = self.state.lock().await;
+                    if let Some(mut task) = st.tasks.get(&id).cloned() {
+                        task.status_version += 1;
+                        task.note = report;
+                        let stamp = st.node_stamp();
+                        if let Ok(changes) = st.tasks.update(task, &stamp) {
+                            st.share_tasks(changes.iter().map(|c| &c.task));
+                            let events = changes.into_iter().map(Event::Task).collect();
+                            self.announce(&mut st, Outcome::new("", events));
+                        }
+                    }
+                    self.lead_lost.lock().expect("lead lost").remove(&group);
+                }
+                Err(why) => tracing::warn!(%group, %why, "couldn't take over a team's job"),
             }
         }
     }
@@ -1283,11 +1613,25 @@ impl Node {
             names.sort();
             names.join(", ")
         };
+        // A team's job this node's asset leads (NODE_AGENT_PLAN step 6): its members are the lead's to order too.
+        let leads = |parent: &str| {
+            st.tasks.get(parent).filter(|t| {
+                crate::jobs::is_team_job(t)
+                    && own(&t.assignee_id)
+                    && !tasks::is_terminal(t.status())
+            })
+        };
         match body {
             Request::CreateTask(c) if own(&c.assignee_id) => self.within_job(&st, c),
+            Request::CreateTask(c)
+                if leads(&c.parent_task_id).is_some_and(|t| t.team_id == c.assignee_id) =>
+            {
+                Err("Order the team's members one by one".into())
+            }
+            Request::CreateTask(c) if leads(&c.parent_task_id).is_some() => self.within_job(&st, c),
             Request::CreateTask(_) => Err(format!("This agent orders only its own: {}", ours())),
             Request::CancelTask(c) => match st.tasks.get(&c.task_id) {
-                Some(t) if own(&t.assignee_id) => Ok(()),
+                Some(t) if own(&t.assignee_id) || leads(&t.parent_task_id).is_some() => Ok(()),
                 _ => Err(format!(
                     "This agent stops only the orders of its own: {}",
                     ours()
@@ -3055,6 +3399,103 @@ fn alert_stamp(a: &Alert) -> Hlc {
     }
 }
 
+/// What a job's agent is handed: the job's words and, for a team's job (NODE_AGENT_PLAN step 6), the team it leads
+/// and what the job has done so far under earlier leads.
+fn job_text(st: &State, t: &Task, job: &crate::pb::Job) -> String {
+    let name = |id: &str| {
+        st.store
+            .get(id)
+            .and_then(|e| e.aliases)
+            .map_or(id.to_string(), |a| a.name)
+    };
+    // The job is the agent's to carry out: nothing happens until it gives the orders (a model reading the job in the
+    // picture as an order already running would wait for nothing).
+    if !crate::jobs::is_team_job(t) {
+        return format!(
+            "{}
+
+This is a job for you, {}'s agent: nothing is done until you give {} its orders.",
+            job.intent,
+            name(&t.assignee_id),
+            name(&t.assignee_id)
+        );
+    }
+    let team = st
+        .teams
+        .get(&t.team_id)
+        .and_then(|d| teams::entity(d).aliases)
+        .map(|a| a.name)
+        .unwrap_or_else(|| "the team".into());
+    let members: Vec<String> = job.asset_ids.iter().map(|id| name(id)).collect();
+    let mut text = format!(
+        "{}\n\nYou lead {team}: {}. Order each member yourself, one asset to an order, within the job's limits.",
+        job.intent,
+        members.join(", ")
+    );
+    // Earlier leads' reports, oldest first: the new lead carries on from them.
+    let mut before: Vec<(u64, String)> = st
+        .tasks
+        .all()
+        .into_iter()
+        .filter(|s| s.parent_task_id == t.parent_task_id && s.task_id != t.task_id)
+        .flat_map(|s| {
+            let who = name(&s.assignee_id);
+            s.history
+                .into_iter()
+                .filter(|h| h.kind() == crate::pb::TaskLogKind::Report)
+                .map(move |h| {
+                    let at = h.time.as_ref().map_or(0, |t| t.physical_ms);
+                    (at, format!("{who}: {}", h.detail))
+                })
+        })
+        .collect();
+    before.sort();
+    let taken = t
+        .history
+        .iter()
+        .find(|h| h.kind() == crate::pb::TaskLogKind::Report)
+        .map(|h| h.detail.clone());
+    if let Some(taken) = taken {
+        text.push_str(&format!("\n\n{taken}. You lead now."));
+    }
+    if !before.is_empty() {
+        text.push_str(" What the job has done so far:");
+        for (_, line) in before.iter().rev().take(20).rev() {
+            text.push_str(&format!("\n- {line}"));
+        }
+    }
+    text
+}
+
+/// Clears an alert, if it is raised; the event saying so.
+fn clear_alert(st: &mut State, id: &str) -> Option<Event> {
+    let mut alert = st
+        .alerts
+        .get(id)
+        .filter(|a| a.cleared_time.is_none())?
+        .clone();
+    alert.cleared_time = Some(tasks::timestamp(Node::now_ms()));
+    let (alert, created) = st.alerts.publish(alert);
+    st.outbound.push(PeerBody::Alert(alert.clone()));
+    Some(Event::Alert { alert, created })
+}
+
+/// A time of day in UTC, "14:02".
+fn clock(ms: i64) -> String {
+    let minutes = ms.div_euclid(60_000).rem_euclid(1440);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// Whether an agent may take a job in its mode, or what it may only do (NODE_AGENT_PLAN step 4).
+fn may_take(agent: &crate::pb::AgentPresence, on_its_own: bool) -> Result<(), String> {
+    use crate::pb::AgentAuthority as A;
+    match (agent.authority(), on_its_own) {
+        (A::Act, _) | (A::Propose, false) => Ok(()),
+        (A::Propose, true) => Err("may only propose: give it Ask each".into()),
+        _ => Err("may only look".into()),
+    }
+}
+
 /// Whether an order ended because its end time came, rather than being done, stopped or replaced.
 fn timed_out(t: &Task) -> bool {
     t.status() == TaskStatus::DoneOk
@@ -3133,6 +3574,7 @@ pub fn spawn_delivery(node: Arc<Node>) {
             tick.tick().await;
             node.deliver_waiting().await;
             node.run_jobs().await;
+            node.run_leads().await;
         }
     });
 }

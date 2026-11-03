@@ -1,11 +1,14 @@
 import { useState } from 'react'
+import type { AgentPresence } from '../gen/c2/v1alpha/api_pb'
 import type { Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
-import { activity, isActive, statusLabel, targetLabel, TASK_DEFS, TASK_STATUS_LABEL, taskFor, whoOf, type Task, type TaskType } from '../data/tasks'
+import { activity, isActive, jobStatus, targetLabel, TASK_DEFS, TASK_STATUS_LABEL, taskFor, whoOf, type Task, type TaskType } from '../data/tasks'
 import type { When } from '../data/when'
 import ScheduledOrder from './ScheduledOrder'
-import { teamCatalog, type TeamOrder } from '../data/teamOrders'
+import { leadOf, teamCatalog, type TeamOrder } from '../data/teamOrders'
+import JobForm from './JobForm'
+import type { TaskSpec } from '../data/tasks'
 import { membersOf, TEAM_NAME_MAX, teamHealth, teamHealthText, teamOf, type Team } from '../data/teams'
 import ContextMenu from './ContextMenu'
 import { InspectorHead, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
@@ -40,6 +43,15 @@ interface Props {
   onReschedule: (taskId: string, w: When) => void
   /** Set by Rename… or a new team: the name takes the keyboard. */
   intent: { type: 'rename'; n: number } | null
+  /**
+   * The most a member's agent may do, if any member's node has one that may take a job (NODE_AGENT_PLAN step 6),
+   * the job form open or not, giving one, and the zones it may be kept in.
+   */
+  agent: AgentPresence | null
+  jobOpen: boolean
+  onJobOpen: (open: boolean) => void
+  onGiveJob: (spec: Extract<TaskSpec, { type: 'job' }>, untilMs: number) => Promise<unknown>
+  zones: { id: string; name: string }[]
 }
 
 /**
@@ -49,7 +61,7 @@ interface Props {
  */
 export default function TeamDetail(props: Props) {
   const { team, teams, assets, tasks, time, onSelect, onRename, onSetMembers, onAdd, onDisband, intent } = props
-  const { order, picking, onOrder, onCancel, onStop, when, onWhen, onReschedule } = props
+  const { order, picking, onOrder, onCancel, onStop, when, onWhen, onReschedule, agent, jobOpen, onJobOpen, onGiveJob, zones } = props
   // The + in Members: the assets it could take, where the + is.
   const [adding, setAdding] = useState<{ x: number; y: number } | null>(null)
 
@@ -103,7 +115,22 @@ export default function TeamDetail(props: Props) {
 
       {/* One order for the whole team, split between its members: what any of them can do, but Engage. */}
       {catalog.length > 0 && (
-        <Section title={live ? 'Retask' : 'Orders'} tools={<WhenTool when={when} now={time} onChange={onWhen} />}>
+        <Section
+          title={live ? 'Retask' : 'Orders'}
+          tools={
+            <>
+              <WhenTool when={when} now={time} onChange={onWhen} />
+              {/* A job for the team, led by one member's agent, which orders the rest (NODE_AGENT_PLAN step 6). */}
+              {agent && !jobOpen && (
+                <Tool label="Give the team a job" onClick={() => onJobOpen(true)}>
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                  </svg>
+                </Tool>
+              )}
+            </>
+          }
+        >
           <div className="order-grid" role="group" aria-label="Team orders">
             {catalog.map((type) => (
               <button
@@ -118,6 +145,7 @@ export default function TeamDetail(props: Props) {
               </button>
             ))}
           </div>
+          {agent && jobOpen && <JobForm assetId={team.id} agent={agent} zones={zones} onGive={onGiveJob} onClose={() => onJobOpen(false)} />}
         </Section>
       )}
 
@@ -154,6 +182,7 @@ export default function TeamDetail(props: Props) {
               <Prop label="Status" tone={order.why ? 'warn' : undefined}>
                 {order.why ?? TASK_STATUS_LABEL[order.status]}
               </Prop>
+              {leadOf(order) && <Prop label="Lead">{callsign(leadOf(order)!)}</Prop>}
             </>
           )}
           {order.by && <Prop label="By">{whoOf(order.by)}</Prop>}
@@ -164,7 +193,7 @@ export default function TeamDetail(props: Props) {
               {callsign(t.assetId)}
               <span className="prop-meta">
                 {t.spec.type === 'search' && t.spec.lanes ? `Strip ${t.spec.lane! + 1} of ${t.spec.lanes} · ` : ''}
-                {t.error ? t.error.message : statusLabel(t)}
+                {t.error ? t.error.message : jobStatus(t)}
               </span>
             </button>
           ))}

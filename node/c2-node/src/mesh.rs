@@ -741,7 +741,9 @@ impl Mesh {
         if !signed_by(&key, &sealed) {
             return Err(format!("not signed by {issuer}"));
         }
-        if role != "operator" {
+        // An asset's node gives orders only as a team job's lead, which the node it lands on judges (NODE_AGENT_PLAN
+        // step 6) once the command is known to be fresh.
+        if role != "operator" && role != "asset" {
             return Err(format!("Not permitted: {role} nodes can't give orders"));
         }
         let now = Node::now_ms();
@@ -762,6 +764,9 @@ impl Mesh {
             }
         }
         let body = cmd.request.and_then(|r| r.body).ok_or_else(garbled)?;
+        if role == "asset" {
+            self.node.from_lead(issuer, &body).await?;
+        }
         Ok((cmd.owner, body))
     }
 

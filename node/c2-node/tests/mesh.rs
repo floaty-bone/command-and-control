@@ -370,11 +370,11 @@ async fn only_operators_give_orders_and_each_is_carried_out_once_and_in_time() {
     .await
     .unwrap();
 
-    // An asset node, even with a good certificate, can't order another node's asset about.
+    // An asset node, even with a good certificate, can't order another node's asset about: only as a team job's lead.
     let refused = mesh_other.command("asset-1", "asset-2/x", hold()).await;
     assert_eq!(
         refused.unwrap_err(),
-        "Not permitted: asset nodes can't give orders"
+        "Not permitted: asset-2 gives orders only as the lead of a team's job"
     );
 
     // An operator's signed order is carried out once; a copy of it is refused.
@@ -1940,7 +1940,9 @@ async fn a_job_goes_to_the_assets_agent_which_works_within_it() {
     .expect("the agent was handed the job");
     assert_eq!(request.asker, "ops-1/browser");
     assert_eq!(request.mode, c2_node::pb::AgentMode::Own as i32);
-    assert_eq!(request.text, "Watch AO");
+    assert!(request.text.starts_with("Watch AO
+
+This is a job for you, GOLF-7's agent"));
     let executing = async || {
         task(&b, &id)
             .await
@@ -2178,4 +2180,266 @@ async fn a_job_carries_on_through_a_cut_and_what_it_said_comes_back() {
     };
     assert!(eventually(30, home).await, "sent home at the job's end");
     assert_eq!(task(&a, &id).await.unwrap().status(), TaskStatus::DoneOk);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teams_job_has_a_lead_and_another_takes_over_when_it_is_lost() {
+    use c2_node::pb::{AgentAuthority, Hello};
+    let (ops, _mo) = node("ops-1", "operator", 17681, &[]).await;
+    let (a1, _m1) = node("asset-1", "asset", 17682, &[17681]).await;
+    let (a2, _m2) = node("asset-2", "asset", 17683, &[17681]).await;
+    let (a3, _m3) = node("asset-3", "asset", 17684, &[17681]).await;
+    for n in [&ops, &a1, &a2, &a3] {
+        c2_node::node::spawn_delivery(n.clone());
+    }
+    for (n, peer) in [
+        (&ops, "asset-1"),
+        (&ops, "asset-2"),
+        (&ops, "asset-3"),
+        (&a3, "asset-2"),
+        (&a2, "asset-1"),
+    ] {
+        assert!(
+            eventually(10, async || peer_up(n, peer).await).await,
+            "{peer}"
+        );
+    }
+    let hello = Hello {
+        role: c2_node::pb::ClientRole::Agent as i32,
+        name: "agent".into(),
+        model: "script".into(),
+        authority: AgentAuthority::Act as i32,
+        ..Default::default()
+    };
+    a2.seat_agent("asset-2/agent", &hello).unwrap();
+    a3.seat_agent("asset-3/agent", &hello).unwrap();
+    let everywhere = async || {
+        a1.apply(
+            Workload,
+            "asset-1/sim",
+            publish(asset("hotel-8", "HOTEL-8")),
+        )
+        .await
+        .unwrap();
+        a1.apply(
+            Workload,
+            "asset-1/sim",
+            publish(asset("india-9", "INDIA-9")),
+        )
+        .await
+        .unwrap();
+        a2.apply(Workload, "asset-2/sim", publish(asset("golf-7", "GOLF-7")))
+            .await
+            .unwrap();
+        a3.apply(
+            Workload,
+            "asset-3/sim",
+            publish(asset("alpha-1", "ALPHA-1")),
+        )
+        .await
+        .unwrap();
+        let mut all = true;
+        for n in [&ops, &a1, &a2, &a3] {
+            for id in ["hotel-8", "golf-7", "alpha-1"] {
+                all &= get(n, id).await.is_some();
+            }
+        }
+        all
+    };
+    assert!(eventually(15, everywhere).await);
+    ops.apply(
+        Operator,
+        "ops-1/browser",
+        publish(team("hawk", "HAWK", &["golf-7", "alpha-1", "hotel-8"])),
+    )
+    .await
+    .unwrap();
+    ops.apply(
+        Operator,
+        "ops-1/browser",
+        publish(team("slow", "SLOW", &["hotel-8", "india-9"])),
+    )
+    .await
+    .unwrap();
+    let agents_heard = async || {
+        let st = ops.peer_agents.lock().expect("peer agents");
+        st.contains_key("asset-2") && st.contains_key("asset-3")
+    };
+    assert!(eventually(10, agents_heard).await);
+    // Kept heard, so no link times out while the test runs.
+    let beat = {
+        let (a1, a2, a3) = (a1.clone(), a2.clone(), a3.clone());
+        tokio::spawn(async move {
+            loop {
+                let _ = a1
+                    .apply(
+                        Workload,
+                        "asset-1/sim",
+                        publish(asset("hotel-8", "HOTEL-8")),
+                    )
+                    .await;
+                let _ = a2
+                    .apply(Workload, "asset-2/sim", publish(asset("golf-7", "GOLF-7")))
+                    .await;
+                let _ = a3
+                    .apply(
+                        Workload,
+                        "asset-3/sim",
+                        publish(asset("alpha-1", "ALPHA-1")),
+                    )
+                    .await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        })
+    };
+
+    // A team with no agent anywhere: refused, saying what to do instead.
+    let mut job = job_for("slow", 0);
+    assert_eq!(
+        ops.order(Operator, "ops-1/browser", job.clone())
+            .await
+            .unwrap_err(),
+        "No one in SLOW has an agent that may take it: give the team an order"
+    );
+    // HAWK's job goes to ALPHA-1, first of the members with an agent; GOLF-7 is next.
+    job.assignee_id = "hawk".into();
+    let (lead, _) = ops.order(Operator, "ops-1/browser", job).await.unwrap();
+    assert!(eventually(10, async || task(&ops, &lead).await.is_some()).await);
+    let share = task(&ops, &lead).await.unwrap();
+    assert_eq!(share.assignee_id, "alpha-1");
+    assert_eq!(share.team_id, "hawk");
+    let j = c2_node::jobs::of(&share).unwrap().clone();
+    assert_eq!(j.succession, ["alpha-1", "golf-7"]);
+    assert_eq!(j.asset_ids, ["alpha-1", "golf-7", "hotel-8"]);
+    let group = share.parent_task_id.clone();
+    assert!(
+        eventually(10, async || task(&a3, &lead).await.is_some()
+            && task(&a1, &lead).await.is_some())
+        .await
+    );
+
+    // The lead orders a member on another node, which takes it as the job's; not the team as one, and no other agent.
+    let order = |to: &str, parent: &str| {
+        Body::CreateTask(CreateTask {
+            assignee_id: to.into(),
+            spec: Some(TaskSpec {
+                spec: Some(task_spec::Spec::Hold(Hold {})),
+            }),
+            parent_task_id: parent.into(),
+            ..Default::default()
+        })
+    };
+    let given = a3
+        .agent_change("asset-3/agent", "ops-1/browser", order("hotel-8", &lead))
+        .await
+        .unwrap()
+        .0;
+    assert!(eventually(10, async || task(&a1, &given).await.is_some()).await);
+    assert_eq!(
+        a3.agent_change("asset-3/agent", "ops-1/browser", order("hawk", &lead))
+            .await
+            .unwrap_err(),
+        "Order the team's members one by one"
+    );
+    assert!(
+        a2.agent_change("asset-2/agent", "ops-1/browser", order("hotel-8", &lead))
+            .await
+            .unwrap_err()
+            .starts_with("This agent orders only its own")
+    );
+
+    // ALPHA-1's node cut off: after the wait, GOLF-7's node takes the lead, saying so.
+    let cut = LinkImpairment {
+        cut: true,
+        ..Default::default()
+    };
+    ops.apply(Operator, "ops-1/browser", set_node_link("asset-3", cut))
+        .await
+        .unwrap();
+    let stint = async |n: &Node, asset: &str| {
+        let st = n.state.lock().await;
+        st.tasks.all().into_iter().find(|t| {
+            t.parent_task_id == group
+                && t.assignee_id == asset
+                && !c2_node::tasks::is_terminal(t.status())
+        })
+    };
+    assert!(
+        eventually(60, async || stint(&a2, "golf-7").await.is_some()).await,
+        "GOLF-7 took over"
+    );
+    let took = stint(&a2, "golf-7").await.unwrap();
+    assert!(
+        took.note.starts_with("GOLF-7 leads: ALPHA-1 unheard since"),
+        "{}",
+        took.note
+    );
+    // Its orders to members are the job's now.
+    let second = a2
+        .agent_change(
+            "asset-2/agent",
+            "ops-1/browser",
+            order("hotel-8", &took.task_id),
+        )
+        .await
+        .unwrap()
+        .0;
+    assert!(eventually(10, async || task(&a1, &second).await.is_some()).await);
+
+    // Healed: ALPHA-1 is earlier in the succession and leads again; GOLF-7 stands down.
+    ops.apply(
+        Operator,
+        "ops-1/browser",
+        set_node_link("asset-3", LinkImpairment::default()),
+    )
+    .await
+    .unwrap();
+    let stood = async || {
+        task(&a2, &took.task_id).await.is_some_and(|t| {
+            t.status() == TaskStatus::DoneOk && t.note == "Stood down: ALPHA-1 leads"
+        })
+    };
+    assert!(eventually(30, stood).await, "GOLF-7 stood down");
+    assert!(stint(&a3, "alpha-1").await.is_some(), "ALPHA-1 still leads");
+
+    // Stopped by the operator: the lead's order to a member on another node stops there too.
+    let third = a3
+        .agent_change("asset-3/agent", "ops-1/browser", order("hotel-8", &lead))
+        .await
+        .unwrap()
+        .0;
+    assert!(eventually(10, async || task(&a1, &third).await.is_some()).await);
+    ops.apply(
+        Operator,
+        "ops-1/browser",
+        Body::CancelTask(CancelTask {
+            task_id: lead.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    let stopped = async || {
+        task(&a1, &third)
+            .await
+            .is_some_and(|t| t.cancel_requested || c2_node::tasks::is_terminal(t.status()))
+    };
+    assert!(eventually(15, stopped).await, "the member's order stopped");
+    // A new job, for the warning below.
+    let mut again = job_for("hawk", 0);
+    again.assignee_id = "hawk".into();
+    let (lead, _) = ops.order(Operator, "ops-1/browser", again).await.unwrap();
+    assert!(eventually(10, async || task(&ops, &lead).await.is_some()).await);
+    let group = task(&ops, &lead).await.unwrap().parent_task_id;
+
+    // Both agents gone: no one can lead, and ops-1, where the job was given, warns.
+    a3.unseat_agent("asset-3/agent");
+    a2.unseat_agent("asset-2/agent");
+    let warned = async || {
+        let st = ops.state.lock().await;
+        st.alerts
+            .get(&format!("nolead-{group}"))
+            .is_some_and(|a| a.cleared_time.is_none() && a.detail == "HAWK's job has no lead")
+    };
+    assert!(eventually(60, warned).await, "no lead warned");
+    beat.abort();
 }

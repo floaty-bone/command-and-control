@@ -750,8 +750,8 @@ export function specFromProto(spec: PbTaskSpec['spec'] | undefined): TaskSpec {
     case 'returnToBase':
       return { type: 'returnToBase' }
     case 'job': {
-      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn, holdAtEnd } = spec.value
-      return { type: 'job', intent, assetIds, areaId, maxOrders, untilMs: Number(untilMs), onItsOwn, holdAtEnd }
+      const { intent, assetIds, areaId, maxOrders, untilMs, onItsOwn, holdAtEnd, succession } = spec.value
+      return { type: 'job', intent, assetIds, areaId, maxOrders, untilMs: Number(untilMs), onItsOwn, holdAtEnd, ...(succession.length ? { succession } : {}) }
     }
     default:
       return { type: 'hold' }

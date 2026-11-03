@@ -6,6 +6,7 @@ import { AgentEventKind, AgentMode, ClientRole, EventType, type AgentEvent, type
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus, TaskType, type Task } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
+import { qualifyAsset } from './qualifyAsset'
 import { entityToAsset, entityToRule, entityToSignal, entityToTrack, entityToZone, zoneToEntity } from '../src/proto/convert'
 
 /**
@@ -14,6 +15,7 @@ import { entityToAsset, entityToRule, entityToSignal, entityToTrack, entityToZon
  * the operator through fifteen scenarios, judges each against the picture and the agent's events, and writes
  * the model's card to node/c2-agent/cards, whatever it scores: the authority the agent then takes.
  * `--runs N` runs each scenario N times (it passes only if every run does); `--only a,b` runs some, without a card.
+ * `--role asset` qualifies it as an asset's agent instead, on a mesh of its own (`qualifyAsset.ts`).
  */
 
 declare const process: { env: Record<string, string | undefined>; argv: string[]; exit(code?: number): never; platform: string }
@@ -90,6 +92,11 @@ const metres = (a: { lat: number; lon: number }, b: { lat: number; lon: number }
 
 async function main() {
   if (!MODEL) throw new Error('say which model: --model claude:<model> | local:<model>')
+  // An asset's agent is qualified on a mesh of its own (NODE_AGENT_PLAN step 6).
+  if (arg('role') === 'asset') {
+    await qualifyAsset(MODEL, RUNS, ONLY, THRESHOLDS)
+    process.exit(0)
+  }
   const entities = new Map<string, Entity>()
   const tasks = new Map<string, Task>()
   const heard: AgentEvent[] = []

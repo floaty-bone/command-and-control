@@ -28,6 +28,15 @@ pub fn is_job(t: &Task) -> bool {
 /// as a problem on the asset until the agent says anything else.
 pub const MODEL_DOWN: &str = "My model is not answering";
 
+/// How long a team's job waits for its lead, unheard or without its agent, before the next in its succession takes
+/// over (NODE_AGENT_PLAN step 6, decided with the user).
+pub const LEAD_LOST_MS: i64 = 30_000;
+
+/// Whether a task is a team's job: one lead's stint at it, under the team's job id (NODE_AGENT_PLAN step 6).
+pub fn is_team_job(t: &Task) -> bool {
+    !t.team_id.is_empty() && of(t).is_some_and(|j| !j.succession.is_empty())
+}
+
 /// A Hold: the one change an agent may always make for its job's asset, whatever the count, so that cut off or
 /// unable to think it can stop where it is (NODE_AGENT_PLAN step 5).
 pub fn is_hold(spec: &TaskSpec) -> bool {

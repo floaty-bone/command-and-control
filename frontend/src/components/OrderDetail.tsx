@@ -1,6 +1,6 @@
 import type { Asset } from '../data/assets'
-import { isActive, isScheduled, logDetail, logWhat, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoFull, type Task, type TaskSpec } from '../data/tasks'
-import type { TeamOrder } from '../data/teamOrders'
+import { isActive, isScheduled, jobStatus, logDetail, logWhat, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoFull, type Task, type TaskSpec } from '../data/tasks'
+import { leadOf, type TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
 import { clockTime, timeText, zulu } from '../data/when'
 import { InspectorHead, Prop, Section, Tool } from './Inspector'
@@ -104,14 +104,28 @@ export default function OrderDetail({ task, order, assets, teams, ruleZone, time
         {first.endAt !== undefined && <Prop label="Ends">{timeText(first.endAt, time)}</Prop>}
       </Section>
 
+      {order && order.type === 'job' && spec.type === 'job' && spec.succession && (
+        <Section title="Lead">
+          {/* Who leads, then who takes over if the one before is lost, in turn. */}
+          {spec.succession.map((id, i) => (
+            <Prop key={id} label={i === 0 ? 'First' : `${i + 1}`}>
+              <button className="prop-link" onClick={() => onSelect(id)}>
+                {callsign(id)}
+              </button>
+              {leadOf(order) === id && <span className="prop-meta"> · leads</span>}
+            </Prop>
+          ))}
+        </Section>
+      )}
+
       {order && (
-        <Section title="Shares">
+        <Section title={order.type === 'job' ? 'Stints' : 'Shares'}>
           {order.shares.map((t) => (
             <Prop key={t.id} label={t.name}>
               <button className="prop-link" onClick={() => onSelect(t.id)}>
                 {callsign(t.assetId)}
               </button>
-              <span className="prop-meta"> · {t.error ? t.error.message : statusLabel(t)}</span>
+              <span className="prop-meta"> · {t.error ? t.error.message : jobStatus(t)}</span>
             </Prop>
           ))}
         </Section>

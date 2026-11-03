@@ -494,6 +494,14 @@ export declare type Job = Message<"c2.v1alpha.Job"> & {
    * @generated from field: bool hold_at_end = 7;
    */
   holdAtEnd: boolean;
+
+  /**
+   * A team's job (NODE_AGENT_PLAN step 6): the members whose agents may lead it, lead first, the next taking over if
+   * the one before is lost. Empty for one asset's job. The task is then the lead's, under the team's job id as its parent.
+   *
+   * @generated from field: repeated string succession = 8;
+   */
+  succession: string[];
 };
 
 /**

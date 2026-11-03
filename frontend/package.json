@@ -22,6 +22,7 @@
     "sim:qualify": "rolldown sim/qualify.ts --format esm --platform node --file node_modules/.cache/qualify.mjs --log-level warn && node node_modules/.cache/qualify.mjs",
     "sim:ask": "rolldown sim/ask.ts --format esm --platform node --file node_modules/.cache/ask.mjs --log-level warn && node node_modules/.cache/ask.mjs",
     "sim:cutoff": "rolldown sim/cutoff.ts --format esm --platform node --file node_modules/.cache/cutoff.mjs --log-level warn && node node_modules/.cache/cutoff.mjs",
+    "sim:lead": "rolldown sim/lead.ts --format esm --platform node --file node_modules/.cache/lead.mjs --log-level warn && node node_modules/.cache/lead.mjs",
     "sim:partition": "rolldown sim/partition.ts --format esm --platform node --file node_modules/.cache/partition.mjs --log-level warn && node node_modules/.cache/partition.mjs",
     "revoke": "rolldown sim/revoke.ts --format esm --platform node --file node_modules/.cache/revoke.mjs --log-level warn && node node_modules/.cache/revoke.mjs",
     "check:schema": "rolldown src/proto/roundtrip.check.ts --format esm --file node_modules/.cache/roundtrip.mjs --log-level warn && node node_modules/.cache/roundtrip.mjs",

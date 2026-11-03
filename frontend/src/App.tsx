@@ -23,6 +23,7 @@ import { useWhoCan } from './lib/useWhoCan'
 import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
+import { AgentAuthority } from './gen/c2/v1alpha/api_pb'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import type { NodeClient } from './lib/nodeClient'
 import { useNodePicture } from './lib/useNodePicture'
@@ -145,6 +146,13 @@ export default function App() {
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
   // The asset whose inspector has the job form open (NODE_AGENT_PLAN step 4).
   const [jobFormFor, setJobFormFor] = useState<string | null>(null)
+  // The most any member's agent may do, for a team's job (NODE_AGENT_PLAN step 6): one that acts before one that
+  // proposes; none if no member's node has an agent that may take a job.
+  const teamAgent = (memberIds: string[]) => {
+    const nodes = new Set(memberIds.map((id) => assets.find((a) => a.id === id)?.node).filter(Boolean))
+    const able = agent.agents.filter((a) => a.up && nodes.has(a.nodeId) && (a.authority === AgentAuthority.ACT || a.authority === AgentAuthority.PROPOSE))
+    return able.find((a) => a.authority === AgentAuthority.ACT) ?? able[0] ?? null
+  }
   const [pendingEngage, setPendingEngage] = useState<{ assetId: string; spec: Extract<TaskSpec, { type: 'engage' }> } | null>(null)
   // An order to a team goes to the team: the node splits it between the members, each share naming the
   // team order it is part of. A member that can't take it is left out, and the operator told which and why.
@@ -974,6 +982,17 @@ export default function App() {
               onWhen={setWhen}
               onReschedule={reschedule}
               intent={zoneIntent?.id === selectedTeam.id ? zoneIntent : null}
+              agent={teamAgent(selectedTeam.memberIds)}
+              jobOpen={jobFormFor === selectedTeam.id}
+              onJobOpen={(open) => setJobFormFor(open ? selectedTeam.id : null)}
+              onGiveJob={(spec, untilMs) => {
+                if (!client) return Promise.reject(new Error('Not connected to the node'))
+                const completeBefore = untilMs ? { completeBefore: timestampFromMs(untilMs) } : {}
+                return client
+                  .request({ case: 'createTask', value: { assigneeId: selectedTeam.id, spec: { spec: specToProto(spec) }, ...completeBefore } })
+                  .then(showOrders)
+              }}
+              zones={zones.map((z) => ({ id: z.id, name: z.name }))}
             />
           ) : selectedZone ? (
             <ZoneDetail

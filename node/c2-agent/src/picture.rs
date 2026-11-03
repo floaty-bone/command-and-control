@@ -629,7 +629,8 @@ pub fn spec_text(p: &Picture, t: &Task) -> String {
             format!("Search {}{strip}", or_name(p, &s.zone_id, &s.zone_name))
         }
         Some(Spec::ReturnToBase(_)) => "Return to base".into(),
-        Some(Spec::Job(j)) => format!("Job: {}", clean(&j.intent)),
+        // Not an order the asset is carrying out: what its agent is to carry out, by giving it orders.
+        Some(Spec::Job(j)) => format!("Job for its agent (not an order): {}", clean(&j.intent)),
         None => "Order".into(),
     }
 }

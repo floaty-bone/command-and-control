@@ -1093,8 +1093,18 @@ impl Agent {
     }
 
     /// How the job ends once a person has its asset: "Stood down for GOLF-7: ops-2/browser ordered it to return to
-    /// base." None while the job still has it.
+    /// base." None while the job still has it. A team's job goes on without its lead's own vehicle (NODE_AGENT_PLAN
+    /// step 6): the lead just doesn't order it again.
     fn taken(&self, job: &Job) -> Option<String> {
+        let team = {
+            let p = self.link.picture.lock().expect("picture");
+            p.tasks
+                .get(&job.job_id)
+                .is_some_and(c2_node::jobs::is_team_job)
+        };
+        if team {
+            return None;
+        }
         let asset = self.job_asset(job)?;
         let why = job.stood_down.get(&asset)?;
         let name = self.link.picture.lock().expect("picture").name_of(&asset);

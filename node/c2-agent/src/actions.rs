@@ -664,6 +664,7 @@ fn give_job(p: &Picture, input: &Value) -> Result<Action, String> {
         until_ms,
         on_its_own,
         hold_at_end,
+        succession: Vec::new(),
     };
     let order = CreateTask {
         assignee_id: who.entity_id.clone(),

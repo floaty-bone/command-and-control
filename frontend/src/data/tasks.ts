@@ -28,7 +28,7 @@ export type TaskSpec =
   // A team member's share sweeps strip `lane` (0 at the south) of `lanes` equal ones.
   | { type: 'search'; zoneId: string; zoneName: string; lane?: number; lanes?: number }
   // For the asset's own agent (NODE_AGENT_PLAN step 4): what is wanted and its limits; the agent gives the orders.
-  | { type: 'job'; intent: string; assetIds: string[]; areaId: string; maxOrders: number; untilMs: number; onItsOwn: boolean; holdAtEnd: boolean }
+  | { type: 'job'; intent: string; assetIds: string[]; areaId: string; maxOrders: number; untilMs: number; onItsOwn: boolean; holdAtEnd: boolean; succession?: string[] }
 
 export type TaskType = TaskSpec['type']
 
@@ -138,6 +138,9 @@ const SORTIE = { home: 'Returning to rearm', rearming: 'Rearming', out: 'Returni
 /** What an order's state reads as: "Pending" while it waits to reach the asset, "Cancelling" while a stop awaits its answer. */
 export const statusLabel = (t: Task) =>
   t.pending ? 'Pending' : t.cancelRequested && isActive(t) ? 'Cancelling' : TASK_STATUS_LABEL[t.status]
+
+/** A job's status is what its agent last said, running or ended ("Stood down: ALPHA-1 leads"); any other order's, its own. */
+export const jobStatus = (t: Task) => (t.spec.type === 'job' && t.note && !t.cancelRequested ? t.note : statusLabel(t))
 
 /** Where the fleet returns to: one shared point inside AO, near the bottom of the valley. */
 export const BASE: LatLon = { lat: 31.04, lon: -7.93 }

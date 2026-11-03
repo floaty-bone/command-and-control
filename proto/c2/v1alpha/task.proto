@@ -154,6 +154,9 @@ message Job {
   bool on_its_own = 6;
   // When its time runs out the asset holds where it is; otherwise it returns to base.
   bool hold_at_end = 7;
+  // A team's job (NODE_AGENT_PLAN step 6): the members whose agents may lead it, lead first, the next taking over if
+  // the one before is lost. Empty for one asset's job. The task is then the lead's, under the team's job id as its parent.
+  repeated string succession = 8;
 }
 
 // The order types, for an asset's catalog: the only orders it can be given.

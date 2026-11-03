@@ -69,5 +69,17 @@ export function teamOrders(tasks: Task[], callsign: (id: string) => string): Tea
     .reverse()
 }
 
+/**
+ * Who leads a team's job (NODE_AGENT_PLAN step 6): the asset of its stint still running, earliest in the succession.
+ * Each stint is a share; a lead that took over adds one, and one that stood down ends its own.
+ */
+export function leadOf(order: TeamOrder): string | null {
+  if (order.type !== 'job') return null
+  const succession = order.shares[0].spec.type === 'job' ? (order.shares[0].spec.succession ?? []) : []
+  const rank = (t: Task) => succession.indexOf(t.assetId)
+  const live = order.shares.filter(isActive).sort((a, b) => rank(a) - rank(b))
+  return live[0]?.assetId ?? null
+}
+
 /** The team's order running now, if any. */
 export const liveTeamOrder = (orders: TeamOrder[], team: Team) => orders.find((o) => o.teamId === team.id && isActive({ status: o.status } as Task)) ?? null

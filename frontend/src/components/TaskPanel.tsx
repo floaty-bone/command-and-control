@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { timeText } from '../data/when'
 import type { Asset } from '../data/assets'
 import { unseenCutOff } from '../lib/seenReports'
-import { isActive, isScheduled, leftText, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
-import type { TeamOrder } from '../data/teamOrders'
+import { isActive, isScheduled, jobStatus, leftText, TASK_DEFS, TASK_STATUS_LABEL, whoOf, type Task, type TaskStatus } from '../data/tasks'
+import { leadOf, type TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
@@ -70,11 +70,16 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
   const status = (t: Task) => {
     const missed = t.spec.type === 'job' ? unseenCutOff(t) : 0
     if (missed) return `Cut off: ${missed}`
-    return t.error ? t.error.message : t.spec.type === 'job' && isActive(t) && t.note ? t.note : statusLabel(t)
+    return t.error ? t.error.message : jobStatus(t)
   }
   // An order for later says when it starts, as a time: the countdown is the next column's.
+  // A team's job running says who leads it.
+  const leadText = (o: TeamOrder) => {
+    const lead = leadOf(o)
+    return lead ? `Lead: ${assets.find((a) => a.id === lead)?.callsign ?? lead}` : null
+  }
   const statusOf = (r: Row) =>
-    later(r) ? `Starts ${timeText(startAt(r), time)}` : 'task' in r ? status(r.task) : (r.order.why ?? TASK_STATUS_LABEL[r.order.status])
+    later(r) ? `Starts ${timeText(startAt(r), time)}` : 'task' in r ? status(r.task) : (r.order.why ?? leadText(r.order) ?? TASK_STATUS_LABEL[r.order.status])
   const missedTitle = (r: Row) => {
     const n = 'task' in r && r.task.spec.type === 'job' ? unseenCutOff(r.task) : 0
     return n ? `${n} reported while cut off, not yet opened` : undefined
@@ -106,7 +111,7 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
         return (
           <>
             <span className={`dot dot--${DOT[stateOf(r)]}`} />
-            <span className={tone ? `table__${tone}` : undefined} title={missedTitle(r)}>
+            <span className={tone ? `table__${tone}` : undefined} title={missedTitle(r) ?? statusOf(r)}>
               {statusOf(r)}
             </span>
           </>
