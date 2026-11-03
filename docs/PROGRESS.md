@@ -156,7 +156,7 @@ supervised and stopped by it, not by a separate script. Every step is designed i
 | 3 | An asset's agent: its tools scoped to its own asset (orders, telemetry, its sensor's picture and stills); other nodes only by delegation; a model sized to the vehicle, from its card | ✅ | `063a506` |
 | 4 | Jobs handed down: the operator (or the operator's agent) gives an asset's agent a job with its limits; the job and limits travel with it, so the asset's agent holds them even with no operator to ask | ✅ | `a74e28f` |
 | 5 | Through the link loss: cut off, an asset's agent carries its job on within its limits, stands down where a person took over, and reports what it did when the link comes back; a node without an agent waits as today | ✅ | `97b548a` |
-| 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | ✅ Qwen3.5 4B: Look in both roles | (this commit) |
+| 6 | A team's lead: a team's job goes to one member's agent, which splits it among the team; when the lead is lost another member with an agent takes over, and a team with none falls back to the operator | ✅ Qwen3.5 4B: Look in both roles | `3e3182d` |
 
 ---
 
