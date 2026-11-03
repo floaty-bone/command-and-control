@@ -1053,6 +1053,12 @@ export default function App() {
               onReschedule={reschedule}
               onStartNow={startNow}
               onCancelTask={cancelTask}
+              agent={(selected?.node && agent.agents.find((a) => a.nodeId === selected.node)) || null}
+              onOpenAgent={() => {
+                if (!selected?.node) return
+                agent.setTarget(selected.node)
+                selectRailTab('agent')
+              }}
               samples={(selected && telemetry.get(selected.id)) ?? NO_SAMPLES}
               zones={zones}
               tracks={tracks}

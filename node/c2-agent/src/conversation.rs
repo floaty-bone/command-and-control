@@ -1163,6 +1163,8 @@ impl Agent {
             .report_jobs(AgentJobs {
                 asker: asker.to_string(),
                 jobs,
+                // The node says whose.
+                node_id: String::new(),
             })
             .await;
     }
@@ -1199,6 +1201,7 @@ impl Agent {
             tool: tool.to_string(),
             proposal_id: proposal_id.to_string(),
             changes: Vec::new(),
+            node_id: String::new(),
         }
     }
 
@@ -1264,6 +1267,7 @@ fn note(conversation_id: &str, asker: &str, kind: AgentEventKind, text: String) 
         tool: String::new(),
         proposal_id: String::new(),
         changes: Vec::new(),
+        node_id: String::new(),
     }
 }
 

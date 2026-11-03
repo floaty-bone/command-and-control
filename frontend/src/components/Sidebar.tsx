@@ -10,7 +10,7 @@ import type { Point } from '../data/points'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
-import { modesFor, shownMode, type AgentState } from '../lib/useAgent'
+import { agentLabel, modesFor, shownMode, type AgentState } from '../lib/useAgent'
 import AgentPanel from './AgentPanel'
 import Select from './Select'
 import AlertPanel from './AlertPanel'
@@ -152,6 +152,8 @@ export default function Sidebar({
     zones: zones.map((z) => ({ id: z.id, name: z.name })),
   }
 
+  const agentsByNode = new Map(agent.agents.map((a) => [a.nodeId, a]))
+
   return (
     <aside className="sidebar">
       <div className="sidebar__head">
@@ -164,7 +166,16 @@ export default function Sidebar({
           <span className="sidebar__tools">
             {/* Filtered, the count says how much is hidden, so nothing goes missing without a trace. The
                 agent's panel says which model serves the node instead. */}
-            {tab === 'agent' ? (
+            {/* With more than one agent in reach, which one the panel talks to: its own node's first. */}
+            {tab === 'agent' && agent.agents.length > 1 ? (
+              <Select
+                className="agent-pick"
+                title="The agent you talk to"
+                value={agent.target}
+                options={agent.agents.map((a) => ({ value: a.nodeId, label: agentLabel(a) }))}
+                onChange={agent.setTarget}
+              />
+            ) : tab === 'agent' ? (
               <span className="sidebar__count" title={agent.presence?.up ? agent.presence.qualification : undefined}>
                 {agent.presence?.up ? agent.presence.model : 'None'}
               </span>
@@ -257,7 +268,7 @@ export default function Sidebar({
         <p className="sidebar__empty">Nothing matches “{query.trim()}”.</p>
       ) : (
         <>
-          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} />}
+          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} agents={agentsByNode} />}
           {tab === 'tracks' && (
             <TrackPanel
               tracks={shown.tracks}

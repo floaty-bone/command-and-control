@@ -363,7 +363,8 @@
 }
 
 /* The mode: a quiet dropdown sized to the row it sits in. Doubled class: ui.css loads after this file. */
-.select.agent-mode {
+.select.agent-mode,
+.select.agent-pick {
   flex: none;
   width: auto;
   height: 16px;
@@ -374,7 +375,15 @@
   color: var(--text-secondary);
   font-size: 11px;
 }
-.select.agent-mode:hover {
+.select.agent-pick {
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select.agent-mode:hover,
+.select.agent-pick:hover {
   border-color: var(--separator);
   color: var(--text);
 }

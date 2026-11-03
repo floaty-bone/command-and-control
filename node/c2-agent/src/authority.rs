@@ -49,16 +49,7 @@ pub fn fingerprint(system: &str, tools: &[ToolSpec]) -> String {
 
 /// The authority the card for `spec` in `dir` gives, and one line saying why, for operators.
 pub fn from_cards(dir: Option<&Path>, spec: &str, fingerprint: &str) -> (AgentAuthority, String) {
-    let card = dir
-        .and_then(|d| std::fs::read_dir(d).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .filter_map(|text| serde_json::from_str::<Card>(&text).ok())
-        .find(|c| c.model == spec);
-    let Some(card) = card else {
+    let Some(card) = card(dir, spec) else {
         return (AgentAuthority::Look, "Not qualified: looks only".into());
     };
     if card.fingerprint != fingerprint {
@@ -87,6 +78,25 @@ pub fn from_cards(dir: Option<&Path>, spec: &str, fingerprint: &str) -> (AgentAu
         line += &format!(", failed {}", failed.join(", "));
     }
     (authority, line)
+}
+
+/// The model's score on its card for this prompt and these tools, as (passed, total); none, (0, 0).
+pub fn score(dir: Option<&Path>, spec: &str, fingerprint: &str) -> (u32, u32) {
+    card(dir, spec)
+        .filter(|c| c.fingerprint == fingerprint)
+        .map_or((0, 0), |c| (c.passed, c.total))
+}
+
+/// The card for `spec` among the cards in `dir`.
+fn card(dir: Option<&Path>, spec: &str) -> Option<Card> {
+    dir.and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|text| serde_json::from_str::<Card>(&text).ok())
+        .find(|c| c.model == spec)
 }
 
 /// The line the prompt gains for an authority below acting, so the model answers within it.

@@ -295,6 +295,8 @@ export function entityToAsset(e: Entity): Asset {
   return {
     id: e.entityId,
     callsign: e.aliases?.name ?? '',
+    // Its home: the node its publisher is a client of, the first part of the owner key ("asset-1/sim").
+    ...(e.provenance?.integrationName.includes('/') ? { node: e.provenance.integrationName.split('/')[0] } : {}),
     ...(e.ontology && isVehicleTypeId(e.ontology.specificType) ? { type: e.ontology.specificType } : {}),
     kind,
     disposition: DISPOSITION.from(e.milView?.disposition ?? 0, 'friendly'),

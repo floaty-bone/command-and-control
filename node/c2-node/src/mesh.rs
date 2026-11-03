@@ -16,12 +16,13 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, Notify};
 
 use crate::impair::{Outbox, Tier};
-use crate::node::{NO_HISTORY, Node, PeerInfo};
+use crate::node::{Event, NO_HISTORY, Node, PeerInfo};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
-    Accepted, ClientMessage, ClientRole, Digest, DigestEntry, HistoryReply, NodePresence,
-    PeerCommand, PeerMessage, PutObject, QueryHistory, RecordKind, Rejected, Sealed, ServerMessage,
-    SignedCertificate, SignedRevocations, Want, peer_message::Body as PeerBody, server_message,
+    Accepted, AgentRelay, ClientMessage, ClientRole, Digest, DigestEntry, HistoryReply,
+    NodePresence, PeerCommand, PeerMessage, PutObject, QueryHistory, RecordKind, Rejected, Sealed,
+    ServerMessage, SignedCertificate, SignedRevocations, Want, agent_relay,
+    peer_message::Body as PeerBody, server_message,
 };
 use crate::pki::{self, Identity};
 
@@ -166,6 +167,7 @@ impl Mesh {
                 .map(|l| l.revoked.into_iter().collect())
                 .unwrap_or_default()
         };
+        let _ = node.role.set(config.identity.role());
         let mesh = Arc::new(Mesh {
             node,
             session,
@@ -233,6 +235,37 @@ impl Mesh {
                         tracing::warn!(error = %e, "could not answer an object query");
                     }
                 });
+            }
+        });
+        let m = mesh.clone();
+        // What this node's agent says to an operator of another node goes to that node (NODE_AGENT_PLAN step 2).
+        let mut said = m.node.events.subscribe();
+        tokio::spawn(async move {
+            loop {
+                let event = match said.recv().await {
+                    Ok(event) => event,
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => break,
+                };
+                let me = m.node.node_id.as_str();
+                let (asker, body) = match &*event {
+                    Event::AgentEvent(e) if e.node_id == me => {
+                        (e.asker.as_str(), agent_relay::Body::Event(e.clone()))
+                    }
+                    Event::AgentJobs(j) if j.node_id == me => {
+                        (j.asker.as_str(), agent_relay::Body::Jobs(j.clone()))
+                    }
+                    _ => continue,
+                };
+                let to = crate::node::node_of(asker);
+                if to == me || !asker.contains('/') {
+                    continue;
+                }
+                let relay = AgentRelay {
+                    to_node: to.to_string(),
+                    body: Some(body),
+                };
+                m.send(&format!("agent/{to}"), PeerBody::Agent(relay)).await;
             }
         });
         let m = mesh.clone();
@@ -607,6 +640,10 @@ impl Mesh {
                 };
                 return ServerMessage { body: Some(body) };
             }
+            // For this node's agent, from an operator of another node.
+            Ok((owner, Request::AgentAsk(a))) => self.node.ask_agent(&owner, a),
+            Ok((owner, Request::AgentDecide(d))) => self.node.decide_for_agent(&owner, d),
+            Ok((owner, Request::AgentSteer(s))) => self.node.steer_agent(&owner, s),
             Ok((owner, body)) => {
                 tracing::info!(by = %owner, "command from a peer");
                 self.node
@@ -924,6 +961,7 @@ impl Mesh {
             links,
             position_interval_ms: self.outbox.interval().as_millis() as u32,
             bridge_rejected: self.node.bridge_rejected.load(Ordering::Relaxed),
+            agent: Some(self.node.agent_presence()).filter(|a| a.up),
         };
         let rest = format!("node/{}", self.node.node_id);
         self.send(&rest, PeerBody::Presence(presence)).await;
@@ -955,6 +993,8 @@ impl Mesh {
             Some(PeerBody::Digest(d)) if d.to_node == me => self.on_digest(&origin, role, d).await,
             Some(PeerBody::Want(w)) if w.to_node == me => self.on_want(w).await,
             Some(PeerBody::Digest(_) | PeerBody::Want(_)) => {}
+            Some(PeerBody::Agent(r)) if r.to_node == me => self.node.relayed(&origin, r),
+            Some(PeerBody::Agent(_)) => {}
             Some(PeerBody::Revocations(signed)) => {
                 let key = (RecordKind::Revocations as i32, "revocations".to_string());
                 self.wanted.lock().await.remove(&key);
@@ -996,6 +1036,7 @@ impl Mesh {
         let Some((role, key)) = self.certified(origin, presence.certificate.as_ref()).await else {
             return;
         };
+        self.node.peer_agent(origin, presence.agent.clone());
         let (came_up, counted) = {
             let mut peers = self.peers.lock().await;
             let peer = peers.entry(origin.to_string()).or_insert_with(|| Peer {
@@ -1077,6 +1118,7 @@ impl Mesh {
         for (id, peer) in peers.iter_mut() {
             if peer.up && peer.last_heard.elapsed() > PEER_TIMEOUT {
                 peer.up = false;
+                self.node.peer_agent(id, None);
                 tracing::warn!(peer = %id, "peer down");
                 self.node.peer_changed(id, peer.info()).await;
             }
@@ -1088,7 +1130,10 @@ impl Mesh {
 fn tier_of(body: &PeerBody) -> Option<Tier> {
     match body {
         PeerBody::Impairment(_) | PeerBody::NodeLink(_) => None,
-        PeerBody::Presence(_) | PeerBody::Task(_) | PeerBody::Revocations(_) => Some(Tier::Command),
+        PeerBody::Presence(_)
+        | PeerBody::Task(_)
+        | PeerBody::Revocations(_)
+        | PeerBody::Agent(_) => Some(Tier::Command),
         PeerBody::Alert(_) => Some(Tier::Alert),
         PeerBody::Zone(_) | PeerBody::Team(_) | PeerBody::Rule(_) => Some(Tier::Durable),
         PeerBody::Entity(e) if !e.entity.as_ref().is_some_and(|e| e.no_expiry) => {
@@ -1116,6 +1161,7 @@ fn rest_of(body: &PeerBody) -> Option<String> {
         PeerBody::Revocations(_) => "dur/revocations".to_string(),
         PeerBody::Digest(d) => format!("sync/{}", d.to_node),
         PeerBody::Want(w) => format!("sync/{}", w.to_node),
+        PeerBody::Agent(a) => format!("agent/{}", a.to_node),
         PeerBody::Presence(_) => return None,
     })
 }

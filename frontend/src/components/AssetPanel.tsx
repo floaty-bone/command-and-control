@@ -1,8 +1,10 @@
+import { useMemo } from 'react'
 import { kindLabel, type Asset } from '../data/assets'
 import { HEALTH_DOT, HEALTH_LABEL, HEALTH_RANK, healthOf } from '../data/health'
 import { membersOf, TEAM_NAME_MAX, teamHealth, teamHealthText, teamOf, type Team } from '../data/teams'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
+import type { AgentPresence } from '../gen/c2/v1alpha/api_pb'
 import DataTable, { type Column } from './DataTable'
 import { PowerBar } from './Telemetry'
 
@@ -19,6 +21,8 @@ interface Props {
   /** The team being renamed in its row, and where its new name goes (null: kept as it was). */
   renaming: string | null
   onRenamed: (id: string, name: string | null) => void
+  /** The agents in reach, by node: an asset whose node has one is marked (NODE_AGENT_PLAN step 2). */
+  agents: Map<string, AgentPresence>
 }
 
 /** A line in the list: a team, with its members under it, or an asset. */
@@ -27,9 +31,34 @@ type Row = { team: Team; members: Asset[] } | { asset: Asset }
 const healthOfRow = (r: Row) => ('team' in r ? teamHealth(r.members) : healthOf(r.asset))
 const nameOf = (r: Row) => ('team' in r ? r.team.name : r.asset.callsign)
 
-const columns: Column<Row>[] = [
+/** A prompt, as on the rail: its node runs an agent. Lit while that agent has a job. */
+function AgentMark({ agent }: { agent: AgentPresence }) {
+  const busy = agent.doing !== '' && agent.doing !== 'Idle'
+  return (
+    <svg className={`agent-mark${busy ? ' agent-mark--busy' : ''}`} viewBox="0 0 15 15" aria-label="Has an agent">
+      <title>{`Agent: ${agent.model} · ${agent.doing || 'Idle'}`}</title>
+      <path d="M2 3.5 6 7.5 2 11.5M7.5 11.5h5.5" />
+    </svg>
+  )
+}
+
+const columnsFor = (agents: Map<string, AgentPresence>): Column<Row>[] => [
   { label: '', width: '6px', cell: (r) => <span className={`dot dot--${HEALTH_DOT[healthOfRow(r)]}`} /> },
-  { label: 'Callsign', width: '84px', primary: true, cell: (r) => <span>{nameOf(r)}</span>, sort: (a, b) => byText(nameOf(a), nameOf(b)) },
+  {
+    label: 'Callsign',
+    width: '84px',
+    primary: true,
+    cell: (r) => {
+      const agent = 'asset' in r && r.asset.node ? agents.get(r.asset.node) : undefined
+      return (
+        <span>
+          {nameOf(r)}
+          {agent?.up && <AgentMark agent={agent} />}
+        </span>
+      )
+    },
+    sort: (a, b) => byText(nameOf(a), nameOf(b)),
+  },
   {
     label: 'Kind',
     width: 'minmax(0, 1fr)',
@@ -79,7 +108,8 @@ const columns: Column<Row>[] = [
  * onto any of its members, to put it in that team; onto the assets in no team, or the space under the
  * list, to take it out. A right-click under the list makes a team.
  */
-export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu, onSetTeam, renaming, onRenamed }: Props) {
+export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu, onSetTeam, renaming, onRenamed, agents }: Props) {
+  const columns = useMemo(() => columnsFor(agents), [agents])
   const teamed = new Set(teams.flatMap((t) => t.memberIds))
   const rows: Row[] = [
     ...teams.map((team) => ({ team, members: membersOf(team, assets) })),

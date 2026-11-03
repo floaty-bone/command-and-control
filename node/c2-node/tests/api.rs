@@ -70,6 +70,8 @@ impl Client {
                     String::new()
                 },
                 authority: authority as i32,
+                score: 0,
+                total: 0,
                 qualification: String::new(),
             }),
         )
@@ -542,6 +544,7 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
             conversation_id: String::new(),
             text: text.into(),
             mode: 0,
+            node_id: String::new(),
         })
     };
     assert_eq!(
@@ -659,6 +662,7 @@ async fn an_operators_ask_reaches_the_agent_and_its_answer_only_the_asker() {
         proposal_id: "p-1".into(),
         approve: true,
         note: String::new(),
+        node_id: String::new(),
     });
     op.request(decide).await.unwrap();
     let decision = loop {
@@ -688,6 +692,7 @@ async fn an_askers_jobs_reach_only_them_and_wait_for_a_client_that_comes_later()
     let mut other = Client::connect(addr, ClientRole::Operator, "other").await;
     other.subscribe(Subscribe::default()).await;
     let jobs = AgentJobs {
+        node_id: String::new(),
         asker: "test/browser".into(),
         jobs: vec![AgentJob {
             conversation_id: "conv-1".into(),
@@ -715,7 +720,12 @@ async fn an_askers_jobs_reach_only_them_and_wait_for_a_client_that_comes_later()
             _ => {}
         }
     };
-    assert_eq!(heard, jobs);
+    // Saying whose agent holds them.
+    let held = AgentJobs {
+        node_id: "test".into(),
+        ..jobs.clone()
+    };
+    assert_eq!(heard, held);
     while let Some(m) = other.recv_within(300).await {
         assert!(
             !matches!(m, Down::AgentJobs(_)),
@@ -769,6 +779,7 @@ async fn an_agent_is_held_to_what_its_model_is_qualified_for() {
             conversation_id: String::new(),
             text: "hello".into(),
             mode: mode as i32,
+            node_id: String::new(),
         })
     };
     let zone = || {

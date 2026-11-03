@@ -86,9 +86,36 @@ pub struct AgentSeat {
     /// What its model is qualified to do, as the agent says, and the line saying why.
     pub authority: crate::pb::AgentAuthority,
     pub qualification: String,
+    /// Its score on its card; zero without one.
+    pub score: u32,
+    pub total: u32,
     /// The last word on each asker's jobs, by asker: for a client that connects after it was said.
     /// Gone with the agent, which says them again when it comes back.
     pub jobs: HashMap<String, crate::pb::AgentJobs>,
+}
+
+/// What an agent is doing, in one line, from its jobs: "Idle", "1 job: Orbit AO", "3 jobs".
+fn doing(seat: &AgentSeat) -> String {
+    let jobs: Vec<&crate::pb::AgentJob> = seat.jobs.values().flat_map(|j| &j.jobs).collect();
+    match jobs.as_slice() {
+        [] => "Idle".into(),
+        [one] => {
+            let what = if one.purpose.is_empty() {
+                &one.ask
+            } else {
+                &one.purpose
+            };
+            let line: String = what
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(48)
+                .collect();
+            format!("1 job: {line}")
+        }
+        many => format!("{} jobs", many.len()),
+    }
 }
 
 /// The mode an ask or a steer reaches the agent with: an agent qualified only to propose puts every
@@ -212,6 +239,12 @@ pub struct Node {
     pub bridge_rejected: AtomicU32,
     /// The agent serving this node, if one is connected: one at a time.
     pub agent: std::sync::Mutex<Option<AgentSeat>>,
+    /// This node's role, as its certificate gives it; set once the mesh is up.
+    pub role: OnceLock<String>,
+    /// The agents serving peers, as their presence last said, by node (NODE_AGENT_PLAN step 2).
+    pub peer_agents: std::sync::Mutex<BTreeMap<String, crate::pb::AgentPresence>>,
+    /// The last word from another node's agent on an asker's jobs here, by (that node, asker).
+    pub remote_jobs: std::sync::Mutex<HashMap<(String, String), crate::pb::AgentJobs>>,
     /// The last order id this node made, as its millisecond: each new one is later than the last.
     last_order_ms: std::sync::atomic::AtomicI64,
 }
@@ -308,6 +341,9 @@ impl Node {
             rejected: AtomicU32::new(0),
             bridge_rejected: AtomicU32::new(0),
             agent: std::sync::Mutex::new(None),
+            role: OnceLock::new(),
+            peer_agents: std::sync::Mutex::new(BTreeMap::new()),
+            remote_jobs: std::sync::Mutex::new(HashMap::new()),
             last_order_ms: std::sync::atomic::AtomicI64::new(0),
         })
     }
@@ -519,7 +555,7 @@ impl Node {
         })
     }
 
-    /// The agent serving this node, as clients see it.
+    /// The agent serving this node, as clients and peers see it.
     pub fn agent_presence(&self) -> crate::pb::AgentPresence {
         let seat = self.agent.lock().expect("agent seat");
         crate::pb::AgentPresence {
@@ -530,6 +566,148 @@ impl Node {
                 .as_ref()
                 .map(|s| s.qualification.clone())
                 .unwrap_or_default(),
+            node_id: self.node_id.clone(),
+            role: self.role.get().cloned().unwrap_or_default(),
+            doing: seat.as_ref().map(doing).unwrap_or_default(),
+            score: seat.as_ref().map_or(0, |s| s.score),
+            total: seat.as_ref().map_or(0, |s| s.total),
+        }
+    }
+
+    /// Every agent a client here can reach: this node's first (up or not), then each peer's.
+    pub fn agent_presences(&self) -> Vec<crate::pb::AgentPresence> {
+        let mut all = vec![self.agent_presence()];
+        all.extend(
+            self.peer_agents
+                .lock()
+                .expect("peer agents")
+                .values()
+                .cloned(),
+        );
+        all
+    }
+
+    /// A peer's agent as its presence says, or `None` when it has none or the peer is down. A change
+    /// goes to every client; one gone takes the jobs it held for askers here with it.
+    pub fn peer_agent(&self, node_id: &str, presence: Option<crate::pb::AgentPresence>) {
+        let presence = presence.filter(|p| p.up).map(|mut p| {
+            // Its node is the one that said it, whatever the presence claims.
+            p.node_id = node_id.to_string();
+            p.doing = p.doing.chars().take(60).collect();
+            p
+        });
+        let changed = {
+            let mut peers = self.peer_agents.lock().expect("peer agents");
+            let changed = peers.get(node_id) != presence.as_ref();
+            match &presence {
+                Some(p) => peers.insert(node_id.to_string(), p.clone()),
+                None => peers.remove(node_id),
+            };
+            changed
+        };
+        if !changed {
+            return;
+        }
+        if presence.is_none() {
+            self.remote_jobs
+                .lock()
+                .expect("remote jobs")
+                .retain(|(node, _), _| node != node_id);
+        }
+        let shown = presence.unwrap_or_else(|| crate::pb::AgentPresence {
+            node_id: node_id.to_string(),
+            ..Default::default()
+        });
+        let _ = self.events.send(Arc::new(Event::AgentPresence(shown)));
+    }
+
+    /// What another node's agent said to an asker here, from `origin`: a step, or their jobs.
+    pub fn relayed(&self, origin: &str, relay: crate::pb::AgentRelay) {
+        use crate::pb::agent_relay::Body;
+        let ours = |asker: &str| asker.contains('/') && is_local(&self.node_id, asker);
+        match relay.body {
+            Some(Body::Event(mut e)) if ours(&e.asker) => {
+                e.node_id = origin.to_string();
+                let _ = self.events.send(Arc::new(Event::AgentEvent(e)));
+            }
+            Some(Body::Jobs(mut j)) if ours(&j.asker) => {
+                j.node_id = origin.to_string();
+                self.remote_jobs
+                    .lock()
+                    .expect("remote jobs")
+                    .insert((origin.to_string(), j.asker.clone()), j.clone());
+                let _ = self.events.send(Arc::new(Event::AgentJobs(j)));
+            }
+            _ => {}
+        }
+    }
+
+    /// The asker's jobs with other nodes' agents, as each last said them.
+    pub fn remote_agent_jobs(&self, asker: &str) -> Vec<crate::pb::AgentJobs> {
+        let jobs = self.remote_jobs.lock().expect("remote jobs");
+        jobs.iter()
+            .filter(|((_, a), _)| a == asker)
+            .map(|(_, j)| j.clone())
+            .collect()
+    }
+
+    /// The node an ask, decision or steer names, if it isn't this one.
+    fn elsewhere(&self, node_id: &str) -> Option<String> {
+        (!node_id.is_empty() && node_id != self.node_id).then(|| node_id.to_string())
+    }
+
+    /// An operator's ask, decision or steer for another node's agent: sent there as their command and
+    /// answered with its reply, or refused at once when that node is out of reach.
+    async fn to_agent_at(&self, node: &str, asker: &str, body: Request) -> Result<String, String> {
+        match self.mesh.get() {
+            Some(mesh) => mesh.command(node, asker, body).await,
+            None => Err(unreachable(node)),
+        }
+    }
+
+    /// An operator's ask, for this node's agent or another's.
+    pub async fn ask_agent_at(
+        &self,
+        asker: &str,
+        mut ask: crate::pb::AgentAsk,
+    ) -> Result<String, String> {
+        match self.elsewhere(&ask.node_id) {
+            Some(node) => {
+                ask.node_id.clear();
+                self.to_agent_at(&node, asker, Request::AgentAsk(ask)).await
+            }
+            None => self.ask_agent(asker, ask),
+        }
+    }
+
+    /// An operator's decision on a proposal, for this node's agent or another's.
+    pub async fn decide_for_agent_at(
+        &self,
+        decider: &str,
+        mut d: crate::pb::AgentDecide,
+    ) -> Result<String, String> {
+        match self.elsewhere(&d.node_id) {
+            Some(node) => {
+                d.node_id.clear();
+                self.to_agent_at(&node, decider, Request::AgentDecide(d))
+                    .await
+            }
+            None => self.decide_for_agent(decider, d),
+        }
+    }
+
+    /// An operator steering their jobs, with this node's agent or another's.
+    pub async fn steer_agent_at(
+        &self,
+        by: &str,
+        mut s: crate::pb::AgentSteer,
+    ) -> Result<String, String> {
+        match self.elsewhere(&s.node_id) {
+            Some(node) => {
+                s.node_id.clear();
+                self.to_agent_at(&node, by, Request::AgentSteer(s)).await
+            }
+            None => self.steer_agent(by, s),
         }
     }
 
@@ -550,6 +728,8 @@ impl Node {
                 model: hello.model.clone(),
                 authority,
                 qualification: hello.qualification.clone(),
+                score: hello.score,
+                total: hello.total,
                 jobs: HashMap::new(),
             });
         }
@@ -606,6 +786,7 @@ impl Node {
             kind: crate::pb::AgentEventKind::Asked as i32,
             text: text.clone(),
             time_ms: now,
+            node_id: self.node_id.clone(),
             ..Default::default()
         };
         let _ = self.events.send(Arc::new(Event::AgentEvent(asked)));
@@ -739,15 +920,20 @@ impl Node {
         {
             return Err("not this node's agent".into());
         }
-        if let Some(jobs) = report.jobs {
+        if let Some(mut jobs) = report.jobs {
             if jobs.asker.is_empty() {
                 return Err("jobs need their asker".into());
             }
+            jobs.node_id = self.node_id.clone();
             if let Some(seat) = self.agent.lock().expect("agent seat").as_mut() {
                 seat.jobs.insert(jobs.asker.clone(), jobs.clone());
             }
             let asker = jobs.asker.clone();
             let _ = self.events.send(Arc::new(Event::AgentJobs(jobs)));
+            // What it is doing changes with them.
+            let _ = self
+                .events
+                .send(Arc::new(Event::AgentPresence(self.agent_presence())));
             return Ok(asker);
         }
         let mut event = report.event.ok_or("no event")?;
@@ -757,6 +943,7 @@ impl Node {
         if event.time_ms == 0 {
             event.time_ms = Node::now_ms();
         }
+        event.node_id = self.node_id.clone();
         let id = event.conversation_id.clone();
         let _ = self.events.send(Arc::new(Event::AgentEvent(event)));
         Ok(id)
@@ -2311,6 +2498,7 @@ impl State {
             }
             PeerBody::Presence(_)
             | PeerBody::Digest(_)
+            | PeerBody::Agent(_)
             | PeerBody::Want(_)
             | PeerBody::Revocations(_) => Err("not a record"),
         }

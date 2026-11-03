@@ -1666,3 +1666,113 @@ async fn an_order_for_later_is_moved_on_its_own_node_or_where_it_is_held_and_kee
         TaskStatus::Scheduled
     );
 }
+
+/// Waits up to `secs` for an event `pick` takes.
+async fn next_event<T>(
+    rx: &mut tokio::sync::broadcast::Receiver<Arc<Event>>,
+    secs: u64,
+    pick: impl Fn(&Event) -> Option<T>,
+) -> Option<T> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left, rx.recv()).await {
+            Ok(Ok(e)) => {
+                if let Some(t) = pick(&e) {
+                    return Some(t);
+                }
+            }
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+            _ => return None,
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operator_talks_to_another_nodes_agent_over_the_mesh() {
+    use c2_node::pb::{AgentAsk, AgentAuthority, AgentEvent, AgentEventKind, AgentReport, Hello};
+    let (a, ma) = node("asset-1", "asset", 17671, &[]).await;
+    let (b, _mb) = node("ops-1", "operator", 17672, &[17671]).await;
+    assert!(eventually(6, async || peer_up(&b, "asset-1").await).await);
+    let hello = Hello {
+        role: c2_node::pb::ClientRole::Agent as i32,
+        name: "agent".into(),
+        model: "script".into(),
+        authority: AgentAuthority::Look as i32,
+        qualification: "Not qualified: looks only".into(),
+        score: 0,
+        total: 0,
+    };
+    a.seat_agent("asset-1/agent", &hello).unwrap();
+
+    // The operator's node hears of it, with its node and role.
+    let seen = async || {
+        b.agent_presences()
+            .iter()
+            .any(|p| p.up && p.node_id == "asset-1" && p.role == "asset" && p.model == "script")
+    };
+    assert!(eventually(6, seen).await, "{:?}", b.agent_presences());
+    assert_eq!(b.agent_presences()[0].node_id, "ops-1");
+
+    // An ask for it goes there, as the operator's.
+    let mut on_a = a.events.subscribe();
+    let mut on_b = b.events.subscribe();
+    let ask = AgentAsk {
+        text: "What is in your sensor's view?".into(),
+        node_id: "asset-1".into(),
+        ..Default::default()
+    };
+    let id = b.ask_agent_at("ops-1/browser", ask).await.unwrap();
+    assert!(id.starts_with("conv-asset-1-"), "{id}");
+    let asker = next_event(&mut on_a, 5, |e| match e {
+        Event::AgentRequest(r) => Some(r.asker.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(asker.as_deref(), Some("ops-1/browser"));
+
+    // What it says comes back to the asker's node, saying whose agent said it.
+    let answer = AgentEvent {
+        conversation_id: id.clone(),
+        asker: "ops-1/browser".into(),
+        kind: AgentEventKind::Answer as i32,
+        text: "Nothing new.".into(),
+        ..Default::default()
+    };
+    a.agent_report(
+        "asset-1/agent",
+        AgentReport {
+            event: Some(answer),
+            jobs: None,
+        },
+    )
+    .unwrap();
+    let heard = next_event(&mut on_b, 5, |e| match e {
+        Event::AgentEvent(e) if e.kind == AgentEventKind::Answer as i32 => Some(e.clone()),
+        _ => None,
+    })
+    .await
+    .expect("the answer reached ops-1");
+    assert_eq!(heard.node_id, "asset-1");
+    assert_eq!(heard.text, "Nothing new.");
+
+    // Its agent gone, the operator's node hears that too.
+    a.unseat_agent("asset-1/agent");
+    let gone = async || b.agent_presences().iter().all(|p| p.node_id != "asset-1");
+    assert!(eventually(6, gone).await);
+
+    // Out of reach, an ask is refused at once.
+    a.seat_agent("asset-1/agent", &hello).unwrap();
+    ma.close().await;
+    assert!(eventually(10, async || !peer_up(&b, "asset-1").await).await);
+    let ask = AgentAsk {
+        text: "hello".into(),
+        node_id: "asset-1".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        b.ask_agent_at("ops-1/browser", ask).await.unwrap_err(),
+        "asset-1 is unreachable"
+    );
+    assert!(b.agent_presences().iter().all(|p| p.node_id != "asset-1"));
+}

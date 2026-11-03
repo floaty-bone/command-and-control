@@ -50,6 +50,8 @@ export interface Asset {
    * It tells us only where it is: it takes no orders, and has no battery or sensor we know of.
    */
   source?: string
+  /** The node it is published from, its home: where its orders go and whose agent may serve it. */
+  node?: string
   /** The flight controller under it, when its node flies it through one (HARDWARE_PLAN.md). The node writes it. */
   autopilot?: Autopilot
   /** Live video from its camera, when it streams one (`sensors[].video`). */

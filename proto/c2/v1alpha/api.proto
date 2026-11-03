@@ -79,6 +79,9 @@ message Hello {
   AgentAuthority authority = 4;
   // For an agent: its qualification in one line, "Qualified 2026-11-02: 11 of 13", or why it has none.
   string qualification = 5;
+  // For an agent: its score on its card, "11 of 13"; zero without one.
+  uint32 score = 6;
+  uint32 total = 7;
 }
 
 enum ClientRole {
@@ -300,6 +303,9 @@ message AgentAsk {
   string text = 2;
   // How much the agent may do without asking, for a job this ask starts. Unset is AGENT_MODE_PLAN.
   AgentMode mode = 3;
+  // The node whose agent it is for (NODE_AGENT_PLAN step 2); empty for this node's. Another node's goes over
+  // the mesh, and is refused at once when that node is out of reach.
+  string node_id = 4;
 }
 
 // How much the agent may do in a job without asking the operator first (AGENT_PLAN step 5). Engage is never
@@ -330,6 +336,8 @@ message AgentSteer {
   string by = 5;
   // New limits for the job, replacing its own; unset leaves them.
   AgentLimits limits = 6;
+  // The node whose agent runs the job; empty for this node's.
+  string node_id = 7;
 }
 
 // A job's limits as the operator edits them. Empty or zero is no limit of that kind.
@@ -366,6 +374,8 @@ message AgentReport {
 message AgentJobs {
   string asker = 1;
   repeated AgentJob jobs = 2;
+  // The node whose agent holds them: set by that node.
+  string node_id = 3;
 }
 
 message AgentJob {
@@ -418,6 +428,8 @@ message AgentEvent {
   string proposal_id = 7;
   // For a proposal: the requests it would send, for the client to draw before it is decided.
   repeated ClientMessage changes = 8;
+  // The node whose agent said it: set by that node.
+  string node_id = 9;
 }
 
 enum AgentEventKind {
@@ -447,6 +459,8 @@ message AgentDecide {
   bool approve = 3;
   // Why, if they say: passed to the model with a rejection.
   string note = 4;
+  // The node whose agent made the proposal; empty for this node's.
+  string node_id = 5;
 }
 
 // To the agent: a decision on a proposal, and who made it.
@@ -458,12 +472,21 @@ message AgentDecision {
   string decider = 5;
 }
 
-// Whether an agent serves this node, and with what model. Sent when a client subscribes and when it changes.
+// Whether an agent serves a node, and with what model. Sent when a client subscribes, for this node and then
+// every peer heard with one, and when any of them changes (NODE_AGENT_PLAN step 2).
 message AgentPresence {
   bool up = 1;
   string model = 2;
   AgentAuthority authority = 3;
   string qualification = 4;
+  // The node it serves, and that node's role: "operator", "asset", "gateway".
+  string node_id = 5;
+  string role = 6;
+  // What it is doing, in one line: "Idle", "1 job: Orbit AO", "3 jobs".
+  string doing = 7;
+  // Its score on its card, "13 of 15"; zero without one.
+  uint32 score = 8;
+  uint32 total = 9;
 }
 
 // What an agent's model is qualified to do, from its score on the qualification scenarios (AGENT_PLAN step 6).

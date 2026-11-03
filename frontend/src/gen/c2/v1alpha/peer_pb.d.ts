@@ -7,7 +7,7 @@ import type { Message } from "@bufbuild/protobuf";
 import type { Hlc, Provenance } from "./common_pb";
 import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
-import type { ClientMessage, LinkImpairment } from "./api_pb";
+import type { AgentEvent, AgentJobs, AgentPresence, ClientMessage, LinkImpairment } from "./api_pb";
 import type { RuleDoc, TeamDoc, ZoneDoc } from "./zone_pb";
 import type { SignedCertificate, SignedRevocations } from "./security_pb";
 import type { Entity } from "./entity_pb";
@@ -128,6 +128,12 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: RuleDoc;
     case: "rule";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentRelay agent = 18;
+     */
+    value: AgentRelay;
+    case: "agent";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -144,6 +150,43 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
  * Use `create(PeerMessageSchema)` to create a new message.
  */
 export declare const PeerMessageSchema: GenMessage<PeerMessage>;
+
+/**
+ * What another node's agent said to an operator of `to_node` (NODE_AGENT_PLAN step 2): a step in their
+ * conversation, or their jobs. Not durable: a conversation needs the link. The receiver takes the agent's
+ * node from the message's origin, and passes it only to an asker that is its own client.
+ *
+ * @generated from message c2.v1alpha.AgentRelay
+ */
+export declare type AgentRelay = Message<"c2.v1alpha.AgentRelay"> & {
+  /**
+   * @generated from field: string to_node = 1;
+   */
+  toNode: string;
+
+  /**
+   * @generated from oneof c2.v1alpha.AgentRelay.body
+   */
+  body: {
+    /**
+     * @generated from field: c2.v1alpha.AgentEvent event = 2;
+     */
+    value: AgentEvent;
+    case: "event";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.AgentJobs jobs = 3;
+     */
+    value: AgentJobs;
+    case: "jobs";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentRelay.
+ * Use `create(AgentRelaySchema)` to create a new message.
+ */
+export declare const AgentRelaySchema: GenMessage<AgentRelay>;
 
 /**
  * Every 2 seconds. A peer not heard from for 6 seconds is down.
@@ -198,6 +241,13 @@ export declare type NodePresence = Message<"c2.v1alpha.NodePresence"> & {
    * @generated from field: uint32 bridge_rejected = 7;
    */
   bridgeRejected: number;
+
+  /**
+   * The agent serving this node, if one does (NODE_AGENT_PLAN step 2).
+   *
+   * @generated from field: c2.v1alpha.AgentPresence agent = 8;
+   */
+  agent?: AgentPresence | undefined;
 };
 
 /**

@@ -124,7 +124,7 @@ killing the agent brings it back within seconds and the panel says so; stopping 
 (checked in the process list); a node without `--agent`, or with no `c2-agent` beside it, starts as before.
 Node tests: the supervisor restarts a script agent that exits and stops it with the node.
 
-### Step 2 — Every node's agent, seen on the mesh
+### Step 2 — Every node's agent, seen on the mesh ✅
 
 Which nodes have an agent, its model, what it may do, and what it is doing; and the agent panel can talk to any of
 them the operator may reach.
@@ -160,6 +160,27 @@ them the operator may reach.
 *Edge cases:* two agents claim one node (the seat already refuses the second); a peer's presence older than its
 node's timeout is dropped; an ask to an agent that leaves mid-conversation ends the conversation with "GOLF-7's
 agent stopped" (the far node says so; or the near node, when the peer goes down).
+
+*As built (2026-11-03):* as designed, with these differences. **No `Subscribe.agents`:** every subscriber is
+sent every agent in reach (its own node's first, up or not, then each peer's that has one), since the old
+single presence was already sent to all. **Asks, decisions and steers for another node travel as that
+operator's signed command** (`mesh.command`, the path orders already take), which the far node takes only from an
+operator node and answers at once; the far node's agent's words come back as an `AgentRelay` peer message to the
+asker's node (`agent/<node>`, command tier), which takes the agent's node from the message's origin and passes it
+only to an asker that is its own client. **`doing` is worked out by the node** from the jobs its agent reports
+("Idle", "1 job: …", "N jobs"), so the agent needed no change for it; its card's score goes in its `Hello`.
+**An agent out of reach disappears** from the dropdown rather than being dimmed: a peer that goes down takes its
+agent's presence with it, and the panel falls back to the operator's own. **An asset's home** is read from its
+owner key (`provenance.integration_name`, "asset-1/sim"), since the simulator stamps its own `source_node_id`.
+The inspector's Agent row reads "<model> · Look · Idle" and opens the panel on that agent.
+
+*Verified:* node and agent suites (a new mesh test: an asset node's agent seen from the operator's node with its
+node and role; an ask for it carried there as the operator's; its answer back saying whose agent it is; its
+presence gone when it leaves; an ask refused at once, "asset-1 is unreachable", when its node is down). On a test
+mesh with an agent on both nodes (side-test build, script models) in headless Chrome: the header's dropdown read
+"ops-t · script · Look" and listed "asset-t · script · Look"; an ask to asset-t's agent was answered in the panel
+("This is the asset node agent."), and the operator's own agent's conversation stayed separate; the Assets list
+marked all six assets (all homed on asset-t), and GOLF-7's inspector showed "Agent · script · Look · Idle".
 
 *Out of scope:* agents talking to each other in words. They coordinate through jobs and orders (steps 4–6), never
 chat (§17, mission command).

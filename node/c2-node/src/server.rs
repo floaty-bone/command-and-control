@@ -391,10 +391,12 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                             let link = node.link_status(&st);
                             (new.snapshot(&st, sub.as_ref(), link), new_rx)
                         };
-                        out.push(server_message::Body::AgentPresence(node.agent_presence()));
-                        if let Some(jobs) = node.agent_jobs(&owner) {
+                        out.extend(node.agent_presences().into_iter().map(server_message::Body::AgentPresence));
+                        if let Some(mut jobs) = node.agent_jobs(&owner) {
+                            jobs.node_id = node.node_id.clone();
                             out.push(server_message::Body::AgentJobs(jobs));
                         }
+                        out.extend(node.remote_agent_jobs(&owner).into_iter().map(server_message::Body::AgentJobs));
                         sub = Some(new);
                         rx = Some(new_rx);
                         out.push(accept(msg.request_id, String::new()));
@@ -418,7 +420,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                             Err(reason) => vec![reject(&msg.request_id, &reason)],
                         }
                     }
-                    Body::AgentDecide(d) if role == ClientRole::Operator => match node.decide_for_agent(&owner, d) {
+                    Body::AgentDecide(d) if role == ClientRole::Operator => match node.decide_for_agent_at(&owner, d).await {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
@@ -434,11 +436,11 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
-                    Body::AgentSteer(s) if role == ClientRole::Operator => match node.steer_agent(&owner, s) {
+                    Body::AgentSteer(s) if role == ClientRole::Operator => match node.steer_agent_at(&owner, s).await {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
-                    Body::AgentAsk(a) if role == ClientRole::Operator => match node.ask_agent(&owner, a) {
+                    Body::AgentAsk(a) if role == ClientRole::Operator => match node.ask_agent_at(&owner, a).await {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },

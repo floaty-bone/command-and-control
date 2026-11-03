@@ -341,6 +341,18 @@ export declare type Hello = Message<"c2.v1alpha.Hello"> & {
    * @generated from field: string qualification = 5;
    */
   qualification: string;
+
+  /**
+   * For an agent: its score on its card, "11 of 13"; zero without one.
+   *
+   * @generated from field: uint32 score = 6;
+   */
+  score: number;
+
+  /**
+   * @generated from field: uint32 total = 7;
+   */
+  total: number;
 };
 
 /**
@@ -1039,6 +1051,14 @@ export declare type AgentAsk = Message<"c2.v1alpha.AgentAsk"> & {
    * @generated from field: c2.v1alpha.AgentMode mode = 3;
    */
   mode: AgentMode;
+
+  /**
+   * The node whose agent it is for (NODE_AGENT_PLAN step 2); empty for this node's. Another node's goes over
+   * the mesh, and is refused at once when that node is out of reach.
+   *
+   * @generated from field: string node_id = 4;
+   */
+  nodeId: string;
 };
 
 /**
@@ -1095,6 +1115,13 @@ export declare type AgentSteer = Message<"c2.v1alpha.AgentSteer"> & {
    * @generated from field: c2.v1alpha.AgentLimits limits = 6;
    */
   limits?: AgentLimits | undefined;
+
+  /**
+   * The node whose agent runs the job; empty for this node's.
+   *
+   * @generated from field: string node_id = 7;
+   */
+  nodeId: string;
 };
 
 /**
@@ -1225,6 +1252,13 @@ export declare type AgentJobs = Message<"c2.v1alpha.AgentJobs"> & {
    * @generated from field: repeated c2.v1alpha.AgentJob jobs = 2;
    */
   jobs: AgentJob[];
+
+  /**
+   * The node whose agent holds them: set by that node.
+   *
+   * @generated from field: string node_id = 3;
+   */
+  nodeId: string;
 };
 
 /**
@@ -1375,6 +1409,13 @@ export declare type AgentEvent = Message<"c2.v1alpha.AgentEvent"> & {
    * @generated from field: repeated c2.v1alpha.ClientMessage changes = 8;
    */
   changes: ClientMessage[];
+
+  /**
+   * The node whose agent said it: set by that node.
+   *
+   * @generated from field: string node_id = 9;
+   */
+  nodeId: string;
 };
 
 /**
@@ -1410,6 +1451,13 @@ export declare type AgentDecide = Message<"c2.v1alpha.AgentDecide"> & {
    * @generated from field: string note = 4;
    */
   note: string;
+
+  /**
+   * The node whose agent made the proposal; empty for this node's.
+   *
+   * @generated from field: string node_id = 5;
+   */
+  nodeId: string;
 };
 
 /**
@@ -1457,7 +1505,8 @@ export declare type AgentDecision = Message<"c2.v1alpha.AgentDecision"> & {
 export declare const AgentDecisionSchema: GenMessage<AgentDecision>;
 
 /**
- * Whether an agent serves this node, and with what model. Sent when a client subscribes and when it changes.
+ * Whether an agent serves a node, and with what model. Sent when a client subscribes, for this node and then
+ * every peer heard with one, and when any of them changes (NODE_AGENT_PLAN step 2).
  *
  * @generated from message c2.v1alpha.AgentPresence
  */
@@ -1481,6 +1530,37 @@ export declare type AgentPresence = Message<"c2.v1alpha.AgentPresence"> & {
    * @generated from field: string qualification = 4;
    */
   qualification: string;
+
+  /**
+   * The node it serves, and that node's role: "operator", "asset", "gateway".
+   *
+   * @generated from field: string node_id = 5;
+   */
+  nodeId: string;
+
+  /**
+   * @generated from field: string role = 6;
+   */
+  role: string;
+
+  /**
+   * What it is doing, in one line: "Idle", "1 job: Orbit AO", "3 jobs".
+   *
+   * @generated from field: string doing = 7;
+   */
+  doing: string;
+
+  /**
+   * Its score on its card, "13 of 15"; zero without one.
+   *
+   * @generated from field: uint32 score = 8;
+   */
+  score: number;
+
+  /**
+   * @generated from field: uint32 total = 9;
+   */
+  total: number;
 };
 
 /**

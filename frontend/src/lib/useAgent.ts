@@ -12,7 +12,7 @@ import {
 import type { NodeClient } from './nodeClient'
 import type { Bounds } from '../components/LimitsPopover'
 
-export type AgentLine = Pick<AgentEvent, 'conversationId' | 'kind' | 'text' | 'tool' | 'proposalId' | 'changes'> & { time: number }
+export type AgentLine = Pick<AgentEvent, 'conversationId' | 'kind' | 'text' | 'tool' | 'proposalId' | 'changes' | 'nodeId'> & { time: number }
 
 /** A proposal waiting for this operator, with the requests it would send, to draw on the map. */
 export interface Pending {
@@ -22,9 +22,15 @@ export interface Pending {
 }
 
 export interface AgentState {
-  /** Whether an agent serves the node, and its model. */
+  /** The agent the panel talks to: whether it serves its node, and its model. */
   presence: AgentPresence | null
-  /** Every step of this operator's conversations since the page opened, oldest first. */
+  /** Every agent this operator can reach, their own node's first (NODE_AGENT_PLAN step 2). */
+  agents: AgentPresence[]
+  /** The node whose agent the panel talks to. */
+  target: string
+  /** Talks to another node's agent: its own conversations and jobs. */
+  setTarget: (nodeId: string) => void
+  /** Every step of this operator's conversations with the agent talked to since the page opened, oldest first. */
   lines: AgentLine[]
   /** This operator's jobs: asks the agent is still carrying out, as it last said, even from before the page opened. */
   jobs: AgentJob[]
@@ -80,6 +86,12 @@ export const MODES = [
 export const modesFor = (presence: AgentPresence | null) =>
   presence?.authority === AgentAuthority.ACT ? MODES : presence?.authority === AgentAuthority.PROPOSE ? MODES.slice(0, 1) : []
 
+const AUTHORITY: Record<number, string> = { [AgentAuthority.LOOK]: 'Look', [AgentAuthority.PROPOSE]: 'Propose', [AgentAuthority.ACT]: 'Act' }
+
+/** An agent as the operator picks it: its node, its model and what it may do, "asset-2 · qwen3.5:4b · Look". */
+export const agentLabel = (p: AgentPresence) =>
+  [p.nodeId, p.up ? p.model : 'none', p.up ? AUTHORITY[p.authority] : ''].filter(Boolean).join(' · ')
+
 /** The mode shown for a job or an ask: below acting, every change is put to the operator. */
 export const shownMode = (presence: AgentPresence | null, mode: AgentMode) =>
   presence?.authority === AgentAuthority.ACT ? mode : AgentMode.EACH
@@ -93,26 +105,56 @@ const savedMode = () => {
   }
 }
 
-/** The operator's conversations with the node's agent (AGENT_PLAN steps 2–5), through their node. */
+/**
+ * The operator's conversations with an agent (AGENT_PLAN steps 2–5), through their node: their own node's, or
+ * another node's the mesh reaches (NODE_AGENT_PLAN step 2).
+ */
 export function useAgent(client: NodeClient | null): AgentState {
-  const [presence, setPresence] = useState<AgentPresence | null>(null)
-  const [lines, setLines] = useState<AgentLine[]>([])
-  const [jobs, setJobs] = useState<AgentJob[]>([])
+  const [agents, setAgents] = useState<AgentPresence[]>([])
+  const [jobsByNode, setJobsByNode] = useState<Map<string, AgentJob[]>>(new Map())
+  const [allLines, setLines] = useState<AgentLine[]>([])
+  const [chosen, setChosen] = useState('')
   const [conversationId, setConversationId] = useState('')
   const [mode, setModeState] = useState<AgentMode>(savedMode)
   const [stopping, setStopping] = useState<string | null>(null)
   useEffect(() => {
     if (!client) return
-    return client.listenAgent(
+    const refresh = () => {
+      setAgents([...client.agents.values()])
+      setJobsByNode(new Map([...client.agentJobsByNode].map(([node, j]) => [node, j.jobs])))
+    }
+    const unlisten = client.listenAgents(refresh)
+    const stop = client.listenAgent(
       (e) =>
         setLines((all) => [
           ...all,
-          { conversationId: e.conversationId, kind: e.kind, text: e.text, tool: e.tool, proposalId: e.proposalId, changes: e.changes, time: Number(e.timeMs) },
+          {
+            conversationId: e.conversationId,
+            kind: e.kind,
+            text: e.text,
+            tool: e.tool,
+            proposalId: e.proposalId,
+            changes: e.changes,
+            nodeId: e.nodeId || client.nodeId,
+            time: Number(e.timeMs),
+          },
         ]),
-      setPresence,
-      (j) => setJobs(j?.jobs ?? []),
+      () => {},
     )
+    return () => {
+      stop()
+      unlisten()
+    }
   }, [client])
+  // The agent chosen while it can be reached; else the operator's own node's.
+  const target = agents.some((a) => a.nodeId === chosen) ? chosen : (agents[0]?.nodeId ?? '')
+  const presence = agents.find((a) => a.nodeId === target) ?? null
+  const lines = useMemo(() => allLines.filter((l) => l.nodeId === target), [allLines, target])
+  const jobs = useMemo(() => jobsByNode.get(target) ?? [], [jobsByNode, target])
+  const setTarget = useCallback((nodeId: string) => {
+    setChosen(nodeId)
+    setConversationId('')
+  }, [])
   const job = jobs.find((j) => j.conversationId === conversationId)
   const answering = job?.state === AgentJobState.ASKING
   const ask = useCallback(
@@ -121,22 +163,31 @@ export function useAgent(client: NodeClient | null): AgentState {
       // A conversation busy with a job takes only words it is listening for: anything else starts a new one.
       const to = job && !LISTENING.includes(job.state) ? '' : conversationId
       client
-        .request({ case: 'agentAsk', value: { conversationId: to, text, mode } })
+        .request({ case: 'agentAsk', value: { conversationId: to, text, mode, nodeId: target } })
         .then(setConversationId)
         .catch((e: unknown) =>
           setLines((all) => [
             ...all,
-            { conversationId: to, kind: AgentEventKind.FAILED, text: e instanceof Error ? e.message : 'The ask failed', tool: '', proposalId: '', changes: [], time: Date.now() },
+            {
+              conversationId: to,
+              kind: AgentEventKind.FAILED,
+              text: e instanceof Error ? e.message : 'The ask failed',
+              tool: '',
+              proposalId: '',
+              changes: [],
+              nodeId: target,
+              time: Date.now(),
+            },
           ]),
         )
     },
-    [client, conversationId, job, mode],
+    [client, conversationId, job, mode, target],
   )
   const decide = useCallback(
     (p: { conversationId: string; proposalId: string }, approve: boolean, note = '') => {
-      client?.request({ case: 'agentDecide', value: { conversationId: p.conversationId, proposalId: p.proposalId, approve, note } }).catch(() => {})
+      client?.request({ case: 'agentDecide', value: { conversationId: p.conversationId, proposalId: p.proposalId, approve, note, nodeId: target } }).catch(() => {})
     },
-    [client],
+    [client, target],
   )
   const setMode = useCallback((m: AgentMode) => {
     setModeState(m)
@@ -148,24 +199,24 @@ export function useAgent(client: NodeClient | null): AgentState {
   }, [])
   const setJobMode = useCallback(
     (id: string, m: AgentMode) => {
-      client?.request({ case: 'agentSteer', value: { conversationId: id, mode: m } }).catch(() => {})
+      client?.request({ case: 'agentSteer', value: { conversationId: id, mode: m, nodeId: target } }).catch(() => {})
     },
-    [client],
+    [client, target],
   )
   const setJobLimits = useCallback(
     (id: string, limits: Bounds) => {
-      client?.request({ case: 'agentSteer', value: { conversationId: id, limits } }).catch(() => {})
+      client?.request({ case: 'agentSteer', value: { conversationId: id, limits, nodeId: target } }).catch(() => {})
     },
-    [client],
+    [client, target],
   )
   const stop = useCallback(
     (stopOrders: boolean) => {
       if (stopping === null) return
       const id = stopping === '*' ? '' : stopping
-      client?.request({ case: 'agentSteer', value: { conversationId: id, stop: true, stopOrders } }).catch(() => {})
+      client?.request({ case: 'agentSteer', value: { conversationId: id, stop: true, stopOrders, nodeId: target } }).catch(() => {})
       setStopping(null)
     },
-    [client, stopping],
+    [client, stopping, target],
   )
   const decided = useMemo(
     () => new Set(lines.filter((l) => l.proposalId && l.kind !== AgentEventKind.PROPOSAL).map((l) => l.proposalId)),
@@ -184,6 +235,9 @@ export function useAgent(client: NodeClient | null): AgentState {
   const working = job ? job.state === AgentJobState.WORKING : !!last && !ENDS.includes(last.kind) && !IDLE.includes(last.kind)
   return {
     presence,
+    agents,
+    target,
+    setTarget,
     lines,
     jobs,
     working,

@@ -87,12 +87,16 @@ async fn main() {
     } else {
         authority::from_cards(args.cards.as_deref(), &args.model, &fingerprint)
     };
+    let score = match args.qualify {
+        true => (0, 0),
+        false => authority::score(args.cards.as_deref(), &args.model, &fingerprint),
+    };
     let label = match args.qualify {
         true => format!("{} · qualifying", model.label()),
         false => model.label(),
     };
     let (link, mut asks) =
-        match link::Link::connect(&args.node, &label, authority, &qualification).await {
+        match link::Link::connect(&args.node, &label, authority, &qualification, score).await {
             Ok(l) => l,
             Err(why) => {
                 eprintln!("c2-agent: {why}");

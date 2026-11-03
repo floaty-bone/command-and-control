@@ -36,10 +36,22 @@ message PeerMessage {
     SignedRevocations revocations = 15;
     TeamDoc team = 16;
     RuleDoc rule = 17;
+    AgentRelay agent = 18;
   }
   // No longer used: a record passed on travels in its owner's own Sealed message, so the sender
   // is always the owner. A message with this set is refused.
   string record_owner = 12;
+}
+
+// What another node's agent said to an operator of `to_node` (NODE_AGENT_PLAN step 2): a step in their
+// conversation, or their jobs. Not durable: a conversation needs the link. The receiver takes the agent's
+// node from the message's origin, and passes it only to an asker that is its own client.
+message AgentRelay {
+  string to_node = 1;
+  oneof body {
+    AgentEvent event = 2;
+    AgentJobs jobs = 3;
+  }
 }
 
 // Every 2 seconds. A peer not heard from for 6 seconds is down.
@@ -58,6 +70,8 @@ message NodePresence {
   // Events from outside (Cursor-on-Target) a gateway has dropped since start as malformed,
   // oversized, or neither a position nor an edit it takes.
   uint32 bridge_rejected = 7;
+  // The agent serving this node, if one does (NODE_AGENT_PLAN step 2).
+  AgentPresence agent = 8;
 }
 
 // An entity as its owner published it, before corrections. `owner` is "<node>/<client>".

@@ -67,6 +67,10 @@ export class NodeClient {
   /** The last word on the agent, for whoever starts listening after it came. */
   agentPresence: AgentPresence | null = null
   agentJobs: AgentJobs | null = null
+  /** Every agent this node can reach, its own first, and this client's jobs with each, by node (NODE_AGENT_PLAN step 2). */
+  agents = new Map<string, AgentPresence>()
+  agentJobsByNode = new Map<string, AgentJobs>()
+  onAgents: () => void = () => {}
 
   private ws: WebSocket | null = null
   private welcome: Welcome | null = null
@@ -114,6 +118,25 @@ export class NodeClient {
       this.onAgentPresence = () => {}
       this.onAgentJobs = () => {}
     }
+  }
+
+  /** Calls `onChange` now and whenever an agent in reach, or this client's jobs with one, change. */
+  listenAgents(onChange: () => void): () => void {
+    this.onAgents = onChange
+    onChange()
+    return () => {
+      this.onAgents = () => {}
+    }
+  }
+
+  /** The node this client talks to, once it has said. */
+  get nodeId(): string {
+    return this.welcome?.nodeId ?? ''
+  }
+
+  /** Whether `nodeId` is this client's own node: empty from a node too old to say. */
+  private isOwn(nodeId: string) {
+    return !nodeId || nodeId === this.welcome?.nodeId
   }
 
   close() {
@@ -225,6 +248,9 @@ export class NodeClient {
     switch (b.case) {
       case 'welcome': {
         this.welcome = b.value
+        // The subscription that follows says every agent again.
+        this.agents.clear()
+        this.agentJobsByNode.clear()
         this.attempts = 0
         if (b.value.time) this.onHeartbeat(b.value.time)
         if (this.first) {
@@ -286,16 +312,29 @@ export class NodeClient {
       case 'agentEvent':
         this.onAgentEvent(b.value)
         break
-      case 'agentPresence':
-        this.agentPresence = b.value
+      case 'agentPresence': {
+        const own = this.isOwn(b.value.nodeId)
+        // Another node's agent that is gone is no longer one to talk to; this node's is said to be absent.
+        if (b.value.up || own) this.agents.set(b.value.nodeId, b.value)
+        else this.agents.delete(b.value.nodeId)
         // An agent that left took its jobs with it; it says them again when it is back.
-        if (!b.value.up) this.agentJobs = null
-        this.onAgentPresence(b.value)
-        if (!b.value.up) this.onAgentJobs(null)
+        if (!b.value.up) this.agentJobsByNode.delete(b.value.nodeId)
+        if (own) {
+          this.agentPresence = b.value
+          if (!b.value.up) this.agentJobs = null
+          this.onAgentPresence(b.value)
+          if (!b.value.up) this.onAgentJobs(null)
+        }
+        this.onAgents()
         break
+      }
       case 'agentJobs':
-        this.agentJobs = b.value
-        this.onAgentJobs(b.value)
+        this.agentJobsByNode.set(b.value.nodeId, b.value)
+        if (this.isOwn(b.value.nodeId)) {
+          this.agentJobs = b.value
+          this.onAgentJobs(b.value)
+        }
+        this.onAgents()
         break
       case 'linkStatus':
         this.onLink(b.value)

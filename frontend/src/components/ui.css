@@ -239,6 +239,19 @@
   border-radius: 1px;
   background: var(--text-tertiary);
 }
+/* Beside a name: its node runs an agent. Quiet grey; lit in the accent while that agent has a job. */
+.agent-mark {
+  width: 10px;
+  height: 10px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.agent-mark--busy { stroke: var(--accent); }
 .dot--active { background: var(--green); }
 .dot--alert { background: var(--red); }
 .dot--idle { background: var(--text-secondary); }

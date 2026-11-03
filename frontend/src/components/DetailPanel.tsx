@@ -1,3 +1,5 @@
+import type { AgentPresence } from '../gen/c2/v1alpha/api_pb'
+import { agentLabel } from '../lib/useAgent'
 import { CONTINGENCY_ACTIVITY, kindLabel, type Asset } from '../data/assets'
 import { problemsOf } from '../data/attention'
 import { DISPOSITION_LABEL } from '../data/disposition'
@@ -57,6 +59,9 @@ interface Props {
   onReschedule: (taskId: string, w: When) => void
   onStartNow: (task: Task) => void
   onCancelTask: (taskId: string) => void
+  /** The agent its node runs, if one does (NODE_AGENT_PLAN step 2), and opening the agent panel on it. */
+  agent: AgentPresence | null
+  onOpenAgent: () => void
 }
 
 /** How far around it a track counts as near, in metres. */
@@ -71,7 +76,7 @@ const NEAR_M = 1000
 export default function DetailPanel(props: Props) {
   const { asset, time, task, failure, picking, onOrder, onStop, onCancel, onResume } = props
   const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage, when, onWhen } = props
-  const { scheduled, onReschedule, onStartNow, onCancelTask } = props
+  const { scheduled, onReschedule, onStartNow, onCancelTask, agent, onOpenAgent } = props
   if (!asset) {
     return (
       <aside className="inspector">
@@ -220,6 +225,17 @@ export default function DetailPanel(props: Props) {
                   {failed.error.message}
                 </Prop>
               )}
+            </Section>
+          )}
+
+          {/* Its node's agent: what it runs and what it is doing; the panel opens on it to talk to it. */}
+          {agent?.up && (
+            <Section title="Agent">
+              <Prop label={agent.model}>
+                <button className="prop-link" title={agent.qualification} onClick={onOpenAgent}>
+                  {agentLabel(agent).split(' · ').at(-1)} · {agent.doing || 'Idle'}
+                </button>
+              </Prop>
             </Section>
           )}
 

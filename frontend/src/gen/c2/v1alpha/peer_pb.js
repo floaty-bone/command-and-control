@@ -15,7 +15,7 @@ import { file_c2_v1alpha_zone } from "./zone_pb";
  * Describes the file c2/v1alpha/peer.proto.
  */
 export const file_c2_v1alpha_peer = /*@__PURE__*/
-  fileDesc("ChVjMi92MWFscGhhL3BlZXIucHJvdG8SCmMyLnYxYWxwaGEiowUKC1BlZXJNZXNzYWdlEhMKC29yaWdpbl9ub2RlGAEgASgJEh0KBHRpbWUYAiABKAsyDy5jMi52MWFscGhhLkhsYxIsCghwcmVzZW5jZRgDIAEoCzIYLmMyLnYxYWxwaGEuTm9kZVByZXNlbmNlSAASKAoGZW50aXR5GAQgASgLMhYuYzIudjFhbHBoYS5QZWVyRW50aXR5SAASKAoGZGVsZXRlGAUgASgLMhYuYzIudjFhbHBoYS5QZWVyRGVsZXRlSAASMAoKY29ycmVjdGlvbhgGIAEoCzIaLmMyLnYxYWxwaGEuUGVlckNvcnJlY3Rpb25IABIgCgR0YXNrGAcgASgLMhAuYzIudjFhbHBoYS5UYXNrSAASIgoFYWxlcnQYCCABKAsyES5jMi52MWFscGhhLkFsZXJ0SAASMAoKaW1wYWlybWVudBgJIAEoCzIaLmMyLnYxYWxwaGEuTGlua0ltcGFpcm1lbnRIABIkCgZkaWdlc3QYCiABKAsyEi5jMi52MWFscGhhLkRpZ2VzdEgAEiAKBHdhbnQYCyABKAsyEC5jMi52MWFscGhhLldhbnRIABIjCgR6b25lGA0gASgLMhMuYzIudjFhbHBoYS5ab25lRG9jSAASKQoJbm9kZV9saW5rGA4gASgLMhQuYzIudjFhbHBoYS5Ob2RlTGlua0gAEjQKC3Jldm9jYXRpb25zGA8gASgLMh0uYzIudjFhbHBoYS5TaWduZWRSZXZvY2F0aW9uc0gAEiMKBHRlYW0YECABKAsyEy5jMi52MWFscGhhLlRlYW1Eb2NIABIjCgRydWxlGBEgASgLMhMuYzIudjFhbHBoYS5SdWxlRG9jSAASFAoMcmVjb3JkX293bmVyGAwgASgJQgYKBGJvZHkiuQEKDE5vZGVQcmVzZW5jZRIMCgRyb2xlGAEgASgJEhQKDGVudGl0eV9jb3VudBgCIAEoDRILCgN6aWQYAyABKAkSDQoFbGlua3MYBCADKAkSHAoUcG9zaXRpb25faW50ZXJ2YWxfbXMYBSABKA0SMgoLY2VydGlmaWNhdGUYBiABKAsyHS5jMi52MWFscGhhLlNpZ25lZENlcnRpZmljYXRlEhcKD2JyaWRnZV9yZWplY3RlZBgHIAEoDSI/CgpQZWVyRW50aXR5Eg0KBW93bmVyGAEgASgJEiIKBmVudGl0eRgCIAEoCzISLmMyLnYxYWxwaGEuRW50aXR5Ii4KClBlZXJEZWxldGUSDQoFb3duZXIYASABKAkSEQoJZW50aXR5X2lkGAIgASgJIoYBCg5QZWVyQ29ycmVjdGlvbhIRCgllbnRpdHlfaWQYASABKAkSEgoKZmllbGRfcGF0aBgCIAEoCRIhCgV2YWx1ZRgDIAEoCzISLmMyLnYxYWxwaGEuRW50aXR5EioKCnByb3ZlbmFuY2UYBCABKAsyFi5jMi52MWFscGhhLlByb3ZlbmFuY2UicgoLUGVlckNvbW1hbmQSDQoFb3duZXIYASABKAkSKgoHcmVxdWVzdBgCIAEoCzIZLmMyLnYxYWxwaGEuQ2xpZW50TWVzc2FnZRIZChFkZWxpdmVyX2JlZm9yZV9tcxgDIAEoAxINCgVub25jZRgEIAEoBCJpCgZEaWdlc3QSDwoHdG9fbm9kZRgBIAEoCRIkCgRraW5kGAIgASgOMhYuYzIudjFhbHBoYS5SZWNvcmRLaW5kEigKB2VudHJpZXMYAyADKAsyFy5jMi52MWFscGhhLkRpZ2VzdEVudHJ5Ik0KC0RpZ2VzdEVudHJ5EgoKAmlkGAEgASgJEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMSEgoKb3duZXJfbm9kZRgDIAEoCSJKCgRXYW50Eg8KB3RvX25vZGUYASABKAkSJAoEa2luZBgCIAEoDjIWLmMyLnYxYWxwaGEuUmVjb3JkS2luZBILCgNpZHMYAyADKAkiSAoITm9kZUxpbmsSDAoEbm9kZRgBIAEoCRIuCgppbXBhaXJtZW50GAIgASgLMhouYzIudjFhbHBoYS5MaW5rSW1wYWlybWVudCrpAQoKUmVjb3JkS2luZBIbChdSRUNPUkRfS0lORF9VTlNQRUNJRklFRBAAEhYKElJFQ09SRF9LSU5EX0VOVElUWRABEhoKFlJFQ09SRF9LSU5EX0NPUlJFQ1RJT04QAhIUChBSRUNPUkRfS0lORF9UQVNLEAMSFQoRUkVDT1JEX0tJTkRfQUxFUlQQBBIUChBSRUNPUkRfS0lORF9aT05FEAUSGwoXUkVDT1JEX0tJTkRfUkVWT0NBVElPTlMQBhIUChBSRUNPUkRfS0lORF9URUFNEAcSFAoQUkVDT1JEX0tJTkRfUlVMRRAIYgZwcm90bzM", [file_c2_v1alpha_alert, file_c2_v1alpha_api, file_c2_v1alpha_common, file_c2_v1alpha_entity, file_c2_v1alpha_security, file_c2_v1alpha_task, file_c2_v1alpha_zone]);
+  fileDesc("ChVjMi92MWFscGhhL3BlZXIucHJvdG8SCmMyLnYxYWxwaGEizAUKC1BlZXJNZXNzYWdlEhMKC29yaWdpbl9ub2RlGAEgASgJEh0KBHRpbWUYAiABKAsyDy5jMi52MWFscGhhLkhsYxIsCghwcmVzZW5jZRgDIAEoCzIYLmMyLnYxYWxwaGEuTm9kZVByZXNlbmNlSAASKAoGZW50aXR5GAQgASgLMhYuYzIudjFhbHBoYS5QZWVyRW50aXR5SAASKAoGZGVsZXRlGAUgASgLMhYuYzIudjFhbHBoYS5QZWVyRGVsZXRlSAASMAoKY29ycmVjdGlvbhgGIAEoCzIaLmMyLnYxYWxwaGEuUGVlckNvcnJlY3Rpb25IABIgCgR0YXNrGAcgASgLMhAuYzIudjFhbHBoYS5UYXNrSAASIgoFYWxlcnQYCCABKAsyES5jMi52MWFscGhhLkFsZXJ0SAASMAoKaW1wYWlybWVudBgJIAEoCzIaLmMyLnYxYWxwaGEuTGlua0ltcGFpcm1lbnRIABIkCgZkaWdlc3QYCiABKAsyEi5jMi52MWFscGhhLkRpZ2VzdEgAEiAKBHdhbnQYCyABKAsyEC5jMi52MWFscGhhLldhbnRIABIjCgR6b25lGA0gASgLMhMuYzIudjFhbHBoYS5ab25lRG9jSAASKQoJbm9kZV9saW5rGA4gASgLMhQuYzIudjFhbHBoYS5Ob2RlTGlua0gAEjQKC3Jldm9jYXRpb25zGA8gASgLMh0uYzIudjFhbHBoYS5TaWduZWRSZXZvY2F0aW9uc0gAEiMKBHRlYW0YECABKAsyEy5jMi52MWFscGhhLlRlYW1Eb2NIABIjCgRydWxlGBEgASgLMhMuYzIudjFhbHBoYS5SdWxlRG9jSAASJwoFYWdlbnQYEiABKAsyFi5jMi52MWFscGhhLkFnZW50UmVsYXlIABIUCgxyZWNvcmRfb3duZXIYDCABKAlCBgoEYm9keSJ1CgpBZ2VudFJlbGF5Eg8KB3RvX25vZGUYASABKAkSJwoFZXZlbnQYAiABKAsyFi5jMi52MWFscGhhLkFnZW50RXZlbnRIABIlCgRqb2JzGAMgASgLMhUuYzIudjFhbHBoYS5BZ2VudEpvYnNIAEIGCgRib2R5IuMBCgxOb2RlUHJlc2VuY2USDAoEcm9sZRgBIAEoCRIUCgxlbnRpdHlfY291bnQYAiABKA0SCwoDemlkGAMgASgJEg0KBWxpbmtzGAQgAygJEhwKFHBvc2l0aW9uX2ludGVydmFsX21zGAUgASgNEjIKC2NlcnRpZmljYXRlGAYgASgLMh0uYzIudjFhbHBoYS5TaWduZWRDZXJ0aWZpY2F0ZRIXCg9icmlkZ2VfcmVqZWN0ZWQYByABKA0SKAoFYWdlbnQYCCABKAsyGS5jMi52MWFscGhhLkFnZW50UHJlc2VuY2UiPwoKUGVlckVudGl0eRINCgVvd25lchgBIAEoCRIiCgZlbnRpdHkYAiABKAsyEi5jMi52MWFscGhhLkVudGl0eSIuCgpQZWVyRGVsZXRlEg0KBW93bmVyGAEgASgJEhEKCWVudGl0eV9pZBgCIAEoCSKGAQoOUGVlckNvcnJlY3Rpb24SEQoJZW50aXR5X2lkGAEgASgJEhIKCmZpZWxkX3BhdGgYAiABKAkSIQoFdmFsdWUYAyABKAsyEi5jMi52MWFscGhhLkVudGl0eRIqCgpwcm92ZW5hbmNlGAQgASgLMhYuYzIudjFhbHBoYS5Qcm92ZW5hbmNlInIKC1BlZXJDb21tYW5kEg0KBW93bmVyGAEgASgJEioKB3JlcXVlc3QYAiABKAsyGS5jMi52MWFscGhhLkNsaWVudE1lc3NhZ2USGQoRZGVsaXZlcl9iZWZvcmVfbXMYAyABKAMSDQoFbm9uY2UYBCABKAQiaQoGRGlnZXN0Eg8KB3RvX25vZGUYASABKAkSJAoEa2luZBgCIAEoDjIWLmMyLnYxYWxwaGEuUmVjb3JkS2luZBIoCgdlbnRyaWVzGAMgAygLMhcuYzIudjFhbHBoYS5EaWdlc3RFbnRyeSJNCgtEaWdlc3RFbnRyeRIKCgJpZBgBIAEoCRIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjEhIKCm93bmVyX25vZGUYAyABKAkiSgoEV2FudBIPCgd0b19ub2RlGAEgASgJEiQKBGtpbmQYAiABKA4yFi5jMi52MWFscGhhLlJlY29yZEtpbmQSCwoDaWRzGAMgAygJIkgKCE5vZGVMaW5rEgwKBG5vZGUYASABKAkSLgoKaW1wYWlybWVudBgCIAEoCzIaLmMyLnYxYWxwaGEuTGlua0ltcGFpcm1lbnQq6QEKClJlY29yZEtpbmQSGwoXUkVDT1JEX0tJTkRfVU5TUEVDSUZJRUQQABIWChJSRUNPUkRfS0lORF9FTlRJVFkQARIaChZSRUNPUkRfS0lORF9DT1JSRUNUSU9OEAISFAoQUkVDT1JEX0tJTkRfVEFTSxADEhUKEVJFQ09SRF9LSU5EX0FMRVJUEAQSFAoQUkVDT1JEX0tJTkRfWk9ORRAFEhsKF1JFQ09SRF9LSU5EX1JFVk9DQVRJT05TEAYSFAoQUkVDT1JEX0tJTkRfVEVBTRAHEhQKEFJFQ09SRF9LSU5EX1JVTEUQCGIGcHJvdG8z", [file_c2_v1alpha_alert, file_c2_v1alpha_api, file_c2_v1alpha_common, file_c2_v1alpha_entity, file_c2_v1alpha_security, file_c2_v1alpha_task, file_c2_v1alpha_zone]);
 
 /**
  * Describes the message c2.v1alpha.PeerMessage.
@@ -25,67 +25,74 @@ export const PeerMessageSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_peer, 0);
 
 /**
+ * Describes the message c2.v1alpha.AgentRelay.
+ * Use `create(AgentRelaySchema)` to create a new message.
+ */
+export const AgentRelaySchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_peer, 1);
+
+/**
  * Describes the message c2.v1alpha.NodePresence.
  * Use `create(NodePresenceSchema)` to create a new message.
  */
 export const NodePresenceSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 1);
+  messageDesc(file_c2_v1alpha_peer, 2);
 
 /**
  * Describes the message c2.v1alpha.PeerEntity.
  * Use `create(PeerEntitySchema)` to create a new message.
  */
 export const PeerEntitySchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 2);
+  messageDesc(file_c2_v1alpha_peer, 3);
 
 /**
  * Describes the message c2.v1alpha.PeerDelete.
  * Use `create(PeerDeleteSchema)` to create a new message.
  */
 export const PeerDeleteSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 3);
+  messageDesc(file_c2_v1alpha_peer, 4);
 
 /**
  * Describes the message c2.v1alpha.PeerCorrection.
  * Use `create(PeerCorrectionSchema)` to create a new message.
  */
 export const PeerCorrectionSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 4);
+  messageDesc(file_c2_v1alpha_peer, 5);
 
 /**
  * Describes the message c2.v1alpha.PeerCommand.
  * Use `create(PeerCommandSchema)` to create a new message.
  */
 export const PeerCommandSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 5);
+  messageDesc(file_c2_v1alpha_peer, 6);
 
 /**
  * Describes the message c2.v1alpha.Digest.
  * Use `create(DigestSchema)` to create a new message.
  */
 export const DigestSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 6);
+  messageDesc(file_c2_v1alpha_peer, 7);
 
 /**
  * Describes the message c2.v1alpha.DigestEntry.
  * Use `create(DigestEntrySchema)` to create a new message.
  */
 export const DigestEntrySchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 7);
+  messageDesc(file_c2_v1alpha_peer, 8);
 
 /**
  * Describes the message c2.v1alpha.Want.
  * Use `create(WantSchema)` to create a new message.
  */
 export const WantSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 8);
+  messageDesc(file_c2_v1alpha_peer, 9);
 
 /**
  * Describes the message c2.v1alpha.NodeLink.
  * Use `create(NodeLinkSchema)` to create a new message.
  */
 export const NodeLinkSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_peer, 9);
+  messageDesc(file_c2_v1alpha_peer, 10);
 
 /**
  * Describes the enum c2.v1alpha.RecordKind.

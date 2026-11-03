@@ -50,6 +50,7 @@ impl Link {
         model: &str,
         authority: AgentAuthority,
         qualification: &str,
+        score: (u32, u32),
     ) -> Result<(Link, mpsc::UnboundedReceiver<Inbound>), String> {
         let (ws, _) = connect_async(url)
             .await
@@ -63,6 +64,8 @@ impl Link {
                 model: model.into(),
                 authority: authority as i32,
                 qualification: qualification.into(),
+                score: score.0,
+                total: score.1,
             })),
             on_behalf_of: String::new(),
         };
