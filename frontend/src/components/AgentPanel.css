@@ -376,10 +376,18 @@
   font-size: 11px;
 }
 .select.agent-pick {
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 200px;
   overflow: hidden;
+  white-space: nowrap;
+}
+.select.agent-pick > span {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+.select.agent-mode {
   white-space: nowrap;
 }
 .select.agent-mode:hover,

@@ -33,9 +33,9 @@ const PAD = VSI_W
 const HDG_H = 22
 const TOP = 6
 
-/** Type sizes at the reference width: scale labels, and the boxed readouts. Small and light, as a glass
-    cockpit's are. */
-const LABEL_PX = 9
+/** Type sizes at the reference width: scale labels, and the boxed readouts. Small and regular, hairline
+    strokes and no frames around the figures. */
+const LABEL_PX = 11
 const READOUT_PX = 11
 
 /** Units per reference pixel on each scale. */
@@ -51,13 +51,18 @@ interface Grid {
   k: number
   n: (v: number) => number
   line: (v: number) => number
-  /** A font size scaled from the reference, in whole pixels. */
+  /** A font size: the UI's 11px at full size, shrinking with the display when narrow (never below 8px). */
   font: (v: number) => number
 }
 
 const gridFor = (width: number): Grid => {
   const k = width / REF_W
-  return { k, n: (v) => Math.round(v * k), line: (v) => Math.round(v * k) + 0.5, font: (v) => Math.max(v, Math.round(v * k)) }
+  return {
+    k,
+    n: (v) => Math.round(v * k),
+    line: (v) => Math.round(v * k) + 0.5,
+    font: (v) => Math.min(v, Math.max(8, Math.round(v * k))),
+  }
 }
 
 /**
@@ -88,7 +93,7 @@ export default function FlightDisplay({ attitude, speed, alt, heading, width: gi
     <svg className="pfd" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-label="Flight display">
       <defs>
         <clipPath id={`${id}-adi`}>
-          <rect x={adiX} y={top} width={adiW} height={adiH} rx={g.n(3)} />
+          <rect x={adiX} y={top} width={adiW} height={adiH} />
         </clipPath>
         <clipPath id={`${id}-spd`}>
           <rect x={speedX} y={top} width={tapeW} height={adiH} />
@@ -102,13 +107,30 @@ export default function FlightDisplay({ attitude, speed, alt, heading, width: gi
       </defs>
 
       <Adi g={g} clip={`url(#${id}-adi)`} attitude={attitude} x={adiX} y={top} w={adiW} h={adiH} cx={cx} cy={cy} />
-      <Tape g={g} clip={`url(#${id}-spd)`} x={speedX} y={top} w={tapeW} h={adiH} cy={cy} value={speed} pxPer={PX_PER_KN} tick={10} label={20} side="left" floor={0} />
+      <Tape
+        g={g}
+        clip={`url(#${id}-spd)`}
+        x={speedX}
+        y={top}
+        w={tapeW}
+        h={adiH}
+        cy={cy}
+        value={speed}
+        pxPer={PX_PER_KN}
+        tick={10}
+        label={20}
+        side="left"
+        floor={0}
+      />
       <Tape g={g} clip={`url(#${id}-alt)`} x={altX} y={top} w={tapeW} h={adiH} cy={cy} value={alt} pxPer={PX_PER_M} tick={20} label={100} side="right" />
       <Vsi g={g} x={vsiX} cy={cy} h={adiH} vs={attitude.verticalSpeed} />
       <HeadingTape g={g} clip={`url(#${id}-hdg)`} x={adiX} y={hdgY} w={adiW} h={hdgH} heading={heading} />
     </svg>
   )
 }
+
+/** An angle to a tenth of a degree, signed, with a true minus. */
+const fig = (deg: number) => `${deg > 0 ? '+' : deg < 0 ? '−' : ''}${Math.abs(deg).toFixed(1)}°`
 
 /** The attitude indicator: the horizon rolled by bank and moved by pitch behind a fixed aircraft symbol. */
 function Adi(props: { g: Grid; clip: string; attitude: Attitude; x: number; y: number; w: number; h: number; cx: number; cy: number }) {
@@ -126,14 +148,9 @@ function Adi(props: { g: Grid; clip: string; attitude: Attitude; x: number; y: n
       <g key={p}>
         <line x1={cx - half} y1={ry} x2={cx + half} y2={ry} />
         {p % 10 === 0 && (
-          <>
-            <text x={cx - half - g.n(4)} y={ry + Math.round(label * 0.35)} textAnchor="end" fontSize={label}>
-              {Math.abs(p)}
-            </text>
-            <text x={cx + half + g.n(4)} y={ry + Math.round(label * 0.35)} fontSize={label}>
-              {Math.abs(p)}
-            </text>
-          </>
+          <text x={cx + half + g.n(4)} y={ry + Math.round(label * 0.35)} fontSize={label}>
+            {Math.abs(p)}
+          </text>
         )}
       </g>,
     )
@@ -142,7 +159,6 @@ function Adi(props: { g: Grid; clip: string; attitude: Attitude; x: number; y: n
   const wing = g.n(34)
   const wingIn = g.n(14)
   const bar = Math.max(4, g.n(5))
-  const dot = Math.max(4, g.n(4)) + (Math.max(4, g.n(4)) % 2)
   return (
     <g clipPath={clip}>
       {/* The world: rotated by the bank about the centre, then moved by the pitch. */}
@@ -157,15 +173,29 @@ function Adi(props: { g: Grid; clip: string; attitude: Attitude; x: number; y: n
         {[-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60].map((b) => (
           <line key={b} x1={cx + 0.5} y1={cy - bankR} x2={cx + 0.5} y2={cy - bankR + g.n(b % 30 === 0 ? 7 : 4)} transform={`rotate(${b} ${cx} ${cy})`} />
         ))}
-        <path className="pfd__bank-pointer" d={`M${cx + 0.5} ${cy - bankR + 1} l${-g.n(4)} ${g.n(7)} h${g.n(8)}z`} transform={`rotate(${-attitude.roll} ${cx} ${cy})`} />
+        <path
+          className="pfd__bank-pointer"
+          d={`M${cx + 0.5} ${cy - bankR + 1} l${-g.n(4)} ${g.n(7)} h${g.n(8)}z`}
+          transform={`rotate(${-attitude.roll} ${cx} ${cy})`}
+        />
       </g>
-      {/* The aircraft: two wing bars and a centre square, fixed, drawn on whole pixels. */}
+      {/* Pitch and bank as figures, quiet in the corners, left out when the display is too narrow for them: the sign says which way (nose up, right wing down). */}
+      {w >= 150 && (
+        <>
+          <text className="pfd__attitude" x={x + g.n(6)} y={y + label + g.n(4)} fontSize={label}>
+            {`Pitch ${fig(attitude.pitch)}`}
+          </text>
+          <text className="pfd__attitude" x={x + w - g.n(6)} y={y + label + g.n(4)} textAnchor="end" fontSize={label}>
+            {`Roll ${fig(attitude.roll)}`}
+          </text>
+        </>
+      )}
+      {/* The aircraft: two hairline wings and a centre square, fixed, drawn on whole pixels. */}
       <g className="pfd__aircraft">
-        <path d={`M${cx - wing + 0.5} ${cy - 1.5} H${cx - wingIn - 0.5} V${cy + bar + 0.5} H${cx - wingIn - g.n(4) - 0.5} V${cy + 1.5} H${cx - wing + 0.5}Z`} />
-        <path d={`M${cx + wing - 0.5} ${cy - 1.5} H${cx + wingIn + 0.5} V${cy + bar + 0.5} H${cx + wingIn + g.n(4) + 0.5} V${cy + 1.5} H${cx + wing - 0.5}Z`} />
-        <rect x={cx - dot / 2 + 0.5} y={cy - dot / 2 + 0.5} width={dot - 1} height={dot - 1} />
+        <path d={`M${cx - wing} ${cy + 0.5} H${cx - wingIn + 0.5} V${cy + bar}`} />
+        <path d={`M${cx + wing} ${cy + 0.5} H${cx + wingIn + 0.5} V${cy + bar}`} />
+        <rect x={cx - 1} y={cy - 1} width="3" height="3" />
       </g>
-      <rect className="pfd__frame" x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx={g.n(3)} />
     </g>
   )
 }
@@ -194,6 +224,8 @@ function Tape(props: {
   for (let v = Math.ceil((value - span) / tick) * tick; v <= value + span; v += tick) {
     if (floor !== undefined && v < floor) continue
     const my = Math.round(cy - (v - value) * perUnit) + 0.5
+    // Clear of the current value, so it needs no box to stand on.
+    if (Math.abs(my - cy) < g.n(11)) continue
     const labelled = v % label === 0
     // The ticks sit on the side facing the attitude indicator.
     const edge = side === 'left' ? x + w - 0.5 : x + 0.5
@@ -202,20 +234,27 @@ function Tape(props: {
       <g key={v}>
         <line x1={edge} y1={my} x2={side === 'left' ? edge - len : edge + len} y2={my} />
         {labelled && (
-          <text x={side === 'left' ? x + w - g.n(9) : x + g.n(9)} y={my + Math.round(font * 0.35)} textAnchor={side === 'left' ? 'end' : 'start'} fontSize={font}>
+          <text
+            x={side === 'left' ? x + w - g.n(9) : x + g.n(9)}
+            y={my + Math.round(font * 0.35)}
+            textAnchor={side === 'left' ? 'end' : 'start'}
+            fontSize={font}
+          >
             {v}
           </text>
         )}
       </g>,
     )
   }
-  const boxH = g.n(17) + (g.n(17) % 2)
   const readout = g.font(READOUT_PX)
   return (
     <g className="pfd__tape">
       <rect className="pfd__tape-bg" x={x} y={y} width={w} height={h} />
       <g clipPath={clip}>{marks}</g>
-      <rect className="pfd__readout" x={x + 0.5} y={cy - boxH / 2 + 0.5} width={w - 1} height={boxH - 1} />
+      <path
+        className="pfd__pointer"
+        d={side === 'left' ? `M${x + w} ${cy + 0.5} l${-g.n(4)} ${-g.n(3)} v${g.n(6)}z` : `M${x} ${cy + 0.5} l${g.n(4)} ${-g.n(3)} v${g.n(6)}z`}
+      />
       <text
         className="pfd__readout-text"
         x={side === 'left' ? x + w - g.n(5) : x + g.n(5)}
@@ -255,6 +294,7 @@ function HeadingTape({ g, clip, x, y, w, h, heading }: { g: Grid; clip: string; 
     const deg = ((d % 360) + 360) % 360
     const hx = Math.round(cx + (d - heading) * perDeg) + 0.5
     const labelled = deg % 30 === 0
+    if (Math.abs(hx - cx) < g.n(24)) continue
     const name = deg === 0 ? 'N' : deg === 90 ? 'E' : deg === 180 ? 'S' : deg === 270 ? 'W' : String(deg / 10)
     marks.push(
       <g key={d}>
@@ -267,13 +307,11 @@ function HeadingTape({ g, clip, x, y, w, h, heading }: { g: Grid; clip: string; 
       </g>,
     )
   }
-  const boxW = g.n(36) + (g.n(36) % 2)
   const readout = g.font(READOUT_PX)
   return (
     <g className="pfd__hdg">
       <rect className="pfd__tape-bg" x={x} y={y} width={w} height={h} />
       <g clipPath={clip}>{marks}</g>
-      <rect className="pfd__readout" x={cx - boxW / 2 + 0.5} y={y + g.n(2) + 0.5} width={boxW - 1} height={h - g.n(5) - 1} />
       <text className="pfd__readout-text" x={cx} y={y + g.n(2) + Math.round((h - g.n(5)) / 2 + readout * 0.36)} textAnchor="middle" fontSize={readout}>
         {String(Math.round(((heading % 360) + 360) % 360)).padStart(3, '0')}°
       </text>

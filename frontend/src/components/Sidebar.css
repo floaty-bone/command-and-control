@@ -17,7 +17,14 @@
   border-bottom: 1px solid var(--separator);
 }
 
+.sidebar__head .section-label {
+  flex: none;
+  margin-right: var(--s2);
+}
+
 .sidebar__count {
+  flex: none;
+  white-space: nowrap;
   color: var(--text-tertiary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -26,10 +33,14 @@
 /* The header's right end: the count, then the panel's own tools, as a VS Code view title holds them. */
 .sidebar__tools {
   display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--s2);
 }
 .sidebar__tool {
+  flex: none;
   display: grid;
   place-items: center;
   width: 20px;

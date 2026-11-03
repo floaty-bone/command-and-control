@@ -236,15 +236,13 @@
   padding-left: 0;
 }
 
-/* The flight display: edge to edge under the tabs, its own dark field closed by a hairline. */
+/* The flight display: edge to edge inside its Attitude section, on the panel's own surface. */
 .tele__pfd {
   flex: none;
-  background: #0d0d0f;
-  border-bottom: 1px solid var(--separator);
 }
 
-/* Primary gauges, as an EICAS draws them: a white scale, the sweep up to the value faintly shaded, the
-   needle and boxed figure bright; amber from the caution limit, a red line at the warning limit. Past
+/* Primary gauges, as an EICAS draws them: a faint scale, the sweep up to the value faintly shaded, the
+   needle and figure bright; amber from the caution limit, a red line at the warning limit. Past
    a limit the needle and figure take its colour. */
 .tele__dials {
   display: grid;
@@ -263,37 +261,33 @@
 }
 .dial__scale {
   fill: none;
-  stroke: var(--text-secondary);
-  stroke-width: 1.5;
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 1;
 }
 .dial__caution {
   fill: none;
   stroke: var(--orange);
-  stroke-width: 1.5;
+  stroke-width: 1;
 }
 .dial__redline {
   stroke: var(--red);
-  stroke-width: 2;
+  stroke-width: 1;
 }
 .dial__needle {
   stroke: var(--text);
-  stroke-width: 1.5;
-}
-.dial__box {
-  fill: #0d0d0f;
-  stroke: var(--text-tertiary);
+  stroke-width: 1;
 }
 .dial__value {
-  fill: var(--text);
-  font-size: 12px;
+  fill: var(--text-value);
+  font-size: 11px;
 }
 .dial__label {
-  fill: var(--text-secondary);
+  fill: var(--text-tertiary);
   font-size: 11px;
 }
 .dial__unit {
   fill: var(--text-tertiary);
-  font-size: 9px;
+  font-size: 11px;
 }
 .dial--caution .dial__needle {
   stroke: var(--orange);
@@ -301,17 +295,11 @@
 .dial--caution .dial__value {
   fill: var(--orange);
 }
-.dial--caution .dial__box {
-  stroke: var(--orange);
-}
 .dial--warning .dial__needle {
   stroke: var(--red);
 }
 .dial--warning .dial__value {
   fill: var(--red);
-}
-.dial--warning .dial__box {
-  stroke: var(--red);
 }
 
 /* A reading's bar: a hairline frame, its limit zones faint amber and red where they lie, the fill to the

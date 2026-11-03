@@ -551,8 +551,18 @@ export default function App() {
     if (from && assetId) publishTeam({ ...from, memberIds: from.memberIds.filter((id) => id !== assetId) })
     const id = `t-${crypto.randomUUID()}`
     publishTeam({ id, name: nextTeamName(teams), memberIds: assetId ? [assetId] : [] })
-    askZone(id, 'rename')
+    setTasking(null)
+    setSelectedId(id)
+    setNewTeamId(id)
   }
+  // Its row only exists once the team has come back from the node: then the name is typed in the row,
+  // or in the right panel's header when the list isn't showing it.
+  const [newTeamId, setNewTeamId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!newTeamId || !teams.some((t) => t.id === newTeamId)) return
+    setNewTeamId(null)
+    rename(newTeamId)
+  })
 
   // Removing a team or a zone asks once, where it was asked for: at the menu, beside the selected row,
   // or under the panel's tool. The question says what goes with it. An empty team that nothing names

@@ -1,13 +1,14 @@
-/* The flight display, in a glass cockpit's colours toned to the app's: a near-black field, thin white
-   symbols, the sky and ground muted. No colour means anything here but the instruments' own. */
+/* The flight display, drawn as the engine dials are: flat greys, hairlines, regular type, no frames. The
+   world is two quiet shades of the panel's own grey, the cool one above the warm one (a trace of blue and
+   of brown, no more), so it reads as sky and ground without colouring the panel. Nothing here is lit. */
 .pfd {
+  --aircraft: var(--text);
   display: block;
   /* Laid out at its own pixel size (FlightDisplay.tsx), centred when the panel is wider. Font sizes are
      set per figure there, in whole pixels, so none are set here. */
   margin: 0 auto;
-  background: #0d0d0f;
   font-family: var(--font-sans);
-  font-weight: 300;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   shape-rendering: geometricPrecision;
@@ -21,40 +22,38 @@
 }
 
 .pfd__sky {
-  fill: #27384c;
+  fill: #3d4a5c;
 }
 .pfd__ground {
-  fill: #3d3125;
+  fill: #43372c;
 }
 .pfd__horizon {
-  stroke: var(--text-value);
+  stroke: var(--text);
 }
 .pfd__ladder line {
-  stroke: rgba(245, 245, 247, 0.75);
-}
-.pfd__ladder text {
-  fill: rgba(245, 245, 247, 0.8);
-}
-.pfd__bank line {
   stroke: var(--text-value);
 }
-.pfd__bank-pointer {
+.pfd__ladder text {
   fill: var(--text-value);
+}
+.pfd__bank line {
+  stroke: var(--text-secondary);
+}
+.pfd__bank-pointer {
+  fill: var(--aircraft);
   stroke: none;
 }
-.pfd__aircraft path,
-.pfd__aircraft rect {
-  fill: #0d0d0f;
-  stroke: var(--text);
+.pfd__aircraft path {
+  fill: none;
+  stroke: var(--aircraft);
   stroke-width: 1;
 }
-.pfd__frame {
-  fill: none;
-  stroke: var(--separator);
+.pfd__aircraft rect {
+  fill: var(--aircraft);
+  stroke: none;
 }
-
 .pfd__tape-bg {
-  fill: #161618;
+  fill: none;
 }
 .pfd__tape line,
 .pfd__hdg line {
@@ -64,10 +63,11 @@
 .pfd__hdg text {
   fill: var(--text-secondary);
 }
-/* The current value, boxed: the brightest figure on the tape. */
-.pfd__readout {
-  fill: #0d0d0f;
-  stroke: var(--text-value);
+/* The current value: the brightest figure on the tape, with a small pointer on the line it is read at.
+   No frame, no field: the ticks near it simply stop short. */
+.pfd__pointer {
+  fill: var(--text-value);
+  stroke: none;
 }
 .pfd .pfd__readout-text {
   fill: var(--text);
@@ -78,6 +78,11 @@
 }
 .pfd__vsi .pfd__vsi-needle {
   stroke: var(--text);
-  stroke-width: 1.5;
+  stroke-width: 1;
 }
 
+
+/* Pitch and roll figures: quiet, so they are read only when looked for. */
+.pfd .pfd__attitude {
+  fill: var(--text-secondary);
+}

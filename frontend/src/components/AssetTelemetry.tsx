@@ -181,12 +181,15 @@ function format(r: Reading): string {
 /** The flight display across the panel, at an instrument's proportions, laid out at the width it has. */
 function FlightPicture({ asset }: { asset: Asset }) {
   const [box, width] = useWidth()
+  // A section like the others, so the operator folds it away when it isn't wanted.
   return (
-    <div className="tele__pfd" ref={box}>
-      {width > 0 && asset.telemetry && (
-        <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} width={width} />
-      )}
-    </div>
+    <Section title="Attitude">
+      <div className="tele__pfd" ref={box}>
+        {width > 0 && asset.telemetry && (
+          <FlightDisplay attitude={asset.telemetry.attitude} speed={asset.speed} alt={asset.alt} heading={asset.heading} width={width} />
+        )}
+      </div>
+    </Section>
   )
 }
 
