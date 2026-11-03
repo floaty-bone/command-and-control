@@ -149,8 +149,23 @@ impl Mesh {
             z.insert_json5(&set("close_link_on_expiration"), "true")?;
         }
         let session = zenoh::open(z).await?;
+        // Everything from peers lands in a queue that never blocks: Zenoh calls this on its own receive
+        // thread, and its default channel blocks that thread once 256 messages wait, which stalls the link
+        // (keep-alives included) until its lease runs out. A new node syncing the whole picture is that many.
+        // Presence has a lane of its own: behind a new node's sync it would wait long enough for its peers
+        // to count it down.
+        let (inbox, received) = tokio::sync::mpsc::unbounded_channel();
+        let (heartbeats, heard) = tokio::sync::mpsc::unbounded_channel();
+        let presence = format!("c2/{}/node/", config.group);
         let sub = session
             .declare_subscriber(format!("c2/{}/**", config.group))
+            .callback(move |sample| {
+                let lane = match sample.key_expr().as_str().starts_with(&presence) {
+                    true => &heartbeats,
+                    false => &inbox,
+                };
+                let _ = lane.send(sample);
+            })
             .await?;
         let commands = session
             .declare_queryable(format!("c2/{}/cmd/{}", config.group, node.node_id))
@@ -186,19 +201,8 @@ impl Mesh {
             revoked: Mutex::new(revoked),
         });
 
-        let m = mesh.clone();
-        tokio::spawn(async move {
-            while let Ok(sample) = sub.recv_async().await {
-                if sample.payload().len() > MAX_MESSAGE {
-                    m.reject("oversized");
-                    continue;
-                }
-                let bytes = sample.payload().to_bytes();
-                if let Some((msg, role)) = m.unseal(&bytes).await {
-                    m.receive(msg, &role, &bytes).await;
-                }
-            }
-        });
+        tokio::spawn(mesh.clone().read(received, Some(sub)));
+        tokio::spawn(mesh.clone().read(heard, None));
         let _ = mesh.node.mesh.set(mesh.clone());
         let m = mesh.clone();
         tokio::spawn(async move {
@@ -334,6 +338,25 @@ impl Mesh {
         });
         tracing::info!(group = %mesh.config.group, role = %mesh.config.identity.role(), "mesh up");
         Ok(mesh)
+    }
+
+    /// Takes in what peers send, from one lane, in order. `sub` is held as long as the lane is read.
+    async fn read(
+        self: Arc<Self>,
+        mut lane: tokio::sync::mpsc::UnboundedReceiver<zenoh::sample::Sample>,
+        sub: Option<zenoh::pubsub::Subscriber<()>>,
+    ) {
+        let _sub = sub;
+        while let Some(sample) = lane.recv().await {
+            if sample.payload().len() > MAX_MESSAGE {
+                self.reject("oversized");
+                continue;
+            }
+            let bytes = sample.payload().to_bytes();
+            if let Some((msg, role)) = self.unseal(&bytes).await {
+                self.receive(msg, &role, &bytes).await;
+            }
+        }
     }
 
     /// Leaves the mesh: peers see this node go down.

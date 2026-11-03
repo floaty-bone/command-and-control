@@ -116,6 +116,14 @@ Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.m
 
 ## Item 10 — An agent with any node (planned)
 
+*Fixed 2026-11-03: the mesh froze a few seconds after `npm run dev` started.* Two new nodes with empty databases
+(asset-2 and asset-3, step 3) asked every peer for the whole picture at once. Each node took peers' messages from
+Zenoh's default subscriber channel, which holds 256 and then blocks Zenoh's own receive thread; with a SQLite write
+per record the channel filled, keep-alives stopped being read, and every link timed out for good. Peers' messages
+now land in an unbounded queue (`mesh.rs`, `read`), and presence has a lane of its own so a peer is never counted
+down while its heartbeat waits behind a sync. Checked on the demo with asset-2 and asset-3 reset: no peer down in
+two minutes, where every peer went down after eight seconds before.
+
 The vision ([ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks)) is that every node can think for
 itself. Today the compute on a vehicle is only just short of running a capable model; in months to years it will
 be, and an agent on every node will be the obvious choice. Until then the agent is **optional, never integral**: a
