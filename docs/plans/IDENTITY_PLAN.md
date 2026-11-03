@@ -37,9 +37,11 @@ any flag a publisher sets, and any symbol set but ours.
   Colour is spent only where a decision is needed: an emergency, and a friend's reply on something we call hostile.
 - **The agent can see it,** with one re-qualification at the end of the item (step 6), as item 11 did.
 
-### Decisions for the user
+### Decided with the user (2026-11-04)
 
-The plan makes these choices; each is marked **(recommended)** and can be changed before building.
+The user took 1–4 as recommended and left 5 and 6 to me; I kept both as recommended (an emergency needs a
+person's eye, a star is the operator asking to watch it, and NATO symbols stay a choice so the lit marks remain the
+default). Every choice below stands as marked **(recommended)**.
 
 1. **Two new contacts** passing through the demo on long air routes, so IFF has something to answer: a coalition
    UAV (truly friendly, not in our picture, answering Mode 5 and Mode 3/A) and a civil light aircraft (neutral,
