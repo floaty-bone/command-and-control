@@ -8,7 +8,7 @@ Lattice mirror. A command post also needs what the outside world already publish
 substations a strike must avoid or a patrol must protect, the masts and cables our links depend on, the aircraft
 and ships around us, the satellites overhead, the fires, earthquakes and weather that change the plan. This item
 adds **one standard for plugging in a data source** (a source is a configuration file, not code, unless its format
-is new) and uses it to bring in the **open, free feeds that answer an operator's question** over the demo's area.
+is new) and uses it to bring in the **open, free feeds that answer an operator's question**, anywhere in the world.
 Every one of them is **off until the operator ticks it** in a **Layers** menu.
 
 **What's already there:** the gateway role, the one node with a WAN link (ARCHITECTURE.md §3), with two bridges of
@@ -20,7 +20,7 @@ checkbox each in the map settings (`MapSettings.tsx`, `useMapStyle.ts`, `MapView
 and zones (item 2), which a feature can become; identity (item 12): Mode S addresses and flight ids as alternate ids,
 and `indicators.simulated`.
 
-### What was checked (2026-11-04, from this PC, over the demo's area round 31.05° N 7.90° W)
+### What was checked (2026-11-04, from this PC; counts over the demo's area round 31.05° N 7.90° W, as a sample — every feed covers the world)
 
 | Feed | Key | Answered | Over the area |
 | ---- | --- | -------- | ------------- |
@@ -87,9 +87,14 @@ unsecured-camera directories, ever).
 - **Honest about age and origin.** Every item says its source, its licence and when the source last saw it; a
   source that can't be reached keeps its last snapshot and says how old it is. Feed items are real, not simulated:
   `indicators.simulated` is false and the inspector says the source by name.
-- **Within the area.** The gateway fetches for its area of interest (`--area 31.05,-7.90,200km` in the demo: the
-  operating area and the coast), never the world, except where the source only offers a world file (military
-  aircraft, fires, orbital elements), which it filters before anything leaves the gateway.
+- **Anywhere in the world.** Every source chosen covers the world, and nothing is tied to the demo's region
+  (the user, 2026-11-04: "not just for Morocco… should be global"). A source file says its coverage: **`world`**,
+  for what is small enough to hold whole (earthquakes, airfields, SIGMETs, satellites, military aircraft, fires:
+  thousands of items, not millions), fetched whole and drawn wherever the operator looks; or **`cells`**, for
+  what is too big for that (power lines, masts, ADS-B), fetched by 1° cell. Cells under the picture (within
+  100 km of any of our assets or zones) are fetched ahead of need; a cell an operator looks at anywhere else is
+  asked for through their node when a ticked layer is in view and the map is close enough in (from 1:2M), and
+  kept once fetched. `--area` only adds places to keep fetched ahead, such as an operation not yet started.
 - **Quiet on the map.** Infrastructure is thin lines and small glyphs in muted greys with a faint tint per group,
   names only for the selection or close in; lit only when selected or hovered, as item 11 left the map.
 
@@ -220,14 +225,17 @@ fetch, count, licence and attribution, role (*Context* | *Picture* switch), and 
 own credit line gains each ticked source's attribution.
 
 The *Map* group is today's checkboxes, moved here unchanged (decision 1). This step's sources: **Earthquakes**
-(USGS, live, the last 7 days within the area, a ring glyph sized by magnitude) and **Airfields** (OurAirports,
+(USGS, live, the past week worldwide, a ring glyph sized by magnitude) and **Airfields** (OurAirports,
 reference, airports and heliports with runways as short lines). Clicking an item selects it: the inspector shows
 its kind, name, tags and `USGS · 2 h ago`; a menu offers **Mark as point of interest** (item 11's, with the item's
 name as its note) and **Zone around…** (a circle zone draft of the item's radius, item 2's drawer).
 
-- **Gateway:** `--sources <dir>` and `--area lat,lon,radius`; `npm run dev` starts gw-1 with `node/sources` and the
-  demo's area. A task per source runs its schedule; live items are published as entities with expiry 3× `every`;
-  reference snapshots go to the object store and the source entity's `snapshot_sha256`.
+- **Gateway:** `--sources <dir>` (and `--area lat,lon,km`, repeatable, optional); `npm run dev` starts gw-1 with
+  `node/sources`. Both of this step's sources are `world`: every earthquake of magnitude 2.5 or more in the past
+  week (a few hundred), and every open airfield (some 70,000, in parts of at most 700 KiB, fetched once by a
+  browser and kept by its hash). `cells` coverage, and the node's request for a cell, come with step 2's
+  OpenStreetMap layers, the first too big to hold whole. A task per source runs its schedule; live items are published as entities with expiry 3× `every`;
+  reference snapshots go to the object store and the source entity's `snapshot_parts`.
 - **Operator node:** nothing new; it replicates source entities and fetches a snapshot object when its browser asks.
 - **Browser:** `lib/useLayers.ts` holds which layers are ticked (per window, in local storage), fetches a ticked
   reference layer's snapshot once (and again when its hash changes), and hands features to `map/layers.ts`, which
@@ -315,7 +323,7 @@ in headless Chrome, the cables off Safi, the status-bar line.
 ### Step 4 — Aircraft and ships
 
 **What the operator sees.** An **Air** group: *Aircraft (ADS-B)* (adsb.lol, adsb.fi as its mirror), *Military
-aircraft* (adsb.lol's military list within the area, flagged `MIL` in the inspector), *Airfields* (from step 1),
+aircraft* (adsb.lol's military list, worldwide, flagged `MIL` in the inspector), *Airfields* (from step 1),
 *Airspace* (OpenAIP, *Needs key*). A **Sea** group: *Ships (AIS)* (AISStream, *Needs key*), *Ports*.
 
 A **Flight weather** group, the briefing a crew would get, from the official sources: *METAR and TAF* (each
@@ -415,10 +423,10 @@ changed; `docs/SOURCES.md` lists every source with its licence.
 
 ## Done when
 
-- A source is one file; the gateway fetches it within the area, under its licence, with its key if it needs one;
+- A source is one file; the gateway fetches it for wherever in the world it is needed, under its licence, with its key if it needs one;
   every node sees every source and its state.
 - The Layers menu lists every layer, grouped, off until ticked, with count and age; today's map checkboxes live in it.
-- Energy, critical sites, telecoms, air, sea, space, hazards, weather and cameras are each a tick away over the
-  demo's area, selectable, searchable, and able to become a point of interest or a zone.
+- Energy, critical sites, telecoms, air, sea, space, hazards, weather and cameras are each a tick away anywhere in
+  the world, selectable, searchable, and able to become a point of interest or a zone.
 - A source can be switched from context to picture; conditions become problems where they bite.
 - `sim:sources` passes with no internet; the agent is re-qualified; E33 is done.
