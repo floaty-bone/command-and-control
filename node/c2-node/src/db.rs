@@ -65,6 +65,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS entity_area USING rtree(rowid, min_lat, max_l
 CREATE TABLE IF NOT EXISTS entity_area_id(id TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY, content_type TEXT NOT NULL, bytes BLOB NOT NULL,
     stored INTEGER NOT NULL);
+-- Without them every object kept read the whole table (`stored` comes after each blob): 0.6 s a weather tile on a
+-- gateway holding 400 MB, under the node's lock, until its links timed out.
+CREATE INDEX IF NOT EXISTS objects_by_kind ON objects(content_type, stored);
+CREATE INDEX IF NOT EXISTS objects_by_stored ON objects(stored);
 ";
 
 impl Db {
@@ -531,6 +535,19 @@ mod tests {
         assert_eq!(db.object("1").unwrap(), None);
         assert_eq!(db.object("2").unwrap(), Some(("image/png".into(), vec![2])));
         assert_eq!(db.object("4").unwrap(), Some(("image/png".into(), vec![4])));
+    }
+
+    #[test]
+    fn keeping_an_object_reads_indexes_not_the_table() {
+        let db = Db::open(":memory:").unwrap();
+        let plan = |sql: &str| -> String {
+            let mut q = db.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            q.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect::<Vec<_>>().join("; ")
+        };
+        let newest = plan("SELECT IFNULL(MAX(stored), 0) + 1 FROM objects");
+        assert!(newest.contains("objects_by_stored"), "{newest}");
+        let oldest = plan("SELECT stored FROM objects WHERE content_type = 'x' ORDER BY stored DESC LIMIT 1 OFFSET 5");
+        assert!(oldest.contains("objects_by_kind"), "{oldest}");
     }
 
     #[test]

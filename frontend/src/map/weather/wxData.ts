@@ -255,10 +255,10 @@ function fieldOf(t: WxTile, name: string) {
 }
 
 /**
- * A grid's value at a point. The world grid (1°) is read by a cubic through the 4 × 4 points round it, held to
- * the range of the four nearest: read straight between its points, a field that is flat over a wide area (100 %
- * overcast) meets its surroundings along the grid's rows and columns, in straight lines and steps a degree long.
- * The fine grids, and wherever a point near is missing, are read straight between the four nearest.
+ * A grid's value at a point, by a cubic through the 4 × 4 points round it, held to the range of the four nearest,
+ * so every field is drawn as a smooth surface at any zoom, whatever its spacing: read straight between its points,
+ * a grid shows its cells (radar's 5 km as blocks and diamonds, a flat 100 % overcast meeting its surroundings in
+ * steps). Where a point round it is missing, or at a tile's edge, straight between the four nearest.
  */
 function bilinear(t: WxTile, values: Float32Array, perLevel: boolean, step: number, level: number, lat: number, lon: number): number {
   const fi = (lat - t.lat0) / t.dlat
@@ -273,7 +273,7 @@ function bilinear(t: WxTile, values: Float32Array, perLevel: boolean, step: numb
   const row1 = row0 + t.nlon
   const v00 = values[row0], v01 = values[row0 + 1], v10 = values[row1], v11 = values[row1 + 1]
   const straight = (v00 * (1 - dj) + v01 * dj) * (1 - di) + (v10 * (1 - dj) + v11 * dj) * di
-  if (t.dlat < SMOOTH_FROM_DEG || i0 < 1 || j0 < 1 || i0 > t.nlat - 3 || j0 > t.nlon - 3 || Number.isNaN(straight)) return straight
+  if (i0 < 1 || j0 < 1 || i0 > t.nlat - 3 || j0 > t.nlon - 3 || Number.isNaN(straight)) return straight
   let v = 0
   for (let a = -1; a <= 2; a++) {
     const r = row0 + a * t.nlon
@@ -283,9 +283,6 @@ function bilinear(t: WxTile, values: Float32Array, perLevel: boolean, step: numb
   if (Number.isNaN(v)) return straight
   return Math.min(Math.max(v, Math.min(v00, v01, v10, v11)), Math.max(v00, v01, v10, v11))
 }
-
-/** Grids at least this coarse, degrees, are read smoothly (`bilinear`). */
-const SMOOTH_FROM_DEG = 0.5
 
 /** Catmull-Rom's weight at a distance (0–2) from the point. */
 function cubic(x: number): number {
