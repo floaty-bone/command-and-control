@@ -27,6 +27,12 @@ export interface FieldDef {
   names: string[]
   /** Isolines every this many units, for a field read by its lines (temperature, the freezing level). */
   iso?: number
+  /**
+   * A heatmap instead of classes: colours at values, smooth between them (each with its own opacity), and the
+   * values the legend's bar names, evenly spaced from its first to its last. `stops` then mark only the key lines.
+   */
+  ramp?: { at: number; rgba: Rgba }[]
+  rampLegend?: number[]
   /** How strongly a class edge is drawn, 0–1, and in what colour. */
   edge: number
   edgeColor?: [number, number, number]
@@ -43,7 +49,6 @@ const CAUTION: [number, number, number] = [255, 159, 10]
 const WARNING: [number, number, number] = [255, 69, 58]
 const LIGHT: [number, number, number] = [228, 228, 234]
 const COOL: [number, number, number] = [120, 168, 240]
-const WARM: [number, number, number] = [240, 150, 80]
 
 const K = 273.15
 /** Aviation's flight-rule limits: ceiling 500, 1,000 and 3,000 ft; visibility 1, 3 and 5 statute miles. */
@@ -153,12 +158,24 @@ export const FIELDS: FieldDef[] = [
     label: 'Temperature',
     value: (f, lat, lon, alt) => (alt > 0 ? f.value('t', lat, lon, alt) : f.value('t2', lat, lon, 0)) - K,
     scale: { lo: -60, hi: 50 },
-    // Below freezing cool, the band a crew watches for icing; hot warm; the rest clear, read by its isotherms.
-    stops: [-10, 0, 25, 35],
-    fills: [[...COOL, 60], [...COOL, 30], CLEAR, [...WARM, 30], [...WARM, 60]],
-    names: ['< −10', '< 0', '', '> 25', '> 35'],
-    iso: 5,
-    edge: 0.5,
+    // A heatmap, read at a glance: violet and blue below freezing, through teal and green to a muted ochre and
+    // brown when hot, never the interface's caution orange or warning red, so heat can't be read as an alert. The
+    // 0 °C line, where icing starts, is drawn crisp over it.
+    ramp: [
+      { at: -40, rgba: [96, 72, 168, 120] },
+      { at: -20, rgba: [72, 104, 206, 115] },
+      { at: -5, rgba: [80, 160, 214, 105] },
+      { at: 5, rgba: [96, 178, 164, 100] },
+      { at: 15, rgba: [128, 184, 112, 100] },
+      { at: 25, rgba: [204, 190, 104, 105] },
+      { at: 35, rgba: [204, 142, 92, 115] },
+      { at: 45, rgba: [168, 96, 84, 125] },
+    ],
+    rampLegend: [-20, 0, 20, 40],
+    stops: [0],
+    fills: [CLEAR, CLEAR],
+    names: [],
+    edge: 0.6,
     unit: '°C',
   },
   {
@@ -167,11 +184,21 @@ export const FIELDS: FieldDef[] = [
     label: 'Freezing level',
     value: (f, lat, lon) => f.value('frz', lat, lon, 0),
     scale: { lo: 0, hi: 6000 },
-    stops: [1000, 2000, 3000],
-    fills: [[...COOL, 70], [...COOL, 44], [...COOL, 20], CLEAR],
-    names: ['< 1,000', '< 2,000', '< 3,000', ''],
+    // A heatmap by height: icy at the ground, fading out as the freezing level rises past where we fly, with a
+    // line every 500 m to read it by.
+    ramp: [
+      { at: 0, rgba: [210, 228, 250, 130] },
+      { at: 1000, rgba: [140, 186, 240, 115] },
+      { at: 2500, rgba: [92, 150, 214, 90] },
+      { at: 4000, rgba: [80, 130, 180, 50] },
+      { at: 5000, rgba: [80, 130, 180, 0] },
+    ],
+    rampLegend: [0, 2000, 4000],
+    stops: [],
+    fills: [CLEAR],
+    names: [],
     iso: 500,
-    edge: 0.45,
+    edge: 0,
     unit: 'm',
   },
 ]
@@ -183,6 +210,20 @@ export function scaled(def: FieldDef, v: number): number {
   const { lo, hi, log } = def.scale
   const t = log ? Math.log(Math.max(v, lo * 1e-3) / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo)
   return Math.min(1, Math.max(0, t))
+}
+
+/** A heatmap's colour at a value: straight between its two stops round it. */
+export function rampAt(def: FieldDef, v: number): Rgba {
+  const r = def.ramp ?? []
+  if (!r.length) return CLEAR
+  if (v <= r[0].at) return r[0].rgba
+  for (let k = 1; k < r.length; k++) {
+    if (v <= r[k].at) {
+      const t = (v - r[k - 1].at) / (r[k].at - r[k - 1].at)
+      return r[k].rgba.map((c, i) => Math.round(r[k - 1].rgba[i] + (c - r[k - 1].rgba[i]) * t)) as Rgba
+    }
+  }
+  return r[r.length - 1].rgba
 }
 
 /** Wind at a point and height, m/s: east and north. */

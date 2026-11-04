@@ -115,24 +115,35 @@ export class WxFrame {
    */
   static async load(run: WeatherRun, timeMs: number): Promise<WxFrame | null> {
     const h = (timeMs - run.runMs) / 3_600_000
-    const layer = async (refs: WeatherTileRef[]): Promise<Layer | null> => {
-      const hours = [...new Set(refs.flatMap((r) => hoursOf(r)))].sort((x, y) => x - y)
-      const br = bracket(hours, h)
+    const layer = async (refs: WeatherTileRef[], like?: Layer | null): Promise<Layer | null> => {
+      // A tile names only its first and last hour; the hours between are its own (hourly on the fine grid near the
+      // run, 3-hourly further on and on the world grid). So the blocks round the time are read, and the time is
+      // bracketed by the steps they really hold.
+      const before = Math.max(-Infinity, ...refs.filter((r) => r.firstHour <= h).map((r) => r.firstHour))
+      const after = Math.min(Infinity, ...refs.filter((r) => r.lastHour >= h).map((r) => r.lastHour))
+      const near = refs.filter((r) => r.lastHour >= before && r.firstHour <= after)
+      if (!near.length) return null
+      const got = (await Promise.all(near.map((r) => loadTile(r.objectId).catch(() => null)))).filter((x): x is WxTile => !!x)
+      const hours = [...new Set(got.flatMap((tile) => tile.steps))].sort((x, y) => x - y)
+      // Drawn beside the world grid, the fine one is read between the same two hours: the world's are 3-hourly,
+      // the fine grid's hourly near the run, and blended between different hours the two would disagree along the
+      // fine grid's edge. (A planner on the node reads every hour; this is only how the map draws it.)
+      const same: [number, number, number] | null = like ? [like.a[0].tile.steps[like.a[0].step], like.b[0].tile.steps[like.b[0].step], like.frac] : null
+      const br = same && hours.includes(same[0]) && hours.includes(same[1]) ? same : bracket(hours, h)
       if (!br) return null
       const [h0, h1, frac] = br
-      const at = async (hour: number): Promise<At[]> => {
-        const refsAt = refs.filter((r) => r.firstHour <= hour && hour <= r.lastHour)
-        const got = await Promise.all(refsAt.map((r) => loadTile(r.objectId).catch(() => null)))
-        return got.flatMap((tile) => {
-          const step = tile ? tile.steps.indexOf(hour) : -1
-          return tile && step >= 0 ? [{ tile, step }] : []
+      const at = (hour: number): At[] =>
+        got.flatMap((tile) => {
+          const step = tile.steps.indexOf(hour)
+          return step >= 0 ? [{ tile, step }] : []
         })
-      }
-      const [a, b] = await Promise.all([at(h0), h1 === h0 ? Promise.resolve(null) : at(h1)])
+      const a = at(h0)
       if (!a.length) return null
-      return { a, b: b ?? a, frac: b ? frac : 0 }
+      const b = h1 === h0 ? a : at(h1)
+      return { a, b: b.length ? b : a, frac: b.length ? frac : 0 }
     }
-    const [fine, world] = await Promise.all([layer(run.tiles.filter((t) => !t.overview)), layer(run.tiles.filter((t) => t.overview))])
+    const world = await layer(run.tiles.filter((t) => t.overview))
+    const fine = await layer(run.tiles.filter((t) => !t.overview), world)
     if (!fine && !world) return null
     return new WxFrame(run.model, run.runMs, timeMs, fine, world)
   }
@@ -180,12 +191,6 @@ export class WxFrame {
 
 /** Degrees over which the fine grid hands over to the world grid at its edge. */
 const FEATHER = 1
-
-function hoursOf(r: WeatherTileRef): number[] {
-  const out: number[] = []
-  for (let h = r.firstHour; h <= r.lastHour; h++) out.push(h)
-  return out
-}
 
 function covers(t: WxTile, lat: number, lon: number): boolean {
   const n = t.lat0 + (t.nlat - 1) * t.dlat

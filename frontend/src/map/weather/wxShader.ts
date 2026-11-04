@@ -5,8 +5,9 @@ import { Cartesian4, Color, Material } from 'cesium'
  * not colours: each pixel's red is the field's value scaled to 0–1 (`wxRange`), its alpha whether there is one. The
  * GPU interpolates the values smoothly between pixels, and this shader sorts each screen pixel into the field's
  * classes (aviation's own: SCT / BKN / OVC, MVFR / IFR / LIFR, light / moderate / severe), with a hairline where a
- * class changes and, for temperature and the freezing level, isolines. Every edge is worked out per screen pixel,
- * like the terrain's contours, so it is crisp at every zoom: no blocks, no haze.
+ * class changes. A field read by its value rather than its class (temperature, the freezing level) is a smooth
+ * heatmap instead (`wxMode` 1, colours from `wxRamp`), with its key lines (0 °C) still drawn crisp. Every edge is
+ * worked out per screen pixel, like the terrain's contours, so it is crisp at every zoom: no blocks, no haze.
  *
  * The terrain style's ground material includes it (a globe material hides imagery under it); the satellite style
  * gets `weatherMaterial`, translucent over its pictures.
@@ -16,6 +17,9 @@ import { Cartesian4, Color, Material } from 'cesium'
 export function wxUniforms() {
   return {
     wxOn: 0,
+    // 0: classes from wxStops and wxC0–4; 1: a heatmap, its colour at each value from wxRamp (256 × 1, 0–1 across).
+    wxMode: 0,
+    wxRamp: Material.DefaultImageId,
     wxWorld: Material.DefaultImageId,
     wxFine: Material.DefaultImageId,
     // West, south, east, north of the fine picture, radians.
@@ -55,10 +59,13 @@ export const WX_GLSL = /* glsl */ `
     float q = s.r / s.a;
     float px = max(fwidth(q), 1e-5);
     vec4 c = wxC0;
+    if (wxMode > 0.5) c = texture(wxRamp, vec2(q, 0.5));
+    else {
     c = mix(c, wxC1, smoothstep(wxStops.x - 0.5 * px, wxStops.x + 0.5 * px, q));
     c = mix(c, wxC2, smoothstep(wxStops.y - 0.5 * px, wxStops.y + 0.5 * px, q));
     c = mix(c, wxC3, smoothstep(wxStops.z - 0.5 * px, wxStops.z + 0.5 * px, q));
     c = mix(c, wxC4, smoothstep(wxStops.w - 0.5 * px, wxStops.w + 0.5 * px, q));
+    }
     float edge = max(max(wxEdge(q, wxStops.x, px), wxEdge(q, wxStops.y, px)), max(wxEdge(q, wxStops.z, px), wxEdge(q, wxStops.w, px)));
     float line = edge * wxLines.z;
     if (wxLines.x > 0.0) {

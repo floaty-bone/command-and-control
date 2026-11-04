@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import Select from './Select'
-import { fieldById, LEVELS } from '../map/weather/wxFields'
+import { fieldById, LEVELS, rampAt } from '../map/weather/wxFields'
 import type { WeatherSettings } from '../lib/useWeather'
 import './WeatherStrip.css'
 
@@ -128,6 +128,16 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
             {def.label}
             {def.derived ? ' · derived' : ''}
           </span>
+          {def.ramp && def.rampLegend && (
+            <span className="wx-legend__ramp">
+              <span className="wx-legend__bar" style={{ background: rampGradient(def, def.rampLegend) }} />
+              <span className="wx-legend__values">
+                {def.rampLegend.map((v) => (
+                  <span key={v}>{v.toLocaleString('en-GB').replace('-', '−')}</span>
+                ))}
+              </span>
+            </span>
+          )}
           {def.names.map((name, k) =>
             name ? (
               <span key={name} className="wx-legend__class">
@@ -141,6 +151,18 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
       )}
     </div>
   )
+}
+
+/** A heatmap's colours from the legend's first value to its last, at full strength so the bar reads on the strip. */
+function rampGradient(def: NonNullable<ReturnType<typeof fieldById>>, values: number[]): string {
+  const lo = values[0]
+  const hi = values[values.length - 1]
+  const stops: string[] = []
+  for (let k = 0; k <= 16; k++) {
+    const [r, g, b] = rampAt(def, lo + ((hi - lo) * k) / 16)
+    stops.push(`rgb(${r}, ${g}, ${b}) ${((k / 16) * 100).toFixed(1)}%`)
+  }
+  return `linear-gradient(to right, ${stops.join(', ')})`
 }
 
 /** A class's fill as CSS, never quite clear so a light one still shows on the strip. */

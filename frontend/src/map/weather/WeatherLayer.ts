@@ -1,7 +1,7 @@
 import { Cartesian2, Cartesian3, Cartesian4, Cartographic, Color, Math as CesiumMath, SceneTransforms, type Material, type Viewer } from 'cesium'
 import type { WeatherRun } from '../../data/sources'
 import { WxFrame } from './wxData'
-import { fieldById, scaled, windAt, type FieldDef, type FieldId } from './wxFields'
+import { fieldById, rampAt, scaled, windAt, type FieldDef, type FieldId } from './wxFields'
 import { weatherMaterial } from './wxShader'
 
 /**
@@ -199,6 +199,8 @@ export class WeatherLayer {
     const stops = def.stops.map((v) => scaled(def, v))
     u.wxStops = new Cartesian4(stops[0] ?? 2, stops[1] ?? 2, stops[2] ?? 2, stops[3] ?? 2)
     for (let k = 0; k < 5; k++) u[`wxC${k}`] = color(def.fills[Math.min(k, def.fills.length - 1)])
+    u.wxMode = def.ramp ? 1 : 0
+    if (def.ramp) u.wxRamp = rampPicture(def)
     const iso = def.iso ? def.iso / (def.scale.hi - def.scale.lo) : 0
     u.wxLines = new Cartesian4(iso, def.iso ? 0.22 : 0, def.edge, 0)
     u.wxLineColor = color([...(def.edgeColor ?? [236, 236, 240]), 255])
@@ -422,6 +424,23 @@ export class WeatherLayer {
     this.removeDrape()
     for (const r of this.removers) r()
   }
+}
+
+/** A heatmap's colours across the field's 0–1 scale, 256 × 1, for the shader to look up. */
+function rampPicture(def: FieldDef): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 1
+  const ctx = canvas.getContext('2d')!
+  const img = ctx.createImageData(256, 1)
+  const { lo, hi, log } = def.scale
+  for (let k = 0; k < 256; k++) {
+    const t = k / 255
+    const v = log ? lo * Math.pow(hi / lo, t) : lo + (hi - lo) * t
+    img.data.set(rampAt(def, v), k * 4)
+  }
+  ctx.putImageData(img, 0, 0)
+  return canvas
 }
 
 /** A clear pixel, for a picture with nothing in it. */
