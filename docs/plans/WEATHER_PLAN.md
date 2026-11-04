@@ -19,6 +19,14 @@ thing… the drones headless companion computer will have the data (the radius i
 just a client that has the option to visualize it, it lives beside the node and is used by path planning
 navigation algorithms to plan best routes on board". And: "currently the weather data is not well done".
 
+> **Revised 2026-11-04, after step 1.** The user: "not just a frontend thing" meant the data must not be served
+> straight from an API to the browser, not that it isn't drawn: "the operator definitely should have the option to
+> display it". And wider: an asset holds on board **all the data relevant to its decisions**, "not just weather and
+> terrain", each kind "easy to turn off or add". So: the map's drawing moves up to step 2; step 3 is one on-board
+> mechanism for every source (weather, terrain, and item 13's layers by one line in their files); any node with
+> internet fetches, not only the gateway; the operator node keeps a buffer round its assets' reach and fetches the
+> rest of the world only while it is looked at.
+
 **What's there today.** METAR stations worldwide as live entities (item 13 step 1); the source standard (a TOML file
 per source, adapters, the gateway's fetcher with mirrors, backoff, caps and states); the object store with peers'
 on-demand fetch (`objects.rs`), for anything too big to be an entity; `TaskCatalog.cruise_mps` and `home`, and an
@@ -65,9 +73,9 @@ needs one or two squares: 3 to 6 MB a run.
 - **Each node holds its reach, not the world.** An asset's node holds the grids over its **reach disk**: from where
   it is, as far as it could fly on what it has left, plus a margin (25% or 50 km, whichever is more). It also
   holds the disk round home and round every point of its queued orders. This is decided on the node from what it
-  already knows (cruise, endurance, home, its orders), and moves with it. An operator node holds what its operators
-  are looking at, and a coarse 1° overview of the world for the globe view. Only the gateway reaches the internet
-  (§3).
+  already knows (cruise, endurance, home, its orders), and moves with it. An operator node holds its assets' reach areas, and
+  while it has internet, fetches whatever its operators look at for as long as they look. Any node with internet
+  fetches for the others; one at a time per source, so each run is downloaded once.
 - **Fetch at the source what you need, once.** The gateway cuts at the server where the server allows it (GFS's
   filter takes a box and the fields), and by byte range where it doesn't (ECMWF's index). It decodes GRIB2 once.
   What crosses the mesh is our own **weather tile**: 5° × 5°, one model run, a block of forecast hours, every
@@ -76,7 +84,7 @@ needs one or two squares: 3 to 6 MB a run.
 - **4D, at the altitude flown.** Every field has height: pressure levels carry their geopotential height, so
   "wind at 1,500 m MSL" is interpolated from the levels round it, not guessed from the nearest one. Interpolation is
   bilinear in space, linear in height and linear in time between forecast steps. The surface (10 m wind, gust,
-  visibility, cloud base) is its own level, and AGL is worked out from the terrain the node already has.
+  visibility, cloud base) is its own level, and AGL is worked out from the terrain the node holds (step 3: terrain is on board too).
 - **Observation beats forecast where it exists.** A fresh METAR near the route corrects the model's surface wind
   and cloud base there (the report wins within 20 km and its first hour). A PIREP of severe turbulence or icing is
   a hazard at its level for an hour. A SIGMET is a hazard volume until it expires, whatever the model says.
@@ -95,9 +103,9 @@ needs one or two squares: 3 to 6 MB a run.
 ## Decided unless the user says otherwise
 
 1. **Weather is its own item (14), done before the rest of item 13.** It is the first data the machines plan with,
-   and it is the hardest case of item 13's step 2: 4D, forecast, large. Built first, it gives step 2 the reach
-   disk, the node-side store, the query API and the continuous route check. Step 2 then adds vector layers to the
-   same machinery.
+   and it is the hardest case of item 13's step 2: 4D, forecast, large. Its step 3 is the on-board mechanism for every
+   source, vector layers included, so item 13's step 2 shrinks to the spatial index and the route check over
+   vector items.
 2. **Two models: GFS and ECMWF.** GFS because its server cuts the box, hourly steps to 120 h, and it is WAFC
    Washington's own model. ECMWF because it is the better forecast. With both, model disagreement becomes a measure
    of uncertainty, the way a forecaster reads it. ICON is left out: its global grid isn't latitude-longitude, so it
@@ -197,7 +205,7 @@ asset's reach disk the gateway hears (`WeatherHeld`'s wanted disk, published by 
 rest. A new run supersedes the last only when all its near steps are in, so a node never holds a half-run.
 
 **What the operator sees.** Two rows in the Layers menu's *Weather* group: `GFS · run 00Z · 4 h old` and
-`ECMWF · run 00Z · 6 h old`. They are sources, not drawn layers (drawing is step 5). The source inspector shows runs
+`ECMWF · run 00Z · 6 h old`. They are sources, not drawn layers (drawing is step 2). The source inspector shows runs
 held, tiles, size, the last error.
 
 **Edge cases.** NOMADS throttles (it limits requests a minute): the fetcher spaces requests and backs off on 429 or
@@ -223,39 +231,116 @@ missing near hours are asked for again before it is given up. The gateway keeps 
 the Layers menu's *Weather* group shows each model's run and age; its inspector, the run, how far ahead, what it
 covers, its levels, fields and size.
 
-### Step 2 — The asset holds its reach: on disk, queryable, and kept fresh
+### Step 2 — Weather on the map: ticked in the Layers menu, drawn as Windy does
 
-**What it adds.** Each asset's node works out its reach disk from its position, the endurance it has left at cruise,
-home and its queued orders, and publishes what it wants. It fetches the tiles over the disk through the mesh
-(nearest holder first, as objects already are) in priority order: the near steps over where it is now, then along
-its order, then the rest of the disk. These go in objects' tier (ARCHITECTURE.md §5.3), so a weather run never
-delays an order or a health report. It keeps them on disk, drops tiles outside the disk at the next run, and
-serves `WeatherAt`, `WeatherAlong`, `GetWeatherGrid` and `SubscribeWeather` from them. The same live briefing
-items (METAR, and from step 3 TAF, SIGMET, PIREP) within the disk come with it, as entities do today. An operator
-node does the same for the boxes its operators look at, and holds the overview.
+**What the operator sees.** The *Weather* group in the Layers menu: **Wind** (streamlines), and one **field**
+at a time from *Clouds*, *Rain*, *Cloud base*, *Visibility*, *Icing*, *Turbulence*, *Thunderstorms (CAPE)*,
+*Temperature* and *Freezing level*. **Satellite** (Meteosat, GOES and Himawari stitched by longitude: infrared by
+default, visible by day) and **Radar** where it exists sit under the marks. A field is a smooth translucent drape
+over the terrain, on a ramp per field. Clouds are white with opacity by cover; rain blues; icing, turbulence and
+CAPE run from transparent through grey to the warning colour only at severe. The scale for the field shown is a
+thin 120 px bar at the map's bottom right with three values.
 
-`c2-wx`, a small Rust library crate (tile decode, interpolation, the 4D sampler, the along-path integrator), is
-shared by the node, the planner and the test tools. A planner on the companion computer can link it, or call the
-API. The tile format is documented in `docs/WEATHER.md` for a planner in another language.
+**Wind** is thousands of thin fading streaks moving with the wind (a GPU particle pass on Cesium, like
+earth.nullschool and Windy): neutral light grey, brightness by speed, in the warning colour only where the wind
+passes the selected asset's limit. Zoomed out it reads the 1° overview; zoomed in, the 0.25° tiles. The particles
+are re-seeded on pan and zoom so their density on screen stays even.
 
-**What the operator sees.** In the asset's inspector, a quiet **Weather** row:
-`GFS 00Z · ECMWF 00Z · 480 km · to +48 h`, or in the warning colour `Cut off · weather 14 h old`, or
-`Fetching 7 of 12 tiles`. Nothing else: this step is for the machines.
+**Level and time.** A level control in the map strip, shown only while a weather layer is ticked: one compact
+dropdown, `Surface · 500 m · 1,000 m · 1,500 m · 2,000 m · 3,000 m · FL100 · FL150 · FL200 · FL300`, with the
+selected asset's flight level marked. A **time scale**, a 20 px strip along the map's bottom edge, also only while
+a weather layer is ticked: hour ticks over the held forecast, *now* as a thin bright line, the shown time as the
+accent, days labelled `Wed 04`. Drag or click to scrub. `[` and `]` step an hour, `Shift` three. `Home` is now. The
+assets and tracks stay at now; only the weather moves in time (said in the strip: `Weather at 15:00 · +3 h`). The
+model is chosen in the same strip: `GFS | ECMWF`, and in the inspector the other's value sits beside it.
 
-**Edge cases.** The reach disk moves faster than tiles arrive (the delta wing at cruise): tiles ahead along its
-heading come first. Cut off: the node keeps answering from what it has, every answer carrying its age. Past the last
-forecast step it holds, it answers *No forecast* rather than stretching the last one. A tiny reach (a ground robot,
-10 km) still gets one whole tile; a tile is the smallest unit. Asset storage: a cap per node (default 200 MB), the
-oldest runs dropped first.
+- **Browser:** `map/weather/` — `WindParticles.ts` (a Cesium primitive with a WebGL particle pass reading the wind
+  as a float texture per level and two bracketing times, blended on the GPU), `FieldDrape.ts` (an imagery layer
+  from the field's grid, coloured in a worker), `wxTiles.ts` (fetches tiles from its node, decodes in a worker,
+  interpolates level and time). `cesium-wind-layer` (MIT) is evaluated first; ours is written if it can't take our
+  tiles or our look.
+- **Operator node:** serves its page from the tiles it holds. For a view beyond them, while it has internet, it
+  asks a fetcher for the boxes in view (GFS's filter cuts a box in seconds; near hours first, the rest as the
+  operator scrubs), and keeps those tiles only while they are in view and their run is current. Zoomed out, the 1°
+  world grid, fetched only while someone looks at the globe. With no internet the map draws what is held and the
+  rest stays bare, the strip saying `Weather held round the assets only`.
+- **The Layers menu.** The *Weather* group's rows are ticks, off until ticked, like every layer: **Wind**, and the
+  fields (ticking one unticks another). GFS and ECMWF stay listed under them as sources with their run and age; the
+  model drawn is the strip's choice. The group's own tick turns Wind and the last field on and off together.
 
-**Out of scope.** Sharing weather a vehicle measures itself (its own wind estimate from the autopilot) back to the
-mesh: noted for later, as it would be the best observation of all along a route.
+**Edge cases.** Performance: particles capped (8,000 at most, fewer on a weak GPU, measured at start), the pass
+paused when the map is still and no weather layer is ticked. A field with no data in view (a model without cloud
+base) greys its row with the reason. Night: the visible satellite channel switches to infrared by itself.
 
-**How it is checked.** `sim:weather` extended: three asset nodes with three reaches get exactly the tiles their
-disks cover; a cut keeps them and the answers say their age; a new run reaches them in priority order under a
-throttled link (the `impair.rs` budget); `WeatherAt` from the asset's node equals the gateway's to the last bit.
+**Out of scope.** Isobars and fronts (the operator acts on wind, not pressure charts); a weather-only full-screen
+mode.
 
-### Step 3 — The briefing and the hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, storm cells
+**How it is checked.** In headless Chrome: each field over the demo's area and zoomed out on the globe, the
+particles moving (two frames compared), scrubbing time changing the drape, the level dropdown, the warning colour
+appearing only where the stub's wind passes BRAVO-2's limit; zoomed-in crops; the terrain colours pixel-checked
+unchanged with everything unticked. Frame time with wind on, measured.
+
+### Step 3 — On board: every node holds what it decides with for its reach; weather and terrain first, any source by one line
+
+**What it adds.** One mechanism for all the data a machine decides with, not one per kind. A source file says who
+holds it on board: `onboard = ["asset", "operator"]` (default: operators only, drawn on demand). The weather models,
+terrain heights, METARs and airfields are the first to say `asset`; item 13's later sources (power lines, masts,
+SIGMETs, airspace) join with the same line. Adding a source is a new file. Turning one off is `enabled = false`, or
+the **On board** switch in its source inspector, which an operator with authority sets for the mesh (a logged
+config change).
+
+- **Who fetches.** Any node with internet can fetch: the gateway role (ARCHITECTURE.md §3) is held by every node
+  with a WAN link, not by one. Each source is fetched by one of them at a time, under a lease over the mesh (the
+  holder renews it; when it lapses, the next fetcher takes over), so a run is downloaded once. A new snapshot (a
+  model run, a refreshed reference layer, terrain once) is cut into tiles in the object store and announced: the
+  source entity lists its tiles. Nodes without internet pull only the tiles over their area, and a tile that hasn't
+  changed is never sent again (same hash, same object).
+- **What an asset holds.** Its **reach area**: from where it is, as far as its endurance left at cruise takes it,
+  plus a margin (25% or 50 km, whichever is more), and the areas round home and round each queued order. Worked out
+  on the node from what it already knows, published again as it moves. Tiles come in priority order: the near hours
+  over where it is now, then along its order, then the rest; in objects' tier (§5.3), so data never delays an order
+  or a health report. Kept on disk, dropped at the next snapshot once outside the area, under a cap per node
+  (default 500 MB, oldest first). Cut off, it keeps answering from what it holds, every answer saying its age.
+- **What an operator node holds.** The union of its assets' reach areas, so the picture survives a cut link.
+  Anything its operators look at beyond that is fetched for the view and not kept (step 2). Operating in North
+  Africa, nothing over Asia is stored.
+- **Terrain on board.** The map's terrain heights (Terrarium tiles) become a source with `onboard = ["asset",
+  "operator"]`: the zoom whose ground spacing is about 30 m, over the reach area, fetched once (terrain doesn't
+  change). `TerrainAt(point)` and `TerrainAlong(path)` on the node; AGL, terrain clearance along a route and line of
+  sight come from it.
+- **The node's API** (`api.proto`), one for every client (a planner on the companion computer, the node's own
+  judgement, the agent, the browser): `WeatherAt`, `WeatherAlong`, `GetWeatherGrid`, `SubscribeWeather` (see *On
+  the wire*), `TerrainAt`, `TerrainAlong`, and item 13's `QueryLayers` / `SubscribeLayers` for vector sources, all
+  answered from what the node holds. `HeldData`, an asset's component: per source, what it holds, how old, how far.
+- `c2-wx` (tile decode, interpolation, the 4D sampler, the along-path integrator) is shared by the node, the
+  planner and the test tools; a planner can link it or call the API. `docs/WEATHER.md` documents the tile format
+  for a planner in another language.
+
+Item 13's step 2 (an asset's node holding the vector layers along its route) becomes this step's `onboard` line
+and `QueryLayers`. What is left of it there, the spatial index and the route check over vector items, is done with
+step 5.
+
+**What the operator sees.** In the asset's inspector, a quiet **On board** row:
+`Weather 00Z · Terrain · METAR · 480 km`, or in the warning colour `Cut off · weather 14 h old`, or
+`Fetching 7 of 12 tiles`; opened, one line per source. In a source's inspector, its **On board** switch and which
+nodes hold it.
+
+**Edge cases.** The reach moves faster than tiles arrive (the delta wing at cruise): tiles ahead along its heading
+come first. Past the last forecast step held: *No forecast*, never the last step stretched. A tiny reach (a ground
+robot, 10 km) still gets one whole tile; a tile is the smallest unit. Two fetchers after a mesh split both fetch
+while split, and their tiles agree by hash when it heals. A source switched off is dropped at the next snapshot,
+not at once, so a route being flown keeps its data.
+
+**Out of scope.** Sharing what a vehicle measures itself (its own wind estimate from the autopilot) back to the
+mesh: noted for later, as it would be the best observation along a route.
+
+**How it is checked.** `sim:weather` extended: two nodes with internet fetch a run once between them, and the second
+takes over when the first is cut; three asset nodes with three reaches get exactly the weather and terrain tiles
+their areas cover; a cut keeps them and the answers say their age; a new run reaches them in priority order under a
+throttled link (the `impair.rs` budget); `WeatherAt` and `TerrainAt` from an asset's node equal the fetcher's to the
+last bit; a source switched off is dropped at the next snapshot.
+
+### Step 4 — The briefing and the hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, storm cells
 
 **What it adds.** Live sources through item 13's standard, worldwide: **TAF** (every airfield's forecast, every
 10 minutes, decoded into its change groups with times); **international SIGMETs** and the US **SIGMET/AIRMET**
@@ -280,14 +365,14 @@ from the same source's FIR boundaries. A TAF amended (`AMD`) replaces the last.
 **How it is checked.** Adapter tests on saved answers from each endpoint (including the Indonesian ash SIGMET seen
 today); the moving-area maths; the METAR correction; in headless Chrome, each layer over a busy region.
 
-### Step 4 — The route, in the weather: checked continuously, planned through the wind
+### Step 5 — The route, in the weather: checked continuously, planned through the wind
 
 **What it adds.** On the asset's node:
 
 - **The route check, 4D.** The live order and every order queued after it are walked with the times the asset will
   be at each point (cruise airspeed plus the forecast wind gives ground speed, so a headwind leg arrives later and
   is checked at the later time) and at the altitude it will fly. Each sample is checked against the asset's
-  `WeatherLimits`: wind and gust at level, icing, turbulence, rain, temperature, hazard volumes it enters, and at
+  `WeatherLimits`: wind and gust at level, icing, turbulence, rain, temperature, hazard volumes it enters, terrain clearance along the leg (step 3's terrain), and at
   take-off and landing, crosswind, ceiling and visibility (TAF and METAR first, the model where there are none).
   Re-run whenever `SubscribeWeather` says anything along it changed, and at least every 5 minutes.
 - **Reach in the wind.** The energy check (`problems.rs`'s *Endurance*) works out the way home with the wind it will
@@ -319,56 +404,13 @@ how old. A route through an area no model reaches (tiles not yet fetched): those
 robots: wind and rain only, at the surface.
 
 **Out of scope.** Trajectory optimisation in the controller (the MPC is the firmware's, later); multi-asset
-de-confliction of routes; terrain-following in the planner beyond the altitude band and the terrain the node
-already uses for AGL.
+de-confliction of routes; terrain-following beyond the altitude band and the terrain clearance step 3's terrain gives.
 
 **How it is checked.** Rust tests: the A* on a synthetic wind field where the optimum is known (a uniform jet: the
 route bends into the tailwind and saves the predicted time); the 4D walk (a leg into a headwind is checked at the
 later time); refusal versus caution. `sim:weather`: the stub's next run puts a gust over BRAVO-2's live orbit, and
 within one run the problem appears, the planner proposes round it, and a new order across it is refused. Then the
 link is cut and the asset keeps checking from what it holds.
-
-### Step 5 — The operator's view: Windy, on our map
-
-**What the operator sees.** The *Weather* group in the Layers menu: **Wind** (streamlines), and one **field**
-at a time from *Clouds*, *Rain*, *Cloud base*, *Visibility*, *Icing*, *Turbulence*, *Thunderstorms (CAPE)*,
-*Temperature* and *Freezing level*. **Satellite** (Meteosat, GOES and Himawari stitched by longitude: infrared by
-default, visible by day) and **Radar** where it exists sit under the marks. A field is a smooth translucent drape
-over the terrain, on a ramp per field. Clouds are white with opacity by cover; rain blues; icing, turbulence and
-CAPE run from transparent through grey to the warning colour only at severe. The scale for the field shown is a
-thin 120 px bar at the map's bottom right with three values.
-
-**Wind** is thousands of thin fading streaks moving with the wind (a GPU particle pass on Cesium, like
-earth.nullschool and Windy): neutral light grey, brightness by speed, in the warning colour only where the wind
-passes the selected asset's limit. Zoomed out it reads the 1° overview; zoomed in, the 0.25° tiles. The particles
-are re-seeded on pan and zoom so their density on screen stays even.
-
-**Level and time.** A level control in the map strip, shown only while a weather layer is ticked: one compact
-dropdown, `Surface · 500 m · 1,000 m · 1,500 m · 2,000 m · 3,000 m · FL100 · FL150 · FL200 · FL300`, with the
-selected asset's flight level marked. A **time scale**, a 20 px strip along the map's bottom edge, also only while
-a weather layer is ticked: hour ticks over the held forecast, *now* as a thin bright line, the shown time as the
-accent, days labelled `Wed 04`. Drag or click to scrub. `[` and `]` step an hour, `Shift` three. `Home` is now. The
-assets and tracks stay at now; only the weather moves in time (said in the strip: `Weather at 15:00 · +3 h`). The
-model is chosen in the same strip: `GFS | ECMWF`, and in the inspector the other's value sits beside it.
-
-- **Browser:** `map/weather/` — `WindParticles.ts` (a Cesium primitive with a WebGL particle pass reading the wind
-  as a float texture per level and two bracketing times, blended on the GPU), `FieldDrape.ts` (an imagery layer
-  from the field's grid, coloured in a worker), `wxTiles.ts` (fetches tiles from its node, decodes in a worker,
-  interpolates level and time). `cesium-wind-layer` (MIT) is evaluated first; ours is written if it can't take our
-  tiles or our look.
-- **Operator node:** asks the gateway for the boxes in view, as item 13's cells do, and serves the tiles to its page.
-
-**Edge cases.** Performance: particles capped (8,000 at most, fewer on a weak GPU, measured at start), the pass
-paused when the map is still and no weather layer is ticked. A field with no data in view (a model without cloud
-base) greys its row with the reason. Night: the visible satellite channel switches to infrared by itself.
-
-**Out of scope.** Isobars and fronts (the operator acts on wind, not pressure charts); a weather-only full-screen
-mode.
-
-**How it is checked.** In headless Chrome: each field over the demo's area and zoomed out on the globe, the
-particles moving (two frames compared), scrubbing time changing the drape, the level dropdown, the warning colour
-appearing only where the stub's wind passes BRAVO-2's limit; zoomed-in crops; the terrain colours pixel-checked
-unchanged with everything unticked. Frame time with wind on, measured.
 
 ### Step 6 — The inspector: a sounding anywhere, a profile along the route; the agent qualified
 
@@ -408,4 +450,6 @@ outside every tile held: `No forecast here` and a fetch is asked for; it fills i
   changes, refuses what breaks a hard limit, proposes a route through the wind, and judges reach in the wind.
 - The operator can draw the same data as Windy does, at any level and forecast hour, with a sounding anywhere and a
   profile along any route. Nothing is drawn until ticked and the map's colours are untouched.
+- Every source a machine decides with (weather, terrain, and item 13's layers) is held on board by one line in its
+  file, switched off by one switch, and fetched once by whichever node has internet.
 - `sim:weather` passes with no internet; the agent is re-qualified on the weather scenarios.

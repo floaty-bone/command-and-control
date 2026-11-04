@@ -16,6 +16,9 @@ Every one of them is **off until the operator ticks it** in a **Layers** menu.
 > reach. [WEATHER_PLAN.md](./WEATHER_PLAN.md), item 14, replaces this plan's *Flight weather* (step 5: TAF, SIGMETs,
 > winds aloft) and *Weather* (step 7: wind, visibility, clouds) and runs before step 2, which then reuses its reach
 > disk, node-side store, query API and continuous route check for vector layers. Step 1's METARs stay.
+> Revised the same day: item 14's step 3 is one on-board mechanism for every source (`onboard = ["asset"]` in a
+> source file, an **On board** switch to turn it off), so step 2 here shrinks to the spatial index and the route
+> check over vector items, done with item 14's step 5.
 
 **What's already there:** the gateway role, the one node with a WAN link (ARCHITECTURE.md §3), with two bridges of
 the same shape (`cot.rs`, `lattice/`); HTTPS out through hyper and rustls (`lattice/mod.rs`); entities as a bag of
