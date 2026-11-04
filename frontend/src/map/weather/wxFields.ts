@@ -41,6 +41,8 @@ export interface FieldDef {
   derived?: boolean
   /** The field of a tile it is read from, to tell whether a model carries it. */
   needs: string
+  /** A value as the readout at the pointer writes it: "18.4 °C", "6.2 km". */
+  text: (v: number) => string
 }
 
 const CLEAR: Rgba = [0, 0, 0, 0]
@@ -72,6 +74,7 @@ export const FIELDS: FieldDef[] = [
     stops: [31.25, 56.25, 93.75],
     fills: [CLEAR, [...LIGHT, 22], [...LIGHT, 44], [...LIGHT, 70]],
     names: ['', 'SCT', 'BKN', 'OVC'],
+    text: (v) => `${Math.round(v)} %`,
     edge: 0.4,
     unit: '',
   },
@@ -84,6 +87,7 @@ export const FIELDS: FieldDef[] = [
     stops: [0.2, 2.5, 7.6],
     fills: [CLEAR, [...COOL, 40], [...COOL, 80], [...COOL, 125]],
     names: ['', 'Light', 'Moderate', 'Heavy'],
+    text: (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} mm/h`,
     edge: 0.45,
     edgeColor: COOL,
     unit: 'mm/h',
@@ -97,6 +101,7 @@ export const FIELDS: FieldDef[] = [
     stops: [500 * FT, 1000 * FT, 3000 * FT],
     fills: RULE_FILLS,
     names: RULES,
+    text: (v) => `${metres(v)} · ${Math.round(v / FT / 100) * 100} ft`,
     edge: 0.4,
     unit: '',
   },
@@ -109,6 +114,7 @@ export const FIELDS: FieldDef[] = [
     stops: [1 * SM, 3 * SM, 5 * SM],
     fills: RULE_FILLS,
     names: RULES,
+    text: (v) => (v >= 10_000 ? '10 km or more' : v >= 1000 ? `${(v / 1000).toFixed(1)} km` : `${Math.round(v / 10) * 10} m`),
     edge: 0.4,
     unit: '',
   },
@@ -121,6 +127,7 @@ export const FIELDS: FieldDef[] = [
     stops: [0.5, 1.5, 2.5],
     fills: SEVERITY_FILLS,
     names: SEVERITY,
+    text: (v) => SEVERITY[Math.round(v)] || 'None',
     edge: 0.4,
     unit: '',
     derived: true,
@@ -135,6 +142,7 @@ export const FIELDS: FieldDef[] = [
     stops: [4, 8, 12],
     fills: SEVERITY_FILLS,
     names: SEVERITY,
+    text: (v) => `TI ${v.toFixed(1)}`,
     edge: 0.4,
     unit: '',
     derived: true,
@@ -148,6 +156,7 @@ export const FIELDS: FieldDef[] = [
     stops: [0.5, 1.5, 2.5],
     fills: SEVERITY_FILLS,
     names: ['', 'Low', 'Medium', 'High'],
+    text: (v) => ['None', 'Low', 'Medium', 'High'][Math.round(v)] ?? '',
     edge: 0.4,
     unit: '',
     derived: true,
@@ -161,20 +170,31 @@ export const FIELDS: FieldDef[] = [
     // A heatmap, read at a glance: violet and blue below freezing, through teal and green to a muted ochre and
     // brown when hot, never the interface's caution orange or warning red, so heat can't be read as an alert. The
     // 0 °C line, where icing starts, is drawn crisp over it.
+    // A new hue every 5 °C, so a few degrees across a valley show; each step a clear move round the wheel at the
+    // same quiet strength, from violet through blue, cyan, teal, green, olive, ochre to a muted brick.
     ramp: [
-      { at: -40, rgba: [96, 72, 168, 120] },
-      { at: -20, rgba: [72, 104, 206, 115] },
-      { at: -5, rgba: [80, 160, 214, 105] },
-      { at: 5, rgba: [96, 178, 164, 100] },
-      { at: 15, rgba: [128, 184, 112, 100] },
-      { at: 25, rgba: [204, 190, 104, 105] },
-      { at: 35, rgba: [204, 142, 92, 115] },
-      { at: 45, rgba: [168, 96, 84, 125] },
+      { at: -40, rgba: [150, 110, 200, 135] },
+      { at: -30, rgba: [118, 92, 196, 135] },
+      { at: -20, rgba: [84, 92, 204, 135] },
+      { at: -15, rgba: [70, 112, 214, 135] },
+      { at: -10, rgba: [64, 138, 222, 135] },
+      { at: -5, rgba: [68, 166, 222, 135] },
+      { at: 0, rgba: [84, 190, 210, 135] },
+      { at: 5, rgba: [80, 186, 170, 135] },
+      { at: 10, rgba: [88, 182, 128, 135] },
+      { at: 15, rgba: [128, 188, 100, 135] },
+      { at: 20, rgba: [176, 194, 92, 135] },
+      { at: 25, rgba: [212, 190, 96, 135] },
+      { at: 30, rgba: [218, 160, 96, 135] },
+      { at: 35, rgba: [206, 128, 98, 140] },
+      { at: 40, rgba: [184, 100, 104, 145] },
+      { at: 45, rgba: [150, 80, 110, 150] },
     ],
     rampLegend: [-20, 0, 20, 40],
     stops: [0],
     fills: [CLEAR, CLEAR],
     names: [],
+    text: (v) => `${v.toFixed(1).replace('-', '−')} °C`,
     edge: 0.6,
     unit: '°C',
   },
@@ -197,6 +217,7 @@ export const FIELDS: FieldDef[] = [
     stops: [],
     fills: [CLEAR],
     names: [],
+    text: (v) => metres(v),
     iso: 500,
     edge: 0,
     unit: 'm',
@@ -204,6 +225,15 @@ export const FIELDS: FieldDef[] = [
 ]
 
 export const fieldById = (id: string | null): FieldDef | undefined => FIELDS.find((f) => f.id === id)
+
+const metres = (v: number) => `${(Math.round(v / 10) * 10).toLocaleString('en-GB')} m`
+
+/** The class a value falls in, by name; '' for one left clear or a heatmap. */
+export function classOf(def: FieldDef, v: number): string {
+  let k = 0
+  while (k < def.stops.length && v >= def.stops[k]) k++
+  return def.names[k] ?? ''
+}
 
 /** A value on the pictures' 0–1 scale; NaN stays NaN. */
 export function scaled(def: FieldDef, v: number): number {

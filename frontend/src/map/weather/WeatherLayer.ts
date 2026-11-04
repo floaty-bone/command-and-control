@@ -1,7 +1,7 @@
 import { Cartesian2, Cartesian3, Cartesian4, Cartographic, Color, Math as CesiumMath, SceneTransforms, type Material, type Viewer } from 'cesium'
 import type { WeatherRun } from '../../data/sources'
 import { WxFrame } from './wxData'
-import { fieldById, rampAt, scaled, windAt, type FieldDef, type FieldId } from './wxFields'
+import { classOf, fieldById, LEVELS, rampAt, scaled, windAt, type FieldDef, type FieldId } from './wxFields'
 import { weatherMaterial } from './wxShader'
 
 /**
@@ -75,6 +75,10 @@ export class WeatherLayer {
   private raf = 0
   private moving = false
   private removers: (() => void)[] = []
+  /** The readout at the pointer: what is ticked, at the point under it. */
+  private probe: HTMLDivElement
+  private pointer: { x: number; y: number; cx: number; cy: number } | null = null
+  private probeFrame = 0
   /** The view the node is told to fetch weather over, as the camera stops. */
   onView: ((boxes: Box[]) => void) | null = null
   /** The frame shown has changed: what the strip and the legend read. */
@@ -87,6 +91,7 @@ export class WeatherLayer {
     const start = () => {
       this.moving = true
       this.clearStreaks()
+      if (this.probe) this.probe.hidden = true
     }
     const end = () => {
       this.moving = false
@@ -98,6 +103,97 @@ export class WeatherLayer {
     cam.moveStart.addEventListener(start)
     cam.moveEnd.addEventListener(end)
     this.removers.push(() => cam.moveStart.removeEventListener(start), () => cam.moveEnd.removeEventListener(end))
+
+    this.probe = document.createElement('div')
+    this.probe.className = 'wx-probe'
+    this.probe.setAttribute('role', 'tooltip')
+    this.probe.hidden = true
+    document.body.appendChild(this.probe)
+    const el = viewer.canvas
+    const move = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect()
+      this.pointer = { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY }
+      if (!this.probeFrame) this.probeFrame = requestAnimationFrame(() => ((this.probeFrame = 0), this.showProbe()))
+    }
+    const leave = () => {
+      this.pointer = null
+      this.probe.hidden = true
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerleave', leave)
+    this.removers.push(() => el.removeEventListener('pointermove', move), () => el.removeEventListener('pointerleave', leave), () => this.probe.remove())
+  }
+
+  /**
+   * The values of what is ticked at the point under the pointer, in one quiet card above and to the left of it
+   * (an asset's or track's card takes below and right): wind from where and how strong, the field's value and its
+   * class. Hidden while the camera moves, off the globe, and where nothing is held.
+   */
+  private showProbe() {
+    const s = this.shown
+    const f = this.frame
+    const p = this.pointer
+    const el = this.probe
+    if (!s || !f || !p || !this.active || this.moving) {
+      el.hidden = true
+      return
+    }
+    const globe = this.viewer.scene.globe
+    const hit = this.viewer.camera.pickEllipsoid(new Cartesian2(p.x, p.y), globe.ellipsoid)
+    if (!hit) {
+      el.hidden = true
+      return
+    }
+    const c = globe.ellipsoid.cartesianToCartographic(hit)
+    const lat = CesiumMath.toDegrees(c.latitude)
+    const lon = CesiumMath.toDegrees(c.longitude)
+    const rows: [string, string, string][] = []
+    if (s.wind) {
+      const [u, v] = windAt(f, lat, lon, s.levelM)
+      if (!Number.isNaN(u) && !Number.isNaN(v)) {
+        const from = Math.round(((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360)
+        const sp = Math.hypot(u, v)
+        const over = s.limitMs !== null && sp > s.limitMs
+        rows.push(['Wind', `${String(from).padStart(3, '0')}° · ${sp.toFixed(sp < 10 ? 1 : 0)} m/s`, over ? 'warning' : ''])
+      }
+    }
+    const def = fieldById(s.field)
+    if (def) {
+      const v = def.value(f, lat, lon, s.levelM)
+      if (!Number.isNaN(v)) {
+        const cls = def.ramp ? '' : classOf(def, v)
+        rows.push([def.label, cls && def.text(v) !== cls ? `${def.text(v)} · ${cls}` : def.text(v), ''])
+      }
+    }
+    if (!rows.length) {
+      el.hidden = true
+      return
+    }
+    const level = LEVELS.find((l) => l.m === s.levelM)?.label ?? `${s.levelM} m`
+    const ns = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}`
+    const ew = `${Math.abs(lon).toFixed(2)}° ${lon >= 0 ? 'E' : 'W'}`
+    el.replaceChildren(
+      ...rows.map(([k, v, tone]) => {
+        const row = document.createElement('div')
+        row.className = 'wx-probe__row'
+        const a = document.createElement('span')
+        a.className = 'wx-probe__key'
+        a.textContent = k
+        const b = document.createElement('span')
+        b.className = 'wx-probe__value'
+        if (tone) b.dataset.tone = tone
+        b.textContent = v
+        row.append(a, b)
+        return row
+      }),
+      Object.assign(document.createElement('div'), { className: 'wx-probe__where', textContent: `${ns} ${ew} · ${level}` }),
+    )
+    el.hidden = false
+    const { width, height } = el.getBoundingClientRect()
+    const OFFSET = 14
+    const left = p.cx - OFFSET - width < 4 ? p.cx + OFFSET : p.cx - OFFSET - width
+    const top = p.cy - OFFSET - height < 4 ? p.cy + OFFSET : p.cy - OFFSET - height
+    el.style.transform = `translate(${left}px, ${top}px)`
   }
 
   private get active(): boolean {
@@ -117,6 +213,7 @@ export class WeatherLayer {
         this.onFrame?.(null)
         this.removeDrape()
         this.stopWind()
+        this.probe.hidden = true
         this.onView?.([])
       }
       return
@@ -132,6 +229,7 @@ export class WeatherLayer {
         this.frame = f
         this.onFrame?.(f)
         this.redraw(true)
+        this.showProbe()
       })
     } else {
       const drape = before?.levelM !== shown.levelM || before?.field !== shown.field || before?.ground !== shown.ground

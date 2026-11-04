@@ -166,6 +166,45 @@
   bottom: 48px;
 }
 
+/* The readout at the pointer: what is ticked, at that point, as the hover card is drawn: a key and its value
+   per line, then where and at what height, quietest. */
+.wx-probe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 89;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--separator);
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.wx-probe[hidden] {
+  display: none;
+}
+.wx-probe__row {
+  display: grid;
+  grid-template-columns: 76px auto;
+  line-height: 15px;
+}
+.wx-probe__key {
+  color: var(--text-secondary);
+}
+.wx-probe__value {
+  color: var(--text-value);
+  font-variant-numeric: tabular-nums;
+}
+.wx-probe__value[data-tone='warning'] {
+  color: var(--warning);
+}
+.wx-probe__where {
+  margin-top: 1px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The wind's streaks, over the globe and under everything drawn on it. */
 .map__wind {
   position: absolute;
