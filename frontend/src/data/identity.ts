@@ -5,6 +5,8 @@
  */
 
 /** How it answered an authenticated interrogation: `none` is asked and silent. */
+import type { Disposition } from './disposition'
+
 export type IffReply = 'correct' | 'incorrect' | 'none'
 
 /**
@@ -100,6 +102,23 @@ export function iffOf(t: Transponder | undefined, time: number): { text: string;
 /** Whether a track answers a valid Mode 5 that is still fresh: the one reply that says "friend". */
 export const friendlyReply = (t: Transponder | undefined, time: number) =>
   t?.mode5?.reply === 'correct' && !!t.asked && time - t.asked.at <= IFF_FRESH_S
+
+/**
+ * What IFF suggests a track is, when that differs from what it is called (IDENTITY_PLAN step 3): a fresh valid
+ * Mode 5 says assumed friendly, a fresh failed one suspicious. A code without Mode 5, or no reply, says nothing
+ * about allegiance. The node's `identity.rs` keeps the same rules; `proto/testdata/iff_suggestions.json` holds both.
+ */
+export function suggestionOf(t: { transponder?: Transponder; disposition: Disposition }, time: number): Disposition | null {
+  const r = t.transponder
+  if (!r?.asked || time - r.asked.at > IFF_FRESH_S) return null
+  if (r.mode5?.reply === 'correct' && t.disposition !== 'friendly' && t.disposition !== 'assumedFriendly') return 'assumedFriendly'
+  if (r.mode5?.reply === 'incorrect' && t.disposition !== 'suspicious' && t.disposition !== 'hostile') return 'suspicious'
+  return null
+}
+
+/** A friend's reply on something called hostile or suspicious: the case that needs a person now. */
+export const mismatch = (t: { transponder?: Transponder; disposition: Disposition }, time: number) =>
+  (t.disposition === 'hostile' || t.disposition === 'suspicious') && friendlyReply(t.transponder, time)
 
 /** Every word a search for it should find it by: its codes and its other names, lower case. */
 export function identityWords(e: { transponder?: Transponder; altIds?: AltId[] }): string[] {

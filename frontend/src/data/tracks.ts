@@ -191,6 +191,8 @@ export type Decision = 'disposition' | TrackFlag | 'threatRange' | 'correlation'
 export interface Decided {
   by: string
   at: number
+  /** What it was taken from, when an operator applied a suggestion: IFF's. */
+  from?: 'iff'
 }
 export const FLAG_LABEL: Record<TrackFlag, string> = { threat: 'Threat', highValue: 'High value' }
 export const TRACK_FLAGS: TrackFlag[] = ['threat', 'highValue']
@@ -228,7 +230,7 @@ export const classify = (tracks: Track[], id: string, disposition: Disposition, 
   tracks.map((t) => (t.id === id ? { ...t, disposition, decisions: { ...t.decisions, disposition: { by, at: time } } } : t))
 
 /** Who decided and how long ago, the way the panel says it: "ops-1 · 2 min ago". */
-export const decidedText = (d: Decided, now: number) => `${d.by} · ${ago(now, d.at)}`
+export const decidedText = (d: Decided, now: number) => `${d.by}${d.from === 'iff' ? ' (from IFF)' : ''} · ${ago(now, d.at)}`
 
 /**
  * One sensor sweep: every contact inside some asset's sensor range opens or refreshes its track.

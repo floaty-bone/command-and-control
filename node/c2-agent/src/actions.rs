@@ -1065,6 +1065,7 @@ fn correct(id: &str, field_path: &str, value: Entity) -> Body {
         entity_id: id.to_string(),
         field_path: field_path.to_string(),
         value: Some(value),
+        ..Default::default()
     })
 }
 

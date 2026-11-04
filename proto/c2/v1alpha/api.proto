@@ -124,6 +124,9 @@ message OverrideEntity {
   string entity_id = 1;
   string field_path = 2;
   Entity value = 3;
+  // What the decision was taken from, when an operator applied a suggestion rather than judging alone: "iff" for
+  // a classification applied from an interrogator's reply. Kept in the override's provenance (`derived_from`).
+  string reason = 4;
 }
 
 // An order. The assignee is an asset, or a team: the node splits a team's order into one share per

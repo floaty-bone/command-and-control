@@ -1,4 +1,6 @@
-import { icao, identityWords, isSquawk, nthSquawk, ownTransponder, squawk } from './identity'
+import { icao, identityWords, isSquawk, nthSquawk, ownTransponder, squawk, suggestionOf, type IffReply } from './identity'
+import type { Disposition } from './disposition'
+import table from '../../../proto/testdata/iff_suggestions.json'
 import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { assetMatches } from './search'
 
@@ -55,6 +57,13 @@ eq('by code', found(squawk(a.transponder!.mode3!)), [a.id])
 eq('by squawk and code', found(`squawk ${squawk(a.transponder!.mode3!)}`), [a.id])
 eq('by Mode S address', found(icao(a.transponder!.modeS!.address).toLowerCase()), [a.id])
 eq('by serial, any case', found(a.altIds![0].id.toLowerCase()), [a.id])
+
+// What IFF suggests: the table the node's identity.rs checks too.
+for (const row of table.rows) {
+  const now = 1000
+  const transponder = row.reply ? { mode5: { platformId: 1, reply: row.reply as IffReply }, asked: { at: now - row.ageS, by: 'a1' } } : undefined
+  eq(`suggestion ${JSON.stringify(row)}`, suggestionOf({ transponder, disposition: row.disposition as Disposition }, now), row.suggest)
+}
 
 console.log(failed ? `${failed} of ${n} failed` : `identity: ${n} checks pass`)
 if (failed) process.exit(1)

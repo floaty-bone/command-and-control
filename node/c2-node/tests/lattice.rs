@@ -134,6 +134,7 @@ async fn the_picture_and_overrides_cross_both_ways() {
             }),
             ..Default::default()
         }),
+        ..Default::default()
     });
     node.apply_here(ClientRole::Operator, "gw-1/browser", correct)
         .await

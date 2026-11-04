@@ -102,6 +102,10 @@ pub fn why_not(asset: &Entity, t: TaskType, target: Target) -> Option<String> {
         if t == TaskType::Engage && ours {
             return Some("Believed friendly".into());
         }
+        // A valid Mode 5 reply, still fresh, is a friend whatever it is called (IDENTITY_PLAN step 3).
+        if t == TaskType::Engage && crate::identity::friendly_reply(track, now_ms()) {
+            return Some("IFF: friend".into());
+        }
         // A point is only somewhere to look: nothing is fired at it until it is a track.
         if t == TaskType::Engage
             && track.ontology.as_ref().map(|o| o.template()) == Some(Template::Point)

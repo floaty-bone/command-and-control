@@ -301,6 +301,14 @@ impl Picture {
         if let Some(iff) = c2_node::identity::iff_words(e, now) {
             what.push(iff);
         }
+        if let Some(d) = c2_node::identity::suggestion(e, now) {
+            let mut called = e.clone();
+            called.mil_view.get_or_insert_default().disposition = d as i32;
+            what.push(format!("(IFF suggests {})", disposition(&called)));
+        }
+        if c2_node::identity::mismatch(e, now) {
+            what.push("friendly IFF on a track called hostile: do not engage".into());
+        }
         parts.push(what.join(", "));
         if let Some(p) = position(e) {
             match c2_node::uncertainty::at(e, now) {

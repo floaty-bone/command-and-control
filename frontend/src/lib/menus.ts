@@ -161,7 +161,16 @@ export function teamMenu(team: Team, members: Asset[], live: TeamOrder | null, a
 export interface TrackCapable {
   investigate: Candidate[]
   engage: Candidate[]
+  /** Why no one may engage it, when that is the track's doing rather than each asset's: "IFF: friend". */
+  engageRefused?: string
 }
+
+/** Refusals that come from the track itself, so they hold for every asset alike. */
+const TRACK_REFUSALS = ['IFF: friend']
+
+/** The track's own reason no one may engage it, from the node's full answer, when there is one. */
+export const engageRefusal = (all: Candidate[]) =>
+  all.some((c) => !c.why) ? undefined : all.map((c) => c.why).find((w) => TRACK_REFUSALS.includes(w))
 
 export function trackMenu(track: Track, capable: TrackCapable, tracks: Track[], a: MenuActions): MenuItem[] {
   // A few rows however big the fleet: what it is and what it means, then who could go and look, then who could engage.
@@ -199,6 +208,11 @@ export function trackMenu(track: Track, capable: TrackCapable, tracks: Track[], 
     { type: 'engage' as const, label: 'Engage' },
   ]
   for (const s of sections) {
+    // Refused for the track's own reason: the row stays, greyed, saying why.
+    if (s.type === 'engage' && !capable.engage.length && capable.engageRefused) {
+      items.push({ label: s.label, meta: capable.engageRefused, disabled: true, onSelect: () => {} })
+      continue
+    }
     if (!capable[s.type].length) continue
     const choices = capable[s.type].map((c) => ({
       label: c.callsign,

@@ -1,6 +1,6 @@
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL, type Disposition } from '../data/disposition'
-import { iffOf } from '../data/identity'
+import { iffOf, mismatch } from '../data/identity'
 import { frequencyText, isSignalStale, type Signal } from '../data/signals'
 import { DISMISSED_SHOWN_S, type Point } from '../data/points'
 import { agoShort, isStale, type Track } from '../data/tracks'
@@ -99,8 +99,9 @@ export default function TrackPanel({ tracks, signals, points, investigating, sug
       label: 'Disposition',
       width: 'minmax(0, 1fr)',
       // For a signal: where it is, if its lines fix it, else how many lines there are.
+      // A friend's IFF reply on a track called hostile or suspicious: in the warning colour until either changes.
       cell: (r) => (
-        <span>
+        <span className={r.kind === 'track' && mismatch(r.t, time) ? 'table__warning' : undefined}>
           {r.kind === 'track'
             ? DISPOSITION_LABEL[r.t.disposition]
             : r.kind === 'signal'

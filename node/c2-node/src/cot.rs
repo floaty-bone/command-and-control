@@ -517,6 +517,7 @@ async fn receive(node: &Node, frame: Frame, who: &mut String) {
                 entity_id,
                 field_path: "mil_view.disposition".into(),
                 value: Some(value),
+                ..Default::default()
             });
             node.apply_here(ClientRole::Operator, &by, correct).await
         }

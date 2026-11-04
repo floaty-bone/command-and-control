@@ -2,7 +2,7 @@
 //! from that. The codes are the publisher's; everything here is derived by whoever reads them, the same in every
 //! client (the browser's `data/identity.ts` keeps the same rules).
 
-use crate::pb::{Entity, InterrogationResponse, TransponderCodes};
+use crate::pb::{Disposition, Entity, InterrogationResponse, TransponderCodes};
 
 /// How long a reply is fresh, in milliseconds: older, it no longer refuses anything.
 pub const FRESH_MS: i64 = 30_000;
@@ -31,6 +31,43 @@ pub fn mode5(e: &Entity, now_ms: i64) -> Option<InterrogationResponse> {
 pub fn friendly_reply(e: &Entity, now_ms: i64) -> bool {
     asked(e, now_ms).is_some_and(|(_, age)| age <= FRESH_MS)
         && mode5(e, now_ms) == Some(InterrogationResponse::Correct)
+}
+
+/// What IFF suggests the track is, when that differs from what it is called: a fresh valid Mode 5 says assumed
+/// friendly, a fresh failed one suspicious. A code without Mode 5, or no reply, says nothing about allegiance.
+pub fn suggestion(e: &Entity, now_ms: i64) -> Option<Disposition> {
+    let (_, age) = asked(e, now_ms)?;
+    if age > FRESH_MS {
+        return None;
+    }
+    let now = disposition(e);
+    match mode5(e, now_ms)? {
+        InterrogationResponse::Correct
+            if !matches!(now, Disposition::Friendly | Disposition::AssumedFriendly) =>
+        {
+            Some(Disposition::AssumedFriendly)
+        }
+        InterrogationResponse::Incorrect
+            if !matches!(now, Disposition::Suspicious | Disposition::Hostile) =>
+        {
+            Some(Disposition::Suspicious)
+        }
+        _ => None,
+    }
+}
+
+fn disposition(e: &Entity) -> Disposition {
+    e.mil_view
+        .as_ref()
+        .map_or(Disposition::Unspecified, |m| m.disposition())
+}
+
+/// A friend's reply on something we call hostile or suspicious: the case that needs a person now.
+pub fn mismatch(e: &Entity, now_ms: i64) -> bool {
+    matches!(
+        disposition(e),
+        Disposition::Hostile | Disposition::Suspicious
+    ) && friendly_reply(e, now_ms)
 }
 
 /// Four octal digits as they are read out.
@@ -76,6 +113,45 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
+        }
+    }
+
+    /// The table the browser checks too (`proto/testdata/iff_suggestions.json`), so both sides suggest alike.
+    #[test]
+    fn suggestions_follow_the_shared_table() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../../proto/testdata/iff_suggestions.json"))
+                .unwrap();
+        let disposition = |s: &str| match s {
+            "unknown" => Disposition::Unknown,
+            "hostile" => Disposition::Hostile,
+            "suspicious" => Disposition::Suspicious,
+            "neutral" => Disposition::Neutral,
+            "assumedFriendly" => Disposition::AssumedFriendly,
+            "friendly" => Disposition::Friendly,
+            "pending" => Disposition::Pending,
+            other => panic!("{other}"),
+        };
+        let now = 10_000_000;
+        for row in table["rows"].as_array().unwrap() {
+            let mut e = match row["reply"].as_str() {
+                Some(r) => track(
+                    match r {
+                        "correct" => InterrogationResponse::Correct,
+                        "incorrect" => InterrogationResponse::Incorrect,
+                        _ => InterrogationResponse::NoResponse,
+                    },
+                    0,
+                    now - row["ageS"].as_i64().unwrap() * 1000,
+                ),
+                None => Entity::default(),
+            };
+            e.mil_view = Some(crate::pb::MilView {
+                disposition: disposition(row["disposition"].as_str().unwrap()) as i32,
+                ..Default::default()
+            });
+            let want = row["suggest"].as_str().map(disposition);
+            assert_eq!(suggestion(&e, now), want, "{row}");
         }
     }
 

@@ -791,6 +791,7 @@ async fn receive(node: &Node, event: &Value) {
             }),
             ..Default::default()
         }),
+        ..Default::default()
     });
     // Applied as the gateway's, which its certificate lets it share, as CoT edits are.
     if let Err(why) = node.apply_here(ClientRole::Operator, &by, correct).await {

@@ -2327,6 +2327,7 @@ impl State {
                 // A track of this node's moving into a watched zone sets its rules off.
                 if template == Some(Template::Track) {
                     events.extend(self.fire_rules(&id));
+                    events.extend(self.judge_identity(&id));
                 }
                 Ok(Outcome::new(id, events))
             }
@@ -2398,6 +2399,8 @@ impl State {
                     .map_err(|e| e.to_string())?;
                 self.share_entity(owner, &change);
                 let mut events = vec![Event::Entity(change)];
+                // Gone, it no longer answers anything.
+                events.extend(self.judge_identity(&d.entity_id));
                 events.extend(stranded);
                 Ok(Outcome::new(d.entity_id, events))
             }
@@ -2406,7 +2409,11 @@ impl State {
                     return Err(denied());
                 }
                 let value = o.value.ok_or("no value")?;
-                let by = provenance(&mut self.clock, owner);
+                let mut by = provenance(&mut self.clock, owner);
+                // Applied from a suggestion: the record says what it was taken from.
+                if !o.reason.is_empty() {
+                    by.derived_from = vec![o.reason.chars().take(32).collect()];
+                }
                 let change = self
                     .store
                     .override_field(&o.entity_id, &o.field_path, value.clone(), by.clone())
@@ -2905,6 +2912,53 @@ impl State {
         }
         self.keep_fired();
         events
+    }
+
+    /// A friend's reply on a track called hostile or suspicious (IDENTITY_PLAN step 3): one warning for as long as
+    /// both stand, cleared when either changes. Judged where the track is published, as its rules are. A new
+    /// mismatch after a cleared one is a new alert, so an old acknowledgement doesn't hide it.
+    fn judge_identity(&mut self, track_id: &str) -> Vec<Event> {
+        let now = Node::now_ms();
+        let track = self.store.get(track_id);
+        let mismatch = track
+            .as_ref()
+            .is_some_and(|t| crate::identity::mismatch(t, now));
+        let active = self.alerts.all().into_iter().find(|a| {
+            a.subject_id == track_id
+                && a.alert_id.starts_with(IFF_ALERT)
+                && a.cleared_time.is_none()
+        });
+        let alert = match (mismatch, active, track) {
+            (true, None, Some(t)) => {
+                let name = t
+                    .aliases
+                    .as_ref()
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default();
+                let called = match t.mil_view.as_ref().map(|m| m.disposition()) {
+                    Some(crate::pb::Disposition::Suspicious) => "suspicious",
+                    _ => "hostile",
+                };
+                Alert {
+                    alert_id: format!("{IFF_ALERT}{track_id}-{now}"),
+                    level: crate::pb::AlertLevel::Warning as i32,
+                    subject_id: track_id.to_string(),
+                    subject_name: name,
+                    rule: "Friendly IFF".into(),
+                    detail: format!("friendly IFF on a {called} track"),
+                    raised_time: Some(tasks::timestamp(now)),
+                    ..Default::default()
+                }
+            }
+            (false, Some(mut a), _) => {
+                a.cleared_time = Some(tasks::timestamp(now));
+                a
+            }
+            _ => return Vec::new(),
+        };
+        let (alert, created) = self.alerts.publish(alert);
+        self.outbound.push(PeerBody::Alert(alert.clone()));
+        vec![Event::Alert { alert, created }]
     }
 
     /// A rule set off with no asset that can go: an alert, until the track leaves the zone.
@@ -3616,6 +3670,9 @@ pub fn spawn_link_watch(node: Arc<Node>, timeout: Duration) {
 const RULES_FIRED: &str = "rules.fired";
 
 /// The alert a rule raises when no asset could go for a track: one per rule and track.
+/// What a friendly-IFF alert's id starts with: then the track's id and when it was raised.
+const IFF_ALERT: &str = "iff-";
+
 fn stranded_id(rule_id: &str, track_id: &str) -> String {
     format!("rule:{rule_id}:{track_id}")
 }

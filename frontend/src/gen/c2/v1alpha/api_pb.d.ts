@@ -461,6 +461,14 @@ export declare type OverrideEntity = Message<"c2.v1alpha.OverrideEntity"> & {
    * @generated from field: c2.v1alpha.Entity value = 3;
    */
   value?: Entity | undefined;
+
+  /**
+   * What the decision was taken from, when an operator applied a suggestion rather than judging alone: "iff" for
+   * a classification applied from an interrogator's reply. Kept in the override's provenance (`derived_from`).
+   *
+   * @generated from field: string reason = 4;
+   */
+  reason: string;
 };
 
 /**

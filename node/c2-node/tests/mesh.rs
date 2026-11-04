@@ -710,6 +710,7 @@ async fn a_gateway_may_correct_but_not_give_orders() {
         entity_id: "trk-1".into(),
         field_path: "mil_view.disposition".into(),
         value: Some(hostile),
+        ..Default::default()
     });
     g.apply(Operator, "gw-1/cot", classify).await.unwrap();
     let on_a = async || {
@@ -828,6 +829,7 @@ async fn what_operators_make_reaches_a_node_that_was_away() {
         entity_id: "trk-1".into(),
         field_path: "mil_view.disposition".into(),
         value: Some(hostile),
+        ..Default::default()
     });
     b.apply(Operator, "ops-1/browser", classify).await.unwrap();
     let on_a = async || {
@@ -1216,6 +1218,7 @@ async fn one_node_cut_off_in_a_mesh_of_three_rejoins_and_all_agree() {
                 }),
                 ..Default::default()
             }),
+            ..Default::default()
         })
     };
     o1.apply(Operator, "ops-1/browser", classify(Disposition::Suspicious))

@@ -117,6 +117,7 @@ async fn a_restart_keeps_what_it_should() {
                 entity_id: "trk-1".into(),
                 field_path: "mil_view.disposition".into(),
                 value: Some(hostile()),
+                ..Default::default()
             }),
         )
         .await

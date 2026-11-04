@@ -21,7 +21,7 @@ import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
 import { useAgent } from './lib/useAgent'
-import { alertMenu, assetMenu, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
+import { alertMenu, assetMenu, engageRefusal, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
 import { AgentAuthority } from './gen/c2/v1alpha/api_pb'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
@@ -206,13 +206,14 @@ export default function App() {
     [teams, publishTeam],
   )
   const classifyTrack = useCallback(
-    (trackId: string, disposition: Disposition) =>
+    (trackId: string, disposition: Disposition, reason?: 'iff') =>
       act({
         case: 'overrideEntity',
         value: {
           entityId: trackId,
           fieldPath: DISPOSITION_PATH,
           value: create(EntitySchema, { milView: { disposition: dispositionToProto(disposition) } }),
+          reason: reason ?? '',
         },
       }),
     [act],
@@ -507,8 +508,8 @@ export default function App() {
   )
 
   const classifySelected = useCallback(
-    (disposition: Disposition) => {
-      if (selectedId) classifyTrack(selectedId, disposition)
+    (disposition: Disposition, reason?: 'iff') => {
+      if (selectedId) classifyTrack(selectedId, disposition, reason)
     },
     [selectedId, classifyTrack],
   )
@@ -723,10 +724,12 @@ export default function App() {
       // Who could go is the node's to say: ask it, and open the menu with its answer, a moment later.
       const track = tracks.find((t) => t.id === target.id)
       if (!track) return
-      const ask = (type: TaskType) =>
-        client ? client.whoCan({ taskType: TASK_TYPE.to(type), trackId: track.id }).then((all) => all.filter((c) => !c.why), () => []) : Promise.resolve([])
+      const ask = (type: TaskType) => (client ? client.whoCan({ taskType: TASK_TYPE.to(type), trackId: track.id }).catch(() => []) : Promise.resolve([]))
       void Promise.all([ask('investigate'), ask('engage')]).then(([investigate, engage]) =>
-        open(trackMenu(track, { investigate, engage }, tracks, menuActions), track.id),
+        open(
+          trackMenu(track, { investigate: investigate.filter((c) => !c.why), engage: engage.filter((c) => !c.why), engageRefused: engageRefusal(engage) }, tracks, menuActions),
+          track.id,
+        ),
       )
       return
     }

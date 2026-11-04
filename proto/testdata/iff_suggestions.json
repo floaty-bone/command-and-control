@@ -1,0 +1,19 @@
+{
+  "about": "What IFF suggests (IDENTITY_PLAN step 3), one row per case: read by node/c2-node/src/identity.rs and frontend/src/data/identity.check.ts so both sides agree. reply: the Mode 5 verdict; ageS: how old it is; disposition: the track's now; suggest: what IFF offers, or null.",
+  "rows": [
+    { "reply": "correct", "ageS": 3, "disposition": "unknown", "suggest": "assumedFriendly" },
+    { "reply": "correct", "ageS": 3, "disposition": "hostile", "suggest": "assumedFriendly" },
+    { "reply": "correct", "ageS": 3, "disposition": "suspicious", "suggest": "assumedFriendly" },
+    { "reply": "correct", "ageS": 3, "disposition": "neutral", "suggest": "assumedFriendly" },
+    { "reply": "correct", "ageS": 3, "disposition": "assumedFriendly", "suggest": null },
+    { "reply": "correct", "ageS": 3, "disposition": "friendly", "suggest": null },
+    { "reply": "correct", "ageS": 45, "disposition": "unknown", "suggest": null },
+    { "reply": "incorrect", "ageS": 3, "disposition": "unknown", "suggest": "suspicious" },
+    { "reply": "incorrect", "ageS": 3, "disposition": "friendly", "suggest": "suspicious" },
+    { "reply": "incorrect", "ageS": 3, "disposition": "suspicious", "suggest": null },
+    { "reply": "incorrect", "ageS": 3, "disposition": "hostile", "suggest": null },
+    { "reply": "none", "ageS": 3, "disposition": "unknown", "suggest": null },
+    { "reply": "none", "ageS": 3, "disposition": "hostile", "suggest": null },
+    { "reply": null, "ageS": 0, "disposition": "unknown", "suggest": null }
+  ]
+}

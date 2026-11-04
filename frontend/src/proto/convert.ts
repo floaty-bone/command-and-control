@@ -507,7 +507,7 @@ export function trackToEntity(t: Track, now: number): Entity {
       ? {
           overrides: Object.entries(t.decisions).map(([k, d]) => ({
             fieldPath: DECISION_PATH[k as Decision],
-            provenance: { sourceNodeId: d.by, sourceUpdateTime: toHlc(d.at, d.by) },
+            provenance: { sourceNodeId: d.by, sourceUpdateTime: toHlc(d.at, d.by), derivedFrom: d.from ? [d.from] : [] },
           })),
         }
       : undefined,
@@ -520,7 +520,13 @@ export function entityToTrack(e: Entity): Track {
   const decisions: Track['decisions'] = {}
   for (const [k, path] of Object.entries(DECISION_PATH)) {
     const o = e.overrides?.overrides.find((x) => x.fieldPath === path)
-    if (o) decisions[k as Decision] = { by: deciderOf(o.provenance), at: fromHlc(o.provenance?.sourceUpdateTime) }
+    if (o)
+      decisions[k as Decision] = {
+        by: deciderOf(o.provenance),
+        at: fromHlc(o.provenance?.sourceUpdateTime),
+        // Applied from IFF's suggestion (IDENTITY_PLAN step 3).
+        ...(o.provenance?.derivedFrom.includes('iff') ? { from: 'iff' as const } : {}),
+      }
   }
   return {
     id: e.entityId,

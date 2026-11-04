@@ -1,4 +1,5 @@
 import Identity from './Identity'
+import { friendlyReply, suggestionOf } from '../data/identity'
 import { useState } from 'react'
 import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
@@ -22,7 +23,8 @@ interface Props {
   time: number
   /** How far back its trail on the map reaches, "Unavailable" with no gateway; null until known. */
   trail: string | null
-  onClassify: (disposition: Disposition) => void
+  /** `iff` when applied from what IFF suggests, so the record says so. */
+  onClassify: (disposition: Disposition, reason?: 'iff') => void
   onFlag: (flag: TrackFlag, on: boolean) => void
   /** Say how far it reaches, in metres; 0 clears it. */
   onThreatRange: (metres: number) => void
@@ -53,6 +55,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
     { type: 'investigate' as const, label: 'Investigate', capable: capable.investigate },
     { type: 'engage' as const, label: 'Engage', capable: capable.engage },
   ].filter((s) => s.capable.length)
+  const iffSuggests = suggestionOf(t, time)
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
   const uncertain = uncertaintyAt(t, time)
 
@@ -95,6 +98,14 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
             ))}
           </span>
         </Prop>
+        {/* What the track's IFF reply points to, when that is not what it is called: one quiet line, applied in
+            one click and recorded as the operator's decision (IDENTITY_PLAN step 3). */}
+        {iffSuggests && (
+          <Prop label="IFF suggests">
+            {DISPOSITION_LABEL[iffSuggests]}
+            <RowButton onClick={() => onClassify(iffSuggests, 'iff')}>Apply</RowButton>
+          </Prop>
+        )}
         {/* Who decided it and when, Lattice-override style. Sensing never classifies, so it was an
             operator, or it hasn't happened. */}
         <Prop label="Classified" tone={t.decisions.disposition ? undefined : 'quiet'}>
@@ -200,6 +211,14 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
           ))}
         </Section>
       ))}
+      {/* A friend's reply refuses Engage outright, whatever the track is called: say so where Engage would be. */}
+      {!capable.engage.length && t.disposition !== 'friendly' && t.disposition !== 'assumedFriendly' && friendlyReply(t.transponder, time) && (
+        <Section title="Engage">
+          <Prop label="Refused" tone="warn">
+            IFF: friend
+          </Prop>
+        </Section>
+      )}
     </aside>
   )
 }
