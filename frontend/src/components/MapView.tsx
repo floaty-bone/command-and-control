@@ -154,7 +154,7 @@ interface Props {
   /** Every item of the outside layers the operator has ticked (DATA_SOURCES_PLAN.md); none by default. */
   layerItems?: LayerItem[]
   /** The weather drawn (WEATHER_PLAN.md step 2), without where it goes among the imagery; null for none. */
-  weather?: Omit<WeatherShown, 'insertAt' | 'ground'> | null
+  weather?: Omit<WeatherShown, 'ground'> | null
   /** The view to fetch weather over, as the camera stops while weather is drawn; empty when it no longer is. */
   onWeatherView?: (boxes: Box[]) => void
   /** The weather frame now drawn, once its tiles are in; null when none. */
@@ -2107,7 +2107,7 @@ export default function MapView({
       regions: PREFETCH_REGIONS,
     })
 
-    // The weather's drape goes back above the new base imagery.
+    // The weather is drawn again by the new style's ground, or over its imagery.
     weatherRef.current?.restack()
     scene.requestRender()
     return () => {
@@ -2138,7 +2138,7 @@ export default function MapView({
     w.onView = onWeatherView ?? null
     w.onFrame = onWeatherFrame ?? null
     const ground = mapStyle === 'terrain' ? groundRef.current : null
-    w.set(weather ? { ...weather, insertAt: 1, ground } : { run: null, timeMs: 0, levelM: 0, field: null, wind: false, limitMs: null, insertAt: 0, ground: null })
+    w.set(weather ? { ...weather, ground } : { run: null, timeMs: 0, levelM: 0, field: null, wind: false, limitMs: null, ground: null })
   })
   // The ticked outside layers, and which of their items is selected.
   useEffect(() => {

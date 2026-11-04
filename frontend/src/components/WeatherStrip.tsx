@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import Select from './Select'
-import { fieldById, legendText, LEVELS } from '../map/weather/wxFields'
+import { fieldById, LEVELS } from '../map/weather/wxFields'
 import type { WeatherSettings } from '../lib/useWeather'
 import './WeatherStrip.css'
 
@@ -128,12 +128,14 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
             {def.label}
             {def.derived ? ' · derived' : ''}
           </span>
-          <span className="wx-legend__bar" style={{ background: gradient(def) }} />
-          <span className="wx-legend__values">
-            {def.legend.map((v) => (
-              <span key={v}>{legendText(v)}</span>
-            ))}
-          </span>
+          {def.names.map((name, k) =>
+            name ? (
+              <span key={name} className="wx-legend__class">
+                <span className="wx-legend__swatch" style={{ background: rgba(def.fills[k]), borderColor: rgba([...(def.edgeColor ?? [236, 236, 240]), Math.round(def.edge * 255)]) }} />
+                {name}
+              </span>
+            ) : null,
+          )}
           <span className="wx-legend__unit">{def.unit}</span>
         </div>
       )}
@@ -141,15 +143,5 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
   )
 }
 
-/** The field's colours across its legend: its first value to its second over the bar's first half, the second to the
- * third over the rest, so the three values sit at its ends and middle. Never quite clear, so the bar still reads. */
-function gradient(def: NonNullable<ReturnType<typeof fieldById>>): string {
-  const [lo, mid, hi] = def.legend
-  const stops: string[] = []
-  for (let k = 0; k <= 12; k++) {
-    const v = k <= 6 ? lo + ((mid - lo) * k) / 6 : mid + ((hi - mid) * (k - 6)) / 6
-    const [r, g, b, a] = def.color(v)
-    stops.push(`rgba(${r}, ${g}, ${b}, ${Math.max(0.1, a / 255).toFixed(2)}) ${((k / 12) * 100).toFixed(0)}%`)
-  }
-  return `linear-gradient(to right, ${stops.join(', ')})`
-}
+/** A class's fill as CSS, never quite clear so a light one still shows on the strip. */
+const rgba = ([r, g, b, a]: number[]) => `rgba(${r}, ${g}, ${b}, ${Math.max(0.12, a / 255).toFixed(2)})`

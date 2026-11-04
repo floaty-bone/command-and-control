@@ -94,7 +94,7 @@
   background: var(--accent);
 }
 
-/* The field's scale: its name, a 120px bar and three values under it. */
+/* The field's classes: its name, then a swatch and name for each class drawn. */
 .wx-legend {
   flex: none;
   display: flex;
@@ -107,17 +107,18 @@
 .wx-legend__name {
   color: var(--text-value);
 }
-.wx-legend__bar {
-  width: 120px;
-  height: 4px;
-  border-radius: 1px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
-}
-/* The values sit beside the bar rather than under it: the strip is one line. */
-.wx-legend__values {
+/* One swatch per class, its fill and its edge as the map draws them, then its name. */
+.wx-legend__class {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
   font-variant-numeric: tabular-nums;
+}
+.wx-legend__swatch {
+  width: 10px;
+  height: 8px;
+  border: 1px solid;
+  border-radius: 1px;
 }
 .wx-legend__unit {
   color: var(--text-tertiary);

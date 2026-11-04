@@ -149,18 +149,37 @@ export class WxFrame {
    */
   value(name: string, lat: number, lon: number, altM: number): number {
     const lon1 = wrap(lon)
-    const sq = this.fineBySquare.get(key(Math.floor((lat + 90) / SQUARE) * SQUARE - 90, Math.floor((lon1 + 180) / SQUARE) * SQUARE - 180))
-    if (sq && this.fine) {
-      const v = blend(sq[0], sq[1], this.fine.frac, name, lat, lon1, altM)
-      if (!Number.isNaN(v)) return v
-    }
+    const s0 = Math.floor((lat + 90) / SQUARE) * SQUARE - 90
+    const w0 = Math.floor((lon1 + 180) / SQUARE) * SQUARE - 180
+    const sq = this.fineBySquare.get(key(s0, w0))
+    const fine = sq && this.fine ? blend(sq[0], sq[1], this.fine.frac, name, lat, lon1, altM) : NaN
+    if (Number.isNaN(fine)) return this.worldValue(name, lat, lon1, altM)
+    // Over the last degree before the fine grid ends, it hands over to the world grid gradually, so the two
+    // models' resolutions don't meet in a straight line.
+    let d = FEATHER
+    if (!this.fineBySquare.has(key(s0 - SQUARE, w0))) d = Math.min(d, lat - s0)
+    if (!this.fineBySquare.has(key(s0 + SQUARE, w0))) d = Math.min(d, s0 + SQUARE - lat)
+    if (!this.fineBySquare.has(key(s0, wrap(w0 - SQUARE)))) d = Math.min(d, lon1 - w0)
+    if (!this.fineBySquare.has(key(s0, wrap(w0 + SQUARE)))) d = Math.min(d, w0 + SQUARE - lon1)
+    if (d >= FEATHER) return fine
+    const world = this.worldValue(name, lat, lon1, altM)
+    if (Number.isNaN(world)) return fine
+    const t = d / FEATHER
+    const k = t * t * (3 - 2 * t)
+    return world + (fine - world) * k
+  }
+
+  private worldValue(name: string, lat: number, lon: number, altM: number): number {
     const w = this.world
     if (!w) return NaN
-    const a = w.a.find((x) => covers(x.tile, lat, lon1))
-    const b = w.b.find((x) => covers(x.tile, lat, lon1))
-    return blend(a, b, w.frac, name, lat, lon1, altM)
+    const a = w.a.find((x) => covers(x.tile, lat, lon))
+    const b = w.b.find((x) => covers(x.tile, lat, lon))
+    return blend(a, b, w.frac, name, lat, lon, altM)
   }
 }
+
+/** Degrees over which the fine grid hands over to the world grid at its edge. */
+const FEATHER = 1
 
 function hoursOf(r: WeatherTileRef): number[] {
   const out: number[] = []

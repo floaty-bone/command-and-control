@@ -1,14 +1,16 @@
-import { Cartesian2, Cartesian3, Cartesian4, Cartographic, ImageryLayer, Math as CesiumMath, Rectangle, SceneTransforms, SingleTileImageryProvider, type Material, type Viewer } from 'cesium'
+import { Cartesian2, Cartesian3, Cartesian4, Cartographic, Color, Math as CesiumMath, SceneTransforms, type Material, type Viewer } from 'cesium'
 import type { WeatherRun } from '../../data/sources'
 import { WxFrame } from './wxData'
-import { fieldById, windAt, type FieldId, type Rgba } from './wxFields'
+import { fieldById, scaled, windAt, type FieldDef, type FieldId } from './wxFields'
+import { weatherMaterial } from './wxShader'
 
 /**
- * The weather on the map (WEATHER_PLAN.md step 2). A field is drawn as a translucent picture of the grid draped
- * over the terrain: one for the world grid, one for the fine grid where it is held, each pixel a grid point and
- * smoothed between them by the GPU. Wind is thousands of thin fading streaks moving with the wind across the
- * screen, as earth.nullschool draws it: when the camera stops, the wind under each 8-pixel cell is turned into a
- * velocity on screen, and the streaks follow it until the camera moves again. Nothing runs while nothing is ticked.
+ * The weather on the map (WEATHER_PLAN.md step 2). A field is drawn by the globe's shader (`wxShader.ts`) from two
+ * pictures of its values: the world grid's, and the fine grid's over the box it holds. The shader sorts every
+ * screen pixel into the field's classes with a hairline at each edge, so the drawing is crisp at every zoom. Wind
+ * is thousands of thin streaks moving with the wind across the screen, as earth.nullschool draws it: when the
+ * camera stops, the wind under each 8-pixel cell is turned into a velocity on screen, and the streaks follow it
+ * until the camera moves again. Nothing runs while nothing is ticked.
  */
 
 export interface WeatherShown {
@@ -20,11 +22,9 @@ export interface WeatherShown {
   wind: boolean
   /** The selected asset's wind limit, m/s: wind past it is drawn in the warning colour. */
   limitMs: number | null
-  /** Where among the imagery layers the drape goes: above the base imagery, below the place names. */
-  insertAt: number
   /**
-   * The terrain style's ground material, which draws the drape itself (it replaces any imagery under it); null
-   * in a style without one, where the drape is imagery.
+   * The terrain style's ground material, which draws the weather with the ground; null in a style without one,
+   * where the weather is a translucent material of its own over the imagery.
    */
   ground: Material | null
 }
@@ -45,8 +45,8 @@ const PX_PER_MS = 0.15
 /** Streaks per square pixel, and at most. */
 const DENSITY = 1 / 300
 const MAX_STREAKS = 8000
-/** Grid point spacing of the pictures, degrees. */
-const WORLD_RES = 1
+/** The pictures' pixel spacing, degrees: finer than the grids, so the GPU's smoothing follows their own. */
+const WORLD_RES = 0.5
 const FINE_RES = 0.05
 const MAX_PX = 2048
 /** Widest view sent to the node as one to fetch the fine grid over; wider, the world grid serves. */
@@ -55,16 +55,20 @@ const VIEW_MAX_DEG = 30
 const NEUTRAL = [214, 214, 220]
 const WARNING = [255, 69, 58]
 
+const color = ([r, g, b, a]: number[]) => new Color(r / 255, g / 255, b / 255, a / 255)
+
 export class WeatherLayer {
   private viewer: Viewer
   private canvas: HTMLCanvasElement
   private shown: WeatherShown | null = null
   private frame: WxFrame | null = null
   private generation = 0
-  private layers: ImageryLayer[] = []
   private drapeKey = ''
   /** The run and time the frame was read for, by what the run holds: a source republished unchanged is the same. */
   private runKey = ''
+  /** The materials the weather is drawn by now, and the one this layer puts over imagery. */
+  private drawing = new Set<Material>()
+  private overlay: Material | null = null
   private field: { vx: Float32Array; vy: Float32Array; speed: Float32Array; cols: number; rows: number } | null = null
   /** Each streak's last `TAIL` places, newest at `head`, and its age and life in frames. */
   private streaks: { x: Float32Array; y: Float32Array; age: Int16Array; life: Int16Array; sp: Float32Array; head: number } | null = null
@@ -130,20 +134,20 @@ export class WeatherLayer {
         this.redraw(true)
       })
     } else {
-      const drape = before?.levelM !== shown.levelM || before?.field !== shown.field || before?.insertAt !== shown.insertAt
+      const drape = before?.levelM !== shown.levelM || before?.field !== shown.field || before?.ground !== shown.ground
       const wind = before?.levelM !== shown.levelM || before?.wind !== shown.wind
       if (drape || wind) this.redraw(drape, wind)
     }
     if (!wasActive) this.sendView()
   }
 
-  /** The base imagery was swapped (a new map style): the drape is put back above it. */
+  /** The map's style was swapped (its ground material with it): the weather is drawn again by the new one. */
   restack() {
     this.drapeKey = ''
     this.redraw(true, false)
   }
 
-  /** Draws the drape again, and the wind's field on screen, as asked. */
+  /** Draws the field again, and the wind's field on screen, as asked. */
   private redraw(drape: boolean, wind = true) {
     const s = this.shown
     if (!s) return
@@ -154,16 +158,13 @@ export class WeatherLayer {
     } else this.stopWind()
   }
 
-  // ---- The field, draped ----
-
-  private grounds = new Set<Material>()
+  // ---- The field ----
 
   private removeDrape() {
-    const il = this.viewer.imageryLayers
-    for (const l of this.layers) if (il.contains(l)) il.remove(l, true)
-    this.layers = []
-    for (const g of this.grounds) g.uniforms.wxOn = 0
-    this.grounds.clear()
+    for (const m of this.drawing) m.uniforms.wxOn = 0
+    this.drawing.clear()
+    const globe = this.viewer.scene.globe
+    if (this.overlay && globe.material === this.overlay) globe.material = undefined as unknown as Material
     this.drapeKey = ''
     this.viewer.scene.requestRender()
   }
@@ -176,35 +177,33 @@ export class WeatherLayer {
       this.removeDrape()
       return
     }
-    const key = `${f.model}|${f.runMs}|${f.timeMs}|${s.levelM}|${def.id}|${s.insertAt}|${s.ground ? 'ground' : 'imagery'}`
-    if (key === this.drapeKey && this.layers.every((l) => this.viewer.imageryLayers.contains(l))) return
-    // The fine grid's box, whole: its squares, and the world grid between them. The ground's shader draws it alone
-    // inside its box and the world's picture outside; as imagery, the world's is left clear inside the box.
+    const key = `${f.model}|${f.runMs}|${f.timeMs}|${s.levelM}|${def.id}|${s.ground ? 'ground' : 'overlay'}`
+    if (key === this.drapeKey) return
+    // The fine grid's box, whole: its squares, and the world grid between them. The shader draws it alone inside
+    // its box and the world's picture outside.
     const b = f.fineBox
-    const inBox = (lat: number, lon: number) => !!b && lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3]
-    const world = picture(-90, -180, 90, 180, WORLD_RES, (lat, lon) => (!s.ground && inBox(lat, lon) ? null : def.color(def.value(f, lat, lon, s.levelM))))
-    const fine = b ? picture(b[0], b[1], b[2], b[3], FINE_RES, (lat, lon) => def.color(def.value(f, lat, lon, s.levelM))) : null
+    const at = (lat: number, lon: number) => def.value(f, lat, lon, s.levelM)
+    const world = picture(def, -90, -180, 90, 180, WORLD_RES, at)
+    const fine = b ? picture(def, b[0], b[1], b[2], b[3], FINE_RES, at) : null
     this.removeDrape()
-    if (s.ground) {
-      const u = s.ground.uniforms
-      u.wxWorld = world?.canvas ?? blank()
-      u.wxFine = fine?.canvas ?? blank()
-      u.wxFineRect = fine && b ? new Cartesian4(CesiumMath.toRadians(b[1]), CesiumMath.toRadians(b[0]), CesiumMath.toRadians(b[3]), CesiumMath.toRadians(b[2])) : new Cartesian4(0, 0, 0, 0)
-      u.wxOn = 1
-      this.grounds.add(s.ground)
-      this.drapeKey = key
-      this.viewer.scene.requestRender()
-      return
+    let target = s.ground
+    if (!target) {
+      this.overlay ??= weatherMaterial()
+      target = this.overlay
+      this.viewer.scene.globe.material = target
     }
-    const pictures = [world, fine].filter((x): x is NonNullable<typeof x> => !!x)
-    const il = this.viewer.imageryLayers
-    let at = Math.min(s.insertAt, il.length)
-    for (const p of pictures) {
-      const provider = new SingleTileImageryProvider({ url: p.canvas.toDataURL(), rectangle: p.rect, tileWidth: p.canvas.width, tileHeight: p.canvas.height })
-      const layer = new ImageryLayer(provider, {})
-      il.add(layer, at++)
-      this.layers.push(layer)
-    }
+    const u = target.uniforms
+    u.wxWorld = world ?? blank()
+    u.wxFine = fine ?? blank()
+    u.wxFineRect = fine && b ? new Cartesian4(CesiumMath.toRadians(b[1]), CesiumMath.toRadians(b[0]), CesiumMath.toRadians(b[3]), CesiumMath.toRadians(b[2])) : new Cartesian4(0, 0, 0, 0)
+    const stops = def.stops.map((v) => scaled(def, v))
+    u.wxStops = new Cartesian4(stops[0] ?? 2, stops[1] ?? 2, stops[2] ?? 2, stops[3] ?? 2)
+    for (let k = 0; k < 5; k++) u[`wxC${k}`] = color(def.fills[Math.min(k, def.fills.length - 1)])
+    const iso = def.iso ? def.iso / (def.scale.hi - def.scale.lo) : 0
+    u.wxLines = new Cartesian4(iso, def.iso ? 0.22 : 0, def.edge, 0)
+    u.wxLineColor = color([...(def.edgeColor ?? [236, 236, 240]), 255])
+    u.wxOn = 1
+    this.drawing.add(target)
     this.drapeKey = key
     this.viewer.scene.requestRender()
   }
@@ -437,10 +436,10 @@ function blank(): HTMLCanvasElement {
 }
 
 /**
- * A picture of the grid over a box: one pixel per grid point at `res` degrees, north row first, coloured by
- * `color` (null leaves it clear). Null when nothing in it is coloured.
+ * A picture of a field's values over a box: one pixel every `res` degrees, north row first; red the value on the
+ * field's 0–1 scale, alpha whether there is one. Null when there is none in it.
  */
-function picture(s: number, w: number, n: number, e: number, res: number, color: (lat: number, lon: number) => Rgba | null): { canvas: HTMLCanvasElement; rect: Rectangle } | null {
+function picture(def: FieldDef, s: number, w: number, n: number, e: number, res: number, value: (lat: number, lon: number) => number): HTMLCanvasElement | null {
   let width = Math.round((e - w) / res)
   let height = Math.round((n - s) / res)
   const scale = Math.max(1, width / MAX_PX, height / MAX_PX)
@@ -458,17 +457,18 @@ function picture(s: number, w: number, n: number, e: number, res: number, color:
   for (let i = 0; i < height; i++) {
     const lat = n - (i + 0.5) * dy
     for (let j = 0; j < width; j++) {
-      const c = color(lat, w + (j + 0.5) * dx)
-      if (!c || c[3] === 0) continue
+      const v = value(lat, w + (j + 0.5) * dx)
+      if (Number.isNaN(v)) continue
       const o = (i * width + j) * 4
-      img.data[o] = c[0]
-      img.data[o + 1] = c[1]
-      img.data[o + 2] = c[2]
-      img.data[o + 3] = c[3]
+      const q = Math.round(scaled(def, v) * 255)
+      img.data[o] = q
+      img.data[o + 1] = q
+      img.data[o + 2] = q
+      img.data[o + 3] = 255
       any = true
     }
   }
   if (!any) return null
   ctx.putImageData(img, 0, 0)
-  return { canvas, rect: Rectangle.fromDegrees(w, s, e, n) }
+  return canvas
 }

@@ -299,6 +299,18 @@ marked on the level nearest it, and wind past its type's limit (`weather.windMs`
   pictures the gateway must pass through to the browser (decision 5), the work of a tile relay over the mesh, not
   of drawing the grids.
 
+**Revised the same day, after the user found the fields foggy, blocky and imprecise.** A field is no longer a picture
+of colours but of values: the shader smooths the values between pixels and sorts every screen pixel into the
+field's classes, as a crew reads them (cloud SCT / BKN / OVC; ceiling and visibility MVFR / IFR / LIFR; rain light /
+moderate / heavy; icing, turbulence and thunderstorms light / moderate / severe; temperature below 0 and −10 °C and
+above 25 and 35 °C, with isotherms every 5 °C; the freezing level under 1,000, 2,000 and 3,000 m, with lines every
+500 m). Each class is a flat quiet fill with a hairline where it changes, worked out per screen pixel like the
+terrain's contours, so it is crisp at every zoom. The same shader draws over the satellite style's imagery as a
+translucent globe material, so there are no imagery layers at all. The fine grid hands over to the world grid over
+its last degree, so the two never meet in a straight line. The legend is the classes' swatches. A model's cloud is
+a 25 km grid however it is drawn; the sharp cloud outlines a crew looks at are satellite pictures, which step 4
+brings.
+
 Clouds are total cover at every height, on both grids alike (cloud at a level is the sounding's, step 6). The world
 grid now carries temperature on its four levels and the derived icing, turbulence, thunderstorm risk and freezing
 level, worked out on the world box before it is cut, so a layer reads the same zoomed out as over a reach.
