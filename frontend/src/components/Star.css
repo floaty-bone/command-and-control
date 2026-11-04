@@ -1,0 +1,36 @@
+.star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  opacity: 0;
+  cursor: pointer;
+}
+.star svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.table__row:hover .star,
+.star:focus-visible {
+  opacity: 1;
+}
+.star:hover {
+  color: var(--text-secondary);
+}
+.star--on {
+  opacity: 1;
+  color: var(--accent);
+}
+.star--on svg {
+  fill: currentColor;
+}
+.star--on:hover {
+  color: var(--accent-hover);
+}

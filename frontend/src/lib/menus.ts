@@ -11,6 +11,7 @@ import { teamOf, type Team } from '../data/teams'
 import { teamCatalog, type TeamOrder } from '../data/teamOrders'
 import { distanceText, FLAG_LABEL, mergeCandidates, TRACK_FLAGS, type Track, type TrackFlag } from '../data/tracks'
 import { ZONE_KIND_LABEL, type Zone, type ZoneKind } from '../data/zones'
+import { emergencyOf, type FlagDecision, type Flags, type Transponder } from '../data/identity'
 
 /** What a right-click can set going. App owns the state; the menus only name the call. */
 export interface MenuActions {
@@ -19,6 +20,8 @@ export interface MenuActions {
   stop: (assetId: string) => void
   classify: (trackId: string, disposition: Disposition) => void
   flag: (trackId: string, flag: TrackFlag, on: boolean) => void
+  /** Stars, declares an emergency on, or marks as an exercise any asset or track, or takes it back (IDENTITY_PLAN step 4). */
+  setFlag: (id: string, flag: FlagDecision, on: boolean) => void
   /** `otherId` is the same thing as `primaryId`. */
   merge: (primaryId: string, otherId: string) => void
   /** Takes `memberId` back out of `primaryId`. */
@@ -94,9 +97,22 @@ function teamItems(asset: Asset, teams: Team[], a: MenuActions): MenuItem[] {
   ]
 }
 
+/**
+ * Who it is, as an operator marks it (IDENTITY_PLAN step 4): a star, an emergency called in by voice, an exercise.
+ * Each says what it does, and takes itself back once set.
+ */
+function identityItems(x: { id: string; flags?: Flags; transponder?: Transponder; decisions?: { emergency?: unknown } }, a: MenuActions): MenuItem[] {
+  const emergency = !!emergencyOf(x)
+  return [
+    { label: x.flags?.starred ? 'Unstar' : 'Star', meta: 'S', onSelect: () => a.setFlag(x.id, 'starred', !x.flags?.starred) },
+    { label: emergency ? 'End Emergency' : 'Declare Emergency', onSelect: () => a.setFlag(x.id, 'emergency', !emergency) },
+    { label: x.flags?.exercise ? 'Not an Exercise' : 'Mark as Exercise', onSelect: () => a.setFlag(x.id, 'exercise', !x.flags?.exercise) },
+  ]
+}
+
 export function assetMenu(asset: Asset, task: Task | null, teams: Team[], a: MenuActions): MenuItem[] {
-  // Nothing to order, so no menu: a heading over an empty list would offer what isn't there.
-  if (!catalogFor(asset).length) return []
+  // Nothing to order: only who it is.
+  if (!catalogFor(asset).length) return identityItems(asset, a)
   const ap = asset.autopilot
   // What its flight controller does if the link is lost, for one that is hearing its node.
   const ifLost: MenuItem[] =
@@ -117,7 +133,7 @@ export function assetMenu(asset: Asset, task: Task | null, teams: Team[], a: Men
   // Flying its contingency, it takes no orders until resumed: that is the one thing to offer.
   if (ap?.contingency) {
     const resume: MenuItem[] = ap.connected ? [{ label: 'Resume', onSelect: () => a.resume(asset.id) }] : []
-    return [{ heading: 'Link was lost' }, ...resume, ...ifLost, ...teamItems(asset, teams, a)]
+    return [{ heading: 'Link was lost' }, ...resume, ...ifLost, ...teamItems(asset, teams, a), { separator: true }, ...identityItems(asset, a)]
   }
   const items: MenuItem[] = [
     { heading: task ? 'Retask' : 'New Task' },
@@ -131,7 +147,7 @@ export function assetMenu(asset: Asset, task: Task | null, teams: Team[], a: Men
   if (task && !task.cancelRequested) {
     items.push({ separator: true }, { label: `Stop ${TASK_DEFS[task.spec.type].label}`, onSelect: () => a.stop(asset.id) })
   }
-  return [...items, ...ifLost, ...teamItems(asset, teams, a)]
+  return [...items, ...ifLost, ...teamItems(asset, teams, a), { separator: true }, ...identityItems(asset, a)]
 }
 
 /** A team's orders, split between its members, then its own settings. */
@@ -190,6 +206,7 @@ export function trackMenu(track: Track, capable: TrackCapable, tracks: Track[], 
       checked: track[f],
       onSelect: () => a.flag(track.id, f, !track[f]),
     })),
+    ...identityItems(track, a),
   ]
   const nearby = mergeCandidates(track, tracks)
   if (nearby.length)

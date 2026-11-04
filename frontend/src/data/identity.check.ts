@@ -1,4 +1,4 @@
-import { icao, identityWords, isSquawk, nthSquawk, ownTransponder, squawk, suggestionOf, type IffReply } from './identity'
+import { emergencyOf, emergencyText, icao, identityWords, isSquawk, nthSquawk, ownTransponder, squawk, suggestionOf, type IffReply } from './identity'
 import type { Disposition } from './disposition'
 import table from '../../../proto/testdata/iff_suggestions.json'
 import { INITIAL_ASSETS } from '../vehicles/fleet'
@@ -38,7 +38,7 @@ eq('ownTransponder has no reply', t.mode5?.reply, undefined)
 eq(
   'identityWords',
   identityWords({ transponder: { mode3: 7700, modeS: { address: 0xa1b2c3, flightId: 'CNM482' } }, altIds: [{ type: 'serial', id: 'C2-X-001' }] }),
-  ['squawk', '7700', 'a1b2c3', 'cnm482', 'c2-x-001'],
+  ['emergency', 'squawk', '7700', 'a1b2c3', 'cnm482', 'c2-x-001'],
 )
 eq('identityWords of nothing', identityWords({}), [])
 
@@ -57,6 +57,19 @@ eq('by code', found(squawk(a.transponder!.mode3!)), [a.id])
 eq('by squawk and code', found(`squawk ${squawk(a.transponder!.mode3!)}`), [a.id])
 eq('by Mode S address', found(icao(a.transponder!.modeS!.address).toLowerCase()), [a.id])
 eq('by serial, any case', found(a.altIds![0].id.toLowerCase()), [a.id])
+
+// Emergencies: a squawk, however old, or a flag; an operator's word, either way, stands.
+const asked = { at: 0, by: 'a1' }
+eq('7700 is an emergency', emergencyOf({ transponder: { mode3: 7700, asked } }), { code: 7700, declared: false })
+eq('7600 too', emergencyText(emergencyOf({ transponder: { mode3: 7600, asked } })!), 'Emergency · 7600')
+eq('7000 is not', emergencyOf({ transponder: { mode3: 7000, asked } }), null)
+eq('ended by an operator', emergencyOf({ transponder: { mode3: 7700, asked }, flags: {}, decisions: { emergency: {} } }), null)
+eq('declared by one', emergencyOf({ flags: { emergency: true }, decisions: { emergency: {} } }), { declared: true })
+eq('flagged by its publisher', emergencyOf({ flags: { emergency: true } }), { declared: false })
+
+// `starred` lists only what is starred.
+const starred = { ...INITIAL_ASSETS[0], flags: { starred: true } }
+eq('starred finds the starred', [starred, ...INITIAL_ASSETS.slice(1)].filter((x) => assetMatches(x, ['starred'], [])).map((x) => x.id), [starred.id])
 
 // What IFF suggests: the table the node's identity.rs checks too.
 for (const row of table.rows) {

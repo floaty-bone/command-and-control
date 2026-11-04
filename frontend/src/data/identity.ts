@@ -37,6 +37,40 @@ export const ALT_ID_LABEL: Record<AltIdType, string> = {
   link16: 'Link 16',
 }
 
+/** The flags an operator sets on anything (IDENTITY_PLAN step 4), each its own override. */
+export type FlagDecision = 'starred' | 'exercise' | 'emergency'
+export const FLAG_DECISIONS: FlagDecision[] = ['starred', 'exercise', 'emergency']
+export const FLAG_PATH: Record<FlagDecision, string> = {
+  starred: 'indicators.starred',
+  exercise: 'indicators.exercise',
+  emergency: 'indicators.emergency',
+}
+
+/** What each emergency Mode 3/A code means. */
+export const SQUAWK_MEANING: Record<number, string> = { 7500: 'unlawful interference', 7600: 'radio failure', 7700: 'emergency' }
+
+/** An emergency, and where it comes from: the code it squawks, or an operator's declaration. */
+export interface Emergency {
+  code?: number
+  declared: boolean
+}
+
+/**
+ * Whether it is in an emergency (IDENTITY_PLAN step 4). An operator's word on it, either way, stands; else the
+ * publisher's flag, or an emergency squawk in what was last heard, however old. The node's `identity.rs` keeps the
+ * same rule.
+ */
+export function emergencyOf(x: { transponder?: Transponder; flags?: Flags; decisions?: { emergency?: unknown } }): Emergency | null {
+  const mode3 = x.transponder?.mode3
+  const code = mode3 !== undefined && SQUAWK_MEANING[mode3] ? mode3 : undefined
+  if (x.decisions?.emergency) return x.flags?.emergency ? { code, declared: true } : null
+  if (x.flags?.emergency) return { code, declared: false }
+  return code !== undefined ? { code, declared: false } : null
+}
+
+/** As a cell says it: `Emergency · 7700`, or `Emergency`. */
+export const emergencyText = (e: Emergency) => (e.code !== undefined ? `Emergency · ${squawk(e.code)}` : 'Emergency')
+
 /** Lattice's indicators, the four an operator works with. */
 export interface Flags {
   simulated?: boolean
@@ -120,10 +154,14 @@ export function suggestionOf(t: { transponder?: Transponder; disposition: Dispos
 export const mismatch = (t: { transponder?: Transponder; disposition: Disposition }, time: number) =>
   (t.disposition === 'hostile' || t.disposition === 'suspicious') && friendlyReply(t.transponder, time)
 
-/** Every word a search for it should find it by: its codes and its other names, lower case. */
-export function identityWords(e: { transponder?: Transponder; altIds?: AltId[] }): string[] {
+/** Every word a search for it should find it by: its codes, its other names and its flags, lower case. */
+export function identityWords(e: { transponder?: Transponder; altIds?: AltId[]; flags?: Flags; decisions?: { emergency?: unknown } }): string[] {
   const t = e.transponder
   return [
+    // `starred` lists only what is starred; so do `exercise` and `emergency`.
+    ...(e.flags?.starred ? ['starred'] : []),
+    ...(e.flags?.exercise ? ['exercise'] : []),
+    ...(emergencyOf(e) ? ['emergency'] : []),
     // `squawk 4521` finds it as well as `4521`.
     ...(t?.mode3 !== undefined ? ['squawk', squawk(t.mode3)] : []),
     ...(t?.modeS ? [icao(t.modeS.address), t.modeS.flightId ?? ''] : []),

@@ -2329,6 +2329,9 @@ impl State {
                     events.extend(self.fire_rules(&id));
                     events.extend(self.judge_identity(&id));
                 }
+                if matches!(template, Some(Template::Track | Template::Asset)) {
+                    events.extend(self.judge_emergency(&id));
+                }
                 Ok(Outcome::new(id, events))
             }
             Request::SendSetpoint(s) => {
@@ -2401,6 +2404,7 @@ impl State {
                 let mut events = vec![Event::Entity(change)];
                 // Gone, it no longer answers anything.
                 events.extend(self.judge_identity(&d.entity_id));
+                events.extend(self.judge_emergency(&d.entity_id));
                 events.extend(stranded);
                 Ok(Outcome::new(d.entity_id, events))
             }
@@ -2951,6 +2955,47 @@ impl State {
                 }
             }
             (false, Some(mut a), _) => {
+                a.cleared_time = Some(tasks::timestamp(now));
+                a
+            }
+            _ => return Vec::new(),
+        };
+        let (alert, created) = self.alerts.publish(alert);
+        self.outbound.push(PeerBody::Alert(alert.clone()));
+        vec![Event::Alert { alert, created }]
+    }
+
+    /// An emergency, by squawk or declared (IDENTITY_PLAN step 4): a warning for as long as it lasts, saying what it
+    /// is ("squawking 7700: emergency"), its detail kept up to date. Judged where the entity is published.
+    fn judge_emergency(&mut self, id: &str) -> Vec<Event> {
+        let now = Node::now_ms();
+        let entity = self.store.get(id);
+        let emergency = entity.as_ref().and_then(crate::identity::emergency);
+        let active = self.alerts.all().into_iter().find(|a| {
+            a.subject_id == id
+                && a.alert_id.starts_with(EMERGENCY_ALERT)
+                && a.cleared_time.is_none()
+        });
+        let alert = match (emergency, active, entity) {
+            (Some(em), None, Some(e)) => Alert {
+                alert_id: format!("{EMERGENCY_ALERT}{id}-{now}"),
+                level: crate::pb::AlertLevel::Warning as i32,
+                subject_id: id.to_string(),
+                subject_name: e
+                    .aliases
+                    .as_ref()
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default(),
+                rule: "Emergency".into(),
+                detail: em.detail(),
+                raised_time: Some(tasks::timestamp(now)),
+                ..Default::default()
+            },
+            (Some(em), Some(mut a), _) if a.detail != em.detail() => {
+                a.detail = em.detail();
+                a
+            }
+            (None, Some(mut a), _) => {
                 a.cleared_time = Some(tasks::timestamp(now));
                 a
             }
@@ -3672,6 +3717,8 @@ const RULES_FIRED: &str = "rules.fired";
 /// The alert a rule raises when no asset could go for a track: one per rule and track.
 /// What a friendly-IFF alert's id starts with: then the track's id and when it was raised.
 const IFF_ALERT: &str = "iff-";
+/// What an emergency alert's id starts with: then the entity's id and when it was raised.
+const EMERGENCY_ALERT: &str = "emg-";
 
 fn stranded_id(rule_id: &str, track_id: &str) -> String {
     format!("rule:{rule_id}:{track_id}")

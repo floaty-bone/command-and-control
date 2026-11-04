@@ -273,6 +273,11 @@
   color: var(--orange);
   white-space: normal;
 }
+.prop__value--alarm {
+  /* A warning alert's colour: someone may need help now. */
+  color: var(--warning);
+  white-space: normal;
+}
 .prop__value--quiet {
   color: var(--text-tertiary);
 }

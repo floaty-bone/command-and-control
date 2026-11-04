@@ -70,6 +70,72 @@ pub fn mismatch(e: &Entity, now_ms: i64) -> bool {
     ) && friendly_reply(e, now_ms)
 }
 
+/// What an emergency Mode 3/A code means, for one of the three.
+pub fn squawk_meaning(code: u32) -> Option<&'static str> {
+    match code {
+        7500 => Some("unlawful interference"),
+        7600 => Some("radio failure"),
+        7700 => Some("emergency"),
+        _ => None,
+    }
+}
+
+/// An emergency, and where it comes from: a squawk heard, or a flag a publisher or an operator set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Emergency {
+    /// The emergency code it squawks, if that is what says so.
+    pub code: Option<u32>,
+    /// An operator declared it, rather than the thing itself saying so.
+    pub declared: bool,
+}
+
+impl Emergency {
+    /// As an alert says it: "squawking 7700: emergency", "emergency declared".
+    pub fn detail(&self) -> String {
+        match self.code.and_then(|c| squawk_meaning(c).map(|m| (c, m))) {
+            Some((c, m)) => format!("squawking {}: {m}", squawk(c)),
+            None if self.declared => "emergency declared".into(),
+            None => "emergency".into(),
+        }
+    }
+}
+
+/// Whether it is in an emergency (IDENTITY_PLAN step 4). An operator's word on it, either way, stands; else the
+/// publisher's flag, or an emergency squawk in what was last heard, however old (it stays an emergency until
+/// someone ends it or a newer reply shows another code).
+pub fn emergency(e: &Entity) -> Option<Emergency> {
+    let code = e
+        .transponder_codes
+        .as_ref()
+        .map(|t| t.mode3)
+        .filter(|c| squawk_meaning(*c).is_some());
+    let flagged = e.indicators.as_ref().is_some_and(|i| i.emergency);
+    let decided = e
+        .overrides
+        .as_ref()
+        .is_some_and(|o| o.overrides.iter().any(|o| o.field_path == EMERGENCY_PATH));
+    match (decided, flagged) {
+        (true, true) => Some(Emergency {
+            code,
+            declared: true,
+        }),
+        (true, false) => None,
+        (false, true) => Some(Emergency {
+            code,
+            declared: false,
+        }),
+        (false, false) => code.map(|c| Emergency {
+            code: Some(c),
+            declared: false,
+        }),
+    }
+}
+
+/// The override paths of the flags an operator sets.
+pub const EMERGENCY_PATH: &str = "indicators.emergency";
+pub const STARRED_PATH: &str = "indicators.starred";
+pub const EXERCISE_PATH: &str = "indicators.exercise";
+
 /// Four octal digits as they are read out.
 pub fn squawk(code: u32) -> String {
     format!("{code:04}")
@@ -153,6 +219,50 @@ mod tests {
             let want = row["suggest"].as_str().map(disposition);
             assert_eq!(suggestion(&e, now), want, "{row}");
         }
+    }
+
+    #[test]
+    fn an_emergency_comes_from_a_squawk_or_a_flag_and_an_operator_has_the_last_word() {
+        use crate::pb::{Indicators, Override, Overrides};
+        let now = 1_000_000;
+        let civil = track(InterrogationResponse::NoResponse, 7700, now - 400_000);
+        assert_eq!(
+            emergency(&civil).map(|e| e.detail()).as_deref(),
+            Some("squawking 7700: emergency"),
+            "stale, it still stands"
+        );
+        let radio = track(InterrogationResponse::NoResponse, 7600, now);
+        assert_eq!(
+            emergency(&radio).map(|e| e.detail()).as_deref(),
+            Some("squawking 7600: radio failure")
+        );
+        assert_eq!(
+            emergency(&track(InterrogationResponse::NoResponse, 7000, now)),
+            None
+        );
+        let decided = |on: bool, mut e: Entity| {
+            e.indicators = Some(Indicators {
+                emergency: on,
+                ..Default::default()
+            });
+            e.overrides = Some(Overrides {
+                overrides: vec![Override {
+                    field_path: EMERGENCY_PATH.into(),
+                    ..Default::default()
+                }],
+            });
+            e
+        };
+        assert_eq!(
+            emergency(&decided(false, civil.clone())),
+            None,
+            "ended by an operator"
+        );
+        let declared = decided(true, Entity::default());
+        assert_eq!(
+            emergency(&declared).map(|e| e.detail()).as_deref(),
+            Some("emergency declared")
+        );
     }
 
     #[test]

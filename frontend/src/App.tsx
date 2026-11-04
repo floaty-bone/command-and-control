@@ -25,6 +25,7 @@ import { alertMenu, assetMenu, engageRefusal, assetsMenu, groundMenu, taskMenu, 
 import { create } from '@bufbuild/protobuf'
 import { AgentAuthority } from './gen/c2/v1alpha/api_pb'
 import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
+import { FLAG_PATH, type FlagDecision } from './data/identity'
 import type { NodeClient } from './lib/nodeClient'
 import { useNodePicture } from './lib/useNodePicture'
 import { useTelemetry, type Sample } from './lib/useTelemetry'
@@ -204,6 +205,16 @@ export default function App() {
       if (to) publishTeam({ ...to, memberIds: [...to.memberIds, assetId] })
     },
     [teams, publishTeam],
+  )
+  // A flag an operator sets on an asset or track (IDENTITY_PLAN step 4): starred, exercise, or an emergency they
+  // declare or end. Each its own override, so the publisher's next report doesn't undo it.
+  const setFlag = useCallback(
+    (id: string, flag: FlagDecision, on: boolean) =>
+      act({
+        case: 'overrideEntity',
+        value: { entityId: id, fieldPath: FLAG_PATH[flag], value: create(EntitySchema, { indicators: { [flag]: on } }) },
+      }),
+    [act],
   )
   const classifyTrack = useCallback(
     (trackId: string, disposition: Disposition, reason?: 'iff') =>
@@ -635,6 +646,22 @@ export default function App() {
   useEffect(() => {
     renameRef.current = rename
   })
+  // S stars or unstars the selected asset or track (IDENTITY_PLAN step 4).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 's' && e.key !== 'S') return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const t = e.target
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable)) return
+      if (drawing || confirm || menu || !selectedId) return
+      const it = assets.find((a) => a.id === selectedId) ?? tracks.find((x) => x.id === selectedId)
+      if (!it) return
+      e.preventDefault()
+      setFlag(it.id, 'starred', !it.flags?.starred)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawing, confirm, menu, selectedId, assets, tracks, setFlag])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Delete' && e.key !== 'Backspace' && e.key !== 'F2') return
@@ -666,6 +693,7 @@ export default function App() {
   // The When popover on an order already given, opened where its menu was.
   const [retiming, setRetiming] = useState<{ id: string; startAt?: number; endAt?: number; x: number; y: number } | null>(null)
   const menuActions: MenuActions = {
+    setFlag,
     show: (id) => {
       setTasking(null)
       setSelectedId(id)
@@ -854,6 +882,7 @@ export default function App() {
         onSetLink={(impairment, node) => act({ case: 'setLinkImpairment', value: { impairment, node } })}
         onOpenAlerts={() => selectRailTab('alerts')}
         simulated={assets.some((a) => a.flags?.simulated) || tracks.some((t) => t.flags?.simulated)}
+        exercise={assets.some((a) => a.flags?.exercise) || tracks.some((t) => t.flags?.exercise)}
       />
       <main
         className="app__main"
@@ -949,6 +978,7 @@ export default function App() {
             onCancelTask={cancelTask}
             teamOrders={ordersOfTeams}
             onMenu={openRowMenu}
+            onStar={(id, on) => setFlag(id, 'starred', on)}
             query={queries[railTab] ?? ''}
             onQuery={(q) => setQueries((all) => ({ ...all, [railTab]: q }))}
             agent={agent}

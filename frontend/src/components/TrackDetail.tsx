@@ -1,5 +1,5 @@
 import Identity from './Identity'
-import { friendlyReply, suggestionOf } from '../data/identity'
+import { emergencyOf, friendlyReply, suggestionOf } from '../data/identity'
 import { useState } from 'react'
 import type { Asset } from '../data/assets'
 import { isAirborne, PLATFORM_LABEL } from '../data/contacts'
@@ -64,7 +64,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
       <InspectorHead
         icon={<span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />}
         name={t.name}
-        sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}${t.flags?.simulated ? ' · Sim' : ''}`}
+        sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}${t.flags?.exercise ? ' · Exercise' : ''}${t.flags?.simulated ? ' · Sim' : ''}`}
       />
       {/* The one thing the app thinks the operator should look at, above everything else. */}
       {suggested && (
@@ -174,7 +174,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         )}
       </Section>
 
-      <Identity transponder={t.transponder} altIds={t.altIds} time={time} nameOf={(id) => assets.find((a) => a.id === id)?.callsign ?? id} />
+      <Identity transponder={t.transponder} altIds={t.altIds} emergency={emergencyOf(t)} time={time} nameOf={(id) => assets.find((a) => a.id === id)?.callsign ?? id} />
 
       {!!t.members?.length && (
         <Section title="Includes">

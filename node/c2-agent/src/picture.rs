@@ -179,6 +179,7 @@ impl Picture {
         if self.is_own(e) {
             parts.push("yours".into());
         }
+        parts.extend(flags(e));
         let kind = e
             .ontology
             .as_ref()
@@ -286,6 +287,7 @@ impl Picture {
             _ => "unknown platform",
         };
         let mut parts = vec![format!("{} [{}]", name(e), e.entity_id)];
+        parts.extend(flags(e));
         let mut what = vec![platform.to_string(), disposition(e).to_string()];
         if let Some(t) = &e.target_priority {
             if t.threat {
@@ -580,6 +582,27 @@ pub fn is_live(t: &Task) -> bool {
 
 pub fn created(t: &Task) -> i64 {
     t.create_time.as_ref().map(ms).unwrap_or_default()
+}
+
+/// Who it is beyond its name, where it matters (IDENTITY_PLAN step 4): an emergency first, then what an operator
+/// marked it as.
+fn flags(e: &Entity) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(em) = c2_node::identity::emergency(e) {
+        out.push(match em.code {
+            Some(c) => format!("EMERGENCY {}", c2_node::identity::squawk(c)),
+            None => "EMERGENCY".into(),
+        });
+    }
+    if let Some(i) = &e.indicators {
+        if i.starred {
+            out.push("starred".into());
+        }
+        if i.exercise {
+            out.push("exercise".into());
+        }
+    }
+    out
 }
 
 pub fn disposition(e: &Entity) -> &'static str {

@@ -1,4 +1,5 @@
 import Identity from './Identity'
+import { emergencyOf } from '../data/identity'
 import { AgentAuthority, type AgentPresence } from '../gen/c2/v1alpha/api_pb'
 import JobForm from './JobForm'
 import { agentLabel } from '../lib/useAgent'
@@ -103,7 +104,7 @@ export default function DetailPanel(props: Props) {
 
   return (
     <aside className="inspector">
-      <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${doing}${asset.flags?.simulated ? ' · Sim' : ''}`}>
+      <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${doing}${asset.flags?.exercise ? ' · Exercise' : ''}${asset.flags?.simulated ? ' · Sim' : ''}`}>
         {/* Telemetry opens in a window of its own, sized for it, to keep on another screen. */}
         <Tool label="Open telemetry in a new window" onClick={() => openTelemetryWindow(asset.id)}>
           <GaugeIcon />
@@ -283,7 +284,7 @@ export default function DetailPanel(props: Props) {
 
           <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
 
-          <Identity transponder={asset.transponder} altIds={asset.altIds} />
+          <Identity transponder={asset.transponder} altIds={asset.altIds} emergency={emergencyOf(asset)} />
 
           {/* What happened while no one was looking: on request. */}
           {events.length > 0 && (

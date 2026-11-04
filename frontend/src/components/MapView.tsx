@@ -1,4 +1,5 @@
 import '../cesium-setup'
+import { emergencyOf } from '../data/identity'
 import {
   ArcType,
   ClassificationType,
@@ -869,8 +870,9 @@ export default function MapView({
           fovX: groundWin?.x ?? x,
           fovY: groundWin?.y ?? y,
           rangePx: metersPerPixel > 0 && !quiet && !a.source ? sensor.rangeM / metersPerPixel : 0,
-          // A team's members are all bracketed; only the one selected by itself is named.
-          label: a.id === selectedId ? a.callsign : null,
+          // A team's members are all bracketed; only the one selected by itself is named. A starred one, or one in
+          // an emergency, keeps its name whatever is selected (IDENTITY_PLAN step 4).
+          label: a.id === selectedId || a.flags?.starred || emergencyOf(a) ? a.callsign : null,
           halfAngleDeg: sensor.halfAngleDeg,
           dim: sensor.state === 'degraded',
           squash,
@@ -899,7 +901,7 @@ export default function MapView({
           threat: t.threat,
           highValue: t.highValue,
           ellipse: ellipseOnScreen(t, selected),
-          label: selected ? t.name : null,
+          label: selected || t.flags?.starred || emergencyOf(t) ? t.name : null,
         })
         projected.push({ id: t.id, x, y })
       }

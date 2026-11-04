@@ -24,9 +24,11 @@ interface Props {
   onOpenAlerts: () => void
   /** Some of the picture is made up by a simulator (`indicators.simulated`), and so says so. */
   simulated: boolean
+  /** Some of it is an exercise (`indicators.exercise`). */
+  exercise: boolean
 }
 
-export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, link, onSetLink, onOpenAlerts, simulated }: Props) {
+export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, link, onSetLink, onOpenAlerts, simulated, exercise }: Props) {
   const [linkOpen, setLinkOpen] = useState(false)
   // A revoked node is out on purpose, not unreachable.
   const unreachable = peers.filter((p) => !p.up && !p.revoked)
@@ -44,6 +46,7 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
       <div className="topbar__status">
         {/* Not real: said once, quietly, for as long as any of the picture is simulated. */}
         {simulated && <span className="topbar__cell topbar__cell--quiet">Simulated</span>}
+        {exercise && <span className="topbar__cell topbar__cell--quiet">Exercise</span>}
         {/* Visible from any tab, and one click from the list: an alert shouldn't depend on the
             operator happening to have the right panel open. */}
         {alerts > 0 && alertLevel && (

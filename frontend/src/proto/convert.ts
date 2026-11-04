@@ -42,7 +42,7 @@ import type { Alert, AlertLevel } from '../data/alerts'
 import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
 import type { Disposition } from '../data/disposition'
-import { isSquawk, type AltId, type AltIdType as AltIdKind, type Flags, type IffReply, type Transponder } from '../data/identity'
+import { FLAG_PATH, isSquawk, type AltId, type AltIdType as AltIdKind, type Flags, type IffReply, type Transponder } from '../data/identity'
 import type { Problem } from '../data/attention'
 import { KNOT_MS } from '../data/geo'
 import { componentsOf, healthOf, type Health } from '../data/health'
@@ -50,7 +50,7 @@ import { sensorOf, type SensorState } from '../data/sensors'
 import type { Rule } from '../data/rules'
 import type { Team } from '../data/teams'
 import { BASE, catalogFor, orbitRadiusOf, type Task, type TaskLogEntry, type TaskSpec, type TaskStatus, type TaskType } from '../data/tasks'
-import type { Decision, Track } from '../data/tracks'
+import type { Decided, Track } from '../data/tracks'
 import { SIGNAL_DROP_S, type Signal } from '../data/signals'
 import { POINT_LIFE_S, type Point } from '../data/points'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
@@ -185,12 +185,13 @@ export const THREAT_RANGE_PATH = 'target_priority.threat_range_m'
 /** The field a merge or split overrides, on the secondary. */
 export const CORRELATION_PATH = 'correlation'
 /** The field each operator decision on a track overrides. */
-const DECISION_PATH: Record<Decision, string> = {
+const DECISION_PATH: Record<keyof Track['decisions'], string> = {
   disposition: DISPOSITION_PATH,
   threat: THREAT_PATH,
   highValue: HIGH_VALUE_PATH,
   threatRange: THREAT_RANGE_PATH,
   correlation: CORRELATION_PATH,
+  ...FLAG_PATH,
 }
 
 /**
@@ -264,6 +265,30 @@ const identityOf = (e: Entity) => {
   return { ...(transponder ? { transponder } : {}), ...(altIds ? { altIds } : {}), ...(flags ? { flags } : {}) }
 }
 
+/** Each decision as the override that records it. */
+function decisionsToPb<K extends string>(decisions: Partial<Record<K, Decided>>, paths: Record<K, string>) {
+  return (Object.entries(decisions) as [K, Decided][]).map(([k, d]) => ({
+    fieldPath: paths[k],
+    provenance: { sourceNodeId: d.by, sourceUpdateTime: toHlc(d.at, d.by), derivedFrom: d.from ? [d.from] : [] },
+  }))
+}
+
+/** Who made each override on these paths, and when. */
+function decisionsOf<K extends string>(e: Entity, paths: Record<K, string>): Partial<Record<K, Decided>> {
+  const out: Partial<Record<K, Decided>> = {}
+  for (const [k, path] of Object.entries(paths) as [K, string][]) {
+    const o = e.overrides?.overrides.find((x) => x.fieldPath === path)
+    if (o)
+      out[k] = {
+        by: deciderOf(o.provenance),
+        at: fromHlc(o.provenance?.sourceUpdateTime),
+        // Applied from IFF's suggestion (IDENTITY_PLAN step 3).
+        ...(o.provenance?.derivedFrom.includes('iff') ? { from: 'iff' as const } : {}),
+      }
+  }
+  return out
+}
+
 // --- Assets ------------------------------------------------------------------------------------
 
 export function assetToEntity(a: Asset): Entity {
@@ -280,6 +305,7 @@ export function assetToEntity(a: Asset): Entity {
     aliases: aliasesOf(a.callsign, a.altIds),
     transponderCodes: transponderToPb(a.transponder),
     indicators: flagsToPb(a.flags),
+    overrides: a.decisions && Object.keys(a.decisions).length ? { overrides: decisionsToPb(a.decisions, FLAG_PATH) } : undefined,
     milView: { disposition: DISPOSITION.to(a.disposition), environment: ENVIRONMENT.to(a.kind) },
     location: {
       position: { latDeg: a.lat, lonDeg: a.lon, altHaeM: a.alt },
@@ -423,6 +449,7 @@ export function entityToAsset(e: Entity): Asset {
     ...(e.taskCatalog?.home ? { home: { lat: e.taskCatalog.home.latDeg, lon: e.taskCatalog.home.lonDeg } } : {}),
     ...(e.powerState?.movingRuntimeS ? { movingRuntimeS: e.powerState.movingRuntimeS } : {}),
     ...identityOf(e),
+    ...(Object.keys(decisionsOf(e, FLAG_PATH)).length ? { decisions: decisionsOf(e, FLAG_PATH) } : {}),
   }
 }
 
@@ -505,10 +532,7 @@ export function trackToEntity(t: Track, now: number): Entity {
         : undefined,
     overrides: Object.keys(t.decisions).length
       ? {
-          overrides: Object.entries(t.decisions).map(([k, d]) => ({
-            fieldPath: DECISION_PATH[k as Decision],
-            provenance: { sourceNodeId: d.by, sourceUpdateTime: toHlc(d.at, d.by), derivedFrom: d.from ? [d.from] : [] },
-          })),
+          overrides: decisionsToPb(t.decisions, DECISION_PATH),
         }
       : undefined,
   })
@@ -517,17 +541,7 @@ export function trackToEntity(t: Track, now: number): Entity {
 export function entityToTrack(e: Entity): Track {
   const p = e.location?.position
   const ellipse = e.locationUncertainty?.positionErrorEllipse
-  const decisions: Track['decisions'] = {}
-  for (const [k, path] of Object.entries(DECISION_PATH)) {
-    const o = e.overrides?.overrides.find((x) => x.fieldPath === path)
-    if (o)
-      decisions[k as Decision] = {
-        by: deciderOf(o.provenance),
-        at: fromHlc(o.provenance?.sourceUpdateTime),
-        // Applied from IFF's suggestion (IDENTITY_PLAN step 3).
-        ...(o.provenance?.derivedFrom.includes('iff') ? { from: 'iff' as const } : {}),
-      }
-  }
+  const decisions: Track['decisions'] = decisionsOf(e, DECISION_PATH)
   return {
     id: e.entityId,
     name: e.aliases?.name ?? '',

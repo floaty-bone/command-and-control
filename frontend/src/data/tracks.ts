@@ -1,4 +1,4 @@
-import { replyOf, type AltId, type Flags, type Transponder } from './identity'
+import { replyOf, type AltId, type FlagDecision, type Flags, type Transponder } from './identity'
 import type { Asset } from './assets'
 import { isAirborne, type Contact, type Platform } from './contacts'
 import type { Disposition } from './disposition'
@@ -186,7 +186,7 @@ export function manualTrack(tracks: Track[], id: string, lat: number, lon: numbe
 /** The yes/no calls an operator can make on a track besides its disposition. */
 export type TrackFlag = 'threat' | 'highValue'
 /** Everything an operator can decide about a track. */
-export type Decision = 'disposition' | TrackFlag | 'threatRange' | 'correlation'
+export type Decision = 'disposition' | TrackFlag | 'threatRange' | 'correlation' | FlagDecision
 /** An operator's decision: by whom (a node, or a TAK user's callsign), at what simulation second. */
 export interface Decided {
   by: string
@@ -384,6 +384,8 @@ export function fuse(tracks: Track[]): Track[] {
         hits: Math.max(...group.map((m) => m.hits)),
         quality: Math.max(...group.map((m) => m.quality)),
         trackedBy: [...new Set(group.flatMap((m) => m.trackedBy))],
+        // A star on any member is on the whole (IDENTITY_PLAN step 4).
+        ...(group.some((m) => m.flags?.starred) ? { flags: { ...t.flags, starred: true } } : {}),
         // The most recent reply any member heard (IDENTITY_PLAN step 2).
         transponder: group.reduce<Transponder | undefined>((best, m) => ((m.transponder?.asked?.at ?? -1) > (best?.asked?.at ?? -1) ? m.transponder : best), undefined),
         // The members' ellipses together, by covariance intersection: the two pictures may share error.

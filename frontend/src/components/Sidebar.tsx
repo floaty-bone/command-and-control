@@ -57,6 +57,8 @@ interface Props {
   teamOrders: TeamOrder[]
   /** Right-click on a row. */
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
+  /** Stars or unstars an asset or track (IDENTITY_PLAN step 4). */
+  onStar: (id: string, on: boolean) => void
   /** What's typed in the open tab's search field. */
   query: string
   onQuery: (query: string) => void
@@ -109,6 +111,7 @@ export default function Sidebar({
   onCancelTask,
   teamOrders,
   onMenu,
+  onStar,
   query,
   onQuery,
   agent,
@@ -268,7 +271,7 @@ export default function Sidebar({
         <p className="sidebar__empty">Nothing matches “{query.trim()}”.</p>
       ) : (
         <>
-          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} agents={agentsByNode} />}
+          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} agents={agentsByNode} onStar={onStar} />}
           {tab === 'tracks' && (
             <TrackPanel
               tracks={shown.tracks}
@@ -281,6 +284,7 @@ export default function Sidebar({
               selectedId={selectedId}
               onSelect={onSelect}
               onMenu={onMenu}
+              onStar={onStar}
             />
           )}
           {tab === 'zones' && (

@@ -145,6 +145,30 @@ async function onNode() {
     })
     await until('the warning cleared', 10_000, () => alerts.get(warning.alertId)?.clearedTime)
     check('applied from IFF, the warning clears', true)
+
+    // Step 4: the civil aircraft squawks 7700 from 540 s; an operator stars it.
+    runTo(548)
+    const civil = await until('the civil aircraft heard squawking 7700 on the node', 20_000, () => {
+      const t = w.tracks.find((x) => x.contactId === 'c9' && x.picture === 'air')
+      return t && entities.get(t.id)?.transponderCodes?.mode3 === 7700 ? t : undefined
+    })
+    const emergency = await until('the emergency alert', 10_000, () => [...alerts.values()].find((a) => a.subjectId === civil.id && a.rule === 'Emergency' && !a.clearedTime))
+    check(`${civil.name} raises "${emergency.subjectName}: ${emergency.detail}"`, emergency.detail === 'squawking 7700: emergency')
+    await op.request({
+      case: 'overrideEntity',
+      value: { entityId: civil.id, fieldPath: 'indicators.starred', value: create(EntitySchema, { indicators: { starred: true } }) },
+    })
+    await until('the star', 10_000, () => entities.get(civil.id)?.indicators?.starred)
+    check(`starred, ${civil.name} stays starred through the publisher's reports`, true)
+    await sleep(2500)
+    check('still starred', !!entities.get(civil.id)?.indicators?.starred && !!entities.get(civil.id)?.indicators?.simulated)
+    // Ended by an operator while it still squawks: cleared.
+    await op.request({
+      case: 'overrideEntity',
+      value: { entityId: civil.id, fieldPath: 'indicators.emergency', value: create(EntitySchema, { indicators: { emergency: false } }) },
+    })
+    await until('the emergency ended', 10_000, () => alerts.get(emergency.alertId)?.clearedTime)
+    check('ended by an operator, the emergency clears', true)
   } finally {
     clearInterval(beat)
     sim.close()

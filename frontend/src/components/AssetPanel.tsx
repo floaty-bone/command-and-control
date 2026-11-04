@@ -5,6 +5,8 @@ import { membersOf, TEAM_NAME_MAX, teamHealth, teamHealthText, teamOf, type Team
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import type { AgentPresence } from '../gen/c2/v1alpha/api_pb'
+import Star from './Star'
+import { emergencyOf } from '../data/identity'
 import DataTable, { type Column } from './DataTable'
 import { PowerBar } from './Telemetry'
 
@@ -23,6 +25,8 @@ interface Props {
   onRenamed: (id: string, name: string | null) => void
   /** The agents in reach, by node: an asset whose node has one is marked (NODE_AGENT_PLAN step 2). */
   agents: Map<string, AgentPresence>
+  /** Stars or unstars one (IDENTITY_PLAN step 4). */
+  onStar: (id: string, on: boolean) => void
 }
 
 /** A line in the list: a team, with its members under it, or an asset. */
@@ -42,8 +46,10 @@ function AgentMark({ agent }: { agent: AgentPresence }) {
   )
 }
 
-const columnsFor = (agents: Map<string, AgentPresence>): Column<Row>[] => [
-  { label: '', width: '6px', cell: (r) => <span className={`dot dot--${HEALTH_DOT[healthOfRow(r)]}`} /> },
+const columnsFor = (agents: Map<string, AgentPresence>, onStar: (id: string, on: boolean) => void): Column<Row>[] => [
+  // An asset in an emergency is red whatever its components say (IDENTITY_PLAN step 4).
+  { label: '', width: '6px', cell: (r) => <span className={`dot dot--${'asset' in r && emergencyOf(r.asset) ? HEALTH_DOT.fail : HEALTH_DOT[healthOfRow(r)]}`} /> },
+  { label: '', width: '10px', cell: (r) => ('asset' in r ? <Star on={!!r.asset.flags?.starred} onToggle={(on) => onStar(r.asset.id, on)} /> : null) },
   {
     label: 'Callsign',
     width: '84px',
@@ -69,7 +75,12 @@ const columnsFor = (agents: Map<string, AgentPresence>): Column<Row>[] => [
     label: 'Health',
     width: 'minmax(0, 1fr)',
     // A team says what is wrong and with how many, so it reads without opening it.
-    cell: (r) => <span>{'team' in r ? teamHealthText(r.members) : HEALTH_LABEL[healthOf(r.asset)]}</span>,
+    cell: (r) =>
+      'asset' in r && emergencyOf(r.asset) ? (
+        <span className="table__warning">Emergency</span>
+      ) : (
+        <span>{'team' in r ? teamHealthText(r.members) : HEALTH_LABEL[healthOf(r.asset)]}</span>
+      ),
     sort: (a, b) => HEALTH_RANK[healthOfRow(a)] - HEALTH_RANK[healthOfRow(b)],
   },
   {
@@ -108,8 +119,8 @@ const columnsFor = (agents: Map<string, AgentPresence>): Column<Row>[] => [
  * onto any of its members, to put it in that team; onto the assets in no team, or the space under the
  * list, to take it out. A right-click under the list makes a team.
  */
-export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu, onSetTeam, renaming, onRenamed, agents }: Props) {
-  const columns = useMemo(() => columnsFor(agents), [agents])
+export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu, onSetTeam, renaming, onRenamed, agents, onStar }: Props) {
+  const columns = useMemo(() => columnsFor(agents, onStar), [agents, onStar])
   const teamed = new Set(teams.flatMap((t) => t.memberIds))
   const rows: Row[] = [
     ...teams.map((team) => ({ team, members: membersOf(team, assets) })),
@@ -126,7 +137,7 @@ export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu
       rowKey={idOf}
       childrenOf={(r) => ('team' in r ? r.members.map((asset) => ({ asset })) : null)}
       isSelected={(r) => idOf(r) === selectedId}
-      rowClass={(r) => healthOfRow(r) === 'offline' && 'row--stale'}
+      rowClass={(r) => [healthOfRow(r) === 'offline' && 'row--stale', 'asset' in r && r.asset.flags?.exercise && 'row--exercise'].filter(Boolean).join(' ')}
       onSelect={(r) => onSelect(idOf(r))}
       onMenu={(e, r) => onMenu(e, { type: 'team' in r ? 'team' : 'asset', id: idOf(r) })}
       onMenuEmpty={(e) => onMenu(e, { type: 'assets', id: '' })}

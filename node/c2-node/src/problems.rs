@@ -163,6 +163,16 @@ pub fn shared_code(code: u32, other: &str) -> Problem {
     )
 }
 
+/// In an emergency, by its squawk or declared (IDENTITY_PLAN step 4): first on its problem line.
+pub fn emergency(e: &crate::identity::Emergency) -> Problem {
+    let detail = match e.code {
+        Some(c) => format!("Squawking {}", crate::identity::squawk(c)),
+        None if e.declared => "Declared".into(),
+        None => "Reported".into(),
+    };
+    problem("emergency", ProblemLevel::Warning, "Emergency", detail)
+}
+
 fn problem(id: &str, level: ProblemLevel, what: &str, detail: String) -> Problem {
     Problem {
         id: id.into(),

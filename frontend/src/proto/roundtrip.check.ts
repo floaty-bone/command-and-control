@@ -11,7 +11,8 @@ import { EntitySchema } from '../gen/c2/v1alpha/entity_pb'
 import { TaskSchema } from '../gen/c2/v1alpha/task_pb'
 import { AlertSchema } from '../gen/c2/v1alpha/alert_pb'
 import * as C from './convert'
-import { assignTask, initialWorld, stepWorld, stopTask, type World } from '../data/tasks'
+import { assignTask, BASE, initialWorld, stepWorld, stopTask, type World } from '../data/tasks'
+import { movingRuntimeS } from '../data/assets'
 import { INITIAL_ZONES } from '../data/zones'
 import { classify } from '../data/tracks'
 import { acknowledge } from '../data/alerts'
@@ -67,7 +68,10 @@ function check(w: World) {
   }
   // Cameras that stream, one live and one not.
   w = { ...w, assets: w.assets.map((a, i) => (i < 2 ? { ...a, video: { url: `http://media:8889/${a.callsign}/whep`, live: i === 0 } } : a)) }
-  round('asset', w.assets, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
+  // An asset comes back with what the wire always says of it: the home it returns to and how long it lasts at
+  // cruise, worked out from its type when it leaves them unsaid.
+  const said = w.assets.map((a) => ({ ...a, home: a.home ?? BASE, movingRuntimeS: a.movingRuntimeS ?? movingRuntimeS(a) }))
+  round('asset', said, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
   round('track', w.tracks, (t) => C.trackToEntity(t, w.time), EntitySchema as never, C.entityToTrack, (t) => t.name)
   round('zone', w.zones, C.zoneToEntity, EntitySchema as never, C.entityToZone, (z) => z.name)
   round('task', w.tasks, C.taskToProto, TaskSchema as never, C.protoToTask, (t) => t.name)
@@ -101,11 +105,12 @@ for (let t = 1; t <= 600; t++) {
                 transponder: { mode3: 7700, mode5: { platformId: 712, reply: 'correct' }, modeS: { address: 0xa1b2c3, flightId: 'CNM482' }, asked: { at: w.time - 3, by: 'h7' } },
                 altIds: [{ type: 'icao', id: 'A1B2C3' }, { type: 'latticeId', id: 'lat-9' }],
                 flags: { exercise: true, starred: true },
+                decisions: { ...t.decisions, exercise: { by: 'ops-1', at: w.time - 1 }, starred: { by: 'ops-2', at: w.time - 1 } },
               }
             : t,
         ),
       }
-    w = { ...w, assets: w.assets.map((a) => (a.id === 'a1' ? { ...a, flags: { simulated: true, emergency: true } } : a)) }
+    w = { ...w, assets: w.assets.map((a) => (a.id === 'a1' ? { ...a, flags: { simulated: true, emergency: true, starred: true }, decisions: { starred: { by: 'ops-1', at: w.time - 4 }, emergency: { by: 'ops-2', at: w.time - 2 } } } : a)) }
     // A merge, and a split: the second and third tracks name the first as primary, and were split from it.
     const [, merged, split] = w.tracks
     if (track && merged && split)

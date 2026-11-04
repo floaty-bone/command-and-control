@@ -209,3 +209,183 @@ async fn a_classification_applied_from_iff_says_so() {
     assert_eq!(decided.len(), 1);
     assert_eq!(decided[0].2.derived_from, ["iff"]);
 }
+
+fn civil(code: u32) -> Entity {
+    let mut e = uav(1_000);
+    e.entity_id = "trk-9".into();
+    e.aliases = Some(Aliases {
+        name: "TRK-009".into(),
+        ..Default::default()
+    });
+    let t = e.transponder_codes.as_mut().unwrap();
+    t.mode3 = code;
+    t.mode5 = Some(Mode5 {
+        mode5_interrogation_response: InterrogationResponse::NoResponse as i32,
+        ..Default::default()
+    });
+    e
+}
+
+fn flag(id: &str, path: &str, on: bool) -> Body {
+    let indicators = c2_node::pb::Indicators {
+        starred: on,
+        exercise: on,
+        emergency: on,
+        ..Default::default()
+    };
+    Body::OverrideEntity(OverrideEntity {
+        entity_id: id.into(),
+        field_path: path.into(),
+        value: Some(Entity {
+            indicators: Some(indicators),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+}
+
+async fn emergencies(node: &Node) -> Vec<c2_node::pb::Alert> {
+    node.state
+        .lock()
+        .await
+        .alerts
+        .all()
+        .into_iter()
+        .filter(|a| a.rule == "Emergency")
+        .collect()
+}
+
+#[tokio::test]
+async fn a_squawk_raises_an_emergency_until_it_changes_and_an_operator_can_end_or_declare_one() {
+    let node = Node::new("ops-1");
+    node.apply(Workload, "ops-1/sim", publish(civil(7000)))
+        .await
+        .unwrap();
+    assert!(emergencies(&node).await.is_empty());
+
+    node.apply(Workload, "ops-1/sim", publish(civil(7700)))
+        .await
+        .unwrap();
+    node.apply(Workload, "ops-1/sim", publish(civil(7700)))
+        .await
+        .unwrap();
+    let a = emergencies(&node).await;
+    assert_eq!(a.len(), 1, "raised once");
+    assert_eq!(
+        (a[0].subject_name.as_str(), a[0].detail.as_str()),
+        ("TRK-009", "squawking 7700: emergency")
+    );
+
+    // Another emergency code: the same alert says so.
+    node.apply(Workload, "ops-1/sim", publish(civil(7600)))
+        .await
+        .unwrap();
+    let a = emergencies(&node).await;
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0].detail, "squawking 7600: radio failure");
+
+    // Back to 7000: cleared.
+    node.apply(Workload, "ops-1/sim", publish(civil(7000)))
+        .await
+        .unwrap();
+    assert!(emergencies(&node).await[0].cleared_time.is_some());
+
+    // Squawking again, then ended by an operator: cleared on the next publish, though it still squawks.
+    node.apply(Workload, "ops-1/sim", publish(civil(7700)))
+        .await
+        .unwrap();
+    node.apply(
+        Operator,
+        "ops-1/browser",
+        flag("trk-9", "indicators.emergency", false),
+    )
+    .await
+    .unwrap();
+    node.apply(Workload, "ops-1/sim", publish(civil(7700)))
+        .await
+        .unwrap();
+    let a = emergencies(&node).await;
+    assert_eq!(a.len(), 2);
+    assert!(a.iter().all(|a| a.cleared_time.is_some()), "ended");
+
+    // Declared on an asset that says nothing of it: the alert, and first on its problem line.
+    node.apply(Workload, "ops-1/sim", publish(striker()))
+        .await
+        .unwrap();
+    node.apply(
+        Operator,
+        "ops-1/browser",
+        flag("a1", "indicators.emergency", true),
+    )
+    .await
+    .unwrap();
+    node.apply(Workload, "ops-1/sim", publish(striker()))
+        .await
+        .unwrap();
+    let a = emergencies(&node).await;
+    let declared = a.iter().find(|a| a.subject_id == "a1").expect("an alert");
+    assert_eq!(declared.detail, "emergency declared");
+    let problems = node
+        .state
+        .lock()
+        .await
+        .store
+        .get("a1")
+        .unwrap()
+        .problems
+        .unwrap();
+    assert_eq!(problems.problems[0].what, "Emergency");
+}
+
+#[tokio::test]
+async fn stars_and_exercise_are_overrides_any_operator_sees() {
+    let node = Node::new("ops-1");
+    node.apply(Workload, "ops-1/sim", publish(uav(1_000)))
+        .await
+        .unwrap();
+    node.apply(
+        Operator,
+        "ops-1/browser",
+        flag("trk-7", "indicators.starred", true),
+    )
+    .await
+    .unwrap();
+    node.apply(
+        Operator,
+        "ops-2/browser",
+        flag("trk-7", "indicators.exercise", true),
+    )
+    .await
+    .unwrap();
+    // The publisher's next report doesn't undo them, and each is only what it says.
+    node.apply(Workload, "ops-1/sim", publish(uav(500)))
+        .await
+        .unwrap();
+    let i = node
+        .state
+        .lock()
+        .await
+        .store
+        .get("trk-7")
+        .unwrap()
+        .indicators
+        .unwrap();
+    assert!(i.starred && i.exercise && !i.emergency);
+    node.apply(
+        Operator,
+        "ops-1/browser",
+        flag("trk-7", "indicators.starred", false),
+    )
+    .await
+    .unwrap();
+    let i = node
+        .state
+        .lock()
+        .await
+        .store
+        .get("trk-7")
+        .unwrap()
+        .indicators
+        .unwrap();
+    assert!(!i.starred && i.exercise);
+}

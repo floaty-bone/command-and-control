@@ -458,11 +458,13 @@ export class MarkerOverlay {
 
   /**
    * Shows or hides the selection round a mark at window-space (x, y): the brackets, and the tag to their
-   * right, its corner snapped to a whole pixel so the type stays sharp while the mark glides.
+   * right, its corner snapped to a whole pixel so the type stays sharp while the mark glides. A mark that keeps its
+   * name unselected (starred, or in an emergency) has the tag alone.
    */
   private placeSelection(sel: Selection, selected: boolean, label: string | null, color: number, x: number, y: number) {
-    sel.group.visible = selected
-    if (!selected) return
+    sel.group.visible = selected || !!label
+    if (!sel.group.visible) return
+    sel.brackets.visible = selected
     sel.brackets.position.set(Math.round(x) - x, Math.round(y) - y, 0)
     sel.tag.visible = !!label
     if (!label) return

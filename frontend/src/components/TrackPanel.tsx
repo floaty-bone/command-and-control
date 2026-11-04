@@ -1,6 +1,7 @@
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL, type Disposition } from '../data/disposition'
-import { iffOf, mismatch } from '../data/identity'
+import { emergencyOf, emergencyText, iffOf, mismatch, squawk } from '../data/identity'
+import Star from './Star'
 import { frequencyText, isSignalStale, type Signal } from '../data/signals'
 import { DISMISSED_SHOWN_S, type Point } from '../data/points'
 import { agoShort, isStale, type Track } from '../data/tracks'
@@ -27,6 +28,8 @@ interface Props {
   onSelect: (id: string) => void
   /** Right-click on a row: App decides what that row's menu holds. */
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
+  /** Stars or unstars a track (IDENTITY_PLAN step 4). */
+  onStar: (id: string, on: boolean) => void
 }
 
 /** Sorting by disposition puts the most threatening first. */
@@ -50,7 +53,7 @@ const seenOf = (r: Row) => (r.kind === 'track' ? r.t.lastSeen : r.kind === 'sign
 /** What a column says of a point: its note, then where it stands. */
 const POINT_STATE_LABEL: Record<Point['state'], string> = { open: 'Open', tracked: 'Tracked', dismissed: 'Dismissed' }
 
-export default function TrackPanel({ tracks, signals, points, investigating, suggestions, time, selectedId, onSelect, onMenu }: Props) {
+export default function TrackPanel({ tracks, signals, points, investigating, suggestions, time, selectedId, onSelect, onMenu, onStar }: Props) {
   // A dismissed point stays a while, dimmed, so it can be taken back; then it leaves the list.
   const shownPoints = points.filter((p) => p.state !== 'dismissed' || time - (p.decided?.at ?? p.at) < DISMISSED_SHOWN_S)
   if (!tracks.length && !signals.length && !shownPoints.length) {
@@ -62,6 +65,7 @@ export default function TrackPanel({ tracks, signals, points, investigating, sug
       width: '6px',
       cell: (r) => <span className="dot" style={{ background: DISPOSITION_VAR[r.kind === 'track' ? r.t.disposition : 'unknown'] }} />,
     },
+    { label: '', width: '10px', cell: (r) => (r.kind === 'track' ? <Star on={!!r.t.flags?.starred} onToggle={(on) => onStar(r.t.id, on)} /> : null) },
     {
       label: 'Track',
       width: '74px',
@@ -119,6 +123,15 @@ export default function TrackPanel({ tracks, signals, points, investigating, sug
       width: '50px',
       cell: (r) => {
         if (r.kind !== 'track') return null
+        // An emergency, by squawk or declared, before anything IFF says: in the warning colour.
+        const emergency = emergencyOf(r.t)
+        // The code alone, in red, is what an operator reads at a glance; the cell's title says it in full.
+        if (emergency)
+          return (
+            <span className="table__warning" title={emergencyText(emergency)}>
+              {emergency.code !== undefined ? squawk(emergency.code) : 'Emergency'}
+            </span>
+          )
         const iff = iffOf(r.t.transponder, time)
         return <span className={!iff || iff.stale ? 'table__quiet' : undefined}>{iff?.text ?? '—'}</span>
       },
@@ -147,7 +160,12 @@ export default function TrackPanel({ tracks, signals, points, investigating, sug
       rowKey={idOf}
       isSelected={(r) => idOf(r) === selectedId}
       rowClass={(r) =>
-        (r.kind === 'track' ? isStale(r.t, time) : r.kind === 'signal' ? isSignalStale(r.s, time) : r.p.state !== 'open') && 'row--stale'
+        [
+          (r.kind === 'track' ? isStale(r.t, time) : r.kind === 'signal' ? isSignalStale(r.s, time) : r.p.state !== 'open') && 'row--stale',
+          r.kind === 'track' && r.t.flags?.exercise && 'row--exercise',
+        ]
+          .filter(Boolean)
+          .join(' ')
       }
       rowTitle={(r) => (r.kind === 'track' && r.t.source ? `${r.t.name} · from ${r.t.source}` : undefined)}
       onSelect={(r) => onSelect(idOf(r))}

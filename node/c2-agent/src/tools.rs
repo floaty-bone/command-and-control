@@ -257,6 +257,21 @@ fn briefing(p: &Picture, now: i64) -> String {
         p.of(Template::Team).len(),
         c2_node::tasks::utc_minute(now)
     )];
+    // An emergency before anything else: someone may need help now (IDENTITY_PLAN step 4).
+    let emergencies: Vec<String> = assets
+        .iter()
+        .chain(tracks.iter())
+        .filter_map(|e| {
+            let em = c2_node::identity::emergency(e)?;
+            Some(format!("- {} [{}]: {}", name(e), e.entity_id, em.detail()))
+        })
+        .collect();
+    if !emergencies.is_empty() {
+        out.insert(
+            0,
+            format!("EMERGENCIES, first:\n{}", emergencies.join("\n")),
+        );
+    }
     let problems: Vec<String> = assets
         .iter()
         .filter_map(|e| {

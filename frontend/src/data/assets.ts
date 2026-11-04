@@ -1,4 +1,5 @@
-import type { AltId, Flags, Transponder } from './identity'
+import type { AltId, FlagDecision, Flags, Transponder } from './identity'
+import type { Decided } from './tracks'
 import type { Problem } from './attention'
 import type { Munition } from './supplies'
 import type { Disposition } from './disposition'
@@ -79,6 +80,8 @@ export interface Asset {
   altIds?: AltId[]
   /** Its flags (`indicators`): simulated, exercise, emergency, starred. */
   flags?: Flags
+  /** Who set each flag an operator sets, and when (the record of each override). */
+  decisions?: Partial<Record<FlagDecision, Decided>>
 }
 
 /** Where a browser plays an asset's camera, and whether there is anything to see. */

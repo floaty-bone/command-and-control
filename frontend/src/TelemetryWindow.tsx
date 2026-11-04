@@ -1,4 +1,5 @@
 import Identity from './components/Identity'
+import { emergencyOf } from './data/identity'
 import { useEffect } from 'react'
 import AssetTelemetry from './components/AssetTelemetry'
 import { InspectorHead } from './components/Inspector'
@@ -37,7 +38,7 @@ export default function TelemetryWindow({ assetId }: { assetId: string }) {
       <aside className="inspector">
         <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${HEALTH_LABEL[health]}`} />
         <AssetTelemetry asset={asset} samples={telemetry.get(asset.id) ?? []} time={time} />
-        <Identity transponder={asset.transponder} altIds={asset.altIds} open />
+        <Identity transponder={asset.transponder} altIds={asset.altIds} emergency={emergencyOf(asset)} open />
       </aside>
     </div>
   )

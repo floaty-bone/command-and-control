@@ -164,6 +164,10 @@
   /* A warning alert's colour: something needs a person now. */
   color: var(--warning);
 }
+.table__row.row--exercise .table__cell--primary {
+  /* An exercise: real enough to act on, set apart from what isn't. */
+  font-style: italic;
+}
 .table__quiet {
   color: var(--text-tertiary);
 }

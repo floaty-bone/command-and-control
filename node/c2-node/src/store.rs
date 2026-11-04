@@ -130,6 +130,20 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .get_or_insert_with(Default::default)
             .track_id = id;
     }),
+    // The flags an operator sets (IDENTITY_PLAN step 4): each its own override, the rest of `indicators` the
+    // publisher's.
+    (crate::identity::STARRED_PATH, |to, from| {
+        let on = from.indicators.as_ref().is_some_and(|i| i.starred);
+        to.indicators.get_or_insert_with(Default::default).starred = on;
+    }),
+    (crate::identity::EXERCISE_PATH, |to, from| {
+        let on = from.indicators.as_ref().is_some_and(|i| i.exercise);
+        to.indicators.get_or_insert_with(Default::default).exercise = on;
+    }),
+    (crate::identity::EMERGENCY_PATH, |to, from| {
+        let on = from.indicators.as_ref().is_some_and(|i| i.emergency);
+        to.indicators.get_or_insert_with(Default::default).emergency = on;
+    }),
     // Merge and split: the whole component, so a split's record of what it was split from goes with it.
     ("correlation", |to, from| {
         to.correlation = from.correlation.clone();
@@ -543,7 +557,7 @@ impl Store {
             p.problems.push(twin);
         }
         let Some(list) = self.corrections.get(&e.entity_id) else {
-            return e;
+            return emergency_first(e);
         };
         for c in list {
             if let Some((_, apply)) = OVERRIDABLE.iter().find(|(path, _)| *path == c.field_path) {
@@ -559,8 +573,17 @@ impl Store {
                 })
                 .collect(),
         });
-        e
+        emergency_first(e)
     }
+}
+
+/// An asset in an emergency carries it at the top of its problem line (IDENTITY_PLAN step 4).
+fn emergency_first(mut e: Entity) -> Entity {
+    let em = crate::identity::emergency(&e);
+    if let (Some(p), Some(em)) = (e.problems.as_mut(), em) {
+        p.problems.insert(0, crate::problems::emergency(&em));
+    }
+    e
 }
 
 /// An entity's own Mode 3/A code, when it has one.

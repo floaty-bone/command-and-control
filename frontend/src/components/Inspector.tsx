@@ -163,7 +163,7 @@ export function Section({
   )
 }
 
-export type Tone = 'warn' | 'quiet'
+export type Tone = 'warn' | 'alarm' | 'quiet'
 
 /** One property: its label, and its value or the control that sets it. */
 export function Prop({ label, tone, wrap, children }: { label: string; tone?: Tone; wrap?: boolean; children: ReactNode }) {
