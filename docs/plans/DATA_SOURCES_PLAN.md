@@ -31,7 +31,8 @@ and `indicators.simulated`.
 | adsb.fi (second ADS-B source) | none | ✅ | |
 | airplanes.live | asks to be contacted | ❌ 403 | left out |
 | OpenSky Network | none (limited) | ✅ | |
-| aviationweather.gov METAR / TAF | none | ✅ | GMMX, GMMN, GMAD |
+| aviationweather.gov METAR, TAF and international SIGMETs (the official ICAO messages, as briefed before a flight) | none | ✅ | METAR and TAF for GMMX, GMMN, GMAD; a SIGMET for the Casablanca FIR (GMMM) in force at the time, embedded thunderstorms |
+| Open-Meteo's GFS and ECMWF models: winds and temperature aloft, freezing level, CAPE | none | ✅ | |
 | CelesTrak orbital elements (active, military, GNSS, Earth observation) | none | ✅ | ~12,000 active, 45 military |
 | NOAA SWPC planetary K index (GNSS and HF conditions) | none | ✅ | |
 | USGS earthquakes | none | ✅ | |
@@ -177,7 +178,8 @@ filter, the cache) is shared. Formats, each added in the step that first needs i
 | `peeringdb`, `ioda`, `swpc` | their JSON | 3 |
 | `readsb` | ADS-B in readsb's JSON: adsb.lol, adsb.fi, OpenSky's, **or our own receiver's `aircraft.json`** | 4 |
 | `ais` | AISStream's WebSocket, **or a local receiver's NMEA over UDP** | 4 |
-| `metar` | aviationweather.gov's JSON | 4 |
+| `metar`, `sigmet` | aviationweather.gov's METAR, TAF and SIGMET JSON | 4 |
+| `openmeteo` | Open-Meteo's model output on a grid over the area | 4, 6 |
 | `gp` | CelesTrak's orbital elements (OMM JSON) | 5 |
 | `tiles` | an XYZ or WMTS raster, drawn as an overlay (GIBS) | 6 |
 | `camera` | a still URL refreshed every N s, or a stream (RTSP, HLS) handed to MediaMTX | 6 |
@@ -314,8 +316,18 @@ in headless Chrome, the cables off Safi, the status-bar line.
 
 **What the operator sees.** An **Air** group: *Aircraft (ADS-B)* (adsb.lol, adsb.fi as its mirror), *Military
 aircraft* (adsb.lol's military list within the area, flagged `MIL` in the inspector), *Airfields* (from step 1),
-*Airfield weather* (METAR at each airfield: wind, visibility, ceiling, as a small line under its name when
-selected), *Airspace* (OpenAIP, *Needs key*). A **Sea** group: *Ships (AIS)* (AISStream, *Needs key*), *Ports*.
+*Airspace* (OpenAIP, *Needs key*). A **Sea** group: *Ships (AIS)* (AISStream, *Needs key*), *Ports*.
+
+A **Flight weather** group, the briefing a crew would get, from the official sources: *METAR and TAF* (each
+airfield's latest report and forecast, issued by Morocco's met service and relayed through ICAO's exchange; the
+inspector shows the raw message as issued, then one decoded line per part: `Wind 140° 6 kt · vis 8 km · SCT 2000 ft
+· BKN 9000 ft`, and the TAF's changes in time order; the airfield's glyph carries a small flight-category tick,
+VFR, MVFR, IFR or LIFR, the only colour in it); *SIGMETs* (the FIR's warnings of thunderstorms, severe turbulence,
+icing, volcanic ash: each its area as a hairline outline in the warning colour, with hazard, levels and validity,
+drawn only while in force); *Winds aloft* (from the GFS model, labelled as a model, not an observation: wind and
+temperature at 850, 700 and 500 hPa and the freezing level, on a 25 km grid, in the inspector of a cell). A
+SIGMET's area over an airborne asset, at its level, is a caution on the asset (decision 6): `SIGMET T14: embedded
+TS until 04:05`.
 
 Aircraft and ships are drawn as small hollow marks in the neutral grey, pointing their way, with no trail and no
 name until selected. Their inspector shows the identity section from item 12: Mode S address, flight id, squawk,
@@ -330,7 +342,8 @@ matches an ADS-B item is suggested as a merge with *Same Mode S address* as the 
 position is (NIC, NACp); where, over an hour, a 0.5° cell holds more than a few aircraft and more than 10% of them
 report a degraded position, the cell is drawn as a hairline square with `GNSS interference · 23%`. An airborne asset inside one gets the caution `GNSS interference reported here`.
 
-- **Gateway:** `readsb`, `ais` (WebSocket or UDP NMEA) and `metar` adapters; live items every 5 s for aircraft,
+- **Gateway:** `readsb`, `ais` (WebSocket or UDP NMEA), `metar` (METAR and TAF), `sigmet` and `openmeteo` adapters; METAR and
+  TAF every 10 min, SIGMETs every 5 min; live items every 5 s for aircraft,
   as they come for ships (rate-limited to one update per ship per 10 s on the mesh); the military list filtered to
   the area before publishing.
 - **Node:** `Picture` role through the override; the merge suggestion by Mode S in `useMergeSuggestions.ts`'s
@@ -372,7 +385,7 @@ drops out at the next refresh.
 
 **What the operator sees.** A **Hazards** group: *Fires* (NASA FIRMS, each detection a small square for its pixel,
 `VIIRS · 375 m · 3 h ago`, confidence in the inspector), *Earthquakes* (from step 1), *Disasters* (GDACS, with its
-alert level). A **Weather** group: *Wind and visibility* (Open-Meteo on a 10 km grid over the area: a small wind
+alert level). A **Weather** group (surface conditions; the flight briefing is step 4's): *Wind and visibility* (Open-Meteo on a 10 km grid over the area: a small wind
 barb per cell from 1:250k in, visibility and cloud base in the inspector of the cell), *Clouds* (NASA GIBS's daily
 imagery as a faint raster under the marks). A **Cameras** group: any camera given its own source file (a partner's CCTV over RTSP, a traffic camera's still URL): a small camera glyph;
 selecting it plays it in the inspector's video tile exactly as our assets' cameras do (MediaMTX, item 6), or shows
