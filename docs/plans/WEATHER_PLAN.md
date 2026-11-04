@@ -280,6 +280,36 @@ particles moving (two frames compared), scrubbing time changing the drape, the l
 appearing only where the stub's wind passes BRAVO-2's limit; zoomed-in crops; the terrain colours pixel-checked
 unchanged with everything unticked. Frame time with wind on, measured.
 
+**Done 2026-11-04.** The *Weather* group's rows are ticks: **Wind** and nine fields, one at a time, each off until
+ticked; a field no held model carries can't be ticked, and one the chosen model lacks says so (`Not in ECMWF` for
+cloud base). The time scale, the level and the model sit where the plan put them; the selected asset's height is
+marked on the level nearest it, and wind past its type's limit (`weather.windMs` on each vehicle type, the first of
+`WeatherLimits`) is drawn in the warning colour. What was built differs from the sketch above in three places:
+
+- **The drape is drawn by the ground's own shader in the Terrain style.** A globe material replaces the imagery
+  under it, so an imagery layer can't show there. The field is coloured into two pictures (the world grid at 1°,
+  the fine grid's box at 0.05°, sampled bilinear in space, by height and in time as `c2-wx` samples), passed to
+  `ground.ts` as textures and blended in after the ground is lit; inside the fine box its picture alone, so there is
+  no seam. Off, the ground is untouched: land and sea pixels compared equal with weather unticked. In the Satellite
+  style the same pictures are imagery layers. Both put the fine grid's edges in the same place on the globe.
+- **Wind is a canvas over the globe, not a Cesium primitive.** When the camera stops, the wind under every 8-pixel
+  cell becomes a velocity on screen; up to 8,000 streaks follow it, each drawing its last ten places, until the
+  camera moves. Measured headless: 59 fps with nothing ticked, 50 with wind. `cesium-wind-layer` wasn't needed.
+- **Satellite and radar move to step 4,** with Meteosat's storm cells from the same EUMETView service: they are
+  pictures the gateway must pass through to the browser (decision 5), the work of a tile relay over the mesh, not
+  of drawing the grids.
+
+Clouds are total cover at every height, on both grids alike (cloud at a level is the sounding's, step 6). The world
+grid now carries temperature on its four levels and the derived icing, turbulence, thunderstorm risk and freezing
+level, worked out on the world box before it is cut, so a layer reads the same zoomed out as over a reach.
+Beyond what is held, an operator's view is fetched: the browser sends its view as the camera stops (`WeatherView`,
+at most 30° across), its node publishes its operators' views as one entity (`wxview-<node>`, `WeatherWanted`,
+gone a quarter of an hour after the last), and a gateway fetches the fine grid over them for the run it holds,
+within 15 s, GFS only (ECMWF's fine grid comes from global fields; its world grid serves there). `sim:weather`
+checks it: a view over Sicily is fetched cut at the server, a view too wide asks for nothing, and the view is
+withdrawn when weather is unticked. The strip saying `Weather held round the assets only` when offline is left for
+step 3, where what a node holds is decided.
+
 ### Step 3 — On board: every node holds what it decides with for its reach; weather and terrain first, any source by one line
 
 **What it adds.** One mechanism for all the data a machine decides with, not one per kind. A source file says who
@@ -342,7 +372,9 @@ last bit; a source switched off is dropped at the next snapshot.
 
 ### Step 4 — The briefing and the hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, storm cells
 
-**What it adds.** Live sources through item 13's standard, worldwide: **TAF** (every airfield's forecast, every
+**What it adds.** **Satellite** and **Radar**, moved here from step 2: Meteosat, GOES and Himawari (EUMETView and
+NASA GIBS) and RainViewer as pictures the gateway relays to the browser over the mesh, under the marks, the visible
+channel by day and infrared by night. Live sources through item 13's standard, worldwide: **TAF** (every airfield's forecast, every
 10 minutes, decoded into its change groups with times); **international SIGMETs** and the US **SIGMET/AIRMET**
 (every 5 minutes), each a `WxHazard` volume (area, base, top, validity, movement, with the area moved along its
 stated motion over its validity); **G-AIRMET** over the US; **PIREPs and AIREPs** (every 5 minutes, by the boxes held,

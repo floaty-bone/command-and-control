@@ -51,6 +51,11 @@ export interface VehicleType {
   }
   /** The speed it is given to get somewhere, knots. */
   cruiseKnots: number
+  /**
+   * The weather it can fly in (WEATHER_PLAN.md `WeatherLimits`, the first of them): the steadiest wind and the
+   * strongest gust at its level, m/s. The map draws wind past the selected asset's limit in the warning colour.
+   */
+  weather: { windMs: number; gustMs: number }
   sensor: {
     name: string
     /** Half the field of view; 180 sees all round. */

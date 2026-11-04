@@ -12,6 +12,7 @@ import { EntitySchema, Template } from '../gen/c2/v1alpha/entity_pb'
 import { FeatureSetSchema, LayerStyle, SourceRole, SourceShape, SourceState } from '../gen/c2/v1alpha/source_pb'
 import { TaskSchema } from '../gen/c2/v1alpha/task_pb'
 import { AlertSchema } from '../gen/c2/v1alpha/alert_pb'
+import { ClientMessageSchema } from '../gen/c2/v1alpha/api_pb'
 import * as C from './convert'
 import { assignTask, BASE, initialWorld, stepWorld, stopTask, type World } from '../data/tasks'
 import { movingRuntimeS } from '../data/assets'
@@ -219,4 +220,16 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   const [fine, world] = w.tiles
   if (fine.lat0 !== 30 || fine.lon0 !== -10 || fine.size !== 5 || fine.lastHour !== 5 || fine.objectId !== 'b'.repeat(64) || fine.overview || !world.overview || world.size !== 90 || world.bytes !== 400_000) throw new Error(`weather tiles: ${JSON.stringify(w.tiles)}`)
   console.log('A model run and its tiles read back as published')
+}
+
+// What an operator looks at with weather drawn (WEATHER_PLAN step 2): the browser's request, and the node's entity.
+{
+  const boxes = [{ south: 36, west: 12, north: 39, east: 16 }, { south: -18, west: 178, north: -16, east: -178 }]
+  const ask = fromBinary(ClientMessageSchema, toBinary(ClientMessageSchema, create(ClientMessageSchema, { body: { case: 'weatherView', value: { boxes } } })))
+  const asked = ask.body.case === 'weatherView' ? ask.body.value.boxes : []
+  const view = fromBinary(EntitySchema, toBinary(EntitySchema, create(EntitySchema, { entityId: 'wxview-ops-1', weatherWanted: { boxes } })))
+  const same = (got: { south: number; west: number; north: number; east: number }[]) =>
+    got.length === 2 && got.every((b, k) => b.south === boxes[k].south && b.west === boxes[k].west && b.north === boxes[k].north && b.east === boxes[k].east)
+  if (!same(asked) || !same(view.weatherWanted?.boxes ?? [])) throw new Error(`weather view: ${JSON.stringify(asked)} ${JSON.stringify(view.weatherWanted)}`)
+  console.log('A weather view reads back as asked and as published')
 }

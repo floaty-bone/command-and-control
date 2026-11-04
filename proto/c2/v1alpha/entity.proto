@@ -73,6 +73,9 @@ message Entity {
   Source source = 37;
   // What a TEMPLATE_FEATURE entity is: one item of a live source.
   Feature feature = 38;
+  // The boxes a node's operators are looking at with weather drawn (WEATHER_PLAN.md step 2), published by that
+  // node for a gateway to fetch the fine grid over; it expires when they stop looking.
+  WeatherWanted weather_wanted = 39;
 }
 
 // Lattice's `transponderCodes`. Codes are kept as Lattice keeps them: Mode 3/A as its four octal digits read as

@@ -130,6 +130,58 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
 export declare const SourceSchema: GenMessage<Source>;
 
 /**
+ * A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).
+ *
+ * @generated from message c2.v1alpha.WeatherBox
+ */
+export declare type WeatherBox = Message<"c2.v1alpha.WeatherBox"> & {
+  /**
+   * @generated from field: double south = 1;
+   */
+  south: number;
+
+  /**
+   * @generated from field: double west = 2;
+   */
+  west: number;
+
+  /**
+   * @generated from field: double north = 3;
+   */
+  north: number;
+
+  /**
+   * @generated from field: double east = 4;
+   */
+  east: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherBox.
+ * Use `create(WeatherBoxSchema)` to create a new message.
+ */
+export declare const WeatherBoxSchema: GenMessage<WeatherBox>;
+
+/**
+ * What a node's operators are looking at with weather drawn: a gateway with internet fetches the fine grid over
+ * these boxes for the run it holds, for as long as the entity carrying them lives.
+ *
+ * @generated from message c2.v1alpha.WeatherWanted
+ */
+export declare type WeatherWanted = Message<"c2.v1alpha.WeatherWanted"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.WeatherBox boxes = 1;
+   */
+  boxes: WeatherBox[];
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherWanted.
+ * Use `create(WeatherWantedSchema)` to create a new message.
+ */
+export declare const WeatherWantedSchema: GenMessage<WeatherWanted>;
+
+/**
  * One model run, cut into tiles at the gateway: what every node fetches the part of it needs.
  *
  * @generated from message c2.v1alpha.WeatherRun

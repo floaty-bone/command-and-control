@@ -374,6 +374,12 @@ impl Node {
         if let Request::PutObject(p) = &body {
             return self.put_object(&p.data, &p.content_type).await;
         }
+        if let Request::WeatherView(v) = &body {
+            if role != ClientRole::Operator {
+                return Err("only an operator's view fetches weather".into());
+            }
+            return crate::weather::view::take(self, owner, &v.boxes).await;
+        }
         if let Request::PublishRevocations(p) = &body {
             if role != ClientRole::Operator {
                 return Err("only operators may publish revocations".into());
@@ -2587,7 +2593,7 @@ impl State {
             Request::Hello(_) | Request::Subscribe(_) => Err("not a request".into()),
             Request::PublishRevocations(_) => Err("revocations are the mesh's".into()),
             Request::QueryHistory(_) => Err("not a request".into()),
-            Request::PutObject(_) => Err("not a request".into()),
+            Request::PutObject(_) | Request::WeatherView(_) => Err("not a request".into()),
             Request::Query(_)
             | Request::AgentAsk(_)
             | Request::AgentReport(_)

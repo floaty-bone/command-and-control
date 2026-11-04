@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom'
 import type { MapDisplay, MapLayers } from '../lib/useMapStyle'
 import type { Layers } from '../lib/useLayers'
 import { ageText, groupsOf, MAP_GROUP, runName, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
+import type { WeatherSettings } from '../lib/useWeather'
+import { FIELDS } from '../map/weather/wxFields'
+import { runsOf } from '../map/weather/wxData'
 
 interface Props {
   /** The map's own detail: the menu's first group. */
@@ -12,6 +15,9 @@ interface Props {
   terrain: boolean
   sources: Source[]
   layers: Layers
+  /** The weather drawn: wind and one field, from the models' grids (WEATHER_PLAN.md step 2). */
+  weather: WeatherSettings
+  onWeather: (change: Partial<WeatherSettings>) => void
   /** Seconds, on the node's clock, for each source's age. */
   time: number
   /** Opens a source, or an item found by the filter, in the inspector. */
@@ -56,7 +62,7 @@ const all = (keys: boolean[]): boolean | 'some' => (keys.every(Boolean) ? true :
  * nothing outside drawn until ticked. The map's own detail is the first group; then each group of outside sources.
  * A filter at the top narrows the layers, and lists the ticked layers' items it finds by name.
  */
-export default function LayersMenu({ display, onDisplay, terrain, sources, layers, time, onSelect }: Props) {
+export default function LayersMenu({ display, onDisplay, terrain, sources, layers, weather, onWeather, time, onSelect }: Props) {
   const button = useRef<HTMLButtonElement>(null)
   const [rect, setRect] = useState<DOMRect | null>(null)
   const [filter, setFilter] = useState('')
@@ -96,7 +102,15 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
     return ''
   }
 
-  const lit = layers.ticked.size > 0
+  const lit = layers.ticked.size > 0 || weather.wind || weather.field !== null
+  // The weather's own layers draw from whichever model is held; a field no held model carries can't be ticked.
+  const runs = runsOf(sources)
+  const run = runs.find((r) => r.model === weather.model) ?? runs[0]
+  const carried = new Set(runs.flatMap((r) => r.fields))
+  const wxRows = [
+    { id: 'wind', label: 'Wind', needs: 'u10' },
+    ...FIELDS.map((f) => ({ id: f.id, label: f.label, needs: f.needs, derived: f.derived })),
+  ]
   const mapRows = MAP_LAYERS.filter((l) => shows(l.label, MAP_GROUP))
 
   return (
@@ -155,19 +169,50 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                 if (!rows.length && !grids.length) return null
                 const usable = rows.filter(({ s }) => drawable(sourceState(s, time)))
                 const keys = usable.map(({ l }) => l.key)
+                // The models' own layers: wind, and one field at a time (ticking one unticks the other).
+                const wx = grids.length > 0 ? wxRows.filter((w) => shows(w.label, group) || grids.some((s) => shows(s.name, group))) : []
                 const state = all(keys.map((k) => layers.ticked.has(k)))
+                const groupState = all([...keys.map((k) => layers.ticked.has(k)), ...(wx.length ? [weather.wind, weather.field !== null] : [])])
+                const anyOn = groupState !== false
                 return (
                   <div key={group}>
                     <button
                       className="map-settings__group layers-menu__group"
                       role="menuitemcheckbox"
-                      aria-checked={state === 'some' ? 'mixed' : state}
-                      disabled={!keys.length}
-                      onClick={() => layers.setAll(keys, state !== true)}
+                      aria-checked={groupState === 'some' ? 'mixed' : groupState}
+                      disabled={!keys.length && !(wx.length && run)}
+                      onClick={() => {
+                        if (keys.length) layers.setAll(keys, state !== true)
+                        // The group's tick: everything off if anything is on, else wind and the field last drawn.
+                        if (wx.length && run) onWeather(anyOn ? { wind: false, field: null } : { wind: true })
+                      }}
                     >
-                      {keys.length > 0 ? <Check on={state} /> : <span className="layers-menu__nocheck" />}
+                      {keys.length > 0 || (wx.length > 0 && run) ? <Check on={groupState} /> : <span className="layers-menu__nocheck" />}
                       <span>{group}</span>
                     </button>
+                    {wx.map((w) => {
+                      const on = w.id === 'wind' ? weather.wind : weather.field === w.id
+                      const has = !!run && carried.has(w.needs)
+                      const inModel = !!run && run.fields.includes(w.needs)
+                      return (
+                        <div key={w.id} className="layers-menu__row">
+                          <button
+                            className="map-settings__row map-settings__toggle layers-menu__toggle"
+                            role="menuitemcheckbox"
+                            aria-checked={on}
+                            disabled={!has}
+                            onClick={() => onWeather(w.id === 'wind' ? { wind: !on } : { field: on ? null : (w.id as WeatherSettings['field']) })}
+                          >
+                            <Check on={on} />
+                            <span className="layers-menu__name">{w.label}</span>
+                            <span className="layers-menu__count">{'derived' in w && w.derived ? 'derived' : ''}</span>
+                            <span className="layers-menu__age" data-tone={on && !inModel ? 'caution' : undefined}>
+                              {!run ? 'No run yet' : !has ? 'Not in the models' : !inModel ? `Not in ${run.model}` : ''}
+                            </span>
+                          </button>
+                        </div>
+                      )
+                    })}
                     {rows.map(({ s, l }) => {
                       const st = sourceState(s, time)
                       const note = stateText(st)

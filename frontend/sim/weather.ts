@@ -196,6 +196,27 @@ try {
   check("ECMWF's CCSDS fields come by byte range and crop to the square", asked.some((u) => u.endsWith('.grib2')) && near(wxAt(ect, 't2', 0, 0, 4, 8), 278.3478, 0.026) && near(wxAt(ect, 't2', 0, 0, 1, 10), 283.0978, 0.026), `t2 ${wxAt(ect, 't2', 0, 0, 4, 8).toFixed(3)}`)
   check('a field the model leaves out of our levels is not taken', !ec.weather!.fields.includes('rh'), ec.weather!.fields.join(','))
   check("ECMWF's world fields make its world grid too", ec.weather!.tiles.filter((t) => t.overview).length === 16)
+  check('the world grid carries temperature aloft and the derived fields', ['t', 'ice', 'turb', 'ts', 'frz'].every((f) => wtile.fields.some((x) => x.name === f)) && !wtile.fields.some((x) => x.name === 'rh'), wtile.fields.map((x) => x.name).join(','))
+
+  // Step 2: an operator looks where no asset is, with weather drawn. The operator node publishes the view, and the
+  // gateway fetches the fine grid over it for the run it holds: GFS only, whose server cuts the box.
+  const sicily = { south: 36, west: 12, north: 39, east: 16 }
+  await client.request({ case: 'weatherView', value: { boxes: [sicily] } })
+  await until("the operator node's view at the gateway's", 15_000, () => held.get('wxview-ops-w')?.weatherWanted?.boxes.length === 1)
+  const viewed = await until('the fine grid fetched over the view', 60_000, () => {
+    const t = source('wx-gfs')?.weather?.tiles.filter((x) => !x.overview && x.lat0 === 35) ?? []
+    return t.some((x) => x.lon0 === 10) && t.some((x) => x.lon0 === 15) && t
+  }).catch(() => [])
+  check('looking where no asset is fetches the fine grid there, cut at the server', viewed.length > 0 && asked.some((u) => u.includes('leftlon=10') && u.includes('bottomlat=35')), [...new Set((source('wx-gfs')?.weather?.tiles ?? []).filter((x) => !x.overview).map((x) => `${x.lat0},${x.lon0}`))].join(' '))
+  check("ECMWF's fine grid isn't fetched for a view: its world grid serves there", !(source('wx-ecmwf')?.weather?.tiles ?? []).some((x) => !x.overview && x.lat0 === 35))
+  await client.request({ case: 'weatherView', value: { boxes: [{ south: 0, west: -40, north: 60, east: 40 }] } })
+  const tooWide = await until('a view too wide dropped', 10_000, () => !held.get('wxview-ops-w')?.weatherWanted?.boxes.length).then(() => true, () => false)
+  check('a view too wide for the fine grid asks for nothing (the world grid serves)', tooWide)
+  await client.request({ case: 'weatherView', value: { boxes: [sicily] } })
+  await until('the view back', 10_000, () => held.get('wxview-ops-w')?.weatherWanted?.boxes.length === 1)
+  await client.request({ case: 'weatherView', value: { boxes: [] } })
+  const gone = await until('the view withdrawn', 15_000, () => !held.get('wxview-ops-w')?.weatherWanted?.boxes.length).then(() => true, () => false)
+  check('the view withdrawn once weather is no longer drawn', gone)
   client.close()
 } catch (e) {
   check('ran to the end', false, String(e))

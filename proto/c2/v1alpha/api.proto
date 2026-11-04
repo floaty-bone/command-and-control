@@ -6,6 +6,7 @@ import "c2/v1alpha/alert.proto";
 import "c2/v1alpha/common.proto";
 import "c2/v1alpha/entity.proto";
 import "c2/v1alpha/security.proto";
+import "c2/v1alpha/source.proto";
 import "c2/v1alpha/task.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -40,6 +41,7 @@ message ClientMessage {
     AgentDecide agent_decide = 22;
     AgentSteer agent_steer = 23;
     RescheduleTask reschedule_task = 24;
+    WeatherView weather_view = 25;
   }
   // From the node's agent only: the operator it acts for ("<node>/<client>"), whose ask led to this
   // request. The node takes an agent's change only for an operator, and records it as both.
@@ -166,6 +168,13 @@ message RescheduleTask {
   google.protobuf.Timestamp start_time = 2;
   // When it ends if it hasn't by itself; unset to run until done. After the start.
   google.protobuf.Timestamp complete_before = 3;
+}
+
+// What this operator is looking at with weather drawn (WEATHER_PLAN.md step 2), sent again as the view moves and at
+// least every five minutes while it is; empty when weather is no longer drawn. The node gathers its operators' views
+// and publishes them for a gateway, which fetches the weather over them.
+message WeatherView {
+  repeated WeatherBox boxes = 1;
 }
 
 // The agent's report of where a task has got to. Refused if its status_version isn't newer than

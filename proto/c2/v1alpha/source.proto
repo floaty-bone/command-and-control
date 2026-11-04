@@ -43,6 +43,20 @@ message Source {
   WeatherRun weather = 17;
 }
 
+// A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).
+message WeatherBox {
+  double south = 1;
+  double west = 2;
+  double north = 3;
+  double east = 4;
+}
+
+// What a node's operators are looking at with weather drawn: a gateway with internet fetches the fine grid over
+// these boxes for the run it holds, for as long as the entity carrying them lives.
+message WeatherWanted {
+  repeated WeatherBox boxes = 1;
+}
+
 // One model run, cut into tiles at the gateway: what every node fetches the part of it needs.
 message WeatherRun {
   // "GFS", "ECMWF".

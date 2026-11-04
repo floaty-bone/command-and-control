@@ -1,0 +1,155 @@
+/* The weather's time scale: one 20px strip along the map's bottom edge between the panels, shown only while
+   weather is drawn. A shade of grey and a hairline set it apart, nothing else. */
+.wx-time {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--rail-w) + var(--left));
+  right: var(--right);
+  z-index: 3;
+  display: flex;
+  align-items: stretch;
+  height: 20px;
+  border-top: 1px solid var(--separator);
+  background: var(--bg-elevated);
+  font-size: 11px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.wx-time__label {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--s2);
+  color: var(--text-value);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border-right: 1px solid var(--separator);
+}
+.wx-time__label[data-tone='caution'] {
+  color: var(--caution);
+}
+.wx-time__source {
+  color: var(--text-tertiary);
+}
+
+.wx-time__scale {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 0 var(--s2);
+  /* A day's label near the end stays inside the scale rather than running into the legend. */
+  overflow: hidden;
+  cursor: pointer;
+  outline: none;
+}
+.wx-time__scale:focus-visible {
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+/* The hours the run holds: a faint band, so the operator sees where the forecast ends. */
+.wx-time__held {
+  position: absolute;
+  top: 8px;
+  height: 3px;
+  background: var(--bg-control);
+}
+
+.wx-time__tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 3px;
+  background: var(--separator);
+}
+.wx-time__tick--day {
+  height: 7px;
+  background: var(--text-tertiary);
+}
+.wx-time__day {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.wx-time__now,
+.wx-time__shown {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  margin-left: -0.5px;
+}
+.wx-time__now {
+  background: var(--text);
+}
+.wx-time__shown {
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* The field's scale: its name, a 120px bar and three values under it. */
+.wx-legend {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--s2);
+  border-left: 1px solid var(--separator);
+  white-space: nowrap;
+}
+.wx-legend__name {
+  color: var(--text-value);
+}
+.wx-legend__bar {
+  width: 120px;
+  height: 4px;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+/* The values sit beside the bar rather than under it: the strip is one line. */
+.wx-legend__values {
+  display: flex;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.wx-legend__unit {
+  color: var(--text-tertiary);
+}
+
+/* The level, in the map strip: as compact as the strip's buttons. */
+.app__map-controls .wx-level {
+  height: 100%;
+  min-width: 78px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 11px;
+}
+.app__map-controls .wx-level:hover {
+  background: var(--bg-control-hover);
+}
+
+/* With the strip up, the map's credits and frame counter sit above it. */
+.app--wx .map .cesium-viewer-bottom {
+  bottom: 24px;
+}
+.app--wx .map__fps {
+  bottom: 48px;
+}
+
+/* The wind's streaks, over the globe and under everything drawn on it. */
+.map__wind {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}

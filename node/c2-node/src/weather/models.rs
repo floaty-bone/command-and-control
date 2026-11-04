@@ -133,7 +133,8 @@ pub fn map_gfs(messages: Vec<Message>, levels: &[u16], grid: Grid) -> Vec<Layer>
 /// What GFS is asked for: every field we keep, on the levels named.
 fn gfs_query(levels: &[u16], overview: bool) -> String {
     let vars: &[&str] = if overview {
-        &["UGRD", "VGRD", "HGT", "TMP", "GUST", "LCDC", "MCDC", "HCDC", "TCDC", "PRATE", "CAPE"]
+        // What the world grid keeps, and what its icing, turbulence and thunderstorm risk are worked out from.
+        &["UGRD", "VGRD", "HGT", "TMP", "RH", "VVEL", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "TCDC", "PRATE", "CAPE"]
     } else {
         &["UGRD", "VGRD", "TMP", "RH", "HGT", "VVEL", "TCDC", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "CAPE", "PRATE", "PRMSL"]
     };
@@ -145,7 +146,16 @@ fn gfs_query(levels: &[u16], overview: bool) -> String {
         q.push_str(&format!("&lev_{l}_mb=on"));
     }
     let surfaces: &[&str] = if overview {
-        &["10_m_above_ground", "2_m_above_ground", "surface", "low_cloud_layer", "middle_cloud_layer", "high_cloud_layer", "entire_atmosphere"]
+        &[
+            "10_m_above_ground",
+            "2_m_above_ground",
+            "surface",
+            "low_cloud_layer",
+            "middle_cloud_layer",
+            "high_cloud_layer",
+            "entire_atmosphere",
+            "cloud_ceiling",
+        ]
     } else {
         &[
             "10_m_above_ground",

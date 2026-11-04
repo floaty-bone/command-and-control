@@ -1,0 +1,254 @@
+import { decodeWxTile, type WxTile } from '../../lib/wxTile'
+import { objectUrl } from '../../lib/useNodePicture'
+import type { WeatherRun, WeatherTileRef } from '../../data/sources'
+
+/**
+ * The weather a page draws (WEATHER_PLAN.md step 2): the tiles its node holds or fetches from a peer, read as
+ * `c2-wx` reads them on the node. A value anywhere is bilinear between grid points, linear in height between
+ * pressure levels by each level's geopotential height there, and linear in time between the two forecast hours
+ * round the time shown. The fine grid (0.25°, over the assets' reach and what operators look at) is read first;
+ * the world grid (1°) everywhere else.
+ */
+
+/** Decoded tiles by object id, the newest last; a tile is the same bytes wherever it came from. */
+const tiles = new Map<string, Promise<WxTile>>()
+const MAX_TILES = 160
+
+export function loadTile(id: string): Promise<WxTile> {
+  const held = tiles.get(id)
+  if (held) {
+    tiles.delete(id)
+    tiles.set(id, held)
+    return held
+  }
+  const p = fetch(objectUrl(id))
+    .then((r) => {
+      if (!r.ok) throw new Error(`tile ${id}: ${r.status}`)
+      return r.arrayBuffer()
+    })
+    .then((b) => decodeWxTile(new Uint8Array(b)))
+  p.catch(() => tiles.delete(id))
+  tiles.set(id, p)
+  while (tiles.size > MAX_TILES) tiles.delete(tiles.keys().next().value as string)
+  return p
+}
+
+/** What a value is read from at one forecast hour: a tile and the hour's place in it. */
+interface At {
+  tile: WxTile
+  step: number
+}
+
+/** One grid (fine or world) at the time shown: the tiles at the two hours round it. */
+interface Layer {
+  a: At[]
+  b: At[]
+  frac: number
+}
+
+/** The fine squares' side, degrees: the lattice every node cuts on. */
+const SQUARE = 5
+
+const key = (lat0: number, lon0: number) => `${Math.round(lat0)},${Math.round(lon0)}`
+const wrap = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180
+
+/** The two held hours round `h` and how far between them; null outside what is held. */
+function bracket(hours: number[], h: number): [number, number, number] | null {
+  if (!hours.length) return null
+  if (h <= hours[0]) return Math.abs(h - hours[0]) < 0.5 ? [hours[0], hours[0], 0] : null
+  for (let k = 1; k < hours.length; k++) {
+    if (hours[k] >= h) {
+      const [h0, h1] = [hours[k - 1], hours[k]]
+      return [h0, h1, h1 > h0 ? (h - h0) / (h1 - h0) : 0]
+    }
+  }
+  return null
+}
+
+/** The weather of one model at one time, ready to read. */
+export class WxFrame {
+  readonly model: string
+  readonly runMs: number
+  readonly timeMs: number
+  /** The forecast hour shown, from the run. */
+  readonly hour: number
+  private fine: Layer | null
+  private world: Layer | null
+  private fineBySquare = new Map<string, [At | undefined, At | undefined]>()
+  /** The box the fine grid covers at this time, degrees: south, west, north, east; null without one. */
+  readonly fineBox: [number, number, number, number] | null
+
+  private constructor(model: string, runMs: number, timeMs: number, fine: Layer | null, world: Layer | null) {
+    this.model = model
+    this.runMs = runMs
+    this.timeMs = timeMs
+    this.hour = (timeMs - runMs) / 3_600_000
+    this.fine = fine
+    this.world = world
+    let box: [number, number, number, number] | null = null
+    if (fine) {
+      for (const at of fine.a) {
+        const t = at.tile
+        const k = key(t.lat0, t.lon0)
+        this.fineBySquare.set(k, [at, this.fineBySquare.get(k)?.[1]])
+        const n = t.lat0 + (t.nlat - 1) * t.dlat
+        const e = t.lon0 + (t.nlon - 1) * t.dlon
+        box = box ? [Math.min(box[0], t.lat0), Math.min(box[1], t.lon0), Math.max(box[2], n), Math.max(box[3], e)] : [t.lat0, t.lon0, n, e]
+      }
+      for (const at of fine.b) {
+        const k = key(at.tile.lat0, at.tile.lon0)
+        const had = this.fineBySquare.get(k)
+        if (had) had[1] = at
+      }
+    }
+    this.fineBox = box
+  }
+
+  /** Whether anything is held to draw. */
+  get empty(): boolean {
+    return !this.fine && !this.world
+  }
+
+  /**
+   * The frame of a model's run at a time: its tiles fetched (through the page's node) and decoded. Null when the
+   * run holds nothing at that time.
+   */
+  static async load(run: WeatherRun, timeMs: number): Promise<WxFrame | null> {
+    const h = (timeMs - run.runMs) / 3_600_000
+    const layer = async (refs: WeatherTileRef[]): Promise<Layer | null> => {
+      const hours = [...new Set(refs.flatMap((r) => hoursOf(r)))].sort((x, y) => x - y)
+      const br = bracket(hours, h)
+      if (!br) return null
+      const [h0, h1, frac] = br
+      const at = async (hour: number): Promise<At[]> => {
+        const refsAt = refs.filter((r) => r.firstHour <= hour && hour <= r.lastHour)
+        const got = await Promise.all(refsAt.map((r) => loadTile(r.objectId).catch(() => null)))
+        return got.flatMap((tile) => {
+          const step = tile ? tile.steps.indexOf(hour) : -1
+          return tile && step >= 0 ? [{ tile, step }] : []
+        })
+      }
+      const [a, b] = await Promise.all([at(h0), h1 === h0 ? Promise.resolve(null) : at(h1)])
+      if (!a.length) return null
+      return { a, b: b ?? a, frac: b ? frac : 0 }
+    }
+    const [fine, world] = await Promise.all([layer(run.tiles.filter((t) => !t.overview)), layer(run.tiles.filter((t) => t.overview))])
+    if (!fine && !world) return null
+    return new WxFrame(run.model, run.runMs, timeMs, fine, world)
+  }
+
+  /** Whether the fine grid holds a point. */
+  hasFine(lat: number, lon: number): boolean {
+    const lon1 = wrap(lon)
+    return this.fineBySquare.has(key(Math.floor((lat + 90) / SQUARE) * SQUARE - 90, Math.floor((lon1 + 180) / SQUARE) * SQUARE - 180))
+  }
+
+  /**
+   * A field at a point, at `altM` metres above sea level for a field on every level (a surface field ignores it);
+   * NaN where nothing held has it.
+   */
+  value(name: string, lat: number, lon: number, altM: number): number {
+    const lon1 = wrap(lon)
+    const sq = this.fineBySquare.get(key(Math.floor((lat + 90) / SQUARE) * SQUARE - 90, Math.floor((lon1 + 180) / SQUARE) * SQUARE - 180))
+    if (sq && this.fine) {
+      const v = blend(sq[0], sq[1], this.fine.frac, name, lat, lon1, altM)
+      if (!Number.isNaN(v)) return v
+    }
+    const w = this.world
+    if (!w) return NaN
+    const a = w.a.find((x) => covers(x.tile, lat, lon1))
+    const b = w.b.find((x) => covers(x.tile, lat, lon1))
+    return blend(a, b, w.frac, name, lat, lon1, altM)
+  }
+}
+
+function hoursOf(r: WeatherTileRef): number[] {
+  const out: number[] = []
+  for (let h = r.firstHour; h <= r.lastHour; h++) out.push(h)
+  return out
+}
+
+function covers(t: WxTile, lat: number, lon: number): boolean {
+  const n = t.lat0 + (t.nlat - 1) * t.dlat
+  const e = t.lon0 + (t.nlon - 1) * t.dlon
+  return lat >= t.lat0 && lat <= n && lon >= t.lon0 && lon <= e
+}
+
+function blend(a: At | undefined, b: At | undefined, frac: number, name: string, lat: number, lon: number, altM: number): number {
+  if (!a) return NaN
+  const va = atStep(a, name, lat, lon, altM)
+  if (frac === 0 || !b) return va
+  const vb = atStep(b, name, lat, lon, altM)
+  return Number.isNaN(vb) ? va : va + (vb - va) * frac
+}
+
+/** Field lookups by tile, so a frame's thousands of reads don't search the field list each time. */
+const fieldIndex = new WeakMap<WxTile, Map<string, number>>()
+function fieldOf(t: WxTile, name: string) {
+  let m = fieldIndex.get(t)
+  if (!m) {
+    m = new Map(t.fields.map((f, k) => [f.name, k]))
+    fieldIndex.set(t, m)
+  }
+  const k = m.get(name)
+  return k === undefined ? undefined : t.fields[k]
+}
+
+function bilinear(t: WxTile, values: Float32Array, perLevel: boolean, step: number, level: number, lat: number, lon: number): number {
+  const fi = (lat - t.lat0) / t.dlat
+  const fj = (lon - t.lon0) / t.dlon
+  const i0 = Math.min(Math.max(Math.floor(fi), 0), t.nlat - 2)
+  const j0 = Math.min(Math.max(Math.floor(fj), 0), t.nlon - 2)
+  const di = Math.min(Math.max(fi - i0, 0), 1)
+  const dj = Math.min(Math.max(fj - j0, 0), 1)
+  const nlev = perLevel ? t.levels.length : 1
+  const base = (step * nlev + (perLevel ? level : 0)) * t.nlat
+  const row0 = (base + i0) * t.nlon + j0
+  const row1 = row0 + t.nlon
+  const v00 = values[row0], v01 = values[row0 + 1], v10 = values[row1], v11 = values[row1 + 1]
+  return (v00 * (1 - dj) + v01 * dj) * (1 - di) + (v10 * (1 - dj) + v11 * dj) * di
+}
+
+function atStep({ tile: t, step }: At, name: string, lat: number, lon: number, altM: number): number {
+  const f = fieldOf(t, name)
+  if (!f) return NaN
+  if (!f.perLevel || !t.levels.length) return bilinear(t, f.values, false, step, 0, lat, lon)
+  const gh = fieldOf(t, 'gh')
+  if (!gh) return NaN
+  // Levels run from the ground up, so heights rise with the index.
+  let below = -1
+  let hBelow = NaN
+  for (let l = 0; l < t.levels.length; l++) {
+    const h = bilinear(t, gh.values, true, step, l, lat, lon)
+    if (Number.isNaN(h)) continue
+    if (h >= altM) {
+      if (below < 0) return bilinear(t, f.values, true, step, l, lat, lon)
+      const a = bilinear(t, f.values, true, step, below, lat, lon)
+      const b = bilinear(t, f.values, true, step, l, lat, lon)
+      return a + (b - a) * (h > hBelow ? (altM - hBelow) / (h - hBelow) : 0)
+    }
+    below = l
+    hBelow = h
+  }
+  return below < 0 ? NaN : bilinear(t, f.values, true, step, below, lat, lon)
+}
+
+/** The latest held run of each model, from the grid sources. */
+export function runsOf(sources: { weather?: WeatherRun }[]): WeatherRun[] {
+  const out = new Map<string, WeatherRun>()
+  for (const s of sources) {
+    const w = s.weather
+    if (!w || !w.tiles.length) continue
+    const had = out.get(w.model)
+    if (!had || had.runMs < w.runMs) out.set(w.model, w)
+  }
+  return [...out.values()]
+}
+
+/** The time span a run holds, ms: from its first held hour to its last. */
+export function spanOf(run: WeatherRun): [number, number] | null {
+  if (!run.tiles.length) return null
+  const first = Math.min(...run.tiles.map((t) => t.firstHour))
+  const last = Math.max(...run.tiles.map((t) => t.lastHour))
+  return [run.runMs + first * 3_600_000, run.runMs + last * 3_600_000]
+}

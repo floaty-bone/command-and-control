@@ -58,6 +58,9 @@ import {
   Viewer,
 } from 'cesium'
 import { LayerOverlay } from '../map/LayerOverlay'
+import { WeatherLayer, type Box, type WeatherShown } from '../map/weather/WeatherLayer'
+import type { WxFrame } from '../map/weather/wxData'
+import './WeatherStrip.css'
 import type { LayerItem } from '../data/sources'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
@@ -150,6 +153,12 @@ interface Props {
   display?: MapDisplay
   /** Every item of the outside layers the operator has ticked (DATA_SOURCES_PLAN.md); none by default. */
   layerItems?: LayerItem[]
+  /** The weather drawn (WEATHER_PLAN.md step 2), without where it goes among the imagery; null for none. */
+  weather?: Omit<WeatherShown, 'insertAt' | 'ground'> | null
+  /** The view to fetch weather over, as the camera stops while weather is drawn; empty when it no longer is. */
+  onWeatherView?: (boxes: Box[]) => void
+  /** The weather frame now drawn, once its tiles are in; null when none. */
+  onWeatherFrame?: (frame: WxFrame | null) => void
   /** Where the selected asset or track has been, drawn faintly under it; null for none. */
   trail?: MapTrail | null
   /** The agent's proposals waiting for a decision, drawn dashed; `bright` the one pointed at. */
@@ -304,10 +313,15 @@ export default function MapView({
   trail = null,
   previews = NO_PREVIEWS,
   layerItems = NO_ITEMS,
+  weather = null,
+  onWeatherView,
+  onWeatherFrame,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
+  const windRef = useRef<HTMLCanvasElement>(null)
+  const weatherRef = useRef<WeatherLayer | null>(null)
   const ringLabelsRef = useRef<HTMLDivElement>(null)
   const draftRef = useRef<HTMLCanvasElement>(null)
   const fpsRef = useRef<HTMLSpanElement>(null)
@@ -502,6 +516,7 @@ export default function MapView({
       outline: px(1),
     })
     layerOverlayRef.current = layerOverlay
+    weatherRef.current = new WeatherLayer(viewer, windRef.current!)
     // Cesium asks the globe for heights itself too: the ground under the camera on every frame the
     // camera moves, and again whenever an entity changes. Each of those was the same multi-
     // millisecond mesh ray-cast; answering from the heightmaps gives the same height for free.
@@ -2051,6 +2066,8 @@ export default function MapView({
       overlay.dispose()
       layerOverlay.destroy()
       layerOverlayRef.current = null
+      weatherRef.current?.destroy()
+      weatherRef.current = null
       viewer.destroy()
       viewerRef.current = null
     }
@@ -2090,6 +2107,8 @@ export default function MapView({
       regions: PREFETCH_REGIONS,
     })
 
+    // The weather's drape goes back above the new base imagery.
+    weatherRef.current?.restack()
     scene.requestRender()
     return () => {
       stopWarming()
@@ -2111,6 +2130,16 @@ export default function MapView({
     for (let i = 0; i < viewer.imageryLayers.length; i++) viewer.imageryLayers.get(i).brightness = terrain ? 1 : brightness
     viewer.scene.requestRender()
   }, [brightness, contours, mapStyle])
+  // The weather drawn: above the base imagery (the satellite style's pictures; the terrain style has none) and
+  // under the place names.
+  useEffect(() => {
+    const w = weatherRef.current
+    if (!w) return
+    w.onView = onWeatherView ?? null
+    w.onFrame = onWeatherFrame ?? null
+    const ground = mapStyle === 'terrain' ? groundRef.current : null
+    w.set(weather ? { ...weather, insertAt: 1, ground } : { run: null, timeMs: 0, levelM: 0, field: null, wind: false, limitMs: null, insertAt: 0, ground: null })
+  })
   // The ticked outside layers, and which of their items is selected.
   useEffect(() => {
     layerOverlayRef.current?.set(layerItems, selectedId)
@@ -2179,6 +2208,7 @@ export default function MapView({
   return (
     <div className={`map${picking || drawing ? ' map--picking' : ''}`}>
       <div ref={mapRef} className="map__cesium" />
+      <canvas ref={windRef} className="map__wind" />
       <canvas ref={overlayRef} className="map__overlay" />
       <div ref={ringLabelsRef} className="map__ring-labels" />
       <canvas ref={draftRef} className="map__overlay" />

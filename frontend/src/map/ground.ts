@@ -1,4 +1,4 @@
-import { Color, Material } from 'cesium'
+import { Cartesian4, Color, Material } from 'cesium'
 
 /**
  * The terrain style's ground, drawn entirely by the globe's shader: one grey, shaded by the slope
@@ -7,6 +7,10 @@ import { Color, Material } from 'cesium'
  * Nothing here is a texture. Lines are computed per pixel from the height, antialiased to exactly
  * one pixel and faded out before they crowd together, so they stay sharp at every zoom and there
  * is never a coarse tile on screen waiting to be replaced by a sharper one.
+ *
+ * The weather, when drawn (WEATHER_PLAN.md step 2), is blended over it here too: a globe material replaces the
+ * imagery under it, so a drape can't be an imagery layer in this style. Two pictures of the grid, the world's and
+ * the fine grid's over its box, each pixel a grid point; off (`wxOn` 0) the ground is exactly as before.
  */
 export function groundMaterial(exaggeration: number) {
   return new Material({
@@ -24,6 +28,12 @@ export function groundMaterial(exaggeration: number) {
         brightness: 1,
         // 1 to draw the contour lines, 0 for bare ground.
         contours: 1,
+        // The weather's pictures: the world's, from 180 W and 90 S, and the fine grid's over wxFineRect (west,
+        // south, east, north, radians). Drawn only while wxOn is 1.
+        wxOn: 0,
+        wxWorld: Material.DefaultImageId,
+        wxFine: Material.DefaultImageId,
+        wxFineRect: new Cartesian4(0, 0, 0, 0),
       },
       source: /* glsl */ `
         // Opacity of a contour line every interval metres, one widthPx wide, at height h.
@@ -73,6 +83,18 @@ export function groundMaterial(exaggeration: number) {
           // tuned at, and the map is lit the same at every zoom instead of darkening as the camera rises.
           float far = smoothstep(2.9 * eyeM, 23.0 * eyeM, length(p));
           m.diffuse = mix(color, horizon.rgb, 0.7 * far) * brightness;
+          if (wxOn > 0.5) {
+            // Where this pixel is on the globe: geodetic latitude, near enough for a surface point.
+            vec3 w = (czm_inverseView * vec4(p, 1.0)).xyz;
+            float lon = atan(w.y, w.x);
+            float lat = atan(w.z, length(w.xy) * 0.99330562);
+            // Inside the fine grid's box its picture alone (it falls back to the world's where it has no square),
+            // the world's everywhere else: one or the other, never both, so there is no seam where they meet.
+            vec2 fuv = (vec2(lon, lat) - wxFineRect.xy) / max(wxFineRect.zw - wxFineRect.xy, vec2(1e-6));
+            bool inFine = all(greaterThanEqual(fuv, vec2(0.0))) && all(lessThanEqual(fuv, vec2(1.0)));
+            vec4 g = inFine ? texture(wxFine, fuv) : texture(wxWorld, vec2(lon / czm_twoPi + 0.5, lat / czm_pi + 0.5));
+            m.diffuse = mix(m.diffuse, g.rgb, g.a);
+          }
           m.alpha = 1.0;
           return m;
         }

@@ -7,6 +7,7 @@ import type { Message } from "@bufbuild/protobuf";
 import type { ContingencyAction, Entity, SetpointMode, Template } from "./entity_pb";
 import type { Task, TaskSpec, TaskType } from "./task_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import type { WeatherBox } from "./source_pb";
 import type { Alert } from "./alert_pb";
 import type { Hlc, LatLon, Position } from "./common_pb";
 import type { SignedRevocations } from "./security_pb";
@@ -168,6 +169,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: RescheduleTask;
     case: "rescheduleTask";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.WeatherView weather_view = 25;
+     */
+    value: WeatherView;
+    case: "weatherView";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -602,6 +609,26 @@ export declare type RescheduleTask = Message<"c2.v1alpha.RescheduleTask"> & {
  * Use `create(RescheduleTaskSchema)` to create a new message.
  */
 export declare const RescheduleTaskSchema: GenMessage<RescheduleTask>;
+
+/**
+ * What this operator is looking at with weather drawn (WEATHER_PLAN.md step 2), sent again as the view moves and at
+ * least every five minutes while it is; empty when weather is no longer drawn. The node gathers its operators' views
+ * and publishes them for a gateway, which fetches the weather over them.
+ *
+ * @generated from message c2.v1alpha.WeatherView
+ */
+export declare type WeatherView = Message<"c2.v1alpha.WeatherView"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.WeatherBox boxes = 1;
+   */
+  boxes: WeatherBox[];
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherView.
+ * Use `create(WeatherViewSchema)` to create a new message.
+ */
+export declare const WeatherViewSchema: GenMessage<WeatherView>;
 
 /**
  * The agent's report of where a task has got to. Refused if its status_version isn't newer than

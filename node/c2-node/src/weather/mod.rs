@@ -12,6 +12,7 @@
 pub mod file;
 pub mod grib;
 pub mod models;
+pub mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -46,16 +47,27 @@ const RETRY_RUN: Duration = Duration::from_secs(600);
 const PICTURE_SETTLE: Duration = Duration::from_secs(8);
 /// How often the picture's needs and new runs are looked at.
 const CHECK_EVERY: Duration = Duration::from_secs(600);
+/// How often operators' views are looked at for tiles they need that aren't held, between the runs' checks; and
+/// how long before tiles a view asked for that didn't come are asked for again.
+const VIEW_POLL: Duration = Duration::from_secs(15);
+const VIEW_RETRY: Duration = Duration::from_secs(300);
+/// The most tiles fetched for operators' views, on top of the picture's own.
+const MAX_VIEW_TILES: usize = 16;
 /// The least reach a disk is drawn with (an asset that says none, a ground robot), and the margin round any.
 const LEAST_REACH_M: f64 = 50_000.0;
 const MARGIN_M: f64 = 50_000.0;
 /// Round a zone that says no size.
 const ZONE_M: f64 = 20_000.0;
-/// What the world grid carries: wind and height on four levels, and the surface fields drawn zoomed out.
+/// What the world grid carries: wind, height, temperature, icing and turbulence on four levels, and the surface
+/// fields, so every layer the map draws (WEATHER_PLAN.md step 2) reads the same zoomed out as over a reach. The
+/// derived fields are worked out on the world box first, from what it is fetched with.
 const COARSE_LEVELS: &[u16] = &[850, 700, 500, 300];
 const COARSE_FIELDS: &[&str] = &[
-    "u", "v", "gh", "u10", "v10", "gust", "t2", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
+    "u", "v", "gh", "t", "ice", "turb", "u10", "v10", "gust", "t2", "vis", "ceil", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
+    "ts", "frz",
 ];
+/// What the derived fields are worked out from, fetched with the world grid but not kept in it.
+const COARSE_INPUTS: &[&str] = &["rh", "w", "cc"];
 
 /// Whether a source file is a grid source's, by its `shape`.
 pub fn is_grid(text: &str) -> bool {
@@ -169,7 +181,41 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
                 publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
             }
         }
-        tokio::time::sleep(check_every()).await;
+        wait_for_views(&node, &f, &mut held).await;
+    }
+}
+
+/// Waits for the next check of the runs, meanwhile fetching for the held run the tiles operators look at that
+/// aren't held yet (WEATHER_PLAN.md step 2). Only where the server cuts a box: ECMWF's fine grid comes from global
+/// fields, a whole run's worth of downloads, so a view beyond its tiles is drawn from its world grid.
+async fn wait_for_views(node: &Node, f: &WeatherFile, held: &mut Held) {
+    let until = tokio::time::Instant::now() + check_every();
+    let mut tried: BTreeMap<Origin, tokio::time::Instant> = BTreeMap::new();
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= until {
+            return;
+        }
+        tokio::time::sleep(VIEW_POLL.min(until - now)).await;
+        if held.run_ms == 0 || is_ecmwf(f) {
+            continue;
+        }
+        let now = tokio::time::Instant::now();
+        tried.retain(|_, at| now.duration_since(*at) < VIEW_RETRY);
+        let missing: BTreeSet<Origin> = wanted(node, f)
+            .await
+            .difference(&held.origins())
+            .filter(|o| !tried.contains_key(o))
+            .copied()
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        tracing::info!(source = f.id, tiles = missing.len(), "an operator is looking where no weather is held; fetching it");
+        tried.extend(missing.iter().map(|&o| (o, now)));
+        let hours = f.steps().unwrap_or_default();
+        let _ = fill(node, f, held.run_ms, &missing, &hours, &[], held).await;
+        publish(node, entity_of(&f.id, source_of(f, held))).await;
     }
 }
 
@@ -452,7 +498,10 @@ async fn store_fine(node: &Node, f: &WeatherFile, run_ms: i64, origins: &BTreeSe
 async fn store_coarse(node: &Node, f: &WeatherFile, run_ms: i64, block: Vec<(u16, Vec<Layer>)>, held: &mut Held) {
     let (first, last) = (block[0].0, block[block.len() - 1].0);
     let world = coarse_world();
-    let mut boxed = assemble(f, run_ms, &world, &block, Some(COARSE_FIELDS));
+    let fetched: Vec<&str> = COARSE_FIELDS.iter().chain(COARSE_INPUTS).copied().collect();
+    let mut boxed = assemble(f, run_ms, &world, &block, Some(&fetched));
+    c2_wx::derive::derive(&mut boxed);
+    boxed.fields.retain(|x| COARSE_FIELDS.contains(&x.name.as_str()));
     // Only the coarse levels travel.
     let keep: Vec<usize> = f.levels.iter().enumerate().filter(|(_, l)| COARSE_LEVELS.contains(l)).map(|(i, _)| i).collect();
     boxed = only_levels(&boxed, &keep);
@@ -518,6 +567,7 @@ async fn keep_tile(node: &Node, f: &WeatherFile, tile: Tile, (lat0, lon0, size):
 /// every zone, and the gateway's own scope. Nearest the picture first, at most `max_tiles`.
 async fn wanted(node: &Node, f: &WeatherFile) -> BTreeSet<Origin> {
     let mut discs: Vec<(f64, f64, f64)> = Vec::new();
+    let mut views: Vec<crate::pb::WeatherBox> = Vec::new();
     {
         let st = node.state.lock().await;
         if let Some(scope) = &st.scope
@@ -526,6 +576,9 @@ async fn wanted(node: &Node, f: &WeatherFile) -> BTreeSet<Origin> {
             discs.push((lat, lon, scope.km * 1000.0));
         }
         for e in st.store.snapshot() {
+            if let Some(w) = &e.weather_wanted {
+                views.extend(w.boxes.iter().cloned());
+            }
             let template = e.ontology.as_ref().map(|o| o.template);
             if template == Some(Template::Asset as i32) {
                 let Some((lat, lon)) = crate::capable::position(&e) else {
@@ -555,7 +608,39 @@ async fn wanted(node: &Node, f: &WeatherFile) -> BTreeSet<Origin> {
             }
         }
     }
-    tiles_for(&discs, f.max_tiles)
+    let mut out = tiles_for(&discs, f.max_tiles);
+    if !is_ecmwf(f) {
+        out.extend(tiles_in(&views, MAX_VIEW_TILES));
+    }
+    out
+}
+
+/// The squares the boxes cover, nearest each box's centre first, at most `max` in all.
+fn tiles_in(boxes: &[crate::pb::WeatherBox], max: usize) -> BTreeSet<Origin> {
+    let mut found: BTreeMap<Origin, f64> = BTreeMap::new();
+    for b in boxes {
+        let width = (b.east - b.west).rem_euclid(360.0);
+        let (clat, clon) = ((b.south + b.north) / 2.0, b.west + width / 2.0);
+        let mut la = c2_wx::tile_origin(b.south, 0.0, SIZE).0;
+        while la < b.north.min(89.999) {
+            let mut lo = ((b.west + 180.0) / SIZE).floor() * SIZE - 180.0;
+            let mut steps = 0;
+            while lo < b.west + width && steps < 72 {
+                let origin = (la.round() as i32, c2_wx::wrap_lon(lo).round() as i32);
+                // Nearest point of the square to the box's centre: the centre's own square first.
+                let d = haversine_m(clat, clon, clat.clamp(la, la + SIZE), clon.clamp(lo, lo + SIZE));
+                let e = found.entry(origin).or_insert(f64::MAX);
+                *e = e.min(d);
+                lo += SIZE;
+                steps += 1;
+            }
+            la += SIZE;
+        }
+    }
+    let mut list: Vec<(Origin, f64)> = found.into_iter().collect();
+    list.sort_by(|a, b| a.1.total_cmp(&b.1));
+    list.truncate(max);
+    list.into_iter().map(|(o, _)| o).collect()
 }
 
 /// The squares any disk touches, nearest a disk's centre first, at most `max`.
@@ -703,6 +788,17 @@ mod tests {
         assert!(t.contains(&(-20, 175)) && t.contains(&(-20, -180)), "{t:?}");
         let t = tiles_for(&[(-17.0, -179.5, 100_000.0)], 99);
         assert!(t.contains(&(-20, 175)) && t.contains(&(-20, -180)), "{t:?}");
+    }
+
+    #[test]
+    fn a_view_takes_the_squares_it_covers_nearest_its_centre_first() {
+        let b = |s, w, n, e| crate::pb::WeatherBox { south: s, west: w, north: n, east: e };
+        // A view over Sicily, 36–39° N 12–16° E: the squares at 35 and 10 / 15.
+        assert_eq!(tiles_in(&[b(36.0, 12.0, 39.0, 16.0)], 99), BTreeSet::from([(35, 10), (35, 15)]));
+        // Across the dateline.
+        assert_eq!(tiles_in(&[b(-18.0, 178.0, -16.0, -178.0)], 99), BTreeSet::from([(-20, 175), (-20, -180)]));
+        // Capped, the centre's square kept.
+        assert_eq!(tiles_in(&[b(32.0, -21.0, 50.0, 0.0)], 1), BTreeSet::from([(40, -15)]));
     }
 
     #[test]

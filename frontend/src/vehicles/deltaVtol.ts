@@ -14,6 +14,7 @@ export const DELTA_VTOL: VehicleType = {
   firmware: 'delta-vtol',
   power: { source: 'fuel', enduranceMin: 120, idleDraw: 1 },
   cruiseKnots: 110,
+  weather: { windMs: 25, gustMs: 32 },
   // The strike role asks before it fires.
   iff: { rangeM: 10_000, everyS: 5 },
   sensor: { name: 'EO/IR turret', halfAngleDeg: 180, rangeM: 2000, error: { rangeSigmaM: 8, rangeShare: 0.01, bearingSigmaDeg: 0.4 } },

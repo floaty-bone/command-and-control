@@ -56,6 +56,12 @@ import { fuse, isHeld, manualTrack, type TrackFlag } from './data/tracks'
 import type { Disposition } from './data/disposition'
 import { useMapDisplay, useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
+import { useWeather, weatherOn } from './lib/useWeather'
+import { runsOf, spanOf } from './map/weather/wxData'
+import type { Box } from './map/weather/WeatherLayer'
+import { WeatherControls, WeatherTime } from './components/WeatherStrip'
+import { runName } from './data/sources'
+import { vehicleOf } from './vehicles'
 import './components/ui.css'
 import './App.css'
 
@@ -73,6 +79,15 @@ export default function App() {
   const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client, sources, features } = useNodePicture()
   // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
   const layers = useLayers(sources, features)
+  // Weather (WEATHER_PLAN.md step 2): read through this node from the tiles the gateway makes, none drawn until
+  // ticked. The model chosen if it is held, else the first held.
+  const [weather, setWeather] = useWeather()
+  const wxOn = weatherOn(weather)
+  const wxRuns = useMemo(() => runsOf(sources), [sources])
+  const wxRun = wxRuns.find((r) => r.model === weather.model) ?? wxRuns[0] ?? null
+  // Now to the ten minutes, so the drawn weather is read again only that often while time runs.
+  const wxNowMs = Math.floor((time * 1000) / 600_000) * 600_000
+  const wxSpan = wxRun ? spanOf(wxRun) : null
   const telemetry = useTelemetry(assets)
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
@@ -81,6 +96,51 @@ export default function App() {
   // The node's own refusal of a request (role, validation), until the next selection.
   const [notice, setNotice] = useState<string | null>(null)
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
+  // The selected asset: its wind limit drawn in the warning colour, its height marked among the weather's levels.
+  const wxAsset = assets.find((a) => a.id === selectedId) ?? null
+  const wxLimit = wxAsset ? vehicleOf(wxAsset).weather.windMs : null
+  const wxTimeMs = wxNowMs + weather.offsetH * 3_600_000
+  const mapWeather = useMemo(
+    () => (wxOn && wxRun ? { run: wxRun, timeMs: wxTimeMs, levelM: weather.levelM, field: weather.field, wind: weather.wind, limitMs: wxLimit } : null),
+    [wxOn, wxRun, wxTimeMs, weather.levelM, weather.field, weather.wind, wxLimit],
+  )
+  // What the operator looks at with weather drawn, told to this node, which asks a gateway to fetch the fine grid
+  // over it; sent again every four minutes while it is, as the node forgets a view after a quarter of an hour.
+  const wxView = useRef<Box[]>([])
+  const weatherView = useCallback(
+    (boxes: Box[]) => {
+      wxView.current = boxes
+      client?.request({ case: 'weatherView', value: { boxes } }).catch(() => {})
+    },
+    [client],
+  )
+  useEffect(() => {
+    if (!wxOn || !client) return
+    const every = setInterval(() => {
+      if (wxView.current.length) client.request({ case: 'weatherView', value: { boxes: wxView.current } }).catch(() => {})
+    }, 240_000)
+    return () => clearInterval(every)
+  }, [wxOn, client])
+  // `[` and `]` step the weather an hour back or on, three with Shift; Home comes back to now.
+  useEffect(() => {
+    if (!wxOn) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable)) return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const max = wxSpan ? Math.floor((wxSpan[1] - wxNowMs) / 3_600_000) : 0
+      const by = e.code === 'BracketLeft' ? -1 : e.code === 'BracketRight' ? 1 : 0
+      if (by) {
+        e.preventDefault()
+        setWeather({ offsetH: Math.max(-1, Math.min(max, weather.offsetH + by * (e.shiftKey ? 3 : 1))) })
+      } else if (e.key === 'Home') {
+        e.preventDefault()
+        setWeather({ offsetH: 0 })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [wxOn, wxSpan, wxNowMs, weather.offsetH, setWeather])
   const setSelectedId = useCallback((id: string | null) => {
     setNotice(null)
     setSelectedIdRaw(id)
@@ -875,7 +935,7 @@ export default function App() {
 
   return (
     <div
-      className="app"
+      className={wxOn ? 'app app--wx' : 'app'}
       onContextMenu={(e) => {
         // The browser menu has nothing to offer here, except in a text field.
         if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault()
@@ -938,10 +998,21 @@ export default function App() {
             mapStyle={mapStyle}
             display={mapDisplay}
             layerItems={layers.items}
+            weather={mapWeather}
+            onWeatherView={weatherView}
           />
           </Suspense>
         </div>
         <div className="app__map-controls">
+          {wxOn && (
+            <WeatherControls
+              settings={weather}
+              onChange={setWeather}
+              models={wxRuns.map((r) => r.model).sort()}
+              model={wxRun?.model ?? null}
+              asset={wxAsset ? { altM: wxAsset.alt, name: wxAsset.callsign } : null}
+            />
+          )}
           <MapStylePicker value={mapStyle} onChange={setMapStyle} />
           <span className="app__map-controls-divider" />
           <LayersMenu
@@ -950,6 +1021,8 @@ export default function App() {
             terrain={mapStyle === 'terrain'}
             sources={sources}
             layers={layers}
+            weather={weather}
+            onWeather={setWeather}
             time={time}
             onSelect={(id) => {
               select(id)
@@ -1190,6 +1263,15 @@ export default function App() {
         </div>
         <ResizeHandle side="left" width={left.width} onChange={left.setWidth} onToggle={left.toggle} />
         <ResizeHandle side="right" width={right.width} onChange={right.setWidth} onToggle={right.toggle} />
+        {wxOn && (
+          <WeatherTime
+            nowMs={wxNowMs}
+            span={wxSpan}
+            settings={weather}
+            onChange={setWeather}
+            source={wxRun ? `${wxRun.model} ${runName(wxRun.runMs)}` : 'No weather held'}
+          />
+        )}
       </main>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
       {confirm && (

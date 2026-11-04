@@ -6,7 +6,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { LatLon, Position, Provenance } from "./common_pb";
-import type { Feature, Source } from "./source_pb";
+import type { Feature, Source, WeatherWanted } from "./source_pb";
 import type { TaskType } from "./task_pb";
 
 /**
@@ -246,6 +246,14 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Feature feature = 38;
    */
   feature?: Feature | undefined;
+
+  /**
+   * The boxes a node's operators are looking at with weather drawn (WEATHER_PLAN.md step 2), published by that
+   * node for a gateway to fetch the fine grid over; it expires when they stop looking.
+   *
+   * @generated from field: c2.v1alpha.WeatherWanted weather_wanted = 39;
+   */
+  weatherWanted?: WeatherWanted | undefined;
 };
 
 /**
