@@ -1101,6 +1101,7 @@ export default function App() {
             />
           ) : (
             <DetailPanel
+              natoSymbols={mapDisplay.symbols === 'nato'}
               key={selected?.id ?? 'none'}
               asset={selected}
               time={time}

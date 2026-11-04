@@ -307,6 +307,14 @@ pub fn from_lattice(v: &Value, now_ms: i64) -> Option<Entity> {
                 r#type: AltIdType::LatticeId as i32,
             }],
         }),
+        // Its symbol, when Lattice has one (IDENTITY_PLAN step 5).
+        symbology: Some(crate::pb::Symbology {
+            mil_std_2525c: str_at(&["symbology", "milStd2525C"])
+                .chars()
+                .take(15)
+                .collect(),
+        })
+        .filter(|s| s.mil_std_2525c.len() == 15),
         mil_view: Some(MilView {
             disposition: disposition as i32,
             environment: environment as i32,

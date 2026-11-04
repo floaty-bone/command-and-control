@@ -36,6 +36,8 @@ export interface Track {
   altIds?: AltId[]
   /** Its flags (`indicators`). */
   flags?: Flags
+  /** Its NATO symbol id as its publisher gives it (`symbology`: a TAK user's marking, a Lattice symbol). */
+  sidc?: string
   /** The contact this track is of: ground truth, which only the simulator knows. */
   contactId: string
   /** Which sensor network fused it; only the simulator knows. A contact both see is two tracks. */

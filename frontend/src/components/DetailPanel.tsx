@@ -1,4 +1,7 @@
 import Identity from './Identity'
+import NatoIcon from './NatoIcon'
+import { assetSidc } from '../data/symbology'
+import { DISPOSITION_COLOR, hex } from '../lib/tokens'
 import { emergencyOf } from '../data/identity'
 import { AgentAuthority, type AgentPresence } from '../gen/c2/v1alpha/api_pb'
 import JobForm from './JobForm'
@@ -24,6 +27,8 @@ import WhenTool from './WhenTool'
 
 interface Props {
   asset: Asset | null
+  /** The map draws NATO symbols: the header shows the asset's, in place of its health dot. */
+  natoSymbols?: boolean
   /** Simulation clock, for reading how long ago an offline asset was last heard. */
   time: number
   /** The asset's live order, if it has one. */
@@ -104,7 +109,7 @@ export default function DetailPanel(props: Props) {
 
   return (
     <aside className="inspector">
-      <InspectorHead icon={<span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${doing}${asset.flags?.exercise ? ' · Exercise' : ''}${asset.flags?.simulated ? ' · Sim' : ''}`}>
+      <InspectorHead icon={props.natoSymbols ? <NatoIcon sidc={assetSidc(asset)} color={hex(DISPOSITION_COLOR[asset.disposition])} /> : <span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${doing}${asset.flags?.exercise ? ' · Exercise' : ''}${asset.flags?.simulated ? ' · Sim' : ''}`}>
         {/* Telemetry opens in a window of its own, sized for it, to keep on another screen. */}
         <Tool label="Open telemetry in a new window" onClick={() => openTelemetryWindow(asset.id)}>
           <GaugeIcon />

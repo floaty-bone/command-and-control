@@ -1,4 +1,6 @@
 import Identity from './Identity'
+import NatoIcon from './NatoIcon'
+import { trackSidc } from '../data/symbology'
 import { emergencyOf, friendlyReply, suggestionOf } from '../data/identity'
 import { useState } from 'react'
 import type { Asset } from '../data/assets'
@@ -11,7 +13,7 @@ import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, uncertaintyAt, type Track, type TrackFlag } from '../data/tracks'
 import { ellipseText, plusMinus } from '../data/uncertainty'
 import { frequencyText, type Signal } from '../data/signals'
-import { DISPOSITION_VAR } from '../lib/tokens'
+import { DISPOSITION_COLOR, hex } from '../lib/tokens'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 import './FlagMark.css'
 
@@ -62,7 +64,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
   return (
     <aside className="inspector">
       <InspectorHead
-        icon={<span className="dot" style={{ background: DISPOSITION_VAR[t.disposition] }} />}
+        icon={<NatoIcon sidc={trackSidc(t)} color={hex(DISPOSITION_COLOR[t.disposition])} />}
         name={t.name}
         sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}${t.flags?.exercise ? ' · Exercise' : ''}${t.flags?.simulated ? ' · Sim' : ''}`}
       />

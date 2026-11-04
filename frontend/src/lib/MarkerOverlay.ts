@@ -4,6 +4,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { FRAME, type Disposition, type Frame } from '../data/disposition'
 import { COLORS, DISPOSITION_COLOR, INK } from './tokens'
+import { FIELD_HALF_PX, FIELD_MAX_PX, fieldFor } from './symbolField'
 
 export interface ProjectedTrack {
   id: string
@@ -25,6 +26,8 @@ export interface ProjectedTrack {
   ellipse: Float32Array | null
   /** Its name, tagged beside it while selected; null otherwise. */
   label: string | null
+  /** Its NATO symbol id, when the map draws NATO symbols; null for the usual frame. */
+  sidc: string | null
 }
 
 /** Points round an ellipse's outline (`outlineOf`'s default). */
@@ -78,6 +81,10 @@ const TAG_PAD = 4 // px either side of the text
 const TAG_GAP = 4 // px from the brackets
 
 const SHAPE: Record<Frame, number> = { circle: 0, diamond: 1, square: 2, quatrefoil: 3 }
+/** The shader's shape for a NATO symbol, read from its distance field. */
+const FIELD_SHAPE = 4
+/** A NATO symbol's heading tick, from and to px out: just past its widest frame. */
+const FIELD_TICK: [number, number] = [14, 19]
 /** Half the square a mark is drawn in: room for the frame, its heading tick and the glow round both. */
 const GLYPH_HALF = 26
 
@@ -105,6 +112,7 @@ const GLYPH_FRAGMENT = /* glsl */ `
   uniform float uGlow;
   uniform float uHeading;
   uniform vec2 uTick;
+  uniform sampler2D uField;
   varying vec2 vP;
 
   float frame(vec2 p) {
@@ -124,8 +132,17 @@ const GLYPH_FRAGMENT = /* glsl */ `
   }
 
   void main() {
-    float d = frame(vP);
-    float line = abs(d);
+    float d;
+    float line;
+    if (uShape == 4) {
+      // A NATO symbol: its distance field gives how far the nearest stroke is, and whether this is inside the frame.
+      vec4 f = texture2D(uField, vP / ${(2 * FIELD_HALF_PX).toFixed(1)} + 0.5);
+      line = f.r * ${FIELD_MAX_PX.toFixed(1)};
+      d = (0.5 - f.g) * 2.0;
+    } else {
+      d = frame(vP);
+      line = abs(d);
+    }
     if (uTick.y > uTick.x) {
       vec2 dir = vec2(sin(uHeading), cos(uHeading));
       float t = clamp(dot(vP, dir), uTick.x, uTick.y);
@@ -161,6 +178,8 @@ interface GlyphLook {
   heading?: number
   /** The heading tick, from and to px out from the centre; [0, 0] for none. */
   tick?: [number, number]
+  /** A NATO symbol's distance field: drawn from it rather than from `shape`. */
+  field?: THREE.Texture | null
 }
 
 /**
@@ -241,6 +260,7 @@ const glyphMaterial = () =>
       uGlow: { value: 0.45 },
       uHeading: { value: 0 },
       uTick: { value: new THREE.Vector2() },
+      uField: { value: null },
     },
   })
 
@@ -255,6 +275,10 @@ const setGlyph = (mesh: THREE.Mesh, look: GlyphLook) => {
   if (look.glow !== undefined) u.uGlow.value = look.glow
   if (look.heading !== undefined) u.uHeading.value = THREE.MathUtils.degToRad(look.heading)
   if (look.tick) u.uTick.value.set(look.tick[0], look.tick[1])
+  if (look.field) {
+    u.uField.value = look.field
+    u.uShape.value = FIELD_SHAPE
+  }
 }
 
 interface TrackObjects {
@@ -266,6 +290,8 @@ interface TrackObjects {
   threat: THREE.Group
   highValue: THREE.Group
   disposition: Disposition | null
+  /** The symbol drawn, when it is a NATO one. */
+  sidc: string | null
   /** The error ellipse, in window space rather than in the group: a hairline round it and a faint wash inside. */
   ring: LineSegments2
   wash: THREE.Mesh
@@ -291,6 +317,8 @@ export interface ProjectedMarker {
   dim: boolean
   /** How much shorter than wide a circle on the ground looks from the camera's pitch. */
   squash: number
+  /** Its NATO symbol id, when the map draws NATO symbols; null for the usual ring. */
+  sidc: string | null
 }
 
 interface MarkerObjects {
@@ -306,6 +334,8 @@ interface MarkerObjects {
   /** A lit ring with a bright centre and a tick the way the asset faces. */
   glyph: THREE.Mesh
   select: Selection
+  /** The symbol drawn, when it is a NATO one. */
+  sidc: string | null
 }
 
 /** What marks the selection: corner brackets over a keyline, and the name tag beside them. */
@@ -508,7 +538,7 @@ export class MarkerOverlay {
     fov.add(spin)
     group.add(glyph, select.group)
     this.scene.add(fov, group)
-    return { group, fov, spin, edge, cone, glyph, select, halfAngleDeg: null }
+    return { group, fov, spin, edge, cone, glyph, select, halfAngleDeg: null, sidc: null }
   }
 
   update(items: ProjectedMarker[]) {
@@ -521,6 +551,13 @@ export class MarkerOverlay {
         this.markers.set(m.id, o)
       }
       o.group.position.set(m.x, this.height - m.y, 0)
+      // Its NATO symbol, once its field is made; else (or with marks) the ring with a bright centre.
+      const field = m.sidc ? fieldFor(m.sidc) : null
+      const sidc = field ? m.sidc : null
+      if (o.sidc !== sidc) {
+        setGlyph(o.glyph, field ? { field, core: 0, tick: FIELD_TICK } : { shape: 'circle', core: 1.6, tick: [ASSET_R + 2, ASSET_R + 7] })
+        o.sidc = sidc
+      }
       setGlyph(o.glyph, { color: m.color, heading: m.heading, glow: m.selected ? 0.6 : 0.42 })
       ;(o.edge.material as LineMaterial).color.setHex(m.color)
       const cone = (o.cone.material as THREE.ShaderMaterial).uniforms
@@ -586,7 +623,7 @@ export class MarkerOverlay {
     const wash = new THREE.Mesh(washGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }))
     wash.frustumCulled = false
     this.scene.add(wash, ring, group)
-    return { group, glyph, select, threat, highValue, disposition: null, ring, wash }
+    return { group, glyph, select, threat, highValue, disposition: null, sidc: null, ring, wash }
   }
 
   /** Lays a track's ellipse on screen, or hides it. */
@@ -617,12 +654,20 @@ export class MarkerOverlay {
         o = this.createTrack()
         this.tracks.set(t.id, o)
       }
-      if (o.disposition !== t.disposition) {
+      // Its frame by identity, or its NATO symbol once that symbol's field is made.
+      const field = t.sidc ? fieldFor(t.sidc) : null
+      const sidc = field ? t.sidc : null
+      if (o.disposition !== t.disposition || o.sidc !== sidc) {
         const color = DISPOSITION_COLOR[t.disposition]
-        setGlyph(o.glyph, { shape: FRAME[t.disposition], color })
+        setGlyph(o.glyph, field ? { field, color } : { shape: FRAME[t.disposition], color })
         ;(o.wash.material as THREE.MeshBasicMaterial).color.setHex(color)
         ;(o.ring.material as LineMaterial).color.setHex(color)
         o.disposition = t.disposition
+        o.sidc = sidc
+        // The flags sit off the frame's upper corners, further out round a NATO frame.
+        const off = sidc ? 12 : TRACK_R * 1.6
+        o.threat.position.set(off, off, 0)
+        o.highValue.position.set(-off, off, 0)
       }
       o.group.position.set(t.x, this.height - t.y, 0)
       // The tick stands just off the frame's furthest point (the diamond's), so it reads the same on every shape.
@@ -631,7 +676,7 @@ export class MarkerOverlay {
         opacity: t.stale ? 0.45 : 1,
         glow: t.stale ? 0.2 : t.selected ? 0.6 : 0.42,
         heading: t.heading,
-        tick: moving ? [TRACK_R * 1.3 + 2, TRACK_R * 1.3 + 7] : [0, 0],
+        tick: moving ? (o.sidc ? FIELD_TICK : [TRACK_R * 1.3 + 2, TRACK_R * 1.3 + 7]) : [0, 0],
       })
       this.placeSelection(o.select, t.selected, t.label, DISPOSITION_COLOR[t.disposition], t.x, this.height - t.y)
       o.threat.visible = t.threat

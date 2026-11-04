@@ -1,5 +1,6 @@
 import '../cesium-setup'
 import { emergencyOf } from '../data/identity'
+import { assetSidc, trackSidc } from '../data/symbology'
 import {
   ArcType,
   ClassificationType,
@@ -876,6 +877,8 @@ export default function MapView({
           halfAngleDeg: sensor.halfAngleDeg,
           dim: sensor.state === 'degraded',
           squash,
+          // Its NATO symbol, when the operator has chosen them (IDENTITY_PLAN step 5).
+          sidc: displayRef.current.symbols === 'nato' ? assetSidc(a) : null,
         })
         projected.push({ id: a.id, x, y })
       }
@@ -902,6 +905,7 @@ export default function MapView({
           highValue: t.highValue,
           ellipse: ellipseOnScreen(t, selected),
           label: selected || t.flags?.starred || emergencyOf(t) ? t.name : null,
+          sidc: displayRef.current.symbols === 'nato' ? trackSidc(t) : null,
         })
         projected.push({ id: t.id, x, y })
       }

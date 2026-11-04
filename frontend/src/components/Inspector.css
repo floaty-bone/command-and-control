@@ -27,6 +27,17 @@
   padding: 0 var(--s2) 0 var(--s3);
   border-bottom: 1px solid var(--separator);
 }
+.nato-icon {
+  /* A NATO symbol in place of the dot: sized to the header's line, never taller than it. */
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.nato-icon svg {
+  display: block;
+  max-height: 18px;
+  width: auto;
+}
 .inspector__name {
   margin: 0;
   font-size: 11px;

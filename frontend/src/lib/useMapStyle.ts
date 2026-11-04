@@ -40,14 +40,19 @@ export interface MapLayers {
   contours: boolean
 }
 
-/** The map's display settings: its brightness (1 as tuned, the darkest by default) and its layers. */
+/** How assets and tracks are drawn: the lit marks, or NATO symbols (MIL-STD-2525C) in the same style. */
+export type MapSymbols = 'marks' | 'nato'
+
+/** The map's display settings: its brightness (1 as tuned, the darkest by default), its layers and its symbols. */
 export interface MapDisplay extends MapLayers {
   brightness: number
+  symbols: MapSymbols
 }
 
 /** The map as tuned, at its darkest. Rivers are new, so off until asked for: the map looks as it did. */
 export const DEFAULT_DISPLAY: MapDisplay = {
   brightness: 0.5,
+  symbols: 'marks',
   places: true,
   peaks: true,
   roads: true,
@@ -69,6 +74,7 @@ export function useMapDisplay() {
         if (typeof saved[k] === typeof DEFAULT_DISPLAY[k]) (out as Record<string, unknown>)[k] = saved[k]
       }
       out.brightness = Math.min(1.5, Math.max(0.5, out.brightness))
+      if (out.symbols !== 'marks' && out.symbols !== 'nato') out.symbols = DEFAULT_DISPLAY.symbols
       return out
     } catch {
       return DEFAULT_DISPLAY

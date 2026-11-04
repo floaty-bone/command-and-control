@@ -1,6 +1,10 @@
 import { emergencyOf, emergencyText, icao, identityWords, isSquawk, nthSquawk, ownTransponder, squawk, suggestionOf, type IffReply } from './identity'
 import type { Disposition } from './disposition'
 import table from '../../../proto/testdata/iff_suggestions.json'
+import sidcs from '../../../proto/testdata/sidc.json'
+import { assetSidc, trackSidc } from './symbology'
+import type { Platform } from './contacts'
+import type { AssetKind } from './assets'
 import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { assetMatches } from './search'
 
@@ -77,6 +81,14 @@ for (const row of table.rows) {
   const transponder = row.reply ? { mode5: { platformId: 1, reply: row.reply as IffReply }, asked: { at: now - row.ageS, by: 'a1' } } : undefined
   eq(`suggestion ${JSON.stringify(row)}`, suggestionOf({ transponder, disposition: row.disposition as Disposition }, now), row.suggest)
 }
+
+// NATO symbol ids: the table the node's symbology.rs checks too.
+for (const row of sidcs.rows) {
+  const disposition = row.disposition as Disposition
+  const got = row.template === 'asset' ? assetSidc({ kind: row.domain as AssetKind, disposition }) : trackSidc({ platform: row.platform as Platform, disposition })
+  eq(`sidc ${JSON.stringify(row)}`, got, row.sidc)
+}
+eq("a publisher's symbol wins", trackSidc({ platform: 'person', disposition: 'friendly', sidc: 'SFGPUC---------' }), 'SFGPUC---------')
 
 console.log(failed ? `${failed} of ${n} failed` : `identity: ${n} checks pass`)
 if (failed) process.exit(1)

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { DEFAULT_DISPLAY, type MapDisplay, type MapLayers } from '../lib/useMapStyle'
+import { DEFAULT_DISPLAY, type MapDisplay, type MapLayers, type MapSymbols } from '../lib/useMapStyle'
 
 interface Props {
   value: MapDisplay
@@ -11,6 +11,12 @@ interface Props {
 
 const MIN = 0.5
 const MAX = 1.5
+
+/** How assets and tracks are drawn. */
+const SYMBOLS: { key: MapSymbols; label: string }[] = [
+  { key: 'marks', label: 'Marks' },
+  { key: 'nato', label: 'NATO' },
+]
 
 const LAYERS: { key: keyof MapLayers; label: string }[] = [
   { key: 'places', label: 'Place names' },
@@ -118,6 +124,17 @@ export default function MapSettings({ value, onChange, terrain }: Props) {
               <button className="map-settings__value" title="Reset" disabled={!bright} onClick={() => set({ brightness: DEFAULT_DISPLAY.brightness })}>
                 {Math.round(value.brightness * 100)}%
               </button>
+            </div>
+            {/* How assets and tracks are drawn: the lit marks, or NATO symbols in the same light (IDENTITY_PLAN step 5). */}
+            <div className="map-settings__row">
+              <span className="map-settings__label">Symbols</span>
+              <span className="segmented" role="radiogroup" aria-label="Symbols">
+                {SYMBOLS.map(({ key, label }) => (
+                  <button key={key} className="btn" role="radio" aria-checked={value.symbols === key} aria-pressed={value.symbols === key} onClick={() => set({ symbols: key })}>
+                    {label}
+                  </button>
+                ))}
+              </span>
             </div>
             <div className="map-settings__group" title={terrain ? undefined : 'Terrain style only: satellite imagery has its own'}>
               Show

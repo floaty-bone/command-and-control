@@ -262,7 +262,8 @@ const identityOf = (e: Entity) => {
   const transponder = transponderOf(e.transponderCodes)
   const altIds = altIdsOf(e.aliases)
   const flags = flagsOf(e.indicators)
-  return { ...(transponder ? { transponder } : {}), ...(altIds ? { altIds } : {}), ...(flags ? { flags } : {}) }
+  const sidc = e.symbology?.milStd2525c.length === 15 ? e.symbology.milStd2525c : undefined
+  return { ...(transponder ? { transponder } : {}), ...(altIds ? { altIds } : {}), ...(flags ? { flags } : {}), ...(sidc ? { sidc } : {}) }
 }
 
 /** Each decision as the override that records it. */
@@ -305,6 +306,7 @@ export function assetToEntity(a: Asset): Entity {
     aliases: aliasesOf(a.callsign, a.altIds),
     transponderCodes: transponderToPb(a.transponder),
     indicators: flagsToPb(a.flags),
+    symbology: a.sidc ? { milStd2525c: a.sidc } : undefined,
     overrides: a.decisions && Object.keys(a.decisions).length ? { overrides: decisionsToPb(a.decisions, FLAG_PATH) } : undefined,
     milView: { disposition: DISPOSITION.to(a.disposition), environment: ENVIRONMENT.to(a.kind) },
     location: {
@@ -502,6 +504,7 @@ export function trackToEntity(t: Track, now: number): Entity {
     aliases: aliasesOf(t.name, t.altIds),
     transponderCodes: transponderToPb(t.transponder),
     indicators: flagsToPb(t.flags),
+    symbology: t.sidc ? { milStd2525c: t.sidc } : undefined,
     milView: { disposition: DISPOSITION.to(t.disposition) },
     location: {
       position: { latDeg: t.lat, lonDeg: t.lon, altHaeM: t.alt },

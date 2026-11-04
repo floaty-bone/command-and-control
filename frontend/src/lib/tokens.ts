@@ -36,6 +36,9 @@ export const DISPOSITION_COLOR: Record<Disposition, number> = {
 }
 
 /** Orders on the map (objective stakes, legs, search paths): a pale blue apart from friendly's cyan. */
+/** A colour number as CSS: `0x8ab4ff` as `#8ab4ff`. */
+export const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`
+
 export const OBJECTIVE_COLOR = '#8ab4ff'
 
 /** The map marks' keyline and needle: near black, opaque, so an edge is a hard edge rather than a haze. */

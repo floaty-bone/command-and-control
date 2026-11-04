@@ -1,0 +1,22 @@
+{
+  "about": "MIL-STD-2525C symbol ids (IDENTITY_PLAN step 5), derived when the publisher gives none: read by node/c2-node/src/symbology.rs and frontend/src/data/identity.check.ts so both sides agree. domain: the environment (air, ground, sea); platform: a track's, empty for an asset; sidc: the 15 characters. cot: a CoT type and the symbol id it stands for.",
+  "rows": [
+    { "template": "asset", "disposition": "friendly", "domain": "air", "platform": "", "sidc": "SFAPMFQ--------" },
+    { "template": "asset", "disposition": "friendly", "domain": "ground", "platform": "", "sidc": "SFGPEV---------" },
+    { "template": "asset", "disposition": "friendly", "domain": "sea", "platform": "", "sidc": "SFSP-----------" },
+    { "template": "track", "disposition": "hostile", "domain": "air", "platform": "uav", "sidc": "SHAPMFQ--------" },
+    { "template": "track", "disposition": "neutral", "domain": "air", "platform": "aircraft", "sidc": "SNAPCF---------" },
+    { "template": "track", "disposition": "assumedFriendly", "domain": "air", "platform": "uav", "sidc": "SAAPMFQ--------" },
+    { "template": "track", "disposition": "suspicious", "domain": "ground", "platform": "car", "sidc": "SSGPEV---------" },
+    { "template": "track", "disposition": "unknown", "domain": "ground", "platform": "vehicle", "sidc": "SUGPEV---------" },
+    { "template": "track", "disposition": "pending", "domain": "ground", "platform": "person", "sidc": "SPGPUCI--------" },
+    { "template": "track", "disposition": "unknown", "domain": "ground", "platform": "animal", "sidc": "SUGP-----------" }
+  ],
+  "cot": [
+    { "type": "a-f-G-U-C", "sidc": "SFGPUC---------" },
+    { "type": "a-h-A-M-F-Q", "sidc": "SHAPMFQ--------" },
+    { "type": "a-n-A-C-F", "sidc": "SNAPCF---------" },
+    { "type": "a-u-G", "sidc": "SUGP-----------" },
+    { "type": "b-m-p-s-m", "sidc": "" }
+  ]
+}

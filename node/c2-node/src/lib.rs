@@ -24,6 +24,7 @@ pub mod problems;
 pub mod rules;
 pub mod server;
 pub mod store;
+pub mod symbology;
 pub mod tasks;
 pub mod team_orders;
 pub mod teams;

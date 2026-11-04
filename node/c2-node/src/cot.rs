@@ -398,6 +398,11 @@ pub fn take(r: &Report, ours: Option<&Entity>, now_ms: i64) -> Result<Inbound, &
             ..Default::default()
         }),
         aliases: Some(tak_aliases(name, &r.uid)),
+        // Its own marking, as a NATO symbol (IDENTITY_PLAN step 5).
+        symbology: Some(crate::pb::Symbology {
+            mil_std_2525c: crate::symbology::from_cot(&r.kind),
+        })
+        .filter(|s| !s.mil_std_2525c.is_empty()),
         mil_view: Some(MilView {
             disposition: Disposition::Friendly as i32,
             environment: Environment::Land as i32,
@@ -824,6 +829,11 @@ mod tests {
             ),
             ("ANDROID-589520ccfcd20f01", AltIdType::TakUid),
             "its TAK uid is another name it goes by"
+        );
+        assert_eq!(
+            e.symbology.as_ref().map(|s| s.mil_std_2525c.as_str()),
+            Some("SFGPUC---------"),
+            "its own marking, as a NATO symbol"
         );
         assert_eq!(e.ontology.unwrap().template(), Template::Asset);
         assert_eq!(e.mil_view.unwrap().disposition(), Disposition::Friendly);

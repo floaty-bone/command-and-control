@@ -80,6 +80,8 @@ export interface Asset {
   altIds?: AltId[]
   /** Its flags (`indicators`): simulated, exercise, emergency, starred. */
   flags?: Flags
+  /** Its NATO symbol id as its publisher gives it (`symbology`), when it gives one: wins over the derived one. */
+  sidc?: string
   /** Who set each flag an operator sets, and when (the record of each override). */
   decisions?: Partial<Record<FlagDecision, Decided>>
 }
