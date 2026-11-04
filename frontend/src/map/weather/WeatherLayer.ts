@@ -6,7 +6,7 @@ import { weatherMaterial } from './wxShader'
 
 /**
  * The weather on the map (WEATHER_PLAN.md step 2). A field is drawn by the globe's shader (`wxShader.ts`) from two
- * pictures of its values: the world grid's, and the fine grid's over the box it holds. The shader sorts every
+ * pictures of its values: the world's, and the view's, drawn again each time the camera stops. The shader sorts every
  * screen pixel into the field's classes with a hairline at each edge, so the drawing is crisp at every zoom. Wind
  * is thousands of thin streaks moving with the wind across the screen, as earth.nullschool draws it: when the
  * camera stops, the wind under each 8-pixel cell is turned into a velocity on screen, and the streaks follow it
@@ -49,10 +49,19 @@ const PX_PER_MS = 0.15
 /** Streaks per square pixel, and at most. */
 const DENSITY = 1 / 300
 const MAX_STREAKS = 8000
-/** The pictures' pixel spacing, degrees: finer than the grids, so the GPU's smoothing follows their own. */
-const WORLD_RES = 0.5
-const FINE_RES = 0.05
+/** The world picture's pixel spacing, degrees: finer than the world grid, so the GPU's smoothing follows its own. */
+const WORLD_RES = 0.25
 const MAX_PX = 2048
+/**
+ * The view's picture: what is on screen and a margin round it, at about this many pixels across, drawn again each
+ * time the camera stops (as the wind is), so every field is as sharp as what is held under the view, everywhere in
+ * it, with no box of its own to show an edge. Wider than `VIEW_PIC_MAX_DEG` the world picture serves alone.
+ */
+const VIEW_PX = 1280
+const VIEW_MARGIN = 0.35
+const VIEW_PIC_MAX_DEG = 100
+/** The finest the view's picture gets, degrees: finer than radar's 0.02° squares. */
+const VIEW_MIN_RES = 0.004
 /** Widest view sent to the node as one to fetch the fine grid over; wider, the world grid serves. */
 const VIEW_MAX_DEG = 30
 
@@ -68,6 +77,12 @@ export class WeatherLayer {
   private frame: WxFrame | null = null
   private generation = 0
   private drapeKey = ''
+  /** Counts the drapes asked for, so a view's picture still being drawn for an older one is dropped. */
+  private drapeGen = 0
+  /** What the materials drawing now were set up for: field, time, run and style. */
+  private applied = ''
+  /** The world picture of the field drawn, kept while only the view changes. */
+  private worldPic: { key: string; canvas: HTMLCanvasElement | null } | null = null
   /** The run and time the frame was read for, by what the run holds: a source republished unchanged is the same. */
   private runKey = ''
   /** The materials the weather is drawn by now, and the one this layer puts over imagery. */
@@ -101,6 +116,7 @@ export class WeatherLayer {
       this.moving = false
       if (this.active) {
         this.buildField()
+        this.drawDrape()
         this.sendView()
       }
     }
@@ -257,6 +273,7 @@ export class WeatherLayer {
   /** The map's style was swapped (its ground material with it): the weather is drawn again by the new one. */
   restack() {
     this.drapeKey = ''
+    this.applied = ''
     this.redraw(true, false)
   }
 
@@ -279,6 +296,8 @@ export class WeatherLayer {
     const globe = this.viewer.scene.globe
     if (this.overlay && globe.material === this.overlay) globe.material = undefined as unknown as Material
     this.drapeKey = ''
+    this.applied = ''
+    this.drapeGen++
     this.viewer.scene.requestRender()
   }
 
@@ -290,37 +309,74 @@ export class WeatherLayer {
       this.removeDrape()
       return
     }
-    const key = `${this.runKey}|${s.levelM}|${def.id}|${s.ground ? 'ground' : 'overlay'}`
+    const base = `${this.runKey}|${s.levelM}|${def.id}|${s.ground ? 'ground' : 'overlay'}`
+    const b = this.viewPictureBox()
+    const key = `${base}|${b ? b.map((x) => x.toFixed(3)).join(',') : 'world'}`
     if (key === this.drapeKey) return
-    // The fine grid's box, whole: its squares, and the world grid between them. The shader draws it alone inside
-    // its box and the world's picture outside.
-    const b = f.fineBox
-    const at = (lat: number, lon: number) => def.value(f, lat, lon, s.levelM)
-    const world = picture(def, -90, -180, 90, 180, WORLD_RES, at)
-    const fine = b ? picture(def, b[0], b[1], b[2], b[3], FINE_RES, at) : null
-    this.removeDrape()
-    let target = s.ground
-    if (!target) {
-      this.overlay ??= weatherMaterial()
-      target = this.overlay
-      this.viewer.scene.globe.material = target
-    }
-    const u = target.uniforms
-    u.wxWorld = world ?? blank()
-    u.wxFine = fine ?? blank()
-    u.wxFineRect = fine && b ? new Cartesian4(CesiumMath.toRadians(b[1]), CesiumMath.toRadians(b[0]), CesiumMath.toRadians(b[3]), CesiumMath.toRadians(b[2])) : new Cartesian4(0, 0, 0, 0)
-    const stops = def.stops.map((v) => scaled(def, v))
-    u.wxStops = new Cartesian4(stops[0] ?? 2, stops[1] ?? 2, stops[2] ?? 2, stops[3] ?? 2)
-    for (let k = 0; k < 5; k++) u[`wxC${k}`] = color(def.fills[Math.min(k, def.fills.length - 1)])
-    u.wxMode = def.ramp ? 1 : 0
-    if (def.ramp) u.wxRamp = rampPicture(def)
-    const iso = def.iso ? def.iso / (def.scale.hi - def.scale.lo) : 0
-    u.wxLines = new Cartesian4(iso, def.iso ? 0.22 : 0, def.edge, 0)
-    u.wxLineColor = color([...(def.edgeColor ?? [236, 236, 240]), 255])
-    u.wxOn = 1
-    this.drawing.add(target)
     this.drapeKey = key
-    this.viewer.scene.requestRender()
+    // The view's picture, and the world's round it: the shader draws the view's inside its box and the world's
+    // outside, which is only ever seen while the camera moves past the margin, until the view's is drawn again.
+    // Both read the same values (the fine grid where it is held, blended into the world grid over its edge).
+    const at = (lat: number, lon: number) => def.value(f, lat, lon, s.levelM)
+    if (this.applied !== base) {
+      // A new field, time, run or style: drawn from the world's picture at once, the view's following.
+      if (this.worldPic?.key !== base) this.worldPic = { key: base, canvas: picture(def, -90, -180, 90, 180, WORLD_RES, at) }
+      this.removeDrape()
+      this.drapeKey = key
+      this.applied = base
+      let target = s.ground
+      if (!target) {
+        this.overlay ??= weatherMaterial()
+        target = this.overlay
+        this.viewer.scene.globe.material = target
+      }
+      const u = target.uniforms
+      u.wxWorld = this.worldPic.canvas ?? blank()
+      u.wxFine = blank()
+      u.wxFineRect = new Cartesian4(0, 0, 0, 0)
+      const stops = def.stops.map((v) => scaled(def, v))
+      u.wxStops = new Cartesian4(stops[0] ?? 2, stops[1] ?? 2, stops[2] ?? 2, stops[3] ?? 2)
+      for (let k = 0; k < 5; k++) u[`wxC${k}`] = color(def.fills[Math.min(k, def.fills.length - 1)])
+      u.wxMode = def.ramp ? 1 : 0
+      if (def.ramp) u.wxRamp = rampPicture(def)
+      const iso = def.iso ? def.iso / (def.scale.hi - def.scale.lo) : 0
+      u.wxLines = new Cartesian4(iso, def.iso ? 0.22 : 0, def.edge, 0)
+      u.wxLineColor = color([...(def.edgeColor ?? [236, 236, 240]), 255])
+      u.wxOn = 1
+      this.drawing.add(target)
+      this.viewer.scene.requestRender()
+    }
+    const gen = ++this.drapeGen
+    const setFine = (fine: HTMLCanvasElement | null) => {
+      for (const m of this.drawing) {
+        m.uniforms.wxFine = fine ?? blank()
+        m.uniforms.wxFineRect = fine && b ? new Cartesian4(CesiumMath.toRadians(b[1]), CesiumMath.toRadians(b[0]), CesiumMath.toRadians(b[3]), CesiumMath.toRadians(b[2])) : new Cartesian4(0, 0, 0, 0)
+      }
+      this.viewer.scene.requestRender()
+    }
+    if (!b) return setFine(null)
+    // In slices between frames, so the map never stops while it is drawn; the picture before stays until it's done.
+    const res = Math.max(VIEW_MIN_RES, (b[3] - b[1]) / VIEW_PX, (b[2] - b[0]) / VIEW_PX)
+    void pictureInSlices(def, b[0], b[1], b[2], b[3], res, at, () => gen === this.drapeGen).then((fine) => {
+      if (gen === this.drapeGen && fine !== undefined) setFine(fine)
+    })
+  }
+
+  /**
+   * The box the view's picture covers, degrees (south, west, north, east): the view and a margin round it, on a
+   * grid of a twentieth of its size so a small nudge of the camera doesn't draw it again. Null when the view is too
+   * wide for one (the world picture serves) or crosses the date line.
+   */
+  private viewPictureBox(): [number, number, number, number] | null {
+    const r = this.viewer.camera.computeViewRectangle(this.viewer.scene.globe.ellipsoid)
+    if (!r) return null
+    const [s, w, n, e] = [r.south, r.west, r.north, r.east].map((x) => CesiumMath.toDegrees(x))
+    if (e <= w || e - w > VIEW_PIC_MAX_DEG || n - s > VIEW_PIC_MAX_DEG) return null
+    const mx = (e - w) * VIEW_MARGIN
+    const my = (n - s) * VIEW_MARGIN
+    const q = Math.max(e - w, n - s) / 20
+    const snap = (x: number, up: boolean) => (up ? Math.ceil(x / q) : Math.floor(x / q)) * q
+    return [Math.max(-90, snap(s - my, false)), Math.max(-180, snap(w - mx, false)), Math.min(90, snap(n + my, true)), Math.min(180, snap(e + mx, true))]
   }
 
   // ---- Wind, as streaks ----
@@ -571,6 +627,60 @@ function blank(): HTMLCanvasElement {
  * A picture of a field's values over a box: one pixel every `res` degrees, north row first; red the value on the
  * field's 0–1 scale, alpha whether there is one. Null when there is none in it.
  */
+/** Milliseconds of drawing between frames. */
+const SLICE_MS = 10
+
+/** `picture`, drawn a few rows at a time between frames; undefined when `alive` says it is no longer wanted. */
+async function pictureInSlices(
+  def: FieldDef,
+  s: number,
+  w: number,
+  n: number,
+  e: number,
+  res: number,
+  value: (lat: number, lon: number) => number,
+  alive: () => boolean,
+): Promise<HTMLCanvasElement | null | undefined> {
+  let width = Math.round((e - w) / res)
+  let height = Math.round((n - s) / res)
+  const scale = Math.max(1, width / MAX_PX, height / MAX_PX)
+  width = Math.max(1, Math.round(width / scale))
+  height = Math.max(1, Math.round(height / scale))
+  const dx = (e - w) / width
+  const dy = (n - s) / height
+  const data = new Uint8ClampedArray(width * height * 4)
+  let any = false
+  let start = performance.now()
+  for (let i = 0; i < height; i++) {
+    if (performance.now() - start > SLICE_MS) {
+      await new Promise((r) => setTimeout(r, 0))
+      if (!alive()) return undefined
+      start = performance.now()
+    }
+    const lat = n - (i + 0.5) * dy
+    for (let j = 0; j < width; j++) {
+      const v = value(lat, w + (j + 0.5) * dx)
+      if (Number.isNaN(v)) continue
+      const o = (i * width + j) * 4
+      const q = Math.round(scaled(def, v) * 255)
+      data[o] = q
+      data[o + 1] = q
+      data[o + 2] = q
+      data[o + 3] = 255
+      any = true
+    }
+  }
+  if (!alive()) return undefined
+  if (!any) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.putImageData(new ImageData(data, width, height), 0, 0)
+  return canvas
+}
+
 function picture(def: FieldDef, s: number, w: number, n: number, e: number, res: number, value: (lat: number, lon: number) => number): HTMLCanvasElement | null {
   let width = Math.round((e - w) / res)
   let height = Math.round((n - s) / res)

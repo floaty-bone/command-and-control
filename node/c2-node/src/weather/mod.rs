@@ -329,7 +329,9 @@ async fn fill(
     let boxes = clusters(origins, f.step);
     let coarse_set: BTreeSet<u16> = coarse.iter().copied().collect();
     let mut all: Vec<u16> = hours.iter().chain(coarse).copied().collect();
-    all.sort_unstable();
+    // From the hour before now, which the map shows first, to the run's end; the hours already past after.
+    let start = u16::try_from(((Node::now_ms() - run_ms) / 3_600_000 - 1).max(0)).unwrap_or(u16::MAX);
+    all.sort_unstable_by_key(|&h| (h < start, h));
     all.dedup();
     let fine_set: BTreeSet<u16> = hours.iter().copied().collect();
     let mut fine_block: Vec<(u16, Vec<Layer>)> = Vec::new();
@@ -364,7 +366,8 @@ async fn fill(
             }
         }
         first = false;
-        let last = k + 1 == all.len();
+        // A block holds hours in order: it ends where the order wraps round to the past ones.
+        let last = all.get(k + 1).is_none_or(|&next| next < hour);
         if fine_block.len() == f.block || (last && !fine_block.is_empty()) {
             let block = std::mem::take(&mut fine_block);
             store_fine(node, f, run_ms, origins, &boxes, block, held).await;

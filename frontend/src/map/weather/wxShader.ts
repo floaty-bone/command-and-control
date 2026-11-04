@@ -22,7 +22,7 @@ export function wxUniforms() {
     wxRamp: Material.DefaultImageId,
     wxWorld: Material.DefaultImageId,
     wxFine: Material.DefaultImageId,
-    // West, south, east, north of the fine picture, radians.
+    // West, south, east, north of the view's picture, radians.
     wxFineRect: new Cartesian4(0, 0, 0, 0),
     // The class edges, in the pictures' 0–1 scale, ascending; 2 for none.
     wxStops: new Cartesian4(2, 2, 2, 2),
@@ -49,8 +49,8 @@ export const WX_GLSL = /* glsl */ `
     vec3 w = (czm_inverseView * vec4(p, 1.0)).xyz;
     float lon = atan(w.y, w.x);
     float lat = atan(w.z, length(w.xy) * 0.99330562);
-    // Inside the fine grid's box its picture alone (it falls back to the world's where it has no square), the
-    // world's everywhere else: one or the other, so there is no seam where they meet.
+    // Inside the view's box its picture alone, the world's everywhere else (seen only while the camera moves past
+    // the box's margin): one or the other, so there is no seam where they meet.
     vec2 fuv = (vec2(lon, lat) - wxFineRect.xy) / max(wxFineRect.zw - wxFineRect.xy, vec2(1e-6));
     bool inFine = all(greaterThanEqual(fuv, vec2(0.0))) && all(lessThanEqual(fuv, vec2(1.0)));
     vec4 s = inFine ? texture(wxFine, fuv) : texture(wxWorld, vec2(lon / czm_twoPi + 0.5, lat / czm_pi + 0.5));

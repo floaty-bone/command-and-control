@@ -508,6 +508,18 @@ data the gateway fetches once and passes over the mesh (decision 5), not picture
   hold a value the radar networks win over the satellite estimate, and the readout names its source (`28 dBZ ·
   MRMS`, `· satellite estimate`). An observation is drawn only within an hour of its time. Measured live: MRMS 2
   minutes old, OPERA 6, H SAF 30 (EUMETView's delay); an OPERA pass takes about a minute in the debug build.
+  *Fixed 2026-11-04, after the user saw radar only in squares round Morocco, cut in straight lines, and none over
+  the US:* each picture is now also kept over its **whole region** at 0.05° in 20° overview tiles (OPERA 9, MRMS 8,
+  H SAF 12, H SAF asked for scaled by EUMETView's `scaleFactor`), so radar reads everywhere it is measured at any
+  zoom, and the 0.02° squares are cut only where they are wanted. Where a radar sees and nothing falls the value is
+  0 dBZ, so the satellite estimate shows only where no radar looks. Downloads wait 5 minutes: MRMS's server took 105
+  s for 1.6 MB that evening and the node had given up at 90. The map draws radar without a model run held. **The
+  drawing** (all fields): instead of a picture of the fine grid's whole box, the map draws a picture of **the view**
+  and a margin round it, about 1,280 pixels across, again each time the camera stops, as the wind is, in 10 ms
+  slices between frames; the world picture is 0.25°. The fine grid fades into the world grid over 2.5° (was 1°), a
+  square holding only one of the two hours round the time is left to the world grid, and the world grid is read by
+  a cubic (held to its four nearest points' range), so a flat 100 % overcast no longer meets its surroundings in
+  steps a degree long. The fine grid is fetched from the hour before now, the hours past last.
 
 - **Lightning.** MTG LI's accumulated flashes (EUMETSAT Data Store or EUMETView's WFS, every 5 min) and GOES GLM's
   flashes (NOAA's open bucket), as small marks that fade over 15 minutes, in the warning colour. A flash within

@@ -49,7 +49,8 @@ interface Layer {
 /** The fine squares' side, degrees: the lattice every node cuts on. */
 const SQUARE = 5
 
-const key = (lat0: number, lon0: number) => `${Math.round(lat0)},${Math.round(lon0)}`
+/** A fine square's key from its south-west corner: a number, as it is read for every pixel drawn. */
+const key = (lat0: number, lon0: number) => Math.round(lat0 + 90) * 1000 + Math.round(lon0 + 180)
 const wrap = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180
 
 /** The two held hours round `h` and how far between them; null outside what is held. */
@@ -74,9 +75,10 @@ export class WxFrame {
   readonly hour: number
   private fine: Layer | null
   private world: Layer | null
-  private fineBySquare = new Map<string, [At | undefined, At | undefined]>()
-  /** The box the fine grid covers at this time, degrees: south, west, north, east; null without one. */
-  readonly fineBox: [number, number, number, number] | null
+  private fineBySquare = new Map<number, [At | undefined, At | undefined]>()
+  /** The world tiles last read, tried first: the next point read is nearly always in the same one. */
+  private lastA: At | undefined
+  private lastB: At | undefined
   /**
    * Regional hazard grids read first for the fields they carry, where they hold a value (DAFS's GTG and IFI over
    * the US): the model's own derived icing and turbulence only where they don't reach.
@@ -90,23 +92,22 @@ export class WxFrame {
     this.hour = (timeMs - runMs) / 3_600_000
     this.fine = fine
     this.world = world
-    let box: [number, number, number, number] | null = null
     if (fine) {
       for (const at of fine.a) {
         const t = at.tile
         const k = key(t.lat0, t.lon0)
         this.fineBySquare.set(k, [at, this.fineBySquare.get(k)?.[1]])
-        const n = t.lat0 + (t.nlat - 1) * t.dlat
-        const e = t.lon0 + (t.nlon - 1) * t.dlon
-        box = box ? [Math.min(box[0], t.lat0), Math.min(box[1], t.lon0), Math.max(box[2], n), Math.max(box[3], e)] : [t.lat0, t.lon0, n, e]
       }
       for (const at of fine.b) {
         const k = key(at.tile.lat0, at.tile.lon0)
         const had = this.fineBySquare.get(k)
         if (had) had[1] = at
       }
+      // A square that holds only one of the two hours round the time (its later hours still coming in) would be
+      // drawn at that hour beside neighbours blended between both, and the two would meet in a line at its edge:
+      // it is left to the world grid, which it hands over to like any square not held.
+      if (fine.frac > 0) for (const [k, [, b]] of this.fineBySquare) if (!b) this.fineBySquare.delete(k)
     }
-    this.fineBox = box
   }
 
   /** The model a field's value at a point comes from: a regional grid's where it holds one, else this one's. */
@@ -127,20 +128,13 @@ export class WxFrame {
   static async load(run: WeatherRun, timeMs: number, overlays: WeatherRun[] = []): Promise<WxFrame | null> {
     // Read in order of precedence: the regional hazard grid, then each region's radar before a satellite estimate.
     overlays = [...overlays].sort((a, b) => precedence(a.model) - precedence(b.model))
-    const [base, ...over] = await Promise.all([WxFrame.loadOne(run, timeMs), ...overlays.map((o) => WxFrame.loadOne(o, timeMs).catch(() => null))])
+    const [model, ...over] = await Promise.all([WxFrame.loadOne(run, timeMs), ...overlays.map((o) => WxFrame.loadOne(o, timeMs).catch(() => null))])
+    // Radar and the hazard grids stand on their own: drawn while the model's run is still coming in, or past it.
+    const base = model ?? (over.some((o) => o) ? new WxFrame(run.model, run.runMs, timeMs, null, null) : null)
     if (!base) return null
     over.forEach((frame, k) => {
       if (frame) base.overlays.push({ frame, fields: new Set(overlays[k].fields.filter((f) => f !== 'gh')) })
     })
-    // The fine pictures cover the regional grids too, so their detail is drawn.
-    for (const { frame } of base.overlays) {
-      const b = frame.fineBox
-      if (!b) continue
-      const a = base.fineBox
-      ;(base as { fineBox: [number, number, number, number] | null }).fineBox = a
-        ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
-        : b
-    }
     return base
   }
 
@@ -222,14 +216,17 @@ export class WxFrame {
   private worldValue(name: string, lat: number, lon: number, altM: number): number {
     const w = this.world
     if (!w) return NaN
-    const a = w.a.find((x) => covers(x.tile, lat, lon))
-    const b = w.b.find((x) => covers(x.tile, lat, lon))
+    const a = this.lastA && covers(this.lastA.tile, lat, lon) ? this.lastA : (this.lastA = w.a.find((x) => covers(x.tile, lat, lon)))
+    const b = this.lastB && covers(this.lastB.tile, lat, lon) ? this.lastB : (this.lastB = w.b.find((x) => covers(x.tile, lat, lon)))
     return blend(a, b, w.frac, name, lat, lon, altM)
   }
 }
 
-/** Degrees over which the fine grid hands over to the world grid at its edge. */
-const FEATHER = 1
+/**
+ * Degrees over which the fine grid hands over to the world grid at its edge: half a square, so the two models'
+ * resolutions blend into each other instead of meeting in a line.
+ */
+const FEATHER = 2.5
 
 function covers(t: WxTile, lat: number, lon: number): boolean {
   const n = t.lat0 + (t.nlat - 1) * t.dlat
@@ -257,6 +254,12 @@ function fieldOf(t: WxTile, name: string) {
   return k === undefined ? undefined : t.fields[k]
 }
 
+/**
+ * A grid's value at a point. The world grid (1°) is read by a cubic through the 4 × 4 points round it, held to
+ * the range of the four nearest: read straight between its points, a field that is flat over a wide area (100 %
+ * overcast) meets its surroundings along the grid's rows and columns, in straight lines and steps a degree long.
+ * The fine grids, and wherever a point near is missing, are read straight between the four nearest.
+ */
 function bilinear(t: WxTile, values: Float32Array, perLevel: boolean, step: number, level: number, lat: number, lon: number): number {
   const fi = (lat - t.lat0) / t.dlat
   const fj = (lon - t.lon0) / t.dlon
@@ -269,7 +272,24 @@ function bilinear(t: WxTile, values: Float32Array, perLevel: boolean, step: numb
   const row0 = (base + i0) * t.nlon + j0
   const row1 = row0 + t.nlon
   const v00 = values[row0], v01 = values[row0 + 1], v10 = values[row1], v11 = values[row1 + 1]
-  return (v00 * (1 - dj) + v01 * dj) * (1 - di) + (v10 * (1 - dj) + v11 * dj) * di
+  const straight = (v00 * (1 - dj) + v01 * dj) * (1 - di) + (v10 * (1 - dj) + v11 * dj) * di
+  if (t.dlat < SMOOTH_FROM_DEG || i0 < 1 || j0 < 1 || i0 > t.nlat - 3 || j0 > t.nlon - 3 || Number.isNaN(straight)) return straight
+  let v = 0
+  for (let a = -1; a <= 2; a++) {
+    const r = row0 + a * t.nlon
+    const row = values[r - 1] * cubic(dj + 1) + values[r] * cubic(dj) + values[r + 1] * cubic(1 - dj) + values[r + 2] * cubic(2 - dj)
+    v += row * cubic(Math.abs(di - a))
+  }
+  if (Number.isNaN(v)) return straight
+  return Math.min(Math.max(v, Math.min(v00, v01, v10, v11)), Math.max(v00, v01, v10, v11))
+}
+
+/** Grids at least this coarse, degrees, are read smoothly (`bilinear`). */
+const SMOOTH_FROM_DEG = 0.5
+
+/** Catmull-Rom's weight at a distance (0–2) from the point. */
+function cubic(x: number): number {
+  return x < 1 ? 1.5 * x * x * x - 2.5 * x * x + 1 : -0.5 * x * x * x + 2.5 * x * x - 4 * x + 2
 }
 
 function atStep({ tile: t, step }: At, name: string, lat: number, lon: number, altM: number): number {

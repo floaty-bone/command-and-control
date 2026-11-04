@@ -10,10 +10,15 @@
 //!   service. Rain rate becomes reflectivity by Marshall and Palmer (Z = 200 R^1.6), so one ramp reads everywhere,
 //!   and it says *satellite estimate* wherever it is shown.
 //!
-//! Each is put on our lattice at the file's `step` (0.02°) taking the strongest echo near each point, cut into the
-//! 5° squares the picture and the operators' views need, and kept as weather tiles of one field (`dbz`) at one
-//! time, under their own content type so a picture every few minutes never pushes a model's tiles out of the store.
+//! Each picture is kept twice: over its whole region at 0.05° (`OVERVIEW_STEP`) in 20° overview tiles, so radar
+//! reads everywhere it is measured at any zoom, as the world grid does for the models; and at the file's `step`
+//! (0.02°) in the 5° squares the picture and the operators' views need. Both take the strongest echo near each
+//! point, and are weather tiles of one field (`dbz`) at one time, under their own content type so a picture every
+//! few minutes never pushes a model's tiles out of the store. Where a radar sees and nothing falls the value is
+//! 0 dBZ, drawn clear; only where none sees is there no value, so a satellite estimate shows only where no radar
+//! looks.
 
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +32,13 @@ use crate::node::Node;
 use crate::pb::{SourceState, WeatherTile};
 use crate::sources::{entity_of, http, publish};
 
-const TIMEOUT: Duration = Duration::from_secs(90);
+/// NOAA's MRMS server can take well over a minute and a half for a picture of 1.6 MB.
+const TIMEOUT: Duration = Duration::from_secs(300);
+/// The whole region's picture: its spacing and its tiles' side, degrees.
+pub const OVERVIEW_STEP: f64 = 0.05;
+pub const OVERVIEW_SIZE: f64 = 20.0;
+/// H SAF's coverage over the whole region, scaled from its 0.0155° to about `OVERVIEW_STEP`.
+const HSAF_OVERVIEW_SCALE: f64 = 0.3;
 
 pub fn is_radar(format: &str) -> bool {
     matches!(format, "mrms" | "opera" | "hsaf")
@@ -72,7 +83,8 @@ impl LatLonRaster {
     }
 }
 
-/// MRMS's composite reflectivity from its gzipped GRIB2: -99 (no echo) and -999 (no radar) are none.
+/// MRMS's composite reflectivity from its gzipped GRIB2: -999 (no radar) is none, -99 (no echo) and anything
+/// under 0 dBZ is 0.
 pub fn mrms_raster(gz: &[u8]) -> Result<LatLonRaster, String> {
     let mut bytes = Vec::new();
     flate2::read::GzDecoder::new(gz).read_to_end(&mut bytes).map_err(|e| format!("MRMS: not gzip: {e}"))?;
@@ -100,7 +112,7 @@ pub fn mrms_raster(gz: &[u8]) -> Result<LatLonRaster, String> {
         .map_err(|e| format!("MRMS: {e}"))?
         .dispatch()
         .map_err(|e| format!("MRMS: {e}"))?
-        .map(|v| if v < -90.0 { f32::NAN } else { v })
+        .map(|v| if v < -900.0 { f32::NAN } else { v.max(0.0) })
         .collect();
     let nj = values.len() / ni;
     Ok(LatLonRaster { north: lat0 + dlat / 2.0, west: lon0 - dlon / 2.0, dlat, dlon, ni, nj, values })
@@ -125,7 +137,7 @@ fn tag_f64s(d: &mut tiff::decoder::Decoder<std::io::Cursor<&[u8]>>, tag: u16) ->
     d.get_tag_f64_vec(tiff::tags::Tag::Unknown(tag)).ok()
 }
 
-/// H SAF's rain rate (its first band, mm/h) from EUMETView's coverage, as reflectivity.
+/// H SAF's rain rate (its first band, mm/h) from EUMETView's coverage, as reflectivity; no rain is 0 dBZ.
 pub fn hsaf_raster(bytes: &[u8]) -> Result<LatLonRaster, String> {
     let (w, h, band, mut d) = tiff_band(bytes)?;
     // ModelTransformationTag: a 4 × 4 matrix, row by row; [0] and [3] the x scale and origin, [5] and [7] y's.
@@ -140,7 +152,7 @@ pub fn hsaf_raster(bytes: &[u8]) -> Result<LatLonRaster, String> {
         dlon: m[0],
         ni: w,
         nj: h,
-        values: band.into_iter().map(dbz_of_rain).collect(),
+        values: band.into_iter().map(|v| if !v.is_finite() || v < 0.0 { f32::NAN } else if v < 0.1 { 0.0 } else { dbz_of_rain(v) }).collect(),
     })
 }
 
@@ -200,7 +212,7 @@ impl LaeaRaster {
     }
 }
 
-/// OPERA's GeoTIFF: its first band is reflectivity; −9,999,000 is outside its radars, NaN no echo.
+/// OPERA's GeoTIFF: its first band is reflectivity; −9,999,000 is outside its radars (none), NaN no echo (0).
 pub fn opera_raster(bytes: &[u8]) -> Result<LaeaRaster, String> {
     let (w, h, band, mut d) = tiff_band(bytes)?;
     let scale = tag_f64s(&mut d, 33550).ok_or("OPERA: no ModelPixelScale")?;
@@ -220,7 +232,7 @@ pub fn opera_raster(bytes: &[u8]) -> Result<LaeaRaster, String> {
         dy: scale[1],
         ni: w,
         nj: h,
-        values: band.into_iter().map(|v| if v < -1e5 { f32::NAN } else { v as f32 }).collect(),
+        values: band.into_iter().map(|v| if v < -1e5 { f32::NAN } else if v.is_nan() { 0.0 } else { (v as f32).max(0.0) }).collect(),
     })
 }
 
@@ -262,8 +274,17 @@ pub fn stamp_ms(s: &str) -> Option<i64> {
     Some(t.unix_timestamp() * 1000)
 }
 
-/// The newest picture: its time and the picture, or None when it is the one held.
-async fn newest(f: &WeatherFile, wanted: &[Grid], held_ms: i64) -> Result<Option<(i64, Raster)>, String> {
+/// A picture held: its time, the whole region's raster (for MRMS and OPERA the fine squares are cut from it too),
+/// its overview tiles, and the fine squares cut from it so far.
+struct Picture {
+    t: i64,
+    raster: Arc<Raster>,
+    overview: Vec<WeatherTile>,
+    fine: Vec<(Origin, WeatherTile)>,
+}
+
+/// The newest picture over the whole region: its time and raster, or None when it is the one held.
+async fn newest(f: &WeatherFile, held_ms: i64) -> Result<Option<(i64, Raster)>, String> {
     match f.format.as_str() {
         "mrms" => {
             let list = String::from_utf8_lossy(&get(&format!("{}/", f.url)).await?).into_owned();
@@ -310,112 +331,147 @@ async fn newest(f: &WeatherFile, wanted: &[Grid], held_ms: i64) -> Result<Option
             Ok(Some((t, Raster::Laea(r))))
         }
         _ => {
-            // EUMETView: the newest frame from the layer's time dimension, then its rain rate over the boxes wanted.
+            // EUMETView: the newest frame from the layer's time dimension, then its rain rate over the whole region,
+            // scaled down to about the overview's spacing.
             let caps = get(&format!("{}?service=WMS&version=1.3.0&request=GetCapabilities", f.url)).await?;
             let t = crate::sources::lightning::latest_frame(&String::from_utf8_lossy(&caps), "mtg_fd:h40b").ok_or("EUMETView lists no rain frame")?;
             if t <= held_ms {
                 return Ok(None);
             }
-            let (s, w, n, e) = wanted.iter().fold((90.0f64, 180.0f64, -90.0f64, -180.0f64), |a, g| {
-                (a.0.min(g.lat0), a.1.min(g.lon0), a.2.max(g.north()), a.3.max(g.east()))
-            });
-            let when = time::OffsetDateTime::from_unix_timestamp(t / 1000)
-                .ok()
-                .and_then(|x| x.format(&time::format_description::well_known::Rfc3339).ok())
-                .unwrap_or_default();
-            let url = format!(
-                "{}?service=WCS&version=2.0.1&request=GetCoverage&coverageId=mtg_fd__h40b&format=image/tiff&subset=Lat({},{})&subset=Long({},{})&subset=time(%22{when}%22)&geotiff:compression=Deflate&geotiff:tiling=true",
-                f.url,
-                s - 0.1,
-                n + 0.1,
-                w - 0.1,
-                e + 0.1
-            );
-            let bytes = get(&url).await?;
-            if !bytes.starts_with(b"II") && !bytes.starts_with(b"MM") {
-                return Err(format!("EUMETView answered without a coverage: {}", String::from_utf8_lossy(&bytes[..bytes.len().min(160)]).trim()));
-            }
-            let r = tokio::task::spawn_blocking(move || hsaf_raster(&bytes)).await.map_err(|e| e.to_string())??;
+            let [s, w, n, e] = f.bounds.unwrap_or([-60.0, -80.0, 60.0, 80.0]);
+            let r = hsaf(f, t, (s, w, n, e), Some(HSAF_OVERVIEW_SCALE)).await?;
             Ok(Some((t, Raster::LatLon(r))))
         }
     }
 }
 
-/// Fetches one radar source every `every`, over the squares the picture and the operators' views need inside its
-/// `bounds`, for as long as the gateway runs.
+/// H SAF's rain rate at a time over a box (south, west, north, east), at its own resolution or scaled.
+async fn hsaf(f: &WeatherFile, t: i64, (s, w, n, e): (f64, f64, f64, f64), scale: Option<f64>) -> Result<LatLonRaster, String> {
+    let when = time::OffsetDateTime::from_unix_timestamp(t / 1000)
+        .ok()
+        .and_then(|x| x.format(&time::format_description::well_known::Rfc3339).ok())
+        .unwrap_or_default();
+    let scale = scale.map(|k| format!("&scaleFactor={k}")).unwrap_or_default();
+    let url = format!(
+        "{}?service=WCS&version=2.0.1&request=GetCoverage&coverageId=mtg_fd__h40b&format=image/tiff&subset=Lat({},{})&subset=Long({},{})&subset=time(%22{when}%22){scale}&geotiff:compression=Deflate&geotiff:tiling=true",
+        f.url,
+        s - 0.1,
+        n + 0.1,
+        w - 0.1,
+        e + 0.1
+    );
+    let bytes = get(&url).await?;
+    if !bytes.starts_with(b"II") && !bytes.starts_with(b"MM") {
+        return Err(format!("EUMETView answered without a coverage: {}", String::from_utf8_lossy(&bytes[..bytes.len().min(160)]).trim()));
+    }
+    tokio::task::spawn_blocking(move || hsaf_raster(&bytes)).await.map_err(|e| e.to_string())?
+}
+
+/// The overview tiles' south-west corners: every `OVERVIEW_SIZE` square over the region.
+pub fn overview_origins(bounds: Option<[f64; 4]>) -> Vec<(f64, f64)> {
+    let [s, w, n, e] = bounds.unwrap_or([-90.0, -180.0, 90.0, 180.0]);
+    let mut out = Vec::new();
+    let mut lat0 = (s / OVERVIEW_SIZE).floor() * OVERVIEW_SIZE;
+    while lat0 < n {
+        let mut lon0 = (w / OVERVIEW_SIZE).floor() * OVERVIEW_SIZE;
+        while lon0 < e {
+            out.push((lat0, lon0));
+            lon0 += OVERVIEW_SIZE;
+        }
+        lat0 += OVERVIEW_SIZE;
+    }
+    out
+}
+
+/// A raster on a box of the lattice as a weather tile of `dbz` at one time, kept in the store.
+async fn keep_tile(node: &Node, f: &WeatherFile, t: i64, raster: &Arc<Raster>, g: Grid, size: f64, overview: bool) -> Result<WeatherTile, String> {
+    let r = raster.clone();
+    let values = tokio::task::spawn_blocking(move || r.on(&g)).await.map_err(|e| e.to_string())?;
+    let mut tile = Tile::new(&f.model, t, (g.lat0, g.lon0), (g.step, g.step), (g.nlat, g.nlon), vec![0], Vec::new());
+    tile.field_mut("dbz").values = values;
+    let bytes = tile.encode();
+    let id = node.put_object(&bytes, RADAR).await?;
+    Ok(WeatherTile { lat0: g.lat0, lon0: g.lon0, size_deg: size, first_hour: 0, last_hour: 0, object_id: id, bytes: bytes.len() as u32, overview })
+}
+
+/// The fine squares wanted that aren't cut from the picture held yet, cut from it (H SAF's fetched at its own
+/// resolution for them).
+async fn cut_fine(node: &Node, f: &WeatherFile, p: &mut Picture, wanted: &[Origin]) -> Result<(), String> {
+    let missing: BTreeSet<Origin> = wanted.iter().filter(|o| !p.fine.iter().any(|(k, _)| k == *o)).copied().collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    for b in &super::clusters(&missing, f.step) {
+        let source = if f.format == "hsaf" {
+            Arc::new(Raster::LatLon(hsaf(f, p.t, (b.lat0, b.lon0, b.north(), b.east()), None).await?))
+        } else {
+            p.raster.clone()
+        };
+        for &(la, lo) in &missing {
+            let (lat0, lon0) = (f64::from(la), f64::from(lo));
+            if lat0 < b.lat0 - 1e-9 || lat0 + SIZE > b.north() + 1e-9 || lon0 < b.lon0 - 1e-9 || lon0 + SIZE > b.east() + 1e-9 {
+                continue;
+            }
+            let g = Grid::spanning(lat0, lon0, lat0 + SIZE, lon0 + SIZE, f.step);
+            match keep_tile(node, f, p.t, &source, g, SIZE, false).await {
+                Ok(tile) => p.fine.push(((la, lo), tile)),
+                Err(why) => tracing::warn!(source = f.id, why, "a radar tile wasn't kept"),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Fetches one radar source every `every` over its whole region, and cuts the squares the picture and the
+/// operators' views need from it, for as long as the gateway runs.
 pub async fn keep(node: Arc<Node>, f: WeatherFile) {
     let every = f.every().unwrap_or(Duration::from_secs(300));
     let mut held = Held { state: SourceState::Starting, ..Default::default() };
     publish(&node, entity_of(&f.id, super::source_of(&f, &held))).await;
     tokio::time::sleep(super::PICTURE_SETTLE).await;
-    let mut squares: Vec<Origin> = Vec::new();
+    let mut pic: Option<Picture> = None;
     loop {
         let wanted: Vec<Origin> = super::wanted(&node, &f).await.into_iter().collect();
-        if wanted.is_empty() {
-            // Nothing over its region to show: ready, not fetching.
-            if held.state == SourceState::Starting {
-                held.state = SourceState::Ok;
-                publish(&node, entity_of(&f.id, super::source_of(&f, &held))).await;
-            }
-        } else {
-            let boxes = super::clusters(&wanted.iter().copied().collect(), f.step);
-            // A new picture, or the same one over squares newly wanted.
-            let fresh = wanted.iter().any(|o| !squares.contains(o));
-            let since = if fresh { 0 } else { held.run_ms };
-            match newest(&f, &boxes, since).await {
-                Ok(Some((t, raster))) => {
-                    let raster = Arc::new(raster);
-                    let mut tiles = Vec::new();
-                    for b in &boxes {
-                        let (r, g) = (raster.clone(), *b);
-                        let values = tokio::task::spawn_blocking(move || r.on(&g)).await.unwrap_or_default();
-                        let mut t = Tile::new(&f.model, t, (b.lat0, b.lon0), (b.step, b.step), (b.nlat, b.nlon), vec![0], Vec::new());
-                        t.field_mut("dbz").values = values;
-                        for &(la, lo) in &wanted {
-                            let (lat0, lon0) = (f64::from(la), f64::from(lo));
-                            if lat0 < b.lat0 - 1e-9 || lat0 + SIZE > b.north() + 1e-9 || lon0 < b.lon0 - 1e-9 || lon0 + SIZE > b.east() + 1e-9 {
-                                continue;
-                            }
-                            let square = super::cut(&t, b, lat0, lon0, SIZE);
-                            let bytes = square.encode();
-                            match node.put_object(&bytes, RADAR).await {
-                                Ok(id) => tiles.push(WeatherTile {
-                                    lat0,
-                                    lon0,
-                                    size_deg: SIZE,
-                                    first_hour: 0,
-                                    last_hour: 0,
-                                    object_id: id,
-                                    bytes: bytes.len() as u32,
-                                    overview: false,
-                                }),
-                                Err(why) => tracing::warn!(source = f.id, why, "a radar tile wasn't kept"),
-                            }
-                        }
+        match newest(&f, pic.as_ref().map_or(0, |p| p.t)).await {
+            Ok(Some((t, raster))) => {
+                let raster = Arc::new(raster);
+                let mut overview = Vec::new();
+                for (lat0, lon0) in overview_origins(f.bounds) {
+                    let g = Grid::spanning(lat0, lon0, lat0 + OVERVIEW_SIZE, lon0 + OVERVIEW_SIZE, OVERVIEW_STEP);
+                    match keep_tile(&node, &f, t, &raster, g, OVERVIEW_SIZE, true).await {
+                        Ok(tile) => overview.push(tile),
+                        Err(why) => tracing::warn!(source = f.id, why, "a radar overview tile wasn't kept"),
                     }
-                    held.run_ms = t;
-                    held.tiles = tiles;
-                    held.fields = ["dbz".to_string()].into();
-                    held.state = SourceState::Ok;
-                    held.error.clear();
-                    held.fetched_ms = Node::now_ms();
-                    squares = wanted.clone();
-                    tracing::info!(source = f.id, tiles = held.tiles.len(), age_s = (Node::now_ms() - t) / 1000, "radar fetched");
                 }
-                Ok(None) => {}
-                Err(why) => {
-                    tracing::warn!(source = f.id, why, "radar fetch failed; keeping the picture held");
-                    held.state = if held.run_ms > 0 { SourceState::Ok } else { SourceState::Unreachable };
-                    held.error = why;
-                }
+                pic = Some(Picture { t, raster, overview, fine: Vec::new() });
+                held.state = SourceState::Ok;
+                held.error.clear();
+                held.fetched_ms = Node::now_ms();
             }
-            publish(&node, entity_of(&f.id, super::source_of(&f, &held))).await;
+            Ok(None) => {}
+            Err(why) => {
+                tracing::warn!(source = f.id, why, "radar fetch failed; keeping the picture held");
+                held.state = if pic.is_some() { SourceState::Ok } else { SourceState::Unreachable };
+                held.error = why;
+            }
         }
+        if let Some(p) = pic.as_mut() {
+            if let Err(why) = cut_fine(&node, &f, p, &wanted).await {
+                tracing::warn!(source = f.id, why, "radar squares not cut; the region's picture serves");
+            }
+            // Only the squares still wanted travel; the rest are cut again if they're wanted again.
+            p.fine.retain(|(o, _)| wanted.contains(o));
+            held.run_ms = p.t;
+            held.tiles = p.overview.iter().cloned().chain(p.fine.iter().map(|(_, t)| t.clone())).collect();
+            held.fields = ["dbz".to_string()].into();
+            tracing::info!(source = f.id, overview = p.overview.len(), fine = p.fine.len(), age_s = (Node::now_ms() - p.t) / 1000, "radar held");
+        }
+        publish(&node, entity_of(&f.id, super::source_of(&f, &held))).await;
         // Until the next picture is due, an operator looking somewhere new is answered within a poll.
         let until = tokio::time::Instant::now() + every;
         while tokio::time::Instant::now() < until {
             tokio::time::sleep(super::VIEW_POLL.min(until - tokio::time::Instant::now())).await;
-            if super::wanted(&node, &f).await.iter().any(|o| !squares.contains(o)) {
+            if super::wanted(&node, &f).await.iter().any(|o| !wanted.contains(o)) {
                 break;
             }
         }
@@ -453,6 +509,26 @@ mod tests {
         assert_eq!(r.max_near(39.495, -9.495, 0.005), 45.0);
         assert_eq!(r.max_near(39.505, -9.495, 0.011), 45.0);
         assert!(r.max_near(39.3, -9.3, 0.01).is_nan());
+    }
+
+    #[test]
+    fn the_overview_covers_the_whole_region() {
+        // OPERA's box, 32–72° N, 15° W–40° E: 20° squares from 20° N and 20° W.
+        let o = overview_origins(Some([32.0, -15.0, 72.0, 40.0]));
+        assert_eq!(o.len(), 9);
+        assert!(o.contains(&(20.0, -20.0)) && o.contains(&(60.0, 20.0)));
+        for (s, w) in [(32.0, -15.0), (71.9, 39.9), (50.0, 0.0)] {
+            assert!(o.iter().any(|&(a, b)| s >= a && s < a + OVERVIEW_SIZE && w >= b && w < b + OVERVIEW_SIZE), "{s} {w}");
+        }
+    }
+
+    #[test]
+    fn no_echo_is_zero_and_no_radar_is_none() {
+        let bytes = std::fs::read(format!("{}/tests/fixtures/weather/hsaf-h40b-morocco.tif", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let r = hsaf_raster(&bytes).unwrap();
+        // H SAF sees the whole box: where nothing falls it is 0 dBZ, not missing.
+        assert!(r.values.iter().all(|v| v.is_finite()));
+        assert!(r.values.iter().filter(|&&v| v == 0.0).count() > r.values.len() / 2);
     }
 
     #[test]
