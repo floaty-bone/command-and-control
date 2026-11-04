@@ -1,5 +1,6 @@
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL, type Disposition } from '../data/disposition'
+import { iffOf } from '../data/identity'
 import { frequencyText, isSignalStale, type Signal } from '../data/signals'
 import { DISMISSED_SHOWN_S, type Point } from '../data/points'
 import { agoShort, isStale, type Track } from '../data/tracks'
@@ -44,6 +45,7 @@ type Row = { kind: 'track'; t: Track } | { kind: 'signal'; s: Signal } | { kind:
 
 const idOf = (r: Row) => (r.kind === 'track' ? r.t.id : r.kind === 'signal' ? r.s.id : r.p.id)
 const nameOf = (r: Row) => (r.kind === 'track' ? r.t.name : r.kind === 'signal' ? r.s.name : r.p.name)
+const iffText = (r: Row, time: number) => (r.kind === 'track' ? (iffOf(r.t.transponder, time)?.text ?? '') : '')
 const seenOf = (r: Row) => (r.kind === 'track' ? r.t.lastSeen : r.kind === 'signal' ? r.s.lastHeard : r.p.at)
 /** What a column says of a point: its note, then where it stands. */
 const POINT_STATE_LABEL: Record<Point['state'], string> = { open: 'Open', tracked: 'Tracked', dismissed: 'Dismissed' }
@@ -109,6 +111,17 @@ export default function TrackPanel({ tracks, signals, points, investigating, sug
         </span>
       ),
       sort: (a, b) => (a.kind === 'track' ? THREAT[a.t.disposition] : 9) - (b.kind === 'track' ? THREAT[b.t.disposition] : 9),
+    },
+    {
+      // What the track answered an interrogator (IDENTITY_PLAN step 2), quiet once stale; — when never asked.
+      label: 'IFF',
+      width: '50px',
+      cell: (r) => {
+        if (r.kind !== 'track') return null
+        const iff = iffOf(r.t.transponder, time)
+        return <span className={!iff || iff.stale ? 'table__quiet' : undefined}>{iff?.text ?? '—'}</span>
+      },
+      sort: (a, b) => byText(iffText(a, time), iffText(b, time)),
     },
     {
       label: 'Seen',

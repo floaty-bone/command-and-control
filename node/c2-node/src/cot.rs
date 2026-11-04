@@ -88,7 +88,7 @@ pub fn cot_type(e: &Entity) -> Option<String> {
         Environment::SubSurface => "U",
         Environment::Land => "G",
         Environment::Unspecified => match platform {
-            PlatformType::Uav => "A",
+            PlatformType::Uav | PlatformType::Aircraft => "A",
             PlatformType::SurfaceVessel => "S",
             _ => "G",
         },
@@ -96,6 +96,8 @@ pub fn cot_type(e: &Entity) -> Option<String> {
     // The function, where the platform says one: a military drone, a ground vehicle, infantry.
     let function = match (dimension, platform) {
         ("A", PlatformType::Uav) => "-M-F-Q",
+        // A civil fixed-wing aircraft.
+        ("A", PlatformType::Aircraft) => "-C-F",
         ("G", PlatformType::Vehicle | PlatformType::Car) => "-E-V",
         ("G", PlatformType::Person) => "-U-C-I",
         _ => "",

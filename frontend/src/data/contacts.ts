@@ -1,8 +1,9 @@
 import type { Disposition } from './disposition'
+import type { Fitted } from './identity'
 import { advance, bearingTo, KNOT_MS, metresBetween } from './geo'
 
 /** What a contact physically is — Lattice's `ontology.platformType`, limited to what's out here. */
-export type Platform = 'person' | 'animal' | 'car' | 'vehicle' | 'uav'
+export type Platform = 'person' | 'animal' | 'car' | 'vehicle' | 'uav' | 'aircraft'
 
 export const PLATFORM_LABEL: Record<Platform, string> = {
   person: 'Person',
@@ -10,10 +11,11 @@ export const PLATFORM_LABEL: Record<Platform, string> = {
   car: 'Car',
   vehicle: 'Vehicle',
   uav: 'UAV',
+  aircraft: 'Aircraft',
 }
 
 /** Airborne contacts fly at their own altitude; everything else rides the terrain. */
-export const isAirborne = (p: Platform) => p === 'uav'
+export const isAirborne = (p: Platform) => p === 'uav' || p === 'aircraft'
 
 interface Waypoint {
   lat: number
@@ -45,6 +47,8 @@ export interface Contact {
   emitter?: Emitter
   /** Nothing the cameras pick out: only heard, never a track. */
   hidden?: boolean
+  /** The transponder it carries, for one that carries one: what it answers an interrogator. */
+  transponder?: Fitted
 }
 
 /** A transmitter: its frequency and power, keyed on for `onS` and off for `offS` in turn, starting `phaseS` in. */
@@ -69,7 +73,7 @@ const contact = (
   speed: number,
   route: Waypoint[],
   alt = GROUND_ALT_M,
-  more: Pick<Contact, 'emitter' | 'hidden'> = {},
+  more: Pick<Contact, 'emitter' | 'hidden' | 'transponder'> = {},
 ): Contact => ({
   id,
   platform,
@@ -116,6 +120,16 @@ export const INITIAL_CONTACTS: Contact[] = [
   contact('c7', 'person', 'suspicious', 2, [{ lat: 31.036, lon: -7.902 }, { lat: 31.039, lon: -7.896 }], 3100, {
     hidden: true,
     emitter: { freqMHz: 446.1, powerDbm: 27, onS: 30, offS: 90, phaseS: 60 },
+  }),
+  // Passing through on long air routes, in and out of reach (IDENTITY_PLAN step 2), so IFF has something to answer.
+  // A coalition UAV: truly friendly but not in our picture, answering Mode 5 and Mode 3/A.
+  contact('c8', 'uav', 'friendly', 80, [{ lat: 31.095, lon: -7.87 }, { lat: 31.005, lon: -7.96 }], 5200, {
+    transponder: { mode3: 4610, mode5: 1207 },
+  }),
+  // A civil light aircraft crossing west to east and back: Mode 3/A 7000, a Mode S address in Morocco's block and an
+  // ADS-B flight id. Partway through it squawks 7700 for two minutes.
+  contact('c9', 'aircraft', 'neutral', 110, [{ lat: 31.048, lon: -7.8 }, { lat: 31.052, lon: -8.03 }], 5600, {
+    transponder: { mode3: 7000, modeS: { address: 0x0201a3, flightId: 'CNTKA' }, squawks: [{ code: 7700, fromS: 540, toS: 660 }] },
   }),
 ]
 

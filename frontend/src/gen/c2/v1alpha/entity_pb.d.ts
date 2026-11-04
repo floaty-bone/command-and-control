@@ -1893,6 +1893,13 @@ export enum PlatformType {
    * @generated from enum value: PLATFORM_TYPE_SURFACE_VESSEL = 6;
    */
   SURFACE_VESSEL = 6,
+
+  /**
+   * A crewed aircraft: an airliner, a light aircraft, a helicopter.
+   *
+   * @generated from enum value: PLATFORM_TYPE_AIRCRAFT = 7;
+   */
+  AIRCRAFT = 7,
 }
 
 /**

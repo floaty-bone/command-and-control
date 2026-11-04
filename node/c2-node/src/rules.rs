@@ -262,7 +262,10 @@ impl Rules {
 
 /// Whether a track flies: only something in the air can be reached by aircraft alone.
 pub fn airborne(track: &Entity) -> bool {
-    track.ontology.as_ref().map(|o| o.platform_type) == Some(PlatformType::Uav as i32)
+    matches!(
+        track.ontology.as_ref().map(|o| o.platform_type()),
+        Some(PlatformType::Uav | PlatformType::Aircraft)
+    )
 }
 
 /// Whether a point is inside a zone's shape, on the flat-earth approximation the map uses.

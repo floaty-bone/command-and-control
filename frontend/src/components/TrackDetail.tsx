@@ -163,7 +163,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         )}
       </Section>
 
-      <Identity transponder={t.transponder} altIds={t.altIds} />
+      <Identity transponder={t.transponder} altIds={t.altIds} time={time} nameOf={(id) => assets.find((a) => a.id === id)?.callsign ?? id} />
 
       {!!t.members?.length && (
         <Section title="Includes">

@@ -69,6 +69,11 @@ export interface VehicleType {
     /** What it can tune to, MHz. */
     bandMHz: [number, number]
   }
+  /**
+   * An IFF interrogator (IDENTITY_PLAN step 2), for one that carries one: it asks each air track the picture holds
+   * within `rangeM` what it is, every `everyS` seconds.
+   */
+  iff?: { rangeM: number; everyS: number }
   /** Its task catalog: the only orders it can be given. */
   orders: TaskType[]
   /** How wide an ordered orbit is, for one that orbits. */

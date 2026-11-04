@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { kindLabel, type Asset } from '../data/assets'
 import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL } from '../data/disposition'
+import { iffOf } from '../data/identity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, targetLabel, TASK_DEFS, type Task } from '../data/tasks'
 import { timeText } from '../data/when'
@@ -10,6 +11,12 @@ import { plusMinus } from '../data/uncertainty'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import { PowerBar } from './Telemetry'
 import './HoverCard.css'
+
+/** What it answered when asked, for an air track an interrogator has asked: `IFF M5 ✓`, or `No IFF reply`. */
+function iffWords(t: Track, time: number) {
+  const iff = iffOf(t.transponder, time)
+  return !iff || iff.text === '—' ? '' : iff.text === 'None' ? 'No IFF reply' : `IFF ${iff.text}`
+}
 
 interface Props {
   /** The asset or track under the pointer, already looked up so the card reads the live values. */
@@ -100,7 +107,7 @@ export default function HoverCard({ asset, task, next, track, time, x, y }: Prop
           {track.name}
         </div>
         <div className="hover-card__meta">
-          {[PLATFORM_LABEL[track.platform], DISPOSITION_LABEL[track.disposition], ...flagsOf(track)].join(' · ')}
+          {[PLATFORM_LABEL[track.platform], iffWords(track, time), DISPOSITION_LABEL[track.disposition], ...flagsOf(track)].filter(Boolean).join(' · ')}
           {track.source && ` · ${track.source}`}
         </div>
         <div className="mono hover-card__values">

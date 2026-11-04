@@ -282,6 +282,7 @@ impl Picture {
             Some(PlatformType::Vehicle) => "vehicle",
             Some(PlatformType::Uav) => "UAV",
             Some(PlatformType::SurfaceVessel) => "vessel",
+            Some(PlatformType::Aircraft) => "aircraft",
             _ => "unknown platform",
         };
         let mut parts = vec![format!("{} [{}]", name(e), e.entity_id)];
@@ -296,6 +297,9 @@ impl Picture {
             if t.threat_range_m > 0.0 {
                 what.push(format!("threat range {:.1} km", t.threat_range_m / 1000.0));
             }
+        }
+        if let Some(iff) = c2_node::identity::iff_words(e, now) {
+            what.push(iff);
         }
         parts.push(what.join(", "));
         if let Some(p) = position(e) {

@@ -11,6 +11,7 @@ pub mod crash;
 pub mod db;
 pub mod history;
 pub mod hlc;
+pub mod identity;
 pub mod impair;
 pub mod jobs;
 pub mod lattice;

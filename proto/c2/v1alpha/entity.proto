@@ -276,6 +276,8 @@ enum PlatformType {
   PLATFORM_TYPE_VEHICLE = 4;
   PLATFORM_TYPE_UAV = 5;
   PLATFORM_TYPE_SURFACE_VESSEL = 6;
+  // A crewed aircraft: an airliner, a light aircraft, a helicopter.
+  PLATFORM_TYPE_AIRCRAFT = 7;
 }
 
 // What people call it.

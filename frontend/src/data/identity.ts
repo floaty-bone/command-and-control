@@ -55,6 +55,52 @@ export const icao = (address: number) => address.toString(16).toUpperCase().padS
 /** The Mode 3/A code `n` places after `first` in octal: 4501, 4502 … 4507, 4510. */
 export const nthSquawk = (first: number, n: number) => Number((parseInt(String(first), 8) + n).toString(8))
 
+/**
+ * A transponder as fitted to a contact: what it answers when asked. `mode5` is its Mode 5 platform id, for one with
+ * Mode 5 keyed. `squawks` are codes it sets for a while in place of its own Mode 3/A, such as 7700.
+ */
+export interface Fitted {
+  mode3?: number
+  mode5?: number
+  modeS?: { address: number; flightId?: string }
+  squawks?: { code: number; fromS: number; toS: number }[]
+}
+
+/** How long a reply is fresh: older, it is shown as stale and no longer refuses anything. */
+export const IFF_FRESH_S = 30
+/** How long a Mode 5 verdict means anything at all: older, the codes stay but the verdict reads as unknown. */
+export const IFF_FORGET_S = 300
+
+/**
+ * What an interrogator hears from `fitted` at `time`, asked by `by`. Mode 5 authenticates only for a friend: a
+ * Mode 5 reply from anything else fails. Nothing fitted, or no Mode 5, is no Mode 5 reply.
+ */
+export function replyOf(fitted: Fitted | undefined, friendly: boolean, time: number, by: string): Transponder {
+  const mode3 = fitted?.squawks?.find((s) => time >= s.fromS && time < s.toS)?.code ?? fitted?.mode3
+  return {
+    ...(mode3 !== undefined ? { mode3 } : {}),
+    mode5: fitted?.mode5 !== undefined ? { platformId: fitted.mode5, reply: friendly ? 'correct' : 'incorrect' } : { platformId: 0, reply: 'none' },
+    ...(fitted?.modeS ? { modeS: { ...fitted.modeS } } : {}),
+    asked: { at: time, by },
+  }
+}
+
+/** What the IFF cell says of a track's reply, and whether it is stale; null when it was never asked. */
+export function iffOf(t: Transponder | undefined, time: number): { text: string; stale: boolean } | null {
+  if (!t?.asked) return null
+  const age = time - t.asked.at
+  const stale = age > IFF_FRESH_S
+  const verdict = age <= IFF_FORGET_S ? t.mode5?.reply : undefined
+  if (verdict === 'correct') return { text: 'M5 ✓', stale }
+  if (verdict === 'incorrect') return { text: 'M5 ✗', stale }
+  if (t.mode3 !== undefined) return { text: `3/A ${squawk(t.mode3)}`, stale }
+  return { text: age <= IFF_FORGET_S ? 'None' : '—', stale }
+}
+
+/** Whether a track answers a valid Mode 5 that is still fresh: the one reply that says "friend". */
+export const friendlyReply = (t: Transponder | undefined, time: number) =>
+  t?.mode5?.reply === 'correct' && !!t.asked && time - t.asked.at <= IFF_FRESH_S
+
 /** Every word a search for it should find it by: its codes and its other names, lower case. */
 export function identityWords(e: { transponder?: Transponder; altIds?: AltId[] }): string[] {
   const t = e.transponder

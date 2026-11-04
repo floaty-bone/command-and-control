@@ -5,7 +5,7 @@ import { vehicleOf } from '../vehicles'
 import { INITIAL_ASSETS } from '../vehicles/fleet'
 import { INITIAL_CONTACTS, stepContacts, type Contact } from './contacts'
 import { bearingTo, KNOT_MS, M_PER_DEG, metresBetween, orbitHeading } from './geo'
-import { sense, type Track } from './tracks'
+import { interrogate, sense, type Track } from './tracks'
 import { hear, type Signal } from './signals'
 import { glimpse, type Point } from './points'
 import { fired, fliesSorties, isRearming, munitionFor, type Munition } from './supplies'
@@ -674,6 +674,8 @@ export function stepWorld(world: World, dt: number): World {
   const moved = stepAssets(ordered, dt, time).map((a, i) => (isRearming(a, time) ? { ...a, battery: ordered[i].battery } : a))
   const contacts = stepContacts(world.contacts, dt)
   const sensed = sense(world.tracks, world.tracksOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
+  // And the interrogators ask what is in the air what it is.
+  sensed.tracks = interrogate(sensed.tracks, contacts, moved.filter((a) => !silent.has(a.id)), time)
   // And the receivers listen, from where they are now, to what is keyed now.
   const heard = hear(world.signals, world.signalsOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
   // And what the sensors glimpse past their range becomes a point.

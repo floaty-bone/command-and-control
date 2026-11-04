@@ -100,6 +100,7 @@ fn platform_name(p: PlatformType) -> &'static str {
         PlatformType::Vehicle => "Vehicle",
         PlatformType::Uav => "UAV",
         PlatformType::SurfaceVessel => "Surface_Vessel",
+        PlatformType::Aircraft => "Aircraft",
         PlatformType::Unspecified => "",
     }
 }
@@ -112,6 +113,7 @@ fn platform_of(name: &str) -> PlatformType {
         "vehicle" | "truck" | "ground_vehicle" => PlatformType::Vehicle,
         "uav" | "drone" | "suas" => PlatformType::Uav,
         "surface_vessel" | "boat" | "vessel" | "ship" => PlatformType::SurfaceVessel,
+        "aircraft" | "airplane" | "plane" | "fixed_wing" => PlatformType::Aircraft,
         _ => PlatformType::Unspecified,
     }
 }

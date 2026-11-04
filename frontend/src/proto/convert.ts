@@ -135,6 +135,7 @@ const PLATFORM = table<Platform, PlatformType>({
   car: PlatformType.CAR,
   vehicle: PlatformType.VEHICLE,
   uav: PlatformType.UAV,
+  aircraft: PlatformType.AIRCRAFT,
 })
 const HEALTH = table<Health, HealthStatus>({
   healthy: HealthStatus.HEALTHY,

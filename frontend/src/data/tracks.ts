@@ -1,6 +1,6 @@
-import type { AltId, Flags, Transponder } from './identity'
+import { replyOf, type AltId, type Flags, type Transponder } from './identity'
 import type { Asset } from './assets'
-import type { Contact, Platform } from './contacts'
+import { isAirborne, type Contact, type Platform } from './contacts'
 import type { Disposition } from './disposition'
 import { bearingTo, KNOT_MS, metresBetween, M_PER_DEG } from './geo'
 import { covers } from './sensors'
@@ -382,6 +382,8 @@ export function fuse(tracks: Track[]): Track[] {
         hits: Math.max(...group.map((m) => m.hits)),
         quality: Math.max(...group.map((m) => m.quality)),
         trackedBy: [...new Set(group.flatMap((m) => m.trackedBy))],
+        // The most recent reply any member heard (IDENTITY_PLAN step 2).
+        transponder: group.reduce<Transponder | undefined>((best, m) => ((m.transponder?.asked?.at ?? -1) > (best?.asked?.at ?? -1) ? m.transponder : best), undefined),
         // The members' ellipses together, by covariance intersection: the two pictures may share error.
         ...(group.every((m) => m.uncertainty)
           ? {
@@ -398,6 +400,29 @@ export function fuse(tracks: Track[]): Track[] {
           .map((m) => ({ id: m.id, name: m.name, merged: m.decisions.correlation })),
       },
     ]
+  })
+}
+
+/**
+ * IFF interrogation (IDENTITY_PLAN step 2): each asset with an interrogator asks every air track the picture holds
+ * within its range, when no one has asked it for `everyS`. The nearest interrogator asks; the reply is what the
+ * contact's transponder says, Mode 5 valid only for a true friend, and is kept on the track as its latest. Ground
+ * tracks are never asked: there is no ground IFF here. `assets` are the ones we hear from.
+ */
+export function interrogate(tracks: Track[], contacts: Contact[], assets: Asset[], time: number): Track[] {
+  const interrogators = assets.filter((a) => vehicleOf(a).iff)
+  if (!interrogators.length) return tracks
+  const byId = new Map(contacts.map((c) => [c.id, c]))
+  return tracks.map((t) => {
+    if (!isAirborne(t.platform) || !t.trackedBy.length) return t
+    const contact = byId.get(t.contactId)
+    if (!contact) return t
+    const asker = interrogators
+      .map((a) => ({ a, m: metresBetween(a.lat, a.lon, t.lat, t.lon) }))
+      .filter(({ a, m }) => m <= vehicleOf(a).iff!.rangeM && (!t.transponder?.asked || time - t.transponder.asked.at >= vehicleOf(a).iff!.everyS))
+      .sort((x, y) => x.m - y.m)[0]?.a
+    if (!asker) return t
+    return { ...t, transponder: replyOf(contact.transponder, contact.truth === 'friendly', time, asker.id) }
   })
 }
 
