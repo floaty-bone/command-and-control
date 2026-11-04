@@ -9,12 +9,14 @@ use sha2::{Digest, Sha256};
 pub const MAX_OBJECT: usize = 768 * 1024;
 
 /// What may be stored: images a browser shows in an `<img>`. Not SVG, which can carry script.
-/// And a reference source's snapshot (`sources::FEATURES`), which the browser decodes and never shows as is.
+/// And a reference source's snapshot (`sources::FEATURES`) and a weather tile (`weather::TILE`), which the browser
+/// decodes and never shows as is.
 pub const CONTENT_TYPES: &[&str] = &[
     "image/jpeg",
     "image/png",
     "image/webp",
     crate::sources::FEATURES,
+    crate::weather::TILE,
 ];
 
 /// How many objects a node keeps; the oldest go first.

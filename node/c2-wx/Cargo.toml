@@ -1,0 +1,10 @@
+[package]
+name = "c2-wx"
+version = "0.1.0"
+description = "Weather tiles: the compact 4D grid every node holds for its reach, and how to sample it"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2 = "1"

@@ -988,7 +988,7 @@ export function entityToSource(e: Entity): Source {
     id: e.entityId,
     name: s?.name || e.aliases?.name || e.entityId,
     group: s?.group || 'Other',
-    shape: s?.shape === SourceShape.REFERENCE ? 'reference' : 'live',
+    shape: s?.shape === SourceShape.REFERENCE ? 'reference' : s?.shape === SourceShape.GRID ? 'grid' : 'live',
     state: SOURCE_STATE.from(s?.state ?? 0, 'starting'),
     error: s?.error ?? '',
     fetchedAt: s?.fetchedTime ? fromTime(s.fetchedTime) : 0,
@@ -1007,6 +1007,30 @@ export function entityToSource(e: Entity): Source {
       count: l.count,
       parts: l.snapshotParts,
     })),
+    ...(s?.weather?.runTime
+      ? {
+          weather: {
+            model: s.weather.model,
+            runMs: timestampMs(s.weather.runTime),
+            runAt: fromTime(s.weather.runTime),
+            steps: [...s.weather.stepHours],
+            fields: [...s.weather.fields],
+            levels: [...s.weather.levelsHpa],
+            tiles: s.weather.tiles.map((t) => ({
+              lat0: t.lat0,
+              lon0: t.lon0,
+              size: t.sizeDeg,
+              firstHour: t.firstHour,
+              lastHour: t.lastHour,
+              objectId: t.objectId,
+              bytes: t.bytes,
+              overview: t.overview,
+            })),
+            bytes: Number(s.weather.bytes),
+            pending: s.weather.stepsPending,
+          },
+        }
+      : {}),
   }
 }
 

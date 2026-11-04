@@ -46,10 +46,14 @@ point at a time, not the grids themselves.
 | **WAFS** (the official world area forecast grids: icing, turbulence, cumulonimbus, winds and temperatures aloft) | What airlines' flight planning uses for hazards | **account** | ❌ 403 | No longer open on NOMADS. Distributed through WIFS (the US) and SADIS (the UK), free to aviation users who register. Left as a source file waiting for an account (decision 4) |
 | GTG (turbulence) and CIP (icing), NOAA | The best gridded turbulence and icing | none | ✅ | United States only (`gtgn` is a 30 MB CONUS grid every 15 min); taken over the US, derived elsewhere (decision 4) |
 
-**What a reach costs.** A delta wing with a 500 km reach needs a box about 10° across: about 40 × 40 points at
-0.25°. GFS's 79 fields for one hour over it measured 183 KB as GRIB2. 48 hours at 3-hourly steps (17 steps) is
-**about 3 MB a model run**, and a run comes every 6 hours. A quadcopter with 20 km needs one 5° tile: a few
-hundred KB. The companion computer can hold it, and a radio link can carry it with spare capacity.
+**What a reach costs** (measured in step 1, 2026-11-04). A 500 km reach with its margin touches eight 5° squares.
+One forecast hour of one square, with every field (106: 9 on 10 levels, 16 at the surface), is about 36 KB as our
+tile, 0.78 bytes a value, tighter than the 1.3 bytes a value of the GRIB2 NOMADS sends. GFS keeps 73 hours (hourly
+to 48 h, then 3-hourly to 120 h), so a whole run over that reach is **about 23 MB**; the 1° world grid beside it is
+another 37 MB, for operator nodes only. A run comes every 6 hours. (The plan's first figure, 3 MB, assumed 17
+3-hourly steps; it was wrong.) An asset over a radio link therefore can't take whole runs as they come: step 2
+fetches the near hours over where it is first, and the rest of the disk as the link allows. A quadcopter's 20 km
+needs one or two squares: 3 to 6 MB a run.
 
 ---
 
@@ -67,7 +71,7 @@ hundred KB. The companion computer can hold it, and a radio link can carry it wi
 - **Fetch at the source what you need, once.** The gateway cuts at the server where the server allows it (GFS's
   filter takes a box and the fields), and by byte range where it doesn't (ECMWF's index). It decodes GRIB2 once.
   What crosses the mesh is our own **weather tile**: 5° × 5°, one model run, a block of forecast hours, every
-  field, quantised to 16 bits, zstd-compressed, content-addressed in the object store. A tile is fetched by the
+  field, quantised to its own precision, deflated, content-addressed in the object store. A tile is fetched by the
   nodes that need it and kept until its run is superseded.
 - **4D, at the altitude flown.** Every field has height: pressure levels carry their geopotential height, so
   "wind at 1,500 m MSL" is interpolated from the levels round it, not guessed from the nearest one. Interpolation is
@@ -100,7 +104,7 @@ hundred KB. The companion computer can hold it, and a radio link can carry it wi
    would mean a remapping for a third opinion. Its source file is easy to add later.
 3. **Our own tile format, not GRIB, across the mesh.** GRIB2 has several packings (GFS uses complex packing,
    ECMWF CCSDS) that every node, planner and browser would have to decode. The gateway decodes once. A tile is
-   16-bit values with a scale and offset per field, zstd-compressed, and readable by a 50-line decoder in Rust,
+   16-bit values with a scale and offset per field, deflated (which every browser inflates natively), and readable by a 50-line decoder in Rust,
    TypeScript, or C++ on the companion computer.
 4. **Turbulence and icing derived where nothing open is official.** WAFS is the right source and needs a WIFS or
    SADIS account. Its source file ships disabled with *Needs account*. When the user registers, it becomes the
@@ -152,12 +156,15 @@ item 13 step 1's METAR is. Imagery (`eumetview`, `gibs`, `rainviewer`) is `shape
 
 ### A weather tile (an object)
 
-`WxTile { model, run_time, tile (lat0, lon0, 5°), step_hours[], levels[] with each level's mean height, fields[]
-{ name, unit, scale, offset, int16 values[step][level][lat][lon] } }`, zstd-compressed. A tile is one model run, a
-5° square at 0.25° (21 × 21 points, sharing its edges), and a block of up to 12 forecast hours. A run over a
-500 km reach is about 12 tiles × 4 blocks. Its hash is its object id; the source entity lists the run's tiles.
-`WxOverview` is the same at 1°, global, for the fields drawn zoomed out (wind at 4 levels, cloud, rain, surface
-temperature).
+`c2-wx`'s format, version 2 (its `lib.rs` has the layout): model, run, the square, the forecast hours, the
+levels, then each field quantised to its precision (0.05 m/s for wind, 0.05 K, 0.5 m of height, a whole number
+for an index), each value stored as its difference from its neighbour, low bytes and high bytes apart, a bitmap of
+missing values, all deflated. A tile is one model run, a 5° square at 0.25° (21 × 21 points, sharing its edges)
+and six forecast hours, under the object store's 768 KiB with every field. A left-neighbour prediction was
+measured against a planar one and one across time on real tiles: none did better. Its hash is its object id; the
+source entity lists the run's tiles. The world grid is the same at 1°, in eight 90° squares of two hours, with
+the fields drawn zoomed out (wind and height at 850, 700, 500 and 300 hPa; surface wind, gust, temperature,
+cloud, rain, CAPE).
 
 ### On the wire (`entity.proto`, `api.proto`)
 
@@ -207,6 +214,14 @@ one ECMWF field, each packing); tile round trip (quantisation error under each f
 fixture where the answer is known. `npm run sim:weather` (new): a test mesh with the gateway pointed at a stub
 serving saved GRIB2 (no internet in tests), checking the tiles made, superseding, a half-run never published. One
 live run against NOMADS and ECMWF from this PC, timed and sized, written into this plan.
+
+**Done 2026-11-04.** Measured live from this PC, a 500 km reach round the demo's area: GFS 00Z, all 73 hours, 8
+squares and the world, 272 tiles, 60 MB; ECMWF 12Z, 17 hours by byte range; both models, 360 tiles and 79 MB in
+all, within one 40-minute run of the gateway. ECMWF's server drops a connection now and then over the thousand
+requests a run takes, which at first threw a whole run away: each request is now tried three times, and a run's
+missing near hours are asked for again before it is given up. The gateway keeps `c2-wx` tiles in its store, and
+the Layers menu's *Weather* group shows each model's run and age; its inspector, the run, how far ahead, what it
+covers, its levels, fields and size.
 
 ### Step 2 — The asset holds its reach: on disk, queryable, and kept fresh
 

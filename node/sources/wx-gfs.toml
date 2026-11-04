@@ -1,0 +1,19 @@
+# NOAA's GFS at 0.25°: the global model run by WAFC Washington, the one the official world area forecasts are made
+# from and behind most flight-planning apps. Four runs a day. NOMADS's filter cuts each forecast hour to the boxes
+# the picture needs (about 180 KB for 1,000 km with every field), so the gateway never fetches the world at 0.25°;
+# the 1° world grid for the globe view comes from the 1° filter. https://nomads.ncep.noaa.gov/
+id = "wx-gfs"
+name = "GFS 0.25° (NOAA)"
+group = "Weather"
+shape = "grid"
+format = "gfs-filter"
+model = "GFS"
+url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl"
+overview_url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_1p00.pl"
+runs = [0, 6, 12, 18]
+available_after = "270m"
+steps = "0-48/1, 51-120/3"
+overview_steps = "0-120/3"
+levels = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200]
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA NCEP GFS"

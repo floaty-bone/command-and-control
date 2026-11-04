@@ -578,6 +578,16 @@ button.layers-menu__group:disabled {
   min-width: 0;
   padding-right: 4px;
 }
+.layers-menu__nocheck {
+  flex: none;
+  width: 10px;
+}
+/* A source read rather than drawn (a model's grids): no checkbox, its name in line with the ones that have. */
+.layers-menu__source {
+  padding-left: 28px;
+  color: var(--text-secondary);
+  cursor: default;
+}
 .layers-menu__name {
   flex: 1;
   min-width: 0;

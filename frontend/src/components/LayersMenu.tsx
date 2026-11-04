@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MapDisplay, MapLayers } from '../lib/useMapStyle'
 import type { Layers } from '../lib/useLayers'
-import { ageText, groupsOf, MAP_GROUP, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
+import { ageText, groupsOf, MAP_GROUP, runName, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
 
 interface Props {
   /** The map's own detail: the menu's first group. */
@@ -150,7 +150,9 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
               )}
               {groups.map(({ group, sources: list }) => {
                 const rows = list.flatMap((s) => s.layers.filter((l) => shows(l.name, group) || shows(s.name, group)).map((l) => ({ s, l })))
-                if (!rows.length) return null
+                // A model's grids: a source to read, not a layer to draw (the weather's own layers draw from it).
+                const grids = list.filter((s) => s.shape === 'grid' && shows(s.name, group))
+                if (!rows.length && !grids.length) return null
                 const usable = rows.filter(({ s }) => drawable(sourceState(s, time)))
                 const keys = usable.map(({ l }) => l.key)
                 const state = all(keys.map((k) => layers.ticked.has(k)))
@@ -163,7 +165,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                       disabled={!keys.length}
                       onClick={() => layers.setAll(keys, state !== true)}
                     >
-                      <Check on={state} />
+                      {keys.length > 0 ? <Check on={state} /> : <span className="layers-menu__nocheck" />}
                       <span>{group}</span>
                     </button>
                     {rows.map(({ s, l }) => {
@@ -189,6 +191,25 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                               {busy ? 'Loading' : broke ? 'Failed' : st === 'stale' ? age : note && st === 'unreachable' ? `${note}${age ? ` · ${age}` : ''}` : (note ?? age)}
                             </span>
                           </button>
+                          <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
+                            i
+                          </button>
+                        </div>
+                      )
+                    })}
+                    {grids.map((s) => {
+                      const st = sourceState(s, time)
+                      const w = s.weather
+                      const usable = w && st !== 'needsKey' && st !== 'refused'
+                      return (
+                        <div key={s.id} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
+                          <div className="map-settings__row layers-menu__toggle layers-menu__source">
+                            <span className="layers-menu__name">{s.name}</span>
+                            {usable && <span className="layers-menu__count">{w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}</span>}
+                            <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
+                              {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
+                            </span>
+                          </div>
                           <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
                             i
                           </button>

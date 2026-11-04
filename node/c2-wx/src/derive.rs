@@ -1,0 +1,250 @@
+//! What no open source gives worldwide, worked out from a model's own fields (WEATHER_PLAN.md, decision 4):
+//! icing potential, clear-air turbulence and thunderstorm risk, and the freezing level. Each is labelled
+//! *derived* wherever it is shown; WAFS replaces the first two when an account is given.
+//!
+//! Run on a whole box before it is cut into tiles, so the horizontal derivatives at a tile's edge use the
+//! neighbours beyond it.
+
+use crate::tile::Tile;
+
+const EARTH_R: f64 = 6_371_000.0;
+const ZERO_C: f32 = 273.15;
+
+/// Adds `frz`, `ice`, `turb` and `ts` to a tile from the fields it has; any it can't work out are left out.
+pub fn derive(t: &mut Tile) {
+    freezing_level(t);
+    icing(t);
+    turbulence(t);
+    thunderstorms(t);
+}
+
+/// The height of the 0 °C isotherm, metres above sea level: the first crossing from above freezing, going up.
+/// At or below freezing at the lowest level, the lowest level's height.
+fn freezing_level(t: &mut Tile) {
+    let (Some(temp), Some(gh)) = (t.field("t").cloned(), t.field("gh").cloned()) else {
+        return;
+    };
+    let nlev = t.levels.len();
+    let mut out = vec![f32::NAN; t.len_of(false)];
+    for s in 0..t.steps.len() {
+        for i in 0..t.nlat {
+            for j in 0..t.nlon {
+                let at = |f: &crate::Field, l| t.at(f, s, l, i, j);
+                let mut frz = f32::NAN;
+                for l in 0..nlev {
+                    let (tk, z) = (at(&temp, l), at(&gh, l));
+                    if !tk.is_finite() || !z.is_finite() {
+                        continue;
+                    }
+                    if tk <= ZERO_C {
+                        frz = if l == 0 {
+                            z
+                        } else {
+                            let (t0, z0) = (at(&temp, l - 1), at(&gh, l - 1));
+                            if t0.is_finite() && z0.is_finite() && t0 > tk {
+                                z0 + (z - z0) * (t0 - ZERO_C) / (t0 - tk)
+                            } else {
+                                z
+                            }
+                        };
+                        break;
+                    }
+                }
+                out[t.index(false, s, 0, i, j)] = frz;
+            }
+        }
+    }
+    t.field_mut("frz").values = out;
+}
+
+/// Icing potential, 0 none, 1 light, 2 moderate, 3 severe: supercooled cloud is likely where the air is between
+/// 0 and −20 °C and nearly saturated, worst from −2 to −12 °C, and worse in rising air.
+pub fn icing_index(t_k: f32, rh: f32, w_pa_s: f32) -> f32 {
+    let c = t_k - ZERO_C;
+    if !(c.is_finite() && rh.is_finite()) || !(-20.0..=0.0).contains(&c) || rh < 70.0 {
+        return 0.0;
+    }
+    let wet = ((rh - 70.0) / 25.0).clamp(0.0, 1.0);
+    let cold = if c > -2.0 {
+        -c / 2.0
+    } else if c >= -12.0 {
+        1.0
+    } else {
+        (c + 20.0) / 8.0
+    };
+    let lift = if w_pa_s.is_finite() && w_pa_s < -0.3 { 0.25 } else { 0.0 };
+    let p = (wet * cold + lift).min(1.0);
+    match p {
+        p if p < 0.2 => 0.0,
+        p if p < 0.5 => 1.0,
+        p if p < 0.8 => 2.0,
+        _ => 3.0,
+    }
+}
+
+fn icing(t: &mut Tile) {
+    let (Some(temp), Some(rh)) = (t.field("t").cloned(), t.field("rh").cloned()) else {
+        return;
+    };
+    let w = t.field("w").cloned();
+    let values = temp
+        .values
+        .iter()
+        .zip(&rh.values)
+        .enumerate()
+        .map(|(k, (&tk, &r))| {
+            if !tk.is_finite() || !r.is_finite() {
+                return f32::NAN;
+            }
+            icing_index(tk, r, w.as_ref().map_or(f32::NAN, |w| w.values[k]))
+        })
+        .collect();
+    t.field_mut("ice").values = values;
+}
+
+/// Ellrod's first turbulence index, TI1 = vertical wind shear × deformation, in 1e-7 s⁻². About 4 is light, 8
+/// moderate, 12 severe, the thresholds forecasters use with it.
+fn turbulence(t: &mut Tile) {
+    let (Some(u), Some(v), Some(gh)) = (t.field("u").cloned(), t.field("v").cloned(), t.field("gh").cloned()) else {
+        return;
+    };
+    let nlev = t.levels.len();
+    if nlev < 2 || t.nlat < 2 || t.nlon < 2 {
+        return;
+    }
+    let dy = EARTH_R * t.dlat.to_radians();
+    let mut out = vec![f32::NAN; t.len_of(true)];
+    for s in 0..t.steps.len() {
+        for l in 0..nlev {
+            // The shear over the layer above (the top level: the layer below).
+            let (la, lb) = if l + 1 < nlev { (l, l + 1) } else { (l - 1, l) };
+            for i in 0..t.nlat {
+                let lat = t.lat0 + t.dlat * i as f64;
+                let dx = (EARTH_R * lat.to_radians().cos() * t.dlon.to_radians()).max(1.0);
+                for j in 0..t.nlon {
+                    let g = |f: &crate::Field, l, i, j| t.at(f, s, l, i, j) as f64;
+                    let dz = g(&gh, lb, i, j) - g(&gh, la, i, j);
+                    let du = g(&u, lb, i, j) - g(&u, la, i, j);
+                    let dv = g(&v, lb, i, j) - g(&v, la, i, j);
+                    let vws = du.hypot(dv) / dz.abs().max(1.0);
+                    // Centred differences inside, one-sided at the edges.
+                    let (i0, i1) = (i.saturating_sub(1), (i + 1).min(t.nlat - 1));
+                    let (j0, j1) = (j.saturating_sub(1), (j + 1).min(t.nlon - 1));
+                    let ddx = |f: &crate::Field| (g(f, l, i, j1) - g(f, l, i, j0)) / (dx * (j1 - j0) as f64);
+                    let ddy = |f: &crate::Field| (g(f, l, i1, j) - g(f, l, i0, j)) / (dy * (i1 - i0) as f64);
+                    let stretch = ddx(&u) - ddy(&v);
+                    let shear = ddx(&v) + ddy(&u);
+                    let ti = vws * stretch.hypot(shear) * 1e7;
+                    out[t.index(true, s, l, i, j)] = if ti.is_finite() { ti as f32 } else { f32::NAN };
+                }
+            }
+        }
+    }
+    t.field_mut("turb").values = out;
+}
+
+/// Thunderstorm risk, 0 none to 3 high: the energy for convection (CAPE), lowered a class where the model makes no
+/// rain to set it off.
+pub fn thunderstorm_index(cape: f32, prate_mm_h: f32) -> f32 {
+    if !cape.is_finite() {
+        return f32::NAN;
+    }
+    let class = match cape {
+        c if c < 300.0 => 0.0,
+        c if c < 1000.0 => 1.0,
+        c if c < 2500.0 => 2.0,
+        _ => 3.0,
+    };
+    if prate_mm_h.is_finite() && prate_mm_h >= 0.5 { class } else { (class - 1.0f32).max(0.0) }
+}
+
+fn thunderstorms(t: &mut Tile) {
+    let Some(cape) = t.field("cape").cloned() else {
+        return;
+    };
+    let prate = t.field("prate").cloned();
+    let values = cape
+        .values
+        .iter()
+        .enumerate()
+        .map(|(k, &c)| thunderstorm_index(c, prate.as_ref().map_or(f32::NAN, |p| p.values[k])))
+        .collect();
+    t.field_mut("ts").values = values;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn column(temps: [f32; 3], heights: [f32; 3]) -> Tile {
+        let mut t = Tile::new("GFS", 0, (30.0, -10.0), (0.25, 0.25), (3, 3), vec![0], vec![1000, 850, 500]);
+        for l in 0..3 {
+            for i in 0..3 {
+                for j in 0..3 {
+                    let k = t.index(true, 0, l, i, j);
+                    t.field_mut("t").values[k] = temps[l];
+                    t.field_mut("gh").values[k] = heights[l];
+                    t.field_mut("rh").values[k] = 95.0;
+                    t.field_mut("u").values[k] = 0.0;
+                    t.field_mut("v").values[k] = 0.0;
+                }
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn the_freezing_level_is_where_the_column_crosses_zero() {
+        // +10 °C at 100 m, −10 °C at 1,500 m: zero half way, at 800 m.
+        let mut t = column([283.15, 263.15, 243.15], [100.0, 1500.0, 5500.0]);
+        derive(&mut t);
+        let frz = t.field("frz").unwrap().values[4];
+        assert!((frz - 800.0).abs() < 0.5, "{frz}");
+        // Freezing at the lowest level: the lowest level's height.
+        let mut t = column([270.0, 263.15, 243.15], [100.0, 1500.0, 5500.0]);
+        derive(&mut t);
+        assert_eq!(t.field("frz").unwrap().values[4], 100.0);
+    }
+
+    #[test]
+    fn icing_is_in_cold_cloud_only() {
+        assert_eq!(icing_index(268.15, 98.0, 0.0), 3.0, "−5 °C, saturated");
+        assert_eq!(icing_index(268.15, 60.0, 0.0), 0.0, "too dry");
+        assert_eq!(icing_index(278.15, 98.0, 0.0), 0.0, "above freezing");
+        assert_eq!(icing_index(243.15, 98.0, 0.0), 0.0, "−30 °C: ice crystals, not supercooled water");
+        assert!(icing_index(256.15, 90.0, 0.0) < icing_index(256.15, 90.0, -1.0), "worse in rising air");
+    }
+
+    #[test]
+    fn a_jet_with_shear_and_deformation_reads_as_turbulence() {
+        let mut t = column([280.0, 270.0, 250.0], [100.0, 1500.0, 5500.0]);
+        // Wind rising 30 m/s over the 4 km above 850 hPa, and stretching east to west across the box.
+        for i in 0..3 {
+            for j in 0..3 {
+                for l in 0..3 {
+                    let k = t.index(true, 0, l, i, j);
+                    t.field_mut("u").values[k] = [5.0, 10.0, 40.0][l] + 3.0 * j as f32;
+                }
+            }
+        }
+        derive(&mut t);
+        let at850 = t.field("turb").unwrap().values[t.index(true, 0, 1, 1, 1)];
+        // VWS 30 / 4000 = 7.5e-3; stretching 3 m/s per 0.25° of longitude at 30° N (≈24.1 km) ≈ 1.25e-4.
+        let expected = 7.5e-3 * (3.0 / (EARTH_R * 30.0f64.to_radians().cos() * 0.25f64.to_radians())) * 1e7;
+        let lat_row = 30.25f64; // row 1 is at 30.25°
+        let expected_row = 7.5e-3 * (3.0 / (EARTH_R * lat_row.to_radians().cos() * 0.25f64.to_radians())) * 1e7;
+        assert!((at850 as f64 - expected_row).abs() < 0.05, "{at850} vs {expected_row} ({expected})");
+        // Calm air: none.
+        let mut calm = column([280.0, 270.0, 250.0], [100.0, 1500.0, 5500.0]);
+        derive(&mut calm);
+        assert!(calm.field("turb").unwrap().values.iter().all(|&v| v.abs() < 1e-6));
+    }
+
+    #[test]
+    fn thunderstorms_need_energy_and_something_to_set_them_off() {
+        assert_eq!(thunderstorm_index(3000.0, 2.0), 3.0);
+        assert_eq!(thunderstorm_index(3000.0, 0.0), 2.0);
+        assert_eq!(thunderstorm_index(100.0, 5.0), 0.0);
+        assert!(thunderstorm_index(f32::NAN, 1.0).is_nan());
+    }
+}

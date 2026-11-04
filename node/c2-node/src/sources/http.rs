@@ -8,7 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::client::conn::http1;
-use hyper::header::{ACCEPT, CONTENT_TYPE, HOST, LOCATION, USER_AGENT};
+use hyper::header::{ACCEPT, CONTENT_TYPE, HOST, LOCATION, RANGE, USER_AGENT};
 use hyper::{Method, Uri};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -47,6 +47,8 @@ pub struct Request<'a> {
     pub timeout: Duration,
     /// The most bytes taken; a larger answer is refused, not cut short.
     pub max_bytes: usize,
+    /// Only these bytes of it, first to last inclusive (a GRIB field out of a model's file).
+    pub range: Option<(u64, u64)>,
 }
 
 /// Fetches `req.url`, following redirects, and returns the body of a 2xx answer.
@@ -114,11 +116,14 @@ where
     tokio::spawn(async move {
         let _ = conn.await;
     });
-    let builder = hyper::Request::builder()
+    let mut builder = hyper::Request::builder()
         .uri(path)
         .header(HOST, authority)
         .header(USER_AGENT, AGENT)
         .header(ACCEPT, "*/*");
+    if let Some((first, last)) = req.range {
+        builder = builder.header(RANGE, format!("bytes={first}-{last}"));
+    }
     let request = match &req.form {
         None => builder.method(Method::GET).body(Full::new(Bytes::new())),
         Some(form) => builder
@@ -142,6 +147,9 @@ where
     }
     if !status.is_success() {
         return Err(format!("{status}"));
+    }
+    if req.range.is_some() && status != hyper::StatusCode::PARTIAL_CONTENT {
+        return Err(format!("{status}: the server ignored the byte range"));
     }
     let body = Limited::new(response.into_body(), req.max_bytes)
         .collect()

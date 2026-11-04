@@ -195,3 +195,28 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   if (items[0].id !== 'src-x/l1' || items[0].style !== 'line' || items[0].coords.some(([la, lo], i) => Math.abs(la - pts[i][0]) > 1e-6 || Math.abs(lo - pts[i][1]) > 1e-6)) throw new Error(`snapshot: ${JSON.stringify(items[0])}`)
   console.log('Sources, features and snapshots read back as published')
 }
+
+// A model's run (WEATHER_PLAN step 1): a grid source with the tiles of the run it holds.
+{
+  const run = Date.UTC(2026, 10, 4, 0, 0, 0)
+  const grid = create(EntitySchema, {
+    entityId: 'src-wx-gfs',
+    ontology: { template: Template.SOURCE },
+    source: {
+      name: 'GFS 0.25° (NOAA)', group: 'Weather', shape: SourceShape.GRID, state: SourceState.OK, everyS: 21_600, format: 'gfs-filter',
+      weather: {
+        model: 'GFS', runTime: timestampFromMs(run), stepHours: [0, 1, 2], fields: ['u', 'v', 'ice'], levelsHpa: [1000, 850], bytes: 123_456n, stepsPending: 2,
+        tiles: [
+          { lat0: 30, lon0: -10, sizeDeg: 5, firstHour: 0, lastHour: 5, objectId: 'b'.repeat(64), bytes: 61_000, overview: false },
+          { lat0: 0, lon0: -90, sizeDeg: 90, firstHour: 0, lastHour: 1, objectId: 'c'.repeat(64), bytes: 400_000, overview: true },
+        ],
+      },
+    },
+  })
+  const s = C.entityToSource(fromBinary(EntitySchema, toBinary(EntitySchema, grid)))
+  const w = s.weather
+  if (s.shape !== 'grid' || !w || w.model !== 'GFS' || w.runMs !== run || w.runAt !== C.fromTime(timestampFromMs(run)) || w.steps.join() !== '0,1,2' || w.fields.join() !== 'u,v,ice' || w.levels.join() !== '1000,850' || w.bytes !== 123_456 || w.pending !== 2) throw new Error(`weather run: ${JSON.stringify(w)}`)
+  const [fine, world] = w.tiles
+  if (fine.lat0 !== 30 || fine.lon0 !== -10 || fine.size !== 5 || fine.lastHour !== 5 || fine.objectId !== 'b'.repeat(64) || fine.overview || !world.overview || world.size !== 90 || world.bytes !== 400_000) throw new Error(`weather tiles: ${JSON.stringify(w.tiles)}`)
+  console.log('A model run and its tiles read back as published')
+}

@@ -1,0 +1,18 @@
+# The World Area Forecast System's grids: icing, turbulence and cumulonimbus as airlines plan with them, issued by
+# WAFC Washington and London. Free to aviation users who register for WIFS (the US) or SADIS (the UK), not open on
+# the web. Until an account is set the gateway derives icing and turbulence from the models and says so
+# (WEATHER_PLAN.md, decision 4).
+id = "wx-wafs"
+name = "WAFS hazards (WIFS)"
+group = "Weather"
+shape = "grid"
+format = "wafs-wifs"
+model = "WAFS"
+url = "https://aviationweather.gov/wifs/"
+runs = [0, 6, 12, 18]
+available_after = "6h"
+steps = "6-36/3"
+levels = [700, 500, 300, 250, 200]
+licence = "WIFS terms of use"
+attribution = "WAFC Washington"
+key_env = "WIFS_ACCOUNT"

@@ -50,7 +50,7 @@ pub fn item_entity_id(source: &str, item: &str) -> String {
 }
 
 /// Who publishes it: the gateway's sources service.
-fn owner(node: &Node) -> String {
+pub(crate) fn owner(node: &Node) -> String {
     format!("{}/sources", node.node_id)
 }
 
@@ -75,9 +75,29 @@ pub async fn run(node: Arc<Node>, dir: &Path) {
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let parsed = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| SourceFile::parse(&t));
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+        if let Ok(t) = &text
+            && crate::weather::is_grid(t)
+        {
+            match crate::weather::file::WeatherFile::parse(t) {
+                Ok(f) => {
+                    tokio::spawn(crate::weather::keep(node.clone(), f));
+                }
+                Err(why) => {
+                    tracing::warn!(file = %path.display(), why, "weather source refused");
+                    let refused = Source {
+                        name: stem.clone(),
+                        shape: SourceShape::Grid as i32,
+                        state: SourceState::Refused as i32,
+                        error: why,
+                        ..Default::default()
+                    };
+                    publish(&node, entity_of(&stem.to_ascii_lowercase(), refused)).await;
+                }
+            }
+            continue;
+        }
+        let parsed = text.and_then(|t| SourceFile::parse(&t));
         match parsed {
             Ok(f) => {
                 tokio::spawn(keep(node.clone(), f));
@@ -331,6 +351,7 @@ async fn fetch(f: &SourceFile, key: Option<&str>) -> Result<Vec<u8>, String> {
             form: None,
             timeout: FETCH_TIMEOUT,
             max_bytes: f.max_mb as usize * 1_000_000,
+            range: None,
         };
         match http::fetch(&req).await {
             Ok(body) => return unzip(&body, req.max_bytes),
@@ -558,10 +579,11 @@ fn source_of(f: &SourceFile, s: &Status) -> Source {
         format: f.format.clone(),
         url: f.url.clone(),
         key_env: f.key_env.clone(),
+        weather: None,
     }
 }
 
-fn entity_of(id: &str, source: Source) -> Entity {
+pub(crate) fn entity_of(id: &str, source: Source) -> Entity {
     Entity {
         entity_id: source_entity_id(id),
         is_live: true,
@@ -579,7 +601,7 @@ fn entity_of(id: &str, source: Source) -> Entity {
     }
 }
 
-async fn publish(node: &Node, entity: Entity) {
+pub(crate) async fn publish(node: &Node, entity: Entity) {
     let id = entity.entity_id.clone();
     let body = Request::PublishEntity(PublishEntity {
         entity: Some(entity),
@@ -592,11 +614,11 @@ async fn publish(node: &Node, entity: Entity) {
     }
 }
 
-fn ms(t: &Timestamp) -> i64 {
+pub(crate) fn ms(t: &Timestamp) -> i64 {
     t.seconds * 1_000 + i64::from(t.nanos) / 1_000_000
 }
 
-fn timestamp(ms: i64) -> Timestamp {
+pub(crate) fn timestamp(ms: i64) -> Timestamp {
     Timestamp {
         seconds: ms.div_euclid(1000),
         nanos: (ms.rem_euclid(1000) * 1_000_000) as i32,

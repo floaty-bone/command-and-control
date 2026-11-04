@@ -1,0 +1,765 @@
+//! Weather from the models (WEATHER_PLAN.md step 1). A gateway with a grid source file fetches each model run
+//! once its files are complete, for the tiles the picture needs: every asset's reach disk (with a margin), round
+//! home, every zone and the gateway's own scope. It decodes the GRIB2 once, works out icing, turbulence,
+//! thunderstorm risk and the freezing level, cuts the box into 5° tiles of six forecast hours (and the world
+//! into 90° tiles at 1°, two hours each, for the globe view), and keeps each tile as an object. The source's entity
+//! lists every tile of the run held; a node fetches the ones it needs.
+//!
+//! A new run replaces the one held only once its first 12 hours are in, so a node never holds half a run's near
+//! hours. Hours that fail are fetched again on the next pass, and a tile the picture newly needs (an asset that
+//! moved, a new zone) is fetched for the run already held.
+
+pub mod file;
+pub mod grib;
+pub mod models;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use c2_wx::Tile;
+
+use crate::node::Node;
+use crate::pb::{Source, SourceRole, SourceShape, SourceState, Template, WeatherRun, WeatherTile};
+use crate::sources::{entity_of, ms, publish, timestamp};
+use file::WeatherFile;
+use grib::Grid;
+use models::Layer;
+
+/// The content type of a weather tile.
+pub const TILE: &str = "application/x-c2-wxtile";
+/// The fine grid and its tiles.
+pub const FINE: f64 = 0.25;
+pub const SIZE: f64 = 5.0;
+/// The coarse world grid and its tiles.
+pub const COARSE: f64 = 1.0;
+pub const COARSE_SIZE: f64 = 90.0;
+/// Forecast hours in one tile: six on the fine grid, two on the world's (each under the object store's cap with
+/// every field).
+const FINE_BLOCK: usize = 6;
+const COARSE_BLOCK: usize = 2;
+/// A new run replaces the held one once these hours are in.
+const NEAR_HOURS: u16 = 12;
+/// How long before a run that wasn't out is asked for again.
+const RETRY_RUN: Duration = Duration::from_secs(600);
+/// How long after starting the picture is looked at first.
+const PICTURE_SETTLE: Duration = Duration::from_secs(8);
+/// How often the picture's needs and new runs are looked at.
+const CHECK_EVERY: Duration = Duration::from_secs(600);
+/// The least reach a disk is drawn with (an asset that says none, a ground robot), and the margin round any.
+const LEAST_REACH_M: f64 = 50_000.0;
+const MARGIN_M: f64 = 50_000.0;
+/// Round a zone that says no size.
+const ZONE_M: f64 = 20_000.0;
+/// What the world grid carries: wind and height on four levels, and the surface fields drawn zoomed out.
+const COARSE_LEVELS: &[u16] = &[850, 700, 500, 300];
+const COARSE_FIELDS: &[&str] = &[
+    "u", "v", "gh", "u10", "v10", "gust", "t2", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
+];
+
+/// Whether a source file is a grid source's, by its `shape`.
+pub fn is_grid(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text)
+        .ok()
+        .and_then(|t| t.get("shape").and_then(|s| s.as_str()).map(|s| s == "grid"))
+        .unwrap_or(false)
+}
+
+/// A tile's place on the lattice: its south-west corner in whole degrees.
+type Origin = (i32, i32);
+
+/// The run held, and what is still to fetch for it.
+#[derive(Debug, Clone, Default)]
+struct Held {
+    run_ms: i64,
+    previous_run_ms: i64,
+    tiles: Vec<WeatherTile>,
+    fields: BTreeSet<String>,
+    /// Fine-grid hours that failed and are fetched again.
+    pending: BTreeSet<u16>,
+    coarse_pending: BTreeSet<u16>,
+    state: SourceState,
+    error: String,
+    fetched_ms: i64,
+}
+
+impl Held {
+    fn origins(&self) -> BTreeSet<Origin> {
+        self.tiles
+            .iter()
+            .filter(|t| !t.overview)
+            .map(|t| (t.lat0.round() as i32, t.lon0.round() as i32))
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    fn hours(&self) -> BTreeSet<u16> {
+        self.tiles
+            .iter()
+            .filter(|t| !t.overview)
+            .flat_map(|t| t.first_hour as u16..=t.last_hour as u16)
+            .collect()
+    }
+}
+
+/// Fetches one grid source on its schedule, for as long as the gateway runs.
+pub async fn keep(node: Arc<Node>, f: WeatherFile) {
+    let mut held = restore(&node, &f).await;
+    if !f.key_env.is_empty() && std::env::var(&f.key_env).map_or(true, |k| k.trim().is_empty()) {
+        held.state = SourceState::NeedsKey;
+        held.error = format!("Needs an account: set {} on the gateway", f.key_env);
+        publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
+        return;
+    }
+    if f.format == "wafs-wifs" {
+        held.state = SourceState::Unreachable;
+        held.error = "WAFS through WIFS isn't read yet".into();
+        publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
+        return;
+    }
+    held.state = if held.run_ms > 0 { SourceState::Ok } else { SourceState::Starting };
+    publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
+    tracing::info!(source = f.id, model = f.model, "fetching a model's grids");
+    // Hear the picture first, so the first run is fetched for where the assets are.
+    tokio::time::sleep(PICTURE_SETTLE).await;
+    // When each run that wasn't out yet was last tried, so a late run is asked for again only every so often.
+    let mut tried: BTreeMap<i64, i64> = BTreeMap::new();
+    loop {
+        let wanted = wanted(&node, &f).await;
+        let now = Node::now_ms();
+        let idle = wanted.is_empty() && coarse_hours(&f).is_empty();
+        if idle {
+            tracing::debug!(source = f.id, "nothing in the picture to fetch weather for yet");
+        } else {
+            let since = held.run_ms;
+            let due: Vec<i64> = latest_runs(&f, now)
+                .into_iter()
+                .filter(|&r| r > since)
+                .filter(|r| tried.get(r).is_none_or(|&t| now - t >= RETRY_RUN.as_millis() as i64))
+                .collect();
+            for run in due {
+                match new_run(&node, &f, run, &wanted, &mut held).await {
+                    Ok(()) => break,
+                    Err(why) => {
+                        tracing::warn!(source = f.id, run = run, why, "model run not fetched; keeping the one held");
+                        tried.insert(run, now);
+                        held.state = if held.run_ms > 0 { SourceState::Ok } else { SourceState::Unreachable };
+                        held.error = why;
+                        publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
+                    }
+                }
+            }
+            tried.retain(|&r, _| r > held.run_ms);
+        }
+        if held.run_ms > 0 && !idle {
+            let missing: BTreeSet<Origin> = wanted.difference(&held.origins()).copied().collect();
+            if !missing.is_empty() {
+                tracing::info!(source = f.id, tiles = missing.len(), "the picture needs more tiles; fetching them for the held run");
+                let hours = f.steps().unwrap_or_default();
+                let _ = fill(&node, &f, held.run_ms, &missing, &hours, &[], &mut held).await;
+            }
+            if !held.pending.is_empty() || !held.coarse_pending.is_empty() {
+                let hours: Vec<u16> = held.pending.iter().copied().collect();
+                let coarse: Vec<u16> = held.coarse_pending.iter().copied().collect();
+                let origins = held.origins();
+                let origins = if origins.is_empty() { wanted.clone() } else { origins };
+                if fill(&node, &f, held.run_ms, &origins, &hours, &coarse, &mut held).await.is_ok() && held.pending.is_empty() {
+                    held.error.clear();
+                }
+                publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
+            }
+        }
+        tokio::time::sleep(check_every()).await;
+    }
+}
+
+/// `CHECK_EVERY`, or sooner for a check that can't wait ten minutes (`C2_WEATHER_CHECK_S`).
+fn check_every() -> Duration {
+    std::env::var("C2_WEATHER_CHECK_S")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(CHECK_EVERY, Duration::from_secs)
+}
+
+fn is_ecmwf(f: &WeatherFile) -> bool {
+    f.format == "ecmwf-open"
+}
+
+/// The hours the world grid is made for: the file's own, or, for ECMWF (whose world fields are fetched anyway),
+/// every fine hour.
+fn coarse_hours(f: &WeatherFile) -> Vec<u16> {
+    match f.overview_steps() {
+        Ok(h) if !h.is_empty() => h,
+        _ if is_ecmwf(f) => f.steps().unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// The latest two runs whose files should be complete by now, newest first.
+fn latest_runs(f: &WeatherFile, now_ms: i64) -> Vec<i64> {
+    let after = f.available_after().map_or(0, |d| d.as_millis() as i64);
+    let day = 86_400_000;
+    let today = now_ms.div_euclid(day) * day;
+    let mut runs: Vec<i64> = [today - day, today]
+        .iter()
+        .flat_map(|d| f.runs.iter().map(move |&h| d + i64::from(h) * 3_600_000))
+        .filter(|&r| r + after <= now_ms)
+        .collect();
+    runs.sort_unstable_by(|a, b| b.cmp(a));
+    runs.truncate(2);
+    runs
+}
+
+/// Fetches a new run, and replaces the held one once its near hours are in.
+async fn new_run(node: &Node, f: &WeatherFile, run_ms: i64, wanted: &BTreeSet<Origin>, held: &mut Held) -> Result<(), String> {
+    let hours = f.steps()?;
+    let coarse = coarse_hours(f);
+    let mut next = Held {
+        run_ms,
+        previous_run_ms: held.run_ms,
+        state: SourceState::Ok,
+        ..Default::default()
+    };
+    tracing::info!(source = f.id, run = run_ms, tiles = wanted.len(), hours = hours.len(), "fetching a new model run");
+    let (near, far): (Vec<u16>, Vec<u16>) = hours.iter().partition(|&&h| h <= NEAR_HOURS);
+    let (cnear, cfar): (Vec<u16>, Vec<u16>) = coarse.iter().partition(|&&h| h <= NEAR_HOURS);
+    fill(node, f, run_ms, wanted, &near, &cnear, &mut next).await?;
+    // Near hours that didn't come are asked for again before the run is given up, so one dropped connection
+    // doesn't throw away the hours already in.
+    for _ in 0..2 {
+        if next.pending.is_empty() && next.coarse_pending.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        let hours: Vec<u16> = next.pending.iter().copied().collect();
+        let coarse: Vec<u16> = next.coarse_pending.iter().copied().collect();
+        let _ = fill(node, f, run_ms, wanted, &hours, &coarse, &mut next).await;
+    }
+    if !next.pending.is_empty() {
+        return Err(format!("hours {:?} of the run didn't come", next.pending));
+    }
+    // The near hours are in: this run is the one held from now.
+    *held = next;
+    held.fetched_ms = Node::now_ms();
+    held.error.clear();
+    publish(node, entity_of(&f.id, source_of(f, held))).await;
+    let _ = fill(node, f, run_ms, wanted, &far, &cfar, held).await;
+    held.previous_run_ms = 0;
+    publish(node, entity_of(&f.id, source_of(f, held))).await;
+    Ok(())
+}
+
+/// Fetches `hours` for the tiles at `origins` (and `coarse` hours of the world grid), block by block, adding each
+/// block's tiles to `held` and publishing as it goes. An hour that fails is left pending; the first hour of a
+/// run failing fails it all (the run isn't out yet).
+#[allow(clippy::too_many_arguments)]
+async fn fill(
+    node: &Node,
+    f: &WeatherFile,
+    run_ms: i64,
+    origins: &BTreeSet<Origin>,
+    hours: &[u16],
+    coarse: &[u16],
+    held: &mut Held,
+) -> Result<(), String> {
+    let boxes = clusters(origins);
+    let coarse_set: BTreeSet<u16> = coarse.iter().copied().collect();
+    let mut all: Vec<u16> = hours.iter().chain(coarse).copied().collect();
+    all.sort_unstable();
+    all.dedup();
+    let fine_set: BTreeSet<u16> = hours.iter().copied().collect();
+    let mut fine_block: Vec<(u16, Vec<Layer>)> = Vec::new();
+    let mut coarse_block: Vec<(u16, Vec<Layer>)> = Vec::new();
+    let mut first = true;
+    for (k, &hour) in all.iter().enumerate() {
+        let want_fine = fine_set.contains(&hour) && !boxes.is_empty();
+        let want_coarse = coarse_set.contains(&hour);
+        match fetch_hour(f, run_ms, hour, &boxes, want_fine, want_coarse).await {
+            Ok((fine, world)) => {
+                held.pending.remove(&hour);
+                held.coarse_pending.remove(&hour);
+                if want_fine {
+                    fine_block.push((hour, fine));
+                }
+                if want_coarse {
+                    coarse_block.push((hour, world));
+                }
+            }
+            Err(why) => {
+                if first {
+                    return Err(why);
+                }
+                tracing::warn!(source = f.id, hour, why, "a forecast hour didn't come; it is fetched again later");
+                if want_fine {
+                    held.pending.insert(hour);
+                }
+                if want_coarse {
+                    held.coarse_pending.insert(hour);
+                }
+                held.error = format!("+{hour} h: {why}");
+            }
+        }
+        first = false;
+        let last = k + 1 == all.len();
+        if fine_block.len() == FINE_BLOCK || (last && !fine_block.is_empty()) {
+            let block = std::mem::take(&mut fine_block);
+            store_fine(node, f, run_ms, origins, &boxes, block, held).await;
+            publish(node, entity_of(&f.id, source_of(f, held))).await;
+        }
+        if coarse_block.len() == COARSE_BLOCK || (last && !coarse_block.is_empty()) {
+            let block = std::mem::take(&mut coarse_block);
+            store_coarse(node, f, run_ms, block, held).await;
+            publish(node, entity_of(&f.id, source_of(f, held))).await;
+        }
+    }
+    held.fetched_ms = Node::now_ms();
+    Ok(())
+}
+
+/// One forecast hour: the fine grid over each box, and the world's 1° grid when asked for.
+async fn fetch_hour(
+    f: &WeatherFile,
+    run_ms: i64,
+    hour: u16,
+    boxes: &[Grid],
+    fine: bool,
+    coarse: bool,
+) -> Result<(Vec<Layer>, Vec<Layer>), String> {
+    let mut fine_layers = Vec::new();
+    let mut world_layers = Vec::new();
+    if is_ecmwf(f) {
+        let world = models::ecmwf_hour(&f.url, run_ms, hour, &f.levels).await?;
+        if fine {
+            fine_layers = world.clone();
+        }
+        if coarse {
+            world_layers = world;
+        }
+        return Ok((fine_layers, world_layers));
+    }
+    if fine {
+        for b in boxes {
+            let url = models::gfs_url(&f.url, run_ms, hour, &f.levels, Some(b), false);
+            fine_layers.extend(models::gfs_hour(&url, &f.levels, *b).await?);
+            tokio::time::sleep(models::SPACING).await;
+        }
+    }
+    if coarse && !f.overview_url.is_empty() {
+        let levels: Vec<u16> = COARSE_LEVELS.iter().copied().filter(|l| f.levels.contains(l)).collect();
+        let url = models::gfs_url(&f.overview_url, run_ms, hour, &levels, None, true);
+        let world = coarse_world();
+        world_layers = models::gfs_hour(&url, &levels, world)
+            .await?
+            .into_iter()
+            .map(|mut l| {
+                // Its levels are the coarse list's; ours are the file's.
+                l.level = l.level.and_then(|i| f.levels.iter().position(|&x| x == levels[i]));
+                l
+            })
+            .collect();
+        tokio::time::sleep(models::SPACING).await;
+    }
+    Ok((fine_layers, world_layers))
+}
+
+fn coarse_world() -> Grid {
+    Grid::spanning(-90.0, -180.0, 90.0, 179.0, COARSE)
+}
+
+/// Puts each layer of each hour onto a box tile of the file's levels.
+fn assemble(f: &WeatherFile, run_ms: i64, grid: &Grid, block: &[(u16, Vec<Layer>)], fields: Option<&[&str]>) -> Tile {
+    let hours: Vec<u16> = block.iter().map(|b| b.0).collect();
+    let mut t = Tile::new(&f.model, run_ms, (grid.lat0, grid.lon0), (grid.step, grid.step), (grid.nlat, grid.nlon), hours, f.levels.clone());
+    for (s, (_, layers)) in block.iter().enumerate() {
+        for layer in layers {
+            if fields.is_some_and(|keep| !keep.contains(&layer.field)) {
+                continue;
+            }
+            let per_level = layer.level.is_some();
+            if c2_wx::per_level(layer.field) != Some(per_level) {
+                continue;
+            }
+            let level = layer.level.unwrap_or(0);
+            // Laid out the same as the box (GFS cut to it): copied straight. Otherwise looked up point by point.
+            let same = layer.grid == *grid;
+            let mut values = std::mem::take(&mut t.field_mut(layer.field).values);
+            for i in 0..grid.nlat {
+                for j in 0..grid.nlon {
+                    let src = if same {
+                        Some(i * grid.nlon + j)
+                    } else {
+                        layer.grid.index_of(grid.lat0 + grid.step * i as f64, grid.lon0 + grid.step * j as f64)
+                    };
+                    if let Some(k) = src {
+                        values[t.index(per_level, s, level, i, j)] = layer.values[k];
+                    }
+                }
+            }
+            t.field_mut(layer.field).values = values;
+        }
+    }
+    t
+}
+
+/// The part of a box tile over one lattice square of `size` degrees.
+fn cut(boxed: &Tile, grid: &Grid, lat0: f64, lon0: f64, size: f64) -> Tile {
+    let n = (size / grid.step).round() as usize + 1;
+    let mut t = Tile::new(&boxed.model, boxed.run_ms, (lat0, lon0), (grid.step, grid.step), (n, n), boxed.steps.clone(), boxed.levels.clone());
+    for f in &boxed.fields {
+        let mut values = vec![f32::NAN; t.len_of(f.per_level)];
+        let nlev = if f.per_level { boxed.levels.len() } else { 1 };
+        for i in 0..n {
+            for j in 0..n {
+                let Some(k) = grid.index_of(lat0 + grid.step * i as f64, lon0 + grid.step * j as f64) else {
+                    continue;
+                };
+                let (bi, bj) = (k / grid.nlon, k % grid.nlon);
+                for s in 0..boxed.steps.len() {
+                    for l in 0..nlev {
+                        values[t.index(f.per_level, s, l, i, j)] = boxed.at(f, s, l, bi, bj);
+                    }
+                }
+            }
+        }
+        t.fields.push(c2_wx::Field {
+            name: f.name.clone(),
+            unit: f.unit.clone(),
+            per_level: f.per_level,
+            values,
+        });
+    }
+    t
+}
+
+/// Keeps a block's fine tiles as objects and lists them on the run held.
+async fn store_fine(node: &Node, f: &WeatherFile, run_ms: i64, origins: &BTreeSet<Origin>, boxes: &[Grid], block: Vec<(u16, Vec<Layer>)>, held: &mut Held) {
+    let (first, last) = (block[0].0, block[block.len() - 1].0);
+    for grid in boxes {
+        let mut boxed = assemble(f, run_ms, grid, &block, None);
+        c2_wx::derive::derive(&mut boxed);
+        for &(la, lo) in origins {
+            let (lat0, lon0) = (f64::from(la), f64::from(lo));
+            if lat0 < grid.lat0 - 1e-9 || lat0 + SIZE > grid.north() + 1e-9 || lon0 < grid.lon0 - 1e-9 || lon0 + SIZE > grid.east() + 1e-9 {
+                continue;
+            }
+            let tile = cut(&boxed, grid, lat0, lon0, SIZE);
+            keep_tile(node, f, tile, (lat0, lon0, SIZE), (first, last), false, held).await;
+        }
+    }
+}
+
+/// Keeps a block of the world's 1° grid as its 90° tiles.
+async fn store_coarse(node: &Node, f: &WeatherFile, run_ms: i64, block: Vec<(u16, Vec<Layer>)>, held: &mut Held) {
+    let (first, last) = (block[0].0, block[block.len() - 1].0);
+    let world = coarse_world();
+    let mut boxed = assemble(f, run_ms, &world, &block, Some(COARSE_FIELDS));
+    // Only the coarse levels travel.
+    let keep: Vec<usize> = f.levels.iter().enumerate().filter(|(_, l)| COARSE_LEVELS.contains(l)).map(|(i, _)| i).collect();
+    boxed = only_levels(&boxed, &keep);
+    for lat0 in [-90.0, 0.0] {
+        for lon0 in [-180.0, -90.0, 0.0, 90.0] {
+            let tile = cut(&boxed, &world, lat0, lon0, COARSE_SIZE);
+            keep_tile(node, f, tile, (lat0, lon0, COARSE_SIZE), (first, last), true, held).await;
+        }
+    }
+}
+
+/// A tile with only some of its levels.
+fn only_levels(t: &Tile, keep: &[usize]) -> Tile {
+    let mut out = Tile::new(&t.model, t.run_ms, (t.lat0, t.lon0), (t.dlat, t.dlon), (t.nlat, t.nlon), t.steps.clone(), keep.iter().map(|&l| t.levels[l]).collect());
+    for f in &t.fields {
+        let mut values = vec![f32::NAN; out.len_of(f.per_level)];
+        for s in 0..t.steps.len() {
+            let levels: Vec<(usize, usize)> = if f.per_level { keep.iter().copied().enumerate().collect() } else { vec![(0, 0)] };
+            for (to, from) in levels {
+                for i in 0..t.nlat {
+                    for j in 0..t.nlon {
+                        values[out.index(f.per_level, s, to, i, j)] = t.at(f, s, from, i, j);
+                    }
+                }
+            }
+        }
+        out.fields.push(c2_wx::Field { name: f.name.clone(), unit: f.unit.clone(), per_level: f.per_level, values });
+    }
+    out
+}
+
+async fn keep_tile(node: &Node, f: &WeatherFile, tile: Tile, (lat0, lon0, size): (f64, f64, f64), (first, last): (u16, u16), overview: bool, held: &mut Held) {
+    for fl in &tile.fields {
+        if fl.values.iter().any(|v| v.is_finite()) {
+            held.fields.insert(fl.name.clone());
+        }
+    }
+    let bytes = tile.encode();
+    match node.put_object(&bytes, TILE).await {
+        Ok(id) => {
+            // The same square and hours fetched again replaces what was there.
+            held.tiles.retain(|t| !(t.overview == overview && (t.lat0 - lat0).abs() < 1e-9 && (t.lon0 - lon0).abs() < 1e-9 && t.first_hour == u32::from(first)));
+            held.tiles.push(WeatherTile {
+                lat0,
+                lon0,
+                size_deg: size,
+                first_hour: first.into(),
+                last_hour: last.into(),
+                object_id: id,
+                bytes: bytes.len() as u32,
+                overview,
+            });
+        }
+        Err(why) => {
+            tracing::warn!(source = f.id, lat0, lon0, first, why, "a weather tile wasn't kept");
+            held.error = format!("tile {lat0},{lon0} +{first} h: {why}");
+        }
+    }
+}
+
+/// The lattice squares the picture needs: a disk round every asset as far as it can reach (at least
+/// `LEAST_REACH_M`) plus a margin of a quarter or `MARGIN_M`, whichever is more, the same round its home, round
+/// every zone, and the gateway's own scope. Nearest the picture first, at most `max_tiles`.
+async fn wanted(node: &Node, f: &WeatherFile) -> BTreeSet<Origin> {
+    let mut discs: Vec<(f64, f64, f64)> = Vec::new();
+    {
+        let st = node.state.lock().await;
+        if let Some(scope) = &st.scope
+            && let Some((lat, lon)) = scope.center
+        {
+            discs.push((lat, lon, scope.km * 1000.0));
+        }
+        for e in st.store.snapshot() {
+            let template = e.ontology.as_ref().map(|o| o.template);
+            if template == Some(Template::Asset as i32) {
+                let Some((lat, lon)) = crate::capable::position(&e) else {
+                    continue;
+                };
+                let reach = crate::capable::reach(&e);
+                let r = reach.as_ref().map_or(0.0, |r| r.metres).max(LEAST_REACH_M);
+                let r = r + (r * 0.25).max(MARGIN_M);
+                discs.push((lat, lon, r));
+                if let Some(home) = reach.map(|r| r.home) {
+                    discs.push((home.0, home.1, r));
+                }
+            } else if template == Some(Template::Geo as i32) {
+                let Some((lat, lon)) = crate::capable::position(&e) else {
+                    continue;
+                };
+                let r = match e.geo_shape.as_ref().and_then(|g| g.shape.as_ref()) {
+                    Some(crate::pb::geo_shape::Shape::Circle(c)) => c.radius_m,
+                    Some(crate::pb::geo_shape::Shape::Polygon(p)) => p
+                        .points
+                        .iter()
+                        .map(|q| haversine_m(lat, lon, q.lat_deg, q.lon_deg))
+                        .fold(0.0, f64::max),
+                    _ => 0.0,
+                };
+                discs.push((lat, lon, r.max(ZONE_M) + MARGIN_M));
+            }
+        }
+    }
+    tiles_for(&discs, f.max_tiles)
+}
+
+/// The squares any disk touches, nearest a disk's centre first, at most `max`.
+fn tiles_for(discs: &[(f64, f64, f64)], max: usize) -> BTreeSet<Origin> {
+    let mut found: BTreeMap<Origin, f64> = BTreeMap::new();
+    for &(lat, lon, r) in discs {
+        let dlat = r / 111_000.0;
+        let dlon = r / (111_000.0 * lat.to_radians().cos().max(0.05));
+        let s = c2_wx::tile_origin(lat - dlat, 0.0, SIZE).0;
+        // West unwrapped, so a disk across the dateline walks east over it.
+        let w = ((lon - dlon.min(180.0) + 180.0) / SIZE).floor() * SIZE - 180.0;
+        let n = (lat + dlat).min(89.999);
+        let mut la = s;
+        while la <= n {
+            let mut steps = 0;
+            let mut lo = w;
+            while steps < 72 && lo <= lon + dlon.min(180.0) {
+                let origin = (la.round() as i32, c2_wx::wrap_lon(lo).round() as i32);
+                // Nearest point of the square to the centre.
+                let plat = lat.clamp(la, la + SIZE);
+                let plon = lon.clamp(lo, lo + SIZE);
+                let d = haversine_m(lat, lon, plat, plon);
+                if d <= r {
+                    let e = found.entry(origin).or_insert(f64::MAX);
+                    *e = e.min(d);
+                }
+                lo += SIZE;
+                steps += 1;
+            }
+            la += SIZE;
+        }
+    }
+    let mut list: Vec<(Origin, f64)> = found.into_iter().collect();
+    list.sort_by(|a, b| a.1.total_cmp(&b.1));
+    list.truncate(max);
+    list.into_iter().map(|(o, _)| o).collect()
+}
+
+/// The squares as boxes to fetch: each group of touching squares as the box round it.
+fn clusters(origins: &BTreeSet<Origin>) -> Vec<Grid> {
+    let step = SIZE as i32;
+    let mut left: BTreeSet<Origin> = origins.clone();
+    let mut out = Vec::new();
+    while let Some(&start) = left.iter().next() {
+        left.remove(&start);
+        let mut group = vec![start];
+        let mut k = 0;
+        while k < group.len() {
+            let (la, lo) = group[k];
+            for n in [(la + step, lo), (la - step, lo), (la, lo + step), (la, lo - step)] {
+                if left.remove(&n) {
+                    group.push(n);
+                }
+            }
+            k += 1;
+        }
+        let s = group.iter().map(|g| g.0).min().expect("one at least");
+        let n = group.iter().map(|g| g.0).max().expect("one at least") + step;
+        let w = group.iter().map(|g| g.1).min().expect("one at least");
+        let e = group.iter().map(|g| g.1).max().expect("one at least") + step;
+        out.push(Grid::spanning(s.into(), w.into(), n.into(), e.into(), FINE));
+    }
+    out
+}
+
+fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let dp = p2 - p1;
+    let dl = (lon2 - lon1).to_radians();
+    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    2.0 * 6_371_000.0 * a.sqrt().asin()
+}
+
+/// What the gateway published last time, so a restart carries on with the run it had.
+async fn restore(node: &Node, f: &WeatherFile) -> Held {
+    let held = node.state.lock().await.store.get(&crate::sources::source_entity_id(&f.id));
+    let Some(run) = held.and_then(|e| e.source).and_then(|s| s.weather) else {
+        return Held::default();
+    };
+    Held {
+        run_ms: run.run_time.as_ref().map_or(0, ms),
+        tiles: run.tiles,
+        fields: run.fields.into_iter().collect(),
+        state: SourceState::Starting,
+        ..Default::default()
+    }
+}
+
+fn source_of(f: &WeatherFile, held: &Held) -> Source {
+    let mut steps: Vec<u32> = held.tiles.iter().filter(|t| !t.overview).flat_map(|t| t.first_hour..=t.last_hour).collect();
+    steps.sort_unstable();
+    steps.dedup();
+    // Only the hours really held: a block holds its own, not those between.
+    let wanted: BTreeSet<u32> = f.steps().unwrap_or_default().into_iter().map(u32::from).collect();
+    steps.retain(|h| wanted.contains(h));
+    let gap = f.runs.windows(2).map(|w| w[1].saturating_sub(w[0])).min().unwrap_or(24).max(1);
+    Source {
+        name: f.name.clone(),
+        group: f.group.clone(),
+        shape: SourceShape::Grid as i32,
+        state: held.state as i32,
+        error: held.error.clone(),
+        fetched_time: (held.fetched_ms > 0).then(|| timestamp(held.fetched_ms)),
+        item_count: held.tiles.len() as u32,
+        licence: f.licence.clone(),
+        attribution: f.attribution.clone(),
+        role: SourceRole::Context as i32,
+        layers: Vec::new(),
+        every_s: u32::from(gap) * 3600,
+        format: f.format.clone(),
+        url: f.url.clone(),
+        key_env: f.key_env.clone(),
+        weather: (held.run_ms > 0).then(|| WeatherRun {
+            model: f.model.clone(),
+            run_time: Some(timestamp(held.run_ms)),
+            step_hours: steps,
+            fields: held.fields.iter().cloned().collect(),
+            levels_hpa: f.levels.iter().map(|&l| u32::from(l)).collect(),
+            bytes: held.tiles.iter().map(|t| u64::from(t.bytes)).sum(),
+            steps_pending: held.pending.len() as u32,
+            previous_run_time: (held.previous_run_ms > 0).then(|| timestamp(held.previous_run_ms)),
+            tiles: held.tiles.clone(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reach_disk_takes_the_squares_it_touches_nearest_first() {
+        // 31.05° N 7.9° W with 300 km: within the square at 30, -10 and reaching into its neighbours south and east.
+        let t = tiles_for(&[(31.05, -7.9, 300_000.0)], 99);
+        assert!(t.contains(&(30, -10)));
+        assert!(t.contains(&(30, -5)), "2.9° east at 31° N is 276 km");
+        assert!(!t.contains(&(35, -10)), "3.95° north is 439 km");
+        assert!(t.contains(&(25, -10)), "1.05° south is 117 km");
+        assert!(t.contains(&(30, -15)), "its east edge is 2.1° west, 200 km");
+        assert!(!t.contains(&(30, -20)), "7.1° west");
+        // Capped, nearest first.
+        assert_eq!(tiles_for(&[(31.05, -7.9, 150_000.0)], 1), BTreeSet::from([(30, -10)]));
+        // Across the dateline.
+        let t = tiles_for(&[(-17.0, 179.5, 100_000.0)], 99);
+        assert!(t.contains(&(-20, 175)) && t.contains(&(-20, -180)), "{t:?}");
+        let t = tiles_for(&[(-17.0, -179.5, 100_000.0)], 99);
+        assert!(t.contains(&(-20, 175)) && t.contains(&(-20, -180)), "{t:?}");
+    }
+
+    #[test]
+    fn touching_squares_make_one_box_apart_ones_two() {
+        let set = BTreeSet::from([(30, -10), (30, -5), (35, -10), (50, 0)]);
+        let mut boxes = clusters(&set);
+        boxes.sort_by(|a, b| a.lat0.total_cmp(&b.lat0));
+        assert_eq!(boxes.len(), 2);
+        assert_eq!((boxes[0].lat0, boxes[0].lon0, boxes[0].north(), boxes[0].east()), (30.0, -10.0, 40.0, 0.0));
+        assert_eq!((boxes[0].nlat, boxes[0].nlon), (41, 41));
+        assert_eq!((boxes[1].lat0, boxes[1].north()), (50.0, 55.0));
+    }
+
+    #[test]
+    fn the_runs_taken_are_the_latest_whose_files_are_out() {
+        let f = file::WeatherFile::parse(
+            r#"
+id = "wx-gfs"
+name = "GFS"
+group = "Weather"
+shape = "grid"
+format = "gfs-filter"
+model = "GFS"
+url = "https://x"
+runs = [0, 6, 12, 18]
+available_after = "4h"
+steps = "0-12"
+levels = [1000, 850]
+licence = "PD"
+attribution = "NOAA"
+"#,
+        )
+        .unwrap();
+        let day = 1_793_664_000_000; // 2026-11-03 00:00 UTC
+        let h = 3_600_000;
+        // At 05:00 the 00Z run is out (4 h after), the 06Z isn't.
+        assert_eq!(latest_runs(&f, day + 5 * h), vec![day, day - 6 * h]);
+        // At 03:00, yesterday's 18Z.
+        assert_eq!(latest_runs(&f, day + 3 * h)[0], day - 6 * h);
+    }
+
+    #[test]
+    fn a_box_cut_into_squares_keeps_each_value_in_its_place() {
+        let grid = Grid::spanning(30.0, -10.0, 35.0, 0.0, FINE);
+        let mut boxed = Tile::new("GFS", 0, (30.0, -10.0), (FINE, FINE), (grid.nlat, grid.nlon), vec![0], vec![850]);
+        let n = boxed.len_of(false);
+        let mut vals = vec![0.0; n];
+        for i in 0..grid.nlat {
+            for j in 0..grid.nlon {
+                vals[i * grid.nlon + j] = (i * 1000 + j) as f32;
+            }
+        }
+        boxed.field_mut("t2").values = vals;
+        let east = cut(&boxed, &grid, 30.0, -5.0, SIZE);
+        assert_eq!((east.nlat, east.nlon), (21, 21));
+        // Its south-west point is the box's column 20.
+        assert_eq!(east.field("t2").unwrap().values[0], 20.0);
+        assert_eq!(east.field("t2").unwrap().values[east.index(false, 0, 0, 20, 20)], 20_040.0);
+    }
+}

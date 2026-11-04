@@ -23,7 +23,7 @@ export interface Source {
   id: string
   name: string
   group: string
-  shape: 'live' | 'reference'
+  shape: 'live' | 'reference' | 'grid'
   /** As published; `stale` is worked out by the reader from when it last fetched. */
   state: SourceState
   error: string
@@ -37,6 +37,44 @@ export interface Source {
   url: string
   keyEnv: string
   layers: SourceLayer[]
+  /** A grid source's run held (WEATHER_PLAN.md): the model's weather tiles. */
+  weather?: WeatherRun
+}
+
+/** One model run as the gateway holds it, cut into tiles a node fetches for its reach. */
+export interface WeatherRun {
+  model: string
+  /** When the run started: milliseconds since 1970 for its name ("06Z"), and seconds on the node's clock for its age. */
+  runMs: number
+  runAt: number
+  steps: number[]
+  fields: string[]
+  levels: number[]
+  tiles: WeatherTileRef[]
+  bytes: number
+  /** Hours of the run still to fetch. */
+  pending: number
+}
+
+export interface WeatherTileRef {
+  lat0: number
+  lon0: number
+  size: number
+  firstHour: number
+  lastHour: number
+  objectId: string
+  bytes: number
+  /** The coarse world grid's, rather than a reach's fine one. */
+  overview: boolean
+}
+
+/** A run's name as forecasters say it: "06Z". */
+export const runName = (runMs: number) => `${String(new Date(runMs).getUTCHours()).padStart(2, '0')}Z`
+
+/** "1.2 MB". */
+export function sizeText(bytes: number): string {
+  if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`
+  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`
 }
 
 /** One item of a source, live or from a snapshot: what the map draws and the inspector shows. */

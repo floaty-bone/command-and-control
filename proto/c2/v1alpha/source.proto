@@ -38,6 +38,42 @@ message Source {
   string url = 15;
   // The environment variable on the gateway holding its key, when it needs one. The key itself never leaves it.
   string key_env = 16;
+  // A grid source's run as it is held (WEATHER_PLAN.md): the weather tiles a node fetches for its reach. Unset for
+  // any other shape.
+  WeatherRun weather = 17;
+}
+
+// One model run, cut into tiles at the gateway: what every node fetches the part of it needs.
+message WeatherRun {
+  // "GFS", "ECMWF".
+  string model = 1;
+  google.protobuf.Timestamp run_time = 2;
+  // Forecast hours held, ascending, over every tile.
+  repeated uint32 step_hours = 3;
+  // The fields the tiles carry, by our names ("u", "gust", "ice"), and the pressure levels, hPa, from the ground up.
+  repeated string fields = 4;
+  repeated uint32 levels_hpa = 5;
+  repeated WeatherTile tiles = 6;
+  // The tiles' size, all together.
+  uint64 bytes = 7;
+  // Forecast hours still to fetch for this run; 0 once it is whole.
+  uint32 steps_pending = 8;
+  // The run before, still held while this one fills in: when it was.
+  google.protobuf.Timestamp previous_run_time = 9;
+}
+
+// One tile: a square of the lattice and a block of forecast hours, an object of type application/x-c2-wxtile.
+message WeatherTile {
+  // The south-west corner, degrees, and the side.
+  double lat0 = 1;
+  double lon0 = 2;
+  double size_deg = 3;
+  uint32 first_hour = 4;
+  uint32 last_hour = 5;
+  string object_id = 6;
+  uint32 bytes = 7;
+  // Part of the coarse world grid (1°), for the globe view, rather than the fine one (0.25°) over a reach.
+  bool overview = 8;
 }
 
 // One checkbox: the part of a source that is drawn one way.
@@ -58,6 +94,8 @@ enum SourceShape {
   SOURCE_SHAPE_LIVE = 1;
   // One snapshot of every item, refreshed now and then: power lines, airfields.
   SOURCE_SHAPE_REFERENCE = 2;
+  // A model's grids, cut and tiled at the gateway: the weather.
+  SOURCE_SHAPE_GRID = 3;
 }
 
 enum SourceState {

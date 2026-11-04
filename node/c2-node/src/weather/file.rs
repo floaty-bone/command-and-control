@@ -1,0 +1,174 @@
+//! A grid source's file (`node/sources/wx-*.toml`, WEATHER_PLAN.md): which model, which runs and forecast hours,
+//! which levels, under which licence. Read once when the gateway starts; a wrong file is refused with the reason.
+
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::sources::file::parse_every;
+
+/// The formats a grid source is read in.
+pub const FORMATS: &[&str] = &["gfs-filter", "ecmwf-open", "wafs-wifs"];
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeatherFile {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    /// Always "grid": how `sources::run` knows to hand the file here.
+    pub shape: String,
+    pub format: String,
+    /// The model's name as every node shows it: "GFS", "ECMWF".
+    pub model: String,
+    /// The fine grid's server: NOMADS's 0.25° filter, or ECMWF's open data root.
+    pub url: String,
+    /// The coarse world grid's (1°): NOMADS's 1° filter. Empty: worked out from the fine grid's own world fields
+    /// where the format fetches them whole (ECMWF), or none.
+    #[serde(default)]
+    pub overview_url: String,
+    /// The runs taken, hours UTC.
+    pub runs: Vec<u8>,
+    /// How long after its time a run's files are complete.
+    pub available_after: String,
+    /// Forecast hours kept: "0-48/1, 51-120/3".
+    pub steps: String,
+    /// The coarse world grid's, if any.
+    #[serde(default)]
+    pub overview_steps: String,
+    /// Pressure levels, hPa, from the ground up.
+    pub levels: Vec<u16>,
+    pub licence: String,
+    pub attribution: String,
+    /// The most fine tiles held at once, so a picture spread over the world can't fetch the world.
+    #[serde(default = "default_max_tiles")]
+    pub max_tiles: usize,
+    #[serde(default)]
+    pub key_env: String,
+}
+
+fn default_max_tiles() -> usize {
+    96
+}
+
+impl WeatherFile {
+    pub fn parse(text: &str) -> Result<WeatherFile, String> {
+        let f: WeatherFile = toml::from_str(text).map_err(|e| e.to_string().trim().to_string())?;
+        f.check()?;
+        Ok(f)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.shape != "grid" {
+            return Err("a weather file is shape = \"grid\"".into());
+        }
+        if !FORMATS.contains(&self.format.as_str()) {
+            return Err(format!("format {:?} isn't one we read ({})", self.format, FORMATS.join(", ")));
+        }
+        if !self.url.starts_with("https://") && !self.url.starts_with("http://") {
+            return Err(format!("url {:?} must start with https:// or http://", self.url));
+        }
+        if self.runs.is_empty() || self.runs.iter().any(|&h| h >= 24) {
+            return Err("runs: hours from 0 to 23".into());
+        }
+        self.available_after()?;
+        let steps = self.steps()?;
+        if steps.is_empty() {
+            return Err("steps: at least one forecast hour".into());
+        }
+        self.overview_steps()?;
+        if self.levels.is_empty() || self.levels.windows(2).any(|w| w[1] >= w[0]) {
+            return Err("levels: hPa from the ground up, each lower than the one before".into());
+        }
+        if self.max_tiles == 0 {
+            return Err("max_tiles: at least 1".into());
+        }
+        Ok(())
+    }
+
+    pub fn available_after(&self) -> Result<Duration, String> {
+        parse_every(&self.available_after)
+            .ok_or_else(|| format!("available_after {:?}: a number then s, m, h or d", self.available_after))
+    }
+
+    pub fn steps(&self) -> Result<Vec<u16>, String> {
+        parse_steps(&self.steps).map_err(|why| format!("steps: {why}"))
+    }
+
+    pub fn overview_steps(&self) -> Result<Vec<u16>, String> {
+        if self.overview_steps.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        parse_steps(&self.overview_steps).map_err(|why| format!("overview_steps: {why}"))
+    }
+}
+
+/// "0-48/1, 51-120/3, 132" → every hour named, ascending, once each.
+pub fn parse_steps(s: &str) -> Result<Vec<u16>, String> {
+    let mut out = Vec::new();
+    for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (range, by) = part.split_once('/').unwrap_or((part, "1"));
+        let by: u16 = by.trim().parse().map_err(|_| format!("{part:?}: the step after / is a number of hours"))?;
+        let (a, b) = range.split_once('-').unwrap_or((range, range));
+        let a: u16 = a.trim().parse().map_err(|_| format!("{part:?}: hours are numbers"))?;
+        let b: u16 = b.trim().parse().map_err(|_| format!("{part:?}: hours are numbers"))?;
+        if by == 0 || b < a || b > 384 {
+            return Err(format!("{part:?}: from an hour to a later one, at most 384, by at least 1"));
+        }
+        out.extend((a..=b).step_by(by as usize));
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"
+id = "wx-gfs"
+name = "GFS 0.25°"
+group = "Weather"
+shape = "grid"
+format = "gfs-filter"
+model = "GFS"
+url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl"
+overview_url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_1p00.pl"
+runs = [0, 6, 12, 18]
+available_after = "4h"
+steps = "0-48/1, 51-120/3"
+overview_steps = "0-120/3"
+levels = [1000, 925, 850, 700, 500, 300, 250]
+licence = "Public domain"
+attribution = "NOAA NCEP"
+"#;
+
+    #[test]
+    fn a_good_file_is_read() {
+        let f = WeatherFile::parse(GOOD).unwrap();
+        let steps = f.steps().unwrap();
+        assert_eq!(steps.len(), 49 + 24);
+        assert_eq!((steps[0], steps[48], steps[49], *steps.last().unwrap()), (0, 48, 51, 120));
+        assert_eq!(f.available_after().unwrap(), Duration::from_secs(4 * 3600));
+        assert_eq!(f.overview_steps().unwrap().len(), 41);
+    }
+
+    #[test]
+    fn a_wrong_file_says_why() {
+        let bad = |from: &str, to: &str| WeatherFile::parse(&GOOD.replace(from, to)).unwrap_err();
+        assert!(bad("gfs-filter", "netcdf").contains("isn't one we read"));
+        assert!(bad("[0, 6, 12, 18]", "[0, 24]").contains("runs"));
+        assert!(bad("0-48/1, 51-120/3\"", "48-0\"").contains("steps"));
+        assert!(bad("[1000, 925", "[925, 1000").contains("levels"));
+        assert!(bad("shape = \"grid\"", "shape = \"live\"").contains("grid"));
+        assert!(bad("licence = ", "license = ").contains("unknown field"));
+    }
+
+    #[test]
+    fn steps_read_as_written() {
+        assert_eq!(parse_steps("0-6/3, 12, 6").unwrap(), vec![0, 3, 6, 12]);
+        assert!(parse_steps("0-6/0").is_err());
+        assert!(parse_steps("0-400").is_err());
+    }
+}

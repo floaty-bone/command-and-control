@@ -113,6 +113,14 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
    * @generated from field: string key_env = 16;
    */
   keyEnv: string;
+
+  /**
+   * A grid source's run as it is held (WEATHER_PLAN.md): the weather tiles a node fetches for its reach. Unset for
+   * any other shape.
+   *
+   * @generated from field: c2.v1alpha.WeatherRun weather = 17;
+   */
+  weather?: WeatherRun | undefined;
 };
 
 /**
@@ -120,6 +128,133 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
  * Use `create(SourceSchema)` to create a new message.
  */
 export declare const SourceSchema: GenMessage<Source>;
+
+/**
+ * One model run, cut into tiles at the gateway: what every node fetches the part of it needs.
+ *
+ * @generated from message c2.v1alpha.WeatherRun
+ */
+export declare type WeatherRun = Message<"c2.v1alpha.WeatherRun"> & {
+  /**
+   * "GFS", "ECMWF".
+   *
+   * @generated from field: string model = 1;
+   */
+  model: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp run_time = 2;
+   */
+  runTime?: Timestamp | undefined;
+
+  /**
+   * Forecast hours held, ascending, over every tile.
+   *
+   * @generated from field: repeated uint32 step_hours = 3;
+   */
+  stepHours: number[];
+
+  /**
+   * The fields the tiles carry, by our names ("u", "gust", "ice"), and the pressure levels, hPa, from the ground up.
+   *
+   * @generated from field: repeated string fields = 4;
+   */
+  fields: string[];
+
+  /**
+   * @generated from field: repeated uint32 levels_hpa = 5;
+   */
+  levelsHpa: number[];
+
+  /**
+   * @generated from field: repeated c2.v1alpha.WeatherTile tiles = 6;
+   */
+  tiles: WeatherTile[];
+
+  /**
+   * The tiles' size, all together.
+   *
+   * @generated from field: uint64 bytes = 7;
+   */
+  bytes: bigint;
+
+  /**
+   * Forecast hours still to fetch for this run; 0 once it is whole.
+   *
+   * @generated from field: uint32 steps_pending = 8;
+   */
+  stepsPending: number;
+
+  /**
+   * The run before, still held while this one fills in: when it was.
+   *
+   * @generated from field: google.protobuf.Timestamp previous_run_time = 9;
+   */
+  previousRunTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherRun.
+ * Use `create(WeatherRunSchema)` to create a new message.
+ */
+export declare const WeatherRunSchema: GenMessage<WeatherRun>;
+
+/**
+ * One tile: a square of the lattice and a block of forecast hours, an object of type application/x-c2-wxtile.
+ *
+ * @generated from message c2.v1alpha.WeatherTile
+ */
+export declare type WeatherTile = Message<"c2.v1alpha.WeatherTile"> & {
+  /**
+   * The south-west corner, degrees, and the side.
+   *
+   * @generated from field: double lat0 = 1;
+   */
+  lat0: number;
+
+  /**
+   * @generated from field: double lon0 = 2;
+   */
+  lon0: number;
+
+  /**
+   * @generated from field: double size_deg = 3;
+   */
+  sizeDeg: number;
+
+  /**
+   * @generated from field: uint32 first_hour = 4;
+   */
+  firstHour: number;
+
+  /**
+   * @generated from field: uint32 last_hour = 5;
+   */
+  lastHour: number;
+
+  /**
+   * @generated from field: string object_id = 6;
+   */
+  objectId: string;
+
+  /**
+   * @generated from field: uint32 bytes = 7;
+   */
+  bytes: number;
+
+  /**
+   * Part of the coarse world grid (1°), for the globe view, rather than the fine one (0.25°) over a reach.
+   *
+   * @generated from field: bool overview = 8;
+   */
+  overview: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherTile.
+ * Use `create(WeatherTileSchema)` to create a new message.
+ */
+export declare const WeatherTileSchema: GenMessage<WeatherTile>;
 
 /**
  * One checkbox: the part of a source that is drawn one way.
@@ -337,6 +472,13 @@ export enum SourceShape {
    * @generated from enum value: SOURCE_SHAPE_REFERENCE = 2;
    */
   REFERENCE = 2,
+
+  /**
+   * A model's grids, cut and tiled at the gateway: the weather.
+   *
+   * @generated from enum value: SOURCE_SHAPE_GRID = 3;
+   */
+  GRID = 3,
 }
 
 /**

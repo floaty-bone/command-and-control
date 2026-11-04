@@ -30,4 +30,5 @@ pub mod tasks;
 pub mod team_orders;
 pub mod teams;
 pub mod uncertainty;
+pub mod weather;
 pub mod zones;

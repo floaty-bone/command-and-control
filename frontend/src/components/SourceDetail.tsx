@@ -1,4 +1,4 @@
-import { ageText, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
+import { ageText, runName, sizeText, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 
 /** The right panel for an outside source: where it comes from, how it is doing, under which licence. */
@@ -19,8 +19,8 @@ export function SourceDetail({ source: s, time, ticked, onToggle }: { source: So
             <span className="prop-text">{s.error}</span>
           </Prop>
         )}
-        <Prop label="Items">{s.itemCount.toLocaleString()}</Prop>
-        <Prop label="Fetched">{`Every ${every} · ${s.shape === 'live' ? 'live' : 'snapshot'}`}</Prop>
+        {s.shape !== 'grid' && <Prop label="Items">{s.itemCount.toLocaleString()}</Prop>}
+        <Prop label="Fetched">{`Every ${every} · ${s.shape === 'live' ? 'live' : s.shape === 'grid' ? 'each run' : 'snapshot'}`}</Prop>
         <Prop label="From" wrap>
           <span className="prop-text" title={s.url}>
             {host(s.url)}
@@ -35,17 +35,54 @@ export function SourceDetail({ source: s, time, ticked, onToggle }: { source: So
           <span className="prop-text">{s.attribution}</span>
         </Prop>
       </Section>
-      <Section title="Layers">
-        {s.layers.map((l) => (
-          <Prop key={l.key} label={l.name}>
-            <span className="prop-text">{l.count.toLocaleString()}</span>
-            <RowButton onClick={() => onToggle(l.key)} title={ticked.has(l.key) ? 'Stop drawing it' : 'Draw it on the map'}>
-              {ticked.has(l.key) ? 'Hide' : 'Show'}
-            </RowButton>
-          </Prop>
-        ))}
-      </Section>
+      {s.weather && <RunSection source={s} time={time} />}
+      {s.layers.length > 0 && (
+        <Section title="Layers">
+          {s.layers.map((l) => (
+            <Prop key={l.key} label={l.name}>
+              <span className="prop-text">{l.count.toLocaleString()}</span>
+              <RowButton onClick={() => onToggle(l.key)} title={ticked.has(l.key) ? 'Stop drawing it' : 'Draw it on the map'}>
+                {ticked.has(l.key) ? 'Hide' : 'Show'}
+              </RowButton>
+            </Prop>
+          ))}
+        </Section>
+      )}
     </aside>
+  )
+}
+
+/** A model's run as the gateway holds it: which, how far ahead, over how much of the world, and how big. */
+function RunSection({ source: s, time }: { source: Source; time: number }) {
+  const w = s.weather!
+  const squares = new Set(w.tiles.filter((t) => !t.overview).map((t) => `${t.lat0},${t.lon0}`)).size
+  const last = w.steps.length ? w.steps[w.steps.length - 1] : 0
+  const gap = w.steps.length > 1 ? w.steps[1] - w.steps[0] : 0
+  return (
+    <Section title="Run">
+      <Prop label="Run">
+        {`${w.model} ${runName(w.runMs)}`}
+        <span className="prop-meta">{`${ageText(time - w.runAt)} ago`}</span>
+      </Prop>
+      <Prop label="Ahead">
+        {`To +${last} h`}
+        <span className="prop-meta">{w.pending > 0 ? `${w.pending} h to come` : gap === 1 ? 'hourly first' : gap ? `every ${gap} h` : ''}</span>
+      </Prop>
+      <Prop label="Covers">
+        {`${squares} × 5°`}
+        <span className="prop-meta">{w.tiles.some((t) => t.overview) ? '+ world at 1°' : ''}</span>
+      </Prop>
+      <Prop label="Levels" wrap>
+        <span className="prop-text">{`${w.levels.join(' · ')} hPa`}</span>
+      </Prop>
+      <Prop label="Fields" wrap>
+        <span className="prop-text">{w.fields.join(' · ')}</span>
+      </Prop>
+      <Prop label="Size">
+        {sizeText(w.bytes)}
+        <span className="prop-meta">{`${w.tiles.length} tiles`}</span>
+      </Prop>
+    </Section>
   )
 }
 
