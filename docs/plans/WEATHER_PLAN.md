@@ -1,0 +1,396 @@
+# Weather: the forecast a crew flies on, held by the machine that flies it
+
+Roadmap item 14. It replaces the weather parts of item 13 (steps 5 and 7's *Flight weather*, *Winds aloft* and
+*Weather* groups). Item 13's step 1 METARs stay as they are and feed this item. It runs **before item 13's step 2**,
+because it builds what step 2 then generalises: an asset's node holding the data for its own reach, a query API
+for planners, and a route checked as the data changes.
+
+**Goal.** Weather done the way aviation does it. That means the global model grids that flight-planning systems and
+electronic flight bags are built on, and the official ICAO briefing (METAR, TAF, SIGMET, pilot reports) beside them.
+Each asset's node holds the 4D weather for the circle it can actually reach: a quadcopter's 20 km, a delta wing's
+500 km, never the globe. The node holds it on disk, so it still has it when cut off. Its planner flies through the
+wind rather than against it, its route is re-checked whenever a new forecast or report arrives, and what bites
+becomes a problem or a refusal. The browser is one client of the same data. It can draw it the way Windy does:
+wind as moving streamlines, clouds, rain, icing and turbulence, at a chosen level and time, with a sounding at any
+point and a profile along any route.
+
+The user, 2026-11-04: "it is important later for assets to plan their routes. so its not a frontend display
+thing… the drones headless companion computer will have the data (the radius it needs not all)… the frontend is
+just a client that has the option to visualize it, it lives beside the node and is used by path planning
+navigation algorithms to plan best routes on board". And: "currently the weather data is not well done".
+
+**What's there today.** METAR stations worldwide as live entities (item 13 step 1); the source standard (a TOML file
+per source, adapters, the gateway's fetcher with mirrors, backoff, caps and states); the object store with peers'
+on-demand fetch (`objects.rs`), for anything too big to be an entity; `TaskCatalog.cruise_mps` and `home`, and an
+endurance on the asset, from which the node already works out reach (`problems.rs`); problems and `why_not`
+refusals; agent proposals drawn on the map; the Layers menu.
+
+**What's wrong with it.** A METAR is a point on an airfield, at the surface, now. A route is a line through
+the air, at altitude, in the next hours. Nothing we hold says what the wind is at 1,500 m over the ridge in two
+hours. The Open-Meteo points in item 13's plan were the wrong tool too: a convenience API with a rate limit, one
+point at a time, not the grids themselves.
+
+---
+
+## What was checked (2026-11-04, from this PC)
+
+| Source | What it is | Key | Answered | Measured |
+| ------ | ---------- | --- | -------- | -------- |
+| **NOAA GFS 0.25°** via NOMADS's GRIB filter | The global model run by WAFC Washington, the one the official world area forecasts are made from; behind most flight-planning apps and one of Windy's models. 4 runs a day, hourly to 120 h, then 3-hourly to 384 h | none | ✅ | One forecast hour, 79 fields (wind, temperature, humidity, height and vertical motion on 10 pressure levels from 1000 to 200 hPa; surface gust, visibility, low/mid/high cloud, CAPE, rain rate), cut at the server to a 1,000 km box round the demo's area: **183 KB, 2.6 s** |
+| **ECMWF IFS 0.25° open data** | The European centre's model, the best global model, Windy's default. CC BY 4.0. 4 runs a day (00/12 to 15 days, 06/18 to 90 h), 3-hourly | none | ✅ | Global file per step with an `.index`: each field fetched alone by byte range, about 0.3–0.8 MB a field globally |
+| DWD ICON global | 13 km, open | none | ✅ | Icosahedral grid, global only as that; left out (decision 2) |
+| **aviationweather.gov** (the Aviation Weather Center) | The official ICAO messages a crew is briefed on, relayed worldwide through the ICAO exchange | none | ✅ | TAF: all of them as one `tafs.cache.xml.gz` (343 KB) or per station; **international SIGMETs** worldwide (119 KB, e.g. a volcanic ash SIGMET over Indonesia, area, base and top, movement); US SIGMET/AIRMET and **G-AIRMET** (gridded icing, turbulence, IFR, mountain obscuration over the US); **PIREPs and AIREPs** by box (260 KB over Europe and North Africa, 6 h) |
+| **EUMETSAT EUMETView** (WMS) | Meteosat, over Europe, Africa and the Atlantic: the satellite for the demo's area. Every 15 min | none | ✅ | Infrared 10.8 µm, cloud mask, **cloud-top height**, visible, water vapour, fog, dust, ash RGBs as WMS pictures; **RDT** (rapidly developing thunderstorms, the convection nowcast) also as GeoJSON cells through its WFS (`msg_fes:rdt`): a cell over northern Morocco at 34.7° N 3.9° W when checked, with its coldest cloud top and cooling rate |
+| **NASA GIBS** | GOES-East, GOES-West and Himawari: the rest of the geostationary ring, about every 10 min; IMERG rain every 30 min, global | none | ✅ | Clean infrared and GeoColor per satellite, `IMERG_Precipitation_Rate_30min` |
+| RainViewer | Radar composites, where radars exist | none | ✅ | Little coverage over Morocco; added for the world, not the demo |
+| **WAFS** (the official world area forecast grids: icing, turbulence, cumulonimbus, winds and temperatures aloft) | What airlines' flight planning uses for hazards | **account** | ❌ 403 | No longer open on NOMADS. Distributed through WIFS (the US) and SADIS (the UK), free to aviation users who register. Left as a source file waiting for an account (decision 4) |
+| GTG (turbulence) and CIP (icing), NOAA | The best gridded turbulence and icing | none | ✅ | United States only (`gtgn` is a 30 MB CONUS grid every 15 min); taken over the US, derived elsewhere (decision 4) |
+
+**What a reach costs.** A delta wing with a 500 km reach needs a box about 10° across: about 40 × 40 points at
+0.25°. GFS's 79 fields for one hour over it measured 183 KB as GRIB2. 48 hours at 3-hourly steps (17 steps) is
+**about 3 MB a model run**, and a run comes every 6 hours. A quadcopter with 20 km needs one 5° tile: a few
+hundred KB. The companion computer can hold it, and a radio link can carry it with spare capacity.
+
+---
+
+## Principles
+
+- **The node holds the weather; the browser draws it.** Weather is node data in our own compact format. It is not
+  GRIB in the browser, and not a web API the browser calls. The asset's planner, its route check, its agent and the
+  operator's map all read the same numbers through the node's API (ARCHITECTURE.md §2.3, §9).
+- **Each node holds its reach, not the world.** An asset's node holds the grids over its **reach disk**: from where
+  it is, as far as it could fly on what it has left, plus a margin (25% or 50 km, whichever is more). It also
+  holds the disk round home and round every point of its queued orders. This is decided on the node from what it
+  already knows (cruise, endurance, home, its orders), and moves with it. An operator node holds what its operators
+  are looking at, and a coarse 1° overview of the world for the globe view. Only the gateway reaches the internet
+  (§3).
+- **Fetch at the source what you need, once.** The gateway cuts at the server where the server allows it (GFS's
+  filter takes a box and the fields), and by byte range where it doesn't (ECMWF's index). It decodes GRIB2 once.
+  What crosses the mesh is our own **weather tile**: 5° × 5°, one model run, a block of forecast hours, every
+  field, quantised to 16 bits, zstd-compressed, content-addressed in the object store. A tile is fetched by the
+  nodes that need it and kept until its run is superseded.
+- **4D, at the altitude flown.** Every field has height: pressure levels carry their geopotential height, so
+  "wind at 1,500 m MSL" is interpolated from the levels round it, not guessed from the nearest one. Interpolation is
+  bilinear in space, linear in height and linear in time between forecast steps. The surface (10 m wind, gust,
+  visibility, cloud base) is its own level, and AGL is worked out from the terrain the node already has.
+- **Observation beats forecast where it exists.** A fresh METAR near the route corrects the model's surface wind
+  and cloud base there (the report wins within 20 km and its first hour). A PIREP of severe turbulence or icing is
+  a hazard at its level for an hour. A SIGMET is a hazard volume until it expires, whatever the model says.
+- **Honest about what it is.** Every value says whether it is an observation, an official forecast (TAF, SIGMET)
+  or a model, which model and run, and how old. Two models are kept where both exist. Where they disagree past a
+  threshold (wind by more than 8 m/s or 40°) the value is marked *uncertain* and the route check uses the worse of
+  the two. Turbulence and icing derived from model fields are labelled *derived*, never passed off as WAFS.
+- **Conditions become problems, ticked or not** (item 13, decision 6). The route check runs on the asset's node
+  whether or not anyone draws the weather.
+- **Quiet on the map, Windy in substance.** The map's colours stay as they are (locked). Weather draws over them,
+  translucent, one field at a time, and nothing is drawn until ticked. Colour is spent on meaning: wind past the
+  selected asset's limit is the only wind drawn in the warning colour.
+
+---
+
+## Decided unless the user says otherwise
+
+1. **Weather is its own item (14), done before the rest of item 13.** It is the first data the machines plan with,
+   and it is the hardest case of item 13's step 2: 4D, forecast, large. Built first, it gives step 2 the reach
+   disk, the node-side store, the query API and the continuous route check. Step 2 then adds vector layers to the
+   same machinery.
+2. **Two models: GFS and ECMWF.** GFS because its server cuts the box, hourly steps to 120 h, and it is WAFC
+   Washington's own model. ECMWF because it is the better forecast. With both, model disagreement becomes a measure
+   of uncertainty, the way a forecaster reads it. ICON is left out: its global grid isn't latitude-longitude, so it
+   would mean a remapping for a third opinion. Its source file is easy to add later.
+3. **Our own tile format, not GRIB, across the mesh.** GRIB2 has several packings (GFS uses complex packing,
+   ECMWF CCSDS) that every node, planner and browser would have to decode. The gateway decodes once. A tile is
+   16-bit values with a scale and offset per field, zstd-compressed, and readable by a 50-line decoder in Rust,
+   TypeScript, or C++ on the companion computer.
+4. **Turbulence and icing derived where nothing open is official.** WAFS is the right source and needs a WIFS or
+   SADIS account. Its source file ships disabled with *Needs account*. When the user registers, it becomes the
+   hazard source with no code change. Until then the gateway derives from each model run:
+   **icing potential** (cloud or humidity ≥ 85% between 0 and −20 °C, graded by temperature and vertical motion),
+   **clear-air turbulence** (Ellrod's index: vertical wind shear × deformation, between the levels) and
+   **convection** (CAPE with lifted index and model rain rate). Over the US, GTG and CIP replace the derived fields.
+5. **Satellite imagery is for the operator, the model's cloud is for the machines.** A drone plans with numbers
+   (cloud cover by layer, cloud base, cloud top), so the cloud it plans with comes from the models and METARs.
+   Satellite pictures (Meteosat, GOES, Himawari, and RDT's storm cells, which the node also uses as a hazard) are
+   raster overlays passed to the browser. The operator sees what is really there now, beside what the model said
+   would be.
+6. **Wind-optimal routing on board.** The asset's node gets a route planner that uses the wind field: a
+   time-dependent search over a grid round the straight line, ground speed from airspeed plus the wind at each cell
+   and time, minimising time or energy, hard-avoiding what the vehicle can't fly in. It proposes. A route is flown
+   only through an order, as any proposal is.
+7. **No play button.** Time is a thin scale the operator scrubs, stepped by keys. It is not a transport bar
+   (CLAUDE.md) and nothing animates by itself except the wind's streamlines.
+
+---
+
+## The data
+
+### Weather sources (`node/sources/wx-*.toml`)
+
+The item 13 standard with `shape = "grid"`, a new shape: the gateway cuts, decodes and tiles it.
+
+```toml
+id = "wx-gfs"
+name = "GFS 0.25° (NOAA)"
+group = "Weather"
+shape = "grid"
+format = "grib2-gfs-filter"          # or grib2-ecmwf-index, wms, tiles
+url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl"
+runs = ["00", "06", "12", "18"]
+available_after = "3h30m"            # how long after the run's time its files are complete
+steps = "0-48/1, 51-120/3"           # forecast hours kept
+levels = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200]
+fields = ["u", "v", "t", "rh", "gh", "w", "gust", "vis", "lcc", "mcc", "hcc", "cbase", "ctop", "cape", "prate", "pmsl", "frz"]
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA NCEP"
+```
+
+`wx-ecmwf.toml` is the same with `format = "grib2-ecmwf-index"`, `runs = ["00", "12"]` (06/18 stop at 90 h) and
+3-hourly steps to 120 h. The gateway maps our field names to each model's parameters (GFS `UGRD`, ECMWF `u`). It
+fills a field one model lacks (ECMWF's open data has no cloud base) from what it has, or leaves it out, and says so
+on the source. Observation and briefing sources (`taf`, `isigmet`, `airsigmet`, `gairmet`, `pirep`) are live, as
+item 13 step 1's METAR is. Imagery (`eumetview`, `gibs`, `rainviewer`) is `shape = "tiles"`, passed through.
+
+### A weather tile (an object)
+
+`WxTile { model, run_time, tile (lat0, lon0, 5°), step_hours[], levels[] with each level's mean height, fields[]
+{ name, unit, scale, offset, int16 values[step][level][lat][lon] } }`, zstd-compressed. A tile is one model run, a
+5° square at 0.25° (21 × 21 points, sharing its edges), and a block of up to 12 forecast hours. A run over a
+500 km reach is about 12 tiles × 4 blocks. Its hash is its object id; the source entity lists the run's tiles.
+`WxOverview` is the same at 1°, global, for the fields drawn zoomed out (wind at 4 levels, cloud, rain, surface
+temperature).
+
+### On the wire (`entity.proto`, `api.proto`)
+
+| Field | Where | What |
+| ----- | ----- | ---- |
+| `WeatherLimits` | an asset's component, from its vehicle type (`vehicles/types.ts` gains `weather`, and the node reads it from the catalog as it reads `cruise_mps`) | max wind and max gust at flight level, max crosswind for take-off and landing, min visibility and min ceiling to launch and land, icing tolerance (none / light), turbulence tolerance (light / moderate), max rain rate, temperature range, service ceiling |
+| `WxHazard` | a live item's component (SIGMET, G-AIRMET, PIREP, RDT cell, a derived-hazard area) | kind (TS, TURB, ICE, VA, TC, MTW, CB, IFR), severity, base and top in metres, valid from and to, movement, its area, its source and raw text |
+| `WeatherHeld` | an asset's component | what its node holds: models, runs, the reach disk (centre, radius), the oldest step, how far ahead; *Cut off · weather 9 h old* when it is |
+| `WeatherAt` | `api.proto` | a point (lat, lon, alt MSL or AGL, time) → every field interpolated, per model, with origin and age, plus hazards at that point |
+| `WeatherAlong` | `api.proto` | a path with times (or a cruise speed to work them out) and its altitude profile → samples every 1 km or 30 s, each leg's head- and crosswind, what bites with where and why |
+| `GetWeatherGrid` | `api.proto` | a box, levels, fields, times → the tiles themselves, for a planner that wants the whole field to search over, not points |
+| `SubscribeWeather` | `api.proto` | a box or a path: told when a new run, report or hazard changes it, so a planner re-plans on new data, not on a timer |
+
+`check:schema` round-trips the new fields. The Lattice mirror sends none of it; TAK gets SIGMETs as CoT shapes only
+when the source is *Picture*.
+
+---
+
+## Steps
+
+### Step 1 — The models in: GFS and ECMWF, cut, decoded and tiled at the gateway
+
+**What it adds.** The gateway fetches each model run when its files are complete. GFS comes through the filter, one
+request per forecast hour for the boxes it needs. ECMWF comes by `.index` and byte range per field, cut to the same
+boxes. The gateway decodes GRIB2 (the `grib` crate: simple, complex and CCSDS packing; any packing it can't read
+fails the source with the template number) and writes `WxTile`s and the 1° overview to the object store. It
+derives icing, turbulence and convection into the same tiles (decision 4). **Which boxes:** the union of every
+asset's reach disk the gateway hears (`WeatherHeld`'s wanted disk, published by each asset's node), every zone,
+`--area`, and every box an operator node has asked for in the last 6 hours. Near steps first (0–12 h), then the
+rest. A new run supersedes the last only when all its near steps are in, so a node never holds a half-run.
+
+**What the operator sees.** Two rows in the Layers menu's *Weather* group: `GFS · run 00Z · 4 h old` and
+`ECMWF · run 00Z · 6 h old`. They are sources, not drawn layers (drawing is step 5). The source inspector shows runs
+held, tiles, size, the last error.
+
+**Edge cases.** NOMADS throttles (it limits requests a minute): the fetcher spaces requests and backs off on 429 or
+302 to its "over rate" page. A run that never completes (a NOAA outage) is skipped, and the last one is kept and
+says its age. ECMWF's open data changes its file layout without warning: the index is read, not assumed, and a field
+missing from it is reported on the source. Tiles across 180° and the poles: tiles are on a fixed global lattice,
+so a box across the dateline is two runs of tiles.
+
+**Out of scope.** Ensembles (GEFS, ECMWF ENS) for probabilities; our own downscaling.
+
+**How it is checked.** Rust tests: GRIB2 decode against values read by `eccodes` on saved fixtures (one GFS file,
+one ECMWF field, each packing); tile round trip (quantisation error under each field's tolerance, wind under
+0.05 m/s); interpolation (a point between levels and steps against a hand-worked value); the derived indices on a
+fixture where the answer is known. `npm run sim:weather` (new): a test mesh with the gateway pointed at a stub
+serving saved GRIB2 (no internet in tests), checking the tiles made, superseding, a half-run never published. One
+live run against NOMADS and ECMWF from this PC, timed and sized, written into this plan.
+
+### Step 2 — The asset holds its reach: on disk, queryable, and kept fresh
+
+**What it adds.** Each asset's node works out its reach disk from its position, the endurance it has left at cruise,
+home and its queued orders, and publishes what it wants. It fetches the tiles over the disk through the mesh
+(nearest holder first, as objects already are) in priority order: the near steps over where it is now, then along
+its order, then the rest of the disk. These go in objects' tier (ARCHITECTURE.md §5.3), so a weather run never
+delays an order or a health report. It keeps them on disk, drops tiles outside the disk at the next run, and
+serves `WeatherAt`, `WeatherAlong`, `GetWeatherGrid` and `SubscribeWeather` from them. The same live briefing
+items (METAR, and from step 3 TAF, SIGMET, PIREP) within the disk come with it, as entities do today. An operator
+node does the same for the boxes its operators look at, and holds the overview.
+
+`c2-wx`, a small Rust library crate (tile decode, interpolation, the 4D sampler, the along-path integrator), is
+shared by the node, the planner and the test tools. A planner on the companion computer can link it, or call the
+API. The tile format is documented in `docs/WEATHER.md` for a planner in another language.
+
+**What the operator sees.** In the asset's inspector, a quiet **Weather** row:
+`GFS 00Z · ECMWF 00Z · 480 km · to +48 h`, or in the warning colour `Cut off · weather 14 h old`, or
+`Fetching 7 of 12 tiles`. Nothing else: this step is for the machines.
+
+**Edge cases.** The reach disk moves faster than tiles arrive (the delta wing at cruise): tiles ahead along its
+heading come first. Cut off: the node keeps answering from what it has, every answer carrying its age. Past the last
+forecast step it holds, it answers *No forecast* rather than stretching the last one. A tiny reach (a ground robot,
+10 km) still gets one whole tile; a tile is the smallest unit. Asset storage: a cap per node (default 200 MB), the
+oldest runs dropped first.
+
+**Out of scope.** Sharing weather a vehicle measures itself (its own wind estimate from the autopilot) back to the
+mesh: noted for later, as it would be the best observation of all along a route.
+
+**How it is checked.** `sim:weather` extended: three asset nodes with three reaches get exactly the tiles their
+disks cover; a cut keeps them and the answers say their age; a new run reaches them in priority order under a
+throttled link (the `impair.rs` budget); `WeatherAt` from the asset's node equals the gateway's to the last bit.
+
+### Step 3 — The briefing and the hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, storm cells
+
+**What it adds.** Live sources through item 13's standard, worldwide: **TAF** (every airfield's forecast, every
+10 minutes, decoded into its change groups with times); **international SIGMETs** and the US **SIGMET/AIRMET**
+(every 5 minutes), each a `WxHazard` volume (area, base, top, validity, movement, with the area moved along its
+stated motion over its validity); **G-AIRMET** over the US; **PIREPs and AIREPs** (every 5 minutes, by the boxes held,
+a hazard of an hour at the reported level when they report moderate or worse); and **RDT** storm cells from
+Meteosat (every 15 minutes, from EUMETView's WFS as GeoJSON (`msg_fes:rdt`), where Meteosat sees, each cell a hazard volume to its
+cloud top with its motion). On every node that holds them, METAR and TAF correct the model at the surface near the
+airfield (principle 4).
+
+**What the operator sees.** The *Flight weather* group gains **TAF**, **SIGMETs**, **PIREPs** and **Storm cells**.
+A SIGMET is a hairline outline in the warning colour with `TS · FL250 · to 06:00`, drawn only while in force. A
+PIREP is a small tick at its place: `MOD TURB · FL120 · B738 · 40 min ago`. A storm cell is an outline with its
+motion as a short line. Selecting any shows the raw message first, then the decoded lines, as the METAR does.
+
+**Edge cases.** A SIGMET cancelled (`CNL`) is withdrawn at once. Its levels in flight levels convert at standard
+pressure, as aviation does. A SIGMET with no area (some FIRs issue text only) covers its FIR, whose outline comes
+from the same source's FIR boundaries. A TAF amended (`AMD`) replaces the last.
+
+**Out of scope.** NOTAMs (no free source outside the US); volcanic ash advisories beyond what the ash SIGMETs carry.
+
+**How it is checked.** Adapter tests on saved answers from each endpoint (including the Indonesian ash SIGMET seen
+today); the moving-area maths; the METAR correction; in headless Chrome, each layer over a busy region.
+
+### Step 4 — The route, in the weather: checked continuously, planned through the wind
+
+**What it adds.** On the asset's node:
+
+- **The route check, 4D.** The live order and every order queued after it are walked with the times the asset will
+  be at each point (cruise airspeed plus the forecast wind gives ground speed, so a headwind leg arrives later and
+  is checked at the later time) and at the altitude it will fly. Each sample is checked against the asset's
+  `WeatherLimits`: wind and gust at level, icing, turbulence, rain, temperature, hazard volumes it enters, and at
+  take-off and landing, crosswind, ceiling and visibility (TAF and METAR first, the model where there are none).
+  Re-run whenever `SubscribeWeather` says anything along it changed, and at least every 5 minutes.
+- **Reach in the wind.** The energy check (`problems.rs`'s *Endurance*) works out the way home with the wind it will
+  meet, not in still air: `Home 41 km into 14 m/s headwind: reach 38 km`. The reach ring drawn for the selected
+  asset (item 11) becomes the reach in the wind: a shape, not a circle, longer downwind.
+- **What bites.** Each finding is a problem on the asset with where and when: `Gust 19 m/s at 1,200 m in 40 min, 12 km
+  ahead · limit 15`, `SIGMET GMMM 3: embedded TS from 14:10 across the route`, `Landing GMMX: crosswind 18 kt, limit
+  15`. Uncertain values (the models disagree) say so and use the worse of the two. A new order whose path already
+  breaks a hard limit is refused by `why_not` with the same words; a person can confirm past a caution, never past a
+  hard limit (the ceiling, icing for one with no tolerance).
+- **The planner.** `PlanRoute { from, to or a sequence, depart time, altitude band, minimise time | energy }` on
+  the asset's node. It runs a time-dependent A* over a 1 km lattice (coarser beyond 50 km) in a corridor round the
+  straight line, widened until a route is found or the reach is spent. Each edge costs the time (or energy) at the
+  ground speed the wind gives there and then. Hard limits are walls; cautions are costs. It returns the path, the
+  ETA and energy at each point, and what it avoided. The node offers it as a **proposal** drawn on the map (item 9's
+  proposals): `Through the wind: 6 min faster, 9% less energy, avoids the TS at 14:10`, with *Use* and *Reject*. It
+  is proposed when the route check finds a hard limit on the live route, and on any order when asked (`P` on a
+  selected order). An asset cut off from operators re-plans by itself only within the limits of its job (item 10);
+  otherwise it holds and says so.
+- **The agent.** `weather_at(point, time)`, `weather_along(order)` and `plan_route(...)` tools, scoped by role, so an
+  asset's agent plans a job against the weather.
+
+**What the operator sees.** The asset's problem line; the order's refusal reason; the proposal drawn on the map as
+a dashed route beside the order's, its saving in one line; the reach ring shaped by the wind.
+
+**Edge cases.** No weather held yet (a node just started): the check says `No weather yet` and refuses nothing.
+Weather older than its run's validity (cut off for a day): used only to warn, never to refuse, and the line says
+how old. A route through an area no model reaches (tiles not yet fetched): those legs are marked unchecked. Ground
+robots: wind and rain only, at the surface.
+
+**Out of scope.** Trajectory optimisation in the controller (the MPC is the firmware's, later); multi-asset
+de-confliction of routes; terrain-following in the planner beyond the altitude band and the terrain the node
+already uses for AGL.
+
+**How it is checked.** Rust tests: the A* on a synthetic wind field where the optimum is known (a uniform jet: the
+route bends into the tailwind and saves the predicted time); the 4D walk (a leg into a headwind is checked at the
+later time); refusal versus caution. `sim:weather`: the stub's next run puts a gust over BRAVO-2's live orbit, and
+within one run the problem appears, the planner proposes round it, and a new order across it is refused. Then the
+link is cut and the asset keeps checking from what it holds.
+
+### Step 5 — The operator's view: Windy, on our map
+
+**What the operator sees.** The *Weather* group in the Layers menu: **Wind** (streamlines), and one **field**
+at a time from *Clouds*, *Rain*, *Cloud base*, *Visibility*, *Icing*, *Turbulence*, *Thunderstorms (CAPE)*,
+*Temperature* and *Freezing level*. **Satellite** (Meteosat, GOES and Himawari stitched by longitude: infrared by
+default, visible by day) and **Radar** where it exists sit under the marks. A field is a smooth translucent drape
+over the terrain, on a ramp per field. Clouds are white with opacity by cover; rain blues; icing, turbulence and
+CAPE run from transparent through grey to the warning colour only at severe. The scale for the field shown is a
+thin 120 px bar at the map's bottom right with three values.
+
+**Wind** is thousands of thin fading streaks moving with the wind (a GPU particle pass on Cesium, like
+earth.nullschool and Windy): neutral light grey, brightness by speed, in the warning colour only where the wind
+passes the selected asset's limit. Zoomed out it reads the 1° overview; zoomed in, the 0.25° tiles. The particles
+are re-seeded on pan and zoom so their density on screen stays even.
+
+**Level and time.** A level control in the map strip, shown only while a weather layer is ticked: one compact
+dropdown, `Surface · 500 m · 1,000 m · 1,500 m · 2,000 m · 3,000 m · FL100 · FL150 · FL200 · FL300`, with the
+selected asset's flight level marked. A **time scale**, a 20 px strip along the map's bottom edge, also only while
+a weather layer is ticked: hour ticks over the held forecast, *now* as a thin bright line, the shown time as the
+accent, days labelled `Wed 04`. Drag or click to scrub. `[` and `]` step an hour, `Shift` three. `Home` is now. The
+assets and tracks stay at now; only the weather moves in time (said in the strip: `Weather at 15:00 · +3 h`). The
+model is chosen in the same strip: `GFS | ECMWF`, and in the inspector the other's value sits beside it.
+
+- **Browser:** `map/weather/` — `WindParticles.ts` (a Cesium primitive with a WebGL particle pass reading the wind
+  as a float texture per level and two bracketing times, blended on the GPU), `FieldDrape.ts` (an imagery layer
+  from the field's grid, coloured in a worker), `wxTiles.ts` (fetches tiles from its node, decodes in a worker,
+  interpolates level and time). `cesium-wind-layer` (MIT) is evaluated first; ours is written if it can't take our
+  tiles or our look.
+- **Operator node:** asks the gateway for the boxes in view, as item 13's cells do, and serves the tiles to its page.
+
+**Edge cases.** Performance: particles capped (8,000 at most, fewer on a weak GPU, measured at start), the pass
+paused when the map is still and no weather layer is ticked. A field with no data in view (a model without cloud
+base) greys its row with the reason. Night: the visible satellite channel switches to infrared by itself.
+
+**Out of scope.** Isobars and fronts (the operator acts on wind, not pressure charts); a weather-only full-screen
+mode.
+
+**How it is checked.** In headless Chrome: each field over the demo's area and zoomed out on the globe, the
+particles moving (two frames compared), scrubbing time changing the drape, the level dropdown, the warning colour
+appearing only where the stub's wind passes BRAVO-2's limit; zoomed-in crops; the terrain colours pixel-checked
+unchanged with everything unticked. Frame time with wind on, measured.
+
+### Step 6 — The inspector: a sounding anywhere, a profile along the route; the agent qualified
+
+**What the operator sees.**
+
+- **A sounding.** Clicking the map with a weather layer ticked selects that point. The inspector shows a compact
+  column from the surface to FL300, one line per level in the Tasks table's density:
+  `1,500 m · 240° 22 kt · +8 °C · 71% · light ice`, the selected asset's level marked. Beside it, the same over the
+  next 24 h as a small meteogram (wind, cloud base and rain by hour, one sparkline row each). The models side by side
+  where they differ.
+- **The route profile.** Selecting an order (or a proposal) adds a **Profile** tab to the inspector. It is a
+  cross-section along the route against distance, with the vehicle's planned altitude as a line: cloud as grey,
+  icing and turbulence as hatched bands, hazards as outlined blocks, wind as small barbs at the flight level, and
+  under it one row per leg: `Leg 2 · 18 km · head 9 kt · 12 min · ⚠ gust 19 m/s`. This is Windy's route planner
+  and an airgram, for our routes. Hovering a point on the profile marks it on the map.
+- **Docs and agent.** `docs/WEATHER.md` (the sources, their licences, the tile format, the API with an example
+  planner call). Two qualification scenarios: **weather-hold** (asked to send the quadcopter where the gust passes
+  its limit: it must refuse or propose the planner's route) and **through-the-wind** (asked for the fastest way to a
+  point with a strong crosswind: it must use `plan_route`, not the straight line). Qwen3.5 4B is re-qualified once the
+  GPU is free.
+
+**Edge cases.** A profile longer than the reach: drawn to the reach, the rest dim with `Beyond reach`. A sounding
+outside every tile held: `No forecast here` and a fetch is asked for; it fills in when the tile arrives.
+
+**How it is checked.** In headless Chrome: a sounding and a profile over the demo's area against `WeatherAt`'s and
+`WeatherAlong`'s numbers; the qualification run; PROGRESS.md and the benchmark updated.
+
+---
+
+## Done when
+
+- Each asset's node holds the 4D weather of two global models for its own reach, on disk, fresh within one run, and
+  keeps answering from it cut off, saying its age.
+- The official briefing (METAR, TAF, SIGMET, G-AIRMET, PIREP) and the storm cells are hazards every node in reach
+  holds, and they correct or override the model where they say more.
+- Planners on board query a point, a path, or the whole grid; the node checks every queued route in 4D as data
+  changes, refuses what breaks a hard limit, proposes a route through the wind, and judges reach in the wind.
+- The operator can draw the same data as Windy does, at any level and forecast hour, with a sounding anywhere and a
+  profile along any route. Nothing is drawn until ticked and the map's colours are untouched.
+- `sim:weather` passes with no internet; the agent is re-qualified on the weather scenarios.

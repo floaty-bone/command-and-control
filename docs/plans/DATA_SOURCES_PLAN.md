@@ -11,6 +11,12 @@ adds **one standard for plugging in a data source** (a source is a configuration
 is new) and uses it to bring in the **open, free feeds that answer an operator's question**, anywhere in the world.
 Every one of them is **off until the operator ticks it** in a **Layers** menu.
 
+> **2026-11-04: weather moved to its own item.** The user found the weather here too thin ("currently the weather
+> data is not well done") and asked for what the airline industry flies on, held by each asset's node for its own
+> reach. [WEATHER_PLAN.md](./WEATHER_PLAN.md), item 14, replaces this plan's *Flight weather* (step 5: TAF, SIGMETs,
+> winds aloft) and *Weather* (step 7: wind, visibility, clouds) and runs before step 2, which then reuses its reach
+> disk, node-side store, query API and continuous route check for vector layers. Step 1's METARs stay.
+
 **What's already there:** the gateway role, the one node with a WAN link (ARCHITECTURE.md §3), with two bridges of
 the same shape (`cot.rs`, `lattice/`); HTTPS out through hyper and rustls (`lattice/mod.rs`); entities as a bag of
 components with `Provenance { source_node_id, integration_name }` (`common.proto`); content-addressed objects fetched
