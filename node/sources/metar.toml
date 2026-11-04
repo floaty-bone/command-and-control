@@ -1,0 +1,45 @@
+# Every airfield's latest weather report (METAR), worldwide: some 5,000 stations, issued by each country's met
+# service and relayed through ICAO's exchange; the official observation a flight is briefed on, and the one a
+# route is checked against. https://aviationweather.gov/data/api/
+id = "metar"
+name = "Airfield weather (METAR)"
+group = "Flight weather"
+shape = "live"
+format = "csv"
+url = "https://aviationweather.gov/data/cache/metars.cache.csv.gz"
+every = "10m"
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA Aviation Weather Center"
+
+[fields]
+id = "station_id"
+name = "station_id"
+kind = "flight_category"
+time = "observation_time"
+lat = "latitude"
+lon = "longitude"
+
+[[layers]]
+id = "metar"
+name = "METAR"
+style = "point"
+tags = [
+  ["Report", "raw_text"],
+  ["Category", "flight_category"],
+  ["Wind °", "wind_dir_degrees"],
+  ["Wind kt", "wind_speed_kt"],
+  ["Gust kt", "wind_gust_kt"],
+  ["Visibility sm", "visibility_statute_mi"],
+  ["Weather", "wx_string"],
+  ["Cloud", "sky_cover"],
+  ["Base ft", "cloud_base_ft_agl"],
+  ["Cloud 2", "sky_cover.2"],
+  ["Base 2 ft", "cloud_base_ft_agl.2"],
+  ["Cloud 3", "sky_cover.3"],
+  ["Base 3 ft", "cloud_base_ft_agl.3"],
+  ["Vertical vis ft", "vert_vis_ft"],
+  ["Temp °C", "temp_c"],
+  ["Dewpoint °C", "dewpoint_c"],
+  ["Altimeter inHg", "altim_in_hg"],
+  ["Elevation m", "elevation_m"],
+]

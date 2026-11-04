@@ -3,6 +3,7 @@ syntax = "proto3";
 package c2.v1alpha;
 
 import "c2/v1alpha/common.proto";
+import "c2/v1alpha/source.proto";
 import "c2/v1alpha/task.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -68,6 +69,10 @@ message Entity {
   // Its NATO symbol, only where the publisher knows better than the one worked out from its disposition,
   // domain and platform: a TAK user's own type, a Lattice entity's.
   Symbology symbology = 36;
+  // What a TEMPLATE_SOURCE entity is: an outside source a gateway fetches (source.proto).
+  Source source = 37;
+  // What a TEMPLATE_FEATURE entity is: one item of a live source.
+  Feature feature = 38;
 }
 
 // Lattice's `transponderCodes`. Codes are kept as Lattice keeps them: Mode 3/A as its four octal digits read as
@@ -265,6 +270,10 @@ enum Template {
   TEMPLATE_SIGNAL = 6;
   // Something a sensor or an operator has marked: seen, not yet a track.
   TEMPLATE_POINT = 7;
+  // An outside source a gateway fetches: its state, its layers, its snapshot.
+  TEMPLATE_SOURCE = 8;
+  // One item of an outside source: context, drawn only when its layer is ticked.
+  TEMPLATE_FEATURE = 9;
 }
 
 // What the thing physically is. Drives the icon.

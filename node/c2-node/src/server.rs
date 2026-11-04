@@ -36,22 +36,58 @@ pub fn router(node: Arc<Node>) -> Router {
 }
 
 /// An object by id. Its bytes never change, so the browser may keep it for good.
-async fn object(Path(id): Path<String>, State(node): State<Arc<Node>>) -> Response {
+async fn object(
+    Path(id): Path<String>,
+    State(node): State<Arc<Node>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
     match node.object(&id).await {
-        Some((content_type, data)) => (
-            [
-                (header::CONTENT_TYPE, content_type),
-                (
-                    header::CACHE_CONTROL,
-                    "public, max-age=31536000, immutable".to_string(),
-                ),
-                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            ],
-            data,
-        )
-            .into_response(),
+        Some((content_type, data)) => {
+            let mut response = (
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (
+                        header::CACHE_CONTROL,
+                        "public, max-age=31536000, immutable".to_string(),
+                    ),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                ],
+                data,
+            )
+                .into_response();
+            // A source's snapshot is read by script, so a page on this machine (the web app on its own port) may
+            // read it; a page from anywhere else may not.
+            if let Some(origin) = headers
+                .get(header::ORIGIN)
+                .filter(|o| local_origin(o.as_bytes()))
+            {
+                response
+                    .headers_mut()
+                    .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+                response
+                    .headers_mut()
+                    .insert(header::VARY, header::HeaderValue::from_static("Origin"));
+            }
+            response
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// Whether a page's origin is this machine: http://localhost or http://127.0.0.1, any port.
+fn local_origin(origin: &[u8]) -> bool {
+    let Ok(o) = std::str::from_utf8(origin) else {
+        return false;
+    };
+    let host = o.strip_prefix("http://").unwrap_or("");
+    let host = host.rsplit_once(':').map_or(host, |(h, port)| {
+        if port.bytes().all(|b| b.is_ascii_digit()) {
+            h
+        } else {
+            ""
+        }
+    });
+    host == "localhost" || host == "127.0.0.1"
 }
 
 pub async fn serve(listener: TcpListener, node: Arc<Node>) -> std::io::Result<()> {
@@ -508,4 +544,19 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
         node.unseat_agent(&owner);
     }
     tracing::info!(name = %owner, "client disconnected");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_origin;
+
+    #[test]
+    fn only_this_machine_may_read_objects_by_script() {
+        assert!(local_origin(b"http://localhost:5173"));
+        assert!(local_origin(b"http://127.0.0.1:5180"));
+        assert!(local_origin(b"http://localhost"));
+        assert!(!local_origin(b"https://evil.example"));
+        assert!(!local_origin(b"http://localhost.evil.example:80"));
+        assert!(!local_origin(b"http://127.0.0.1:80@evil"));
+    }
 }

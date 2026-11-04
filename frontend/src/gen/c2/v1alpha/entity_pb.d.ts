@@ -6,6 +6,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { LatLon, Position, Provenance } from "./common_pb";
+import type { Feature, Source } from "./source_pb";
 import type { TaskType } from "./task_pb";
 
 /**
@@ -231,6 +232,20 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.Symbology symbology = 36;
    */
   symbology?: Symbology | undefined;
+
+  /**
+   * What a TEMPLATE_SOURCE entity is: an outside source a gateway fetches (source.proto).
+   *
+   * @generated from field: c2.v1alpha.Source source = 37;
+   */
+  source?: Source | undefined;
+
+  /**
+   * What a TEMPLATE_FEATURE entity is: one item of a live source.
+   *
+   * @generated from field: c2.v1alpha.Feature feature = 38;
+   */
+  feature?: Feature | undefined;
 };
 
 /**
@@ -1846,6 +1861,20 @@ export enum Template {
    * @generated from enum value: TEMPLATE_POINT = 7;
    */
   POINT = 7,
+
+  /**
+   * An outside source a gateway fetches: its state, its layers, its snapshot.
+   *
+   * @generated from enum value: TEMPLATE_SOURCE = 8;
+   */
+  SOURCE = 8,
+
+  /**
+   * One item of an outside source: context, drawn only when its layer is ticked.
+   *
+   * @generated from enum value: TEMPLATE_FEATURE = 9;
+   */
+  FEATURE = 9,
 }
 
 /**

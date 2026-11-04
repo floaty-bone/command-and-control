@@ -69,6 +69,10 @@ struct Args {
     #[arg(long)]
     lattice_url: Option<String>,
 
+    /// A folder of data source files (*.toml, DATA_SOURCES_PLAN.md) to fetch and publish. Gateways only.
+    #[arg(long)]
+    sources: Option<std::path::PathBuf>,
+
     /// The flight controller under this node, as tcp:<host>:<port> (mcu-sitl serves 127.0.0.1:5760) or
     /// serial:<port>:<baud>. Needs --mcu-asset and --mcu-home.
     #[arg(long, requires_all = ["mcu_asset", "mcu_home"])]
@@ -254,6 +258,14 @@ async fn main() -> std::io::Result<()> {
                 tokio::spawn(c2_node::lattice::run(node.clone(), cfg));
             }
             _ => tracing::warn!("--lattice-url needs LATTICE_TOKEN; not bridging to Lattice"),
+        }
+    }
+    if let Some(dir) = args.sources {
+        if identity.role() != "gateway" {
+            tracing::warn!("only a gateway fetches data sources; ignoring --sources");
+        } else {
+            let node = node.clone();
+            tokio::spawn(async move { c2_node::sources::run(node, &dir).await });
         }
     }
     if let (Some(endpoint), Some(asset), Some(home)) = (args.mcu, args.mcu_asset, args.mcu_home) {

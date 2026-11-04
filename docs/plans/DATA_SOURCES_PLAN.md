@@ -6,7 +6,7 @@ to bring outside data into the picture.
 **Goal:** today everything in the picture comes from our own nodes: our assets, their sensors, TAK users and the
 Lattice mirror. A command post also needs what the outside world already publishes: the power lines and
 substations a strike must avoid or a patrol must protect, the masts and cables our links depend on, the aircraft
-and ships around us, the satellites overhead, the fires, earthquakes and weather that change the plan. This item
+and ships around us, the satellites overhead, the weather and fires that change the plan. This item
 adds **one standard for plugging in a data source** (a source is a configuration file, not code, unless its format
 is new) and uses it to bring in the **open, free feeds that answer an operator's question**, anywhere in the world.
 Every one of them is **off until the operator ticks it** in a **Layers** menu.
@@ -35,9 +35,9 @@ and `indicators.simulated`.
 | Open-Meteo's GFS and ECMWF models: winds and temperature aloft, freezing level, CAPE | none | ✅ | |
 | CelesTrak orbital elements (active, military, GNSS, Earth observation) | none | ✅ | ~12,000 active, 45 military |
 | NOAA SWPC planetary K index (GNSS and HF conditions) | none | ✅ | |
-| USGS earthquakes | none | ✅ | |
+| USGS earthquakes | none | ✅ | not used: nothing an operator or a drone acts on (the user, 2026-11-04) |
 | NASA FIRMS active fires (global 24 h file) | none (area API needs a free key) | ✅ | 69 detections round Morocco |
-| GDACS disasters | none | ✅ | |
+| GDACS disasters | none | ✅ | not used, for the same reason |
 | Open-Meteo (wind, visibility, cloud) | none | ✅ | |
 | NASA GIBS daily satellite imagery (clouds) | none | ✅ | |
 | TeleGeography submarine cables and landing points | none, but CC BY-NC-SA | ✅ | not used (decision 5) |
@@ -59,23 +59,31 @@ A source is in only if it answers a question an operator acts on. Five questions
 3. **Who else is up there or out there?** Aircraft (ADS-B, military flights flagged), ships (AIS), airfields and
    helipads, military areas, satellites overhead.
 4. **What is the world doing to the plan?** Wind, visibility and cloud at the area and its airfields, fires,
-   earthquakes, disasters.
+   the airfields' own weather reports.
 5. **What can I see?** Public cameras, and our partners' cameras, plugged in as cameras like ours.
 
 **Left out, on purpose:** news and event firehoses (GDELT), social media, tourist webcams with nothing to show,
-financial data, radiosondes (none in range), EONET (repeats USGS and FIRMS), weather radar tiles (no coverage over
+financial data, radiosondes (none in range), EONET (repeats FIRMS), earthquakes and disaster alerts (nothing a drone or its operator acts on), weather radar tiles (no coverage over
 Morocco), anything that tracks private people, and any camera that isn't published on purpose by its owner (no
 unsecured-camera directories, ever).
 
 **Principles for the whole item:**
 
+- **For the machines first, the operator second.** Most of this data is what the drones plan with: the weather on
+  a route, the airspace and obstacles across it, the hazards near it. So it is the nodes' data, not the browser's:
+  an asset's node holds what bears on its own area and route, on disk, so it still has it cut off; its planner and
+  its agent query it through the node's API (ARCHITECTURE.md §2.3, workloads) and re-check the route whenever a
+  new report arrives; and the node turns what bites into problems and refusals itself. The Layers menu is the
+  operator's view of the same data, not where it lives (the user, 2026-11-04: "it shouldn't be merely a front end
+  thing… the companion computer in the drones uses for example weather data to continuously refresh planned
+  routes").
 - **A source is configuration.** One file per source in `node/sources/` says what to fetch, how often, in which
   format, under which licence and which key it needs. A new source in a format we already read is a new file; a new
   format is one adapter in `node/c2-node/src/sources/`. `docs/SOURCES.md` shows how, with a worked example.
 - **The gateway fetches; the mesh carries.** Only the gateway reaches the internet (§3). What it fetches goes out as
   our own data, owned by the gateway, `integration_name` the source's id, so ownership, expiry and replication work
   unchanged. Keys stay in the gateway's environment and never cross the mesh.
-- **Two shapes of data.** *Live* sources (aircraft, ships, fires, quakes) publish an entity per item, expiring when
+- **Two shapes of data.** *Live* sources (aircraft, ships, weather reports, fires) publish an entity per item, expiring when
   the feed stops listing it. *Reference* sources (power lines, cables, airfields) publish one snapshot as an object
   (§8's store), fetched by an operator node only when someone ticks the layer, refreshed weekly or as the source
   says; the source's own entity carries the snapshot's hash.
@@ -89,7 +97,7 @@ unsecured-camera directories, ever).
   `indicators.simulated` is false and the inspector says the source by name.
 - **Anywhere in the world.** Every source chosen covers the world, and nothing is tied to the demo's region
   (the user, 2026-11-04: "not just for Morocco… should be global"). A source file says its coverage: **`world`**,
-  for what is small enough to hold whole (earthquakes, airfields, SIGMETs, satellites, military aircraft, fires:
+  for what is small enough to hold whole (weather reports, airfields, SIGMETs, satellites, military aircraft, fires:
   thousands of items, not millions), fetched whole and drawn wherever the operator looks; or **`cells`**, for
   what is too big for that (power lines, masts, ADS-B), fetched by 1° cell. Cells under the picture (within
   100 km of any of our assets or zones) are fetched ahead of need; a cell an operator looks at anywhere else is
@@ -177,17 +185,17 @@ filter, the cache) is shared. Formats, each added in the step that first needs i
 
 | Format | Reads | Step |
 | ------ | ----- | ---- |
-| `geojson` | any GeoJSON feed, with a field map in the file (`name = "properties.place"`, `time = "properties.time"`) | 1 |
-| `csv` | any CSV with latitude and longitude columns, the same field map | 1 |
-| `overpass` | OpenStreetMap through Overpass, ways as lines, closed ways as areas, nodes as points | 2 |
-| `peeringdb`, `ioda`, `swpc` | their JSON | 3 |
-| `readsb` | ADS-B in readsb's JSON: adsb.lol, adsb.fi, OpenSky's, **or our own receiver's `aircraft.json`** | 4 |
-| `ais` | AISStream's WebSocket, **or a local receiver's NMEA over UDP** | 4 |
-| `metar`, `sigmet` | aviationweather.gov's METAR, TAF and SIGMET JSON | 4 |
-| `openmeteo` | Open-Meteo's model output on a grid over the area | 4, 6 |
-| `gp` | CelesTrak's orbital elements (OMM JSON) | 5 |
-| `tiles` | an XYZ or WMTS raster, drawn as an overlay (GIBS) | 6 |
-| `camera` | a still URL refreshed every N s, or a stream (RTSP, HLS) handed to MediaMTX | 6 |
+| `geojson` | any GeoJSON feed, with a field map in the file (`name = "properties.id"`, `time = "properties.obsTime"`) | 1 |
+| `csv` | any CSV with latitude and longitude columns, the same field map (a column named twice is `name.2`): the world's METARs, OurAirports | 1 |
+| `overpass` | OpenStreetMap through Overpass, ways as lines, closed ways as areas, nodes as points | 3 |
+| `peeringdb`, `ioda`, `swpc` | their JSON | 4 |
+| `readsb` | ADS-B in readsb's JSON: adsb.lol, adsb.fi, OpenSky's, **or our own receiver's `aircraft.json`** | 5 |
+| `ais` | AISStream's WebSocket, **or a local receiver's NMEA over UDP** | 5 |
+| `taf`, `sigmet` | aviationweather.gov's TAF and SIGMET JSON (the METARs are a CSV, step 1) | 5 |
+| `openmeteo` | Open-Meteo's model output on a grid over the area | 5, 7 |
+| `gp` | CelesTrak's orbital elements (OMM JSON) | 6 |
+| `tiles` | an XYZ or WMTS raster, drawn as an overlay (GIBS) | 7 |
+| `camera` | a still URL refreshed every N s, or a stream (RTSP, HLS) handed to MediaMTX | 7 |
 
 A local ADS-B or AIS receiver is the same source file pointing at `http://<receiver>/data/aircraft.json` or
 `udp://0.0.0.0:10110`: a vehicle's or a post's own antenna plugs in exactly as the open feeds do.
@@ -196,9 +204,9 @@ A local ADS-B or AIS receiver is the same source file pointing at `http://<recei
 
 | Field | Component | Step | Owner |
 | ----- | --------- | ---- | ----- |
-| `source = 37` | `Source { string name = 1; string group = 2; SourceShape shape = 3; SourceState state = 4; string error = 5; google.protobuf.Timestamp fetched_time = 6; uint32 item_count = 7; string licence = 8; string attribution = 9; SourceRole role = 10; repeated SourceLayer layers = 11; string snapshot_sha256 = 12; }`: the source itself, one entity per source, so every node knows what exists and its state | 1 | gateway; `role` also an override |
-| `feature = 38` | `Feature { string source_id = 1; string layer_id = 2; string kind = 3; repeated Tag tags = 4; google.protobuf.Timestamp observed_time = 5; }`: what a live item is, from which source | 1 | gateway |
-| `orbit = 39` | `Orbit { string norad_id = 1; string intl_designator = 2; string omm_json = 3; }`, as Lattice keeps it (E33) | 5 | gateway |
+| `source = 37` | `Source { string name = 1; string group = 2; SourceShape shape = 3; SourceState state = 4; string error = 5; google.protobuf.Timestamp fetched_time = 6; uint32 item_count = 7; string licence = 8; string attribution = 9; SourceRole role = 10; repeated SourceLayer layers = 11; uint32 every_s = 13; string format = 14; string url = 15; string key_env = 16; }`, and each `SourceLayer` its own `snapshot_parts`: the source itself, one entity per source, so every node knows what exists and its state | 1 | gateway; `role` also an override |
+| `feature = 38` | `Feature { string source_id = 1; string layer_id = 2; string kind = 3; repeated Tag tags = 4; google.protobuf.Timestamp observed_time = 5; double magnitude = 6; }`: what a live item is, from which source | 1 | gateway |
+| `orbit = 39` | `Orbit { string norad_id = 1; string intl_designator = 2; string omm_json = 3; }`, as Lattice keeps it (E33) | 6 | gateway |
 
 `SourceLayer { string id; string name; LayerStyle style; uint32 count; }`; `SourceState`: `OK`, `STALE` (older than
 twice `every`), `UNREACHABLE` (last fetch failed, the last snapshot kept), `NEEDS_KEY`, `REFUSED` (the file is
@@ -211,7 +219,7 @@ and TAK gets live items only when the source is *Picture*.
 
 ## Steps
 
-### Step 1 — The standard, the Layers menu, and the first two sources
+### Step 1 — The standard, the Layers menu, and the first two sources ✅
 
 **What the operator sees.** A **Layers** button (a small stack-of-sheets icon) in the map strip beside the gear,
 lit while any layer beyond the default is on. It opens a panel 280 px wide, as dense as the Tasks table: a filter
@@ -224,24 +232,32 @@ row's right end selects the **source** and opens it in the inspector: name, form
 fetch, count, licence and attribution, role (*Context* | *Picture* switch), and the last error if any. The map's
 own credit line gains each ticked source's attribution.
 
-The *Map* group is today's checkboxes, moved here unchanged (decision 1). This step's sources: **Earthquakes**
-(USGS, live, the past week worldwide, a ring glyph sized by magnitude) and **Airfields** (OurAirports,
-reference, airports and heliports with runways as short lines). Clicking an item selects it: the inspector shows
-its kind, name, tags and `USGS · 2 h ago`; a menu offers **Mark as point of interest** (item 11's, with the item's
-name as its note) and **Zone around…** (a circle zone draft of the item's radius, item 2's drawer).
+The *Map* group is today's checkboxes, moved here unchanged (decision 1). This step's sources: **Airfield weather
+(METAR)** (live: every airfield's latest report worldwide, some 5,000 stations, every 10 minutes, from the Aviation
+Weather Center's file of them all; each a small ring with a dot in its flight category's colour, VFR to LIFR, the
+one colour the glyph carries) and **Airfields** (OurAirports, reference: airports, small airfields and heliports,
+some 72,600 in all, a layer each). Clicking an item selects it: the inspector shows what the source says (for a
+METAR the raw report first, then wind, visibility, cloud, temperature), where, when it was seen and from which
+source; **Mark** makes a point of interest there (item 11's) and **Zone** a keep-out circle of 500 m round it,
+selected so the operator can change it. The menu's filter also finds ticked layers' items by name or code
+(`GMMX`), listed under *Found*; choosing one selects it and brings it into view, anywhere in the world.
 
-- **Gateway:** `--sources <dir>` (and `--area lat,lon,km`, repeatable, optional); `npm run dev` starts gw-1 with
-  `node/sources`. Both of this step's sources are `world`: every earthquake of magnitude 2.5 or more in the past
-  week (a few hundred), and every open airfield (some 70,000, in parts of at most 700 KiB, fetched once by a
-  browser and kept by its hash). `cells` coverage, and the node's request for a cell, come with step 2's
-  OpenStreetMap layers, the first too big to hold whole. A task per source runs its schedule; live items are published as entities with expiry 3× `every`;
-  reference snapshots go to the object store and the source entity's `snapshot_parts`.
+- **Gateway:** `--sources <dir>`; `npm run dev` starts gw-1 with `node/sources`. Both of this step's sources are
+  `world`. A gzip answer is unzipped by its first bytes. A task per source runs its schedule; live items are
+  published as entities living 3× `every` (at least 15 minutes) and sent again 5 s after any operator or gateway
+  node comes up (a node that hasn't yet heard the gateway drops positions it can't check: ARCHITECTURE.md §4.2,
+  the current value on reconnect); a live source fetches at once on start, a snapshot younger than `every` is kept.
+  Reference snapshots go to the object store by layer, in parts of at most 700 KiB, so ticking *Airports* fetches
+  5,282 items, not 72,617. A source whose file is removed is withdrawn: published once more as removed, expiring
+  everywhere in 10 minutes. `cells` coverage, and asking for a cell, come with the first source too big to hold
+  whole.
 - **Operator node:** nothing new; it replicates source entities and fetches a snapshot object when its browser asks.
-- **Browser:** `lib/useLayers.ts` holds which layers are ticked (per window, in local storage), fetches a ticked
-  reference layer's snapshot once (and again when its hash changes), and hands features to `map/layers.ts`, which
-  draws lines draped on the ground like roads and points as glyphs through `MarkerOverlay`'s shader. Picking hits
-  layer features after assets, tracks and zones.
-- **Search:** typing in any list's search also finds ticked layers' items by name, under a quiet *Layers* group.
+- **Asset nodes:** keep live items within their scope, as any positioned entity; holding and querying the rest
+  is step 2's.
+- **Browser:** `lib/useLayers.ts` holds which layers are ticked (in local storage), fetches a ticked reference
+  layer's parts once (and again when the gateway makes new ones), and hands items to `map/LayerOverlay.ts`, one
+  billboard collection of outline glyphs, drawn over the terrain and hidden past the horizon. Picking hits layer
+  items after assets and tracks, before zones. The node serves a snapshot to a page on this machine only.
 
 **Edge cases.** A snapshot bigger than its cap (20 MB) is refused with the reason on the source. A feed returning
 nothing keeps the last items until they expire, so a blip doesn't blank the map. Clock skew: feed times are
@@ -252,13 +268,61 @@ trusted for age, but an item dated in the future is clamped to now. No gateway, 
 attachments).
 
 **How it is checked.** Rust unit tests for the source file parser (each refusal), the `geojson` and `csv` adapters
-on fixtures in `node/c2-node/tests/sources/`, and the fetcher's backoff and staleness; `npm run sim:sources` (new):
+on fixtures, gzip, repeated CSV columns; `npm run sim:sources` (new):
 a test mesh with a gateway pointed at a local stub server serving the fixtures (no internet in tests), asserting
-source entities, live items, expiry when the stub drops one, a snapshot fetched by an operator node, and
-*Needs key*. In headless Chrome: the menu, ticking each layer, a selected earthquake's inspector, the *Map* group
+source entities in each state (working, refused, needs a key, unreachable), live items with their tags and expiry, a
+layer's snapshot fetched through an operator node, and who may read it. In headless Chrome: the menu, ticking each
+layer, a METAR's and an airfield's inspector, an item found and framed in Chile, the *Map* group
 still driving roads, and zoomed-in crops of the area.
 
-### Step 2 — Energy and critical infrastructure
+### Step 2 — The machines use it: an asset's node holds what bears on its route, and checks the route against it
+
+**What it adds.** Until now the data reaches operators. This step puts it where the planning happens: on the
+asset's node, beside the companion computer's planner and agent.
+
+- **What an asset's node holds.** Live items within its scope (step 1), and from every reference layer its role
+  needs (a source file's `for = ["asset"]`, default operators only) the items within its scope: an asset never
+  fetches a world snapshot over a radio link. It asks, through the mesh, for **its area**: a `LayerQuery`
+  (layers, a corridor: points and a width, or a circle) answered by the nearest node that holds the layer (an
+  operator node or the gateway), as history queries already are (`query_history`). The answer is kept on disk and
+  asked for again when the asset's scope moves past it or the source makes a new snapshot. Cut off, the node keeps
+  what it has, and says how old it is.
+- **A spatial index on every node** (`layers.rs`, SQLite's R*Tree, ARCHITECTURE.md §8): every layer item it holds,
+  live or reference, by its bounding box. `near(point, m)`, `along(path, width)`, `at(point)` (the areas covering a
+  point).
+- **The node's API for planners** (`api.proto`): `QueryLayers { corridor | circle | point, layers, kinds }` →
+  items, for any client: a planner workload on the companion computer, the node's own judgement, the agent, the
+  browser. `SubscribeLayers` gives the changes along a corridor as they come, so a planner re-plans on the next
+  report rather than on a timer.
+- **The route check, continuous.** The asset's node checks its live order's path (and every order queued after it)
+  whenever an item along it changes, and at least every minute: each condition the vehicle's envelope
+  (`vehicles/types.ts`) says it can't fly in becomes a problem on the asset (operator attention), naming where
+  and why: `GMMX 12 km off the route: wind 26 kt gusting 38, limit 20`. A new order whose path already breaks one
+  is refused by `why_not` with the same words; a person can confirm past it, as with Engage's one-way. Changing the
+  path itself (routing round what can be flown round) is the planner's, from step 3, once there are things on the
+  map to go round: power lines below an altitude (step 3), SIGMET areas (step 5).
+- **The asset's agent** gets the same through a `layers(along | near)` tool, so a job's plan is made against the
+  weather and the obstacles too.
+- **Volume.** Live items go to an asset's node only within its scope; publishing is batched (one mesh message per
+  hundred items) so a 5,000-station refresh reaches an operator node in seconds, not the minute step 1 takes.
+
+**What the operator sees.** The asset's problem line when a condition bites; the order's refusal reason. In the
+asset's inspector, a quiet **Route** row: `Checked 40 s ago · 3 reports along it`, the reports listed when it is
+opened. Nothing else changes on screen: this step is for the machines.
+
+**Edge cases.** No report near the route: nothing is assumed, and the Route row says `No reports along it`. A
+report older than an hour is not used to refuse, only shown. A station's wind in knots and a vehicle's limit in
+m/s are compared in one unit (`KNOT_MS` on both sides).
+
+**Out of scope.** Forecast weather along the route (TAF and model winds come in step 5 and feed the same check);
+a full path planner.
+
+**How it is checked.** Rust tests for the index and the corridor maths; `sim:sources` extended: an asset node on the
+test mesh gets only the items within its scope, keeps them through a cut, answers `QueryLayers` from them, and
+raises the wind caution when the stub's report for a station beside its route rises past the vehicle's limit; then
+refuses an order across it. In headless Chrome: the problem line and the Route row.
+
+### Step 3 — Energy and critical infrastructure
 
 **What the operator sees.** New groups in the menu:
 
@@ -294,7 +358,7 @@ failure, not as "no power lines".
 headless Chrome, each layer zoomed on Marrakech's substations and the Lalla Takerkoust dam, a selected
 substation's inspector, a zone drafted round it.
 
-### Step 3 — Telecommunications and the links we depend on
+### Step 4 — Telecommunications and the links we depend on
 
 **What the operator sees.** A **Telecoms** group: *Masts and towers* (OSM communication masts and towers),
 *Cell towers* (OpenCelliD, with radio type and operator; *Needs key* until given one), *Submarine cables* (OpenStreetMap's
@@ -320,13 +384,13 @@ at 50,000 towers, densest drawn only from 1:50k in.
 **How it is checked.** Adapter tests on fixtures; `sim:sources` serves a high K index and checks the problem line;
 in headless Chrome, the cables off Safi, the status-bar line.
 
-### Step 4 — Aircraft and ships
+### Step 5 — Aircraft and ships
 
 **What the operator sees.** An **Air** group: *Aircraft (ADS-B)* (adsb.lol, adsb.fi as its mirror), *Military
 aircraft* (adsb.lol's military list, worldwide, flagged `MIL` in the inspector), *Airfields* (from step 1),
 *Airspace* (OpenAIP, *Needs key*). A **Sea** group: *Ships (AIS)* (AISStream, *Needs key*), *Ports*.
 
-A **Flight weather** group, the briefing a crew would get, from the official sources: *METAR and TAF* (each
+A **Flight weather** group, the briefing a crew would get, from the official sources: *TAF*, beside step 1's *METAR* (each
 airfield's latest report and forecast, issued by Morocco's met service and relayed through ICAO's exchange; the
 inspector shows the raw message as issued, then one decoded line per part: `Wind 140° 6 kt · vis 8 km · SCT 2000 ft
 · BKN 9000 ft`, and the TAF's changes in time order; the airfield's glyph carries a small flight-category tick,
@@ -366,7 +430,7 @@ report a degraded position, the cell is drawn as a hairline square with `GNSS in
 `sim:sources` replays a recorded hour of aircraft from the stub and checks items, expiry, *Picture* tracks and the
 Mode S merge; in headless Chrome at a busy hour over Marrakech–Menara (GMMX).
 
-### Step 5 — Satellites overhead
+### Step 6 — Satellites overhead
 
 **What the operator sees.** A **Space** group: *Earth observation*, *Military*, *Navigation (GNSS)*, *Communications*.
 Satellites are small hollow diamonds moving along the ground under them, drawn only while above the horizon from
@@ -389,11 +453,11 @@ drops out at the next refresh.
 **How it is checked.** Propagation checked against CelesTrak's published positions for three satellites (within
 2 km); pass times against a reference run; in headless Chrome, a pass and its ground track.
 
-### Step 6 — Hazards, weather and cameras; the agent qualified on it
+### Step 7 — Hazards, weather and cameras; the agent qualified on it
 
 **What the operator sees.** A **Hazards** group: *Fires* (NASA FIRMS, each detection a small square for its pixel,
-`VIIRS · 375 m · 3 h ago`, confidence in the inspector), *Earthquakes* (from step 1), *Disasters* (GDACS, with its
-alert level). A **Weather** group (surface conditions; the flight briefing is step 4's): *Wind and visibility* (Open-Meteo on a 10 km grid over the area: a small wind
+`VIIRS · 375 m · 3 h ago`, confidence in the inspector), which a route is checked against as weather is (step 2).
+A **Weather** group (surface conditions; the flight briefing is step 5's): *Wind and visibility* (Open-Meteo on a 10 km grid over the area: a small wind
 barb per cell from 1:250k in, visibility and cloud base in the inspector of the cell), *Clouds* (NASA GIBS's daily
 imagery as a faint raster under the marks). A **Cameras** group: any camera given its own source file (a partner's CCTV over RTSP, a traffic camera's still URL): a small camera glyph;
 selecting it plays it in the inspector's video tile exactly as our assets' cameras do (MediaMTX, item 6), or shows
@@ -423,6 +487,8 @@ changed; `docs/SOURCES.md` lists every source with its licence.
 
 ## Done when
 
+- An asset's node holds the data along its route, on disk, answers its planner's and agent's queries from it, and
+  re-checks its route as reports change; what bites is a problem or a refusal.
 - A source is one file; the gateway fetches it for wherever in the world it is needed, under its licence, with its key if it needs one;
   every node sees every source and its state.
 - The Layers menu lists every layer, grouped, off until ticked, with count and age; today's map checkboxes live in it.

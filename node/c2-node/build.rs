@@ -4,6 +4,7 @@
 const PROTO_ROOT: &str = "../../proto";
 const FILES: &[&str] = &[
     "c2/v1alpha/common.proto",
+    "c2/v1alpha/source.proto",
     "c2/v1alpha/entity.proto",
     "c2/v1alpha/task.proto",
     "c2/v1alpha/alert.proto",

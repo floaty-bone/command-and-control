@@ -1,0 +1,129 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "google/protobuf/timestamp.proto";
+
+// Outside data plugged in by configuration (DATA_SOURCES_PLAN.md): a source is a file on a gateway saying what to
+// fetch, how often, in which format and under which licence. The gateway publishes one TEMPLATE_SOURCE entity per
+// source, so every node knows what exists and how it is doing, and either an entity per item (a live source) or a
+// snapshot of every item as objects (a reference source).
+
+// What a TEMPLATE_SOURCE entity is: the source itself, as its gateway last fetched it.
+message Source {
+  // As the menu shows it: "Airfield weather (METAR)".
+  string name = 1;
+  // The menu group it sits in: "Flight weather", "Energy".
+  string group = 2;
+  SourceShape shape = 3;
+  SourceState state = 4;
+  // Why the last fetch failed, or why the file was refused; empty when it is fine.
+  string error = 5;
+  // When it last fetched it successfully.
+  google.protobuf.Timestamp fetched_time = 6;
+  // How many items it holds now, over every layer.
+  uint32 item_count = 7;
+  // Under which licence the data is used, and the credit it asks for.
+  string licence = 8;
+  string attribution = 9;
+  // Whether its items are context (drawn when ticked, nothing else) or part of the picture.
+  SourceRole role = 10;
+  // Its checkboxes in the Layers menu.
+  repeated SourceLayer layers = 11;
+  reserved 12;
+  // How often it fetches, in seconds; it is stale once it misses two.
+  uint32 every_s = 13;
+  // The adapter that reads it ("geojson", "csv") and where it fetches from, without any key.
+  string format = 14;
+  string url = 15;
+  // The environment variable on the gateway holding its key, when it needs one. The key itself never leaves it.
+  string key_env = 16;
+}
+
+// One checkbox: the part of a source that is drawn one way.
+message SourceLayer {
+  string id = 1;
+  string name = 2;
+  LayerStyle style = 3;
+  // Items in it now.
+  uint32 count = 4;
+  // A reference source's snapshot of this layer: the objects holding it, each a FeatureSet, in order, so ticking
+  // one layer fetches only its own items. Empty for a live source.
+  repeated string snapshot_parts = 5;
+}
+
+enum SourceShape {
+  SOURCE_SHAPE_UNSPECIFIED = 0;
+  // An entity per item, expiring when the feed stops listing it: aircraft, weather reports, fires.
+  SOURCE_SHAPE_LIVE = 1;
+  // One snapshot of every item, refreshed now and then: power lines, airfields.
+  SOURCE_SHAPE_REFERENCE = 2;
+}
+
+enum SourceState {
+  SOURCE_STATE_UNSPECIFIED = 0;
+  // Its last fetch worked. A reader still calls it stale once it is older than two of its fetches.
+  SOURCE_STATE_OK = 1;
+  // Its last fetch failed; what it held is kept.
+  SOURCE_STATE_UNREACHABLE = 2;
+  // Its file names a key the gateway doesn't have.
+  SOURCE_STATE_NEEDS_KEY = 3;
+  // Its file is wrong; `error` says how.
+  SOURCE_STATE_REFUSED = 4;
+  // Not fetched yet since the gateway started.
+  SOURCE_STATE_STARTING = 5;
+}
+
+enum SourceRole {
+  SOURCE_ROLE_UNSPECIFIED = 0;
+  SOURCE_ROLE_CONTEXT = 1;
+  SOURCE_ROLE_PICTURE = 2;
+}
+
+enum LayerStyle {
+  LAYER_STYLE_UNSPECIFIED = 0;
+  LAYER_STYLE_POINT = 1;
+  LAYER_STYLE_LINE = 2;
+  LAYER_STYLE_AREA = 3;
+}
+
+// What a TEMPLATE_FEATURE entity is: one item of a live source.
+message Feature {
+  // The source's entity id and the layer it is drawn in.
+  string source_id = 1;
+  string layer_id = 2;
+  // What it is, in the source's words: "IFR", "large_airport".
+  string kind = 3;
+  // What the inspector shows of it, as the source file lets through.
+  repeated Tag tags = 4;
+  // When the source last saw it.
+  google.protobuf.Timestamp observed_time = 5;
+  // How big it is, where the source says: a fire's radiative power. 0 when it doesn't.
+  double magnitude = 6;
+}
+
+message Tag {
+  string key = 1;
+  string value = 2;
+}
+
+// A reference source's snapshot, or one part of it: the object an operator node fetches when a layer is ticked.
+// Its content type is application/x-c2-features.
+message FeatureSet {
+  string source_id = 1;
+  repeated Shape shapes = 2;
+}
+
+// One item of a reference source.
+message Shape {
+  // Unique within the source.
+  string id = 1;
+  string layer_id = 2;
+  string name = 3;
+  string kind = 4;
+  LayerStyle style = 5;
+  // Its points as latitude, longitude pairs in millionths of a degree, each pair the difference from the one before
+  // (the first from 0, 0): a point is one pair, a line two or more, an area a closed ring.
+  repeated sint32 coords = 6;
+  repeated Tag tags = 7;
+}

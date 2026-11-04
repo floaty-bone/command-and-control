@@ -1,0 +1,202 @@
+//! A small HTTP/1.1 client for fetching sources: one connection per fetch, TLS from the web's roots, redirects
+//! followed, the answer capped in size and time. Sources are fetched every few minutes at most, so a kept
+//! connection would buy nothing.
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::client::conn::http1;
+use hyper::header::{ACCEPT, CONTENT_TYPE, HOST, LOCATION, USER_AGENT};
+use hyper::{Method, Uri};
+use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+
+/// What we say we are. Overpass and others refuse a request without one.
+pub const AGENT: &str = concat!(
+    "c2-node/",
+    env!("CARGO_PKG_VERSION"),
+    " (gateway data sources)"
+);
+const MAX_REDIRECTS: usize = 4;
+
+fn tls() -> tokio_rustls::TlsConnector {
+    static TLS: OnceLock<tokio_rustls::TlsConnector> = OnceLock::new();
+    TLS.get_or_init(|| {
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.into(),
+        };
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tokio_rustls::TlsConnector::from(Arc::new(config))
+    })
+    .clone()
+}
+
+/// A request: GET with no body, or POST with a form body (Overpass).
+pub struct Request<'a> {
+    pub url: &'a str,
+    pub form: Option<String>,
+    pub timeout: Duration,
+    /// The most bytes taken; a larger answer is refused, not cut short.
+    pub max_bytes: usize,
+}
+
+/// Fetches `req.url`, following redirects, and returns the body of a 2xx answer.
+pub async fn fetch(req: &Request<'_>) -> Result<Bytes, String> {
+    let mut url = req.url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let fut = once(&url, req);
+        let answer = tokio::time::timeout(req.timeout, fut)
+            .await
+            .map_err(|_| format!("no answer within {} s", req.timeout.as_secs()))??;
+        match answer {
+            Answer::Body(b) => return Ok(b),
+            Answer::Redirect(to) => url = to,
+        }
+    }
+    Err("too many redirects".into())
+}
+
+enum Answer {
+    Body(Bytes),
+    Redirect(String),
+}
+
+async fn once(url: &str, req: &Request<'_>) -> Result<Answer, String> {
+    let uri: Uri = url.parse().map_err(|e| format!("bad url: {e}"))?;
+    let secure = match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => false,
+        _ => return Err("the url must start with http:// or https://".into()),
+    };
+    let host = uri.host().ok_or("the url has no host")?.to_string();
+    let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+    let tcp = TcpStream::connect((host.as_str(), port))
+        .await
+        .map_err(|e| format!("can't reach {host}: {e}"))?;
+    let _ = tcp.set_nodelay(true);
+    let path = uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
+    let authority = uri.authority().map_or(host.clone(), |a| a.to_string());
+    if secure {
+        let name =
+            rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| e.to_string())?;
+        let io = tls()
+            .connect(name, tcp)
+            .await
+            .map_err(|e| format!("TLS with {host}: {e}"))?;
+        send(io, &authority, &path, url, req).await
+    } else {
+        send(tcp, &authority, &path, url, req).await
+    }
+}
+
+async fn send<T>(
+    io: T,
+    authority: &str,
+    path: &str,
+    url: &str,
+    req: &Request<'_>,
+) -> Result<Answer, String>
+where
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sender, conn) = http1::handshake(TokioIo::new(io))
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let builder = hyper::Request::builder()
+        .uri(path)
+        .header(HOST, authority)
+        .header(USER_AGENT, AGENT)
+        .header(ACCEPT, "*/*");
+    let request = match &req.form {
+        None => builder.method(Method::GET).body(Full::new(Bytes::new())),
+        Some(form) => builder
+            .method(Method::POST)
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Full::new(Bytes::from(form.clone()))),
+    }
+    .map_err(|e| e.to_string())?;
+    let response = sender
+        .send_request(request)
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = response.status();
+    if status.is_redirection() {
+        let to = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| format!("{status} with nowhere to go"))?;
+        return Ok(Answer::Redirect(join(url, to)));
+    }
+    if !status.is_success() {
+        return Err(format!("{status}"));
+    }
+    let body = Limited::new(response.into_body(), req.max_bytes)
+        .collect()
+        .await
+        .map_err(
+            |e| match e.downcast_ref::<http_body_util::LengthLimitError>() {
+                Some(_) => format!("larger than {} MB", req.max_bytes / 1_000_000),
+                None => format!("the answer was cut off: {e}"),
+            },
+        )?;
+    Ok(Answer::Body(body.to_bytes()))
+}
+
+/// Where a redirect goes: `to` as given if absolute, else on `from`'s host.
+fn join(from: &str, to: &str) -> String {
+    if to.starts_with("http://") || to.starts_with("https://") {
+        return to.to_string();
+    }
+    let origin_end = from
+        .find("://")
+        .and_then(|i| from[i + 3..].find('/').map(|j| i + 3 + j))
+        .unwrap_or(from.len());
+    format!("{}/{}", &from[..origin_end], to.trim_start_matches('/'))
+}
+
+/// `s` as it goes in a URL's query or a form.
+pub fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_redirect_stays_on_the_host() {
+        assert_eq!(join("https://a.org/x/y?z", "/b"), "https://a.org/b");
+        assert_eq!(join("https://a.org", "b"), "https://a.org/b");
+        assert_eq!(
+            join("https://a.org/x", "https://c.org/d"),
+            "https://c.org/d"
+        );
+    }
+
+    #[test]
+    fn encoding_keeps_only_the_safe_characters() {
+        assert_eq!(encode("a b[c]=1;"), "a%20b%5Bc%5D%3D1%3B");
+    }
+}

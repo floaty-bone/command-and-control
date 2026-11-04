@@ -1,0 +1,224 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { MapDisplay, MapLayers } from '../lib/useMapStyle'
+import type { Layers } from '../lib/useLayers'
+import { ageText, groupsOf, MAP_GROUP, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
+
+interface Props {
+  /** The map's own detail: the menu's first group. */
+  display: MapDisplay
+  onDisplay: (d: MapDisplay) => void
+  /** The terrain style draws the map's own detail; satellite imagery has its own baked in. */
+  terrain: boolean
+  sources: Source[]
+  layers: Layers
+  /** Seconds, on the node's clock, for each source's age. */
+  time: number
+  /** Opens a source, or an item found by the filter, in the inspector. */
+  onSelect: (id: string) => void
+}
+
+/** The map's own detail, as today's map settings had it (DATA_SOURCES_PLAN decision 1). */
+const MAP_LAYERS: { key: keyof MapLayers; label: string }[] = [
+  { key: 'places', label: 'Place names' },
+  { key: 'peaks', label: 'Peaks' },
+  { key: 'roads', label: 'Roads' },
+  { key: 'rivers', label: 'Rivers' },
+  { key: 'builtUp', label: 'Built-up areas' },
+  { key: 'buildings', label: 'Buildings' },
+  { key: 'contours', label: 'Contour lines' },
+]
+
+/** Items the filter lists at most, below the layers it matches. */
+const FOUND_MAX = 8
+
+/** Three sheets stacked: what is drawn on the map. */
+const LayersIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+    <path d="M6 1.5 11 4 6 6.5 1 4Z" fill="none" stroke="currentColor" strokeLinejoin="round" />
+    <path d="M1 6.25 6 8.75 11 6.25M1 8.5 6 11 11 8.5" fill="none" stroke="currentColor" strokeLinejoin="round" strokeLinecap="round" />
+  </svg>
+)
+
+/** A small square that shows its own state: hollow off, filled with a tick on, a bar when some are. */
+const Check = ({ on }: { on: boolean | 'some' }) => (
+  <svg className="map-settings__check" width="10" height="10" viewBox="0 0 10 10" aria-hidden data-on={on !== false}>
+    <rect x="0.5" y="0.5" width="9" height="9" rx="1.5" />
+    {on === true && <path d="M2.5 5.2l1.6 1.6 3.4-3.6" />}
+    {on === 'some' && <path d="M2.75 5h4.5" />}
+  </svg>
+)
+
+const all = (keys: boolean[]): boolean | 'some' => (keys.every(Boolean) ? true : keys.some(Boolean) ? 'some' : false)
+
+/**
+ * The Layers menu in the map strip: every layer the map can draw, grouped, each one line (tick, name, count, age),
+ * nothing outside drawn until ticked. The map's own detail is the first group; then each group of outside sources.
+ * A filter at the top narrows the layers, and lists the ticked layers' items it finds by name.
+ */
+export default function LayersMenu({ display, onDisplay, terrain, sources, layers, time, onSelect }: Props) {
+  const button = useRef<HTMLButtonElement>(null)
+  const [rect, setRect] = useState<DOMRect | null>(null)
+  const [filter, setFilter] = useState('')
+  const open = rect !== null
+
+  useEffect(() => {
+    if (!open) return
+    const close = () => setRect(null)
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element
+      if (!target.closest('.layers-menu') && !button.current?.contains(target)) close()
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', close)
+    }
+  }, [open])
+
+  const q = filter.trim().toLowerCase()
+  const shows = (name: string, group: string) => !q || name.toLowerCase().includes(q) || group.toLowerCase().includes(q)
+  const groups = useMemo(() => groupsOf(sources), [sources])
+  const items = layers.items
+  const found: LayerItem[] = []
+  if (q.length >= 2) {
+    for (const i of items) {
+      if (i.name.toLowerCase().includes(q) || i.tags.some(([, v]) => v.toLowerCase() === q)) found.push(i)
+      if (found.length >= FOUND_MAX) break
+    }
+  }
+  const layerName = (key: string) => {
+    for (const s of sources) for (const l of s.layers) if (l.key === key) return l.name
+    return ''
+  }
+
+  const lit = layers.ticked.size > 0
+  const mapRows = MAP_LAYERS.filter((l) => shows(l.label, MAP_GROUP))
+
+  return (
+    <>
+      <button
+        ref={button}
+        className="btn btn--quiet btn--icon"
+        aria-label="Layers"
+        title="Layers"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-pressed={lit}
+        onClick={() => setRect(open ? null : button.current!.getBoundingClientRect())}
+      >
+        <LayersIcon />
+      </button>
+      {rect &&
+        createPortal(
+          <div className="map-settings layers-menu" role="dialog" aria-label="Layers" style={{ top: rect.bottom + 4, right: window.innerWidth - rect.right }}>
+            <div className="layers-menu__filter">
+              <input
+                autoFocus
+                className="field layers-menu__field"
+                type="search"
+                placeholder="Filter layers, find items"
+                aria-label="Filter layers"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </div>
+            <div className="layers-menu__body">
+              {mapRows.length > 0 && (
+                <>
+                  <div className="map-settings__group layers-menu__group" title={terrain ? undefined : 'Terrain style only: satellite imagery has its own'}>
+                    <span>{MAP_GROUP}</span>
+                  </div>
+                  {mapRows.map(({ key, label }) => (
+                    <button
+                      key={key}
+                      className="map-settings__row map-settings__toggle"
+                      role="menuitemcheckbox"
+                      aria-checked={display[key]}
+                      disabled={!terrain}
+                      onClick={() => onDisplay({ ...display, [key]: !display[key] })}
+                    >
+                      <Check on={display[key]} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+              {groups.map(({ group, sources: list }) => {
+                const rows = list.flatMap((s) => s.layers.filter((l) => shows(l.name, group) || shows(s.name, group)).map((l) => ({ s, l })))
+                if (!rows.length) return null
+                const usable = rows.filter(({ s }) => drawable(sourceState(s, time)))
+                const keys = usable.map(({ l }) => l.key)
+                const state = all(keys.map((k) => layers.ticked.has(k)))
+                return (
+                  <div key={group}>
+                    <button
+                      className="map-settings__group layers-menu__group"
+                      role="menuitemcheckbox"
+                      aria-checked={state === 'some' ? 'mixed' : state}
+                      disabled={!keys.length}
+                      onClick={() => layers.setAll(keys, state !== true)}
+                    >
+                      <Check on={state} />
+                      <span>{group}</span>
+                    </button>
+                    {rows.map(({ s, l }) => {
+                      const st = sourceState(s, time)
+                      const note = stateText(st)
+                      const age = s.fetchedAt > 0 ? ageText(time - s.fetchedAt) : ''
+                      const on = layers.ticked.has(l.key)
+                      const busy = on && layers.loading.has(l.key)
+                      const broke = on && layers.failed.has(l.key)
+                      return (
+                        <div key={l.key} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
+                          <button
+                            className="map-settings__row map-settings__toggle layers-menu__toggle"
+                            role="menuitemcheckbox"
+                            aria-checked={on}
+                            disabled={!drawable(st)}
+                            onClick={() => layers.toggle(l.key)}
+                          >
+                            <Check on={on} />
+                            <span className="layers-menu__name">{l.name}</span>
+                            {drawable(st) && <span className="layers-menu__count">{l.count.toLocaleString()}</span>}
+                            <span className="layers-menu__age" data-tone={broke || st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
+                              {busy ? 'Loading' : broke ? 'Failed' : st === 'stale' ? age : note && st === 'unreachable' ? `${note}${age ? ` · ${age}` : ''}` : (note ?? age)}
+                            </span>
+                          </button>
+                          <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
+                            i
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })}
+              {sources.length === 0 && !q && <div className="layers-menu__empty">No outside sources: the gateway fetches none.</div>}
+              {found.length > 0 && (
+                <>
+                  <div className="map-settings__group layers-menu__group">
+                    <span>Found</span>
+                  </div>
+                  {found.map((i) => (
+                    <button key={i.id} className="map-settings__row map-settings__toggle" onClick={() => onSelect(i.id)}>
+                      <span className="layers-menu__name">{i.name || i.kind}</span>
+                      <span className="layers-menu__count">{layerName(i.layer)}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
+/** Whether a source's layers can be ticked: it has (or may soon have) something to draw. */
+const drawable = (st: ReturnType<typeof sourceState>) => st !== 'needsKey' && st !== 'refused'

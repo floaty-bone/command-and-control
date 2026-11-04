@@ -57,6 +57,8 @@ import {
   VerticalOrigin,
   Viewer,
 } from 'cesium'
+import { LayerOverlay } from '../map/LayerOverlay'
+import type { LayerItem } from '../data/sources'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
@@ -146,6 +148,8 @@ interface Props {
   mapStyle: MapStyle
   /** How bright the ground is drawn and which of its layers are shown. */
   display?: MapDisplay
+  /** Every item of the outside layers the operator has ticked (DATA_SOURCES_PLAN.md); none by default. */
+  layerItems?: LayerItem[]
   /** Where the selected asset or track has been, drawn faintly under it; null for none. */
   trail?: MapTrail | null
   /** The agent's proposals waiting for a decision, drawn dashed; `bright` the one pointed at. */
@@ -176,6 +180,7 @@ const TRAIL_LIFT_M = 8
 // Kept out of the literal: Cesium honours it on polylines, but its typings don't list it there.
 const NO_DEPTH_TEST = { disableDepthTestDistance: Number.POSITIVE_INFINITY }
 const NO_PREVIEWS: { preview: Preview; bright: boolean }[] = []
+const NO_ITEMS: LayerItem[] = []
 
 // High Atlas, around Imlil (south of Marrakech, Morocco).
 const HOME = Rectangle.fromDegrees(-8.2, 30.85, -7.6, 31.25)
@@ -298,6 +303,7 @@ export default function MapView({
   display = DEFAULT_DISPLAY,
   trail = null,
   previews = NO_PREVIEWS,
+  layerItems = NO_ITEMS,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -317,6 +323,8 @@ export default function MapView({
   const applyLayersRef = useRef<(() => void) | null>(null)
   /** The drawn ground height at a point, once the viewer is up, for what is placed outside it. */
   const groundAtRef = useRef<GroundHeight | null>(null)
+  /** The ticked outside layers' points. */
+  const layerOverlayRef = useRef<LayerOverlay | null>(null)
   /** The zone being drawn, as the coordinate panel reads it; null when nothing is being drawn. */
   const [draft, setDraft] = useState<DraftState | null>(null)
   // While choosing an objective: the zone rule the point under the cursor would break, if any.
@@ -487,6 +495,13 @@ export default function MapView({
       return h === undefined ? undefined : h * EXAGGERATION
     }
     groundAtRef.current = groundAt
+    const layerOverlay = new LayerOverlay(scene, groundAt, {
+      css: (size) => `${MAP_WEIGHT} ${px(size)}px ${MAP_FONT}`,
+      scale: LABEL_SCALE,
+      halo: HALO,
+      outline: px(1),
+    })
+    layerOverlayRef.current = layerOverlay
     // Cesium asks the globe for heights itself too: the ground under the camera on every frame the
     // camera moves, and again whenever an entity changes. Each of those was the same multi-
     // millisecond mesh ray-cast; answering from the heightmaps gives the same height for free.
@@ -1710,6 +1725,7 @@ export default function MapView({
     }
     /** The ground under the detail has refined: lift the names back onto it, re-drape the rest. */
     const syncGroundDetail = () => {
+      layerOverlay.reground()
       for (const c of chunks.values()) for (const { place, label } of c.labels) label.position = placePosition(place)
       if (chunks.size) scheduleDrape()
     }
@@ -1909,6 +1925,8 @@ export default function MapView({
     }
     const pickAt = (position: Cartesian2): string | null => {
       let best = markerAt(position)
+      // Then an outside layer's item: drawn under the marks, picked after them.
+      best ??= layerOverlay.pick(position)
       // Nothing close enough on the marker layer: a click inside a zone selects the zone. The
       // smallest wins, so a zone drawn inside AO can still be picked rather than AO every time.
       if (!best) {
@@ -2031,6 +2049,8 @@ export default function MapView({
       zoneEntities.clear()
       observer.disconnect()
       overlay.dispose()
+      layerOverlay.destroy()
+      layerOverlayRef.current = null
       viewer.destroy()
       viewerRef.current = null
     }
@@ -2091,6 +2111,11 @@ export default function MapView({
     for (let i = 0; i < viewer.imageryLayers.length; i++) viewer.imageryLayers.get(i).brightness = terrain ? 1 : brightness
     viewer.scene.requestRender()
   }, [brightness, contours, mapStyle])
+  // The ticked outside layers, and which of their items is selected.
+  useEffect(() => {
+    layerOverlayRef.current?.set(layerItems, selectedId)
+  }, [layerItems, selectedId])
+
   useEffect(() => {
     displayRef.current = display
     applyLayersRef.current?.()

@@ -1,0 +1,122 @@
+/**
+ * Outside data plugged in by configuration (DATA_SOURCES_PLAN.md): the sources a gateway fetches, their layers, and
+ * the items in them. A live source's items arrive as entities; a reference source's as a snapshot of objects, one
+ * set per layer, fetched only when its layer is ticked.
+ */
+
+export type SourceState = 'ok' | 'stale' | 'unreachable' | 'needsKey' | 'refused' | 'starting'
+export type LayerStyle = 'point' | 'line' | 'area'
+
+export interface SourceLayer {
+  /** "<source entity id>/<layer id>": unique across sources, the key a tick is kept under. */
+  key: string
+  id: string
+  name: string
+  style: LayerStyle
+  count: number
+  /** A reference layer's snapshot: object ids, in order. Empty for a live layer. */
+  parts: string[]
+}
+
+export interface Source {
+  /** Its entity id, "src-metar". */
+  id: string
+  name: string
+  group: string
+  shape: 'live' | 'reference'
+  /** As published; `stale` is worked out by the reader from when it last fetched. */
+  state: SourceState
+  error: string
+  /** Seconds, on the node's clock; 0 before its first fetch. */
+  fetchedAt: number
+  everyS: number
+  itemCount: number
+  licence: string
+  attribution: string
+  format: string
+  url: string
+  keyEnv: string
+  layers: SourceLayer[]
+}
+
+/** One item of a source, live or from a snapshot: what the map draws and the inspector shows. */
+export interface LayerItem {
+  /** Unique across every source: a live item's entity id, or "<source id>/<shape id>". */
+  id: string
+  sourceId: string
+  /** The layer's key, "<source id>/<layer id>". */
+  layer: string
+  name: string
+  kind: string
+  style: LayerStyle
+  /** Latitude, longitude pairs: one for a point, more for a line or a ring. */
+  coords: [number, number][]
+  tags: [string, string][]
+  /** When the source saw it, in seconds; 0 when it doesn't say. */
+  at: number
+  /** How big it is, where the source says (a fire's radiative power); 0 when it doesn't. */
+  magnitude: number
+}
+
+/** The map's own detail, the first group in the menu. */
+export const MAP_GROUP = 'Map'
+
+/** The order the menu's groups come in after the map's own: by the questions they answer (the plan's five). */
+export const GROUP_ORDER = ['Energy', 'Critical sites', 'Telecoms', 'Air', 'Sea', 'Flight weather', 'Space', 'Hazards', 'Weather', 'Conditions', 'Cameras']
+
+/** Its state as the operator should read it now: one that has missed two fetches is stale. */
+export function sourceState(s: Source, now: number): SourceState {
+  if (s.state === 'ok' && s.fetchedAt > 0 && s.everyS > 0 && now - s.fetchedAt > 2 * s.everyS) return 'stale'
+  return s.state
+}
+
+/** "3 d", "12 min", "now": how old a source's data is, in the menu's few characters. */
+export function ageText(seconds: number): string {
+  const s = Math.max(0, seconds)
+  if (s < 60) return 'now'
+  if (s < 3600) return `${Math.floor(s / 60)} min`
+  if (s < 86_400) return `${Math.floor(s / 3600)} h`
+  return `${Math.floor(s / 86_400)} d`
+}
+
+/** What a source's row says instead of an age when it can't be drawn as it should. */
+export function stateText(state: SourceState): string | null {
+  switch (state) {
+    case 'needsKey':
+      return 'Needs key'
+    case 'refused':
+      return 'Refused'
+    case 'starting':
+      return 'Fetching'
+    case 'unreachable':
+      return 'Unreachable'
+    default:
+      return null
+  }
+}
+
+/** Points from the wire: millionths of a degree, each the difference from the one before, the first from 0, 0. */
+export function decodeCoords(coords: readonly number[]): [number, number][] {
+  const out: [number, number][] = []
+  let lat = 0
+  let lon = 0
+  for (let i = 0; i + 1 < coords.length; i += 2) {
+    lat += coords[i]
+    lon += coords[i + 1]
+    out.push([lat / 1e6, lon / 1e6])
+  }
+  return out
+}
+
+/** Groups in menu order: the known ones first as GROUP_ORDER has them, any other after, by name. */
+export function groupsOf(sources: Source[]): { group: string; sources: Source[] }[] {
+  const by = new Map<string, Source[]>()
+  for (const s of sources) by.set(s.group, [...(by.get(s.group) ?? []), s])
+  const rank = (g: string) => {
+    const i = GROUP_ORDER.indexOf(g)
+    return i < 0 ? GROUP_ORDER.length : i
+  }
+  return [...by.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([group, list]) => ({ group, sources: list.sort((a, b) => a.name.localeCompare(b.name)) }))
+}

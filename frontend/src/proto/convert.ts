@@ -57,6 +57,8 @@ import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { vehicleOf } from '../vehicles'
 import { isVehicleTypeId } from '../vehicles'
 import type { Zone, ZoneKind } from '../data/zones'
+import { LayerStyle as PbLayerStyle, SourceShape, SourceState as PbSourceState, type FeatureSet } from '../gen/c2/v1alpha/source_pb'
+import { decodeCoords, type LayerItem, type LayerStyle, type Source, type SourceState } from '../data/sources'
 
 /**
  * The app's types to schema messages and back: the edge where the simulation meets the wire.
@@ -966,4 +968,78 @@ export function protoToAlert(p: PbAlert): Alert {
     clearedAt: p.clearedTime ? fromTime(p.clearedTime) : null,
     acknowledged: p.acknowledged,
   }
+}
+
+// --- Sources -----------------------------------------------------------------------------------
+
+const SOURCE_STATE = table<Exclude<SourceState, 'stale'>, PbSourceState>({
+  ok: PbSourceState.OK,
+  unreachable: PbSourceState.UNREACHABLE,
+  needsKey: PbSourceState.NEEDS_KEY,
+  refused: PbSourceState.REFUSED,
+  starting: PbSourceState.STARTING,
+})
+const LAYER_STYLE = table<LayerStyle, PbLayerStyle>({ point: PbLayerStyle.POINT, line: PbLayerStyle.LINE, area: PbLayerStyle.AREA })
+
+/** An outside source a gateway fetches, as the Layers menu and its inspector read it. */
+export function entityToSource(e: Entity): Source {
+  const s = e.source
+  return {
+    id: e.entityId,
+    name: s?.name || e.aliases?.name || e.entityId,
+    group: s?.group || 'Other',
+    shape: s?.shape === SourceShape.REFERENCE ? 'reference' : 'live',
+    state: SOURCE_STATE.from(s?.state ?? 0, 'starting'),
+    error: s?.error ?? '',
+    fetchedAt: s?.fetchedTime ? fromTime(s.fetchedTime) : 0,
+    everyS: s?.everyS ?? 0,
+    itemCount: s?.itemCount ?? 0,
+    licence: s?.licence ?? '',
+    attribution: s?.attribution ?? '',
+    format: s?.format ?? '',
+    url: s?.url ?? '',
+    keyEnv: s?.keyEnv ?? '',
+    layers: (s?.layers ?? []).map((l) => ({
+      key: `${e.entityId}/${l.id}`,
+      id: l.id,
+      name: l.name,
+      style: LAYER_STYLE.from(l.style, 'point'),
+      count: l.count,
+      parts: l.snapshotParts,
+    })),
+  }
+}
+
+/** One item of a live source. */
+export function entityToFeature(e: Entity): LayerItem {
+  const f = e.feature
+  const p = e.location?.position
+  return {
+    id: e.entityId,
+    sourceId: f?.sourceId ?? '',
+    layer: `${f?.sourceId ?? ''}/${f?.layerId ?? ''}`,
+    name: e.aliases?.name ?? '',
+    kind: f?.kind ?? '',
+    style: 'point',
+    coords: p ? [[p.latDeg, p.lonDeg]] : [],
+    tags: (f?.tags ?? []).map((t) => [t.key, t.value]),
+    at: f?.observedTime ? fromTime(f.observedTime) : 0,
+    magnitude: f?.magnitude ?? 0,
+  }
+}
+
+/** A reference layer's snapshot part, as items. */
+export function featureSetToItems(set: FeatureSet): LayerItem[] {
+  return set.shapes.map((s) => ({
+    id: `${set.sourceId}/${s.id}`,
+    sourceId: set.sourceId,
+    layer: `${set.sourceId}/${s.layerId}`,
+    name: s.name,
+    kind: s.kind,
+    style: LAYER_STYLE.from(s.style, 'point'),
+    coords: decodeCoords(s.coords),
+    tags: s.tags.map((t) => [t.key, t.value]),
+    at: 0,
+    magnitude: 0,
+  }))
 }

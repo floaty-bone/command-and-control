@@ -1,0 +1,39 @@
+# Every open airfield in the world, from OurAirports (some 70,000), refreshed weekly.
+# https://ourairports.com/data/
+id = "ourairports"
+name = "Airfields"
+group = "Air"
+shape = "reference"
+format = "csv"
+url = "https://davidmegginson.github.io/ourairports-data/airports.csv"
+every = "7d"
+licence = "Public domain"
+attribution = "OurAirports"
+
+[fields]
+id = "ident"
+name = "name"
+kind = "type"
+lat = "latitude_deg"
+lon = "longitude_deg"
+
+[[layers]]
+id = "airports"
+name = "Airports"
+style = "point"
+match = { type = ["large_airport", "medium_airport"] }
+tags = [["ICAO", "icao_code"], ["IATA", "iata_code"], ["Elevation ft", "elevation_ft"], ["Serves", "municipality"], ["Country", "iso_country"], ["Scheduled service", "scheduled_service"]]
+
+[[layers]]
+id = "airstrips"
+name = "Small airfields"
+style = "point"
+match = { type = ["small_airport", "seaplane_base"] }
+tags = [["Code", "gps_code"], ["Elevation ft", "elevation_ft"], ["Near", "municipality"], ["Country", "iso_country"]]
+
+[[layers]]
+id = "heliports"
+name = "Heliports"
+style = "point"
+match = { type = ["heliport"] }
+tags = [["Code", "gps_code"], ["Elevation ft", "elevation_ft"], ["Near", "municipality"], ["Country", "iso_country"]]

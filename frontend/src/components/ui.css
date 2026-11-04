@@ -505,3 +505,117 @@
   color: var(--text-tertiary);
   cursor: default;
 }
+
+/* The Layers menu (DATA_SOURCES_PLAN step 1): the map settings' panel, wider, with a filter on top and every
+   layer one line: tick, name, count, age. Scrolls inside itself when the groups are many. */
+.layers-menu {
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 120px);
+}
+.layers-menu__filter {
+  flex: none;
+  padding: 2px 8px 4px;
+}
+.field.layers-menu__field {
+  width: 100%;
+  height: 20px;
+  padding: 0 6px;
+  border-color: transparent;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 11px;
+}
+.field.layers-menu__field:hover {
+  border-color: var(--separator);
+}
+.field.layers-menu__field:focus {
+  border-color: var(--accent);
+}
+.layers-menu__field::placeholder {
+  color: var(--text-tertiary);
+}
+.layers-menu__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.layers-menu__body > :first-child,
+.layers-menu__body > :first-child > .layers-menu__group {
+  margin-top: 0;
+  border-top: 0;
+}
+/* A group's label is its own checkbox: all, none, or some of its layers. */
+.layers-menu__group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+button.layers-menu__group {
+  cursor: pointer;
+}
+button.layers-menu__group:hover:not(:disabled) {
+  color: var(--text);
+}
+button.layers-menu__group:disabled {
+  cursor: default;
+}
+.layers-menu__row {
+  display: flex;
+  align-items: center;
+}
+.layers-menu__toggle {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+.layers-menu__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layers-menu__count,
+.layers-menu__age {
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.layers-menu__age {
+  min-width: 34px;
+  text-align: right;
+}
+.layers-menu__age[data-tone='caution'] {
+  color: var(--caution);
+}
+/* The source behind a row, opened in the inspector: a small quiet letter, lit on hover. */
+.layers-menu__info {
+  flex: none;
+  width: 18px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-style: italic;
+  cursor: pointer;
+}
+.layers-menu__info:hover {
+  color: var(--text);
+}
+.layers-menu__empty {
+  padding: 6px 10px;
+  color: var(--text-tertiary);
+}

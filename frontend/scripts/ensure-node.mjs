@@ -4,7 +4,8 @@
 //   group's gateway, linked to ops-1, holding everything and keeping its history in
 //   node/history/gw-1 as Parquet, and serving the picture to TAK clients as Cursor-on-Target on
 //   TCP 8087; asset-2 on 7074 (GOLF-7) and asset-3 on 7075 (ALPHA-1), each linked to asset-1. asset-1 flies BRAVO-2 through the flight controller ensure-mcu.mjs starts. With LATTICE_URL and LATTICE_TOKEN set, gw-1 also mirrors the picture to and from
-//   that Lattice environment (`cargo run --example lattice_mock` in node/ serves a stand-in).
+//   that Lattice environment (`cargo run --example lattice_mock` in node/ serves a stand-in). gw-1 also fetches the
+//   outside data sources in node/sources (DATA_SOURCES_PLAN.md) and publishes them to the mesh.
 // They find each other over Zenoh on localhost (7447 to 7452), on mutual-TLS links. Each needs
 // a key and certificates from the group's CA: `c2-node pki` makes what is missing in node/pki first.
 // ops-1, asset-2 and asset-3 run an agent beside them (`--agent`, NODE_AGENT_PLAN steps 1 and 3), all with the
@@ -22,7 +23,7 @@ const NODES = [
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447], agent: true },
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
-  { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true, cot: 8087 },
+  { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true, cot: 8087, sources: true },
   // A node per vehicle that can carry a model (NODE_AGENT_PLAN step 3), each with its agent: GOLF-7, the helicopter,
   // and ALPHA-1, the delta wing. The simulator publishes them there (`HOME` in vehicles/fleet.ts). The small ones
   // stay together on asset-1, with no agent.
@@ -67,6 +68,8 @@ function start(n) {
   for (const p of n.connect) args.push('--connect', `tls/127.0.0.1:${p}`)
   if (n.history) args.push('--history', '../node/history')
   if (n.cot) args.push('--cot-tcp', n.cot)
+  // Outside data (DATA_SOURCES_PLAN.md): every source file in node/sources, fetched by the gateway.
+  if (n.sources) args.push('--sources', '../node/sources')
   if (n.agent && MODEL) args.push('--agent', MODEL)
   if (n.role === 'gateway' && process.env.LATTICE_URL) args.push('--lattice-url', process.env.LATTICE_URL)
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])

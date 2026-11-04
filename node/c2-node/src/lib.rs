@@ -23,6 +23,7 @@ pub mod pki;
 pub mod problems;
 pub mod rules;
 pub mod server;
+pub mod sources;
 pub mod store;
 pub mod symbology;
 pub mod tasks;

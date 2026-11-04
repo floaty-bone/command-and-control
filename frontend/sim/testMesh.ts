@@ -22,11 +22,13 @@ export const AGENT_BIN = process.env.C2_AGENT_BIN ?? `../node/target/debug/c2-ag
 
 export interface MeshNode {
   id: string
-  role: 'operator' | 'asset'
+  role: 'operator' | 'asset' | 'gateway'
   port: number
   zenoh: number
   /** The demo assets it is home to, by callsign. */
   assets?: string[]
+  /** More arguments for its node, such as a gateway's `--sources`. */
+  args?: string[]
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -70,6 +72,7 @@ export async function startMesh(nodes: MeshNode[]): Promise<Mesh> {
   for (const n of nodes) {
     const args = ['--node-id', n.id, '--pki', join(dir, 'pki'), '--port', n.port, '--db', join(dir, `${n.id}.db`), '--listen', `tls/127.0.0.1:${n.zenoh}`]
     if (n !== nodes[0]) args.push('--connect', `tls/127.0.0.1:${nodes[0].zenoh}`)
+    args.push(...(n.args ?? []))
     children.push(spawn(NODE_BIN, args.map(String), { stdio: 'ignore' }))
   }
   for (const n of nodes) {

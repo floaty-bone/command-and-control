@@ -6,8 +6,10 @@
  * converts it back. Anything an operator can see that doesn't survive is a schema or converter bug.
  * Fields only the simulator has (ground truth, planner state) are left out on purpose.
  */
-import { fromBinary, toBinary } from '@bufbuild/protobuf'
-import { EntitySchema } from '../gen/c2/v1alpha/entity_pb'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
+import { EntitySchema, Template } from '../gen/c2/v1alpha/entity_pb'
+import { FeatureSetSchema, LayerStyle, SourceRole, SourceShape, SourceState } from '../gen/c2/v1alpha/source_pb'
 import { TaskSchema } from '../gen/c2/v1alpha/task_pb'
 import { AlertSchema } from '../gen/c2/v1alpha/alert_pb'
 import * as C from './convert'
@@ -146,3 +148,50 @@ for (const status of statuses) {
 }
 if (statusDiffs) throw new Error(`${statusDiffs} task statuses did not round-trip`)
 console.log(`All ${statuses.length} task statuses round-trip`)
+
+// Outside sources (DATA_SOURCES_PLAN step 1): the gateway publishes them and the browser only reads them, so what is
+// checked is that every field it writes arrives as the app reads it, and a snapshot's points come back to a millionth.
+{
+  const fetched = timestampFromMs(Date.UTC(2026, 10, 4, 3, 0, 0))
+  const src = create(EntitySchema, {
+    entityId: 'src-ourairports',
+    ontology: { template: Template.SOURCE },
+    source: {
+      name: 'Airfields', group: 'Air', shape: SourceShape.REFERENCE, state: SourceState.UNREACHABLE, error: '502 Bad Gateway',
+      fetchedTime: fetched, itemCount: 3, licence: 'Public domain', attribution: 'OurAirports', role: SourceRole.CONTEXT,
+      layers: [{ id: 'airports', name: 'Airports', style: LayerStyle.POINT, count: 3, snapshotParts: ['a'.repeat(64)] }],
+      everyS: 604_800, format: 'csv', url: 'https://x.org/a.csv', keyEnv: '',
+    },
+  })
+  const s = C.entityToSource(fromBinary(EntitySchema, toBinary(EntitySchema, src)))
+  const want = { id: 'src-ourairports', name: 'Airfields', group: 'Air', shape: 'reference', state: 'unreachable', error: '502 Bad Gateway', itemCount: 3, everyS: 604_800, format: 'csv', licence: 'Public domain', attribution: 'OurAirports' }
+  for (const [k, v] of Object.entries(want)) if ((s as unknown as Record<string, unknown>)[k] !== v) throw new Error(`source ${k}: ${String((s as unknown as Record<string, unknown>)[k])}`)
+  if (s.layers[0].key !== 'src-ourairports/airports' || s.layers[0].parts[0] !== 'a'.repeat(64) || s.fetchedAt !== C.fromTime(fetched)) throw new Error('source layers or time')
+
+  const feature = create(EntitySchema, {
+    entityId: 'metar.GMMX',
+    ontology: { template: Template.FEATURE },
+    aliases: { name: 'GMMX' },
+    location: { position: { latDeg: 31.1, lonDeg: -7.95 } },
+    feature: { sourceId: 'src-metar', layerId: 'metar', kind: 'VFR', tags: [{ key: 'Wind kt', value: '4.1' }], observedTime: fetched, magnitude: 4.1 },
+  })
+  const f = C.entityToFeature(fromBinary(EntitySchema, toBinary(EntitySchema, feature)))
+  if (f.layer !== 'src-metar/metar' || f.magnitude !== 4.1 || f.coords[0][0] !== 31.1 || f.tags[0][1] !== '4.1' || f.name !== 'GMMX') throw new Error(`feature: ${JSON.stringify(f)}`)
+
+  // The gateway's encoding: millionths of a degree, each the difference from the one before.
+  const pts: [number, number][] = [[31.6069, -8.0363], [31.607, -8.0361], [-89.999999, 179.999999]]
+  let pl = 0
+  let po = 0
+  const coords: number[] = []
+  for (const [la, lo] of pts) {
+    const a = Math.round(la * 1e6)
+    const b = Math.round(lo * 1e6)
+    coords.push(a - pl, b - po)
+    pl = a
+    po = b
+  }
+  const set = create(FeatureSetSchema, { sourceId: 'src-x', shapes: [{ id: 'l1', layerId: 'lines', name: 'L', kind: 'line', style: LayerStyle.LINE, coords, tags: [] }] })
+  const items = C.featureSetToItems(fromBinary(FeatureSetSchema, toBinary(FeatureSetSchema, set)))
+  if (items[0].id !== 'src-x/l1' || items[0].style !== 'line' || items[0].coords.some(([la, lo], i) => Math.abs(la - pts[i][0]) > 1e-6 || Math.abs(lo - pts[i][1]) > 1e-6)) throw new Error(`snapshot: ${JSON.stringify(items[0])}`)
+  console.log('Sources, features and snapshots read back as published')
+}

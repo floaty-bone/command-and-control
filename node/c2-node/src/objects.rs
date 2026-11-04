@@ -9,7 +9,13 @@ use sha2::{Digest, Sha256};
 pub const MAX_OBJECT: usize = 768 * 1024;
 
 /// What may be stored: images a browser shows in an `<img>`. Not SVG, which can carry script.
-pub const CONTENT_TYPES: &[&str] = &["image/jpeg", "image/png", "image/webp"];
+/// And a reference source's snapshot (`sources::FEATURES`), which the browser decodes and never shows as is.
+pub const CONTENT_TYPES: &[&str] = &[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    crate::sources::FEATURES,
+];
 
 /// How many objects a node keeps; the oldest go first.
 pub const KEEP: usize = 2000;
@@ -39,7 +45,9 @@ pub fn check(data: &[u8], content_type: &str) -> Result<(), String> {
         return Err(format!("larger than {} KiB", MAX_OBJECT / 1024));
     }
     if !CONTENT_TYPES.contains(&content_type) {
-        return Err(format!("{content_type} isn't stored; images only"));
+        return Err(format!(
+            "{content_type} isn't stored; images and source snapshots only"
+        ));
     }
     Ok(())
 }

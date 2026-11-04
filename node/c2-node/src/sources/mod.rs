@@ -1,0 +1,640 @@
+//! Outside data plugged in by configuration (DATA_SOURCES_PLAN.md). A gateway started with `--sources <dir>` reads
+//! every `*.toml` there, fetches each on its schedule and publishes what it got as its own data: one
+//! `TEMPLATE_SOURCE` entity per source with its state and layers, and either an entity per item (a live source) or
+//! a snapshot of every item as objects of `FeatureSet`s (a reference source), which an operator node fetches only
+//! when its browser asks. Keys stay in the gateway's environment.
+
+pub mod adapters;
+pub mod file;
+pub mod http;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use prost::Message;
+use prost_types::Timestamp;
+
+use crate::node::Node;
+use crate::pb::client_message::Body as Request;
+use crate::pb::{
+    Aliases, ClientRole, Entity, Feature, FeatureSet, LayerStyle, Location, Ontology, Position,
+    PublishEntity, Shape as PbShape, Source, SourceLayer, SourceRole, SourceShape, SourceState,
+    Tag, Template,
+};
+use adapters::Item;
+use file::{Shape, SourceFile, Style};
+
+/// The content type of a snapshot's parts.
+pub const FEATURES: &str = "application/x-c2-features";
+/// The most bytes in one part of a snapshot, under the object store's cap.
+const PART_BYTES: usize = 700 * 1024;
+/// The least a live item lives without being heard again.
+const LEAST_LIFE_MS: i64 = 15 * 60_000;
+/// Waits after failed fetches: doubling from the first, never longer than the source's own `every`.
+const FIRST_RETRY: Duration = Duration::from_secs(60);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a withdrawn source is still seen, saying so, before it expires everywhere.
+const WITHDRAWN_MS: i64 = 10 * 60_000;
+/// How long after a peer comes up its live items are sent again.
+const SETTLE: Duration = Duration::from_secs(5);
+
+/// The entity a source is published as.
+pub fn source_entity_id(id: &str) -> String {
+    format!("src-{id}")
+}
+
+/// The entity a live source's item is published as.
+pub fn item_entity_id(source: &str, item: &str) -> String {
+    format!("{source}.{item}")
+}
+
+/// Who publishes it: the gateway's sources service.
+fn owner(node: &Node) -> String {
+    format!("{}/sources", node.node_id)
+}
+
+/// Starts every source in `dir`. A file that can't be read is published as refused, with why.
+pub async fn run(node: Arc<Node>, dir: &Path) {
+    let mut paths: Vec<_> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+            .collect(),
+        Err(e) => {
+            tracing::error!(dir = %dir.display(), error = %e, "can't read the sources folder");
+            return;
+        }
+    };
+    paths.sort();
+    tracing::info!(dir = %dir.display(), files = paths.len(), "fetching data sources");
+    tokio::spawn(reannounce(node.clone()));
+    withdraw_removed(&node, &paths).await;
+    for path in paths {
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let parsed = std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| SourceFile::parse(&t));
+        match parsed {
+            Ok(f) => {
+                tokio::spawn(keep(node.clone(), f));
+            }
+            Err(why) => {
+                tracing::warn!(file = %path.display(), why, "source refused");
+                let id: String = stem
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+                let refused = Source {
+                    name: stem.clone(),
+                    state: SourceState::Refused as i32,
+                    error: why,
+                    ..Default::default()
+                };
+                publish(&node, entity_of(&id, refused)).await;
+            }
+        }
+    }
+}
+
+/// Withdraws the sources this gateway published before whose files are gone. A source never expires by itself,
+/// and a node that held one before it was deleted here would keep it, so it is published once more, saying it was
+/// removed, to expire everywhere in `WITHDRAWN_MS`; `reannounce` sends it to nodes that come up meanwhile. Its live
+/// items expire on their own.
+async fn withdraw_removed(node: &Node, paths: &[std::path::PathBuf]) {
+    let ids: std::collections::HashSet<String> = paths
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|t| toml::from_str::<toml::Table>(&t).ok())
+        .filter_map(|t| t.get("id").and_then(|v| v.as_str()).map(source_entity_id))
+        .chain(
+            paths
+                .iter()
+                .filter_map(|p| p.file_stem())
+                .map(|s| source_entity_id(&s.to_string_lossy().to_ascii_lowercase())),
+        )
+        .collect();
+    let mine = owner(node);
+    let gone: Vec<Entity> = {
+        let st = node.state.lock().await;
+        st.store
+            .all_published()
+            .filter(|(o, e)| {
+                (*o == mine || *o == "sources")
+                    && e.ontology.as_ref().map(|o| o.template) == Some(Template::Source as i32)
+                    && e.no_expiry
+                    && !ids.contains(&e.entity_id)
+            })
+            .map(|(_, e)| e.clone())
+            .collect()
+    };
+    for e in gone {
+        tracing::info!(id = e.entity_id, "source file removed; withdrawing it");
+        let mut source = e.source.clone().unwrap_or_default();
+        source.state = SourceState::Refused as i32;
+        source.error = "Its file was removed from the gateway".into();
+        publish(
+            node,
+            Entity {
+                no_expiry: false,
+                expiry_time: Some(timestamp(Node::now_ms() + WITHDRAWN_MS)),
+                provenance: None,
+                source: Some(source),
+                ..e
+            },
+        )
+        .await;
+    }
+}
+
+/// Sends a live source's items again whenever an operator or gateway node comes up: they change only as often as
+/// the source is fetched, every few minutes, and positioned data that expires goes out once, with no catching up
+/// for a node that wasn't there (ARCHITECTURE.md §4.2: on reconnect, the current value only).
+async fn reannounce(node: Arc<Node>) {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut events = node.events.subscribe();
+    loop {
+        match events.recv().await {
+            Ok(event) => {
+                let crate::node::Event::Peer { info, .. } = &*event else {
+                    continue;
+                };
+                if !info.up || info.revoked || info.role == "asset" {
+                    continue;
+                }
+            }
+            Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => return,
+        }
+        // A node that has just come up may not have heard this one yet, and drops what it can't check: wait for
+        // both to have heard each other, then send once for every peer that came up meanwhile.
+        tokio::time::sleep(SETTLE).await;
+        loop {
+            match events.try_recv() {
+                Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+            }
+        }
+        let mine = owner(&node);
+        let held: Vec<Entity> = {
+            let st = node.state.lock().await;
+            st.store
+                .all_published()
+                .filter(|(o, e)| {
+                    (*o == mine || *o == "sources")
+                        && match e.ontology.as_ref().map(|o| o.template) {
+                            Some(t) if t == Template::Feature as i32 => true,
+                            // A withdrawn source: the only one that expires.
+                            Some(t) if t == Template::Source as i32 => !e.no_expiry,
+                            _ => false,
+                        }
+                })
+                .map(|(_, e)| Entity {
+                    provenance: None,
+                    ..e.clone()
+                })
+                .collect()
+        };
+        if !held.is_empty() {
+            tracing::debug!(
+                items = held.len(),
+                "a peer came up: sending the live sources' items again"
+            );
+        }
+        for e in held {
+            publish(&node, e).await;
+        }
+    }
+}
+
+/// How a source stands between fetches.
+#[derive(Default)]
+struct Status {
+    state: SourceState,
+    error: String,
+    fetched_ms: i64,
+    counts: Vec<u32>,
+    /// A reference source's snapshot, by layer.
+    parts: Vec<Vec<String>>,
+}
+
+/// Fetches one source on its schedule, for as long as the gateway runs.
+async fn keep(node: Arc<Node>, f: SourceFile) {
+    let every = f.every().expect("checked when read");
+    let mut status = restore(&node, &f).await;
+    let key = match f.key_env.as_str() {
+        "" => None,
+        var => match std::env::var(var) {
+            Ok(k) if !k.trim().is_empty() => Some(k.trim().to_string()),
+            _ => {
+                status.state = SourceState::NeedsKey;
+                status.error = format!("Set {var} on the gateway");
+                publish(&node, entity_of(&f.id, source_of(&f, &status))).await;
+                tracing::info!(source = f.id, var, "source needs a key; not fetching");
+                return;
+            }
+        },
+    };
+    // A snapshot fetched recently enough before a restart stands until it is due: it is kept on disk. A live
+    // source's items aren't (they are positions, republished as they change), so it fetches at once.
+    let since = Duration::from_millis((Node::now_ms() - status.fetched_ms).max(0) as u64);
+    let held = status.fetched_ms > 0
+        && f.shape == Shape::Reference
+        && status.parts.iter().any(|p| !p.is_empty());
+    if held && since < every {
+        status.state = SourceState::Ok;
+        publish(&node, entity_of(&f.id, source_of(&f, &status))).await;
+        tokio::time::sleep(every - since).await;
+    } else {
+        status.state = SourceState::Starting;
+        publish(&node, entity_of(&f.id, source_of(&f, &status))).await;
+    }
+    let mut retry = FIRST_RETRY;
+    loop {
+        let wait = match fetch(&f, key.as_deref())
+            .await
+            .and_then(|body| adapters::read(&f, &body))
+        {
+            Ok(items) => {
+                let shown = take(&node, &f, &mut status, items).await;
+                tracing::info!(source = f.id, items = shown, "source fetched");
+                retry = FIRST_RETRY;
+                every
+            }
+            Err(why) => {
+                tracing::warn!(
+                    source = f.id,
+                    why,
+                    "source fetch failed; keeping what it had"
+                );
+                status.state = SourceState::Unreachable;
+                status.error = why;
+                let wait = retry.min(every);
+                retry = (retry * 2).min(every);
+                wait
+            }
+        };
+        publish(&node, entity_of(&f.id, source_of(&f, &status))).await;
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// What the gateway published last time, so a restart carries on from it.
+async fn restore(node: &Node, f: &SourceFile) -> Status {
+    let held = node.state.lock().await.store.get(&source_entity_id(&f.id));
+    let Some(s) = held.and_then(|e| e.source) else {
+        return Status::default();
+    };
+    Status {
+        state: SourceState::Starting,
+        error: String::new(),
+        fetched_ms: s.fetched_time.as_ref().map_or(0, ms),
+        counts: f
+            .layers
+            .iter()
+            .map(|l| {
+                s.layers
+                    .iter()
+                    .find(|h| h.id == l.id)
+                    .map_or(0, |h| h.count)
+            })
+            .collect(),
+        parts: f
+            .layers
+            .iter()
+            .map(|l| {
+                s.layers
+                    .iter()
+                    .find(|h| h.id == l.id)
+                    .map(|h| h.snapshot_parts.clone())
+                    .unwrap_or_default()
+            })
+            .collect(),
+    }
+}
+
+/// The source's answer, from its url or else each mirror in turn.
+async fn fetch(f: &SourceFile, key: Option<&str>) -> Result<Vec<u8>, String> {
+    let mut last = String::new();
+    for url in std::iter::once(&f.url).chain(&f.mirrors) {
+        let url = match key {
+            Some(k) => url.replace("{key}", &http::encode(k)),
+            None => url.clone(),
+        };
+        let req = http::Request {
+            url: &url,
+            form: None,
+            timeout: FETCH_TIMEOUT,
+            max_bytes: f.max_mb as usize * 1_000_000,
+        };
+        match http::fetch(&req).await {
+            Ok(body) => return unzip(&body, req.max_bytes),
+            // Never the url itself in the error: it may carry the key.
+            Err(why) => last = why,
+        }
+    }
+    Err(last)
+}
+
+/// The answer as sent, or unzipped when it is gzip (a `.gz` file, such as the world's METARs): read by its first
+/// two bytes, whatever the server says it is.
+fn unzip(body: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if !body.starts_with(&[0x1f, 0x8b]) {
+        return Ok(body.to_vec());
+    }
+    let mut out = Vec::new();
+    flate2::read::MultiGzDecoder::new(body)
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("not gzip after all: {e}"))?;
+    if out.len() > max_bytes {
+        return Err(format!("larger than {} MB unzipped", max_bytes / 1_000_000));
+    }
+    Ok(out)
+}
+
+/// Publishes what a fetch got, and returns how many items it holds.
+async fn take(node: &Node, f: &SourceFile, status: &mut Status, items: Vec<Item>) -> usize {
+    let now = Node::now_ms();
+    let mut counts = vec![0u32; f.layers.len()];
+    for i in &items {
+        counts[i.layer] += 1;
+    }
+    match f.shape {
+        Shape::Live => {
+            let life = (3 * f.every().expect("checked").as_millis() as i64).max(LEAST_LIFE_MS);
+            for item in &items {
+                if let Some(e) = live_entity(f, item, now + life) {
+                    publish(node, e).await;
+                }
+            }
+        }
+        Shape::Reference => match store_snapshot(node, f, &items).await {
+            Ok(parts) => status.parts = parts,
+            Err(why) => {
+                status.state = SourceState::Unreachable;
+                status.error = why;
+                return items.len();
+            }
+        },
+    }
+    status.state = SourceState::Ok;
+    status.error.clear();
+    status.fetched_ms = now;
+    status.counts = counts;
+    items.len()
+}
+
+/// A live item as the entity it is published as. Live items are points; anything else isn't published.
+fn live_entity(f: &SourceFile, item: &Item, expires_ms: i64) -> Option<Entity> {
+    let &[(lat, lon)] = item.coords.as_slice() else {
+        return None;
+    };
+    Some(Entity {
+        entity_id: item_entity_id(&f.id, &item.id),
+        is_live: true,
+        expiry_time: Some(timestamp(expires_ms)),
+        ontology: Some(Ontology {
+            template: Template::Feature as i32,
+            ..Default::default()
+        }),
+        aliases: Some(Aliases {
+            name: item.name.clone(),
+            ..Default::default()
+        }),
+        location: Some(Location {
+            position: Some(Position {
+                lat_deg: lat,
+                lon_deg: lon,
+                alt_hae_m: 0.0,
+            }),
+            ..Default::default()
+        }),
+        feature: Some(Feature {
+            source_id: source_entity_id(&f.id),
+            layer_id: f.layers[item.layer].id.clone(),
+            kind: item.kind.clone(),
+            tags: tags(&item.tags),
+            observed_time: item.time_ms.map(timestamp),
+            magnitude: item.magnitude,
+        }),
+        ..Default::default()
+    })
+}
+
+/// Keeps a reference source's items as objects, layer by layer, of at most `PART_BYTES` each, and returns each
+/// layer's object ids in order.
+async fn store_snapshot(
+    node: &Node,
+    f: &SourceFile,
+    items: &[Item],
+) -> Result<Vec<Vec<String>>, String> {
+    let mut out = Vec::with_capacity(f.layers.len());
+    for layer in 0..f.layers.len() {
+        let mine: Vec<&Item> = items.iter().filter(|i| i.layer == layer).collect();
+        out.push(store_layer(node, f, &mine).await?);
+    }
+    Ok(out)
+}
+
+async fn store_layer(node: &Node, f: &SourceFile, items: &[&Item]) -> Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    let mut set = FeatureSet {
+        source_id: source_entity_id(&f.id),
+        shapes: Vec::new(),
+    };
+    let mut size = 0;
+    for item in items {
+        let shape = shape_of(f, item);
+        let len = shape.encoded_len() + 4;
+        if size + len > PART_BYTES && !set.shapes.is_empty() {
+            parts.push(
+                node.put_object(&std::mem::take(&mut set).encode_to_vec(), FEATURES)
+                    .await?,
+            );
+            set.source_id = source_entity_id(&f.id);
+            size = 0;
+        }
+        size += len;
+        set.shapes.push(shape);
+    }
+    if !set.shapes.is_empty() {
+        parts.push(node.put_object(&set.encode_to_vec(), FEATURES).await?);
+    }
+    Ok(parts)
+}
+
+fn shape_of(f: &SourceFile, item: &Item) -> PbShape {
+    let layer = &f.layers[item.layer];
+    PbShape {
+        id: item.id.clone(),
+        layer_id: layer.id.clone(),
+        name: item.name.clone(),
+        kind: item.kind.clone(),
+        style: style_of(layer.style) as i32,
+        coords: encode_coords(&item.coords),
+        tags: tags(&item.tags),
+    }
+}
+
+/// Points as millionths of a degree, each the difference from the one before, the first from 0, 0.
+pub fn encode_coords(coords: &[(f64, f64)]) -> Vec<i32> {
+    let mut out = Vec::with_capacity(coords.len() * 2);
+    let (mut plat, mut plon) = (0i64, 0i64);
+    for &(lat, lon) in coords {
+        let (la, lo) = ((lat * 1e6).round() as i64, (lon * 1e6).round() as i64);
+        out.push((la - plat) as i32);
+        out.push((lo - plon) as i32);
+        (plat, plon) = (la, lo);
+    }
+    out
+}
+
+/// The other way.
+pub fn decode_coords(coords: &[i32]) -> Vec<(f64, f64)> {
+    let (mut la, mut lo) = (0i64, 0i64);
+    coords
+        .chunks_exact(2)
+        .map(|p| {
+            la += i64::from(p[0]);
+            lo += i64::from(p[1]);
+            (la as f64 / 1e6, lo as f64 / 1e6)
+        })
+        .collect()
+}
+
+fn style_of(s: Style) -> LayerStyle {
+    match s {
+        Style::Point => LayerStyle::Point,
+        Style::Line => LayerStyle::Line,
+        Style::Area => LayerStyle::Area,
+    }
+}
+
+fn tags(t: &[(String, String)]) -> Vec<Tag> {
+    t.iter()
+        .map(|(k, v)| Tag {
+            key: k.clone(),
+            value: v.clone(),
+        })
+        .collect()
+}
+
+/// The source entity's component, as it stands.
+fn source_of(f: &SourceFile, s: &Status) -> Source {
+    Source {
+        name: f.name.clone(),
+        group: f.group.clone(),
+        shape: match f.shape {
+            Shape::Live => SourceShape::Live,
+            Shape::Reference => SourceShape::Reference,
+        } as i32,
+        state: s.state as i32,
+        error: s.error.clone(),
+        fetched_time: (s.fetched_ms > 0).then(|| timestamp(s.fetched_ms)),
+        item_count: s.counts.iter().sum(),
+        licence: f.licence.clone(),
+        attribution: f.attribution.clone(),
+        role: SourceRole::Context as i32,
+        layers: f
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| SourceLayer {
+                id: l.id.clone(),
+                name: l.name.clone(),
+                style: style_of(l.style) as i32,
+                count: s.counts.get(i).copied().unwrap_or(0),
+                snapshot_parts: s.parts.get(i).cloned().unwrap_or_default(),
+            })
+            .collect(),
+        every_s: f.every().map_or(0, |d| d.as_secs() as u32),
+        format: f.format.clone(),
+        url: f.url.clone(),
+        key_env: f.key_env.clone(),
+    }
+}
+
+fn entity_of(id: &str, source: Source) -> Entity {
+    Entity {
+        entity_id: source_entity_id(id),
+        is_live: true,
+        no_expiry: true,
+        ontology: Some(Ontology {
+            template: Template::Source as i32,
+            ..Default::default()
+        }),
+        aliases: Some(Aliases {
+            name: source.name.clone(),
+            ..Default::default()
+        }),
+        source: Some(source),
+        ..Default::default()
+    }
+}
+
+async fn publish(node: &Node, entity: Entity) {
+    let id = entity.entity_id.clone();
+    let body = Request::PublishEntity(PublishEntity {
+        entity: Some(entity),
+    });
+    if let Err(why) = node
+        .apply_here(ClientRole::Workload, &owner(node), body)
+        .await
+    {
+        tracing::debug!(id, why, "source entity not taken");
+    }
+}
+
+fn ms(t: &Timestamp) -> i64 {
+    t.seconds * 1_000 + i64::from(t.nanos) / 1_000_000
+}
+
+fn timestamp(ms: i64) -> Timestamp {
+    Timestamp {
+        seconds: ms.div_euclid(1000),
+        nanos: (ms.rem_euclid(1000) * 1_000_000) as i32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gzip_answer_is_unzipped_and_capped() {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(
+            &b"a,b
+"
+            .repeat(1000),
+        )
+        .unwrap();
+        let zipped = gz.finish().unwrap();
+        assert_eq!(unzip(&zipped, 1_000_000).unwrap().len(), 4000);
+        assert!(unzip(&zipped, 100).unwrap_err().contains("larger"));
+        assert_eq!(unzip(b"plain", 10).unwrap(), b"plain");
+    }
+
+    #[test]
+    fn coordinates_survive_the_round_trip_to_a_millionth_of_a_degree() {
+        let pts = vec![
+            (31.606_9, -8.036_3),
+            (31.607_0, -8.036_1),
+            (-89.999_999, 179.999_999),
+        ];
+        let back = decode_coords(&encode_coords(&pts));
+        for (a, b) in pts.iter().zip(&back) {
+            assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
+        }
+        // Close points are small numbers, which is what makes a line cheap.
+        assert!(encode_coords(&pts[..2])[2..].iter().all(|d| d.abs() < 1000));
+    }
+}

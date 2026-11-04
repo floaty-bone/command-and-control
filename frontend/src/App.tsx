@@ -6,6 +6,9 @@ import IconRail, { RAIL_TABS, type RailTab } from './components/IconRail'
 import type { MapHandle, MapTrail } from './components/MapView'
 import MapStylePicker from './components/MapStylePicker'
 import MapSettings from './components/MapSettings'
+import LayersMenu from './components/LayersMenu'
+import { FeatureDetail, SourceDetail } from './components/SourceDetail'
+import { useLayers } from './lib/useLayers'
 import ResizeHandle from './components/ResizeHandle'
 import Sidebar from './components/Sidebar'
 import { trackMatches, words } from './data/search'
@@ -59,12 +62,17 @@ import './App.css'
 // Cesium and Three.js are heavy: load them after the shell has painted.
 const MapView = lazy(() => import('./components/MapView'))
 
+/** A zone drawn round an outside layer's item starts this wide; the operator changes it in the zone's panel. */
+const ZONE_AROUND_M = 500
+
 /** An asset with nothing recorded yet. */
 const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client, sources, features } = useNodePicture()
+  // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
+  const layers = useLayers(sources, features)
   const telemetry = useTelemetry(assets)
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
@@ -825,6 +833,8 @@ export default function App() {
     engage: useWhoCan(client, 'engage', selectedTrack?.id ?? null),
   }
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
+  const selectedSource = sources.find((s) => s.id === selectedId) ?? null
+  const selectedItem = selectedSource ? null : (layers.items.find((i) => i.id === selectedId) ?? null)
   const selectedSignal = signals.find((s) => s.id === selectedId) ?? null
   // The bearing pointed at in a signal's panel, by its asset; only while that signal is selected.
   const [bearingPointed, setBearingPointed] = useState<{ signalId: string; assetId: string } | null>(null)
@@ -927,13 +937,27 @@ export default function App() {
             onCancelDraw={cancelDrawing}
             mapStyle={mapStyle}
             display={mapDisplay}
+            layerItems={layers.items}
           />
           </Suspense>
         </div>
         <div className="app__map-controls">
           <MapStylePicker value={mapStyle} onChange={setMapStyle} />
           <span className="app__map-controls-divider" />
-          <MapSettings value={mapDisplay} onChange={setMapDisplay} terrain={mapStyle === 'terrain'} />
+          <LayersMenu
+            display={mapDisplay}
+            onDisplay={setMapDisplay}
+            terrain={mapStyle === 'terrain'}
+            sources={sources}
+            layers={layers}
+            time={time}
+            onSelect={(id) => {
+              select(id)
+              const item = layers.items.find((i) => i.id === id)
+              if (item?.coords[0]) map.current?.frame([{ lat: item.coords[0][0], lon: item.coords[0][1] }])
+            }}
+          />
+          <MapSettings value={mapDisplay} onChange={setMapDisplay} />
           <span className="app__map-controls-divider" />
           <button className="btn btn--quiet btn--icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
           <button className="btn btn--quiet btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
@@ -1037,6 +1061,17 @@ export default function App() {
                   .then(showOrders)
               }}
               zones={zones.map((z) => ({ id: z.id, name: z.name }))}
+            />
+          ) : selectedSource ? (
+            <SourceDetail source={selectedSource} time={time} ticked={layers.ticked} onToggle={layers.toggle} />
+          ) : selectedItem ? (
+            <FeatureDetail
+              item={selectedItem}
+              source={sources.find((s) => s.id === selectedItem.sourceId) ?? null}
+              time={time}
+              onSelect={select}
+              onMarkPoint={() => markPoint(selectedItem.coords[0][0], selectedItem.coords[0][1])}
+              onZoneAround={() => zoneDrawn({ circle: { center: { lat: selectedItem.coords[0][0], lon: selectedItem.coords[0][1] }, radiusM: ZONE_AROUND_M } })}
             />
           ) : selectedZone ? (
             <ZoneDetail
