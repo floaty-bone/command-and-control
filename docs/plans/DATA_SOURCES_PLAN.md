@@ -39,11 +39,12 @@ and `indicators.simulated`.
 | GDACS disasters | none | ✅ | |
 | Open-Meteo (wind, visibility, cloud) | none | ✅ | |
 | NASA GIBS daily satellite imagery (clouds) | none | ✅ | |
-| TeleGeography submarine cables and landing points | none, but CC BY-NC-SA | ✅ | Morocco's Atlantic landings |
+| TeleGeography submarine cables and landing points | none, but CC BY-NC-SA | ✅ | not used (decision 5) |
 | PeeringDB (data centres, exchanges) | none | ✅ | Casablanca facilities |
 | IODA internet outages | none | ✅ | country and region signals |
 | AISStream (ships) | free key | needs the key | the coast at Safi and Essaouira |
-| OpenCelliD (cell towers), OpenAIP (airspace), Windy (public webcams), ACLED (security incidents) | free key each | needs the key | |
+| OpenCelliD (cell towers), OpenAIP (airspace) | free key each | needs the key | |
+| Windy (public webcams), ACLED (security incidents) | free key each | not used (decision 4) | |
 | FAA NOTAMs | key, US only | ❌ 401 | left out |
 
 ### Relevance: what makes the list
@@ -91,26 +92,43 @@ unsecured-camera directories, ever).
 - **Quiet on the map.** Infrastructure is thin lines and small glyphs in muted greys with a faint tint per group,
   names only for the selection or close in; lit only when selected or hovered, as item 11 left the map.
 
-### Decisions for the user
+### Decided (2026-11-04)
 
-Each has a recommendation; the plan is written as if it were taken.
+The user asked for the choices that make most sense from first principles. Each is decided from what the data is
+and what the operator needs, and the plan below is written to them.
 
-1. **Where the Layers menu lives.** A **Layers** button in the map strip beside the gear, opening a panel of
-   grouped checkboxes; today's ground-detail checkboxes (place names, roads, rivers…) move into it as its first
-   group, *Map*, and the gear keeps brightness and symbols. **(recommended)** — or a Layers tab on the icon rail,
-   the panel taking the sidebar (a layout change; I'll show both in a screenshot before committing either).
-2. **Context by default, Picture per source.** **(recommended)** — or ADS-B and AIS always tracks.
-3. **Real data over the simulated demo.** The demo's area is real, so real power lines and real aircraft are drawn
-   with the simulated assets when ticked. **(recommended)** — or real sources only on a gateway started with
-   `--sources` outside the demo.
-4. **Keys.** Free keys you'd register for: AISStream (ships), OpenCelliD (cell towers), OpenAIP (airspace), Windy
-   (webcams), ACLED (security incidents), FIRMS (fires by area, faster than the world file). Without one, its
-   source shows *Needs key* in the menu and nothing else changes. **(recommended: AISStream and OpenAIP first)**
-5. **Submarine cables** are CC BY-NC-SA (non-commercial). Include them, marked so in the menu and the inspector.
-   **(recommended)** — or leave them out.
-6. **Conditions become problems.** Wind past an airborne asset's limit, visibility below its camera's use, or a K
-   index that degrades GNSS (Kp ≥ 6) becomes a problem line on the asset (operator attention), from the weather
-   and space-weather sources when they're on. **(recommended)** — or shown only as layers.
+1. **The Layers menu lives on the map, in the map strip beside the gear.** Which layers are drawn is a property of
+   the map, not a list of things needing decisions, so it belongs with the map's other display controls, not on
+   the icon rail, whose tabs are lists an operator works through. Today's ground-detail checkboxes (place names,
+   roads, rivers…) move into it as its first group, *Map*; the gear keeps brightness and symbols. One place for
+   every "show me this", and the rail is left as it is.
+2. **Context by default; Picture is a per-source switch.** A track is a claim that something needs watching, made
+   by a sensor we trust and whose latency we know. A third party's feed is neither: unverified, of unknown delay,
+   and plentiful. Making it a track by default would fill the Tracks table and the alerts with what nobody asked
+   about, against the rule that the operator sees only decisions. Where an operator does want it in the picture
+   (aircraft and ships, mostly), one switch on the source does it, recorded as their decision.
+3. **Real data over the simulated demo.** The point of the item is real data, and the demo's area is real ground:
+   the power lines under the simulated assets are the real ones. It can't be mistaken for the simulation because
+   every layer is off until ticked, every simulated entity is already marked simulated (item 12), and feed items
+   are context, drawn in their own quiet style.
+4. **Keys only where nothing keyless answers the question.** Ships: AIS has no keyless source, so **AISStream**.
+   Where we may fly: **OpenAIP** airspace, nothing keyless covers Morocco. Cell towers: **OpenCelliD** adds what
+   OpenStreetMap's masts miss, so its file ships and waits for a key. **Not taken:** FIRMS's area key (the keyless
+   world file is the same detections, filtered at the gateway), Windy (tourist webcams, nothing in the area worth
+   an operator's look), ACLED (weekly, not live, and its terms restrict reuse). The user registers the AISStream
+   and OpenAIP keys (both free); until then those layers read *Needs key*.
+5. **Submarine cables from OpenStreetMap, not TeleGeography.** TeleGeography's licence is non-commercial, and this
+   is a professional tool, so its data isn't built in. OpenStreetMap maps submarine cables and their landing
+   stations under ODbL, like the rest of the infrastructure. (Morocco's main landings, Casablanca and Asilah, lie
+   outside the demo's 200 km; within it the layer may be empty, which is the truth.) A user with rights to
+   TeleGeography's data adds it with one source file.
+6. **Conditions become problems, from the gateway, whether or not a layer is ticked.** Wind past an airborne
+   asset's limit where it is, GNSS interference reported where it is, and a K index that degrades GNSS (Kp ≥ 6) are
+   real problems for that machine, so they go on its problem line (operator attention). A safety-relevant fact
+   must not depend on someone having ticked a display layer: the node reads the conditions sources the gateway
+   carries, and the layers only decide what is drawn. Each caution needs fresh data (younger than twice the
+   source's `every`) and clears itself when the condition ends; visibility is left out (no source gives it where
+   the asset is, only at airfields).
 
 ---
 
@@ -269,18 +287,19 @@ substation's inspector, a zone drafted round it.
 ### Step 3 — Telecommunications and the links we depend on
 
 **What the operator sees.** A **Telecoms** group: *Masts and towers* (OSM communication masts and towers),
-*Cell towers* (OpenCelliD, with radio type and operator; *Needs key* until given one), *Submarine cables* (lines
-offshore with landing points, `NC` after the name, decision 5), *Data centres and exchanges* (PeeringDB). A
+*Cell towers* (OpenCelliD, with radio type and operator; *Needs key* until given one), *Submarine cables* (OpenStreetMap's
+underwater cables and landing stations, decision 5), *Data centres and exchanges* (PeeringDB). A
 **Conditions** group: *Internet outages* (IODA: a region whose signals have dropped is drawn as a hairline outline
 with its name and how long, only while it lasts) and *Space weather* (NOAA's K index).
 
 Space weather has no shape on the map. While it's ticked and Kp ≥ 5, the status bar shows `Kp 6 · GNSS
-degraded` in the warning colour; below 5 it shows nothing. With decision 6, Kp ≥ 6 adds a caution to every
+degraded` in the warning colour; below 5 it shows nothing. Kp ≥ 6 adds a caution to every
 airborne asset's problem line: `GNSS may be degraded (Kp 6)`.
 
-- **Gateway:** `peeringdb`, `ioda` and `swpc` adapters; OpenCelliD through `csv` with `{key}`; the cables'
-  GeoJSON through `geojson`.
-- **Node:** `problems.rs` reads the space-weather source's latest item when present (decision 6).
+- **Gateway:** `peeringdb`, `ioda` and `swpc` adapters; OpenCelliD through `csv` with `{key}`; masts and
+  the submarine cables through `overpass`.
+- **Node:** `problems.rs` reads the space-weather source's latest item whenever the gateway carries it, ticked
+  or not (decision 6), and only while it is fresh.
 
 **Edge cases.** IODA's region names map to OSM's admin boundaries by ISO code, fetched once as part of the
 source's reference snapshot. A cell-tower snapshot can be large: OpenCelliD is fetched for the area only, capped
@@ -309,8 +328,7 @@ matches an ADS-B item is suggested as a merge with *Same Mode S address* as the 
 
 **GNSS interference** (a layer under *Conditions*, derived at the gateway): aircraft report how sure their own
 position is (NIC, NACp); where, over an hour, a 0.5° cell holds more than a few aircraft and more than 10% of them
-report a degraded position, the cell is drawn as a hairline square with `GNSS interference · 23%`. With decision 6,
-an airborne asset inside one gets the caution `GNSS interference reported here`.
+report a degraded position, the cell is drawn as a hairline square with `GNSS interference · 23%`. An airborne asset inside one gets the caution `GNSS interference reported here`.
 
 - **Gateway:** `readsb`, `ais` (WebSocket or UDP NMEA) and `metar` adapters; live items every 5 s for aircraft,
   as they come for ships (rate-limited to one update per ship per 10 s on the mesh); the military list filtered to
@@ -356,12 +374,11 @@ drops out at the next refresh.
 `VIIRS · 375 m · 3 h ago`, confidence in the inspector), *Earthquakes* (from step 1), *Disasters* (GDACS, with its
 alert level). A **Weather** group: *Wind and visibility* (Open-Meteo on a 10 km grid over the area: a small wind
 barb per cell from 1:250k in, visibility and cloud base in the inspector of the cell), *Clouds* (NASA GIBS's daily
-imagery as a faint raster under the marks). A **Cameras** group: public cameras from Windy (*Needs key*) and any
-camera given its own source file (a partner's CCTV over RTSP, a traffic camera's still URL): a small camera glyph;
+imagery as a faint raster under the marks). A **Cameras** group: any camera given its own source file (a partner's CCTV over RTSP, a traffic camera's still URL): a small camera glyph;
 selecting it plays it in the inspector's video tile exactly as our assets' cameras do (MediaMTX, item 6), or shows
 its latest still.
 
-With decision 6, wind past an airborne asset's limit where it is (its `vehicles/types.ts` envelope) adds a
+Wind past an airborne asset's limit where it is (its `vehicles/types.ts` envelope) adds a
 caution to its problem line: `Wind 14 m/s here, limit 12`.
 
 - **Gateway:** `tiles` (passes the template through; nothing is fetched by the gateway) and `camera` adapters; a
