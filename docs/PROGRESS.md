@@ -110,7 +110,7 @@ choices decided 2026-11-04 (earthquakes and disaster alerts dropped by the user 
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | The standard (source files, adapters for GeoJSON and CSV, the gateway's fetcher), the Layers menu, METAR and airfields | ✅ | (this commit) |
+| 1 | The standard (source files, adapters for GeoJSON and CSV, the gateway's fetcher), the Layers menu, METAR and airfields | ✅ | `e61c36b` |
 | 2 | The machines use it: an asset's node holds what bears on its route, a query API for planners, the route checked as reports change | ⬜ | |
 | 3 | Energy and critical sites (OpenStreetMap, WRI), and routing round power lines | ⬜ | |
 | 4 | Telecoms and the links we depend on; space weather | ⬜ | |
