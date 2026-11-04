@@ -109,7 +109,7 @@ The forecast a crew flies on, held by the machine that flies it. Every step is d
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | The models in: GFS (server-cut) and ECMWF (byte ranges), decoded once at the gateway into 5° weather tiles; derived icing, turbulence, convection | ✅ | this commit |
+| 1 | The models in: GFS (server-cut) and ECMWF (byte ranges), decoded once at the gateway into 5° weather tiles; derived icing, turbulence, convection | ✅ | `9c602f9` |
 | 2 | The asset holds its reach disk on disk; `WeatherAt`, `WeatherAlong`, `GetWeatherGrid`, `SubscribeWeather`; `c2-wx` crate | ⬜ | |
 | 3 | The briefing and hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, Meteosat storm cells | ⬜ | |
 | 4 | The route in the weather: 4D check as data changes, reach in the wind, a wind-optimal planner proposing routes | ⬜ | |
