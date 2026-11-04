@@ -394,7 +394,7 @@ Done before step 3, because it changes what the tiles carry. See *The layers* ab
   Satellite, Echo tops, SIGMETs, G-AIRMETs, PIREPs) are not shown until step 4 brings them. *Rain*, *Cloud base*,
   *Visibility* and *Thunderstorms* are taken out; a saved choice of one of them falls back to nothing ticked.
 - **Clouds at the level.** The gateway adds GFS's cloud cover on its pressure levels (`TCDC`, `cc` in the tile) to
-  the fields it fetches; the drape shows cover at the level chosen, in greys (SCT, BKN, OVC by oktas, as now). ECMWF's
+  the fields it fetches; the drape shows cover at the level chosen, in colour as Garmin and the weather apps draw it (pale cyan through blue to violet; the user, 2026-11-04: "stop using the grey for the clouds data, use colors like Garmin and almost every other weather app does"), with hairlines at SCT, BKN and OVC. ECMWF's
   open data has no cloud on levels; its row says `Not in ECMWF`, as cloud base did.
 - **Icing and turbulence as ForeFlight grades them.** Turbulence is shown in EDR. The gateway maps its derived index to
   EDR with GTG's own calibration curve. The classes are light 0.15, moderate 0.22 and severe 0.34, and the derived

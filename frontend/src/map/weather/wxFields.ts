@@ -125,15 +125,29 @@ export const FIELDS: FieldDef[] = [
     id: 'clouds',
     needs: 'cc|tcc',
     label: 'Clouds',
-    // As ForeFlight's Clouds layer: the model's cover at the height chosen, in greys; at the surface, the total.
+    // As ForeFlight's Clouds layer: the model's cover at the height chosen; at the surface, the total.
     value: (f, lat, lon, alt) => (alt > 0 ? f.value('cc', lat, lon, alt) : f.value('tcc', lat, lon, 0)),
     scale: { lo: 0, hi: 100 },
-    // Oktas: FEW below 3/8, SCT 3–4, BKN 5–7, OVC 8.
+    // In colour, as Garmin and the weather apps draw cloud cover: clear below a few tenths, then pale cyan through
+    // sky blue and blue to a deep violet where it is overcast, so cover reads at a glance over the dark map.
+    ramp: [
+      { at: 12, rgba: [150, 214, 240, 0] },
+      { at: 25, rgba: [150, 214, 240, 70] },
+      { at: 50, rgba: [96, 170, 236, 110] },
+      { at: 75, rgba: [72, 116, 222, 145] },
+      { at: 100, rgba: [116, 84, 204, 175] },
+    ],
+    rampLegend: [25, 50, 75, 100],
+    // Oktas, drawn as hairlines where the class changes: FEW below 3/8, SCT 3–4, BKN 5–7, OVC 8.
     stops: [31.25, 56.25, 93.75],
-    fills: [CLEAR, [...LIGHT, 22], [...LIGHT, 44], [...LIGHT, 70]],
-    names: ['', 'SCT', 'BKN', 'OVC'],
-    text: (v) => `${Math.round(v)} %`,
-    edge: 0.4,
+    fills: [CLEAR, CLEAR, CLEAR, CLEAR],
+    // The colour bar is the legend; the class is in the readout.
+    names: [],
+    text: (v) => {
+      const cls = v >= 93.75 ? 'OVC' : v >= 56.25 ? 'BKN' : v >= 31.25 ? 'SCT' : v >= 12.5 ? 'FEW' : 'clear'
+      return `${Math.round(v)} % · ${cls}`
+    },
+    edge: 0.25,
     unit: '',
   },
   {
