@@ -1698,7 +1698,7 @@ impl Node {
         let id = crate::objects::id_of(data);
         let st = self.state.lock().await;
         st.db
-            .put_object(&id, content_type, data, crate::objects::KEEP)
+            .put_object(&id, content_type, data, crate::objects::keep_for(content_type))
             .map_err(|e| {
                 tracing::warn!(error = %e, "couldn't store an object");
                 "couldn't store it".to_string()
@@ -1716,7 +1716,7 @@ impl Node {
         let st = self.state.lock().await;
         if let Err(e) = st
             .db
-            .put_object(id, &content_type, &data, crate::objects::KEEP)
+            .put_object(id, &content_type, &data, crate::objects::keep_for(&content_type))
         {
             tracing::warn!(error = %e, "couldn't keep a fetched object");
         }

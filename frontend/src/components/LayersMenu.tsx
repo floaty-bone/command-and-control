@@ -5,7 +5,7 @@ import type { Layers } from '../lib/useLayers'
 import { ageText, groupsOf, MAP_GROUP, runName, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
 import type { WeatherSettings } from '../lib/useWeather'
 import { carries, FIELDS } from '../map/weather/wxFields'
-import { runsOf } from '../map/weather/wxData'
+import { hazardRunsOf, isObservation, runsOf } from '../map/weather/wxData'
 
 interface Props {
   /** The map's own detail: the menu's first group. */
@@ -106,10 +106,16 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
   // The weather's own layers draw from whichever model is held; a field no held model carries can't be ticked.
   const runs = runsOf(sources)
   const run = runs.find((r) => r.model === weather.model) ?? runs[0]
-  const carried = new Set(runs.flatMap((r) => r.fields))
+  // The regional grids read over the model (DAFS, the radars) carry fields of their own.
+  const hazardFields = hazardRunsOf(sources).flatMap((r) => r.fields)
+  const carried = new Set([...runs.flatMap((r) => r.fields), ...hazardFields])
+  // Radar is fetched for what is looked at: tickable wherever a radar source is up, before any picture is held.
+  const radarUp = sources.some((s) => RADAR_FORMATS.includes(s.format) && drawable(sourceState(s, time)))
   const wxRows = [
+    // ForeFlight's order: what is there now first, then the forecast.
+    ...FIELDS.filter((f) => f.id === 'radar').map((f) => ({ id: f.id, label: f.label, needs: f.needs, derived: f.derived })),
     { id: 'wind', label: 'Winds', needs: 'u10' },
-    ...FIELDS.map((f) => ({ id: f.id, label: f.label, needs: f.needs, derived: f.derived })),
+    ...FIELDS.filter((f) => f.id !== 'radar').map((f) => ({ id: f.id, label: f.label, needs: f.needs, derived: f.derived })),
   ]
   const mapRows = MAP_LAYERS.filter((l) => shows(l.label, MAP_GROUP))
 
@@ -234,8 +240,8 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                     })}
                     {wx.map((w) => {
                       const on = w.id === 'wind' ? weather.wind : weather.field === w.id
-                      const has = !!run && carries(carried, w.needs)
-                      const inModel = !!run && carries(run.fields, w.needs)
+                      const has = !!run && (carries(carried, w.needs) || (w.id === 'radar' && radarUp))
+                      const inModel = !!run && (carries([...run.fields, ...hazardFields], w.needs) || (w.id === 'radar' && radarUp))
                       return (
                         <div key={w.id} className="layers-menu__row">
                           <button
@@ -260,7 +266,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                       const w = s.weather
                       const usable = w && st !== 'needsKey' && st !== 'refused'
                       // With more than one model held, its rows choose which one the weather is drawn from.
-                      const pick = !!usable && runs.length > 1
+                      const pick = !!usable && runs.length > 1 && runs.some((r) => r.model === w.model)
                       const active = pick && run?.model === w.model
                       const Row = pick ? 'button' : 'div'
                       return (
@@ -273,7 +279,11 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                           >
                             {pick && <span className="layers-menu__radio" data-on={active} aria-hidden />}
                             <span className="layers-menu__name">{s.name}</span>
-                            {usable && <span className="layers-menu__count">{w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}</span>}
+                            {usable && (
+                              <span className="layers-menu__count">
+                                {isObservation(w) ? clockName(w.runMs) : w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}
+                              </span>
+                            )}
                             <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
                               {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
                             </span>
@@ -308,6 +318,12 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
     </>
   )
 }
+
+/** The grid formats that are radar pictures (WEATHER_PLAN.md step 4). */
+const RADAR_FORMATS = ['mrms', 'opera', 'hsaf']
+
+/** An observation's time as a clock reads it, UTC: "18:25". */
+const clockName = (ms: number) => new Date(ms).toISOString().slice(11, 16)
 
 /** Whether a source's layers can be ticked: it has (or may soon have) something to draw. */
 const drawable = (st: ReturnType<typeof sourceState>) => st !== 'needsKey' && st !== 'refused'

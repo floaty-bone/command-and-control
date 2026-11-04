@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::sources::file::parse_every;
 
 /// The formats a grid source is read in.
-pub const FORMATS: &[&str] = &["gfs-filter", "ecmwf-open", "dafs", "wafs-wifs"];
+pub const FORMATS: &[&str] = &["gfs-filter", "ecmwf-open", "dafs", "mrms", "opera", "hsaf", "wafs-wifs"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +47,9 @@ pub struct WeatherFile {
     /// Where a regional source has data, degrees: south, west, north, east. Squares outside it are never fetched.
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
+    /// How often an observation (radar) is fetched: "2m". A model's runs come by `runs` instead.
+    #[serde(default)]
+    pub every: String,
     pub licence: String,
     pub attribution: String,
     /// The most fine tiles held at once, so a picture spread over the world can't fetch the world.
@@ -94,7 +97,11 @@ impl WeatherFile {
             return Err("steps: at least one forecast hour".into());
         }
         self.overview_steps()?;
-        if self.on_heights() {
+        if super::radar::is_radar(&self.format) {
+            if self.bounds.is_none() || self.every().is_err() || !self.levels.is_empty() {
+                return Err("a radar source has bounds, every and no levels".into());
+            }
+        } else if self.on_heights() {
             if self.levels.is_empty() || self.levels.windows(2).any(|w| w[1] <= w[0]) {
                 return Err("levels: flight levels from the ground up, each higher than the one before".into());
             }
@@ -113,6 +120,11 @@ impl WeatherFile {
             return Err("max_tiles: at least 1".into());
         }
         Ok(())
+    }
+
+    /// How often an observation source fetches.
+    pub fn every(&self) -> Result<Duration, String> {
+        parse_every(&self.every).ok_or_else(|| format!("every {:?}: a number then s, m, h or d", self.every))
     }
 
     /// Whether its levels are heights (flight levels) rather than pressure.

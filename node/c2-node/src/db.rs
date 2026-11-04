@@ -240,9 +240,12 @@ impl Db {
              VALUES(?1, ?2, ?3, (SELECT IFNULL(MAX(stored), 0) + 1 FROM objects))",
             params![id, content_type, data],
         )?;
+        // Each kind of object has its own budget, so a stream of one (radar every five minutes) never pushes out
+        // another (a model run's weather tiles, an asset's photos).
         self.conn.execute(
-            "DELETE FROM objects WHERE stored <= (SELECT MAX(stored) FROM objects) - ?1",
-            params![keep as i64],
+            "DELETE FROM objects WHERE content_type = ?2 AND stored < (
+                 SELECT stored FROM objects WHERE content_type = ?2 ORDER BY stored DESC LIMIT 1 OFFSET ?1 - 1)",
+            params![keep as i64, content_type],
         )?;
         Ok(())
     }

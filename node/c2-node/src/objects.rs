@@ -17,10 +17,18 @@ pub const CONTENT_TYPES: &[&str] = &[
     "image/webp",
     crate::sources::FEATURES,
     crate::weather::TILE,
+    crate::weather::RADAR,
 ];
 
-/// How many objects a node keeps; the oldest go first.
+/// How many objects of one content type a node keeps; the oldest of that type go first.
 pub const KEEP: usize = 2000;
+/// Radar: a picture every five minutes over each square in view, kept for about two hours of a busy view.
+pub const KEEP_RADAR: usize = 600;
+
+/// The budget for objects of a content type.
+pub fn keep_for(content_type: &str) -> usize {
+    if content_type == crate::weather::RADAR { KEEP_RADAR } else { KEEP }
+}
 
 /// An object's id: the SHA-256 of its bytes, in lowercase hex.
 pub fn id_of(data: &[u8]) -> String {

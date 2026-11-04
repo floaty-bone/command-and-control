@@ -1,0 +1,19 @@
+# Radar over Europe: EUMETNET's OPERA composite, the national radars of some thirty countries merged at 1 km every
+# 5 minutes, from its open 24-hour bucket (WEATHER_PLAN.md step 4). https://www.eumetnet.eu/opera
+id = "radar-opera"
+name = "Radar, OPERA (EUMETNET)"
+group = "Weather"
+shape = "grid"
+format = "opera"
+model = "OPERA"
+url = "https://s3.waw3-1.cloudferro.com/openradar-24h"
+runs = [0]
+available_after = "0m"
+steps = "0"
+levels = []
+every = "5m"
+step = 0.02
+bounds = [32.0, -15.0, 72.0, 40.0]
+max_tiles = 48
+licence = "CC BY 4.0"
+attribution = "EUMETNET OPERA"

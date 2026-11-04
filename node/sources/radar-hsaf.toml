@@ -1,0 +1,20 @@
+# Rain where no open radar reaches (North Africa, the Mediterranean's south): EUMETSAT H SAF's instantaneous rain
+# rate from Meteosat MTG, calibrated by microwave satellites, every 10 minutes, shown on the radar's scale as a
+# satellite estimate (WEATHER_PLAN.md step 4). https://hsaf.meteoam.it/
+id = "radar-hsaf"
+name = "Rain, H SAF satellite estimate (EUMETSAT)"
+group = "Weather"
+shape = "grid"
+format = "hsaf"
+model = "H SAF"
+url = "https://view.eumetsat.int/geoserver/ows"
+runs = [0]
+available_after = "0m"
+steps = "0"
+levels = []
+every = "10m"
+step = 0.02
+bounds = [10.0, -25.0, 45.0, 40.0]
+max_tiles = 48
+licence = "EUMETSAT data policy (free use, credit EUMETSAT)"
+attribution = "EUMETSAT H SAF (H40B)"

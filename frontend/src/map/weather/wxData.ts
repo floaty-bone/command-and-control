@@ -125,6 +125,8 @@ export class WxFrame {
    * run holds nothing at that time.
    */
   static async load(run: WeatherRun, timeMs: number, overlays: WeatherRun[] = []): Promise<WxFrame | null> {
+    // Read in order of precedence: the regional hazard grid, then each region's radar before a satellite estimate.
+    overlays = [...overlays].sort((a, b) => precedence(a.model) - precedence(b.model))
     const [base, ...over] = await Promise.all([WxFrame.loadOne(run, timeMs), ...overlays.map((o) => WxFrame.loadOne(o, timeMs).catch(() => null))])
     if (!base) return null
     over.forEach((frame, k) => {
@@ -143,7 +145,10 @@ export class WxFrame {
   }
 
   private static async loadOne(run: WeatherRun, timeMs: number): Promise<WxFrame | null> {
-    const h = (timeMs - run.runMs) / 3_600_000
+    // An observation (radar) is one picture at its own time: shown as it is near now, not at all ahead or behind.
+    const observed = isObservation(run)
+    if (observed && Math.abs(timeMs - run.runMs) > OBSERVED_MS) return null
+    const h = observed ? 0 : (timeMs - run.runMs) / 3_600_000
     const layer = async (refs: WeatherTileRef[], like?: Layer | null): Promise<Layer | null> => {
       // A tile names only its first and last hour; the hours between are its own (hourly on the fine grid near the
       // run, 3-hourly further on and on the world grid). So the blocks round the time are read, and the time is
@@ -289,6 +294,19 @@ function atStep({ tile: t, step }: At, name: string, lat: number, lon: number, a
     hBelow = h
   }
   return below < 0 ? NaN : bilinear(t, f.values, true, step, below, lat, lon)
+}
+
+/** How long an observation is shown either side of its time, ms. */
+const OBSERVED_MS = 60 * 60_000
+
+/** Whether a run is one observed picture (radar) rather than a forecast: its only hour is its own. */
+export const isObservation = (r: WeatherRun) => r.tiles.length > 0 && r.tiles.every((t) => t.firstHour === 0 && t.lastHour === 0) && !r.fields.includes('u')
+
+/** Which overlay is read first where several hold a value: a radar network before the satellite estimate. */
+const PRECEDENCE = ['DAFS', 'MRMS', 'OPERA', 'H SAF']
+const precedence = (model: string) => {
+  const k = PRECEDENCE.indexOf(model)
+  return k < 0 ? PRECEDENCE.length : k
 }
 
 /** Whether a run is a model's (wind and the rest) rather than a regional hazard grid's (DAFS: icing, turbulence). */

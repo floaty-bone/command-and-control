@@ -168,7 +168,10 @@ export class WeatherLayer {
         const cls = def.ramp ? '' : classOf(def, v)
         let text = cls && !def.text(v).includes(cls) ? `${def.text(v)} · ${cls}` : def.text(v)
         // Where it comes from, for what is forecast from a regional grid or derived from the model.
-        if (def.derived) {
+        if (def.id === 'radar') {
+          const src = f.sourceAt('dbz', lat, lon, 0)
+          text += src === 'H SAF' ? ' · satellite estimate' : ` · ${src}`
+        } else if (def.derived) {
           const src = f.sourceAt(def.id === 'icing' ? 'ice' : 'edr', lat, lon, Math.max(s.levelM, 1))
           text += src === 'DAFS' ? ` · ${def.id === 'icing' ? 'IFI' : 'GTG'}` : ` · ${src}, derived`
         }

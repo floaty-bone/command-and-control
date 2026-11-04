@@ -63,6 +63,8 @@ pub const FIELDS: &[(&str, &str, bool, f32)] = &[
     ("frz", "m", false, 1.0),
     ("orog", "m", false, 1.0),
     ("ts", "index", false, 1.0),
+    // Radar reflectivity, observed (MRMS, OPERA) or estimated from a rain rate (H SAF).
+    ("dbz", "dBZ", false, 0.5),
 ];
 
 /// Whether a field is on every level, by name.

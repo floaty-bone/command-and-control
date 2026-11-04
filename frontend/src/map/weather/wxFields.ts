@@ -9,7 +9,7 @@ import type { WxFrame } from './wxData'
  * aren't drawn: radar, lightning and the surface readout answer those with what is observed.
  */
 
-export type FieldId = 'temperature' | 'clouds' | 'icing' | 'turbulence' | 'freezing'
+export type FieldId = 'radar' | 'temperature' | 'clouds' | 'icing' | 'turbulence' | 'freezing'
 
 /** RGBA, 0–255. */
 export type Rgba = [number, number, number, number]
@@ -57,6 +57,33 @@ const SEVERITY = ['', 'Light', 'Moderate', 'Severe']
 const SEVERITY_FILLS: Rgba[] = [CLEAR, [...LIGHT, 34], [...CAUTION, 56], [...WARNING, 80]]
 
 export const FIELDS: FieldDef[] = [
+  {
+    id: 'radar',
+    needs: 'dbz',
+    label: 'Radar',
+    // What is falling now: MRMS over the US, OPERA over Europe, H SAF's satellite estimate where no radar reaches.
+    value: (f, lat, lon) => f.value('dbz', lat, lon, 0),
+    scale: { lo: 0, hi: 75 },
+    // The ramp every pilot reads (green, yellow, red, magenta), muted to the map's strength; clear under 10 dBZ.
+    ramp: [
+      { at: 9, rgba: [70, 150, 90, 0] },
+      { at: 12, rgba: [70, 150, 90, 95] },
+      { at: 20, rgba: [70, 165, 85, 135] },
+      { at: 30, rgba: [64, 140, 64, 160] },
+      { at: 36, rgba: [214, 196, 70, 175] },
+      { at: 42, rgba: [226, 146, 56, 185] },
+      { at: 48, rgba: [214, 72, 60, 195] },
+      { at: 55, rgba: [176, 50, 70, 205] },
+      { at: 62, rgba: [186, 84, 196, 215] },
+    ],
+    rampLegend: [10, 30, 50, 70],
+    stops: [],
+    fills: [CLEAR],
+    names: [],
+    text: (v) => `${Math.round(v)} dBZ`,
+    edge: 0,
+    unit: 'dBZ',
+  },
   {
     id: 'temperature',
     needs: 't2',

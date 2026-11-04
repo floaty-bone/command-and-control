@@ -496,6 +496,19 @@ data the gateway fetches once and passes over the mesh (decision 5), not picture
   one every pilot reads: green, yellow, red and magenta, muted to our strength. Forward in time the same ramp shows
   the model's rain rate, said in the strip as `Forecast rain`. The node also uses radar: 40 dBZ or more on a route is a
   hazard.
+  *Built 2026-11-04.* Three grid sources of one field, `dbz`, at one time: `radar-mrms` (MRMS's composite, its
+  newest file from its directory, every 2 min), `radar-opera` (OPERA's DBZH GeoTIFF from the open bucket, every 5
+  min, read with the pure-Rust `tiff` and put on our lattice through Lambert's ellipsoidal equal-area projection,
+  checked against its own coverage mask) and `radar-hsaf` (H SAF's rain rate from EUMETView's coverage service,
+  deflated and tiled, every 10 min, as dBZ by Marshall and Palmer). Each takes the strongest echo within half a step
+  of each 0.02° point, only over the squares the picture and the views need inside its `bounds`, answering a new
+  view within 15 s, and keeps its tiles as `application/x-c2-radar` objects: the object store now keeps a budget per
+  content type, so radar never pushes out a model's tiles. On the map **Radar** is a field like the others, first in
+  the menu, on the familiar ramp muted (clear under 10 dBZ, greens, yellow, orange, red, magenta); where several
+  hold a value the radar networks win over the satellite estimate, and the readout names its source (`28 dBZ ·
+  MRMS`, `· satellite estimate`). An observation is drawn only within an hour of its time. Measured live: MRMS 2
+  minutes old, OPERA 6, H SAF 30 (EUMETView's delay); an OPERA pass takes about a minute in the debug build.
+
 - **Lightning.** MTG LI's accumulated flashes (EUMETSAT Data Store or EUMETView's WFS, every 5 min) and GOES GLM's
   flashes (NOAA's open bucket), as small marks that fade over 15 minutes, in the warning colour. A flash within
   10 nautical miles of an asset or its route is a problem.

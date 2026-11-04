@@ -13,6 +13,7 @@ pub mod dafs;
 pub mod file;
 pub mod grib;
 pub mod models;
+pub mod radar;
 pub mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +31,8 @@ use models::Layer;
 
 /// The content type of a weather tile.
 pub const TILE: &str = "application/x-c2-wxtile";
+/// The same format for a radar picture, kept under its own budget in the object store (it comes every few minutes).
+pub const RADAR: &str = "application/x-c2-radar";
 /// The fine grid and its tiles.
 pub const FINE: f64 = 0.25;
 pub const SIZE: f64 = 5.0;
@@ -116,6 +119,9 @@ impl Held {
 
 /// Fetches one grid source on its schedule, for as long as the gateway runs.
 pub async fn keep(node: Arc<Node>, f: WeatherFile) {
+    if radar::is_radar(&f.format) {
+        return radar::keep(node, f).await;
+    }
     let mut held = restore(&node, &f).await;
     if !f.key_env.is_empty() && std::env::var(&f.key_env).map_or(true, |k| k.trim().is_empty()) {
         held.state = SourceState::NeedsKey;
