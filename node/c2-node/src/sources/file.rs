@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 /// The formats an adapter reads.
-pub const FORMATS: &[&str] = &["geojson", "csv"];
+pub const FORMATS: &[&str] = &["geojson", "csv", "glm", "li-afa"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,6 +93,10 @@ pub struct SourceFile {
     #[serde(default)]
     pub fields: Fields,
     pub layers: Vec<LayerFile>,
+    /// Where a regional source is fetched, degrees: south, west, north, east. Lightning only (its satellites see
+    /// half the globe; we keep our regions).
+    #[serde(default)]
+    pub bounds: Option<[f64; 4]>,
 }
 
 fn default_every() -> String {
@@ -153,6 +157,15 @@ impl SourceFile {
         }
         if self.layers.is_empty() {
             return Err("no [[layers]]".into());
+        }
+        if matches!(self.format.as_str(), "glm" | "li-afa") {
+            if self.shape != Shape::Live || self.layers.len() != 1 {
+                return Err("a lightning source is shape = \"live\" with one layer".into());
+            }
+            match self.bounds {
+                Some([s, w, n, e]) if s < n && w < e && (-90.0..=90.0).contains(&s) && (-90.0..=90.0).contains(&n) => {}
+                _ => return Err("a lightning source needs bounds = [south, west, north, east]".into()),
+            }
         }
         let mut seen = std::collections::HashSet::new();
         for l in &self.layers {

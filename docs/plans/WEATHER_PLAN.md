@@ -499,6 +499,20 @@ data the gateway fetches once and passes over the mesh (decision 5), not picture
 - **Lightning.** MTG LI's accumulated flashes (EUMETSAT Data Store or EUMETView's WFS, every 5 min) and GOES GLM's
   flashes (NOAA's open bucket), as small marks that fade over 15 minutes, in the warning colour. A flash within
   10 nautical miles of an asset or its route is a problem.
+  *Built 2026-11-04 (the first part of step 4).* Two live sources, `lightning-glm` (`format = "glm"`: GOES-19's
+  flash files, 20 s each, ~250 KB, from NOAA's open bucket, read with the pure-Rust `netcdf-reader`) and
+  `lightning-mtg` (`format = "li-afa"`: EUMETView's 5-minute accumulated flash area for MTG LI, its colours read back
+  into flash counts on its own legend, since the flashes themselves need a free EUMETSAT Data Store account). Each
+  counts into ~5 km cells per 5 minutes inside its `bounds` (the US; Europe and North Africa), and a cell is a live
+  item (`kind = "flash"`, its count as magnitude) placed where the lightning was in it (the flashes' mean place, the
+  busiest pixel), so the marks don't fall on a lattice. Not the object store: a snapshot a minute would push the
+  weather tiles out of its rolling 2,000. A cell shows for 15 minutes after its five, and at least 10 after it
+  arrives, because EUMETView's frames come ~17 minutes late; it fades by its real age. On the map: a small plus in
+  the warning colour, three strengths for 0–5, 5–10 and 10–15 minutes, three sizes by flashes. In the menu, one
+  **Lightning** row for both sources, first in the Weather group. Measured live: GOES ~250 cells over the US, 15 MB
+  on the first pass and three files a minute after; Meteosat ~5,000 cells over Europe and Africa (most in the Sahel's
+  storms), three frames of ~160 KB. With an EUMETSAT account the Meteosat source becomes its flashes (`LI-2-LFL`,
+  10-minute files) with no change on the map. *Not yet:* the problem when a flash is within 10 nmi of an asset.
 - **Echo and cloud tops.** MRMS echo tops (18 dBZ) over the US; cloud-top height from Meteosat and GOES elsewhere;
   as a heatmap in flight levels, with the selected asset's level marked on the scale.
 - **Satellite.** Meteosat MTG FCI (IR 10.5 µm and visible 0.6 µm at 1 km), GOES and Himawari (NASA GIBS) stitched by

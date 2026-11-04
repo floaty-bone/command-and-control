@@ -1,0 +1,18 @@
+# Lightning over the US from GOES-19's Geostationary Lightning Mapper (NOAA): every flash, in files of 20 seconds on
+# NOAA's open bucket. Counted into cells of about 5 km per 5 minutes and shown for 15 (WEATHER_PLAN.md step 4).
+# https://registry.opendata.aws/noaa-goes/
+id = "lightning-glm"
+name = "Lightning, GOES-19 GLM (NOAA)"
+group = "Weather"
+shape = "live"
+format = "glm"
+url = "https://noaa-goes19.s3.amazonaws.com"
+every = "1m"
+bounds = [15.0, -130.0, 55.0, -60.0]
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA GOES-19 GLM"
+
+[[layers]]
+id = "lightning"
+name = "Lightning"
+style = "point"

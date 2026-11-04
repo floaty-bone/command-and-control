@@ -7,6 +7,7 @@
 pub mod adapters;
 pub mod file;
 pub mod http;
+pub mod lightning;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -99,6 +100,9 @@ pub async fn run(node: Arc<Node>, dir: &Path) {
         }
         let parsed = text.and_then(|t| SourceFile::parse(&t));
         match parsed {
+            Ok(f) if lightning::is_lightning(&f.format) => {
+                tokio::spawn(lightning::keep(node.clone(), f));
+            }
             Ok(f) => {
                 tokio::spawn(keep(node.clone(), f));
             }

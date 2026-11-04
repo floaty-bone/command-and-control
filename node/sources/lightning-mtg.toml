@@ -1,0 +1,18 @@
+# Lightning over Europe and North Africa from Meteosat's Lightning Imager (MTG, EUMETSAT): flashes counted every 5
+# minutes, read from EUMETView's accumulated flash area. The flashes themselves are in EUMETSAT's Data Store behind
+# a free account; this needs none (WEATHER_PLAN.md step 4). https://view.eumetsat.int/
+id = "lightning-mtg"
+name = "Lightning, Meteosat MTG LI (EUMETSAT)"
+group = "Weather"
+shape = "live"
+format = "li-afa"
+url = "https://view.eumetsat.int/geoserver/ows"
+every = "1m"
+bounds = [10.0, -25.0, 62.0, 45.0]
+licence = "EUMETSAT data policy (free use, credit EUMETSAT)"
+attribution = "EUMETSAT MTG LI"
+
+[[layers]]
+id = "lightning"
+name = "Lightning"
+style = "point"

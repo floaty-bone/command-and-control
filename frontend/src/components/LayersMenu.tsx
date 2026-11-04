@@ -168,6 +168,12 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                 const grids = list.filter((s) => s.shape === 'grid' && shows(s.name, group))
                 if (!rows.length && !grids.length) return null
                 const usable = rows.filter(({ s }) => drawable(sourceState(s, time)))
+                const merged: { name: string; entries: typeof rows }[] = []
+                for (const r of rows) {
+                  const held = merged.find((m) => m.name === r.l.name)
+                  if (held) held.entries.push(r)
+                  else merged.push({ name: r.l.name, entries: [r] })
+                }
                 const keys = usable.map(({ l }) => l.key)
                 // The models' own layers: wind, and one field at a time (ticking one unticks the other).
                 const wx = grids.length > 0 ? wxRows.filter((w) => shows(w.label, group) || grids.some((s) => shows(s.name, group))) : []
@@ -190,30 +196,37 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                       {keys.length > 0 || (wx.length > 0 && run) ? <Check on={groupState} /> : <span className="layers-menu__nocheck" />}
                       <span>{group}</span>
                     </button>
-                    {grids.map((s) => {
-                      const st = sourceState(s, time)
-                      const w = s.weather
-                      const usable = w && st !== 'needsKey' && st !== 'refused'
-                      // With more than one model held, its rows choose which one the weather is drawn from.
-                      const pick = !!usable && runs.length > 1
-                      const active = pick && run?.model === w.model
-                      const Row = pick ? 'button' : 'div'
+                    {merged.map(({ name, entries }) => {
+                      // One row per name: a layer two sources feed (lightning from two satellites) is one tick.
+                      const keys = entries.map((e) => e.l.key)
+                      const states = entries.map((e) => sourceState(e.s, time))
+                      const usable = entries.filter((_, k) => drawable(states[k]))
+                      const st = states.find((x) => x === 'ok') ?? states[0]
+                      const note = stateText(st)
+                      const fetched = Math.max(...entries.map((e) => e.s.fetchedAt))
+                      const age = fetched > 0 ? ageText(time - fetched) : ''
+                      const on = keys.every((k) => layers.ticked.has(k))
+                      const busy = on && keys.some((k) => layers.loading.has(k))
+                      const broke = on && keys.some((k) => layers.failed.has(k))
+                      const count = usable.reduce((n, e) => n + e.l.count, 0)
+                      const first = entries[0].s
                       return (
-                        <div key={s.id} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
-                          <Row
-                            className={`map-settings__row layers-menu__toggle layers-menu__source${pick ? ' map-settings__toggle' : ''}`}
-                            data-pick={pick || undefined}
-                            data-active={active || undefined}
-                            {...(pick ? { role: 'menuitemradio', 'aria-checked': active, onClick: () => onWeather({ model: w.model }) } : {})}
+                        <div key={keys.join('|')} className="layers-menu__row" title={entries.map((e) => `${e.s.name} · ${e.s.attribution} · ${e.s.licence}`).join(' / ')}>
+                          <button
+                            className="map-settings__row map-settings__toggle layers-menu__toggle"
+                            role="menuitemcheckbox"
+                            aria-checked={on}
+                            disabled={!usable.length}
+                            onClick={() => (keys.length === 1 ? layers.toggle(keys[0]) : layers.setAll(keys, !on))}
                           >
-                            {pick && <span className="layers-menu__radio" data-on={active} aria-hidden />}
-                            <span className="layers-menu__name">{s.name}</span>
-                            {usable && <span className="layers-menu__count">{w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}</span>}
-                            <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
-                              {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
+                            <Check on={on} />
+                            <span className="layers-menu__name">{name}</span>
+                            {usable.length > 0 && <span className="layers-menu__count">{count.toLocaleString()}</span>}
+                            <span className="layers-menu__age" data-tone={broke || st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
+                              {busy ? 'Loading' : broke ? 'Failed' : st === 'stale' ? age : note && st === 'unreachable' ? `${note}${age ? ` · ${age}` : ''}` : (note ?? age)}
                             </span>
-                          </Row>
-                          <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
+                          </button>
+                          <button className="layers-menu__info" aria-label={`${first.name}: source details`} title="Source details" onClick={() => onSelect(first.id)}>
                             i
                           </button>
                         </div>
@@ -242,29 +255,29 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                         </div>
                       )
                     })}
-                    {rows.map(({ s, l }) => {
+                    {grids.map((s) => {
                       const st = sourceState(s, time)
-                      const note = stateText(st)
-                      const age = s.fetchedAt > 0 ? ageText(time - s.fetchedAt) : ''
-                      const on = layers.ticked.has(l.key)
-                      const busy = on && layers.loading.has(l.key)
-                      const broke = on && layers.failed.has(l.key)
+                      const w = s.weather
+                      const usable = w && st !== 'needsKey' && st !== 'refused'
+                      // With more than one model held, its rows choose which one the weather is drawn from.
+                      const pick = !!usable && runs.length > 1
+                      const active = pick && run?.model === w.model
+                      const Row = pick ? 'button' : 'div'
                       return (
-                        <div key={l.key} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
-                          <button
-                            className="map-settings__row map-settings__toggle layers-menu__toggle"
-                            role="menuitemcheckbox"
-                            aria-checked={on}
-                            disabled={!drawable(st)}
-                            onClick={() => layers.toggle(l.key)}
+                        <div key={s.id} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
+                          <Row
+                            className={`map-settings__row layers-menu__toggle layers-menu__source${pick ? ' map-settings__toggle' : ''}`}
+                            data-pick={pick || undefined}
+                            data-active={active || undefined}
+                            {...(pick ? { role: 'menuitemradio', 'aria-checked': active, onClick: () => onWeather({ model: w.model }) } : {})}
                           >
-                            <Check on={on} />
-                            <span className="layers-menu__name">{l.name}</span>
-                            {drawable(st) && <span className="layers-menu__count">{l.count.toLocaleString()}</span>}
-                            <span className="layers-menu__age" data-tone={broke || st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
-                              {busy ? 'Loading' : broke ? 'Failed' : st === 'stale' ? age : note && st === 'unreachable' ? `${note}${age ? ` · ${age}` : ''}` : (note ?? age)}
+                            {pick && <span className="layers-menu__radio" data-on={active} aria-hidden />}
+                            <span className="layers-menu__name">{s.name}</span>
+                            {usable && <span className="layers-menu__count">{w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}</span>}
+                            <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
+                              {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
                             </span>
-                          </button>
+                          </Row>
                           <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
                             i
                           </button>

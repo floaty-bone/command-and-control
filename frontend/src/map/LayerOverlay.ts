@@ -25,7 +25,7 @@ import type { LayerItem } from '../data/sources'
  * Lines and areas (power lines, generator fields) come with step 2.
  */
 
-type Glyph = 'station' | 'airport' | 'airstrip' | 'heliport' | 'dot'
+type Glyph = 'station' | 'airport' | 'airstrip' | 'heliport' | 'flash' | 'dot'
 
 interface Look {
   glyph: Glyph
@@ -47,8 +47,22 @@ const CATEGORY: Record<string, string> = { VFR: '#5fc27e', MVFR: '#6aa2e8', IFR:
 /** Drawn however far out the camera is: a finite distance, since an infinite one never draws. */
 const ALWAYS_M = 1e13
 
+/** Lightning in the interface's warning colour, fading as it ages: struck in the last 5, 10 and 15 minutes. */
+const FLASH_AGES: [number, string][] = [
+  [5 * 60, 'rgba(255, 69, 58, 1)'],
+  [10 * 60, 'rgba(255, 69, 58, 0.62)'],
+  [Infinity, 'rgba(255, 69, 58, 0.36)'],
+]
+
 function lookOf(item: LayerItem): Look {
   const layer = item.layer.slice(item.layer.lastIndexOf('/') + 1)
+  if (layer === 'lightning') {
+    // A cell's five minutes end at `at`; its age from then picks its strength, its flashes its size.
+    const age = item.at > 0 ? Date.now() / 1000 - item.at : 0
+    const [band, color] = FLASH_AGES.find(([upTo]) => age < upTo) ?? FLASH_AGES[2]
+    const size = item.magnitude >= 10 ? 11 : item.magnitude >= 3 ? 9 : 7
+    return { glyph: 'flash', mark: `${band}:${size}`, size, maxM: ALWAYS_M, color }
+  }
   if (layer === 'metar') return { glyph: 'station', mark: CATEGORY[item.kind] ?? null, size: 9, maxM: ALWAYS_M, color: WEATHER }
   if (layer === 'airports') return { glyph: 'airport', mark: null, size: 11, maxM: 5_000_000, color: AIR }
   if (layer === 'airstrips') return { glyph: 'airstrip', mark: null, size: 8, maxM: 600_000, color: AIR }
@@ -122,6 +136,18 @@ function image(look: Look, lit: boolean): { key: string; canvas: HTMLCanvasEleme
       g.stroke()
       break
     }
+    case 'flash': {
+      // A plus, as flight bags mark a strike: no ring, no glow beyond the marks' own.
+      const h = r * 0.9
+      g.lineWidth = lit ? 2 : 1.5
+      g.beginPath()
+      g.moveTo(c - h, c)
+      g.lineTo(c + h, c)
+      g.moveTo(c, c - h)
+      g.lineTo(c, c + h)
+      g.stroke()
+      break
+    }
     case 'dot':
       ring(r)
       break
@@ -155,6 +181,9 @@ export class LayerOverlay {
   private readonly occluder = new EllipsoidalOccluder(Ellipsoid.WGS84, Cartesian3.ZERO)
   private readonly lastCamera = new Cartesian3()
   private readonly removeCull: () => void
+  /** What was last drawn, and the timer that redraws it as lightning ages (a strike fades without a new report). */
+  private last: LayerItem[] = []
+  private readonly ageTimer: ReturnType<typeof setInterval>
 
   private readonly scene: Scene
   /** The ground's height as drawn at a point, or undefined until its tile is in. */
@@ -168,6 +197,9 @@ export class LayerOverlay {
     this.font = font
     this.billboards = scene.primitives.add(new BillboardCollection({ scene })) as BillboardCollection
     this.labels = scene.primitives.add(new LabelCollection({ scene })) as LabelCollection
+    this.ageTimer = setInterval(() => {
+      if (this.last.some((i) => i.kind === 'flash')) this.set(this.last, this.selectedId)
+    }, 30_000)
     this.removeCull = scene.preRender.addEventListener(() => {
       const cam = scene.camera.positionWC
       // A hundredth of the camera's height moved: enough to change what is over the horizon.
@@ -195,6 +227,7 @@ export class LayerOverlay {
 
   /** Draws exactly these items, adding and removing only what changed. */
   set(items: LayerItem[], selectedId: string | null) {
+    this.last = items
     const keep = new Set<string>()
     for (const item of items) {
       if (item.style !== 'point' || !item.coords.length) continue
@@ -206,8 +239,9 @@ export class LayerOverlay {
         held.item = item
         // A new report can change what it shows (a station's flight category).
         const look = lookOf(item)
-        if (look.mark !== held.look.mark) {
+        if (look.mark !== held.look.mark || look.color !== held.look.color) {
           held.look = look
+          held.billboard.width = held.billboard.height = look.size + 4
           setGlyph(held.billboard, look, item.id === this.selectedId)
         }
         continue
@@ -303,6 +337,7 @@ export class LayerOverlay {
   }
 
   destroy() {
+    clearInterval(this.ageTimer)
     this.removeCull()
     this.scene.primitives.remove(this.billboards)
     this.scene.primitives.remove(this.labels)
