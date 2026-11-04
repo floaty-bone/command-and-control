@@ -473,12 +473,12 @@ These are the operator-facing behaviours the guides show or imply:
 | E22 | Relationships: tracked-by, active target, groups | `relationships` | 🟡 tracked-by |
 | E23 | Teams / echelons (task a group) | `groupDetails` | ✅ teams of assets shared by every operator, given one order split between them |
 | E24 | Threat and high-value-target flags | `targetPriority` | ✅ threat and high value, on the list, panel and map; no priority numbers or HVT lists |
-| E25 | Simulated / exercise / emergency / starred indicators | `indicators` | ❌ |
+| E25 | Simulated / exercise / emergency / starred indicators | `indicators` | ✅ all four: simulated from the publisher; star, exercise and emergency set by any operator (shared); emergency also from a 7500/7600/7700 squawk, raising a warning |
 | E26 | Classification banners and per-field markings | `dataClassification` | ❌ |
 | E27 | Activity and role text ("RECONNAISSANCE", "RTB") | `status` | 🟡 free-text `task` string |
-| E28 | Alternate IDs (callsign, MMSI, Link16, NORAD…) | `aliases.alternateIds` | 🟡 callsign only |
-| E29 | Transponder codes (IFF modes 1–5, S, C) | `transponderCodes` | ❌ |
-| E30 | MIL-STD-2525C symbology | `symbology` | ❌ |
+| E28 | Alternate IDs (callsign, MMSI, Link16, NORAD…) | `aliases.alternateIds` | ✅ serial, ICAO, flight id, TAK uid, Lattice id, Link 16; every one searchable |
+| E29 | Transponder codes (IFF modes 1–5, S, C) | `transponderCodes` | ✅ our aircraft's own codes; air tracks interrogated (Mode 3/A, 5, S): IFF suggests, a friend's Mode 5 refuses Engage; modes 1, 2, 4 carried, not shown |
+| E30 | MIL-STD-2525C symbology | `symbology` | ✅ a map setting: every asset and track its 2525C symbol in the lit-mark style; a TAK or Lattice symbol kept |
 | E31 | Route / destination / ETA | `routeDetails` | 🟡 task target + remaining distance; no ETA |
 | E32 | Scheduled zones (cron windows) | `schedules` | ❌ |
 | E33 | Orbital objects (TLE / Keplerian) | `orbit` | ❌ |

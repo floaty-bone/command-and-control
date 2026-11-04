@@ -69,6 +69,11 @@ pub fn specs() -> Vec<ToolSpec> {
             }, "required": ["name"]}),
         },
         ToolSpec {
+            name: "identity",
+            description: "Who one asset or track is, by name or id: its transponder codes (what it answered an interrogator, who asked and how long ago), what IFF suggests it is, whether it is in an emergency, starred or an exercise, the other names it goes by and its NATO symbol. A valid Mode 5 reply means a friend: the node refuses Engage on it.",
+            schema: json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
+        },
+        ToolSpec {
             name: "who_can",
             description: "The node's judgement of which assets could take an order: those that can first, nearest first, with distance and time to get there, and why the others can't. Investigate and engage need a track, search a zone; move_to and orbit a place (a name, or lat and lon).",
             schema: json!({"type": "object", "properties": {
@@ -179,6 +184,7 @@ pub async fn run(link: &Link, name: &str, input: &Value) -> Result<String, Strin
                     ))
                 }
                 "get" => get(&p, &text("name"), flag("telemetry"), now),
+                "identity" => identity(&p, &text("name"), now),
                 "distance" => distance(&p, &text("from"), &text("to")),
                 _ => Err(format!("No tool called {name}")),
             }
@@ -207,6 +213,7 @@ pub fn step_text(name: &str, input: &Value) -> String {
             format!("Looked at {} and its telemetry", s("name"))
         }
         "get" => format!("Looked at {}", s("name")),
+        "identity" => format!("Looked at who {} is", s("name")),
         "who_can" => {
             let order = s("order").replace('_', " ");
             match s("target") {
@@ -218,6 +225,105 @@ pub fn step_text(name: &str, input: &Value) -> String {
         "trail" => format!("Read {}'s trail", s("name")),
         _ => name.to_string(),
     }
+}
+
+/// Who one thing is (IDENTITY_PLAN step 6): its codes and what follows from them, its flags, its other names.
+fn identity(p: &Picture, key: &str, now: i64) -> Result<String, String> {
+    use c2_node::identity as id;
+    use c2_node::pb::{AltIdType, InterrogationResponse};
+    let Some(picture::Found::Entity(e)) = p.find(key) else {
+        return Err(format!("Nothing called {key}"));
+    };
+    let mut out = vec![format!("{} [{}]", name(e), e.entity_id)];
+    match (&e.transponder_codes, id::asked(e, now)) {
+        (Some(t), Some((_, age))) => {
+            let reply = match t.mode5.as_ref().map(|m| m.mode5_interrogation_response()) {
+                Some(InterrogationResponse::Correct) => "valid (a friend)",
+                Some(InterrogationResponse::Incorrect) => "failed authentication",
+                _ => "no reply",
+            };
+            out.push(format!(
+                "IFF: asked by {} {} ago{}; Mode 5 {reply}",
+                p.name_of(&t.interrogated_by),
+                ago(now, now - age),
+                if age > id::FRESH_MS { " (stale)" } else { "" },
+            ));
+            if t.mode3 != 0 {
+                out.push(format!("Mode 3/A {}", id::squawk(t.mode3)));
+            }
+            if let Some(s) = t.mode_s.as_ref() {
+                out.push(format!(
+                    "Mode S {:06X}{}",
+                    s.address,
+                    if s.id.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", flight {}", s.id)
+                    }
+                ));
+            }
+        }
+        (Some(t), None) => {
+            out.push("Its own transponder (it says what it is; nobody asked it)".into());
+            if t.mode3 != 0 {
+                out.push(format!("Mode 3/A {}", id::squawk(t.mode3)));
+            }
+        }
+        _ => out.push("Never asked by an interrogator: nothing heard".into()),
+    }
+    if id::friendly_reply(e, now) {
+        out.push("A friend's reply: the node refuses Engage on it".into());
+    }
+    if let Some(d) = id::suggestion(e, now) {
+        let mut called = e.clone();
+        called.mil_view.get_or_insert_default().disposition = d as i32;
+        out.push(format!(
+            "IFF suggests {} (it is called {})",
+            picture::disposition(&called),
+            picture::disposition(e)
+        ));
+    }
+    if id::mismatch(e, now) {
+        out.push("WARNING: a friend's reply on a track called hostile or suspicious".into());
+    }
+    if let Some(em) = id::emergency(e) {
+        out.push(format!("EMERGENCY: {}", em.detail()));
+    }
+    if let Some(i) = &e.indicators {
+        let flags: Vec<&str> = [
+            (i.starred, "starred"),
+            (i.exercise, "exercise"),
+            (i.simulated, "simulated"),
+        ]
+        .into_iter()
+        .filter_map(|(on, f)| on.then_some(f))
+        .collect();
+        if !flags.is_empty() {
+            out.push(format!("Marked {}", flags.join(", ")));
+        }
+    }
+    let alt: Vec<String> = e
+        .aliases
+        .iter()
+        .flat_map(|a| &a.alternate_ids)
+        .map(|a| {
+            let what = match a.r#type() {
+                AltIdType::Icao => "ICAO",
+                AltIdType::FlightId => "flight",
+                AltIdType::TakUid => "TAK uid",
+                AltIdType::LatticeId => "Lattice id",
+                AltIdType::SerialNumber => "serial",
+                AltIdType::Link16TrackNumber => "Link 16",
+                AltIdType::Unspecified => "id",
+            };
+            format!("{what} {}", a.id)
+        })
+        .collect();
+    if !alt.is_empty() {
+        out.push(format!("Also known as: {}", alt.join(", ")));
+    }
+    out.push(format!("NATO symbol {}", c2_node::symbology::of(e)));
+    Ok(out.join("\n"))
 }
 
 fn rows(lines: impl Iterator<Item = String>, filter: &str, what: &str) -> String {
