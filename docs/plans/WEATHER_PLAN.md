@@ -520,6 +520,12 @@ data the gateway fetches once and passes over the mesh (decision 5), not picture
   square holding only one of the two hours round the time is left to the world grid, and the world grid is read by
   a cubic (held to its four nearest points' range), so a flat 100 % overcast no longer meets its surroundings in
   steps a degree long. The fine grid is fetched from the hour before now, the hours past last.
+  *Then, the same night:* radar is kept **whole, at full resolution, in one tier**: MRMS and OPERA at 0.02° in 10°
+  tiles, H SAF at 0.04° in 20°; no squares cut for views or assets (they popped in and out as drones moved, and
+  the map sharpened seconds after each zoom). Measured: the US 362 KB, Europe 221 KB, North Africa 57 KB a picture,
+  all three held 20 s after start. A picture is drawn only once all its tiles are in; until then the one before
+  stays. Objects are indexed by kind and age: keeping one had read the whole 400 MB table under the node's lock
+  (0.6 s a tile), which froze the gateway.
 
 - **Lightning.** MTG LI's accumulated flashes (EUMETSAT Data Store or EUMETView's WFS, every 5 min) and GOES GLM's
   flashes (NOAA's open bucket), as small marks that fade over 15 minutes, in the warning colour. A flash within

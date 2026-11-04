@@ -255,7 +255,7 @@ export class WeatherLayer {
     if (needFrame) {
       this.runKey = runKey
       const gen = ++this.generation
-      void WxFrame.load(run, shown.timeMs, hazards).then((f) => {
+      void WxFrame.load(run, shown.timeMs, hazards, this.frame).then((f) => {
         if (gen !== this.generation) return
         this.frame = f
         this.onFrame?.(f)

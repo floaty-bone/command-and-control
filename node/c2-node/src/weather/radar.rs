@@ -10,15 +10,14 @@
 //!   service. Rain rate becomes reflectivity by Marshall and Palmer (Z = 200 R^1.6), so one ramp reads everywhere,
 //!   and it says *satellite estimate* wherever it is shown.
 //!
-//! Each picture is kept twice: over its whole region at 0.05° (`OVERVIEW_STEP`) in 20° overview tiles, so radar
-//! reads everywhere it is measured at any zoom, as the world grid does for the models; and at the file's `step`
-//! (0.02°) in the 5° squares the picture and the operators' views need. Both take the strongest echo near each
-//! point, and are weather tiles of one field (`dbz`) at one time, under their own content type so a picture every
-//! few minutes never pushes a model's tiles out of the store. Where a radar sees and nothing falls the value is
-//! 0 dBZ, drawn clear; only where none sees is there no value, so a satellite estimate shows only where no radar
-//! looks.
+//! Each picture is kept whole, over its whole region at full resolution, and sent whole: MRMS and OPERA at the
+//! file's `step` (0.02°) in 10° tiles, H SAF (a satellite estimate, no sharper) at 0.04° in 20° tiles. Nothing is
+//! cut for a view and sent later, so the map draws each picture once, as sharp as it is, at any zoom. Each point
+//! takes the strongest echo within half a step, and the tiles are weather tiles of one field (`dbz`) at one time,
+//! under their own content type so a picture every few minutes never pushes a model's tiles out of the store. Where
+//! a radar sees and nothing falls the value is 0 dBZ, drawn clear; only where none sees is there no value, so a
+//! satellite estimate shows only where no radar looks.
 
-use std::collections::BTreeSet;
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,18 +26,24 @@ use c2_wx::Tile;
 
 use super::file::WeatherFile;
 use super::grib::Grid;
-use super::{Held, Origin, RADAR, SIZE};
+use super::{Held, RADAR};
 use crate::node::Node;
 use crate::pb::{SourceState, WeatherTile};
 use crate::sources::{entity_of, http, publish};
 
 /// NOAA's MRMS server can take well over a minute and a half for a picture of 1.6 MB.
 const TIMEOUT: Duration = Duration::from_secs(300);
-/// The whole region's picture: its spacing and its tiles' side, degrees.
-pub const OVERVIEW_STEP: f64 = 0.05;
-pub const OVERVIEW_SIZE: f64 = 20.0;
-/// H SAF's coverage over the whole region, scaled from its 0.0155° to about `OVERVIEW_STEP`.
-const HSAF_OVERVIEW_SCALE: f64 = 0.3;
+/// H SAF's spacing and tiles' side, degrees, and its coverage scaled from its 0.0155° to about that spacing.
+const HSAF_STEP: f64 = 0.04;
+const HSAF_SIZE: f64 = 20.0;
+const HSAF_SCALE: f64 = 0.4;
+/// The radar networks' tiles' side, degrees, at the file's step.
+const RADAR_SIZE: f64 = 10.0;
+
+/// A source's spacing and tiles' side, degrees.
+pub fn tiling(f: &WeatherFile) -> (f64, f64) {
+    if f.format == "hsaf" { (HSAF_STEP, HSAF_SIZE) } else { (f.step, RADAR_SIZE) }
+}
 
 pub fn is_radar(format: &str) -> bool {
     matches!(format, "mrms" | "opera" | "hsaf")
@@ -274,15 +279,6 @@ pub fn stamp_ms(s: &str) -> Option<i64> {
     Some(t.unix_timestamp() * 1000)
 }
 
-/// A picture held: its time, the whole region's raster (for MRMS and OPERA the fine squares are cut from it too),
-/// its overview tiles, and the fine squares cut from it so far.
-struct Picture {
-    t: i64,
-    raster: Arc<Raster>,
-    overview: Vec<WeatherTile>,
-    fine: Vec<(Origin, WeatherTile)>,
-}
-
 /// The newest picture over the whole region: its time and raster, or None when it is the one held.
 async fn newest(f: &WeatherFile, held_ms: i64) -> Result<Option<(i64, Raster)>, String> {
     match f.format.as_str() {
@@ -339,7 +335,7 @@ async fn newest(f: &WeatherFile, held_ms: i64) -> Result<Option<(i64, Raster)>, 
                 return Ok(None);
             }
             let [s, w, n, e] = f.bounds.unwrap_or([-60.0, -80.0, 60.0, 80.0]);
-            let r = hsaf(f, t, (s, w, n, e), Some(HSAF_OVERVIEW_SCALE)).await?;
+            let r = hsaf(f, t, (s, w, n, e), Some(HSAF_SCALE)).await?;
             Ok(Some((t, Raster::LatLon(r))))
         }
     }
@@ -367,83 +363,58 @@ async fn hsaf(f: &WeatherFile, t: i64, (s, w, n, e): (f64, f64, f64, f64), scale
     tokio::task::spawn_blocking(move || hsaf_raster(&bytes)).await.map_err(|e| e.to_string())?
 }
 
-/// The overview tiles' south-west corners: every `OVERVIEW_SIZE` square over the region.
-pub fn overview_origins(bounds: Option<[f64; 4]>) -> Vec<(f64, f64)> {
+/// The tiles' south-west corners: every square of `size` over the region.
+pub fn origins(bounds: Option<[f64; 4]>, size: f64) -> Vec<(f64, f64)> {
     let [s, w, n, e] = bounds.unwrap_or([-90.0, -180.0, 90.0, 180.0]);
     let mut out = Vec::new();
-    let mut lat0 = (s / OVERVIEW_SIZE).floor() * OVERVIEW_SIZE;
+    let mut lat0 = (s / size).floor() * size;
     while lat0 < n {
-        let mut lon0 = (w / OVERVIEW_SIZE).floor() * OVERVIEW_SIZE;
+        let mut lon0 = (w / size).floor() * size;
         while lon0 < e {
             out.push((lat0, lon0));
-            lon0 += OVERVIEW_SIZE;
+            lon0 += size;
         }
-        lat0 += OVERVIEW_SIZE;
+        lat0 += size;
     }
     out
 }
 
 /// A raster on a box of the lattice as a weather tile of `dbz` at one time, kept in the store.
-async fn keep_tile(node: &Node, f: &WeatherFile, t: i64, raster: &Arc<Raster>, g: Grid, size: f64, overview: bool) -> Result<WeatherTile, String> {
+async fn keep_tile(node: &Node, f: &WeatherFile, t: i64, raster: &Arc<Raster>, g: Grid, size: f64) -> Result<WeatherTile, String> {
     let r = raster.clone();
     let values = tokio::task::spawn_blocking(move || r.on(&g)).await.map_err(|e| e.to_string())?;
     let mut tile = Tile::new(&f.model, t, (g.lat0, g.lon0), (g.step, g.step), (g.nlat, g.nlon), vec![0], Vec::new());
     tile.field_mut("dbz").values = values;
-    let bytes = tile.encode();
+    let bytes = tokio::task::spawn_blocking(move || tile.encode()).await.map_err(|e| e.to_string())?;
     let id = node.put_object(&bytes, RADAR).await?;
-    Ok(WeatherTile { lat0: g.lat0, lon0: g.lon0, size_deg: size, first_hour: 0, last_hour: 0, object_id: id, bytes: bytes.len() as u32, overview })
+    // Every tile is the picture itself, drawn as the world grid is, at any zoom.
+    Ok(WeatherTile { lat0: g.lat0, lon0: g.lon0, size_deg: size, first_hour: 0, last_hour: 0, object_id: id, bytes: bytes.len() as u32, overview: true })
 }
 
-/// The fine squares wanted that aren't cut from the picture held yet, cut from it (H SAF's fetched at its own
-/// resolution for them).
-async fn cut_fine(node: &Node, f: &WeatherFile, p: &mut Picture, wanted: &[Origin]) -> Result<(), String> {
-    let missing: BTreeSet<Origin> = wanted.iter().filter(|o| !p.fine.iter().any(|(k, _)| k == *o)).copied().collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    for b in &super::clusters(&missing, f.step) {
-        let source = if f.format == "hsaf" {
-            Arc::new(Raster::LatLon(hsaf(f, p.t, (b.lat0, b.lon0, b.north(), b.east()), None).await?))
-        } else {
-            p.raster.clone()
-        };
-        for &(la, lo) in &missing {
-            let (lat0, lon0) = (f64::from(la), f64::from(lo));
-            if lat0 < b.lat0 - 1e-9 || lat0 + SIZE > b.north() + 1e-9 || lon0 < b.lon0 - 1e-9 || lon0 + SIZE > b.east() + 1e-9 {
-                continue;
-            }
-            let g = Grid::spanning(lat0, lon0, lat0 + SIZE, lon0 + SIZE, f.step);
-            match keep_tile(node, f, p.t, &source, g, SIZE, false).await {
-                Ok(tile) => p.fine.push(((la, lo), tile)),
-                Err(why) => tracing::warn!(source = f.id, why, "a radar tile wasn't kept"),
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Fetches one radar source every `every` over its whole region, and cuts the squares the picture and the
-/// operators' views need from it, for as long as the gateway runs.
+/// Fetches one radar source every `every` over its whole region, and keeps each picture whole, for as long as the
+/// gateway runs.
 pub async fn keep(node: Arc<Node>, f: WeatherFile) {
     let every = f.every().unwrap_or(Duration::from_secs(300));
+    let (step, size) = tiling(&f);
     let mut held = Held { state: SourceState::Starting, ..Default::default() };
     publish(&node, entity_of(&f.id, super::source_of(&f, &held))).await;
     tokio::time::sleep(super::PICTURE_SETTLE).await;
-    let mut pic: Option<Picture> = None;
     loop {
-        let wanted: Vec<Origin> = super::wanted(&node, &f).await.into_iter().collect();
-        match newest(&f, pic.as_ref().map_or(0, |p| p.t)).await {
+        match newest(&f, held.run_ms).await {
             Ok(Some((t, raster))) => {
                 let raster = Arc::new(raster);
-                let mut overview = Vec::new();
-                for (lat0, lon0) in overview_origins(f.bounds) {
-                    let g = Grid::spanning(lat0, lon0, lat0 + OVERVIEW_SIZE, lon0 + OVERVIEW_SIZE, OVERVIEW_STEP);
-                    match keep_tile(&node, &f, t, &raster, g, OVERVIEW_SIZE, true).await {
-                        Ok(tile) => overview.push(tile),
-                        Err(why) => tracing::warn!(source = f.id, why, "a radar overview tile wasn't kept"),
+                let mut tiles = Vec::new();
+                for (lat0, lon0) in origins(f.bounds, size) {
+                    let g = Grid::spanning(lat0, lon0, lat0 + size, lon0 + size, step);
+                    match keep_tile(&node, &f, t, &raster, g, size).await {
+                        Ok(tile) => tiles.push(tile),
+                        Err(why) => tracing::warn!(source = f.id, why, "a radar tile wasn't kept"),
                     }
                 }
-                pic = Some(Picture { t, raster, overview, fine: Vec::new() });
+                tracing::info!(source = f.id, tiles = tiles.len(), kb = tiles.iter().map(|t| t.bytes).sum::<u32>() / 1024, age_s = (Node::now_ms() - t) / 1000, "radar held");
+                held.run_ms = t;
+                held.tiles = tiles;
+                held.fields = ["dbz".to_string()].into();
                 held.state = SourceState::Ok;
                 held.error.clear();
                 held.fetched_ms = Node::now_ms();
@@ -451,30 +422,12 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
             Ok(None) => {}
             Err(why) => {
                 tracing::warn!(source = f.id, why, "radar fetch failed; keeping the picture held");
-                held.state = if pic.is_some() { SourceState::Ok } else { SourceState::Unreachable };
+                held.state = if held.run_ms > 0 { SourceState::Ok } else { SourceState::Unreachable };
                 held.error = why;
             }
         }
-        if let Some(p) = pic.as_mut() {
-            if let Err(why) = cut_fine(&node, &f, p, &wanted).await {
-                tracing::warn!(source = f.id, why, "radar squares not cut; the region's picture serves");
-            }
-            // Only the squares still wanted travel; the rest are cut again if they're wanted again.
-            p.fine.retain(|(o, _)| wanted.contains(o));
-            held.run_ms = p.t;
-            held.tiles = p.overview.iter().cloned().chain(p.fine.iter().map(|(_, t)| t.clone())).collect();
-            held.fields = ["dbz".to_string()].into();
-            tracing::info!(source = f.id, overview = p.overview.len(), fine = p.fine.len(), age_s = (Node::now_ms() - p.t) / 1000, "radar held");
-        }
         publish(&node, entity_of(&f.id, super::source_of(&f, &held))).await;
-        // Until the next picture is due, an operator looking somewhere new is answered within a poll.
-        let until = tokio::time::Instant::now() + every;
-        while tokio::time::Instant::now() < until {
-            tokio::time::sleep(super::VIEW_POLL.min(until - tokio::time::Instant::now())).await;
-            if super::wanted(&node, &f).await.iter().any(|o| !wanted.contains(o)) {
-                break;
-            }
-        }
+        tokio::time::sleep(every).await;
     }
 }
 
@@ -514,11 +467,11 @@ mod tests {
     #[test]
     fn the_overview_covers_the_whole_region() {
         // OPERA's box, 32–72° N, 15° W–40° E: 20° squares from 20° N and 20° W.
-        let o = overview_origins(Some([32.0, -15.0, 72.0, 40.0]));
+        let o = origins(Some([32.0, -15.0, 72.0, 40.0]), 20.0);
         assert_eq!(o.len(), 9);
         assert!(o.contains(&(20.0, -20.0)) && o.contains(&(60.0, 20.0)));
         for (s, w) in [(32.0, -15.0), (71.9, 39.9), (50.0, 0.0)] {
-            assert!(o.iter().any(|&(a, b)| s >= a && s < a + OVERVIEW_SIZE && w >= b && w < b + OVERVIEW_SIZE), "{s} {w}");
+            assert!(o.iter().any(|&(a, b)| s >= a && s < a + 20.0 && w >= b && w < b + 20.0), "{s} {w}");
         }
     }
 

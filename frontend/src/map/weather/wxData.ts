@@ -12,7 +12,8 @@ import type { WeatherRun, WeatherTileRef } from '../../data/sources'
 
 /** Decoded tiles by object id, the newest last; a tile is the same bytes wherever it came from. */
 const tiles = new Map<string, Promise<WxTile>>()
-const MAX_TILES = 160
+// Radar is whole regions at full resolution (some 80 tiles), beside the models' grids.
+const MAX_TILES = 400
 
 export function loadTile(id: string): Promise<WxTile> {
   const held = tiles.get(id)
@@ -125,7 +126,7 @@ export class WxFrame {
    * The frame of a model's run at a time: its tiles fetched (through the page's node) and decoded. Null when the
    * run holds nothing at that time.
    */
-  static async load(run: WeatherRun, timeMs: number, overlays: WeatherRun[] = []): Promise<WxFrame | null> {
+  static async load(run: WeatherRun, timeMs: number, overlays: WeatherRun[] = [], previous: WxFrame | null = null): Promise<WxFrame | null> {
     // Read in order of precedence: the regional hazard grid, then each region's radar before a satellite estimate.
     overlays = [...overlays].sort((a, b) => precedence(a.model) - precedence(b.model))
     const [model, ...over] = await Promise.all([WxFrame.loadOne(run, timeMs), ...overlays.map((o) => WxFrame.loadOne(o, timeMs).catch(() => null))])
@@ -133,7 +134,11 @@ export class WxFrame {
     const base = model ?? (over.some((o) => o) ? new WxFrame(run.model, run.runMs, timeMs, null, null) : null)
     if (!base) return null
     over.forEach((frame, k) => {
+      // A picture whose tiles didn't all come keeps the one before on screen, whole, rather than dropping out or
+      // showing holes, until the next comes in whole.
+      const had = frame ? null : previous?.overlays.find((o) => o.frame.model === overlays[k].model)
       if (frame) base.overlays.push({ frame, fields: new Set(overlays[k].fields.filter((f) => f !== 'gh')) })
+      else if (had && Math.abs(timeMs - had.frame.runMs) <= OBSERVED_MS) base.overlays.push(had)
     })
     return base
   }
@@ -152,6 +157,8 @@ export class WxFrame {
       const near = refs.filter((r) => r.lastHour >= before && r.firstHour <= after)
       if (!near.length) return null
       const got = (await Promise.all(near.map((r) => loadTile(r.objectId).catch(() => null)))).filter((x): x is WxTile => !!x)
+      // An observation is one picture: all of it or none (the one before stays), never part of it.
+      if (observed && got.length < near.length) throw new Error(`${run.model}: ${near.length - got.length} tiles didn't come`)
       const hours = [...new Set(got.flatMap((tile) => tile.steps))].sort((x, y) => x - y)
       // Drawn beside the world grid, the fine one is read between the same two hours: the world's are 3-hourly,
       // the fine grid's hourly near the run, and blended between different hours the two would disagree along the
