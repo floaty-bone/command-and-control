@@ -111,8 +111,9 @@ The forecast a crew flies on, held by the machine that flies it. Every step is d
 | ---- | ---- | ------ | ------ |
 | 1 | The models in: GFS (server-cut) and ECMWF (byte ranges), decoded once at the gateway into 5° weather tiles; derived icing, turbulence, convection | ✅ | `9c602f9` |
 | 2 | Weather on the map, ticked in the Layers menu: wind streaks, one field at a time, level, model and forecast time; anywhere in the world while online (an operator's view fetched by the gateway); satellite and radar moved to step 4 | ✅ | `198f03b` |
+| 2b | The layer set ForeFlight and Garmin Pilot fly with: rain, cloud base, visibility and CAPE drapes out; clouds at the level; turbulence in EDR; NOAA DAFS icing (IFI) and turbulence (GTG) over the US, fetched by byte range for what is in view (the surface readout moved to step 4) | ✅ | |
 | 3 | On board: every node holds what it decides with for its reach (weather, terrain, any source by `onboard` in its file, an On board switch to turn it off); any node with internet fetches, once; the node's query API | ⬜ | |
-| 4 | Satellite and radar; the briefing and hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, Meteosat storm cells | ⬜ | |
+| 4 | What is there now, first over the US, North Africa and Europe: the surface anywhere (RTMA, HRRR), radar (MRMS, OPERA, RainViewer, H SAF), lightning (MTG LI, GOES GLM), echo and cloud tops, satellite (MTG FCI, GOES, Himawari); the briefing and hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, Meteosat storm cells | ⬜ | |
 | 5 | The route in the weather and terrain: 4D check as data changes, reach in the wind, a wind-optimal planner proposing routes | ⬜ | |
 | 6 | Sounding and route profile in the inspector; agent tools and qualification | ⬜ | |
 

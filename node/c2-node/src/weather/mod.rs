@@ -9,6 +9,7 @@
 //! hours. Hours that fail are fetched again on the next pass, and a tile the picture newly needs (an asset that
 //! moved, a new zone) is fetched for the run already held.
 
+pub mod dafs;
 pub mod file;
 pub mod grib;
 pub mod models;
@@ -35,9 +36,8 @@ pub const SIZE: f64 = 5.0;
 /// The coarse world grid and its tiles.
 pub const COARSE: f64 = 1.0;
 pub const COARSE_SIZE: f64 = 90.0;
-/// Forecast hours in one tile: six on the fine grid, two on the world's (each under the object store's cap with
-/// every field).
-const FINE_BLOCK: usize = 6;
+/// Forecast hours in one tile of the world grid (under the object store's cap with every field); the fine grid's
+/// is the file's `block`.
 const COARSE_BLOCK: usize = 2;
 /// A new run replaces the held one once these hours are in.
 const NEAR_HOURS: u16 = 12;
@@ -58,16 +58,16 @@ const LEAST_REACH_M: f64 = 50_000.0;
 const MARGIN_M: f64 = 50_000.0;
 /// Round a zone that says no size.
 const ZONE_M: f64 = 20_000.0;
-/// What the world grid carries: wind, height, temperature, icing and turbulence on four levels, and the surface
+/// What the world grid carries: wind, height, temperature, cloud, icing and turbulence on four levels, and the surface
 /// fields, so every layer the map draws (WEATHER_PLAN.md step 2) reads the same zoomed out as over a reach. The
 /// derived fields are worked out on the world box first, from what it is fetched with.
 const COARSE_LEVELS: &[u16] = &[850, 700, 500, 300];
 const COARSE_FIELDS: &[&str] = &[
-    "u", "v", "gh", "t", "ice", "turb", "u10", "v10", "gust", "t2", "vis", "ceil", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
+    "u", "v", "gh", "t", "cc", "ice", "edr", "u10", "v10", "gust", "t2", "vis", "ceil", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
     "ts", "frz",
 ];
 /// What the derived fields are worked out from, fetched with the world grid but not kept in it.
-const COARSE_INPUTS: &[&str] = &["rh", "w", "cc"];
+const COARSE_INPUTS: &[&str] = &["rh", "w"];
 
 /// Whether a source file is a grid source's, by its `shape`.
 pub fn is_grid(text: &str) -> bool {
@@ -142,6 +142,11 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
         let idle = wanted.is_empty() && coarse_hours(&f).is_empty();
         if idle {
             tracing::debug!(source = f.id, "nothing in the picture to fetch weather for yet");
+            // A regional source nobody looks at is ready, not fetching: it fetches when its region is in view.
+            if held.run_ms == 0 && f.bounds.is_some() && held.state == SourceState::Starting {
+                held.state = SourceState::Ok;
+                publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
+            }
         } else {
             let since = held.run_ms;
             let due: Vec<i64> = latest_runs(&f, now)
@@ -197,7 +202,14 @@ async fn wait_for_views(node: &Node, f: &WeatherFile, held: &mut Held) {
             return;
         }
         tokio::time::sleep(VIEW_POLL.min(until - now)).await;
-        if held.run_ms == 0 || is_ecmwf(f) {
+        if is_ecmwf(f) {
+            continue;
+        }
+        // No run held yet (a regional source no asset is over): the first view over it fetches a run at once.
+        if held.run_ms == 0 {
+            if !wanted(node, f).await.is_empty() {
+                return;
+            }
             continue;
         }
         let now = tokio::time::Instant::now();
@@ -308,7 +320,7 @@ async fn fill(
     coarse: &[u16],
     held: &mut Held,
 ) -> Result<(), String> {
-    let boxes = clusters(origins);
+    let boxes = clusters(origins, f.step);
     let coarse_set: BTreeSet<u16> = coarse.iter().copied().collect();
     let mut all: Vec<u16> = hours.iter().chain(coarse).copied().collect();
     all.sort_unstable();
@@ -347,7 +359,7 @@ async fn fill(
         }
         first = false;
         let last = k + 1 == all.len();
-        if fine_block.len() == FINE_BLOCK || (last && !fine_block.is_empty()) {
+        if fine_block.len() == f.block || (last && !fine_block.is_empty()) {
             let block = std::mem::take(&mut fine_block);
             store_fine(node, f, run_ms, origins, &boxes, block, held).await;
             publish(node, entity_of(&f.id, source_of(f, held))).await;
@@ -373,6 +385,12 @@ async fn fetch_hour(
 ) -> Result<(Vec<Layer>, Vec<Layer>), String> {
     let mut fine_layers = Vec::new();
     let mut world_layers = Vec::new();
+    if f.format == "dafs" {
+        if fine {
+            fine_layers = dafs::hour(&f.url, run_ms, hour, &f.levels, boxes).await?;
+        }
+        return Ok((fine_layers, world_layers));
+    }
     if is_ecmwf(f) {
         let world = models::ecmwf_hour(&f.url, run_ms, hour, &f.levels).await?;
         if fine {
@@ -608,15 +626,17 @@ async fn wanted(node: &Node, f: &WeatherFile) -> BTreeSet<Origin> {
             }
         }
     }
-    let mut out = tiles_for(&discs, f.max_tiles);
+    // A regional source looks only at the squares it has data over.
+    let covered = |o: &Origin| f.covers_square(f64::from(o.0), f64::from(o.1), SIZE);
+    let mut out = tiles_for(&discs, f.max_tiles, &covered);
     if !is_ecmwf(f) {
-        out.extend(tiles_in(&views, MAX_VIEW_TILES));
+        out.extend(tiles_in(&views, MAX_VIEW_TILES, &covered));
     }
     out
 }
 
 /// The squares the boxes cover, nearest each box's centre first, at most `max` in all.
-fn tiles_in(boxes: &[crate::pb::WeatherBox], max: usize) -> BTreeSet<Origin> {
+fn tiles_in(boxes: &[crate::pb::WeatherBox], max: usize, keep: &dyn Fn(&Origin) -> bool) -> BTreeSet<Origin> {
     let mut found: BTreeMap<Origin, f64> = BTreeMap::new();
     for b in boxes {
         let width = (b.east - b.west).rem_euclid(360.0);
@@ -637,14 +657,14 @@ fn tiles_in(boxes: &[crate::pb::WeatherBox], max: usize) -> BTreeSet<Origin> {
             la += SIZE;
         }
     }
-    let mut list: Vec<(Origin, f64)> = found.into_iter().collect();
+    let mut list: Vec<(Origin, f64)> = found.into_iter().filter(|(o, _)| keep(o)).collect();
     list.sort_by(|a, b| a.1.total_cmp(&b.1));
     list.truncate(max);
     list.into_iter().map(|(o, _)| o).collect()
 }
 
 /// The squares any disk touches, nearest a disk's centre first, at most `max`.
-fn tiles_for(discs: &[(f64, f64, f64)], max: usize) -> BTreeSet<Origin> {
+fn tiles_for(discs: &[(f64, f64, f64)], max: usize, keep: &dyn Fn(&Origin) -> bool) -> BTreeSet<Origin> {
     let mut found: BTreeMap<Origin, f64> = BTreeMap::new();
     for &(lat, lon, r) in discs {
         let dlat = r / 111_000.0;
@@ -673,14 +693,14 @@ fn tiles_for(discs: &[(f64, f64, f64)], max: usize) -> BTreeSet<Origin> {
             la += SIZE;
         }
     }
-    let mut list: Vec<(Origin, f64)> = found.into_iter().collect();
+    let mut list: Vec<(Origin, f64)> = found.into_iter().filter(|(o, _)| keep(o)).collect();
     list.sort_by(|a, b| a.1.total_cmp(&b.1));
     list.truncate(max);
     list.into_iter().map(|(o, _)| o).collect()
 }
 
 /// The squares as boxes to fetch: each group of touching squares as the box round it.
-fn clusters(origins: &BTreeSet<Origin>) -> Vec<Grid> {
+fn clusters(origins: &BTreeSet<Origin>, spacing: f64) -> Vec<Grid> {
     let step = SIZE as i32;
     let mut left: BTreeSet<Origin> = origins.clone();
     let mut out = Vec::new();
@@ -701,7 +721,7 @@ fn clusters(origins: &BTreeSet<Origin>) -> Vec<Grid> {
         let n = group.iter().map(|g| g.0).max().expect("one at least") + step;
         let w = group.iter().map(|g| g.1).min().expect("one at least");
         let e = group.iter().map(|g| g.1).max().expect("one at least") + step;
-        out.push(Grid::spanning(s.into(), w.into(), n.into(), e.into(), FINE));
+        out.push(Grid::spanning(s.into(), w.into(), n.into(), e.into(), spacing));
     }
     out
 }
@@ -774,7 +794,7 @@ mod tests {
     #[test]
     fn a_reach_disk_takes_the_squares_it_touches_nearest_first() {
         // 31.05° N 7.9° W with 300 km: within the square at 30, -10 and reaching into its neighbours south and east.
-        let t = tiles_for(&[(31.05, -7.9, 300_000.0)], 99);
+        let t = tiles_for(&[(31.05, -7.9, 300_000.0)], 99, &|_| true);
         assert!(t.contains(&(30, -10)));
         assert!(t.contains(&(30, -5)), "2.9° east at 31° N is 276 km");
         assert!(!t.contains(&(35, -10)), "3.95° north is 439 km");
@@ -782,11 +802,11 @@ mod tests {
         assert!(t.contains(&(30, -15)), "its east edge is 2.1° west, 200 km");
         assert!(!t.contains(&(30, -20)), "7.1° west");
         // Capped, nearest first.
-        assert_eq!(tiles_for(&[(31.05, -7.9, 150_000.0)], 1), BTreeSet::from([(30, -10)]));
+        assert_eq!(tiles_for(&[(31.05, -7.9, 150_000.0)], 1, &|_| true), BTreeSet::from([(30, -10)]));
         // Across the dateline.
-        let t = tiles_for(&[(-17.0, 179.5, 100_000.0)], 99);
+        let t = tiles_for(&[(-17.0, 179.5, 100_000.0)], 99, &|_| true);
         assert!(t.contains(&(-20, 175)) && t.contains(&(-20, -180)), "{t:?}");
-        let t = tiles_for(&[(-17.0, -179.5, 100_000.0)], 99);
+        let t = tiles_for(&[(-17.0, -179.5, 100_000.0)], 99, &|_| true);
         assert!(t.contains(&(-20, 175)) && t.contains(&(-20, -180)), "{t:?}");
     }
 
@@ -794,17 +814,17 @@ mod tests {
     fn a_view_takes_the_squares_it_covers_nearest_its_centre_first() {
         let b = |s, w, n, e| crate::pb::WeatherBox { south: s, west: w, north: n, east: e };
         // A view over Sicily, 36–39° N 12–16° E: the squares at 35 and 10 / 15.
-        assert_eq!(tiles_in(&[b(36.0, 12.0, 39.0, 16.0)], 99), BTreeSet::from([(35, 10), (35, 15)]));
+        assert_eq!(tiles_in(&[b(36.0, 12.0, 39.0, 16.0)], 99, &|_| true), BTreeSet::from([(35, 10), (35, 15)]));
         // Across the dateline.
-        assert_eq!(tiles_in(&[b(-18.0, 178.0, -16.0, -178.0)], 99), BTreeSet::from([(-20, 175), (-20, -180)]));
+        assert_eq!(tiles_in(&[b(-18.0, 178.0, -16.0, -178.0)], 99, &|_| true), BTreeSet::from([(-20, 175), (-20, -180)]));
         // Capped, the centre's square kept.
-        assert_eq!(tiles_in(&[b(32.0, -21.0, 50.0, 0.0)], 1), BTreeSet::from([(40, -15)]));
+        assert_eq!(tiles_in(&[b(32.0, -21.0, 50.0, 0.0)], 1, &|_| true), BTreeSet::from([(40, -15)]));
     }
 
     #[test]
     fn touching_squares_make_one_box_apart_ones_two() {
         let set = BTreeSet::from([(30, -10), (30, -5), (35, -10), (50, 0)]);
-        let mut boxes = clusters(&set);
+        let mut boxes = clusters(&set, FINE);
         boxes.sort_by(|a, b| a.lat0.total_cmp(&b.lat0));
         assert_eq!(boxes.len(), 2);
         assert_eq!((boxes[0].lat0, boxes[0].lon0, boxes[0].north(), boxes[0].east()), (30.0, -10.0, 40.0, 0.0));

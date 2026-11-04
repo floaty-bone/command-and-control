@@ -1,0 +1,25 @@
+# NOAA's Domestic Aviation Forecast System over the contiguous US: GTG turbulence (EDR, the unit WAFS and every
+# flight bag grade it in) and in-flight icing (IFI, the successor of CIP and FIP) at 3 km, hourly runs to 18 h. The
+# grids ForeFlight's and Garmin Pilot's US icing and turbulence layers are drawn from. Open on NOMADS, no account.
+# Fetched only for squares over the US the picture or an operator's view needs; there it replaces the icing and
+# turbulence the gateway derives from GFS and ECMWF. https://nomads.ncep.noaa.gov/pub/data/nccf/com/dafs/prod/
+id = "wx-dafs"
+name = "DAFS 3 km (NOAA)"
+group = "Weather"
+shape = "grid"
+format = "dafs"
+model = "DAFS"
+url = "https://nomads.ncep.noaa.gov/pub/data/nccf/com/dafs/prod"
+# Every three hours (the hours between are nowcasts to fewer hours).
+runs = [0, 3, 6, 9, 12, 15, 18, 21]
+available_after = "80m"
+# IFI has no analysis hour: from +1 h.
+steps = "1-6/1, 9-18/3"
+# Flight levels, hundreds of feet: GTG's own levels to FL180, where our assets fly.
+levels = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
+step = 0.1
+block = 6
+bounds = [20.0, -135.0, 55.0, -60.0]
+max_tiles = 48
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA NCEP DAFS (GTG, IFI)"

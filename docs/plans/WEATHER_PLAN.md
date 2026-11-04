@@ -132,6 +132,70 @@ needs one or two squares: 3 to 6 MB a run.
 7. **No play button.** Time is a thin scale the operator scrubs, stepped by keys. It is not a transport bar
    (CLAUDE.md) and nothing animates by itself except the wind's streamlines.
 
+8. **The layer set is the one ForeFlight and Garmin Pilot fly with, from their sources or the ones theirs are made
+   from** (revised after step 2, below). Where they buy a picture we can't (The Weather Company's global radar and
+   lightning), we take the national or satellite product it is built from, and say what it is.
+
+---
+
+## The layers, as ForeFlight and Garmin Pilot draw them (revised 2026-11-04, after step 2)
+
+The user, after step 2: "follow ForeFlight's overlays. The ones I like so far are wind [and] temperature, but the
+rest don't seem like they follow general-aviation-relevant data… also take Garmin [Pilot] as a reference… they
+serve as a good filter for what data is relevant for a flying asset." And: "it is extremely important to pull from
+the highest quality data sources possible. If possible use the same sources they do."
+
+**What was wrong.** Step 2 drew every model field as a drape: rain, cloud base, visibility and CAPE from GFS. No
+electronic flight bag shows those. A crew looks at **observations first** (radar, lightning, satellite, the METAR
+at each airfield, pilot reports) and at the **official advisories** (SIGMETs, AIRMETs). Model grids are kept for
+what only a model can say, at altitude and ahead in time: winds, temperatures, clouds at a level, icing,
+turbulence and the freezing level. A model's guess at rain or visibility now is worse than the radar and the METAR.
+The CAPE index is a forecaster's tool, not a pilot's; lightning and echo tops answer the same question with what
+is really there.
+
+**Their layers and their sources.** Checked 2026-11-04 from ForeFlight's and Garmin's own pages and support
+articles, and each of our sources fetched from this PC:
+
+| Layer | ForeFlight · Garmin Pilot | Their source | Ours | Where | Checked |
+| ----- | ------------------------- | ------------ | ---- | ----- | ------- |
+| **Winds** | Winds (Speeds) · Winds Aloft | GFS (ForeFlight's *Global Winds Engine*) | GFS and ECMWF, the level chosen | world | ✅ step 1 |
+| **Temperature** | Winds (Temps) · Temps | GFS | GFS and ECMWF | world | ✅ step 1 |
+| **Clouds** | Clouds: GFS cover *at the altitude chosen*, greys | GFS | GFS cloud cover on its pressure levels (`TCDC`), at the level | world | ✅ in the filter |
+| **Icing** | Icing (US), Icing (Global) · Icing | US: NOAA's **DAFS** in-flight icing (IFI, 3 km; replaces CIP/FIP). Global: derived from GFS | **The same:** DAFS IFI from NOMADS; derived from GFS and ECMWF elsewhere; WAFS when an account is set | US · world | ✅ `dafs.tHHz.ifi.3km.conus` |
+| **Turbulence** | Turbulence (US), (Global) · Turbulence | US: **DAFS GTG** (3 km, EDR, to FL450). Global: EDR derived from GFS, clear air only | **The same:** DAFS GTG; elsewhere ours, now graded in EDR at GTG's thresholds (light 0.15, moderate 0.22, severe 0.34) | US · world | ✅ `dafs.tHHz.gtg.3km.conus` |
+| **Freezing level** | · Freezing Levels | model | GFS and ECMWF | world | ✅ step 1 |
+| **Radar** | Radar (NEXRAD, Global) · Radar, Future Radar | The Weather Company (paid) | US: NOAA **MRMS** composite (1 km, 2 min: the mosaic the US pictures are made from). Europe: EUMETNET **OPERA** (CC BY 4.0, via MeteoGate). Elsewhere: **RainViewer**'s national-radar relay, and where no radar reaches (Morocco), Meteosat's **H SAF** precipitation (MTG and microwave, 10–15 min), marked *satellite estimate*. Forward in time: the model's rain rate, as Garmin's Future Radar | world | ✅ MRMS 1.7 MB · RainViewer · H40B/H60B; OPERA to set up |
+| **Lightning** | Lightning · Lightning | The Weather Company / SiriusXM | Meteosat **MTG Lightning Imager** (Europe, Africa, Atlantic; 5 min); **GOES GLM** (the Americas). Asia and Oceania have no open source: said, not hidden | ⅔ of the world | ✅ `mtg_fd:li_afa` |
+| **Echo and cloud tops** | (via satellite) · Echo Tops, Storm Tops | MRMS | US: MRMS **echo tops** (18 dBZ); elsewhere **cloud-top height** from Meteosat (NWC SAF) and GOES | world | ✅ `EchoTop_18`, `msg_fes:cth` |
+| **Satellite** | Satellite (IR, Color IR) · Infrared, Visible | The Weather Company | **Meteosat MTG FCI** IR 10.5 µm and visible (EUMETView); **GOES** and **Himawari** (NASA GIBS) | world | ✅ |
+| **Surface, anywhere** | Flight Category, Ceiling, Visibility, Surface Winds (station plots) · METARs | METAR, TAF (NOAA) at airfields | Our drones take off and land anywhere, so the surface is wanted **at any point**, not at airfields. US: NOAA **RTMA** (2.5 km analysis of wind, gust, ceiling and visibility, every 15 min) and **HRRR** ahead. Elsewhere: the models, **corrected by the METARs near them** (principle 4). The METARs themselves stay as they are: the ground truth, the ring's category | US · world | ✅ `rtma2p5_ru` on NOMADS; METAR (item 13) |
+| **Advisories** | AIR/SIGMETs, CWAs, G-AIRMETs · AIRMETs, SIGMETs | aviationweather.gov | **The same** | world / US | ✅ |
+| **PIREPs** | Pilot Reports · PIREPs | aviationweather.gov | **The same** | world | ✅ |
+
+**Dropped from step 2:** the *Rain*, *Cloud base*, *Visibility* and *Thunderstorms (CAPE)* drapes. The model's
+values stay in the tiles and on board; a planner still reads them where nothing better exists (decision 5's
+principle, turned the other way: the machines take the model where observations don't reach).
+**Left out:** surface analysis (fronts and isobars come from the US and UK centres only, and the operator acts on
+wind, not on pressure charts); MOS (US only); smoke.
+
+**One quality gap, stated.** The Weather Company's global radar and lightning are bought by ForeFlight and Garmin.
+Outside the US and Europe our radar is RainViewer's relay or a satellite estimate, and Asia has no open lightning.
+Buying The Weather Company's feed (or Vaisala's GLD360 for lightning) would close it; that is the user's decision.
+
+**In the Layers menu** (the *Weather* group, ForeFlight's order): **Radar · Lightning · Satellite · Echo tops**, then
+**Winds · Temperature · Clouds · Icing · Turbulence · Freezing level**, then **SIGMETs · G-AIRMETs · PIREPs**, then the
+model sources. Radar, Satellite and the model fields are one at a time, as now; Winds and Lightning draw with any of
+them; advisories and PIREPs are marks, ticked independently. Each layer's inspector names its source and coverage;
+outside it, the layer is bare and the strip says `No lightning source here`.
+
+**Why airfields aren't the focus.** The user, 2026-11-04: "our drones are destined to take off and land from
+anywhere by design, so focusing on airport weather data is not really that relevant." So there are no station label
+modes (ForeFlight's Ceiling, Visibility and Spread plots). The surface a drone launches into is read at its own
+point: the readout at the pointer, the launch and landing points of an order (step 5) and the sounding (step 6).
+METARs, TAFs and PIREPs stay for one reason: they are the only **measurements** of the low air outside radar. A
+METAR 15 km away says what the wind and cloud base really are, where the model only estimates. They correct the grid
+on board rather than being a map to read.
+
 ---
 
 ## The data
@@ -322,6 +386,45 @@ checks it: a view over Sicily is fetched cut at the server, a view too wide asks
 withdrawn when weather is unticked. The strip saying `Weather held round the assets only` when offline is left for
 step 3, where what a node holds is decided.
 
+### Step 2b — The layer set ForeFlight flies with, from the grids
+
+Done before step 3, because it changes what the tiles carry. See *The layers* above.
+
+- **Menu.** The *Weather* group in the order above. Rows for layers whose source comes in step 4 (Radar, Lightning,
+  Satellite, Echo tops, SIGMETs, G-AIRMETs, PIREPs) are not shown until step 4 brings them. *Rain*, *Cloud base*,
+  *Visibility* and *Thunderstorms* are taken out; a saved choice of one of them falls back to nothing ticked.
+- **Clouds at the level.** The gateway adds GFS's cloud cover on its pressure levels (`TCDC`, `cc` in the tile) to
+  the fields it fetches; the drape shows cover at the level chosen, in greys (SCT, BKN, OVC by oktas, as now). ECMWF's
+  open data has no cloud on levels; its row says `Not in ECMWF`, as cloud base did.
+- **Icing and turbulence as ForeFlight grades them.** Turbulence is shown in EDR. The gateway maps its derived index to
+  EDR with GTG's own calibration curve. The classes are light 0.15, moderate 0.22 and severe 0.34, and the derived
+  value says *derived*. Over the US, the gateway fetches **DAFS** (`gtg` and `ifi`, 3 km, hourly to 18 h, NOMADS,
+  cut by byte range from each file's `.idx`). It is regridded from its Lambert grid onto the tiles' 0.25° lattice
+  (taking the worst value of each cell, so a narrow band isn't averaged away) and replaces the derived fields there.
+  The value then names its source: `GTG · EDR 0.24 · moderate` or `IFI · 60 % · light`.
+- **The surface at any point** moved to step 4, with the other US observations (RTMA is an analysis of what was
+  observed, and its readout belongs with the radar and lightning ones).
+
+**How it is checked.** Rust tests: DAFS GRIB2 (template 3.30, Lambert) decoded on saved fields, the regrid's
+worst-of-cell, the EDR mapping at its calibration points. In headless Chrome: the menu's order, clouds at two levels
+differing, turbulence over the US from GTG and over the demo area derived, and the terrain unchanged with everything
+unticked.
+
+**Done 2026-11-04.** The *Weather* group lists **Winds · Temperature · Clouds · Icing · Turbulence · Freezing level**;
+rain, cloud base, visibility and CAPE are gone from the menu (a saved choice of one falls back to nothing). Clouds
+are the model's cover at the level chosen (`cc`, now on the world grid's four levels too); at *Surface*, total cover.
+Turbulence is EDR everywhere: the gateway's derived index goes through `edr_of_index`, and tiles from before it are
+converted in the browser. **DAFS** is a grid source of its own (`wx-dafs.toml`, `format = "dafs"`): fetched only for
+squares over the US that the picture or a view needs (`bounds`), GTG's EDR on 1,000 ft levels to FL180 and IFI's
+severity on 500 ft levels, each field by byte range from NOMADS's `.idx`, regridded worst-of-cell onto a 0.1°
+lattice with each level's height as `gh`, so `c2-wx` and the browser sample it as they sample a model. The browser
+reads DAFS first for icing and turbulence wherever it holds a value; the readout names it (`EDR 0.07 · GTG`) or says
+`GFS, derived`. Measured live: one forecast hour is about 22 MB from NOMADS and 60 s; a 5° tile of six hours about
+90 KB; a run of ten hours over a view, ten minutes. IFI has no analysis hour, so DAFS starts at +1 h. Checked in
+`sim:weather` (a stub NOMADS serving saved GTG and IFI fields: nothing fetched over Morocco or Sicily, a view over
+Colorado fetches it, the tile's values, levels and heights) and in headless Chrome over Morocco (clouds and wind at
+FL100), the Alps (derived icing) and Colorado (GTG at FL100, the Rockies' mountain wave light to severe).
+
 ### Step 3 — On board: every node holds what it decides with for its reach; weather and terrain first, any source by one line
 
 **What it adds.** One mechanism for all the data a machine decides with, not one per kind. A source file says who
@@ -382,11 +485,37 @@ their areas cover; a cut keeps them and the answers say their age; a new run rea
 throttled link (the `impair.rs` budget); `WeatherAt` and `TerrainAt` from an asset's node equal the fetcher's to the
 last bit; a source switched off is dropped at the next snapshot.
 
-### Step 4 — The briefing and the hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, storm cells
+### Step 4 — What is there now: radar, lightning, satellite, tops; the briefing and the hazards
 
-**What it adds.** **Satellite** and **Radar**, moved here from step 2: Meteosat, GOES and Himawari (EUMETView and
-NASA GIBS) and RainViewer as pictures the gateway relays to the browser over the mesh, under the marks, the visible
-channel by day and infrared by night. Live sources through item 13's standard, worldwide: **TAF** (every airfield's forecast, every
+**What it adds.** The observed layers of *The layers* above, each from the source in its table. They are relayed as
+data the gateway fetches once and passes over the mesh (decision 5), not pictures the browser fetches itself:
+
+- **Radar.** MRMS composite reflectivity over the US (GRIB2, every 2 min) and OPERA over Europe (ODIM HDF5, every
+  5 min), decoded into dBZ tiles. Elsewhere RainViewer's tiles, and where none reaches, H SAF's satellite rain rate,
+  converted to the same scale (dBZ from rain rate by Marshall–Palmer) so one ramp reads everywhere. The ramp is the
+  one every pilot reads: green, yellow, red and magenta, muted to our strength. Forward in time the same ramp shows
+  the model's rain rate, said in the strip as `Forecast rain`. The node also uses radar: 40 dBZ or more on a route is a
+  hazard.
+- **Lightning.** MTG LI's accumulated flashes (EUMETSAT Data Store or EUMETView's WFS, every 5 min) and GOES GLM's
+  flashes (NOAA's open bucket), as small marks that fade over 15 minutes, in the warning colour. A flash within
+  10 nautical miles of an asset or its route is a problem.
+- **Echo and cloud tops.** MRMS echo tops (18 dBZ) over the US; cloud-top height from Meteosat and GOES elsewhere;
+  as a heatmap in flight levels, with the selected asset's level marked on the scale.
+- **Satellite.** Meteosat MTG FCI (IR 10.5 µm and visible 0.6 µm at 1 km), GOES and Himawari (NASA GIBS) stitched by
+  longitude, in greys. Infrared by default and visible by day; under the marks.
+- **The surface at any point** (moved from step 2b). Over the US, RTMA's rapid-update analysis (2.5 km, every 15 min:
+  10 m wind, gust, ceiling, visibility) and HRRR (3 km, to 18 h), both cut at NOMADS's filter (`rtma_ru`,
+  `hrrr_2d`), as tiles that win over GFS and ECMWF there. Elsewhere the models, corrected by nearby METARs. The
+  readout at the pointer gains a surface line at *Surface*:
+  `Surface · 240° 12 G 19 kt · ceiling 1,800 ft · vis 8 km · RTMA` (or `GFS, METAR GMMX 14 km`).
+
+**First the US, North Africa and Europe** (the user, 2026-11-04: "make sure initially that the app works for the US,
+North Africa and Europe"). Every layer has a source over all three: radar from MRMS, OPERA (open, no key: its
+24-hour bucket on CloudFerro, a European composite every 5 minutes, checked) and H SAF's satellite estimate over
+North Africa; lightning from GOES GLM and MTG LI; satellite from GOES and MTG FCI; tops from MRMS and Meteosat.
+Himawari and RainViewer, for the rest of the world, come after.
+
+Then, as before: Live sources through item 13's standard, worldwide: **TAF** (every airfield's forecast, every
 10 minutes, decoded into its change groups with times); **international SIGMETs** and the US **SIGMET/AIRMET**
 (every 5 minutes), each a `WxHazard` volume (area, base, top, validity, movement, with the area moved along its
 stated motion over its validity); **G-AIRMET** over the US; **PIREPs and AIREPs** (every 5 minutes, by the boxes held,

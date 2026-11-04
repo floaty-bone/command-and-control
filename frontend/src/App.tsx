@@ -57,7 +57,7 @@ import type { Disposition } from './data/disposition'
 import { useMapDisplay, useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
 import { useWeather, weatherOn } from './lib/useWeather'
-import { runsOf, spanOf } from './map/weather/wxData'
+import { hazardRunsOf, runsOf, spanOf } from './map/weather/wxData'
 import type { Box } from './map/weather/WeatherLayer'
 import { WeatherControls, WeatherTime } from './components/WeatherStrip'
 import { runName } from './data/sources'
@@ -84,6 +84,7 @@ export default function App() {
   const [weather, setWeather] = useWeather()
   const wxOn = weatherOn(weather)
   const wxRuns = useMemo(() => runsOf(sources), [sources])
+  const wxHazards = useMemo(() => hazardRunsOf(sources), [sources])
   const wxRun = wxRuns.find((r) => r.model === weather.model) ?? wxRuns[0] ?? null
   // Now to the ten minutes, so the drawn weather is read again only that often while time runs.
   const wxNowMs = Math.floor((time * 1000) / 600_000) * 600_000
@@ -101,8 +102,8 @@ export default function App() {
   const wxLimit = wxAsset ? vehicleOf(wxAsset).weather.windMs : null
   const wxTimeMs = wxNowMs + weather.offsetH * 3_600_000
   const mapWeather = useMemo(
-    () => (wxOn && wxRun ? { run: wxRun, timeMs: wxTimeMs, levelM: weather.levelM, field: weather.field, wind: weather.wind, probe: weather.probe, limitMs: wxLimit } : null),
-    [wxOn, wxRun, wxTimeMs, weather.levelM, weather.field, weather.wind, weather.probe, wxLimit],
+    () => (wxOn && wxRun ? { run: wxRun, hazards: wxHazards, timeMs: wxTimeMs, levelM: weather.levelM, field: weather.field, wind: weather.wind, probe: weather.probe, limitMs: wxLimit } : null),
+    [wxOn, wxRun, wxHazards, wxTimeMs, weather.levelM, weather.field, weather.wind, weather.probe, wxLimit],
   )
   // What the operator looks at with weather drawn, told to this node, which asks a gateway to fetch the fine grid
   // over it; sent again every four minutes while it is, as the node forgets a view after a quarter of an hour.

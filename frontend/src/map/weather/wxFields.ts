@@ -1,14 +1,15 @@
 import type { WxFrame } from './wxData'
 
 /**
- * The weather the map can draw (WEATHER_PLAN.md step 2): wind as moving streaks, and one field at a time in the
- * classes a crew reads it in, each class a flat quiet fill with a hairline where it changes (`wxShader.ts`): cloud
- * as SCT / BKN / OVC, ceiling and visibility as MVFR / IFR / LIFR, icing and turbulence as light / moderate /
- * severe, temperature in bands with isotherms every 5 °C. What is fine to fly in is left clear, so the map under it
- * still reads, and only what is bad reaches the caution and warning colours.
+ * The model layers the map can draw, ForeFlight's and Garmin Pilot's set (WEATHER_PLAN.md, *The layers*): wind as
+ * moving streaks, and one field at a time: temperature as a heatmap, cloud at the height as SCT / BKN / OVC, icing
+ * and turbulence (in EDR) as light / moderate / severe, the freezing level by height. Each class is a flat quiet
+ * fill with a hairline where it changes (`wxShader.ts`). What is fine to fly in is left clear, so the map under it
+ * still reads, and only what is bad reaches the caution and warning colours. Rain, cloud base, visibility and CAPE
+ * aren't drawn: radar, lightning and the surface readout answer those with what is observed.
  */
 
-export type FieldId = 'clouds' | 'rain' | 'ceiling' | 'visibility' | 'icing' | 'turbulence' | 'storms' | 'temperature' | 'freezing'
+export type FieldId = 'temperature' | 'clouds' | 'icing' | 'turbulence' | 'freezing'
 
 /** RGBA, 0–255. */
 export type Rgba = [number, number, number, number]
@@ -39,7 +40,7 @@ export interface FieldDef {
   unit: string
   /** Derived from the model's fields rather than forecast as such: said beside it. */
   derived?: boolean
-  /** The field of a tile it is read from, to tell whether a model carries it. */
+  /** The field of a tile it is read from, to tell whether a model carries it; alternatives split by '|'. */
   needs: string
   /** A value as the readout at the pointer writes it: "18.4 °C", "6.2 km". */
   text: (v: number) => string
@@ -50,117 +51,12 @@ const CLEAR: Rgba = [0, 0, 0, 0]
 const CAUTION: [number, number, number] = [255, 159, 10]
 const WARNING: [number, number, number] = [255, 69, 58]
 const LIGHT: [number, number, number] = [228, 228, 234]
-const COOL: [number, number, number] = [120, 168, 240]
 
 const K = 273.15
-/** Aviation's flight-rule limits: ceiling 500, 1,000 and 3,000 ft; visibility 1, 3 and 5 statute miles. */
-const FT = 0.3048
-const SM = 1609.344
-const RULES = ['LIFR', 'IFR', 'MVFR', '']
-const RULE_FILLS: Rgba[] = [[...WARNING, 72], [...CAUTION, 56], [...LIGHT, 30], CLEAR]
 const SEVERITY = ['', 'Light', 'Moderate', 'Severe']
 const SEVERITY_FILLS: Rgba[] = [CLEAR, [...LIGHT, 34], [...CAUTION, 56], [...WARNING, 80]]
 
 export const FIELDS: FieldDef[] = [
-  {
-    id: 'clouds',
-    needs: 'tcc',
-    label: 'Clouds',
-    // Total cover, at every height: what a crew reads first, and on both grids alike. Cloud at a level is the
-    // sounding's (step 6).
-    value: (f, lat, lon) => f.value('tcc', lat, lon, 0),
-    scale: { lo: 0, hi: 100 },
-    // Oktas: FEW below 3/8, SCT 3–4, BKN 5–7, OVC 8.
-    stops: [31.25, 56.25, 93.75],
-    fills: [CLEAR, [...LIGHT, 22], [...LIGHT, 44], [...LIGHT, 70]],
-    names: ['', 'SCT', 'BKN', 'OVC'],
-    text: (v) => `${Math.round(v)} %`,
-    edge: 0.4,
-    unit: '',
-  },
-  {
-    id: 'rain',
-    needs: 'prate',
-    label: 'Rain',
-    value: (f, lat, lon) => f.value('prate', lat, lon, 0),
-    scale: { lo: 0.02, hi: 50, log: true },
-    stops: [0.2, 2.5, 7.6],
-    fills: [CLEAR, [...COOL, 40], [...COOL, 80], [...COOL, 125]],
-    names: ['', 'Light', 'Moderate', 'Heavy'],
-    text: (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} mm/h`,
-    edge: 0.45,
-    edgeColor: COOL,
-    unit: 'mm/h',
-  },
-  {
-    id: 'ceiling',
-    needs: 'ceil',
-    label: 'Cloud base',
-    value: (f, lat, lon) => f.value('ceil', lat, lon, 0),
-    scale: { lo: 30, hi: 5000, log: true },
-    stops: [500 * FT, 1000 * FT, 3000 * FT],
-    fills: RULE_FILLS,
-    names: RULES,
-    text: (v) => `${metres(v)} · ${Math.round(v / FT / 100) * 100} ft`,
-    edge: 0.4,
-    unit: '',
-  },
-  {
-    id: 'visibility',
-    needs: 'vis',
-    label: 'Visibility',
-    value: (f, lat, lon) => f.value('vis', lat, lon, 0),
-    scale: { lo: 50, hi: 30000, log: true },
-    stops: [1 * SM, 3 * SM, 5 * SM],
-    fills: RULE_FILLS,
-    names: RULES,
-    text: (v) => (v >= 10_000 ? '10 km or more' : v >= 1000 ? `${(v / 1000).toFixed(1)} km` : `${Math.round(v / 10) * 10} m`),
-    edge: 0.4,
-    unit: '',
-  },
-  {
-    id: 'icing',
-    needs: 'ice',
-    label: 'Icing',
-    value: (f, lat, lon, alt) => f.value('ice', lat, lon, Math.max(alt, 1)),
-    scale: { lo: 0, hi: 3 },
-    stops: [0.5, 1.5, 2.5],
-    fills: SEVERITY_FILLS,
-    names: SEVERITY,
-    text: (v) => SEVERITY[Math.round(v)] || 'None',
-    edge: 0.4,
-    unit: '',
-    derived: true,
-  },
-  {
-    id: 'turbulence',
-    needs: 'turb',
-    label: 'Turbulence',
-    value: (f, lat, lon, alt) => f.value('turb', lat, lon, Math.max(alt, 1)),
-    // Ellrod's index: about 4 light, 8 moderate, 12 severe.
-    scale: { lo: 0, hi: 24 },
-    stops: [4, 8, 12],
-    fills: SEVERITY_FILLS,
-    names: SEVERITY,
-    text: (v) => `TI ${v.toFixed(1)}`,
-    edge: 0.4,
-    unit: '',
-    derived: true,
-  },
-  {
-    id: 'storms',
-    needs: 'ts',
-    label: 'Thunderstorms',
-    value: (f, lat, lon) => f.value('ts', lat, lon, 0),
-    scale: { lo: 0, hi: 3 },
-    stops: [0.5, 1.5, 2.5],
-    fills: SEVERITY_FILLS,
-    names: ['', 'Low', 'Medium', 'High'],
-    text: (v) => ['None', 'Low', 'Medium', 'High'][Math.round(v)] ?? '',
-    edge: 0.4,
-    unit: '',
-    derived: true,
-  },
   {
     id: 'temperature',
     needs: 't2',
@@ -199,6 +95,54 @@ export const FIELDS: FieldDef[] = [
     unit: '°C',
   },
   {
+    id: 'clouds',
+    needs: 'cc|tcc',
+    label: 'Clouds',
+    // As ForeFlight's Clouds layer: the model's cover at the height chosen, in greys; at the surface, the total.
+    value: (f, lat, lon, alt) => (alt > 0 ? f.value('cc', lat, lon, alt) : f.value('tcc', lat, lon, 0)),
+    scale: { lo: 0, hi: 100 },
+    // Oktas: FEW below 3/8, SCT 3–4, BKN 5–7, OVC 8.
+    stops: [31.25, 56.25, 93.75],
+    fills: [CLEAR, [...LIGHT, 22], [...LIGHT, 44], [...LIGHT, 70]],
+    names: ['', 'SCT', 'BKN', 'OVC'],
+    text: (v) => `${Math.round(v)} %`,
+    edge: 0.4,
+    unit: '',
+  },
+  {
+    id: 'icing',
+    needs: 'ice',
+    label: 'Icing',
+    value: (f, lat, lon, alt) => f.value('ice', lat, lon, Math.max(alt, 1)),
+    scale: { lo: 0, hi: 3 },
+    stops: [0.5, 1.5, 2.5],
+    fills: SEVERITY_FILLS,
+    names: SEVERITY,
+    text: (v) => SEVERITY[Math.round(v)] || 'None',
+    edge: 0.4,
+    unit: '',
+    derived: true,
+  },
+  {
+    id: 'turbulence',
+    needs: 'edr|turb',
+    label: 'Turbulence',
+    // In EDR, as GTG and ForeFlight grade it: light from 0.15, moderate 0.22, severe 0.34.
+    value: (f, lat, lon, alt) => {
+      const a = Math.max(alt, 1)
+      const edr = f.value('edr', lat, lon, a)
+      return Number.isNaN(edr) ? edrOfIndex(f.value('turb', lat, lon, a)) : edr
+    },
+    scale: { lo: 0, hi: 0.6 },
+    stops: [0.15, 0.22, 0.34],
+    fills: SEVERITY_FILLS,
+    names: SEVERITY,
+    text: (v) => `EDR ${v.toFixed(2)}`,
+    edge: 0.4,
+    unit: '',
+    derived: true,
+  },
+  {
     id: 'freezing',
     needs: 'frz',
     label: 'Freezing level',
@@ -223,6 +167,19 @@ export const FIELDS: FieldDef[] = [
     unit: 'm',
   },
 ]
+
+/** Whether a model's fields carry what a layer needs (any of its alternatives). */
+export const carries = (fields: { has: (f: string) => boolean } | string[], needs: string): boolean =>
+  needs.split('|').some((n) => (Array.isArray(fields) ? fields.includes(n) : fields.has(n)))
+
+/**
+ * EDR from Ellrod's index (×1e-7 s⁻²), on GTG's calibration through its thresholds: 4 light (0.15), 8 moderate,
+ * 12 severe (0.34). The same curve as the gateway's (`c2_wx::derive::edr_of_index`), for tiles from before it.
+ */
+export function edrOfIndex(ti: number): number {
+  if (!Number.isFinite(ti) || ti <= 0) return Number.isNaN(ti) ? NaN : 0
+  return 0.15 * Math.pow(ti / 4, 0.745)
+}
 
 export const fieldById = (id: string | null): FieldDef | undefined => FIELDS.find((f) => f.id === id)
 

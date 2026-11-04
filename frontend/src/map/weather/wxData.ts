@@ -77,6 +77,11 @@ export class WxFrame {
   private fineBySquare = new Map<string, [At | undefined, At | undefined]>()
   /** The box the fine grid covers at this time, degrees: south, west, north, east; null without one. */
   readonly fineBox: [number, number, number, number] | null
+  /**
+   * Regional hazard grids read first for the fields they carry, where they hold a value (DAFS's GTG and IFI over
+   * the US): the model's own derived icing and turbulence only where they don't reach.
+   */
+  private overlays: { frame: WxFrame; fields: Set<string> }[] = []
 
   private constructor(model: string, runMs: number, timeMs: number, fine: Layer | null, world: Layer | null) {
     this.model = model
@@ -104,6 +109,12 @@ export class WxFrame {
     this.fineBox = box
   }
 
+  /** The model a field's value at a point comes from: a regional grid's where it holds one, else this one's. */
+  sourceAt(name: string, lat: number, lon: number, altM: number): string {
+    for (const o of this.overlays) if (o.fields.has(name) && !Number.isNaN(o.frame.value(name, lat, lon, altM))) return o.frame.model
+    return this.model
+  }
+
   /** Whether anything is held to draw. */
   get empty(): boolean {
     return !this.fine && !this.world
@@ -113,7 +124,25 @@ export class WxFrame {
    * The frame of a model's run at a time: its tiles fetched (through the page's node) and decoded. Null when the
    * run holds nothing at that time.
    */
-  static async load(run: WeatherRun, timeMs: number): Promise<WxFrame | null> {
+  static async load(run: WeatherRun, timeMs: number, overlays: WeatherRun[] = []): Promise<WxFrame | null> {
+    const [base, ...over] = await Promise.all([WxFrame.loadOne(run, timeMs), ...overlays.map((o) => WxFrame.loadOne(o, timeMs).catch(() => null))])
+    if (!base) return null
+    over.forEach((frame, k) => {
+      if (frame) base.overlays.push({ frame, fields: new Set(overlays[k].fields.filter((f) => f !== 'gh')) })
+    })
+    // The fine pictures cover the regional grids too, so their detail is drawn.
+    for (const { frame } of base.overlays) {
+      const b = frame.fineBox
+      if (!b) continue
+      const a = base.fineBox
+      ;(base as { fineBox: [number, number, number, number] | null }).fineBox = a
+        ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
+        : b
+    }
+    return base
+  }
+
+  private static async loadOne(run: WeatherRun, timeMs: number): Promise<WxFrame | null> {
     const h = (timeMs - run.runMs) / 3_600_000
     const layer = async (refs: WeatherTileRef[], like?: Layer | null): Promise<Layer | null> => {
       // A tile names only its first and last hour; the hours between are its own (hourly on the fine grid near the
@@ -159,6 +188,11 @@ export class WxFrame {
    * NaN where nothing held has it.
    */
   value(name: string, lat: number, lon: number, altM: number): number {
+    for (const o of this.overlays) {
+      if (!o.fields.has(name)) continue
+      const v = o.frame.value(name, lat, lon, altM)
+      if (!Number.isNaN(v)) return v
+    }
     const lon1 = wrap(lon)
     const s0 = Math.floor((lat + 90) / SQUARE) * SQUARE - 90
     const w0 = Math.floor((lon1 + 180) / SQUARE) * SQUARE - 180
@@ -257,8 +291,20 @@ function atStep({ tile: t, step }: At, name: string, lat: number, lon: number, a
   return below < 0 ? NaN : bilinear(t, f.values, true, step, below, lat, lon)
 }
 
+/** Whether a run is a model's (wind and the rest) rather than a regional hazard grid's (DAFS: icing, turbulence). */
+const isModel = (r: WeatherRun) => r.fields.includes('u') || r.fields.includes('u10')
+
 /** The latest held run of each model, from the grid sources. */
 export function runsOf(sources: { weather?: WeatherRun }[]): WeatherRun[] {
+  return latestRuns(sources).filter(isModel)
+}
+
+/** The latest held run of each regional hazard grid, read over the model where it holds a value. */
+export function hazardRunsOf(sources: { weather?: WeatherRun }[]): WeatherRun[] {
+  return latestRuns(sources).filter((r) => !isModel(r))
+}
+
+function latestRuns(sources: { weather?: WeatherRun }[]): WeatherRun[] {
   const out = new Map<string, WeatherRun>()
   for (const s of sources) {
     const w = s.weather

@@ -632,6 +632,8 @@ export default function MapView({
     scene.fog.density = 1.5e-4
     scene.fog.screenSpaceErrorFactor = 4
     camera.setView(HOME_VIEW)
+    // In development only, the viewer for headless checks to move the camera (`window.__c2Viewer`).
+    if (import.meta.env.DEV) (window as unknown as { __c2Viewer?: Viewer }).__c2Viewer = viewer
 
     drawer.current = new ZoneDrawer(viewer, groundAt, (shape) => live.current.onDrawn(shape), setDraft)
     // The draft's corners and rubber band, over the map: drawn after each frame and on each mouse move.

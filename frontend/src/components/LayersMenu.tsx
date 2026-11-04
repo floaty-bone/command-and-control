@@ -4,7 +4,7 @@ import type { MapDisplay, MapLayers } from '../lib/useMapStyle'
 import type { Layers } from '../lib/useLayers'
 import { ageText, groupsOf, MAP_GROUP, runName, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
 import type { WeatherSettings } from '../lib/useWeather'
-import { FIELDS } from '../map/weather/wxFields'
+import { carries, FIELDS } from '../map/weather/wxFields'
 import { runsOf } from '../map/weather/wxData'
 
 interface Props {
@@ -108,7 +108,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
   const run = runs.find((r) => r.model === weather.model) ?? runs[0]
   const carried = new Set(runs.flatMap((r) => r.fields))
   const wxRows = [
-    { id: 'wind', label: 'Wind', needs: 'u10' },
+    { id: 'wind', label: 'Winds', needs: 'u10' },
     ...FIELDS.map((f) => ({ id: f.id, label: f.label, needs: f.needs, derived: f.derived })),
   ]
   const mapRows = MAP_LAYERS.filter((l) => shows(l.label, MAP_GROUP))
@@ -221,8 +221,8 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                     })}
                     {wx.map((w) => {
                       const on = w.id === 'wind' ? weather.wind : weather.field === w.id
-                      const has = !!run && carried.has(w.needs)
-                      const inModel = !!run && run.fields.includes(w.needs)
+                      const has = !!run && carries(carried, w.needs)
+                      const inModel = !!run && carries(run.fields, w.needs)
                       return (
                         <div key={w.id} className="layers-menu__row">
                           <button

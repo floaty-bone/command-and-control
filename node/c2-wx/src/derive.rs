@@ -1,5 +1,5 @@
 //! What no open source gives worldwide, worked out from a model's own fields (WEATHER_PLAN.md, decision 4):
-//! icing potential, clear-air turbulence and thunderstorm risk, and the freezing level. Each is labelled
+//! icing potential, clear-air turbulence (as EDR) and thunderstorm risk, and the freezing level. Each is labelled
 //! *derived* wherever it is shown; WAFS replaces the first two when an account is given.
 //!
 //! Run on a whole box before it is cut into tiles, so the horizontal derivatives at a tile's edge use the
@@ -10,7 +10,7 @@ use crate::tile::Tile;
 const EARTH_R: f64 = 6_371_000.0;
 const ZERO_C: f32 = 273.15;
 
-/// Adds `frz`, `ice`, `turb` and `ts` to a tile from the fields it has; any it can't work out are left out.
+/// Adds `frz`, `ice`, `edr` and `ts` to a tile from the fields it has; any it can't work out are left out.
 pub fn derive(t: &mut Tile) {
     freezing_level(t);
     icing(t);
@@ -102,8 +102,21 @@ fn icing(t: &mut Tile) {
     t.field_mut("ice").values = values;
 }
 
-/// Ellrod's first turbulence index, TI1 = vertical wind shear × deformation, in 1e-7 s⁻². About 4 is light, 8
-/// moderate, 12 severe, the thresholds forecasters use with it.
+/// EDR (m^2/3 s⁻¹, the unit GTG, WAFS and ForeFlight grade turbulence in) from Ellrod's index in 1e-7 s⁻², on a
+/// power curve through the thresholds forecasters use with it: 4 light (EDR 0.15), 8 moderate (about 0.25; GTG's
+/// 0.22), 12 severe (0.34). The browser has the same curve for tiles from before it (`wxFields.ts`).
+pub fn edr_of_index(ti: f64) -> f64 {
+    if !ti.is_finite() {
+        return f64::NAN;
+    }
+    if ti <= 0.0 {
+        return 0.0;
+    }
+    0.15 * (ti / 4.0).powf(0.745)
+}
+
+/// Clear-air turbulence as EDR, from Ellrod's first index, TI1 = vertical wind shear × deformation: what
+/// ForeFlight's global layer is too (CAT from the model, no mountain wave). Over the US, GTG replaces it.
 fn turbulence(t: &mut Tile) {
     let (Some(u), Some(v), Some(gh)) = (t.field("u").cloned(), t.field("v").cloned(), t.field("gh").cloned()) else {
         return;
@@ -134,13 +147,13 @@ fn turbulence(t: &mut Tile) {
                     let ddy = |f: &crate::Field| (g(f, l, i1, j) - g(f, l, i0, j)) / (dy * (i1 - i0) as f64);
                     let stretch = ddx(&u) - ddy(&v);
                     let shear = ddx(&v) + ddy(&u);
-                    let ti = vws * stretch.hypot(shear) * 1e7;
-                    out[t.index(true, s, l, i, j)] = if ti.is_finite() { ti as f32 } else { f32::NAN };
+                    let edr = edr_of_index(vws * stretch.hypot(shear) * 1e7);
+                    out[t.index(true, s, l, i, j)] = edr as f32;
                 }
             }
         }
     }
-    t.field_mut("turb").values = out;
+    t.field_mut("edr").values = out;
 }
 
 /// Thunderstorm risk, 0 none to 3 high: the energy for convection (CAPE), lowered a class where the model makes no
@@ -228,16 +241,24 @@ mod tests {
             }
         }
         derive(&mut t);
-        let at850 = t.field("turb").unwrap().values[t.index(true, 0, 1, 1, 1)];
+        let at850 = t.field("edr").unwrap().values[t.index(true, 0, 1, 1, 1)];
         // VWS 30 / 4000 = 7.5e-3; stretching 3 m/s per 0.25° of longitude at 30° N (≈24.1 km) ≈ 1.25e-4.
         let expected = 7.5e-3 * (3.0 / (EARTH_R * 30.0f64.to_radians().cos() * 0.25f64.to_radians())) * 1e7;
         let lat_row = 30.25f64; // row 1 is at 30.25°
         let expected_row = 7.5e-3 * (3.0 / (EARTH_R * lat_row.to_radians().cos() * 0.25f64.to_radians())) * 1e7;
-        assert!((at850 as f64 - expected_row).abs() < 0.05, "{at850} vs {expected_row} ({expected})");
+        assert!((at850 as f64 - edr_of_index(expected_row)).abs() < 0.002, "{at850} vs {expected_row} ({expected})");
         // Calm air: none.
         let mut calm = column([280.0, 270.0, 250.0], [100.0, 1500.0, 5500.0]);
         derive(&mut calm);
-        assert!(calm.field("turb").unwrap().values.iter().all(|&v| v.abs() < 1e-6));
+        assert!(calm.field("edr").unwrap().values.iter().all(|&v| v.abs() < 1e-6));
+    }
+
+    #[test]
+    fn edr_meets_the_thresholds_forecasters_use() {
+        assert!((edr_of_index(4.0) - 0.15).abs() < 1e-9);
+        assert!((edr_of_index(12.0) - 0.34).abs() < 0.005, "{}", edr_of_index(12.0));
+        assert!((0.22..0.26).contains(&edr_of_index(8.0)));
+        assert_eq!(edr_of_index(0.0), 0.0);
     }
 
     #[test]

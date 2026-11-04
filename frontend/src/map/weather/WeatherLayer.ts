@@ -15,6 +15,8 @@ import { weatherMaterial } from './wxShader'
 
 export interface WeatherShown {
   run: WeatherRun | null
+  /** Regional hazard grids read over the model where they hold a value (DAFS over the US). */
+  hazards?: WeatherRun[]
   timeMs: number
   /** Metres above sea level; 0 for the surface. */
   levelM: number
@@ -164,7 +166,13 @@ export class WeatherLayer {
       const v = def.value(f, lat, lon, s.levelM)
       if (!Number.isNaN(v)) {
         const cls = def.ramp ? '' : classOf(def, v)
-        rows.push([def.label, cls && def.text(v) !== cls ? `${def.text(v)} · ${cls}` : def.text(v), ''])
+        let text = cls && !def.text(v).includes(cls) ? `${def.text(v)} · ${cls}` : def.text(v)
+        // Where it comes from, for what is forecast from a regional grid or derived from the model.
+        if (def.derived) {
+          const src = f.sourceAt(def.id === 'icing' ? 'ice' : 'edr', lat, lon, Math.max(s.levelM, 1))
+          text += src === 'DAFS' ? ` · ${def.id === 'icing' ? 'IFI' : 'GTG'}` : ` · ${src}, derived`
+        }
+        rows.push([def.label, text, ''])
       }
     }
     if (!rows.length) {
@@ -222,12 +230,13 @@ export class WeatherLayer {
       return
     }
     const run = shown.run!
-    const runKey = `${run.model}|${run.runMs}|${run.tiles.length}|${run.pending}|${shown.timeMs}`
+    const hazards = shown.hazards ?? []
+    const runKey = [run, ...hazards].map((r) => `${r.model}|${r.runMs}|${r.tiles.length}|${r.pending}`).join('|') + `|${shown.timeMs}`
     const needFrame = runKey !== this.runKey
     if (needFrame) {
       this.runKey = runKey
       const gen = ++this.generation
-      void WxFrame.load(run, shown.timeMs).then((f) => {
+      void WxFrame.load(run, shown.timeMs, hazards).then((f) => {
         if (gen !== this.generation) return
         this.frame = f
         this.onFrame?.(f)
@@ -278,7 +287,7 @@ export class WeatherLayer {
       this.removeDrape()
       return
     }
-    const key = `${f.model}|${f.runMs}|${f.timeMs}|${s.levelM}|${def.id}|${s.ground ? 'ground' : 'overlay'}`
+    const key = `${this.runKey}|${s.levelM}|${def.id}|${s.ground ? 'ground' : 'overlay'}`
     if (key === this.drapeKey) return
     // The fine grid's box, whole: its squares, and the world grid between them. The shader draws it alone inside
     // its box and the world's picture outside.

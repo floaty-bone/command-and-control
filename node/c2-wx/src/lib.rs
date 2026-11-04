@@ -43,6 +43,8 @@ pub const FIELDS: &[(&str, &str, bool, f32)] = &[
     ("w", "Pa/s", true, 0.005),
     ("cc", "%", true, 0.5),
     ("ice", "index", true, 1.0),
+    ("edr", "m2/3/s", true, 0.002),
+    // Ellrod's index, as tiles before EDR carried it.
     ("turb", "1e-7/s2", true, 0.05),
     // Once, at or for the surface.
     ("u10", "m/s", false, 0.05),

@@ -23,8 +23,8 @@ pub struct Layer {
 }
 
 const TIMEOUT: Duration = Duration::from_secs(90);
-/// Room for a 0.25° world field, and a 1,500 km box of every field.
-const MAX_BYTES: usize = 40_000_000;
+/// Room for a 0.25° world field, a 1,500 km box of every field, and DAFS's turbulence on its levels to FL180.
+const MAX_BYTES: usize = 64_000_000;
 /// Between requests to one server, so a run's hundred requests don't trip its rate limit (NOMADS allows about
 /// 120 a minute).
 pub const SPACING: Duration = Duration::from_millis(600);
@@ -38,7 +38,7 @@ pub fn run_parts(run_ms: i64) -> (String, String) {
     )
 }
 
-async fn get(url: &str, range: Option<(u64, u64)>) -> Result<Vec<u8>, String> {
+pub(super) async fn get(url: &str, range: Option<(u64, u64)>) -> Result<Vec<u8>, String> {
     let req = http::Request {
         url,
         form: None,

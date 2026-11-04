@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::sources::file::parse_every;
 
 /// The formats a grid source is read in.
-pub const FORMATS: &[&str] = &["gfs-filter", "ecmwf-open", "wafs-wifs"];
+pub const FORMATS: &[&str] = &["gfs-filter", "ecmwf-open", "dafs", "wafs-wifs"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,8 +36,17 @@ pub struct WeatherFile {
     /// The coarse world grid's, if any.
     #[serde(default)]
     pub overview_steps: String,
-    /// Pressure levels, hPa, from the ground up.
+    /// Pressure levels, hPa, from the ground up; for a source on heights (DAFS), flight levels, hundreds of feet.
     pub levels: Vec<u16>,
+    /// The fine grid's spacing, degrees: 0.25 for the global models, finer for a regional one.
+    #[serde(default = "default_step")]
+    pub step: f64,
+    /// Forecast hours in one fine tile: fewer where a tile carries many levels at a fine spacing.
+    #[serde(default = "default_block")]
+    pub block: usize,
+    /// Where a regional source has data, degrees: south, west, north, east. Squares outside it are never fetched.
+    #[serde(default)]
+    pub bounds: Option<[f64; 4]>,
     pub licence: String,
     pub attribution: String,
     /// The most fine tiles held at once, so a picture spread over the world can't fetch the world.
@@ -49,6 +58,14 @@ pub struct WeatherFile {
 
 fn default_max_tiles() -> usize {
     96
+}
+
+fn default_step() -> f64 {
+    0.25
+}
+
+fn default_block() -> usize {
+    6
 }
 
 impl WeatherFile {
@@ -77,13 +94,35 @@ impl WeatherFile {
             return Err("steps: at least one forecast hour".into());
         }
         self.overview_steps()?;
-        if self.levels.is_empty() || self.levels.windows(2).any(|w| w[1] >= w[0]) {
+        if self.on_heights() {
+            if self.levels.is_empty() || self.levels.windows(2).any(|w| w[1] <= w[0]) {
+                return Err("levels: flight levels from the ground up, each higher than the one before".into());
+            }
+        } else if self.levels.is_empty() || self.levels.windows(2).any(|w| w[1] >= w[0]) {
             return Err("levels: hPa from the ground up, each lower than the one before".into());
+        }
+        // A whole number of grid steps to a 5° square, so every node cuts the same tiles.
+        let per_square = 5.0 / self.step;
+        if !(self.step > 0.0 && self.step <= 1.0) || (per_square - per_square.round()).abs() > 1e-6 {
+            return Err(format!("step {}: a fraction of a degree that divides 5°", self.step));
+        }
+        if self.block == 0 || self.block > 12 {
+            return Err("block: 1 to 12 forecast hours".into());
         }
         if self.max_tiles == 0 {
             return Err("max_tiles: at least 1".into());
         }
         Ok(())
+    }
+
+    /// Whether its levels are heights (flight levels) rather than pressure.
+    pub fn on_heights(&self) -> bool {
+        self.format == "dafs"
+    }
+
+    /// Whether a 5° square from its south-west corner has any of the source's data.
+    pub fn covers_square(&self, lat0: f64, lon0: f64, size: f64) -> bool {
+        self.bounds.is_none_or(|[s, w, n, e]| lat0 < n && lat0 + size > s && lon0 < e && lon0 + size > w)
     }
 
     pub fn available_after(&self) -> Result<Duration, String> {
