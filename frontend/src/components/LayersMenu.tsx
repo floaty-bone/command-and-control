@@ -190,6 +190,35 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                       {keys.length > 0 || (wx.length > 0 && run) ? <Check on={groupState} /> : <span className="layers-menu__nocheck" />}
                       <span>{group}</span>
                     </button>
+                    {grids.map((s) => {
+                      const st = sourceState(s, time)
+                      const w = s.weather
+                      const usable = w && st !== 'needsKey' && st !== 'refused'
+                      // With more than one model held, its rows choose which one the weather is drawn from.
+                      const pick = !!usable && runs.length > 1
+                      const active = pick && run?.model === w.model
+                      const Row = pick ? 'button' : 'div'
+                      return (
+                        <div key={s.id} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
+                          <Row
+                            className={`map-settings__row layers-menu__toggle layers-menu__source${pick ? ' map-settings__toggle' : ''}`}
+                            data-pick={pick || undefined}
+                            data-active={active || undefined}
+                            {...(pick ? { role: 'menuitemradio', 'aria-checked': active, onClick: () => onWeather({ model: w.model }) } : {})}
+                          >
+                            {pick && <span className="layers-menu__radio" data-on={active} aria-hidden />}
+                            <span className="layers-menu__name">{s.name}</span>
+                            {usable && <span className="layers-menu__count">{w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}</span>}
+                            <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
+                              {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
+                            </span>
+                          </Row>
+                          <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
+                            i
+                          </button>
+                        </div>
+                      )
+                    })}
                     {wx.map((w) => {
                       const on = w.id === 'wind' ? weather.wind : weather.field === w.id
                       const has = !!run && carried.has(w.needs)
@@ -236,25 +265,6 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                               {busy ? 'Loading' : broke ? 'Failed' : st === 'stale' ? age : note && st === 'unreachable' ? `${note}${age ? ` · ${age}` : ''}` : (note ?? age)}
                             </span>
                           </button>
-                          <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
-                            i
-                          </button>
-                        </div>
-                      )
-                    })}
-                    {grids.map((s) => {
-                      const st = sourceState(s, time)
-                      const w = s.weather
-                      const usable = w && st !== 'needsKey' && st !== 'refused'
-                      return (
-                        <div key={s.id} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
-                          <div className="map-settings__row layers-menu__toggle layers-menu__source">
-                            <span className="layers-menu__name">{s.name}</span>
-                            {usable && <span className="layers-menu__count">{w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}</span>}
-                            <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
-                              {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
-                            </span>
-                          </div>
                           <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
                             i
                           </button>

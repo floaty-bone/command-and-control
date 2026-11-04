@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FieldId } from '../map/weather/wxFields'
-import { FIELDS, LEVELS } from '../map/weather/wxFields'
+import { FIELDS } from '../map/weather/wxFields'
 
 /**
  * What weather the map draws (WEATHER_PLAN.md step 2): wind, one field, both or neither, none until ticked; the
@@ -15,10 +15,12 @@ export interface WeatherSettings {
   model: string
   /** Hours from now the weather is shown at. */
   offsetH: number
+  /** The readout at the pointer; off until switched on. */
+  probe: boolean
 }
 
 const KEY = 'map-weather-1'
-const DEFAULTS: WeatherSettings = { wind: false, field: null, levelM: 0, model: 'GFS', offsetH: 0 }
+const DEFAULTS: WeatherSettings = { wind: false, field: null, levelM: 0, model: 'GFS', offsetH: 0, probe: false }
 
 function restore(): WeatherSettings {
   try {
@@ -26,9 +28,10 @@ function restore(): WeatherSettings {
     return {
       wind: s.wind === true,
       field: FIELDS.some((f) => f.id === s.field) ? (s.field as FieldId) : null,
-      levelM: LEVELS.some((l) => l.m === s.levelM) ? (s.levelM as number) : 0,
+      levelM: typeof s.levelM === 'number' && s.levelM >= 0 && s.levelM <= 15_000 ? Math.round(s.levelM) : 0,
       model: typeof s.model === 'string' ? s.model : 'GFS',
       offsetH: 0,
+      probe: s.probe === true,
     }
   } catch {
     return DEFAULTS

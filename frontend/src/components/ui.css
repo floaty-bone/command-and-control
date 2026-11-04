@@ -588,6 +588,28 @@ button.layers-menu__group:disabled {
   color: var(--text-secondary);
   cursor: default;
 }
+/* A model's row, when it chooses the model: the marker sits in the tick column; the one drawn is lit. */
+.layers-menu__source[data-pick] {
+  padding-left: 8px;
+  cursor: pointer;
+}
+.layers-menu__source[data-active] {
+  color: var(--text);
+}
+.layers-menu__radio {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  opacity: 0.5;
+}
+.layers-menu__radio[data-on='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  opacity: 1;
+}
 .layers-menu__name {
   flex: 1;
   min-width: 0;

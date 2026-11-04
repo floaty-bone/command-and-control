@@ -144,18 +144,79 @@
   color: var(--text-tertiary);
 }
 
-/* The level, in the map strip: as compact as the strip's buttons. */
-.app__map-controls .wx-level {
+/* The altitude, in the map strip: a quiet label, the value as an editable field, a chevron for the presets. As
+   compact as the strip's buttons; the field shows itself as one only when hovered or typed in. */
+.wx-alt {
+  display: flex;
+  align-items: center;
   height: 100%;
-  min-width: 78px;
-  padding: 0 6px 0 8px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
   font-size: 11px;
+  /* One line box for the label and the field's text, so both sit on the same baseline. */
+  line-height: 20px;
 }
-.app__map-controls .wx-level:hover {
-  background: var(--bg-control-hover);
+.wx-alt:hover,
+.wx-alt:focus-within {
+  background: var(--bg-control);
+}
+.wx-alt__label {
+  padding: 0 4px 0 8px;
+  color: var(--text-tertiary);
+  cursor: text;
+}
+.wx-alt__input {
+  width: 62px;
+  height: 20px;
+  padding: 0;
+  line-height: 20px;
+  border: 0;
+  background: transparent;
+  color: var(--text-value);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.wx-alt:focus-within {
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+.wx-alt[data-invalid] .wx-alt__input {
+  color: var(--caution);
+}
+.wx-alt__open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.wx-alt__open:hover {
+  color: var(--text);
+}
+
+/* The presets: two groups, each under its label; a flight level's height in metres to its right. */
+.wx-alt__group {
+  height: 16px;
+  padding: 0 6px;
+  line-height: 16px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.wx-alt__option + .wx-alt__group {
+  margin-top: 2px;
+  border-top: 1px solid var(--separator);
+}
+.wx-alt__option {
+  justify-content: space-between;
+  gap: 16px;
+}
+.wx-alt__hint {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 /* With the strip up, the map's credits and frame counter sit above it. */
@@ -212,4 +273,9 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+
+/* The probe switch: dim when off, lit in the accent when on. */
+.wx-probe-toggle[aria-pressed='true'] {
+  color: var(--accent);
 }

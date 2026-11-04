@@ -2138,7 +2138,7 @@ export default function MapView({
     w.onView = onWeatherView ?? null
     w.onFrame = onWeatherFrame ?? null
     const ground = mapStyle === 'terrain' ? groundRef.current : null
-    w.set(weather ? { ...weather, ground } : { run: null, timeMs: 0, levelM: 0, field: null, wind: false, limitMs: null, ground: null })
+    w.set(weather ? { ...weather, ground } : { run: null, timeMs: 0, levelM: 0, field: null, wind: false, probe: false, limitMs: null, ground: null })
   })
   // The ticked outside layers, and which of their items is selected.
   useEffect(() => {

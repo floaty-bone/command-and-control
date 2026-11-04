@@ -101,8 +101,8 @@ export default function App() {
   const wxLimit = wxAsset ? vehicleOf(wxAsset).weather.windMs : null
   const wxTimeMs = wxNowMs + weather.offsetH * 3_600_000
   const mapWeather = useMemo(
-    () => (wxOn && wxRun ? { run: wxRun, timeMs: wxTimeMs, levelM: weather.levelM, field: weather.field, wind: weather.wind, limitMs: wxLimit } : null),
-    [wxOn, wxRun, wxTimeMs, weather.levelM, weather.field, weather.wind, wxLimit],
+    () => (wxOn && wxRun ? { run: wxRun, timeMs: wxTimeMs, levelM: weather.levelM, field: weather.field, wind: weather.wind, probe: weather.probe, limitMs: wxLimit } : null),
+    [wxOn, wxRun, wxTimeMs, weather.levelM, weather.field, weather.wind, weather.probe, wxLimit],
   )
   // What the operator looks at with weather drawn, told to this node, which asks a gateway to fetch the fine grid
   // over it; sent again every four minutes while it is, as the node forgets a view after a quarter of an hour.
@@ -1008,8 +1008,6 @@ export default function App() {
             <WeatherControls
               settings={weather}
               onChange={setWeather}
-              models={wxRuns.map((r) => r.model).sort()}
-              model={wxRun?.model ?? null}
               asset={wxAsset ? { altM: wxAsset.alt, name: wxAsset.callsign } : null}
             />
           )}
@@ -1034,7 +1032,6 @@ export default function App() {
           <span className="app__map-controls-divider" />
           <button className="btn btn--quiet btn--icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
           <button className="btn btn--quiet btn--icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
-          <button className="btn btn--quiet" onClick={() => map.current?.reset()}>Reset</button>
         </div>
         <IconRail
           tab={railTab}

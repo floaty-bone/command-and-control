@@ -1,5 +1,5 @@
-import { useRef } from 'react'
-import Select from './Select'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { fieldById, LEVELS, rampAt } from '../map/weather/wxFields'
 import type { WeatherSettings } from '../lib/useWeather'
 import './WeatherStrip.css'
@@ -11,41 +11,176 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 interface ControlsProps {
   settings: WeatherSettings
   onChange: (change: Partial<WeatherSettings>) => void
-  /** The models held, by name. */
-  models: string[]
-  /** The model drawn: the chosen one if held, else the first held. */
-  model: string | null
   /** The selected asset's height, metres above sea level, and its name, marked on the level it is nearest. */
   asset: { altM: number; name: string } | null
 }
 
 /**
- * The weather's own controls in the map strip, shown only while weather is drawn: which model (when more than one
- * is held) and at what height.
+ * The weather's own controls in the map strip, shown only while weather is drawn: at what height, and the probe.
+ * The model is chosen in the Layers menu.
  */
-export function WeatherControls({ settings, onChange, models, model, asset }: ControlsProps) {
-  const nearest = asset ? LEVELS.reduce((best, l) => (l.m > 0 && Math.abs(l.m - asset.altM) < Math.abs(best.m - asset.altM) ? l : best), LEVELS[1]) : null
+export function WeatherControls({ settings, onChange, asset }: ControlsProps) {
   return (
     <>
-      {models.length > 1 && (
-        <div className="segmented" role="group" aria-label="Weather model">
-          {models.map((m) => (
-            <button key={m} className="btn" aria-pressed={m === model} onClick={() => onChange({ model: m })}>
-              {m}
-            </button>
-          ))}
-        </div>
-      )}
-      {models.length > 1 && <span className="app__map-controls-divider" />}
-      <Select
-        className="wx-level"
-        title="Weather at height"
-        value={String(settings.levelM)}
-        options={LEVELS.map((l) => ({ value: String(l.m), label: nearest === l && asset ? `${l.label} · ${asset.name}` : l.label }))}
-        onChange={(v) => onChange({ levelM: Number(v) })}
-      />
+      <AltitudeField value={settings.levelM} onChange={(m) => onChange({ levelM: m })} asset={asset} />
+      <button
+        className="btn btn--quiet wx-probe-toggle"
+        aria-pressed={settings.probe}
+        title="Readout at the pointer"
+        onClick={() => onChange({ probe: !settings.probe })}
+      >
+        Probe
+      </button>
       <span className="app__map-controls-divider" />
     </>
+  )
+}
+
+const MAX_LEVEL_M = 15_000
+const FT = 0.3048
+const clampLevel = (n: number) => Math.min(MAX_LEVEL_M, Math.max(0, Math.round(n)))
+const metres = (m: number) => `${m.toLocaleString('en-GB')} m`
+const HEIGHTS = LEVELS.filter((l) => !l.label.startsWith('FL'))
+const FLIGHT_LEVELS = LEVELS.filter((l) => l.label.startsWith('FL'))
+
+/** A level as the field shows it: a preset by its name, any other height in metres. */
+const levelText = (m: number) => LEVELS.find((l) => l.m === m)?.label ?? metres(m)
+
+/** What the operator typed, as metres: "2500", "2,500 m", "2.5 km", "8000 ft", "FL120", "sfc". Null if unreadable. */
+function parseLevel(text: string): number | null {
+  const t = text.trim().toLowerCase().replace(/[,\s]/g, '')
+  if (/^(sfc|surface|gnd|0)$/.test(t)) return 0
+  const fl = t.match(/^fl(\d{1,3})$/)
+  if (fl) return clampLevel(Number(fl[1]) * 100 * FT)
+  const n = t.match(/^(\d+(?:\.\d+)?)(m|km|ft)?$/)
+  if (!n) return null
+  const v = Number(n[1])
+  return clampLevel(n[2] === 'km' ? v * 1000 : n[2] === 'ft' ? v * FT : v)
+}
+
+/**
+ * The weather's height, as a desktop combo box: type a height into the field and press Enter, or open the list of
+ * presets from the chevron. ↑ ↓ step 100 m (Shift 10, Alt 500); Alt+↓ opens the list; Esc puts the field back.
+ */
+function AltitudeField({ value, onChange, asset }: { value: number; onChange: (m: number) => void; asset: ControlsProps['asset'] }) {
+  const box = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [draft, setDraft] = useState<string | null>(null)
+  const [rect, setRect] = useState<DOMRect | null>(null)
+  const open = rect !== null
+  // The preset nearest the selected asset's height, marked with its name.
+  const nearest = asset ? LEVELS.reduce((best, l) => (l.m > 0 && Math.abs(l.m - asset.altM) < Math.abs(best.m - asset.altM) ? l : best), LEVELS[1]) : null
+  const bad = draft !== null && draft.trim() !== '' && parseLevel(draft) === null
+
+  useEffect(() => {
+    if (!open) return
+    const close = () => setRect(null)
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('.select__menu, .wx-alt')) close()
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('resize', close)
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('blur', close)
+    }
+  }, [open])
+
+  const set = (m: number) => {
+    setDraft(null)
+    if (m !== value) onChange(m)
+  }
+  const commit = () => {
+    const m = draft === null ? null : parseLevel(draft)
+    if (m === null) setDraft(null)
+    else set(m)
+  }
+  const pick = (m: number) => {
+    set(m)
+    setRect(null)
+  }
+  const toggle = () => setRect(open ? null : box.current!.getBoundingClientRect())
+
+  const key = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      commit()
+      setRect(null)
+      e.currentTarget.select()
+    } else if (e.key === 'Escape') {
+      setDraft(null)
+      setRect(null)
+    } else if (e.key === 'ArrowDown' && e.altKey) {
+      e.preventDefault()
+      toggle()
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      const by = e.shiftKey ? 10 : e.altKey ? 500 : 100
+      const from = (draft !== null ? parseLevel(draft) : null) ?? value
+      set(clampLevel(from + (e.key === 'ArrowUp' ? by : -by)))
+      requestAnimationFrame(() => input.current?.select())
+    }
+  }
+
+  const option = (l: { m: number; label: string }) => {
+    const hint = [nearest === l && asset ? asset.name : null, l.label.startsWith('FL') ? metres(l.m) : null].filter(Boolean).join(' · ')
+    return (
+      <li
+        key={l.m}
+        role="option"
+        aria-selected={l.m === value}
+        className="select__option wx-alt__option"
+        // Keep the focus in the field, so the list never steals the keyboard.
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => pick(l.m)}
+      >
+        <span>{l.label}</span>
+        {hint && <span className="wx-alt__hint">{hint}</span>}
+      </li>
+    )
+  }
+
+  return (
+    <div ref={box} className="wx-alt" data-invalid={bad || undefined} title="Weather at altitude, above sea level: type a height (m, km, ft or FL) or pick one">
+      <span className="wx-alt__label" onClick={() => input.current?.focus()}>
+        Alt
+      </span>
+      <input
+        ref={input}
+        className="wx-alt__input"
+        type="text"
+        spellCheck={false}
+        role="combobox"
+        aria-label="Weather altitude"
+        aria-expanded={open}
+        aria-autocomplete="none"
+        value={draft ?? levelText(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => e.currentTarget.select()}
+        onBlur={commit}
+        onKeyDown={key}
+      />
+      <button type="button" className="wx-alt__open" tabIndex={-1} aria-label="Altitude presets" onPointerDown={(e) => e.preventDefault()} onClick={toggle}>
+        <svg width="7" height="4" viewBox="0 0 7 4" aria-hidden>
+          <path d="M0 0h7L3.5 4z" fill="currentColor" />
+        </svg>
+      </button>
+      {rect &&
+        createPortal(
+          <ul className="select__menu wx-alt__menu" role="listbox" aria-label="Altitude presets" style={{ left: rect.left, top: rect.bottom + 2, minWidth: rect.width }}>
+            <li role="presentation" className="wx-alt__group">
+              Height
+            </li>
+            {HEIGHTS.map(option)}
+            <li role="presentation" className="wx-alt__group">
+              Flight level
+            </li>
+            {FLIGHT_LEVELS.map(option)}
+          </ul>,
+          document.body,
+        )}
+    </div>
   )
 }
 

@@ -20,6 +20,8 @@ export interface WeatherShown {
   levelM: number
   field: FieldId | null
   wind: boolean
+  /** Whether the readout at the pointer is shown. */
+  probe: boolean
   /** The selected asset's wind limit, m/s: wind past it is drawn in the warning colour. */
   limitMs: number | null
   /**
@@ -134,7 +136,7 @@ export class WeatherLayer {
     const f = this.frame
     const p = this.pointer
     const el = this.probe
-    if (!s || !f || !p || !this.active || this.moving) {
+    if (!s || !s.probe || !f || !p || !this.active || this.moving) {
       el.hidden = true
       return
     }
@@ -204,6 +206,7 @@ export class WeatherLayer {
   set(shown: WeatherShown) {
     const before = this.shown
     this.shown = shown
+    if (!shown.probe) this.probe.hidden = true
     const wasActive = !!before && !!before.run && (before.wind || !!before.field)
     if (!this.active) {
       if (wasActive) {
