@@ -97,7 +97,24 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, weather, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 📝 Planned, choices with the user |
 
-Benchmark scorecard: **✅ 36 · 🟡 20 · ❌ 8** of 64 (after item 11: the sensor picture).
+Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
+
+---
+
+## Item 12 — Identity ✅
+
+Who each thing is, and what it says it is: transponders and IFF, every name a thing goes by, the flags set on it,
+and NATO symbols. Closes benchmark gaps E25, E28, E29 and E30. Every step is designed in
+[IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md), decided with the user 2026-11-04.
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Identity on the wire: transponder codes, alternate ids, indicators, symbology; our aircraft's own codes, a serial per asset, the simulator's entities marked simulated, any code or name searchable | ✅ | `63379ce` |
+| 2 | Interrogation: the helicopter and the delta wing ask air tracks within 10 km every 5 s; a coalition UAV (Mode 5) and a civil aircraft (Mode 3/A, Mode S, ADS-B) answer | ✅ | `3cd1787` |
+| 3 | What IFF suggests, applied in one click; a friend's fresh Mode 5 refuses Engage everywhere, and on a hostile track raises a warning | ✅ | `f7613dc` |
+| 4 | Emergencies by squawk or declaration, stars, exercise | ✅ | `b2c091d` |
+| 5 | NATO symbols (MIL-STD-2525C) as a map setting, lit outlines like the marks | ✅ | `e49d5a0` |
+| 6 | The agent's `identity` tool and three scenarios; Qwen3.5 4B re-qualified | ✅ operator 12 of 17, asset 4 of 7: Look | `7b91ae2` |
 
 ---
 
