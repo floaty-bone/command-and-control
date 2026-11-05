@@ -878,3 +878,7 @@ scorecard update (`603e265`).
   order into weather past the limits belongs with item 15's route check. The asset role was not re-qualified.
   `npm run dev` must be restarted to take this up: at 19:58 its gateway, an older build, refused every weather
   source file (`unknown field onboard`), so the live demo holds no weather. **Item 14 is done.**
+- **Satellite removed (2026-11-05).** At the user's request the Weather group's Satellite layer is gone: its five
+  source files (GOES-East, GOES-West, Meteosat MTG and IODC, Himawari) are deleted, so no node fetches or lists it.
+  The node's WMS imagery source shape (`shape = "tiles"`) and the browser's overlay for it stay, unused, for a
+  source that may want them later.
