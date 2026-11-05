@@ -31,7 +31,11 @@ async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-export async function decodeWxTile(bytes: Uint8Array): Promise<WxTile> {
+/**
+ * A tile's fields, or only those named in `want` (a map layer reads one or two of its twenty): the rest are skipped
+ * without being decoded.
+ */
+export async function decodeWxTile(bytes: Uint8Array, want?: ReadonlySet<string>): Promise<WxTile> {
   if (bytes.length < 5 || String.fromCharCode(...bytes.slice(0, 4)) !== 'C2WX') throw new Error('not a weather tile')
   if (bytes[4] !== 2) throw new Error(`tile version ${bytes[4]} isn't read here`)
   const body = await inflateRaw(bytes.subarray(5))
@@ -55,11 +59,13 @@ export async function decodeWxTile(bytes: Uint8Array): Promise<WxTile> {
   const levels = Array.from({ length: u16() }, u16)
   const heads = Array.from({ length: u16() }, () => ({ name: str(), unit: str(), perLevel: u8() !== 0, scale: f32(), offset: f32(), missing: u8() !== 0 }))
   const plane = nlat * nlon
-  const fields = heads.map((h) => {
+  const fields: WxField[] = []
+  for (const h of heads) {
     const n = steps.length * (h.perLevel ? levels.length : 1) * nlat * nlon
     const bits = h.missing ? body.subarray(at, (at += Math.ceil(n / 8))) : null
     const lo = body.subarray(at, (at += n))
     const hi = body.subarray(at, (at += n))
+    if (want && !want.has(h.name)) continue
     // Each code is zigzag(q − prediction): the q before it in the row, the one above for a row's first, 0 for a
     // plane's first. A missing value's q is its prediction.
     const q = new Int16Array(n)
@@ -71,8 +77,8 @@ export async function decodeWxTile(bytes: Uint8Array): Promise<WxTile> {
       q[k] = pred + ((c >>> 1) ^ -(c & 1))
       values[k] = bits && bits[k >> 3] & (1 << (k & 7)) ? NaN : h.offset + h.scale * q[k]
     }
-    return { name: h.name, unit: h.unit, perLevel: h.perLevel, values }
-  })
+    fields.push({ name: h.name, unit: h.unit, perLevel: h.perLevel, values })
+  }
   if (at !== body.length) throw new Error('tile has trailing bytes')
   return { model, runMs, lat0, lon0, dlat, dlon, nlat, nlon, steps, levels, fields }
 }

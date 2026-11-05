@@ -749,13 +749,37 @@ async fn restore(node: &Node, f: &WeatherFile) -> Held {
     let Some(run) = held.and_then(|e| e.source).and_then(|s| s.weather) else {
         return Held::default();
     };
+    // What the run was still to fetch when the gateway stopped is fetched now, as hours that failed are: else a run
+    // half in stayed half in until the next (the world grid ending at +18 h while the squares round the assets ran
+    // on to +120 h, drawn alone as rectangles).
+    let (pending, coarse_pending) = missing_hours(&run.tiles, &f.steps().unwrap_or_default(), &coarse_hours(f));
     Held {
         run_ms: run.run_time.as_ref().map_or(0, ms),
         tiles: run.tiles,
         fields: run.fields.into_iter().collect(),
+        pending,
+        coarse_pending,
         state: SourceState::Starting,
         ..Default::default()
     }
+}
+
+/// The hours of a run its tiles don't hold yet: those of the fine grid some held square lacks, and those of the
+/// world grid. A tile names only its first and last hour; it holds every hour of the run's steps between them.
+fn missing_hours(tiles: &[WeatherTile], hours: &[u16], coarse: &[u16]) -> (BTreeSet<u16>, BTreeSet<u16>) {
+    let held_in = |t: &WeatherTile, h: u16| u32::from(h) >= t.first_hour && u32::from(h) <= t.last_hour;
+    let mut squares: BTreeMap<(i64, i64), Vec<&WeatherTile>> = BTreeMap::new();
+    for t in tiles.iter().filter(|t| !t.overview) {
+        squares.entry(((t.lat0 * 1000.0).round() as i64, (t.lon0 * 1000.0).round() as i64)).or_default().push(t);
+    }
+    let fine = hours
+        .iter()
+        .copied()
+        .filter(|&h| squares.values().any(|ts| !ts.iter().any(|t| held_in(t, h))))
+        .collect();
+    let world: Vec<&WeatherTile> = tiles.iter().filter(|t| t.overview).collect();
+    let coarse = coarse.iter().copied().filter(|&h| !world.iter().any(|t| held_in(t, h))).collect();
+    (fine, coarse)
 }
 
 fn source_of(f: &WeatherFile, held: &Held) -> Source {
@@ -799,6 +823,27 @@ fn source_of(f: &WeatherFile, held: &Held) -> Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_restored_half_in_fetches_the_rest() {
+        let tile = |lat0: f64, first: u32, last: u32, overview: bool| WeatherTile { lat0, lon0: 10.0, size_deg: 5.0, first_hour: first, last_hour: last, object_id: String::new(), bytes: 0, overview };
+        let tiles = [
+            tile(30.0, 0, 9, false),
+            tile(30.0, 10, 21, false),
+            // A square fetched later, its hours stopped at 12.
+            tile(35.0, 0, 12, false),
+            tile(-90.0, 0, 9, true),
+            tile(-90.0, 12, 18, true),
+        ];
+        let hours: Vec<u16> = (0..=24).collect();
+        let coarse: Vec<u16> = (0..=30).step_by(3).collect();
+        let (fine, world) = missing_hours(&tiles, &hours, &coarse);
+        assert_eq!(fine, (13..=24).collect::<BTreeSet<u16>>(), "the later square's hours, and those neither holds");
+        assert_eq!(world, BTreeSet::from([21, 24, 27, 30]), "hour 12–18 held, 21 on missing");
+        // A run all in is missing nothing.
+        let (fine, world) = missing_hours(&[tile(30.0, 0, 24, false), tile(-90.0, 0, 30, true)], &hours, &coarse);
+        assert!(fine.is_empty() && world.is_empty());
+    }
 
     #[test]
     fn a_reach_disk_takes_the_squares_it_touches_nearest_first() {

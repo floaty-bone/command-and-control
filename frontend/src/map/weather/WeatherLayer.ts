@@ -1,8 +1,11 @@
 import * as Cesium from 'cesium'
 import { Cartesian2, Cartesian3, Cartesian4, Cartographic, Color, Math as CesiumMath, SceneTransforms, type Material, type Viewer } from 'cesium'
 import type { WeatherRun } from '../../data/sources'
-import { WxFrame } from './wxData'
-import { classOf, fieldById, LEVELS, rampAt, scaled, windAt, type FieldDef, type FieldId } from './wxFields'
+import { objectUrl } from '../../lib/useNodePicture'
+import { fieldsRead } from './wxData'
+import { ask, tell } from './wxEngine'
+import { classOf, fieldById, LEVELS, rampAt, scaled, WIND_READS, type FieldDef, type FieldId } from './wxFields'
+import type { FrameInfo, Picture, ProbeAnswer } from './wxWorker'
 import { weatherMaterial } from './wxShader'
 
 /**
@@ -52,7 +55,6 @@ const DENSITY = 1 / 300
 const MAX_STREAKS = 8000
 /** The world picture's pixel spacing, degrees: finer than the world grid, so the GPU's smoothing follows its own. */
 const WORLD_RES = 0.25
-const MAX_PX = 2048
 /**
  * The view's picture: what is on screen and a margin round it, at about this many pixels across, drawn again each
  * time the camera stops (as the wind is), so every field is as sharp as what is held under the view, everywhere in
@@ -66,6 +68,11 @@ const VIEW_MIN_RES = 0.004
 /** Widest view sent to the node as one to fetch the fine grid over; wider, the world grid serves. */
 const VIEW_MAX_DEG = 30
 
+/** The hours either side of the one shown whose tiles are fetched ahead, nearest first. */
+const PREFETCH_H = [1, -1, 2, 3, 6]
+/** The hours either side whose pictures are made ahead, as the camera stands: the next step either way. */
+const PREPARE_H = [1, -1]
+
 const NEUTRAL = [214, 214, 220]
 const WARNING = [255, 69, 58]
 
@@ -75,7 +82,7 @@ export class WeatherLayer {
   private viewer: Viewer
   private canvas: HTMLCanvasElement
   private shown: WeatherShown | null = null
-  private frame: WxFrame | null = null
+  private frame: FrameInfo | null = null
   private generation = 0
   private drapeKey = ''
   /** Counts the drapes asked for, so a view's picture still being drawn for an older one is dropped. */
@@ -102,7 +109,14 @@ export class WeatherLayer {
   /** The view the node is told to fetch weather over, as the camera stops. */
   onView: ((boxes: Box[]) => void) | null = null
   /** The frame shown has changed: what the strip and the legend read. */
-  onFrame: ((f: WxFrame | null) => void) | null = null
+  onFrame: ((f: FrameInfo | null) => void) | null = null
+  /** Asks the worker for the hours either side of the one shown; run once that one is drawn. */
+  private prefetch: ((pictures: { box: [number, number, number, number]; res: number }[]) => void) | null = null
+  /** The latest readout and wind asked of the worker: an answer to an older one is dropped. */
+  private probeAsk = 0
+  private fieldAsk = 0
+  /** Counts camera moves, so a wind field worked out for a view the camera has left isn't used. */
+  private camGen = 0
 
   constructor(viewer: Viewer, canvas: HTMLCanvasElement) {
     this.viewer = viewer
@@ -110,6 +124,7 @@ export class WeatherLayer {
     const cam = viewer.camera
     const start = () => {
       this.moving = true
+      this.camGen++
       this.clearStreaks()
       if (this.probe) this.probe.hidden = true
     }
@@ -168,30 +183,41 @@ export class WeatherLayer {
     const c = globe.ellipsoid.cartesianToCartographic(hit)
     const lat = CesiumMath.toDegrees(c.latitude)
     const lon = CesiumMath.toDegrees(c.longitude)
-    const rows: [string, string, string][] = []
-    if (s.wind) {
-      const [u, v] = windAt(f, lat, lon, s.levelM)
+    const { seq, answer } = ask<{ answer: ProbeAnswer | null }>({ kind: 'probe', frame: f.id, field: s.field, wind: s.wind, levelM: s.levelM, lat, lon })
+    this.probeAsk = seq
+    void answer.then(({ answer: a }) => {
+      if (seq !== this.probeAsk || this.moving || !this.pointer) return
+      if (!a) {
+        el.hidden = true
+        return
+      }
+      this.renderProbe(s, a, lat, lon, p)
+    })
+  }
+
+  private renderProbe(s: WeatherShown, a: ProbeAnswer, lat: number, lon: number, p: { cx: number; cy: number }) {
+    const el = this.probe
+    // Key, value, tone, and for wind the bearing it blows toward, drawn as a small arrow before the value.
+    const rows: [string, string, string, number?][] = []
+    if (a.wind) {
+      const [u, v] = a.wind
       if (!Number.isNaN(u) && !Number.isNaN(v)) {
         const from = Math.round(((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360)
         const sp = Math.hypot(u, v)
         const over = s.limitMs !== null && sp > s.limitMs
-        rows.push(['Wind', `${String(from).padStart(3, '0')}° · ${sp.toFixed(sp < 10 ? 1 : 0)} m/s`, over ? 'warning' : ''])
+        rows.push(['Wind', `${String(from).padStart(3, '0')}° · ${sp.toFixed(sp < 10 ? 1 : 0)} m/s`, over ? 'warning' : '', (from + 180) % 360])
       }
     }
     const def = fieldById(s.field)
     if (def) {
-      const v = def.value(f, lat, lon, s.levelM)
+      const v = a.value
       if (!Number.isNaN(v)) {
         const cls = def.ramp ? '' : classOf(def, v)
         let text = cls && !def.text(v).includes(cls) ? `${def.text(v)} · ${cls}` : def.text(v)
         // Where it comes from, for what is forecast from a regional grid or derived from the model.
-        if (def.id === 'radar') {
-          const src = f.sourceAt('dbz', lat, lon, 0)
-          text += src === 'H SAF' ? ' · satellite estimate' : ` · ${src}`
-        } else if (def.derived) {
-          const src = f.sourceAt(def.id === 'icing' ? 'ice' : 'edr', lat, lon, Math.max(s.levelM, 1))
-          text += src === 'DAFS' ? ` · ${def.id === 'icing' ? 'IFI' : 'GTG'}` : ` · ${src}, derived`
-        }
+        const src = a.source
+        if (def.id === 'radar') text += src === 'H SAF' ? ' · satellite estimate' : ` · ${src}`
+        else if (def.derived) text += src === 'DAFS' ? ` · ${def.id === 'icing' ? 'IFI' : 'GTG'}` : ` · ${src}, derived`
         rows.push([def.label, text, ''])
       }
     }
@@ -203,7 +229,7 @@ export class WeatherLayer {
     const ns = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}`
     const ew = `${Math.abs(lon).toFixed(2)}° ${lon >= 0 ? 'E' : 'W'}`
     el.replaceChildren(
-      ...rows.map(([k, v, tone]) => {
+      ...rows.map(([k, v, tone, toward]) => {
         const row = document.createElement('div')
         row.className = 'wx-probe__row'
         const a = document.createElement('span')
@@ -212,7 +238,16 @@ export class WeatherLayer {
         const b = document.createElement('span')
         b.className = 'wx-probe__value'
         if (tone) b.dataset.tone = tone
-        b.textContent = v
+        if (toward !== undefined) {
+          const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+          arrow.setAttribute('class', 'wx-probe__arrow')
+          arrow.setAttribute('viewBox', '0 0 10 10')
+          arrow.setAttribute('aria-hidden', 'true')
+          arrow.style.transform = `rotate(${toward}deg)`
+          arrow.innerHTML = '<path d="M5 1 L8 6 H6 V9 H4 V6 H2 Z" fill="currentColor"/>'
+          b.append(arrow)
+        }
+        b.append(v)
         row.append(a, b)
         return row
       }),
@@ -220,9 +255,11 @@ export class WeatherLayer {
     )
     el.hidden = false
     const { width, height } = el.getBoundingClientRect()
-    const OFFSET = 14
-    const left = p.cx - OFFSET - width < 4 ? p.cx + OFFSET : p.cx - OFFSET - width
-    const top = p.cy - OFFSET - height < 4 ? p.cy + OFFSET : p.cy - OFFSET - height
+    // Tight to the pointer's tip above and left; when flipped below or right, clear of the cursor's own arrow.
+    const NEAR = 4
+    const CLEAR = 16
+    const left = p.cx - NEAR - width < 4 ? p.cx + CLEAR : p.cx - NEAR - width
+    const top = p.cy - NEAR - height < 4 ? p.cy + CLEAR : p.cy - NEAR - height
     el.style.transform = `translate(${left}px, ${top}px)`
   }
 
@@ -234,6 +271,8 @@ export class WeatherLayer {
   set(shown: WeatherShown) {
     const before = this.shown
     this.shown = shown
+    // For the headless checks in development: what the layer was last told to draw.
+    if (import.meta.env.DEV) Object.assign(window, { __wxShown: shown })
     if (!shown.probe) this.probe.hidden = true
     const wasActive = !!before && !!before.run && (before.wind || !!before.field)
     if (!this.active) {
@@ -251,17 +290,42 @@ export class WeatherLayer {
     }
     const run = shown.run!
     const hazards = shown.hazards ?? []
-    const runKey = [run, ...hazards].map((r) => `${r.model}|${r.runMs}|${r.tiles.length}|${r.pending}`).join('|') + `|${shown.timeMs}`
+    // Only what the layers drawn read is fetched and decoded: a field's one or two of a tile's twenty.
+    const names = fieldsRead([...(fieldById(shown.field)?.reads ?? []), ...(shown.wind ? WIND_READS : [])])
+    const runKey = [run, ...hazards].map((r) => `${r.model}|${r.runMs}|${r.tiles.length}|${r.pending}`).join('|') + `|${shown.timeMs}|${[...names].join(',')}`
     const needFrame = runKey !== this.runKey
     if (needFrame) {
       this.runKey = runKey
       const gen = ++this.generation
-      void WxFrame.load(run, shown.timeMs, hazards, this.frame).then((f) => {
-        if (gen !== this.generation) return
-        this.frame = f
-        this.onFrame?.(f)
+      const timeMs = shown.timeMs
+      const was = this.frame
+      const { seq, answer } = ask<{ info?: FrameInfo | null }>({
+        kind: 'frame',
+        base: objectUrl(''),
+        run,
+        timeMs,
+        overlays: hazards,
+        names: [...names],
+        previous: was?.id ?? null,
+        keep: was ? [was.id] : [],
+      })
+      void answer.then(({ info, error }) => {
+        if (gen !== this.generation || error) return
+        performance.mark('wx-frame')
+        this.frame = info ? { ...info, id: seq } : null
+        this.onFrame?.(this.frame)
         this.redraw(true)
         this.showProbe()
+        // The hours either side, fetched and decoded while this one is looked at (once it is drawn, so they don't
+        // hold it up): stepping to them reads what is already here, as the weather apps' time bars do.
+        this.prefetch = (pictures) => {
+          for (const dh of PREFETCH_H) tell({ kind: 'prefetch', run, timeMs: timeMs + dh * 3_600_000, overlays: hazards, names: [...names] })
+          const field = this.shown?.field
+          if (!pictures.length || !field) return
+          const times = PREPARE_H.map((dh) => timeMs + dh * 3_600_000)
+          tell({ kind: 'prepare', run, times, overlays: hazards, names: [...names], field, levelM: this.shown!.levelM, pictures })
+        }
+        if (!fieldById(shown.field)) this.prefetchNow([])
       })
     } else {
       const drape = before?.levelM !== shown.levelM || before?.field !== shown.field || before?.ground !== shown.ground
@@ -316,22 +380,56 @@ export class WeatherLayer {
     if (key === this.drapeKey) return
     this.drapeKey = key
     const gen = ++this.drapeGen
+    // Pictures still being drawn for an older drawing are dropped by the worker.
+    tell({ kind: 'cancel', gen })
     const alive = () => gen === this.drapeGen
-    // Both pictures are drawn in slices between frames, and what is on the globe changes only when both are done,
+    const frame = f.id
+    // Both pictures are drawn by the weather's worker, and what is on the globe changes only when both are done,
     // all at once: never a coarse picture for a moment, never the field jumping while new tiles come in. The view's
     // picture is drawn inside its box, the world's outside it (seen only while the camera moves past the margin).
-    const at = (lat: number, lon: number) => def.value(f, lat, lon, s.levelM)
+    const draw = (box: [number, number, number, number], res: number) =>
+      ask<{ picture?: Picture | null; cancelled?: boolean }>({ kind: 'picture', gen, frame, field: def.id, levelM: s.levelM, box, res }).answer.then((a) =>
+        a.cancelled ? undefined : a.picture ? canvasOf(a.picture) : null,
+      )
     void (async () => {
-      // Under a view's picture the world's is seen only while panning, and coarser does.
+      // Under a view's picture the world's is seen only while panning, and coarser does. So with a view, its
+      // picture is drawn first and put on the globe at once, over the world's as it was; the world's follows. On its
+      // own, the world's is the picture.
       const wkey = `${base}|${b ? 'under' : 'alone'}`
-      const world = this.worldPic?.key === wkey ? this.worldPic.canvas : await pictureInSlices(def, -90, -180, 90, 180, b ? WORLD_RES * 2 : WORLD_RES, at, alive)
-      if (world === undefined || !alive()) return
-      this.worldPic = { key: wkey, canvas: world }
+      const heldWorld = this.worldPic?.key === wkey ? this.worldPic.canvas : undefined
+      const sameField = (k: string) => k.endsWith(`|${s.levelM}|${def.id}|under`) || k.endsWith(`|${s.levelM}|${def.id}|alone`)
+      const wbox: [number, number, number, number] = [-90, -180, 90, 180]
+      const wres = b ? WORLD_RES * 2 : WORLD_RES
+      const drawWorld = () => draw(wbox, wres)
       const res = b ? Math.max(VIEW_MIN_RES, (b[3] - b[1]) / VIEW_PX, (b[2] - b[0]) / VIEW_PX) : 0
-      const fine = b ? await pictureInSlices(def, b[0], b[1], b[2], b[3], res, at, alive) : null
-      if (fine === undefined || !alive()) return
-      this.applyDrape(def, s, world, fine, b)
+      // The pictures the hours either side are made ahead with: these, as the camera stands.
+      const ahead = [...(b ? [{ box: b, res }] : []), { box: wbox, res: wres }]
+      if (b) {
+        const fine = await draw(b, res)
+        if (fine === undefined || !alive()) return
+        // Under it until the world's comes: the world's last picture of this field, else none.
+        const was = this.worldPic
+        const under = heldWorld !== undefined ? heldWorld : was && sameField(was.key) ? was.canvas : null
+        this.applyDrape(def, s, under, fine, b)
+        if (heldWorld !== undefined) return this.prefetchNow(ahead)
+        const world = await drawWorld()
+        if (world === undefined || !alive()) return
+        this.worldPic = { key: wkey, canvas: world }
+        this.applyDrape(def, s, world, fine, b)
+      } else {
+        const world = heldWorld !== undefined ? heldWorld : await drawWorld()
+        if (world === undefined || !alive()) return
+        this.worldPic = { key: wkey, canvas: world }
+        this.applyDrape(def, s, world, null, null)
+      }
+      this.prefetchNow(ahead)
     })()
+  }
+
+  private prefetchNow(pictures: { box: [number, number, number, number]; res: number }[]) {
+    const p = this.prefetch
+    this.prefetch = null
+    p?.(pictures)
   }
 
   /** Puts the field's pictures and colours on the material that draws it, at once. */
@@ -364,6 +462,8 @@ export class WeatherLayer {
     u.wxOn = 1
     this.drawing.add(target)
     this.viewer.scene.requestRender()
+    // What the checks time a layer by: from asking for it to its picture on the globe.
+    performance.mark('wx-drawn')
   }
 
   /** A picture as a texture, ready this render; the material holding it destroys it when given the next. */
@@ -392,7 +492,11 @@ export class WeatherLayer {
 
   // ---- Wind, as streaks ----
 
-  /** The wind on screen: a velocity for every cell, from the wind on the ground under it. */
+  /**
+   * The wind on screen: a velocity for every cell, from the wind on the ground under it. The places under the cells
+   * are found here, the wind at them by the weather's worker; an answer for a view the camera has since left is
+   * dropped.
+   */
   private buildField() {
     const s = this.shown
     const f = this.frame
@@ -403,44 +507,54 @@ export class WeatherLayer {
     if (!w || !h) return
     const cols = Math.ceil(w / CELL) + 1
     const rows = Math.ceil(h / CELL) + 1
-    const vx = new Float32Array(cols * rows).fill(NaN)
-    const vy = new Float32Array(cols * rows).fill(NaN)
-    const speed = new Float32Array(cols * rows).fill(NaN)
+    const lats = new Float32Array(cols * rows).fill(NaN)
+    const lons = new Float32Array(cols * rows).fill(NaN)
     const ellipsoid = scene.globe.ellipsoid
     const px = new Cartesian2()
     const hit = new Cartesian3()
     const carto = new Cartographic()
-    const moved = new Cartesian3()
-    const out = new Cartesian2()
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         px.x = c * CELL
         px.y = r * CELL
         if (!camera.pickEllipsoid(px, ellipsoid, hit)) continue
         ellipsoid.cartesianToCartographic(hit, carto)
-        const lat = CesiumMath.toDegrees(carto.latitude)
-        const lon = CesiumMath.toDegrees(carto.longitude)
-        const [u, v] = windAt(f, lat, lon, s.levelM)
-        if (Number.isNaN(u) || Number.isNaN(v)) continue
-        const sp = Math.hypot(u, v)
+        lats[r * cols + c] = CesiumMath.toDegrees(carto.latitude)
+        lons[r * cols + c] = CesiumMath.toDegrees(carto.longitude)
+      }
+    }
+    const camGen = this.camGen
+    const { seq, answer } = ask<{ u: Float32Array; v: Float32Array }>({ kind: 'wind', frame: f.id, levelM: s.levelM, lats, lons })
+    this.fieldAsk = seq
+    void answer.then(({ u, v }) => {
+      if (seq !== this.fieldAsk || camGen !== this.camGen || this.moving || !this.shown?.wind) return
+      const vx = new Float32Array(cols * rows).fill(NaN)
+      const vy = new Float32Array(cols * rows).fill(NaN)
+      const speed = new Float32Array(cols * rows).fill(NaN)
+      const moved = new Cartesian3()
+      const out = new Cartesian2()
+      for (let k = 0; k < cols * rows; k++) {
+        const lat = lats[k]
+        const lon = lons[k]
+        if (Number.isNaN(lat) || Number.isNaN(u[k]) || Number.isNaN(v[k])) continue
+        const sp = Math.hypot(u[k], v[k])
         // Which way that is on screen: the point a little way downwind, projected.
         const d = 0.01
-        const lat2 = lat + (v / (sp || 1)) * d
-        const lon2 = lon + ((u / (sp || 1)) * d) / Math.max(0.05, Math.cos(CesiumMath.toRadians(lat)))
+        const lat2 = lat + (v[k] / (sp || 1)) * d
+        const lon2 = lon + ((u[k] / (sp || 1)) * d) / Math.max(0.05, Math.cos(CesiumMath.toRadians(lat)))
         Cartesian3.fromDegrees(lon2, lat2, 0, ellipsoid, moved)
         if (!SceneTransforms.worldToWindowCoordinates(scene, moved, out)) continue
-        const dx = out.x - px.x
-        const dy = out.y - px.y
+        const dx = out.x - (k % cols) * CELL
+        const dy = out.y - Math.floor(k / cols) * CELL
         const len = Math.hypot(dx, dy)
         if (!(len > 1e-6)) continue
-        const k = r * cols + c
         vx[k] = (dx / len) * sp * PX_PER_MS
         vy[k] = (dy / len) * sp * PX_PER_MS
         speed[k] = sp
       }
-    }
-    this.field = { vx, vy, speed, cols, rows }
-    this.seed()
+      this.field = { vx, vy, speed, cols, rows }
+      this.seed()
+    })
   }
 
   private seed() {
@@ -634,64 +748,13 @@ function blank(): HTMLCanvasElement {
   return clear
 }
 
-/**
- * A picture of a field's values over a box: one pixel every `res` degrees, north row first; red the value on the
- * field's 0–1 scale, alpha whether there is one. Null when there is none in it.
- */
-/** Milliseconds of drawing between frames. */
-const SLICE_MS = 10
-
-/**
- * A picture of a field's values over a box, a few rows at a time between frames: each pixel's red is the value
- * scaled 0–1, its alpha whether there is one; undefined when `alive` says it is no longer wanted.
- */
-async function pictureInSlices(
-  def: FieldDef,
-  s: number,
-  w: number,
-  n: number,
-  e: number,
-  res: number,
-  value: (lat: number, lon: number) => number,
-  alive: () => boolean,
-): Promise<HTMLCanvasElement | null | undefined> {
-  let width = Math.round((e - w) / res)
-  let height = Math.round((n - s) / res)
-  const scale = Math.max(1, width / MAX_PX, height / MAX_PX)
-  width = Math.max(1, Math.round(width / scale))
-  height = Math.max(1, Math.round(height / scale))
-  const dx = (e - w) / width
-  const dy = (n - s) / height
-  const data = new Uint8ClampedArray(width * height * 4)
-  let any = false
-  let start = performance.now()
-  for (let i = 0; i < height; i++) {
-    if (performance.now() - start > SLICE_MS) {
-      await new Promise((r) => setTimeout(r, 0))
-      if (!alive()) return undefined
-      start = performance.now()
-    }
-    const lat = n - (i + 0.5) * dy
-    for (let j = 0; j < width; j++) {
-      const v = value(lat, w + (j + 0.5) * dx)
-      if (Number.isNaN(v)) continue
-      const o = (i * width + j) * 4
-      const q = Math.round(scaled(def, v) * 255)
-      data[o] = q
-      data[o + 1] = q
-      data[o + 2] = q
-      data[o + 3] = 255
-      any = true
-    }
-  }
-  if (!alive()) return undefined
-  if (!any) return null
+/** A picture from the worker as a canvas, for the GPU. */
+function canvasOf(p: Picture): HTMLCanvasElement | null {
   const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
+  canvas.width = p.width
+  canvas.height = p.height
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
-  ctx.putImageData(new ImageData(data, width, height), 0, 0)
+  ctx.putImageData(new ImageData(p.data as Uint8ClampedArray<ArrayBuffer>, p.width, p.height), 0, 0)
   return canvas
 }
-

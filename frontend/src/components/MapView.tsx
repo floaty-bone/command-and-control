@@ -59,7 +59,7 @@ import {
 } from 'cesium'
 import { LayerOverlay } from '../map/LayerOverlay'
 import { WeatherLayer, type Box, type WeatherShown } from '../map/weather/WeatherLayer'
-import type { WxFrame } from '../map/weather/wxData'
+import type { FrameInfo } from '../map/weather/wxWorker'
 import './WeatherStrip.css'
 import type { LayerItem } from '../data/sources'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
@@ -158,7 +158,7 @@ interface Props {
   /** The view to fetch weather over, as the camera stops while weather is drawn; empty when it no longer is. */
   onWeatherView?: (boxes: Box[]) => void
   /** The weather frame now drawn, once its tiles are in; null when none. */
-  onWeatherFrame?: (frame: WxFrame | null) => void
+  onWeatherFrame?: (frame: FrameInfo | null) => void
   /** Where the selected asset or track has been, drawn faintly under it; null for none. */
   trail?: MapTrail | null
   /** The agent's proposals waiting for a decision, drawn dashed; `bright` the one pointed at. */
@@ -517,6 +517,8 @@ export default function MapView({
     })
     layerOverlayRef.current = layerOverlay
     weatherRef.current = new WeatherLayer(viewer, windRef.current!)
+    // For the headless checks in development: the camera, to set a view.
+    if (import.meta.env.DEV) Object.assign(window, { __viewer: viewer, __flyTo: (lon: number, lat: number, h: number) => viewer.camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, h), orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 } }) })
     // Cesium asks the globe for heights itself too: the ground under the camera on every frame the
     // camera moves, and again whenever an entity changes. Each of those was the same multi-
     // millisecond mesh ray-cast; answering from the heightmaps gives the same height for free.

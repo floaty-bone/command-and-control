@@ -42,6 +42,8 @@ export interface FieldDef {
   derived?: boolean
   /** The field of a tile it is read from, to tell whether a model carries it; alternatives split by '|'. */
   needs: string
+  /** Every field of a tile its value reads: all that is fetched and decoded while it is drawn. */
+  reads: string[]
   /** A value as the readout at the pointer writes it: "18.4 °C", "6.2 km". */
   text: (v: number) => string
 }
@@ -60,6 +62,7 @@ export const FIELDS: FieldDef[] = [
   {
     id: 'radar',
     needs: 'dbz',
+    reads: ['dbz'],
     label: 'Radar',
     // What is falling now: MRMS over the US, OPERA over Europe, H SAF's satellite estimate where no radar reaches.
     value: (f, lat, lon) => f.value('dbz', lat, lon, 0),
@@ -87,6 +90,7 @@ export const FIELDS: FieldDef[] = [
   {
     id: 'temperature',
     needs: 't2',
+    reads: ['t', 't2'],
     label: 'Temperature',
     value: (f, lat, lon, alt) => (alt > 0 ? f.value('t', lat, lon, alt) : f.value('t2', lat, lon, 0)) - K,
     scale: { lo: -60, hi: 50 },
@@ -124,6 +128,7 @@ export const FIELDS: FieldDef[] = [
   {
     id: 'clouds',
     needs: 'cc|tcc',
+    reads: ['cc', 'tcc'],
     label: 'Clouds',
     // As ForeFlight's Clouds layer: the model's cover at the height chosen; at the surface, the total.
     value: (f, lat, lon, alt) => (alt > 0 ? f.value('cc', lat, lon, alt) : f.value('tcc', lat, lon, 0)),
@@ -153,6 +158,7 @@ export const FIELDS: FieldDef[] = [
   {
     id: 'icing',
     needs: 'ice',
+    reads: ['ice'],
     label: 'Icing',
     value: (f, lat, lon, alt) => f.value('ice', lat, lon, Math.max(alt, 1)),
     scale: { lo: 0, hi: 3 },
@@ -167,6 +173,7 @@ export const FIELDS: FieldDef[] = [
   {
     id: 'turbulence',
     needs: 'edr|turb',
+    reads: ['edr', 'turb'],
     label: 'Turbulence',
     // In EDR, as GTG and ForeFlight grade it: light from 0.15, moderate 0.22, severe 0.34.
     value: (f, lat, lon, alt) => {
@@ -186,6 +193,7 @@ export const FIELDS: FieldDef[] = [
   {
     id: 'freezing',
     needs: 'frz',
+    reads: ['frz'],
     label: 'Freezing level',
     value: (f, lat, lon) => f.value('frz', lat, lon, 0),
     scale: { lo: 0, hi: 6000 },
@@ -255,6 +263,9 @@ export function rampAt(def: FieldDef, v: number): Rgba {
 }
 
 /** Wind at a point and height, m/s: east and north. */
+/** The fields of a tile wind reads, aloft and at the surface. */
+export const WIND_READS = ['u', 'v', 'u10', 'v10']
+
 export function windAt(f: WxFrame, lat: number, lon: number, altM: number): [number, number] {
   if (altM > 0) return [f.value('u', lat, lon, altM), f.value('v', lat, lon, altM)]
   return [f.value('u10', lat, lon, 0), f.value('v10', lat, lon, 0)]
