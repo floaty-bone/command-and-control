@@ -1,3 +1,4 @@
+import * as Cesium from 'cesium'
 import { Cartesian2, Cartesian3, Cartesian4, Cartographic, Color, Math as CesiumMath, SceneTransforms, type Material, type Viewer } from 'cesium'
 import type { WeatherRun } from '../../data/sources'
 import { WxFrame } from './wxData'
@@ -344,15 +345,17 @@ export class WeatherLayer {
     for (const m of this.drawing) if (m !== target) m.uniforms.wxOn = 0
     this.drawing.clear()
     const u = target.uniforms
-    u.wxWorld = world ?? blank()
-    u.wxFine = fine ?? blank()
+    // As textures on the GPU, not canvases: Cesium uploads a canvas a render after it is set, while the box below
+    // takes at once, so for that render (held until the next one is asked for) the old picture stood in the new box.
+    u.wxWorld = this.texture(world ?? blank())
+    u.wxFine = this.texture(fine ?? blank())
     u.wxFineRect = fine && b ? new Cartesian4(CesiumMath.toRadians(b[1]), CesiumMath.toRadians(b[0]), CesiumMath.toRadians(b[3]), CesiumMath.toRadians(b[2])) : new Cartesian4(0, 0, 0, 0)
     const stops = def.stops.map((v) => scaled(def, v))
     u.wxStops = new Cartesian4(stops[0] ?? 2, stops[1] ?? 2, stops[2] ?? 2, stops[3] ?? 2)
     for (let k = 0; k < 5; k++) u[`wxC${k}`] = color(def.fills[Math.min(k, def.fills.length - 1)])
     u.wxMode = def.ramp ? 1 : 0
     if (def.ramp && this.rampFor !== def.id) {
-      u.wxRamp = rampPicture(def)
+      u.wxRamp = this.texture(rampPicture(def))
       this.rampFor = def.id
     }
     const iso = def.iso ? def.iso / (def.scale.hi - def.scale.lo) : 0
@@ -361,6 +364,13 @@ export class WeatherLayer {
     u.wxOn = 1
     this.drawing.add(target)
     this.viewer.scene.requestRender()
+  }
+
+  /** A picture as a texture, ready this render; the material holding it destroys it when given the next. */
+  private texture(canvas: HTMLCanvasElement): unknown {
+    const C = Cesium as unknown as { Texture: new (o: object) => unknown; Sampler: new (o: object) => unknown }
+    const context = (this.viewer.scene as unknown as { context: unknown }).context
+    return new C.Texture({ context, source: canvas, sampler: new C.Sampler({ minificationFilter: Cesium.TextureMinificationFilter.LINEAR, magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR }) })
   }
 
   /**
