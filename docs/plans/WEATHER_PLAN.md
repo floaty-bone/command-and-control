@@ -621,6 +621,24 @@ Meteosat (every 15 minutes, from EUMETView's WFS as GeoJSON (`msg_fes:rdt`), whe
 cloud top with its motion). On every node that holds them, METAR and TAF correct the model at the surface near the
 airfield (principle 4).
 
+*Built 2026-11-05 (the briefing, without storm cells).* Five live sources from NOAA's Aviation Weather Center, held
+on board by assets and operators (`sources/aviation.rs`): `sigmet` (every international SIGMET in force, 5 min),
+`us-sigmet` (the US SIGMETs, convective SIGMETs and AIRMETs, 5 min), `g-airmet` (the snapshot nearest now of each,
+valid an hour and a half either side, 15 min), `pirep` (the worldwide bulk file: every PIREP, and AIREPs only when
+they report turbulence or icing; moderate or worse a hazard for an hour, a thousand feet either side, 5 min) and
+`taf` (every airfield's forecast, the raw text then each change group in time order, 10 min). A hazard is a
+`WxHazard` on its feature: kind, severity (only `SEV`; a SIGMET's qualifier is its own line), base and top in metres
+at standard pressure, validity, where it moves to and how fast (an international SIGMET says where it goes, a US one
+where it comes from), its ring and its issuer; it lives no longer than it is in force, and one the feed stops listing
+is taken down at once. Every node judges its own assets against what it holds: inside a hazard's volume while in
+force (a PIREP within 20 km and its layer) is a caution, or a warning for thunderstorms, ash, cyclones and anything
+severe (`In SIGMET TS · SFC–FL400 · 1 h more`); lightning within 10 nmi in the last 15 minutes a warning (`Lightning ·
+6 nmi away, 4 min ago`). On the map a SIGMET or AIRMET is a hairline outline on the ground, in the warning colour for
+the loud kinds and a muted amber for the rest, a G-AIRMET dashed; clicked inside, it lights and is named at its
+northern edge (`TS · FL400 · to 18:00Z`); a PIREP of moderate or worse is the turbulence hat in the warning colour,
+others a quiet dot. RDT storm cells wait: EUMETView's WFS didn't answer from here today. Measured live: 147 SIGMETs,
+1 US SIGMET, 25 G-AIRMETs, 307 reports kept (39 hazards), 3,112 TAFs.
+
 **What the operator sees.** The *Flight weather* group gains **TAF**, **SIGMETs**, **PIREPs** and **Storm cells**.
 A SIGMET is a hairline outline in the warning colour with `TS · FL250 · to 06:00`, drawn only while in force. A
 PIREP is a small tick at its place: `MOD TURB · FL120 · B738 · 40 min ago`. A storm cell is an outline with its

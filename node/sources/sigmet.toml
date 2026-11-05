@@ -1,0 +1,18 @@
+# Every SIGMET in force worldwide (international SIGMETs, ICAO's exchange through NOAA's Aviation Weather Center): thunderstorms, turbulence, icing, mountain waves, volcanic ash and tropical cyclones, each a volume with its levels, validity and movement.
+# WEATHER_PLAN.md step 4. https://aviationweather.gov/data/api/
+id = "sigmet"
+name = "SIGMETs, worldwide"
+group = "Flight weather"
+shape = "live"
+format = "awc-isigmet"
+url = "https://aviationweather.gov/api/data/isigmet?format=json"
+every = "5m"
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA Aviation Weather Center"
+# Held on board by every asset node and operator node (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]
+
+[[layers]]
+id = "sigmets"
+name = "SIGMETs"
+style = "area"

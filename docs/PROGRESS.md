@@ -134,7 +134,7 @@ The forecast a crew flies on, held by the machine that flies it. Every step is d
 | 2b | The layer set ForeFlight and Garmin Pilot fly with: rain, cloud base, visibility and CAPE drapes out; clouds at the level; turbulence in EDR; NOAA DAFS icing (IFI) and turbulence (GTG) over the US, fetched by byte range for what is in view (the surface readout moved to step 4) | ✅ | `6fde06a` |
 | 2c | Loading like the weather apps: only the fields a layer reads are fetched and decoded, in a worker with its own decoders; pictures built there from planes worked out once per square at the height and time; the hours either side fetched and their pictures made ahead (an hour step draws in ~0.1 s, a layer in ~0.5–1.2 s, from 3–11 s); squares bracketed by their own hours (no straight-edged holes on time steps); the time bar ends with the world grid; a gateway restarted mid-run fetches the rest of it; the world grid on the fine grid's ten levels (turbulence was a third of the fine grid's and cut in lines where the squares ended), forecast radar (GFS REFC) past the observation's hour | ✅ | `74b4db8`, `c4337cd` |
 | 3 | On board: every node holds what it decides with for its reach (weather, terrain, any source by `onboard` in its file, an On board switch to turn it off); any node with internet fetches, once; the node's query API | ✅ | `a8553e3` |
-| 4 | What is there now, first over the US, North Africa and Europe: the surface anywhere (RTMA, HRRR), radar (MRMS, OPERA, RainViewer, H SAF), lightning (MTG LI, GOES GLM), echo and cloud tops, satellite (MTG FCI, GOES, Himawari); the briefing and hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, Meteosat storm cells | 🟡 lightning, radar (whole regions, view-sized drawing: 2026-11-04) | |
+| 4 | What is there now, first over the US, North Africa and Europe: the surface anywhere (RTMA, HRRR), radar (MRMS, OPERA, RainViewer, H SAF), lightning (MTG LI, GOES GLM), echo and cloud tops, satellite (MTG FCI, GOES, Himawari); the briefing and hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, Meteosat storm cells | 🟡 lightning, radar (2026-11-04); the briefing: SIGMETs, AIRMETs, G-AIRMETs, PIREPs, TAFs held on board, an asset in a hazard or near lightning a problem (2026-11-05, `STEP4B`); to come: storm cells, satellite, tops, the surface | |
 | 5 | Moved to item 15, route planning, an item of its own (2026-11-05) | → 15 | |
 | 6 | A sounding anywhere in the inspector; the agent's weather tools and qualification (the route profile moved to item 15) | ⬜ | |
 
@@ -832,3 +832,16 @@ scorecard update (`603e265`).
   still answers cut off, a source switched off stays held, and a second fetcher stands by and takes over when the
   first stops. Its step 1 expectations were brought up to date with the hour-first fetching of `74b4db8`/`c4337cd`.
   `npm run dev` must be restarted for the nodes to take it up (gw-1 then fetches terrain for every asset).
+- **The briefing on board (item 14 step 4, 2026-11-05).** Five live sources from NOAA's Aviation Weather Center,
+  held on board by asset and operator nodes: every international SIGMET, the US SIGMETs and AIRMETs, the G-AIRMETs,
+  pilot and aircraft reports worldwide, and every airfield's TAF (`sources/aviation.rs`). A hazard carries its
+  volume (`WxHazard`: kind, severity, base and top, validity, movement, its ring), lives no longer than it is in
+  force, and is taken down at once when the feed stops listing it. Each node judges its assets against what it
+  holds: inside a hazard's volume is a caution, or a warning for thunderstorms, ash, cyclones and anything severe;
+  lightning within 10 nmi in the last 15 minutes is a warning. On the map SIGMETs are hairline outlines on the ground
+  (warning colour for the loud kinds, muted amber for the rest, G-AIRMETs dashed), named only when selected; a
+  PIREP of moderate or worse is the turbulence hat. The inspector reads the raw message first, then levels,
+  validity, movement and FIR; a TAF's change groups each on a line. `sim:sources` checks a stubbed SIGMET over
+  BRAVO-2, the warning it raises, and its withdrawal; the adapters were read against today's live answers (147
+  SIGMETs, 25 G-AIRMETs, 307 reports, 3,112 TAFs) and seen on the map in headless Chrome. Storm cells (RDT) wait for
+  EUMETView, which didn't answer from here today.

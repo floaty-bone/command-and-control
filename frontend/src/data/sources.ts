@@ -102,6 +102,42 @@ export interface LayerItem {
   at: number
   /** How big it is, where the source says (a fire's radiative power); 0 when it doesn't. */
   magnitude: number
+  /** A weather hazard's volume (WEATHER_PLAN.md step 4): a SIGMET, AIRMET, G-AIRMET, or a PIREP of moderate or worse. */
+  hazard?: Hazard
+}
+
+/** A volume of the sky to avoid, for a time: the briefing's hazards. */
+export interface Hazard {
+  /** "TS", "TURB", "ICE", "VA", "TC", "MTW", "IFR", "CONVECTIVE"… */
+  kind: string
+  severity: string
+  /** Metres above mean sea level; 0 base is the surface, 0 top not said. */
+  baseM: number
+  topM: number
+  /** Seconds on the node's clock. */
+  from: number
+  to: number
+  /** Milliseconds since 1970, for the time a briefing writes ("to 18:55Z"). */
+  toMs: number
+  movingToDeg: number
+  speedMps: number
+  /** "SIGMET", "AIRMET", "G-AIRMET", "PIREP". */
+  product: string
+  issuer: string
+}
+
+/** The hazards a briefing calls out loudest: drawn in the warning colour, the rest quieter. */
+const LOUD = new Set(['TS', 'CONVECTIVE', 'VA', 'TC', 'SEV'])
+export const isLoud = (h: Hazard) => LOUD.has(h.kind) || h.severity.includes('SEV')
+
+/** As its label reads on the map: `TS · FL320 · to 18:55Z`. */
+export function hazardLabel(h: Hazard): string {
+  const fl = (m: number) => `FL${String(Math.round(m / 0.3048 / 100)).padStart(3, '0')}`
+  const levels = h.topM > 0 ? (h.baseM > 0 ? `${fl(h.baseM)}–${fl(h.topM)}` : fl(h.topM)) : h.baseM > 0 ? `above ${fl(h.baseM)}` : ''
+  const d = new Date(h.toMs)
+  const to = h.toMs ? `to ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}Z` : ''
+  const what = h.severity && h.severity.length <= 8 && !/^\d+$/.test(h.severity) ? `${h.severity} ${h.kind}` : h.kind
+  return [what, levels, to].filter(Boolean).join(' · ')
 }
 
 /** The map's own detail, the first group in the menu. */

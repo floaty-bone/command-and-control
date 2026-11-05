@@ -569,6 +569,21 @@ impl Store {
         if let (Some(p), Some(twin)) = (e.problems.as_mut(), twin) {
             p.problems.push(twin);
         }
+        // The weather where it is: hazards and lightning this node holds (WEATHER_PLAN.md step 4).
+        let heard = e.problems.as_ref().is_some_and(|p| {
+            !p.problems.iter().any(|x| x.id == "link" && x.level == crate::pb::ProblemLevel::Warning as i32)
+        });
+        if heard {
+            let items = self
+                .published
+                .values()
+                .map(|(_, o)| o)
+                .filter(|o| o.feature.as_ref().is_some_and(|f| f.hazard.is_some() || f.kind == "flash"));
+            let wx = crate::problems::weather(&e, items, now_ms());
+            if let Some(p) = e.problems.as_mut() {
+                p.problems.extend(wx);
+            }
+        }
         let Some(list) = self.corrections.get(&e.entity_id) else {
             return emergency_first(e);
         };

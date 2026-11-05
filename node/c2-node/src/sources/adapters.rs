@@ -20,6 +20,8 @@ pub struct Item {
     pub tags: Vec<(String, String)>,
     pub time_ms: Option<i64>,
     pub magnitude: f64,
+    /// A weather hazard's volume (WEATHER_PLAN.md step 4), for the aviation formats.
+    pub hazard: Option<crate::pb::WxHazard>,
 }
 
 /// A record before the file's fields are read from it.
@@ -36,6 +38,7 @@ pub fn read(file: &SourceFile, body: &[u8]) -> Result<Vec<Item>, String> {
     let records = match file.format.as_str() {
         "geojson" => geojson(body)?,
         "csv" => csv(body, &file.fields)?,
+        f if super::aviation::is_aviation(f) => return super::aviation::read(file, body, crate::node::Node::now_ms()),
         other => return Err(format!("no adapter for {other}")),
     };
     let mut out = Vec::with_capacity(records.len());
@@ -87,6 +90,7 @@ fn item(file: &SourceFile, r: Record, index: usize) -> Option<Item> {
             .as_deref()
             .and_then(|p| number(&r.value, p))
             .unwrap_or(0.0),
+        hazard: None,
     })
 }
 
@@ -144,7 +148,7 @@ fn at(v: &Value, path: &str) -> Option<i64> {
 }
 
 /// Keeps what is safe in an entity id; anything else becomes `_`.
-fn safe_id(s: &str) -> String {
+pub(crate) fn safe_id(s: &str) -> String {
     s.chars()
         .take(80)
         .map(|c| {

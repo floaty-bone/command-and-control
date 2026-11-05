@@ -285,6 +285,7 @@ fn item_of(f: &SourceFile, (la, lo, t): Key, Cell { n, lat, lon }: Cell) -> Item
         tags: vec![("Flashes in 5 min".into(), count), ("Until".into(), hhmm)],
         time_ms: Some(t + BUCKET_MS),
         magnitude: f64::from(n),
+        hazard: None,
     }
 }
 

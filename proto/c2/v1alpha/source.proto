@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package c2.v1alpha;
 
+import "c2/v1alpha/common.proto";
 import "google/protobuf/timestamp.proto";
 
 // Outside data plugged in by configuration (DATA_SOURCES_PLAN.md): a source is a file on a gateway saying what to
@@ -206,6 +207,33 @@ message Feature {
   google.protobuf.Timestamp observed_time = 5;
   // How big it is, where the source says: a fire's radiative power. 0 when it doesn't.
   double magnitude = 6;
+  // A weather hazard it states (WEATHER_PLAN.md step 4): a SIGMET, AIRMET or G-AIRMET's volume, a PIREP's report of
+  // moderate or worse, a storm cell. Held on board by the nodes that hold its source, for their routes.
+  WxHazard hazard = 7;
+}
+
+// A volume of the sky to avoid, for a time: the briefing's hazards.
+message WxHazard {
+  // What it is, in aviation's words: "TS", "TURB", "ICE", "VA" (volcanic ash), "TC" (tropical cyclone), "MTW"
+  // (mountain waves), "IFR", "MT_OBSC", "CONVECTIVE", "LLWS", "SFC_WND", "FZLVL".
+  string kind = 1;
+  // "LGT", "MOD", "SEV"; empty where it doesn't say.
+  string severity = 2;
+  // Metres above mean sea level (flight levels at standard pressure, as aviation reads them); 0 base is the surface,
+  // and 0 top is not said.
+  double base_m = 3;
+  double top_m = 4;
+  google.protobuf.Timestamp valid_from = 5;
+  google.protobuf.Timestamp valid_to = 6;
+  // Where it is moving to, degrees true, and how fast; 0 speed when stationary or not said.
+  double moving_to_deg = 7;
+  double speed_mps = 8;
+  // Its area as a ring, listed open; empty for a report at a point (a PIREP: the feature's position).
+  repeated LatLon area = 9;
+  // "SIGMET", "AIRMET", "G-AIRMET", "PIREP", "RDT".
+  string product = 10;
+  // Who issued it: a flight information region ("SEFG"), an office ("KKCI").
+  string issuer = 11;
 }
 
 message Tag {

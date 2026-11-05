@@ -1,0 +1,18 @@
+# Pilot reports worldwide, and aircraft reports of turbulence or icing (NOAA's Aviation Weather Center): moderate or worse is a hazard for an hour, a thousand feet either side of where it was met.
+# WEATHER_PLAN.md step 4. https://aviationweather.gov/data/api/
+id = "pirep"
+name = "Pilot reports (PIREP)"
+group = "Flight weather"
+shape = "live"
+format = "awc-aircraftreports"
+url = "https://aviationweather.gov/data/cache/aircraftreports.cache.csv.gz"
+every = "5m"
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA Aviation Weather Center"
+# Held on board by every asset node and operator node (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]
+
+[[layers]]
+id = "pireps"
+name = "PIREPs"
+style = "point"

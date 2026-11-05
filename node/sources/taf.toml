@@ -1,0 +1,18 @@
+# Every airfield's forecast (TAF), worldwide, from ICAO's exchange through NOAA's Aviation Weather Center: the raw text, then each change group decoded.
+# WEATHER_PLAN.md step 4. https://aviationweather.gov/data/api/
+id = "taf"
+name = "Airfield forecasts (TAF)"
+group = "Flight weather"
+shape = "live"
+format = "awc-taf"
+url = "https://aviationweather.gov/data/cache/tafs.cache.xml.gz"
+every = "10m"
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA Aviation Weather Center"
+# Held on board by every asset node and operator node (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]
+
+[[layers]]
+id = "tafs"
+name = "TAF"
+style = "point"

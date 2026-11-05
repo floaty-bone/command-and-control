@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 /// The formats an adapter reads.
-pub const FORMATS: &[&str] = &["geojson", "csv", "glm", "li-afa"];
+pub const FORMATS: &[&str] = &["geojson", "csv", "glm", "li-afa", "awc-isigmet", "awc-airsigmet", "awc-gairmet", "awc-aircraftreports", "awc-taf"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]

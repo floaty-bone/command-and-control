@@ -5,6 +5,7 @@
 //! when its browser asks. Keys stay in the gateway's environment.
 
 pub mod adapters;
+pub mod aviation;
 pub mod file;
 pub mod http;
 pub mod lease;
@@ -267,6 +268,8 @@ struct Status {
     counts: Vec<u32>,
     /// A reference source's snapshot, by layer.
     parts: Vec<Vec<String>>,
+    /// A live source's items published at its last fetch, by entity id.
+    live: std::collections::BTreeSet<String>,
 }
 
 /// Fetches one source on its schedule, for as long as the gateway runs.
@@ -340,6 +343,7 @@ async fn restore(node: &Node, f: &SourceFile) -> Status {
         return Status::default();
     };
     Status {
+        live: Default::default(),
         state: SourceState::Starting,
         error: String::new(),
         fetched_ms: s.fetched_time.as_ref().map_or(0, ms),
@@ -419,11 +423,27 @@ async fn take(node: &Node, f: &SourceFile, status: &mut Status, items: Vec<Item>
     match f.shape {
         Shape::Live => {
             let life = (3 * f.every().expect("checked").as_millis() as i64).max(LEAST_LIFE_MS);
+            let mut now_live = std::collections::BTreeSet::new();
             for item in &items {
-                if let Some(e) = live_entity(f, item, now + life) {
+                // A hazard lives no longer than it is in force.
+                let until = item
+                    .hazard
+                    .as_ref()
+                    .and_then(|h| h.valid_to.as_ref())
+                    .map_or(now + life, |t| ms(t).min(now + life).max(now + 60_000));
+                if let Some(e) = live_entity(f, item, until) {
+                    now_live.insert(e.entity_id.clone());
                     publish(node, e).await;
                 }
             }
+            // A hazard the feed no longer lists (a SIGMET cancelled) is withdrawn at once, not left to expire.
+            if aviation::is_aviation(&f.format) {
+                for gone in status.live.difference(&now_live) {
+                    let e = Entity { entity_id: gone.clone(), is_live: false, ..Default::default() };
+                    publish(node, e).await;
+                }
+            }
+            status.live = now_live;
         }
         Shape::Reference => match store_snapshot(node, f, &items).await {
             Ok(parts) => status.parts = parts,
@@ -473,6 +493,7 @@ fn live_entity(f: &SourceFile, item: &Item, expires_ms: i64) -> Option<Entity> {
             tags: tags(&item.tags),
             observed_time: item.time_ms.map(timestamp),
             magnitude: item.magnitude,
+            hazard: item.hazard.clone(),
         }),
         ..Default::default()
     })
@@ -671,6 +692,29 @@ pub(crate) fn timestamp(ms: i64) -> Timestamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_shipped_source_file_is_read() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sources");
+        let mut n = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|x| x != "toml") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let read = if crate::weather::terrain::is_terrain(&text) {
+                crate::weather::terrain::TerrainFile::parse(&text).map(|_| ())
+            } else if crate::weather::is_grid(&text) {
+                crate::weather::file::WeatherFile::parse(&text).map(|_| ())
+            } else {
+                SourceFile::parse(&text).map(|_| ())
+            };
+            assert!(read.is_ok(), "{}: {read:?}", path.display());
+            n += 1;
+        }
+        assert!(n >= 17, "{n} files");
+    }
 
     #[test]
     fn a_gzip_answer_is_unzipped_and_capped() {

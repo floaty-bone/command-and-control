@@ -1038,21 +1038,40 @@ export function entityToSource(e: Entity): Source {
   }
 }
 
-/** One item of a live source. */
+/** One item of a live source. A hazard with an area is drawn as its outline. */
 export function entityToFeature(e: Entity): LayerItem {
   const f = e.feature
   const p = e.location?.position
+  const h = f?.hazard
+  const area = h && h.area.length >= 3 ? h.area.map((q) => [q.latDeg, q.lonDeg] as [number, number]) : null
   return {
     id: e.entityId,
     sourceId: f?.sourceId ?? '',
     layer: `${f?.sourceId ?? ''}/${f?.layerId ?? ''}`,
     name: e.aliases?.name ?? '',
     kind: f?.kind ?? '',
-    style: 'point',
-    coords: p ? [[p.latDeg, p.lonDeg]] : [],
+    style: area ? 'area' : 'point',
+    coords: area ?? (p ? [[p.latDeg, p.lonDeg]] : []),
     tags: (f?.tags ?? []).map((t) => [t.key, t.value]),
     at: f?.observedTime ? fromTime(f.observedTime) : 0,
     magnitude: f?.magnitude ?? 0,
+    ...(h
+      ? {
+          hazard: {
+            kind: h.kind,
+            severity: h.severity,
+            baseM: h.baseM,
+            topM: h.topM,
+            from: fromTime(h.validFrom),
+            to: fromTime(h.validTo),
+            toMs: h.validTo ? timestampMs(h.validTo) : 0,
+            movingToDeg: h.movingToDeg,
+            speedMps: h.speedMps,
+            product: h.product,
+            issuer: h.issuer,
+          },
+        }
+      : {}),
   }
 }
 

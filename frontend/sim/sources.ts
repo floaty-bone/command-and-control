@@ -8,20 +8,22 @@ import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import { FeatureSetSchema, SourceState } from '../src/gen/c2/v1alpha/source_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { featureSetToItems } from '../src/proto/convert'
-import { startMesh, until } from './testMesh'
+import { idOf, startMesh, until } from './testMesh'
 
 /**
  * `npm run sim:sources` (DATA_SOURCES_PLAN step 1): a gateway on a mesh of its own, fetching five source files from a
  * stub server on this machine (no internet): airfield weather reports (live GeoJSON), airfields (a CSV snapshot), one whose key
  * isn't set, one whose server fails, and one whose file is wrong. Checks, through an operator node linked to it,
  * that every source arrives in the state it should, live items with their tags and expiry, and a layer's snapshot
- * fetched from the gateway as objects a page on this machine may read and no other.
+ * fetched from the gateway as objects a page on this machine may read and no other. WEATHER_PLAN step 4: the briefing
+ * (a SIGMET over BRAVO-2, a PIREP of moderate turbulence, a TAF) arrives as hazards with their volumes, raises a
+ * problem on BRAVO-2, and the SIGMET is taken down at once when the feed stops listing it.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit: (code: number) => never }
 
 const GW = { id: 'gw-s', role: 'gateway' as const, port: 7205, zenoh: 7565 }
-const OPS = { id: 'ops-s', role: 'operator' as const, port: 7206, zenoh: 7566 }
+const OPS = { id: 'ops-s', role: 'operator' as const, port: 7206, zenoh: 7566, assets: ['BRAVO-2'] }
 const STUB = 7207
 
 // Weather reports as aviationweather.gov's GeoJSON gives them: one a SPECI, one with no flight category, and one
@@ -41,6 +43,23 @@ const AIRFIELDS = [
   '3,MA-0007,heliport,"Hospital Helipad",31.63,-8.01,1500,MA,Marrakesh,,,',
   '4,MA-0099,closed,"Old strip",31.0,-8.0,,MA,,,,',
 ].join('\n')
+
+// The briefing (WEATHER_PLAN step 4), as aviationweather.gov gives it: a thunderstorm SIGMET over BRAVO-2 (31.05° N
+// 7.90° W) from the surface to FL400, in force for the next two hours, until the check withdraws it.
+const nowS = Math.floor(Date.now() / 1000)
+let sigmetListed = true
+const SIGMETS = () =>
+  JSON.stringify(
+    sigmetListed
+      ? [{ icaoId: 'GMMC', firId: 'GMMM', firName: 'GMMM CASABLANCA', validTimeFrom: nowS - 600, validTimeTo: nowS + 7200, seriesId: '4', hazard: 'TS', qualifier: 'EMBD', base: 0, top: 40000, geom: 'AREA', coords: [{ lat: 30.5, lon: -8.5 }, { lat: 30.5, lon: -7.5 }, { lat: 31.5, lon: -7.5 }, { lat: 31.5, lon: -8.5 }, { lat: 30.5, lon: -8.5 }], dir: 'NE', spd: '10', rawSigmet: 'GMMM SIGMET 4 VALID EMBD TS OBS WI ... TOP FL400 MOV NE 10KT NC=' }]
+      : [],
+  )
+const iso = (s: number) => new Date(s * 1000).toISOString()
+const REPORT_HEAD = 'receipt_time,observation_time,mid_point_assumed,no_time_stamp,flt_lvl_range,above_ground_level_indicated,no_flt_lvl,bad_location,aircraft_ref,latitude,longitude,altitude_ft_msl,sky_cover,cloud_base_ft_msl,cloud_top_ft_msl,sky_cover,cloud_base_ft_msl,cloud_top_ft_msl,turbulence_type,turbulence_intensity,turbulence_base_ft_msl,turbulence_top_ft_msl,turbulence_freq,turbulence_type,turbulence_intensity,turbulence_base_ft_msl,turbulence_top_ft_msl,turbulence_freq,icing_type,icing_intensity,icing_base_ft_msl,icing_top_ft_msl,icing_type,icing_intensity,icing_base_ft_msl,icing_top_ft_msl,visibility_statute_mi,wx_string,temp_c,wind_dir_degrees,wind_speed_kt,vert_gust_kt,report_type,raw_text'
+const REPORTS_CSV = `${REPORT_HEAD}\n${iso(nowS)},${iso(nowS - 300)},,,,,,,B738,31.6,-8.0,12000${','.repeat(8)}MOD${','.repeat(23)}PIREP,UA /OV GMMX/TM 1700/FL120/TP B738/TB MOD\n`
+const TAFS = `<?xml version="1.0"?><response><data><TAF><raw_text><![CDATA[TAF GMMX 051700Z 0518/0618 24012KT 9999 FEW030 TEMPO 0520/0524 4000 TSRA BKN020CB]]></raw_text><station_id>GMMX</station_id><issue_time>${iso(nowS)}</issue_time><latitude>31.607</latitude><longitude>-8.036</longitude><forecast><fcst_time_from>2026-11-05T18:00:00Z</fcst_time_from><fcst_time_to>2026-11-06T18:00:00Z</fcst_time_to><wind_dir_degrees>240</wind_dir_degrees><wind_speed_kt>12</wind_speed_kt><visibility_statute_mi>6+</visibility_statute_mi><sky_condition sky_cover="FEW" cloud_base_ft_agl="3000"/></forecast><forecast><fcst_time_from>2026-11-05T20:00:00Z</fcst_time_from><fcst_time_to>2026-11-06T00:00:00Z</fcst_time_to><change_indicator>TEMPO</change_indicator><visibility_statute_mi>2.49</visibility_statute_mi><wx_string>TSRA</wx_string><sky_condition sky_cover="BKN" cloud_base_ft_agl="2000"/></forecast></TAF></data></response>`
+const briefing = (id: string, format: string, path: string, layer: string, style: string) =>
+  `id = "${id}"\nname = "${id}"\ngroup = "Flight weather"\nshape = "live"\nformat = "${format}"\nurl = "http://127.0.0.1:${STUB}/${path}"\nevery = "30s"\nlicence = "x"\nattribution = "Stub AWC"\nonboard = ["asset", "operator"]\n[[layers]]\nid = "${layer}"\nname = "${layer}"\nstyle = "${style}"`
 
 const file = (id: string, body: string) => [`id = "${id}"`, body].join('\n')
 const FILES: Record<string, string> = {
@@ -84,6 +103,9 @@ tags = [["Report", "properties.rawOb"], ["Wind kt", "properties.wspd"], ["Elevat
 [[layers]]\nid = "b"\nname = "Broken"\nstyle = "point"`,
   ),
   wrong: 'id = "wrong"\nname = "Wrong"\nformat = "shapefile"\n',
+  sigmet: briefing('sigmet', 'awc-isigmet', 'isigmet', 'sigmets', 'area'),
+  pirep: briefing('pirep', 'awc-aircraftreports', 'reports.csv', 'pireps', 'point'),
+  taf: briefing('taf', 'awc-taf', 'tafs.xml', 'tafs', 'point'),
 }
 
 let ok = true
@@ -99,6 +121,9 @@ const stub = createServer((req, res) => {
   if (req.url === '/redirect') return res.writeHead(302, { location: '/airfields.csv' }).end()
   if (req.url === '/airfields.csv') return res.writeHead(200, { 'content-type': 'text/csv' }).end(AIRFIELDS)
   if (req.url === '/busy') return res.writeHead(502).end('busy')
+  if (req.url === '/isigmet') return res.writeHead(200, { 'content-type': 'application/json' }).end(SIGMETS())
+  if (req.url === '/reports.csv') return res.writeHead(200, { 'content-type': 'text/csv' }).end(REPORTS_CSV)
+  if (req.url === '/tafs.xml') return res.writeHead(200, { 'content-type': 'application/xml' }).end(TAFS)
   res.writeHead(404).end()
 })
 await new Promise<void>((r) => stub.listen(STUB, '127.0.0.1', r))
@@ -130,7 +155,7 @@ try {
   check('a source whose key is missing needs it, and nothing was fetched', source('keyed')!.state === SourceState.NEEDS_KEY && !served.some((u) => u.startsWith('/ships')))
   check('a failing server leaves the source unreachable with the reason', /502/.test(source('broken')!.error), source('broken')!.error)
 
-  const features = () => [...held.values()].filter((e) => e.ontology?.template === Template.FEATURE)
+  const features = () => [...held.values()].filter((e) => e.ontology?.template === Template.FEATURE && e.feature?.sourceId === 'src-metar')
   await until('live items on the operator node', 20_000, () => features().length >= 2).catch(() => {})
   const items = features()
   const scel = items.find((e) => e.entityId === 'metar.SCEL')
@@ -152,6 +177,23 @@ try {
   check('a page on this machine may read it', res.headers.get('access-control-allow-origin') === 'http://localhost:5173')
   const other = await fetch(`http://localhost:${OPS.port}/objects/${parts[0]}`, { headers: { origin: 'https://example.org' } })
   check('a page from anywhere else may not', !other.headers.get('access-control-allow-origin'))
+
+  // The briefing (WEATHER_PLAN step 4).
+  const sigmet = await until('the SIGMET on the operator node', 40_000, () => [...held.values()].find((e) => e.feature?.hazard?.product === 'SIGMET'))
+  const h = sigmet.feature!.hazard!
+  check('a SIGMET arrives as its volume: area, levels, validity and movement', h.kind === 'TS' && h.area.length === 4 && h.baseM === 0 && Math.abs(h.topM - 12_192) < 1 && Math.abs(h.movingToDeg - 45) < 1e-9 && Number(h.validTo?.seconds) === nowS + 7200 && tag(sigmet, 'Report')?.startsWith('GMMM SIGMET') === true, `${h.kind} ${h.area.length} pts ${h.topM.toFixed(0)} m to ${h.movingToDeg}°`)
+  const pirep = await until('the PIREP', 30_000, () => [...held.values()].find((e) => e.feature?.hazard?.product === 'PIREP')).catch(() => undefined)
+  check('a PIREP of moderate turbulence is a hazard an hour long round its level', pirep?.feature?.hazard?.kind === 'TURB' && pirep.feature.hazard.severity === 'MOD' && Math.abs(pirep.feature.hazard.baseM - 11_000 * 0.3048) < 1, pirep?.aliases?.name)
+  const taf = await until('the TAF', 30_000, () => held.get('taf.GMMX')).catch(() => undefined)
+  check('a TAF is its raw text, then each change group decoded', tag(taf, 'Report')?.startsWith('TAF GMMX') === true && tag(taf, 'TEMPO 05 20Z–06 00Z') === '2.49 SM · TSRA · BKN 020', taf?.feature?.tags.map((t) => t.key).join(', '))
+  const bravo = idOf('BRAVO-2')
+  const raised = await until('BRAVO-2 in the SIGMET', 30_000, () => held.get(bravo)?.problems?.problems.find((p) => p.what === 'In SIGMET TS')).catch(() => undefined)
+  check("an asset inside a hazard's volume has it as a warning", raised?.level === 2 && /SFC–FL400/.test(raised.detail), `${raised?.what} · ${raised?.detail}`)
+  sigmetListed = false
+  const gone = await until('the SIGMET withdrawn', 60_000, () => !held.has(sigmet.entityId)).then(() => true, () => false)
+  check('a SIGMET the feed stops listing is taken down at once, not left to expire', gone)
+  const cleared = await until("BRAVO-2's problem cleared", 15_000, () => !held.get(bravo)?.problems?.problems.some((p) => p.what === 'In SIGMET TS')).then(() => true, () => false)
+  check('and the asset no longer has it', cleared)
   client.close()
 } catch (e) {
   check('ran to the end', false, String(e))

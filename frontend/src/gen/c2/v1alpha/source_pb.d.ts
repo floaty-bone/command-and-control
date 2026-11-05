@@ -5,6 +5,7 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import type { LatLon } from "./common_pb";
 
 /**
  * Describes the file c2/v1alpha/source.proto.
@@ -584,6 +585,14 @@ export declare type Feature = Message<"c2.v1alpha.Feature"> & {
    * @generated from field: double magnitude = 6;
    */
   magnitude: number;
+
+  /**
+   * A weather hazard it states (WEATHER_PLAN.md step 4): a SIGMET, AIRMET or G-AIRMET's volume, a PIREP's report of
+   * moderate or worse, a storm cell. Held on board by the nodes that hold its source, for their routes.
+   *
+   * @generated from field: c2.v1alpha.WxHazard hazard = 7;
+   */
+  hazard?: WxHazard | undefined;
 };
 
 /**
@@ -591,6 +600,90 @@ export declare type Feature = Message<"c2.v1alpha.Feature"> & {
  * Use `create(FeatureSchema)` to create a new message.
  */
 export declare const FeatureSchema: GenMessage<Feature>;
+
+/**
+ * A volume of the sky to avoid, for a time: the briefing's hazards.
+ *
+ * @generated from message c2.v1alpha.WxHazard
+ */
+export declare type WxHazard = Message<"c2.v1alpha.WxHazard"> & {
+  /**
+   * What it is, in aviation's words: "TS", "TURB", "ICE", "VA" (volcanic ash), "TC" (tropical cyclone), "MTW"
+   * (mountain waves), "IFR", "MT_OBSC", "CONVECTIVE", "LLWS", "SFC_WND", "FZLVL".
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * "LGT", "MOD", "SEV"; empty where it doesn't say.
+   *
+   * @generated from field: string severity = 2;
+   */
+  severity: string;
+
+  /**
+   * Metres above mean sea level (flight levels at standard pressure, as aviation reads them); 0 base is the surface,
+   * and 0 top is not said.
+   *
+   * @generated from field: double base_m = 3;
+   */
+  baseM: number;
+
+  /**
+   * @generated from field: double top_m = 4;
+   */
+  topM: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp valid_from = 5;
+   */
+  validFrom?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp valid_to = 6;
+   */
+  validTo?: Timestamp | undefined;
+
+  /**
+   * Where it is moving to, degrees true, and how fast; 0 speed when stationary or not said.
+   *
+   * @generated from field: double moving_to_deg = 7;
+   */
+  movingToDeg: number;
+
+  /**
+   * @generated from field: double speed_mps = 8;
+   */
+  speedMps: number;
+
+  /**
+   * Its area as a ring, listed open; empty for a report at a point (a PIREP: the feature's position).
+   *
+   * @generated from field: repeated c2.v1alpha.LatLon area = 9;
+   */
+  area: LatLon[];
+
+  /**
+   * "SIGMET", "AIRMET", "G-AIRMET", "PIREP", "RDT".
+   *
+   * @generated from field: string product = 10;
+   */
+  product: string;
+
+  /**
+   * Who issued it: a flight information region ("SEFG"), an office ("KKCI").
+   *
+   * @generated from field: string issuer = 11;
+   */
+  issuer: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.WxHazard.
+ * Use `create(WxHazardSchema)` to create a new message.
+ */
+export declare const WxHazardSchema: GenMessage<WxHazard>;
 
 /**
  * @generated from message c2.v1alpha.Tag

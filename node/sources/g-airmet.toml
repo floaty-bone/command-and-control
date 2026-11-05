@@ -1,0 +1,18 @@
+# G-AIRMETs over the US (NOAA's Aviation Weather Center): IFR, mountain obscuration, icing, turbulence, low-level wind shear and strong surface wind, as snapshots every three hours; the one nearest now is shown.
+# WEATHER_PLAN.md step 4. https://aviationweather.gov/data/api/
+id = "g-airmet"
+name = "G-AIRMETs, US"
+group = "Flight weather"
+shape = "live"
+format = "awc-gairmet"
+url = "https://aviationweather.gov/api/data/gairmet?format=json"
+every = "15m"
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA Aviation Weather Center"
+# Held on board by every asset node and operator node (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]
+
+[[layers]]
+id = "g-airmets"
+name = "G-AIRMETs"
+style = "area"
