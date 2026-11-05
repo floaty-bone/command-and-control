@@ -221,7 +221,9 @@ export class WeatherLayer {
         const src = a.source
         if (def.id === 'radar') text += src === 'H SAF' ? ' · satellite estimate' : RADARS.includes(src) ? ` · ${src}` : ` · forecast, ${src}`
         else if (def.derived) text += src === 'DAFS' ? ` · ${def.id === 'icing' ? 'IFI' : 'GTG'}` : ` · ${src}, derived`
-        rows.push([def.label, text, ''])
+        // At the surface the clouds layer is the total cover, cloud at any height above the point, not cloud on
+        // the ground: said, as "OVC · Surface" read as overcast at ground level.
+        rows.push([def.id === 'clouds' && s.levelM <= 0 ? 'Clouds, any height' : def.label, text, ''])
       }
     }
     if (!rows.length) {
