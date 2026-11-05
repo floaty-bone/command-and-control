@@ -39,9 +39,9 @@ pub const SIZE: f64 = 5.0;
 /// The coarse world grid and its tiles.
 pub const COARSE: f64 = 1.0;
 pub const COARSE_SIZE: f64 = 90.0;
-/// Forecast hours in one tile of the world grid (under the object store's cap with every field); the fine grid's
-/// is the file's `block`.
-const COARSE_BLOCK: usize = 2;
+/// Forecast hours in one tile of the world grid (under the object store's cap with every field: one hour on the ten
+/// levels is about 450 KB, two went over the 768 KiB); the fine grid's is the file's `block`.
+const COARSE_BLOCK: usize = 1;
 /// A new run replaces the held one once these hours are in.
 const NEAR_HOURS: u16 = 12;
 /// How long before a run that wasn't out is asked for again.
@@ -61,13 +61,16 @@ const LEAST_REACH_M: f64 = 50_000.0;
 const MARGIN_M: f64 = 50_000.0;
 /// Round a zone that says no size.
 const ZONE_M: f64 = 20_000.0;
-/// What the world grid carries: wind, height, temperature, cloud, icing and turbulence on four levels, and the surface
-/// fields, so every layer the map draws (WEATHER_PLAN.md step 2) reads the same zoomed out as over a reach. The
-/// derived fields are worked out on the world box first, from what it is fetched with.
-const COARSE_LEVELS: &[u16] = &[850, 700, 500, 300];
+/// What the world grid carries: wind, height, temperature, cloud, icing and turbulence on the fine grid's levels, up
+/// to the jet stream's (200 hPa, about 11.8 km, where the altitude scale ends), and the surface fields, so every
+/// layer the map draws (WEATHER_PLAN.md step 2) reads the same zoomed out as over a reach. The derived fields are
+/// worked out on the world box first, from what it is fetched with: on the same levels as the fine grid's, as
+/// turbulence is the shear between neighbouring levels. On four, its layers were 2–4 km deep instead of 1–1.5 km,
+/// the shear in them a third, and the world's turbulence met the fine grid's in a line where one ended.
+const COARSE_LEVELS: &[u16] = &[1000, 925, 850, 700, 600, 500, 400, 300, 250, 200];
 const COARSE_FIELDS: &[&str] = &[
     "u", "v", "gh", "t", "cc", "ice", "edr", "u10", "v10", "gust", "t2", "vis", "ceil", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
-    "ts", "frz",
+    "ts", "frz", "dbz",
 ];
 /// What the derived fields are worked out from, fetched with the world grid but not kept in it.
 const COARSE_INPUTS: &[&str] = &["rh", "w"];
@@ -569,8 +572,13 @@ async fn keep_tile(node: &Node, f: &WeatherFile, tile: Tile, (lat0, lon0, size):
     let bytes = tile.encode();
     match node.put_object(&bytes, TILE).await {
         Ok(id) => {
-            // The same square and hours fetched again replaces what was there.
-            held.tiles.retain(|t| !(t.overview == overview && (t.lat0 - lat0).abs() < 1e-9 && (t.lon0 - lon0).abs() < 1e-9 && t.first_hour == u32::from(first)));
+            // The same square and hours fetched again replaces what was there; on the world grid, any block its hours
+            // overlap (a world grid made again in other blocks, as on other levels, never mixes with the old one).
+            let (a, b) = (u32::from(first), u32::from(last));
+            held.tiles.retain(|t| {
+                let same = t.overview == overview && (t.lat0 - lat0).abs() < 1e-9 && (t.lon0 - lon0).abs() < 1e-9;
+                !(same && (t.first_hour == a || (overview && t.first_hour <= b && t.last_hour >= a)))
+            });
             held.tiles.push(WeatherTile {
                 lat0,
                 lon0,
@@ -752,7 +760,17 @@ async fn restore(node: &Node, f: &WeatherFile) -> Held {
     // What the run was still to fetch when the gateway stopped is fetched now, as hours that failed are: else a run
     // half in stayed half in until the next (the world grid ending at +18 h while the squares round the assets ran
     // on to +120 h, drawn alone as rectangles).
-    let (pending, coarse_pending) = missing_hours(&run.tiles, &f.steps().unwrap_or_default(), &coarse_hours(f));
+    let (pending, mut coarse_pending) = missing_hours(&run.tiles, &f.steps().unwrap_or_default(), &coarse_hours(f));
+    // A world grid made on other levels than the world grid's now (an older gateway's) is made again, all of it: its
+    // derived fields depend on its levels, and one run must read the same at every hour.
+    let want: Vec<u16> = COARSE_LEVELS.iter().copied().filter(|l| f.levels.contains(l)).collect();
+    if let Some(t) = run.tiles.iter().find(|t| t.overview && t.first_hour <= t.last_hour) {
+        let made = node.local_object(&t.object_id).await.and_then(|(_, b)| c2_wx::Tile::decode(&b).ok());
+        if made.is_some_and(|m| !m.levels.is_empty() && m.levels != want) {
+            tracing::info!(source = f.id, "the held world grid is on other levels; making it again");
+            coarse_pending = coarse_hours(f).into_iter().collect();
+        }
+    }
     Held {
         run_ms: run.run_time.as_ref().map_or(0, ms),
         tiles: run.tiles,
@@ -823,6 +841,47 @@ fn source_of(f: &WeatherFile, held: &Held) -> Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live from NOMADS: `cargo test -p c2-node --lib forecast_radar_live -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn forecast_radar_live() {
+        let now = Node::now_ms();
+        let run = (now - 6 * 3_600_000).div_euclid(6 * 3_600_000) * 6 * 3_600_000;
+        let url = models::gfs_url("https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_1p00.pl", run, 12, COARSE_LEVELS, None, true);
+        let layers = models::gfs_hour(&url, COARSE_LEVELS, coarse_world()).await.unwrap();
+        let dbz = layers.iter().find(|l| l.field == "dbz").expect("REFC read as dbz");
+        let max = dbz.values.iter().copied().filter(|v| v.is_finite()).fold(f32::MIN, f32::max);
+        let wet = dbz.values.iter().filter(|&&v| v > 20.0).count();
+        println!("dbz: max {max}, {wet} of {} points over 20 dBZ; {} layers", dbz.values.len(), layers.len());
+        assert!(max > 30.0 && max < 80.0 && wet > 100);
+        assert_eq!(layers.iter().filter(|l| l.field == "gh").count(), COARSE_LEVELS.len());
+        // A world tile of one hour, made as the gateway makes it, fits the object store.
+        let f = WeatherFile::parse(include_str!("../../../sources/wx-gfs.toml")).unwrap();
+        let levels: Vec<u16> = COARSE_LEVELS.iter().copied().filter(|l| f.levels.contains(l)).collect();
+        let layers: Vec<Layer> = layers
+            .into_iter()
+            .map(|mut l| {
+                l.level = l.level.and_then(|i| f.levels.iter().position(|&x| x == levels[i]));
+                l
+            })
+            .collect();
+        let world = coarse_world();
+        let fetched: Vec<&str> = COARSE_FIELDS.iter().chain(COARSE_INPUTS).copied().collect();
+        let block = vec![(12u16, layers); COARSE_BLOCK];
+        let mut boxed = assemble(&f, run, &world, &block, Some(&fetched));
+        c2_wx::derive::derive(&mut boxed);
+        boxed.fields.retain(|x| COARSE_FIELDS.contains(&x.name.as_str()));
+        let keep: Vec<usize> = f.levels.iter().enumerate().filter(|(_, l)| COARSE_LEVELS.contains(l)).map(|(i, _)| i).collect();
+        let boxed = only_levels(&boxed, &keep);
+        for lat0 in [-90.0, 0.0] {
+            for lon0 in [-180.0, -90.0, 0.0, 90.0] {
+                let n = cut(&boxed, &world, lat0, lon0, COARSE_SIZE).encode().len();
+                println!("world tile {lat0},{lon0}: {} KB", n / 1024);
+                assert!(n < crate::objects::MAX_OBJECT, "{n}");
+            }
+        }
+    }
 
     #[test]
     fn a_run_restored_half_in_fetches_the_rest() {

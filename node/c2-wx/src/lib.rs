@@ -63,7 +63,7 @@ pub const FIELDS: &[(&str, &str, bool, f32)] = &[
     ("frz", "m", false, 1.0),
     ("orog", "m", false, 1.0),
     ("ts", "index", false, 1.0),
-    // Radar reflectivity, observed (MRMS, OPERA) or estimated from a rain rate (H SAF).
+    // Radar reflectivity, observed (MRMS, OPERA), estimated from a rain rate (H SAF) or simulated by a model (REFC).
     ("dbz", "dBZ", false, 0.5),
 ];
 

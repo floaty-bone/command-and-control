@@ -1,4 +1,4 @@
-import type { WxFrame } from './wxData'
+import type { WxReader } from './wxData'
 
 /**
  * The model layers the map can draw, ForeFlight's and Garmin Pilot's set (WEATHER_PLAN.md, *The layers*): wind as
@@ -18,7 +18,7 @@ export interface FieldDef {
   id: FieldId
   label: string
   /** The value at a point and height (0 for the surface), in `unit`; NaN where not held. */
-  value: (f: WxFrame, lat: number, lon: number, altM: number) => number
+  value: (f: WxReader, lat: number, lon: number, altM: number) => number
   /** How a value is scaled to the pictures' 0–1: between `lo` and `hi`, on a log scale when `log`. */
   scale: { lo: number; hi: number; log?: boolean }
   /** Where the classes change, ascending, at most four; and each class's fill, one more than the stops. */
@@ -266,7 +266,7 @@ export function rampAt(def: FieldDef, v: number): Rgba {
 /** The fields of a tile wind reads, aloft and at the surface. */
 export const WIND_READS = ['u', 'v', 'u10', 'v10']
 
-export function windAt(f: WxFrame, lat: number, lon: number, altM: number): [number, number] {
+export function windAt(f: WxReader, lat: number, lon: number, altM: number): [number, number] {
   if (altM > 0) return [f.value('u', lat, lon, altM), f.value('v', lat, lon, altM)]
   return [f.value('u10', lat, lon, 0), f.value('v10', lat, lon, 0)]
 }

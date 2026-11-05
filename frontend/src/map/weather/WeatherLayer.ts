@@ -68,6 +68,9 @@ const VIEW_MIN_RES = 0.004
 /** Widest view sent to the node as one to fetch the fine grid over; wider, the world grid serves. */
 const VIEW_MAX_DEG = 30
 
+/** The radar networks: a radar value from anything else is a model's forecast radar. */
+const RADARS = ['MRMS', 'OPERA']
+
 /** The hours either side of the one shown whose tiles are fetched ahead, nearest first. */
 const PREFETCH_H = [1, -1, 2, 3, 6]
 /** The hours either side whose pictures are made ahead, as the camera stands: the next step either way. */
@@ -111,7 +114,7 @@ export class WeatherLayer {
   /** The frame shown has changed: what the strip and the legend read. */
   onFrame: ((f: FrameInfo | null) => void) | null = null
   /** Asks the worker for the hours either side of the one shown; run once that one is drawn. */
-  private prefetch: ((pictures: { box: [number, number, number, number]; res: number }[]) => void) | null = null
+  private prefetch: ((pictures: { box: [number, number, number, number]; res: number; view: [number, number, number, number] | null }[]) => void) | null = null
   /** The latest readout and wind asked of the worker: an answer to an older one is dropped. */
   private probeAsk = 0
   private fieldAsk = 0
@@ -183,7 +186,7 @@ export class WeatherLayer {
     const c = globe.ellipsoid.cartesianToCartographic(hit)
     const lat = CesiumMath.toDegrees(c.latitude)
     const lon = CesiumMath.toDegrees(c.longitude)
-    const { seq, answer } = ask<{ answer: ProbeAnswer | null }>({ kind: 'probe', frame: f.id, field: s.field, wind: s.wind, levelM: s.levelM, lat, lon })
+    const { seq, answer } = ask<{ answer: ProbeAnswer | null }>({ kind: 'probe', frame: f.id, field: s.field, wind: s.wind, levelM: s.levelM, lat, lon, view: this.viewRect() })
     this.probeAsk = seq
     void answer.then(({ answer: a }) => {
       if (seq !== this.probeAsk || this.moving || !this.pointer) return
@@ -216,7 +219,7 @@ export class WeatherLayer {
         let text = cls && !def.text(v).includes(cls) ? `${def.text(v)} · ${cls}` : def.text(v)
         // Where it comes from, for what is forecast from a regional grid or derived from the model.
         const src = a.source
-        if (def.id === 'radar') text += src === 'H SAF' ? ' · satellite estimate' : ` · ${src}`
+        if (def.id === 'radar') text += src === 'H SAF' ? ' · satellite estimate' : RADARS.includes(src) ? ` · ${src}` : ` · forecast, ${src}`
         else if (def.derived) text += src === 'DAFS' ? ` · ${def.id === 'icing' ? 'IFI' : 'GTG'}` : ` · ${src}, derived`
         rows.push([def.label, text, ''])
       }
@@ -387,8 +390,10 @@ export class WeatherLayer {
     // Both pictures are drawn by the weather's worker, and what is on the globe changes only when both are done,
     // all at once: never a coarse picture for a moment, never the field jumping while new tiles come in. The view's
     // picture is drawn inside its box, the world's outside it (seen only while the camera moves past the margin).
-    const draw = (box: [number, number, number, number], res: number) =>
-      ask<{ picture?: Picture | null; cancelled?: boolean }>({ kind: 'picture', gen, frame, field: def.id, levelM: s.levelM, box, res }).answer.then((a) =>
+    // The view decides the grid the view's picture is read from (`WxFrame.reader`); the world's, the world grid.
+    const view = b ? this.viewRect() : null
+    const draw = (box: [number, number, number, number], res: number, v: [number, number, number, number] | null) =>
+      ask<{ picture?: Picture | null; cancelled?: boolean }>({ kind: 'picture', gen, frame, field: def.id, levelM: s.levelM, box, res, view: v }).answer.then((a) =>
         a.cancelled ? undefined : a.picture ? canvasOf(a.picture) : null,
       )
     void (async () => {
@@ -400,12 +405,12 @@ export class WeatherLayer {
       const sameField = (k: string) => k.endsWith(`|${s.levelM}|${def.id}|under`) || k.endsWith(`|${s.levelM}|${def.id}|alone`)
       const wbox: [number, number, number, number] = [-90, -180, 90, 180]
       const wres = b ? WORLD_RES * 2 : WORLD_RES
-      const drawWorld = () => draw(wbox, wres)
+      const drawWorld = () => draw(wbox, wres, null)
       const res = b ? Math.max(VIEW_MIN_RES, (b[3] - b[1]) / VIEW_PX, (b[2] - b[0]) / VIEW_PX) : 0
       // The pictures the hours either side are made ahead with: these, as the camera stands.
-      const ahead = [...(b ? [{ box: b, res }] : []), { box: wbox, res: wres }]
+      const ahead = [...(b ? [{ box: b, res, view }] : []), { box: wbox, res: wres, view: null }]
       if (b) {
-        const fine = await draw(b, res)
+        const fine = await draw(b, res, view)
         if (fine === undefined || !alive()) return
         // Under it until the world's comes: the world's last picture of this field, else none.
         const was = this.worldPic
@@ -426,7 +431,7 @@ export class WeatherLayer {
     })()
   }
 
-  private prefetchNow(pictures: { box: [number, number, number, number]; res: number }[]) {
+  private prefetchNow(pictures: { box: [number, number, number, number]; res: number; view: [number, number, number, number] | null }[]) {
     const p = this.prefetch
     this.prefetch = null
     p?.(pictures)
@@ -490,6 +495,13 @@ export class WeatherLayer {
     return [Math.max(-90, snap(s - my, false)), Math.max(-180, snap(w - mx, false)), Math.min(90, snap(n + my, true)), Math.min(180, snap(e + mx, true))]
   }
 
+  /** What is on screen, degrees (south, west, north, east); null when the globe's edge is in view or it crosses the date line. */
+  private viewRect(): [number, number, number, number] | null {
+    const r = this.viewer.camera.computeViewRectangle(this.viewer.scene.globe.ellipsoid)
+    if (!r || r.east <= r.west) return null
+    return [r.south, r.west, r.north, r.east].map((x) => Math.round(CesiumMath.toDegrees(x) * 1000) / 1000) as [number, number, number, number]
+  }
+
   // ---- Wind, as streaks ----
 
   /**
@@ -524,7 +536,7 @@ export class WeatherLayer {
       }
     }
     const camGen = this.camGen
-    const { seq, answer } = ask<{ u: Float32Array; v: Float32Array }>({ kind: 'wind', frame: f.id, levelM: s.levelM, lats, lons })
+    const { seq, answer } = ask<{ u: Float32Array; v: Float32Array }>({ kind: 'wind', frame: f.id, levelM: s.levelM, lats, lons, view: this.viewRect() })
     this.fieldAsk = seq
     void answer.then(({ u, v }) => {
       if (seq !== this.fieldAsk || camGen !== this.camGen || this.moving || !this.shown?.wind) return

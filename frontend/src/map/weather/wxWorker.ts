@@ -14,7 +14,7 @@ import { fieldById, scaled, windAt, type FieldId } from './wxFields'
 export type WxAsk =
   | { kind: 'frame'; seq: number; base: string; run: WeatherRun; timeMs: number; overlays: WeatherRun[]; names: string[]; previous: number | null; keep: number[] }
   | { kind: 'prefetch'; run: WeatherRun; timeMs: number; overlays: WeatherRun[]; names: string[] }
-  | { kind: 'picture'; seq: number; gen: number; frame: number; field: FieldId; levelM: number; box: [number, number, number, number]; res: number }
+  | { kind: 'picture'; seq: number; gen: number; frame: number; field: FieldId; levelM: number; box: [number, number, number, number]; res: number; view: [number, number, number, number] | null }
   | { kind: 'cancel'; gen: number }
   | {
       kind: 'prepare'
@@ -25,10 +25,10 @@ export type WxAsk =
       names: string[]
       field: FieldId
       levelM: number
-      pictures: { box: [number, number, number, number]; res: number }[]
+      pictures: { box: [number, number, number, number]; res: number; view: [number, number, number, number] | null }[]
     }
-  | { kind: 'wind'; seq: number; frame: number; levelM: number; lats: Float32Array; lons: Float32Array }
-  | { kind: 'probe'; seq: number; frame: number; field: FieldId | null; wind: boolean; levelM: number; lat: number; lon: number }
+  | { kind: 'wind'; seq: number; frame: number; levelM: number; lats: Float32Array; lons: Float32Array; view: [number, number, number, number] | null }
+  | { kind: 'probe'; seq: number; frame: number; field: FieldId | null; wind: boolean; levelM: number; lat: number; lon: number; view: [number, number, number, number] | null }
 
 /** What the page knows of a frame: its id, to ask about it, and what the strip says of it. */
 export interface FrameInfo {
@@ -71,7 +71,8 @@ let prepareGen = 0
 
 const specOf = (run: WeatherRun, timeMs: number, overlays: WeatherRun[], names: string[]) =>
   [run, ...overlays].map((r) => `${r.model}|${r.runMs}|${r.tiles.length}|${r.pending}`).join(';') + `|${timeMs}|${[...names].sort().join(',')}`
-const pictureKey = (spec: string, field: string, levelM: number, box: number[], res: number) => `${spec}|${field}|${levelM}|${box.join(',')}|${res}`
+const pictureKey = (spec: string, field: string, levelM: number, box: number[], res: number, view: number[] | null) =>
+  `${spec}|${field}|${levelM}|${box.join(',')}|${res}|${view ? view.join(',') : 'world'}`
 const keep = (k: string, p: Picture | null) => {
   prepared.delete(k)
   prepared.set(k, p)
@@ -115,7 +116,7 @@ self.onmessage = async (e: MessageEvent<WxAsk>) => {
       if (!def) return
       for (const timeMs of m.times) {
         const spec = specOf(m.run, timeMs, m.overlays, m.names)
-        const todo = m.pictures.filter((p) => !prepared.has(pictureKey(spec, m.field, m.levelM, p.box, p.res)))
+        const todo = m.pictures.filter((p) => !prepared.has(pictureKey(spec, m.field, m.levelM, p.box, p.res, p.view)))
         if (!todo.length) continue
         if (!alive()) return
         const f = await WxFrame.load(m.run, timeMs, m.overlays, null, new Set(m.names)).catch(() => null)
@@ -123,9 +124,10 @@ self.onmessage = async (e: MessageEvent<WxAsk>) => {
         if (!f) continue
         for (const p of todo) {
           const [s, w, n, east] = p.box
-          const pic = await picture(def, s, w, n, east, p.res, (lat, lon) => def.value(f, lat, lon, m.levelM), alive)
+          const r = f.reader(p.view)
+          const pic = await picture(def, s, w, n, east, p.res, (lat, lon) => def.value(r, lat, lon, m.levelM), alive)
           if (pic === undefined) return
-          keep(pictureKey(spec, m.field, m.levelM, p.box, p.res), pic)
+          keep(pictureKey(spec, m.field, m.levelM, p.box, p.res, p.view), pic)
         }
       }
       return
@@ -141,7 +143,7 @@ self.onmessage = async (e: MessageEvent<WxAsk>) => {
       const f = frames.get(m.frame)
       const def = fieldById(m.field)
       if (!f || !def) return reply({ seq: m.seq, picture: null })
-      const k = pictureKey(specs.get(m.frame) ?? '', m.field, m.levelM, m.box, m.res)
+      const k = pictureKey(specs.get(m.frame) ?? '', m.field, m.levelM, m.box, m.res, m.view)
       const ready = prepared.get(k)
       if (ready !== undefined) {
         // Made ahead: a copy goes, the kept one stays for stepping back.
@@ -150,7 +152,8 @@ self.onmessage = async (e: MessageEvent<WxAsk>) => {
       }
       const [s, w, n, east] = m.box
       waitingOn++
-      const pic = await picture(def, s, w, n, east, m.res, (lat, lon) => def.value(f, lat, lon, m.levelM), () => m.gen >= current).finally(() => waitingOn--)
+      const r = f.reader(m.view)
+      const pic = await picture(def, s, w, n, east, m.res, (lat, lon) => def.value(r, lat, lon, m.levelM), () => m.gen >= current).finally(() => waitingOn--)
       if (pic === undefined) return reply({ seq: m.seq, cancelled: true })
       // Kept too, for stepping back to it.
       keep(k, pic ? { ...pic, data: pic.data.slice() } : null)
@@ -161,9 +164,10 @@ self.onmessage = async (e: MessageEvent<WxAsk>) => {
       const u = new Float32Array(m.lats.length).fill(NaN)
       const v = new Float32Array(m.lats.length).fill(NaN)
       if (f) {
+        const r = f.reader(m.view)
         for (let k = 0; k < m.lats.length; k++) {
           if (Number.isNaN(m.lats[k])) continue
-          const [a, b] = windAt(f, m.lats[k], m.lons[k], m.levelM)
+          const [a, b] = windAt(r, m.lats[k], m.lons[k], m.levelM)
           u[k] = a
           v[k] = b
         }
@@ -174,12 +178,13 @@ self.onmessage = async (e: MessageEvent<WxAsk>) => {
       const f = frames.get(m.frame)
       if (!f) return reply({ seq: m.seq, answer: null })
       const def = fieldById(m.field)
-      const wind = m.wind ? windAt(f, m.lat, m.lon, m.levelM) : null
-      const value = def ? def.value(f, m.lat, m.lon, m.levelM) : NaN
+      const r = f.reader(m.view)
+      const wind = m.wind ? windAt(r, m.lat, m.lon, m.levelM) : null
+      const value = def ? def.value(r, m.lat, m.lon, m.levelM) : NaN
       // Where it comes from, for what is drawn from a regional grid or derived from the model.
       let source = f.model
-      if (def?.id === 'radar') source = f.sourceAt('dbz', m.lat, m.lon, 0)
-      else if (def?.derived) source = f.sourceAt(def.id === 'icing' ? 'ice' : 'edr', m.lat, m.lon, Math.max(m.levelM, 1))
+      if (def?.id === 'radar') source = r.sourceAt('dbz', m.lat, m.lon, 0)
+      else if (def?.derived) source = r.sourceAt(def.id === 'icing' ? 'ice' : 'edr', m.lat, m.lon, Math.max(m.levelM, 1))
       const answer: ProbeAnswer = { wind, value, source }
       return reply({ seq: m.seq, answer })
     }

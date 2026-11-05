@@ -100,7 +100,12 @@ fn name_of(m: &Message, levels: &[u16]) -> Option<(&'static str, Option<usize>, 
             _ => None,
         },
         101 => matches!(key, (0, 3, 1) | (0, 3, 0)).then_some(("pmsl", None, 0.01)),
-        10 => (key == (0, 6, 1)).then_some(("tcc", None, 1.0)),
+        10 => match key {
+            (0, 6, 1) => Some(("tcc", None, 1.0)),
+            // Composite reflectivity the model simulates (REFC): the forecast radar EFBs show past now.
+            (0, 16, 196) => Some(("dbz", None, 1.0)),
+            _ => None,
+        },
         214 => (key == (0, 6, 3)).then_some(("lcc", None, 1.0)),
         224 => (key == (0, 6, 4)).then_some(("mcc", None, 1.0)),
         234 => (key == (0, 6, 5)).then_some(("hcc", None, 1.0)),
@@ -134,9 +139,9 @@ pub fn map_gfs(messages: Vec<Message>, levels: &[u16], grid: Grid) -> Vec<Layer>
 fn gfs_query(levels: &[u16], overview: bool) -> String {
     let vars: &[&str] = if overview {
         // What the world grid keeps, and what its icing, turbulence and thunderstorm risk are worked out from.
-        &["UGRD", "VGRD", "HGT", "TMP", "RH", "VVEL", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "TCDC", "PRATE", "CAPE"]
+        &["UGRD", "VGRD", "HGT", "TMP", "RH", "VVEL", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "TCDC", "PRATE", "CAPE", "REFC"]
     } else {
-        &["UGRD", "VGRD", "TMP", "RH", "HGT", "VVEL", "TCDC", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "CAPE", "PRATE", "PRMSL"]
+        &["UGRD", "VGRD", "TMP", "RH", "HGT", "VVEL", "TCDC", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "CAPE", "PRATE", "PRMSL", "REFC"]
     };
     let mut q = String::new();
     for v in vars {

@@ -163,6 +163,28 @@ function refsAt(run: WeatherRun, h: number): WeatherTileRef[] {
   return out
 }
 
+/** A regional grid read over the model: a hazard grid (DAFS) or an observation (radar). */
+interface Overlay {
+  frame: WxFrame
+  fields: Set<string>
+  observed: boolean
+}
+
+/** A box of the globe, degrees: south, west, north, east. */
+export type Box4 = [number, number, number, number]
+
+/**
+ * What the map reads a frame through: one grid per field over the whole view. A finer grid that covers only part
+ * of the view (the squares round the assets, a regional hazard grid) is left out of it, as the weather apps draw one
+ * model's resolution at a time: two grids side by side disagree, most of all in what is worked out from them (EDR,
+ * icing), and where one ends and the other begins the map showed a straight line however they were blended.
+ */
+export interface WxReader {
+  value(name: string, lat: number, lon: number, altM: number): number
+  /** The model a field's value at a point comes from: a regional grid's where it holds one, else this one's. */
+  sourceAt(name: string, lat: number, lon: number, altM: number): string
+}
+
 const hourOf = (run: WeatherRun, timeMs: number) => (isObservation(run) ? 0 : (timeMs - run.runMs) / 3_600_000)
 
 /** The weather of one model at one time, ready to read. */
@@ -187,7 +209,12 @@ export class WxFrame {
    * Regional hazard grids read first for the fields they carry, where they hold a value (DAFS's GTG and IFI over
    * the US): the model's own derived icing and turbulence only where they don't reach.
    */
-  private overlays: { frame: WxFrame; fields: Set<string> }[] = []
+  private overlays: Overlay[] = []
+  /**
+   * Fields an observation is drawn for at this time (radar near now): only what was observed, never the model's
+   * forecast of it beside. Past the observation's hour, the model's forecast radar is drawn instead, as the EFBs do.
+   */
+  private observedOnly = new Set<string>()
 
   private constructor(model: string, runMs: number, timeMs: number, fine: Square[], world: Square[]) {
     this.model = model
@@ -222,10 +249,20 @@ export class WxFrame {
     }
   }
 
-  /** The model a field's value at a point comes from: a regional grid's where it holds one, else this one's. */
-  sourceAt(name: string, lat: number, lon: number, altM: number): string {
-    for (const o of this.overlays) if (o.fields.has(name) && !Number.isNaN(o.frame.value(name, lat, lon, altM))) return o.frame.model
-    return this.model
+  /**
+   * The frame as the map reads it over `view`: the fine grid only if it covers all of the view, each hazard grid
+   * likewise; observations wherever they are. With no view (the world's picture), the world grid alone.
+   */
+  reader(view: Box4 | null): WxReader {
+    const fine = !!view && covered(this.fine, view)
+    const overlays = this.overlays.filter((o) => o.observed || (!!view && covered(o.frame.fine, view)))
+    return {
+      value: (name, lat, lon, altM) => this.read(name, lat, lon, altM, fine, overlays),
+      sourceAt: (name, lat, lon, altM) => {
+        for (const o of overlays) if (o.fields.has(name) && !Number.isNaN(o.frame.value(name, lat, lon, altM))) return o.frame.model
+        return this.model
+      },
+    }
   }
 
   /** Whether anything is held to draw. */
@@ -248,8 +285,11 @@ export class WxFrame {
       // A picture whose tiles didn't all come keeps the one before on screen, whole, rather than dropping out or
       // showing holes, until the next comes in whole.
       const had = frame ? null : previous?.overlays.find((o) => o.frame.model === overlays[k].model)
-      if (frame) base.overlays.push({ frame, fields: new Set(overlays[k].fields.filter((f) => f !== 'gh')) })
-      else if (had && Math.abs(timeMs - had.frame.runMs) <= OBSERVED_MS) base.overlays.push(had)
+      const observed = isObservation(overlays[k])
+      const kept = frame ? { frame, fields: new Set(overlays[k].fields.filter((f) => f !== 'gh')), observed } : had && Math.abs(timeMs - had.frame.runMs) <= OBSERVED_MS ? had : null
+      if (!kept) return
+      base.overlays.push(kept)
+      if (observed) for (const f of kept.fields) base.observedOnly.add(f)
     })
     return base
   }
@@ -317,12 +357,18 @@ export class WxFrame {
    * NaN where nothing held has it.
    */
   value(name: string, lat: number, lon: number, altM: number): number {
-    for (const o of this.overlays) {
+    return this.read(name, lat, lon, altM, true, this.overlays)
+  }
+
+  private read(name: string, lat: number, lon: number, altM: number, useFine: boolean, overlays: Overlay[]): number {
+    for (const o of overlays) {
       if (!o.fields.has(name)) continue
       const v = o.frame.value(name, lat, lon, altM)
       if (!Number.isNaN(v)) return v
     }
+    if (this.observedOnly.has(name)) return NaN
     const lon1 = wrap(lon)
+    if (!useFine) return this.worldValue(name, lat, lon1, altM)
     const s0 = Math.floor((lat + 90) / SQUARE) * SQUARE - 90
     const w0 = Math.floor((lon1 + 180) / SQUARE) * SQUARE - 180
     const sq = this.fine.get(key(s0, w0))
@@ -366,6 +412,17 @@ export class WxFrame {
  * resolutions blend into each other instead of meeting in a line.
  */
 const FEATHER = 2.5
+
+/** Whether every fine square a view touches is held. */
+function covered(fine: Map<number, unknown>, [s, w, n, e]: Box4): boolean {
+  if (!fine.size) return false
+  for (let lat0 = Math.floor((s + 90) / SQUARE) * SQUARE - 90; lat0 < n; lat0 += SQUARE) {
+    for (let lon0 = Math.floor((w + 180) / SQUARE) * SQUARE - 180; lon0 < e; lon0 += SQUARE) {
+      if (!fine.has(key(lat0, wrap(lon0)))) return false
+    }
+  }
+  return true
+}
 
 function covers(t: WxTile, lat: number, lon: number): boolean {
   const n = t.lat0 + (t.nlat - 1) * t.dlat

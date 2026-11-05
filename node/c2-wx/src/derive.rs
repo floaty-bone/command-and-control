@@ -115,6 +115,14 @@ pub fn edr_of_index(ti: f64) -> f64 {
     0.15 * (ti / 4.0).powf(0.745)
 }
 
+/// Ellrod's index read on a grid coarser than 0.25°, put on the 0.25° grid's scale: deformation differenced over a
+/// wider spacing is smoother, so the same jet reads weaker (on the 1° world grid, 0.74–0.78 of the 0.25° grid's at
+/// the 90th and 99th percentiles, measured over Europe on the same GFS run, 2026-11-05). Its thresholds are the
+/// 0.25° grid's, so without this the two grids disagreed where they met.
+fn coarse_grid_factor(dlat: f64) -> f64 {
+    (dlat / 0.25).max(1.0).powf(0.19)
+}
+
 /// Clear-air turbulence as EDR, from Ellrod's first index, TI1 = vertical wind shear × deformation: what
 /// ForeFlight's global layer is too (CAT from the model, no mountain wave). Over the US, GTG replaces it.
 fn turbulence(t: &mut Tile) {
@@ -126,6 +134,7 @@ fn turbulence(t: &mut Tile) {
         return;
     }
     let dy = EARTH_R * t.dlat.to_radians();
+    let grid = coarse_grid_factor(t.dlat);
     let mut out = vec![f32::NAN; t.len_of(true)];
     for s in 0..t.steps.len() {
         for l in 0..nlev {
@@ -147,7 +156,7 @@ fn turbulence(t: &mut Tile) {
                     let ddy = |f: &crate::Field| (g(f, l, i1, j) - g(f, l, i0, j)) / (dy * (i1 - i0) as f64);
                     let stretch = ddx(&u) - ddy(&v);
                     let shear = ddx(&v) + ddy(&u);
-                    let edr = edr_of_index(vws * stretch.hypot(shear) * 1e7);
+                    let edr = edr_of_index(grid * vws * stretch.hypot(shear) * 1e7);
                     out[t.index(true, s, l, i, j)] = edr as f32;
                 }
             }
@@ -226,6 +235,14 @@ mod tests {
         assert_eq!(icing_index(278.15, 98.0, 0.0), 0.0, "above freezing");
         assert_eq!(icing_index(243.15, 98.0, 0.0), 0.0, "−30 °C: ice crystals, not supercooled water");
         assert!(icing_index(256.15, 90.0, 0.0) < icing_index(256.15, 90.0, -1.0), "worse in rising air");
+    }
+
+    #[test]
+    fn a_coarser_grid_is_read_on_the_fine_grids_scale() {
+        assert_eq!(coarse_grid_factor(0.25), 1.0);
+        assert_eq!(coarse_grid_factor(0.1), 1.0, "finer grids as they are");
+        let world = coarse_grid_factor(1.0);
+        assert!((1.28..1.36).contains(&world), "{world}: the 1° grid's index read 0.74–0.78 of the 0.25° grid's");
     }
 
     #[test]
