@@ -879,9 +879,10 @@ scorecard update (`603e265`).
   `npm run dev` must be restarted to take this up: at 19:58 its gateway, an older build, refused every weather
   source file (`unknown field onboard`), so the live demo holds no weather. **Item 14 is done.**
 - **Satellite removed (2026-11-05).** At the user's request the Weather group's Satellite layer is gone: its five
-  source files (GOES-East, GOES-West, Meteosat MTG and IODC, Himawari) are deleted, so no node fetches or lists it.
-  The node's WMS imagery source shape (`shape = "tiles"`) and the browser's overlay for it stay, unused, for a
-  source that may want them later.
+  source files (GOES-East, GOES-West, Meteosat MTG and IODC, Himawari) are deleted, so no node fetches or lists it,
+  and then the code behind it: the node's WMS picture sources (`imagery.rs`, `shape = "tiles"`, `format = "wms"`),
+  `Source.imagery` and `SOURCE_SHAPE_TILES` on the wire (their numbers reserved) and the browser's overlay. The
+  base map's Terrain | Satellite toggle and H SAF's rain estimate are kept: they are not the weather's satellite.
 - **The Layers menu, organised (2026-11-05).** It was 932 px of rows and scrolled; now 558 px, with nothing
   dropped. Each group folds (its chevron beside its tick), remembered across reloads; folded it says how many of its
   layers are on. The map's own detail and Terrain start folded. What was said on every row is said once in the

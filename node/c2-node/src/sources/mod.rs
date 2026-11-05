@@ -8,7 +8,6 @@ pub mod adapters;
 pub mod aviation;
 pub mod file;
 pub mod http;
-pub mod imagery;
 pub mod lease;
 pub mod lightning;
 
@@ -118,9 +117,6 @@ pub async fn run(node: Arc<Node>, dir: &Path) {
         }
         let parsed = text.and_then(|t| SourceFile::parse(&t));
         match parsed {
-            Ok(f) if f.shape == Shape::Tiles => {
-                tokio::spawn(imagery::keep(node.clone(), f));
-            }
             Ok(f) if lightning::is_lightning(&f.format) => {
                 tokio::spawn(lightning::keep(node.clone(), f));
             }
@@ -452,7 +448,6 @@ async fn take(node: &Node, f: &SourceFile, status: &mut Status, items: Vec<Item>
             }
             status.live = now_live;
         }
-        Shape::Tiles => {}
         Shape::Reference => match store_snapshot(node, f, &items).await {
             Ok(parts) => status.parts = parts,
             Err(why) => {
@@ -613,7 +608,6 @@ fn source_of(f: &SourceFile, s: &Status) -> Source {
         shape: match f.shape {
             Shape::Live => SourceShape::Live,
             Shape::Reference => SourceShape::Reference,
-            Shape::Tiles => SourceShape::Tiles,
         } as i32,
         state: s.state as i32,
         error: s.error.clone(),

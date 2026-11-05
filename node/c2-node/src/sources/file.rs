@@ -8,15 +8,13 @@ use std::time::Duration;
 use serde::Deserialize;
 
 /// The formats an adapter reads.
-pub const FORMATS: &[&str] = &["geojson", "csv", "glm", "li-afa", "wms", "awc-isigmet", "awc-airsigmet", "awc-gairmet", "awc-aircraftreports", "awc-taf", "rdt"];
+pub const FORMATS: &[&str] = &["geojson", "csv", "glm", "li-afa", "awc-isigmet", "awc-airsigmet", "awc-gairmet", "awc-aircraftreports", "awc-taf", "rdt"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Shape {
     Live,
     Reference,
-    /// Pictures from a map service (WMS), for the operator's browser to draw (satellite): never fetched whole.
-    Tiles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -95,20 +93,13 @@ pub struct SourceFile {
     #[serde(default)]
     pub fields: Fields,
     pub layers: Vec<LayerFile>,
-    /// Where a regional source is fetched, degrees: south, west, north, east. Lightning only (its satellites see
-    /// half the globe; we keep our regions).
+    /// Where a regional source is fetched, degrees: south, west, north, east. Lightning only (it sees half the
+    /// globe; we keep our regions).
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
     /// Who holds it on board (WEATHER_PLAN.md step 3): "asset", "operator". Empty: operators, as they look.
     #[serde(default)]
     pub onboard: Vec<String>,
-    /// An imagery source's WMS layer and style, and what its pictures show ("infrared").
-    #[serde(default)]
-    pub wms_layer: Option<String>,
-    #[serde(default)]
-    pub wms_style: Option<String>,
-    #[serde(default)]
-    pub imagery: Option<String>,
 }
 
 fn default_every() -> String {
@@ -170,18 +161,6 @@ impl SourceFile {
         }
         if self.layers.is_empty() {
             return Err("no [[layers]]".into());
-        }
-        if (self.shape == Shape::Tiles) != (self.format == "wms") {
-            return Err("an imagery source is shape = \"tiles\", format = \"wms\"".into());
-        }
-        if self.shape == Shape::Tiles {
-            if self.wms_layer.as_deref().is_none_or(str::is_empty) || self.layers.len() != 1 {
-                return Err("an imagery source needs wms_layer and one layer".into());
-            }
-            match self.bounds {
-                Some([s, w, n, e]) if s < n && w < e => {}
-                _ => return Err("an imagery source needs bounds = [south, west, north, east]".into()),
-            }
         }
         if matches!(self.format.as_str(), "glm" | "li-afa") {
             if self.shape != Shape::Live || self.layers.len() != 1 {

@@ -286,7 +286,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                           >
                             <Check on={on} />
                             <span className="layers-menu__name">{name}</span>
-                            {usable.length > 0 && !first.imagery && <span className="layers-menu__count">{count.toLocaleString()}</span>}
+                            {usable.length > 0 && <span className="layers-menu__count">{count.toLocaleString()}</span>}
                             <span className="layers-menu__age" data-tone={broke || st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
                               {busy ? 'Loading' : broke ? 'Failed' : st === 'stale' ? age : note && st === 'unreachable' ? `${note}${age ? ` · ${age}` : ''}` : (note ?? age)}
                             </span>
