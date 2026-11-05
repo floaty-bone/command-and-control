@@ -57,9 +57,9 @@ import type { Disposition } from './data/disposition'
 import { useMapDisplay, useMapStyle } from './lib/useMapStyle'
 import { usePanelWidth } from './lib/usePanelWidth'
 import { useWeather, weatherOn } from './lib/useWeather'
-import { hazardRunsOf, runsOf, spanOf } from './map/weather/wxData'
+import { hazardRunsOf, isObservation, runsOf, spanOf } from './map/weather/wxData'
 import type { Box } from './map/weather/WeatherLayer'
-import { WeatherControls, WeatherTime } from './components/WeatherStrip'
+import { AltitudeScale, WeatherControls, WeatherTime } from './components/WeatherStrip'
 import { runName } from './data/sources'
 import { vehicleOf } from './vehicles'
 import './components/ui.css'
@@ -85,6 +85,11 @@ export default function App() {
   const wxOn = weatherOn(weather)
   const wxRuns = useMemo(() => runsOf(sources), [sources])
   const wxHazards = useMemo(() => hazardRunsOf(sources), [sources])
+  // When radar last observed, for the time scale and the legend: the newest picture of any network.
+  const wxObservedMs = useMemo(() => {
+    const radar = wxHazards.filter((r) => isObservation(r) && r.fields.includes('dbz'))
+    return radar.length ? Math.max(...radar.map((r) => r.runMs)) : null
+  }, [wxHazards])
   const wxRun = wxRuns.find((r) => r.model === weather.model) ?? wxRuns[0] ?? null
   // Now to the ten minutes, so the drawn weather is read again only that often while time runs.
   const wxNowMs = Math.floor((time * 1000) / 600_000) * 600_000
@@ -1262,12 +1267,17 @@ export default function App() {
         <ResizeHandle side="left" width={left.width} onChange={left.setWidth} onToggle={left.toggle} />
         <ResizeHandle side="right" width={right.width} onChange={right.setWidth} onToggle={right.toggle} />
         {wxOn && (
+          <AltitudeScale settings={weather} onChange={setWeather} asset={wxAsset ? { altM: wxAsset.alt, name: wxAsset.callsign } : null} />
+        )}
+        {wxOn && (
           <WeatherTime
             nowMs={wxNowMs}
             span={wxSpan}
             settings={weather}
             onChange={setWeather}
             source={wxRun ? `${wxRun.model} ${runName(wxRun.runMs)}` : 'No weather held'}
+            model={wxRun?.model ?? ''}
+            observedMs={wxObservedMs}
           />
         )}
       </main>

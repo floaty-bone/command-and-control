@@ -553,7 +553,7 @@ function cubic(x: number): number {
 }
 
 /** How long an observation is shown either side of its time, ms. */
-const OBSERVED_MS = 60 * 60_000
+export const OBSERVED_MS = 60 * 60_000
 
 /** Whether a run is one observed picture (radar) rather than a forecast: its only hour is its own. */
 export const isObservation = (r: WeatherRun) => r.tiles.length > 0 && r.tiles.every((t) => t.firstHour === 0 && t.lastHour === 0) && !r.fields.includes('u')

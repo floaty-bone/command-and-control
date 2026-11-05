@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { fieldById, LEVELS, rampAt } from '../map/weather/wxFields'
+import { describe, fieldById, LEVELS, rampAt, usesLevel } from '../map/weather/wxFields'
+import { OBSERVED_MS } from '../map/weather/wxData'
 import type { WeatherSettings } from '../lib/useWeather'
 import './WeatherStrip.css'
 
@@ -22,7 +23,7 @@ interface ControlsProps {
 export function WeatherControls({ settings, onChange, asset }: ControlsProps) {
   return (
     <>
-      <AltitudeField value={settings.levelM} onChange={(m) => onChange({ levelM: m })} asset={asset} />
+      <AltitudeField value={settings.levelM} onChange={(m) => onChange({ levelM: m })} asset={asset} idle={idleReason(settings)} />
       <button
         className="btn btn--quiet wx-probe-toggle"
         aria-pressed={settings.probe}
@@ -34,6 +35,16 @@ export function WeatherControls({ settings, onChange, asset }: ControlsProps) {
       <span className="app__map-controls-divider" />
     </>
   )
+}
+
+/**
+ * Why the altitude changes nothing drawn, or null when it does: radar and the freezing level are the same at every
+ * height, so the altitude controls dim and say so rather than look as if they did something.
+ */
+function idleReason(s: WeatherSettings): string | null {
+  const def = fieldById(s.field)
+  if (s.wind || !def || usesLevel(def)) return null
+  return `${def.label} is the same at every altitude`
 }
 
 const MAX_LEVEL_M = 15_000
@@ -62,7 +73,7 @@ function parseLevel(text: string): number | null {
  * The weather's height, as a desktop combo box: type a height into the field and press Enter, or open the list of
  * presets from the chevron. ↑ ↓ step 100 m (Shift 10, Alt 500); Alt+↓ opens the list; Esc puts the field back.
  */
-function AltitudeField({ value, onChange, asset }: { value: number; onChange: (m: number) => void; asset: ControlsProps['asset'] }) {
+function AltitudeField({ value, onChange, asset, idle }: { value: number; onChange: (m: number) => void; asset: ControlsProps['asset']; idle: string | null }) {
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<string | null>(null)
@@ -142,7 +153,13 @@ function AltitudeField({ value, onChange, asset }: { value: number; onChange: (m
   }
 
   return (
-    <div ref={box} className="wx-alt" data-invalid={bad || undefined} title="Weather at altitude, above sea level: type a height (m, km, ft or FL) or pick one">
+    <div
+      ref={box}
+      className="wx-alt"
+      data-invalid={bad || undefined}
+      data-idle={idle ? true : undefined}
+      title={idle ?? 'Weather at altitude, above sea level: type a height (m, km, ft or FL) or pick one'}
+    >
       <span className="wx-alt__label" onClick={() => input.current?.focus()}>
         Alt
       </span>
@@ -184,6 +201,66 @@ function AltitudeField({ value, onChange, asset }: { value: number; onChange: (m
   )
 }
 
+/** The altitude scale's top: the highest level the models hold (200 hPa, about 11.8 km). */
+const SCALE_TOP_M = 12_000
+const SCALE_STEP_M = 100
+
+/**
+ * The weather's height as a vertical scale under the map strip, up on screen being up in the air: drag or click
+ * to choose a height (in 100 m steps), the shown height in the accent, the selected asset's as a short bright mark.
+ * ↑ ↓ step 100 m, Page Up / Down 1,000 m, Home the surface. The strip's field shows the exact value.
+ */
+export function AltitudeScale({ settings, onChange, asset }: ControlsProps) {
+  const scale = useRef<HTMLDivElement>(null)
+  const y = (m: number) => `${((1 - Math.min(SCALE_TOP_M, Math.max(0, m)) / SCALE_TOP_M) * 100).toFixed(3)}%`
+  const set = (m: number) => {
+    const v = Math.min(SCALE_TOP_M, Math.max(0, Math.round(m / SCALE_STEP_M) * SCALE_STEP_M))
+    if (v !== settings.levelM) onChange({ levelM: v })
+  }
+  const pick = (clientY: number) => {
+    const r = scale.current?.getBoundingClientRect()
+    if (r) set((1 - (clientY - r.top) / r.height) * SCALE_TOP_M)
+  }
+  const key = (e: React.KeyboardEvent) => {
+    const by = { ArrowUp: 100, ArrowDown: -100, PageUp: 1000, PageDown: -1000 }[e.key]
+    if (by) set(settings.levelM + by)
+    else if (e.key === 'Home') set(0)
+    else return
+    e.preventDefault()
+  }
+  const ticks: number[] = []
+  for (let m = 1000; m < SCALE_TOP_M; m += 1000) ticks.push(m)
+  return (
+    <div className="wx-alt-scale" data-idle={idleReason(settings) ? true : undefined} title={idleReason(settings) ?? `Weather altitude: ${levelText(settings.levelM)}`}>
+      <div
+        ref={scale}
+        className="wx-alt-scale__track"
+        role="slider"
+        tabIndex={0}
+        aria-label="Weather altitude"
+        aria-orientation="vertical"
+        aria-valuemin={0}
+        aria-valuemax={SCALE_TOP_M}
+        aria-valuenow={settings.levelM}
+        aria-valuetext={levelText(settings.levelM)}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          pick(e.clientY)
+        }}
+        onPointerMove={(e) => e.buttons === 1 && pick(e.clientY)}
+        onKeyDown={key}
+      >
+        {ticks.map((m) => (
+          <span key={m} className={m % 3000 ? 'wx-alt-scale__tick' : 'wx-alt-scale__tick wx-alt-scale__tick--major'} style={{ top: y(m) }} />
+        ))}
+        {asset && asset.altM > 0 && <span className="wx-alt-scale__asset" style={{ top: y(asset.altM) }} title={`${asset.name} · ${metres(Math.round(asset.altM))}`} />}
+        <span className="wx-alt-scale__fill" style={{ top: y(settings.levelM) }} />
+        <span className="wx-alt-scale__shown" style={{ top: y(settings.levelM) }} />
+      </div>
+    </div>
+  )
+}
+
 interface TimeProps {
   /** Now, ms. */
   nowMs: number
@@ -193,6 +270,10 @@ interface TimeProps {
   onChange: (change: Partial<WeatherSettings>) => void
   /** "GFS 06Z", what is drawn. */
   source: string
+  /** The model drawn: "GFS", "ECMWF". */
+  model: string
+  /** When the radar picture shown was observed, ms; null when none is held. */
+  observedMs: number | null
 }
 
 /**
@@ -201,7 +282,7 @@ interface TimeProps {
  * choose an hour; `[` and `]` step one, with Shift three, `Home` comes back to now. Only the weather moves in time:
  * the assets and tracks stay at now. The field's scale sits at its right end.
  */
-export function WeatherTime({ nowMs, span, settings, onChange, source }: TimeProps) {
+export function WeatherTime({ nowMs, span, settings, onChange, source, model, observedMs }: TimeProps) {
   const scale = useRef<HTMLDivElement>(null)
   const shownMs = nowMs + settings.offsetH * HOUR
   const def = fieldById(settings.field)
@@ -225,6 +306,10 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
   const shown = new Date(shownMs)
   const ahead = settings.offsetH === 0 ? 'now' : `${settings.offsetH > 0 ? '+' : '−'}${Math.abs(settings.offsetH)} h`
   const held = !span || (shownMs >= span[0] - HOUR / 2 && shownMs <= span[1])
+  // What is drawn, said plainly: the legend's name.
+  const what = def ? describe(def, settings.levelM, { model, timeMs: shownMs, observedMs }) : null
+  // Radar: the hours its picture is shown for, as a band on the scale; outside it, the model's forecast radar.
+  const observed = def?.id === 'radar' && observedMs !== null ? [Math.max(start, observedMs - OBSERVED_MS), Math.min(end, observedMs + OBSERVED_MS)] : null
   return (
     <div className="wx-time" role="group" aria-label="Weather time">
       <span className="wx-time__label" data-tone={held ? undefined : 'caution'}>
@@ -249,6 +334,9 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
         onPointerMove={(e) => e.buttons === 1 && pick(e.clientX)}
       >
         {span && <span className="wx-time__held" style={{ left: x(Math.max(span[0], start)), width: `calc(${x(span[1])} - ${x(Math.max(span[0], start))})` }} />}
+        {observed && observed[1] > observed[0] && (
+          <span className="wx-time__observed" style={{ left: x(observed[0]), width: `calc(${x(observed[1])} - ${x(observed[0])})` }} title="Radar observed: the picture shown within an hour of it; forecast radar beyond" />
+        )}
         {ticks.map(({ t, day }) => (
           <span key={t} className={day ? 'wx-time__tick wx-time__tick--day' : 'wx-time__tick'} style={{ left: x(t) }}>
             {day && <span className="wx-time__day">{day}</span>}
@@ -258,11 +346,9 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
         <span className="wx-time__shown" style={{ left: x(shownMs) }} />
       </div>
       {def && (
-        <div className="wx-legend" title={def.derived ? `${def.label}, derived from the model's fields` : def.label}>
-          <span className="wx-legend__name">
-            {def.label}
-            {def.derived ? ' · derived' : ''}
-          </span>
+        <div className="wx-legend" title={legendTitle(def.id, what!)}>
+          <span className="wx-legend__name">{what!.name}</span>
+          {what!.detail && <span className="wx-legend__detail">{what!.detail}</span>}
           {def.ramp && def.rampLegend && (
             <span className="wx-legend__ramp">
               <span className="wx-legend__bar" style={{ background: rampGradient(def, def.rampLegend) }} />
@@ -286,6 +372,23 @@ export function WeatherTime({ nowMs, span, settings, onChange, source }: TimePro
       )}
     </div>
   )
+}
+
+/** The legend's longer word on what is drawn, on hover. */
+function legendTitle(id: string, what: { name: string; detail: string }): string {
+  const more: Record<string, string> = {
+    'Cloud cover': 'The share of the sky covered by cloud at any height above each point, from fog to cirrus: not cloud on the ground. Choose a height to see cloud there.',
+    'from humidity': "This model gives no cloud on its levels: worked out from its humidity there, as GFS's own cloud would be.",
+    derived: "Worked out from the model's wind, temperature and humidity; regional forecasts (GTG, IFI) replace it where held.",
+    '2 m above ground': 'The air at 2 m above the ground, as a thermometer reads it.',
+    'height of 0 °C': 'The height of the 0 °C level, the same at every altitude chosen.',
+  }
+  if (id === 'radar') {
+    return what.detail.startsWith('observed')
+      ? 'What radar observed, shown within an hour of its picture: forecast radar beyond it on the time scale.'
+      : "The model's forecast radar (simulated reflectivity): observed radar is shown only near now."
+  }
+  return [what.name, more[what.name] ?? more[what.detail] ?? ''].filter(Boolean).join(' · ')
 }
 
 /** A heatmap's colours from the legend's first value to its last, at full strength so the bar reads on the strip. */

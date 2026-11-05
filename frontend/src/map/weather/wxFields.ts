@@ -315,3 +315,37 @@ export const LEVELS: { m: number; label: string }[] = [
   { m: 6096, label: 'FL200' },
   { m: 9144, label: 'FL300' },
 ]
+
+/** The models that give cloud on their levels; for the rest it is worked out from humidity (`c2_wx::derive`). */
+const LEVEL_CLOUD_MODELS = ['GFS']
+
+/** Whether a field changes with the height chosen: radar and the freezing level are the same at every altitude. */
+export const usesLevel = (def: FieldDef | undefined) => !!def && def.id !== 'radar' && def.id !== 'freezing'
+
+/**
+ * What is drawn, in the few words the legend names it by, so the height and time are never guessed at: cloud at
+ * the surface is the cover at any height, temperature there is the air's at 2 m, radar is what was observed only
+ * near its picture's time and the model's forecast radar beyond it.
+ */
+export function describe(def: FieldDef, levelM: number, at: { model: string; timeMs: number; observedMs: number | null }): { name: string; detail: string } {
+  const h = LEVELS.find((l) => l.m === levelM)?.label ?? `${levelM.toLocaleString('en-GB')} m`
+  const hhmm = (ms: number) => {
+    const d = new Date(ms)
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+  switch (def.id) {
+    case 'radar':
+      return at.observedMs !== null && Math.abs(at.timeMs - at.observedMs) <= 60 * 60_000
+        ? { name: 'Radar', detail: `observed ${hhmm(at.observedMs)}` }
+        : { name: 'Radar', detail: `forecast · ${at.model}` }
+    case 'clouds':
+      if (levelM <= 0) return { name: 'Cloud cover', detail: 'any height' }
+      return { name: `Clouds at ${h}`, detail: LEVEL_CLOUD_MODELS.includes(at.model) ? '' : 'from humidity' }
+    case 'temperature':
+      return levelM <= 0 ? { name: 'Temperature', detail: '2 m above ground' } : { name: `Temperature at ${h}`, detail: '' }
+    case 'freezing':
+      return { name: 'Freezing level', detail: 'height of 0 °C' }
+    default:
+      return { name: levelM <= 0 ? `${def.label} near the ground` : `${def.label} at ${h}`, detail: def.derived ? 'derived' : '' }
+  }
+}

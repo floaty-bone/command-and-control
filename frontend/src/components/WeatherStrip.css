@@ -94,6 +94,15 @@
   background: var(--accent);
 }
 
+/* Radar's observed hour either side of its picture: the held band lit, so the operator sees where observation
+   ends and the model's forecast radar begins. */
+.wx-time__observed {
+  position: absolute;
+  top: 8px;
+  height: 3px;
+  background: var(--text-tertiary);
+}
+
 /* The field's classes: its name, then a swatch and name for each class drawn. */
 .wx-legend {
   flex: none;
@@ -106,6 +115,10 @@
 }
 .wx-legend__name {
   color: var(--text-value);
+}
+/* What the name needs to be read right: "any height", "observed 15:35", "forecast · GFS". */
+.wx-legend__detail {
+  color: var(--text-tertiary);
 }
 /* A heatmap's scale: a 120px bar, its values spread evenly under it. */
 .wx-legend__ramp {
@@ -257,6 +270,17 @@
   color: var(--text-value);
   font-variant-numeric: tabular-nums;
 }
+.wx-probe__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* Where the wind blows toward, beside its numbers. */
+.wx-probe__arrow {
+  width: 9px;
+  height: 9px;
+  flex: none;
+}
 .wx-probe__value[data-tone='warning'] {
   color: var(--warning);
 }
@@ -278,4 +302,73 @@
 /* The probe switch: dim when off, lit in the accent when on. */
 .wx-probe-toggle[aria-pressed='true'] {
   color: var(--accent);
+}
+
+/* The altitude as a vertical scale under the map strip, at its right end: up on screen is up in the air. A 22px
+   column framed as the strip is; ticks every 1,000 m (longer every 3,000), the height shown as an accent bar with a
+   faint fill below it, the selected asset's height as a short bright mark. */
+.wx-alt-scale {
+  position: absolute;
+  top: calc(var(--s3) + 22px + 4px);
+  right: calc(var(--right) + var(--s3));
+  z-index: 3;
+  width: 22px;
+  height: 200px;
+  padding: 6px 0;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  box-sizing: border-box;
+  user-select: none;
+}
+.wx-alt-scale__track {
+  position: relative;
+  height: 100%;
+  cursor: ns-resize;
+  outline: none;
+  touch-action: none;
+}
+.wx-alt-scale__track:focus-visible {
+  box-shadow: inset 1px 0 0 var(--accent);
+}
+.wx-alt-scale__tick {
+  position: absolute;
+  right: 0;
+  width: 4px;
+  height: 1px;
+  background: var(--separator);
+}
+.wx-alt-scale__tick--major {
+  width: 8px;
+  background: var(--text-tertiary);
+}
+.wx-alt-scale__fill {
+  position: absolute;
+  left: 9px;
+  bottom: 0;
+  width: 2px;
+  background: var(--bg-control);
+}
+.wx-alt-scale__shown {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.wx-alt-scale__asset {
+  position: absolute;
+  left: 0;
+  width: 5px;
+  height: 1px;
+  background: var(--text);
+}
+
+/* The drawn layer is the same at every altitude (radar, the freezing level): the altitude controls stay usable but
+   dim, and their tooltip says why, so they don't look as if they changed what is drawn. */
+.wx-alt[data-idle],
+.wx-alt-scale[data-idle] {
+  opacity: 0.4;
 }
