@@ -174,10 +174,8 @@ interface Overlay {
 export type Box4 = [number, number, number, number]
 
 /**
- * What the map reads a frame through: one grid per field over the whole view. A finer grid that covers only part
- * of the view (the squares round the assets, a regional hazard grid) is left out of it, as the weather apps draw one
- * model's resolution at a time: two grids side by side disagree, most of all in what is worked out from them (EDR,
- * icing), and where one ends and the other begins the map showed a straight line however they were blended.
+ * What the map reads a frame through, for a view: a regional hazard grid (GTG, IFI) is read only where it covers
+ * the whole view, as where it ended beside the model's own estimate the map showed a straight line.
  */
 export interface WxReader {
   value(name: string, lat: number, lon: number, altM: number): number
@@ -250,11 +248,13 @@ export class WxFrame {
   }
 
   /**
-   * The frame as the map reads it over `view`: the fine grid only if it covers all of the view, each hazard grid
-   * likewise; observations wherever they are. With no view (the world's picture), the world grid alone.
+   * The frame as the map reads it over `view`: the fine grid where it is held, handing over to the world's at its
+   * edge; a regional hazard grid (DAFS) only if it covers all of the view, as its values can't be blended into the
+   * model's; observations wherever they are.
    */
   reader(view: Box4 | null): WxReader {
-    const fine = !!view && covered(this.fine, view)
+    // The fine grid hands over to the world's at its edge (`FEATHER`): on the same levels and scale, they agree.
+    const fine = true
     const overlays = this.overlays.filter((o) => o.observed || (!!view && covered(o.frame.fine, view)))
     return {
       value: (name, lat, lon, altM) => this.read(name, lat, lon, altM, fine, overlays),

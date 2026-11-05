@@ -543,6 +543,18 @@ async fn store_coarse(node: &Node, f: &WeatherFile, run_ms: i64, block: Vec<(u16
     }
 }
 
+/// A world grid made again in other blocks (as on other levels): an old block of a square goes once other tiles
+/// hold both its ends, not before, so the hours it held are never missing while the rest come in.
+fn drop_superseded(tiles: &mut Vec<WeatherTile>, lat0: f64, lon0: f64) {
+    let same = |t: &WeatherTile| t.overview && (t.lat0 - lat0).abs() < 1e-9 && (t.lon0 - lon0).abs() < 1e-9;
+    let spans: Vec<(u32, u32)> = tiles.iter().filter(|t| same(t)).map(|t| (t.first_hour, t.last_hour)).collect();
+    let by_other = |h: u32, own: (u32, u32)| spans.iter().any(|&(a, b)| (a, b) != own && a <= h && h <= b);
+    tiles.retain(|t| {
+        let own = (t.first_hour, t.last_hour);
+        !(same(t) && t.first_hour < t.last_hour && by_other(t.first_hour, own) && by_other(t.last_hour, own))
+    });
+}
+
 /// A tile with only some of its levels.
 fn only_levels(t: &Tile, keep: &[usize]) -> Tile {
     let mut out = Tile::new(&t.model, t.run_ms, (t.lat0, t.lon0), (t.dlat, t.dlon), (t.nlat, t.nlon), t.steps.clone(), keep.iter().map(|&l| t.levels[l]).collect());
@@ -572,13 +584,9 @@ async fn keep_tile(node: &Node, f: &WeatherFile, tile: Tile, (lat0, lon0, size):
     let bytes = tile.encode();
     match node.put_object(&bytes, TILE).await {
         Ok(id) => {
-            // The same square and hours fetched again replaces what was there; on the world grid, any block its hours
-            // overlap (a world grid made again in other blocks, as on other levels, never mixes with the old one).
-            let (a, b) = (u32::from(first), u32::from(last));
-            held.tiles.retain(|t| {
-                let same = t.overview == overview && (t.lat0 - lat0).abs() < 1e-9 && (t.lon0 - lon0).abs() < 1e-9;
-                !(same && (t.first_hour == a || (overview && t.first_hour <= b && t.last_hour >= a)))
-            });
+            // The same square and hours fetched again replaces what was there.
+            let same = |t: &WeatherTile| t.overview == overview && (t.lat0 - lat0).abs() < 1e-9 && (t.lon0 - lon0).abs() < 1e-9;
+            held.tiles.retain(|t| !(same(t) && t.first_hour == u32::from(first)));
             held.tiles.push(WeatherTile {
                 lat0,
                 lon0,
@@ -589,6 +597,9 @@ async fn keep_tile(node: &Node, f: &WeatherFile, tile: Tile, (lat0, lon0, size):
                 bytes: bytes.len() as u32,
                 overview,
             });
+            if overview {
+                drop_superseded(&mut held.tiles, lat0, lon0);
+            }
         }
         Err(why) => {
             tracing::warn!(source = f.id, lat0, lon0, first, why, "a weather tile wasn't kept");
@@ -881,6 +892,18 @@ mod tests {
                 assert!(n < crate::objects::MAX_OBJECT, "{n}");
             }
         }
+    }
+
+    #[test]
+    fn an_old_world_block_stays_until_new_tiles_hold_both_its_ends() {
+        let tile = |first: u32, last: u32| WeatherTile { lat0: 0.0, lon0: 0.0, size_deg: 90.0, first_hour: first, last_hour: last, object_id: format!("{first}-{last}"), bytes: 0, overview: true };
+        let mut tiles = vec![tile(6, 9), tile(12, 15), tile(9, 9)];
+        drop_superseded(&mut tiles, 0.0, 0.0);
+        assert_eq!(tiles.len(), 3, "hour 6 is held only by the old block");
+        tiles.push(tile(6, 6));
+        drop_superseded(&mut tiles, 0.0, 0.0);
+        let ids: Vec<&str> = tiles.iter().map(|t| t.object_id.as_str()).collect();
+        assert_eq!(ids, ["12-15", "9-9", "6-6"]);
     }
 
     #[test]
