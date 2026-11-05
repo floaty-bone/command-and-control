@@ -84,6 +84,29 @@ pub fn specs() -> Vec<ToolSpec> {
             }, "required": ["order"]}),
         },
         ToolSpec {
+            name: "weather_at",
+            description: "The weather the node holds at a place (a named thing, or lat and lon), by every model it holds: wind at the height and at the surface with its gust, temperature, cloud base, visibility, rain, icing, turbulence, thunderstorm risk, freezing level. Name an asset to read it at that asset's height and judge it against its wind and gust limits. `hours` ahead for later.",
+            schema: json!({"type": "object", "properties": {
+                "place": {"type": "string", "description": "A named asset, track, zone or point; or give lat and lon."},
+                "lat": {"type": "number"},
+                "lon": {"type": "number"},
+                "asset": {"type": "string", "description": "The asset that would fly there: its height and its limits."},
+                "alt_m": {"type": "number", "description": "Metres above sea level, if not the asset's own height."},
+                "hours": {"type": "number", "description": "Hours from now; 0 for now."}
+            }}),
+        },
+        ToolSpec {
+            name: "weather_along",
+            description: "The weather along the straight way from an asset to a place (a named thing, or lat and lon), at the asset's height and timed at its cruise: the worst wind and gust and where, the headwind, the time in this wind, icing and turbulence, judged against the asset's wind and gust limits. Check it before sending an asset somewhere.",
+            schema: json!({"type": "object", "properties": {
+                "asset": {"type": "string"},
+                "to": {"type": "string", "description": "A named asset, track, zone or point; or give lat and lon."},
+                "lat": {"type": "number"},
+                "lon": {"type": "number"},
+                "alt_m": {"type": "number", "description": "Metres above sea level, if not the asset's own height."}
+            }, "required": ["asset"]}),
+        },
+        ToolSpec {
             name: "distance",
             description: "How far apart two named things are, the bearing from the first, and for an asset how long it would take at cruise.",
             schema: json!({"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}}, "required": ["from", "to"]}),
@@ -102,6 +125,8 @@ pub async fn run(link: &Link, name: &str, input: &Value) -> Result<String, Strin
     let flag = |k: &str| input[k].as_bool().unwrap_or(false);
     match name {
         "who_can" => who_can(link, input).await,
+        "weather_at" => crate::weather::weather_at(link, input).await,
+        "weather_along" => crate::weather::weather_along(link, input).await,
         "trail" => {
             trail(
                 link,
@@ -222,6 +247,22 @@ pub fn step_text(name: &str, input: &Value) -> String {
             }
         }
         "distance" => format!("Measured {} to {}", s("from"), s("to")),
+        "weather_at" => {
+            let place = match (s("place"), input["lat"].as_f64(), input["lon"].as_f64()) {
+                (p, _, _) if !p.is_empty() => p,
+                (_, Some(lat), Some(lon)) => format!("{lat:.3}, {lon:.3}"),
+                _ => s("asset"),
+            };
+            format!("Read the weather at {place}")
+        }
+        "weather_along" => {
+            let to = match (s("to"), input["lat"].as_f64(), input["lon"].as_f64()) {
+                (t, _, _) if !t.is_empty() => t,
+                (_, Some(lat), Some(lon)) => format!("{lat:.3}, {lon:.3}"),
+                _ => "?".into(),
+            };
+            format!("Read the weather from {} to {to}", s("asset"))
+        }
         "trail" => format!("Read {}'s trail", s("name")),
         _ => name.to_string(),
     }

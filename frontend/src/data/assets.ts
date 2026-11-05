@@ -68,6 +68,8 @@ export interface Asset {
   rearmUntil?: number
   /** Cheap enough to send first where there is risk (`taskCatalog.expendable`). */
   expendable?: boolean
+  /** The most wind and gust it flies in, m/s, as its catalog says, tightened by an operator's override. */
+  weatherLimits?: { windMs: number; gustMs: number }
   /** Spent on a one-way attack: gone from the picture after its last report. */
   expended?: boolean
   /** Where Return to base takes it (`taskCatalog.home`), for one that says. */

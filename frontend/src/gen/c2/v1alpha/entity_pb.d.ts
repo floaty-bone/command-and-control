@@ -1632,6 +1632,15 @@ export declare type TaskCatalog = Message<"c2.v1alpha.TaskCatalog"> & {
    * @generated from field: bool expendable = 5;
    */
   expendable: boolean;
+
+  /**
+   * The most wind and gust it flies in (WEATHER_PLAN.md step 6): what its weather is judged against. An operator
+   * may tighten them for the day by overriding `task_catalog.weather_limits`; an override never loosens them, and
+   * one of zeros takes the tightening off.
+   *
+   * @generated from field: c2.v1alpha.WeatherLimits weather_limits = 6;
+   */
+  weatherLimits?: WeatherLimits | undefined;
 };
 
 /**
@@ -1639,6 +1648,29 @@ export declare type TaskCatalog = Message<"c2.v1alpha.TaskCatalog"> & {
  * Use `create(TaskCatalogSchema)` to create a new message.
  */
 export declare const TaskCatalogSchema: GenMessage<TaskCatalog>;
+
+/**
+ * @generated from message c2.v1alpha.WeatherLimits
+ */
+export declare type WeatherLimits = Message<"c2.v1alpha.WeatherLimits"> & {
+  /**
+   * Metres a second; 0 where it isn't said.
+   *
+   * @generated from field: double wind_mps = 1;
+   */
+  windMps: number;
+
+  /**
+   * @generated from field: double gust_mps = 2;
+   */
+  gustMps: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherLimits.
+ * Use `create(WeatherLimitsSchema)` to create a new message.
+ */
+export declare const WeatherLimitsSchema: GenMessage<WeatherLimits>;
 
 /**
  * Something wrong with the machine itself, fused to one short line, warnings first. A healthy asset has none.

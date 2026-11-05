@@ -105,7 +105,8 @@ import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
 import { ZoneLineMaterialProperty } from '../map/zoneLine'
 import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
-import { ALERT_COLOR, DISPOSITION_COLOR, OBJECTIVE_COLOR as OBJECTIVE_CSS, OFFLINE_COLOR } from '../lib/tokens'
+import { ALERT_COLOR, COLORS, DISPOSITION_COLOR, OBJECTIVE_COLOR as OBJECTIVE_CSS, OFFLINE_COLOR } from '../lib/tokens'
+import { soundingAt, soundingId } from '../data/sounding'
 import './MapView.css'
 
 export interface MapHandle {
@@ -354,7 +355,7 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn })
+  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn, weatherOn: !!weather })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -363,7 +364,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; shownBearing: string | null; previews: Props['previews'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn }
+    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn, weatherOn: !!weather }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.shownBearing === shownBearing && was.previews === previews) return
     synced.current = { assets, tasks, tracks, zones, selectedId, shownBearing, previews }
@@ -808,6 +809,24 @@ export default function MapView({
         if (selected && p.uncertainty) add(`poierr:${p.id}`, onScreen(p.lat, p.lon, height, outlineOf(p.uncertainty)), DISPOSITION_COLOR.unknown, 0.6 * opacity, false)
         if (selected) tags.push({ key: p.id, x, y, label: p.name, color: DISPOSITION_COLOR.unknown })
         projected.push({ id: p.id, x, y })
+      }
+      // The point whose sounding is shown: a small ring with a dot, in the text's colour, as a fix is drawn.
+      const sounding = soundingAt(selectedId)
+      if (sounding) {
+        const centre = onScreen(sounding.lat, sounding.lon, groundAt(sounding.lat, sounding.lon) ?? 0, [{ north: 0, east: 0 }])
+        if (centre) {
+          const [x, y] = [centre[0], centre[1]]
+          const around = (r: number) => {
+            const pts = new Float32Array(48)
+            for (let i = 0; i < 24; i++) {
+              pts[i * 2] = x + r * Math.cos((i / 24) * 2 * Math.PI)
+              pts[i * 2 + 1] = y + r * Math.sin((i / 24) * 2 * Math.PI)
+            }
+            return pts
+          }
+          add('sounding', around(6), COLORS.text, 0.9, false)
+          add('soundingdot', around(1.5), COLORS.text, 0.9, false)
+        }
       }
       // A located signal: a small ring with a dot at its fix and a click target like a track's; its ellipse only
       // when selected.
@@ -1965,6 +1984,9 @@ export default function MapView({
           const c = Cartographic.fromCartesian(hit)
           const lat = CesiumMath.toDegrees(c.latitude)
           const lon = CesiumMath.toDegrees(c.longitude)
+          // With weather drawn, the ground under the pointer is what is asked about: its sounding
+          // (WEATHER_PLAN.md step 6). Zones stay a click away in their list.
+          if (live.current.weatherOn) return soundingId(lat, lon)
           const under = live.current.zones.filter((z) => contains(z, lat, lon))
           under.sort((a, b) => areaKm2(a) - areaKm2(b))
           best = under[0]?.id ?? null

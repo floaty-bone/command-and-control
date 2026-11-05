@@ -77,6 +77,27 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
         let off = from.source.as_ref().is_some_and(|s| s.onboard_off);
         to.source.get_or_insert_with(Default::default).onboard_off = off;
     }),
+    // An asset's weather limits tightened for the day (WEATHER_PLAN.md step 6): each the lower of its own and the
+    // override's, so an override never loosens them; one of zeros leaves its own.
+    ("task_catalog.weather_limits", |to, from| {
+        let set = from
+            .task_catalog
+            .as_ref()
+            .and_then(|c| c.weather_limits)
+            .unwrap_or_default();
+        let own = to
+            .task_catalog
+            .get_or_insert_with(Default::default)
+            .weather_limits
+            .get_or_insert_with(Default::default);
+        let tighter = |own: f64, set: f64| match (own > 0.0, set > 0.0) {
+            (_, false) => own,
+            (false, true) => set,
+            (true, true) => own.min(set),
+        };
+        own.wind_mps = tighter(own.wind_mps, set.wind_mps);
+        own.gust_mps = tighter(own.gust_mps, set.gust_mps);
+    }),
     ("mil_view.disposition", |to, from| {
         let disposition = from
             .mil_view
@@ -571,14 +592,16 @@ impl Store {
         }
         // The weather where it is: hazards and lightning this node holds (WEATHER_PLAN.md step 4).
         let heard = e.problems.as_ref().is_some_and(|p| {
-            !p.problems.iter().any(|x| x.id == "link" && x.level == crate::pb::ProblemLevel::Warning as i32)
+            !p.problems
+                .iter()
+                .any(|x| x.id == "link" && x.level == crate::pb::ProblemLevel::Warning as i32)
         });
         if heard {
-            let items = self
-                .published
-                .values()
-                .map(|(_, o)| o)
-                .filter(|o| o.feature.as_ref().is_some_and(|f| f.hazard.is_some() || f.kind == "flash"));
+            let items = self.published.values().map(|(_, o)| o).filter(|o| {
+                o.feature
+                    .as_ref()
+                    .is_some_and(|f| f.hazard.is_some() || f.kind == "flash")
+            });
             let wx = crate::problems::weather(&e, items, now_ms());
             if let Some(p) = e.problems.as_mut() {
                 p.problems.extend(wx);
@@ -814,6 +837,46 @@ mod tests {
             seen.overrides.unwrap().overrides[0].field_path,
             "mil_view.disposition"
         );
+    }
+
+    #[test]
+    fn weather_limits_are_only_tightened() {
+        use crate::pb::{TaskCatalog, WeatherLimits};
+        let limits = |wind_mps, gust_mps| TaskCatalog {
+            weather_limits: Some(WeatherLimits { wind_mps, gust_mps }),
+            ..Default::default()
+        };
+        let mut s = Store::new();
+        let mut asset = track("a1", 1, Disposition::Friendly);
+        asset.task_catalog = Some(limits(10.0, 14.0));
+        s.publish("sim", asset.clone(), at(1)).unwrap();
+        let set = |s: &mut Store, wind, gust| {
+            let by = Entity {
+                task_catalog: Some(limits(wind, gust)),
+                ..Default::default()
+            };
+            let e = s
+                .override_field("a1", "task_catalog.weather_limits", by, operator())
+                .unwrap()
+                .entity;
+            let l = e.task_catalog.unwrap().weather_limits.unwrap();
+            (l.wind_mps, l.gust_mps)
+        };
+        // Tighter for the day; the gust it set looser stays its own.
+        assert_eq!(set(&mut s, 6.0, 20.0), (6.0, 14.0));
+        // Through the asset's next publish.
+        asset.provenance.as_mut().unwrap().source_update_time = Some(at(2));
+        s.publish("sim", asset, at(2)).unwrap();
+        let l = s
+            .get("a1")
+            .unwrap()
+            .task_catalog
+            .unwrap()
+            .weather_limits
+            .unwrap();
+        assert_eq!((l.wind_mps, l.gust_mps), (6.0, 14.0));
+        // Zeros take it off.
+        assert_eq!(set(&mut s, 0.0, 0.0), (10.0, 14.0));
     }
 
     #[test]

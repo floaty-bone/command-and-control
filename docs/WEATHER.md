@@ -59,6 +59,31 @@ const reply = await client.query({
 for (const s of reply.weather) console.log(s.alongM, s.values.u, s.values.v, s.values.t)
 ```
 
+## Limits
+
+Each asset says the most wind and gust it flies in, in its catalog (`TaskCatalog.weather_limits`, m/s: the
+quadcopter 10 and 14, the helicopter 18 and 24, the ground robots 20 and 28, the delta wing 25 and 32). An operator
+tightens them for the day with the override `task_catalog.weather_limits`: each limit becomes the lower of the
+asset's own and the override's, so an override never loosens them, and one of zeros takes the tightening off.
+
+## The inspector and the agent
+
+With a weather layer drawn, a click on the map's ground selects that point: the inspector shows its **sounding**,
+from the surface to FL300 at the time the map shows, one line a level (wind, temperature, humidity, icing,
+turbulence or cloud), the levels under the ground left out, the last selected asset's level marked and a wind past
+its limit in the caution colour; the other model's line under a level where the two differ (5 kt, 30° or 2 °C).
+Under it, **Next 24 h** at the surface: wind and gust, cloud base and rain as sparklines, the asset's gust limit
+dashed and the map's time a hairline. All of it is `WeatherAt` on the operator's node; where nothing is held yet it
+says `No forecast here yet: fetching` and asks again every 10 s.
+
+The agent (`node/c2-agent/src/weather.rs`) has two looking tools on the same queries. `weather_at` is the weather at
+a place (a named thing, or lat and lon), at an asset's height and against its limits if one is named, now or hours
+ahead, by every model held. `weather_along` is the straight way from an asset to a place at its height, timed at
+its cruise: the worst wind and surface gust and where, the mean headwind, the time in that wind, icing and
+turbulence. Both end with the asset's limits and `Within them` or `OVER ITS LIMITS`; the prompt tells the agent to
+read `weather_along` before sending an asset, and not to send one past its limits. The qualification scenario
+`weather-hold` tightens BRAVO-2's limits to half the forecast over QUAL-AO and asks for the move.
+
 ## Hazards
 
 The briefing's hazards are live entities on every node that holds their sources (`TEMPLATE_FEATURE`, with

@@ -736,6 +736,17 @@ link is cut and the asset keeps checking from what it holds.
 > **2026-11-05:** the route profile moves to item 15 with the routes it profiles; this step keeps the sounding, the
 > meteogram, `weather_at` / `weather_along` for the agent and the **weather-hold** scenario. **through-the-wind**
 > goes with `plan_route` to item 15.
+>
+> **Built 2026-11-05.** As designed, with these choices made on the way. The sounding shows the time the map's time
+> bar is on, with a column header (Level · Wind kt · °C · RH) so the cells carry no units, the levels under the
+> ground left out, and the last selected asset's level marked; a wind past its limit is coloured on that level only
+> (and the surface gust past its gust limit), not on every level it would never fly. The meteogram is the surface:
+> wind with its gust, cloud base and rain. With weather drawn, a ground click selects its sounding before a zone
+> (zones stay a click away in their list). The limits came out of the browser onto the wire
+> (`TaskCatalog.weather_limits`), so the agent and the node read the same numbers, and an operator can tighten them
+> for the day (`task_catalog.weather_limits`), which is how `weather-hold` gets a gust past the limit from whatever
+> today's forecast is. The radar networks and surface-only grids answer `WeatherAt` too; the sounding and the agent's
+> tools keep the models that forecast the wind.
 
 **What the operator sees.**
 

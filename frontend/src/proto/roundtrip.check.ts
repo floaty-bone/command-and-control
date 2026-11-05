@@ -16,6 +16,7 @@ import { ClientMessageSchema } from '../gen/c2/v1alpha/api_pb'
 import * as C from './convert'
 import { assignTask, BASE, initialWorld, stepWorld, stopTask, type World } from '../data/tasks'
 import { movingRuntimeS } from '../data/assets'
+import { vehicleOf } from '../vehicles'
 import { INITIAL_ZONES } from '../data/zones'
 import { classify } from '../data/tracks'
 import { acknowledge } from '../data/alerts'
@@ -71,9 +72,14 @@ function check(w: World) {
   }
   // Cameras that stream, one live and one not.
   w = { ...w, assets: w.assets.map((a, i) => (i < 2 ? { ...a, video: { url: `http://media:8889/${a.callsign}/whep`, live: i === 0 } } : a)) }
-  // An asset comes back with what the wire always says of it: the home it returns to and how long it lasts at
-  // cruise, worked out from its type when it leaves them unsaid.
-  const said = w.assets.map((a) => ({ ...a, home: a.home ?? BASE, movingRuntimeS: a.movingRuntimeS ?? movingRuntimeS(a) }))
+  // An asset comes back with what the wire always says of it: the home it returns to, how long it lasts at
+  // cruise, worked out from its type when it leaves them unsaid, and its type's weather limits.
+  const said = w.assets.map((a) => ({
+    ...a,
+    home: a.home ?? BASE,
+    movingRuntimeS: a.movingRuntimeS ?? movingRuntimeS(a),
+    ...(a.source ? {} : { weatherLimits: { windMs: vehicleOf(a).weather.windMs, gustMs: vehicleOf(a).weather.gustMs } }),
+  }))
   round('asset', said, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
   round('track', w.tracks, (t) => C.trackToEntity(t, w.time), EntitySchema as never, C.entityToTrack, (t) => t.name)
   round('zone', w.zones, C.zoneToEntity, EntitySchema as never, C.entityToZone, (z) => z.name)

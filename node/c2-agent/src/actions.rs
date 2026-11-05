@@ -55,7 +55,7 @@ pub fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "give_order",
-            description: "Give an asset or a team an order. A team's order is split between its members by the node. Investigate needs a track or a point, search a zone; move_to and orbit a place (a name, or lat and lon). Optionally for later and for a while. Engage is never yours to give: say the operator must.",
+            description: "Give an asset or a team an order. A team's order is split between its members by the node. Investigate needs a track or a point, search a zone; move_to and orbit a place (a name, or lat and lon). Optionally for later and for a while. Before sending an asset somewhere, read weather_along to the place: past its wind or gust limit, don't give the order. Engage is never yours to give: say the operator must.",
             schema: json!({"type": "object", "properties": {
                 "to": s("The asset or team."),
                 "order": {"type": "string", "enum": ["move_to", "hold", "orbit", "investigate", "search", "return_to_base"]},

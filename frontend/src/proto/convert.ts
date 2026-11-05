@@ -354,6 +354,8 @@ export function assetToEntity(a: Asset): Entity {
           cruiseMps: vehicleOf(a).cruiseKnots * KNOT_MS,
           orbitRadiusM: orbitRadiusOf(a),
           expendable: !!a.expendable,
+          // The most wind and gust it flies in (WEATHER_PLAN.md step 6): what its weather is judged against.
+          weatherLimits: { windMps: vehicleOf(a).weather.windMs, gustMps: vehicleOf(a).weather.gustMs },
           // Every vehicle of the demo goes home to the one base.
           home: { latDeg: (a.home ?? BASE).lat, lonDeg: (a.home ?? BASE).lon },
         },
@@ -450,6 +452,7 @@ export function entityToAsset(e: Entity): Asset {
       : {}),
     ...(e.supplies?.rearmUntil ? { rearmUntil: fromTime(e.supplies.rearmUntil) } : {}),
     ...(e.taskCatalog?.expendable ? { expendable: true } : {}),
+    ...(e.taskCatalog?.weatherLimits?.windMps ? { weatherLimits: { windMs: e.taskCatalog.weatherLimits.windMps, gustMs: e.taskCatalog.weatherLimits.gustMps } } : {}),
     ...(e.taskCatalog?.home ? { home: { lat: e.taskCatalog.home.latDeg, lon: e.taskCatalog.home.lonDeg } } : {}),
     ...(e.powerState?.movingRuntimeS ? { movingRuntimeS: e.powerState.movingRuntimeS } : {}),
     ...identityOf(e),

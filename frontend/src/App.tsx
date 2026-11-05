@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import ContextMenu, { type MenuItem } from './components/ContextMenu'
 import DetailPanel from './components/DetailPanel'
+import SoundingDetail from './components/SoundingDetail'
+import { soundingAt } from './data/sounding'
 import HoverCard from './components/HoverCard'
 import IconRail, { RAIL_TABS, type RailTab } from './components/IconRail'
 import type { MapHandle, MapTrail } from './components/MapView'
@@ -106,9 +108,13 @@ export default function App() {
   // The node's own refusal of a request (role, validation), until the next selection.
   const [notice, setNotice] = useState<string | null>(null)
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
-  // The selected asset: its wind limit drawn in the warning colour, its height marked among the weather's levels.
-  const wxAsset = assets.find((a) => a.id === selectedId) ?? null
-  const wxLimit = wxAsset ? vehicleOf(wxAsset).weather.windMs : null
+  // The point whose sounding is shown, if one is selected (WEATHER_PLAN.md step 6), and what was selected before it.
+  const sounding = soundingAt(selectedId)
+  const [beforeSounding, setBeforeSounding] = useState<string | null>(null)
+  // The selected asset: its wind limit drawn in the warning colour, its height marked among the weather's levels;
+  // while a sounding is looked at, the asset selected before it.
+  const wxAsset = assets.find((a) => a.id === (sounding ? beforeSounding : selectedId)) ?? null
+  const wxLimit = wxAsset ? (wxAsset.weatherLimits?.windMs ?? vehicleOf(wxAsset).weather.windMs) : null
   const wxTimeMs = wxNowMs + weather.offsetH * 3_600_000
   const mapWeather = useMemo(
     () => (wxOn && wxRun ? { run: wxRun, hazards: wxHazards, timeMs: wxTimeMs, levelM: weather.levelM, field: weather.field, wind: weather.wind, probe: weather.probe, limitMs: wxLimit } : null),
@@ -153,6 +159,7 @@ export default function App() {
   }, [wxOn, wxSpan, wxNowMs, weather.offsetH, setWeather])
   const setSelectedId = useCallback((id: string | null) => {
     setNotice(null)
+    if (!soundingAt(id)) setBeforeSounding(id)
     setSelectedIdRaw(id)
   }, [])
   // Set while the operator is choosing an objective on the map: the asset being tasked and the
@@ -867,7 +874,9 @@ export default function App() {
     e.preventDefault()
     showMenu(target, e.clientX, e.clientY)
   }
-  const openMapMenu = (id: string | null, x: number, y: number, ground: GroundPoint | null) => {
+  const openMapMenu = (picked: string | null, x: number, y: number, ground: GroundPoint | null) => {
+    // A sounding is a place, not a thing: the ground's menu.
+    const id = soundingAt(picked) ? null : picked
     const type = assets.some((a) => a.id === id) ? 'asset' : tracks.some((t) => t.id === id) ? 'track' : 'zone'
     if (id) showMenu({ type, id }, x, y, ground)
     else if (ground) setMenu({ x, y, items: groundMenu(ground, menuActions) })
@@ -1206,6 +1215,20 @@ export default function App() {
               onSelect={select}
               onMakeTrack={() => trackFromSignal(selectedSignal)}
               onShowBearing={(assetId) => setBearingPointed(assetId ? { signalId: selectedSignal.id, assetId } : null)}
+            />
+          ) : sounding ? (
+            <SoundingDetail
+              lat={sounding.lat}
+              lon={sounding.lon}
+              client={client}
+              timeMs={wxTimeMs}
+              nowMs={wxNowMs}
+              model={weather.model}
+              asset={
+                wxAsset
+                  ? { name: wxAsset.callsign, altM: wxAsset.alt, windMs: wxAsset.weatherLimits?.windMs ?? vehicleOf(wxAsset).weather.windMs, gustMs: wxAsset.weatherLimits?.gustMs ?? vehicleOf(wxAsset).weather.gustMs }
+                  : null
+              }
             />
           ) : selectedTrack ? (
             <TrackDetail

@@ -15,6 +15,7 @@ mod prompt;
 mod still;
 mod tools;
 mod wait;
+mod weather;
 
 use std::sync::Arc;
 
