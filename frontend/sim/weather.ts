@@ -36,6 +36,9 @@ const GW2 = { id: 'gw-x', role: 'gateway' as const, port: 7219, zenoh: 7578, lat
 const STUB = 7217
 const FIX = '../node/c2-node/tests/fixtures/weather'
 const GFS = readFileSync(join(FIX, 'gfs-f006.grib2'))
+// The surface models over the US (WEATHER_PLAN.md step 4): HRRR's hour and RTMA's analysis, saved over Colorado.
+const HRRR = readFileSync(join(FIX, 'hrrr-f001.grib2'))
+const RTMA = readFileSync(join(FIX, 'rtma-anl.grib2'))
 const ECMWF_2T = readFileSync(join(FIX, 'ecmwf-2t-6h.grib2'))
 const ECMWF_R10 = readFileSync(join(FIX, 'ecmwf-r10-6h.grib2'))
 const ECMWF_FILE = Buffer.concat([ECMWF_R10, ECMWF_2T])
@@ -154,6 +157,36 @@ block = 6
 bounds = [20.0, -135.0, 55.0, -60.0]
 licence = "Public domain"
 attribution = "Stub NOMADS DAFS"`,
+  'wx-hrrr': `id = "wx-hrrr"
+name = "HRRR stub"
+group = "Weather"
+shape = "grid"
+format = "hrrr-filter"
+model = "HRRR"
+url = "http://127.0.0.1:${STUB}/hrrr"
+runs = [${[...Array(24).keys()].join(', ')}]
+available_after = "1h"
+steps = "0-2"
+levels = []
+step = 0.05
+bounds = [22.0, -134.0, 52.0, -61.0]
+licence = "Public domain"
+attribution = "Stub NOMADS HRRR"`,
+  'wx-rtma': `id = "wx-rtma"
+name = "RTMA stub"
+group = "Weather"
+shape = "grid"
+format = "rtma-filter"
+model = "RTMA"
+url = "http://127.0.0.1:${STUB}/rtma"
+runs = [${[...Array(24).keys()].join(', ')}]
+available_after = "1h"
+steps = "0"
+levels = []
+step = 0.05
+bounds = [20.0, -131.0, 53.0, -60.0]
+licence = "Public domain"
+attribution = "Stub NOMADS RTMA"`,
   'wx-wafs': `id = "wx-wafs"
 name = "WAFS"
 group = "Weather"
@@ -208,6 +241,13 @@ const stub = createServer((req, res) => {
   if (ter) {
     terrainAsked++
     return res.writeHead(200, { 'content-type': 'image/png' }).end(terrariumPng(+ter[2], +ter[3]))
+  }
+  if (url.pathname === '/hrrr' || url.pathname === '/rtma') {
+    const dir = url.searchParams.get('dir') ?? ''
+    const day = /\.(\d{8})/.exec(dir)?.[1] ?? ''
+    const hh = /\.t(\d{2})z/.exec(url.searchParams.get('file') ?? '')?.[1] ?? ''
+    if (runOf(day, hh) >= newest) return res.writeHead(404).end('<html>no such file</html>')
+    return res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(url.pathname === '/hrrr' ? HRRR : RTMA)
   }
   const dafs = /^\/dafs\/dafs\.(\d{8})\/dafs\.t(\d{2})z\.(gtg|ifi)\.3km\.conus\.f\d{3}\.grib2(\.idx)?$/.exec(url.pathname)
   if (dafs) {
@@ -338,6 +378,17 @@ try {
     check("a DAFS tile: EDR at FL300, icing at FL100, on 0.1° with each level's height", dt.model === 'DAFS' && near(dt.dlat, 0.1, 1e-6) && dt.nlat === 51 && dt.levels.join(',') === '100,300' && edr >= 0 && edr < 1 && [0, 0.6, 1, 2, 3].includes(ice) && near(wxAt(dt, 'gh', 0, 1, 25, 25), 9144, 0.5), `edr ${edr} ice ${ice} steps ${dt.steps.join(',')}`)
     check('DAFS carries only the hazards and their heights', dafs!.fields.slice().sort().join(',') === 'edr,gh,ice', dafs!.fields.join(','))
   }
+
+  // Step 4: the surface over the US. The same view over Colorado fetches HRRR's hours and RTMA's analysis there,
+  // on their own 0.05° lattice, surface fields only; WeatherAt answers from each.
+  const surfaceHeld = (id: string) => source(id)?.weather?.tiles.some((t) => t.lat0 === 35 && t.lon0 === -105) && source(id)!.weather!
+  const hrrr = await until('HRRR over the view', 120_000, () => surfaceHeld('wx-hrrr')).catch(() => source('wx-hrrr')?.weather)
+  const rtma = await until('RTMA over the view', 60_000, () => surfaceHeld('wx-rtma')).catch(() => source('wx-rtma')?.weather)
+  check('a view over the US fetches HRRR and RTMA there, surface fields only, no levels', !!hrrr && !!rtma && hrrr.levelsHpa.length === 0 && ['u10', 'gust', 't2', 'vis', 'dbz'].every((f) => hrrr.fields.includes(f)) && ['u10', 't2', 'vis', 'ceil', 'tcc'].every((f) => rtma.fields.includes(f)) && asked.some((u) => u.startsWith('/hrrr') && u.includes('subregion=')), `${hrrr?.fields.join(',')} / ${rtma?.fields.join(',')}`)
+  const den = { latDeg: 39.5, lonDeg: -104.5, altM: 0, timeMs: BigInt(Number(hrrr?.runTime?.seconds ?? 0) * 1000 + HOUR) }
+  const sfc = await client.query({ body: { case: 'weatherAt', value: { points: [den], model: 'HRRR' } } })
+  const t2 = sfc.weather[0]?.values.t2 ?? NaN
+  check("WeatherAt answers HRRR's surface at Denver", sfc.weather[0]?.why === '' && t2 > 230 && t2 < 320 && Number.isFinite(sfc.weather[0].values.u10), `t2 ${t2} ${sfc.weather[0]?.why}`)
 
   // Step 3: on board. GOLF-7's node holds the weather and terrain over its own reach, pinned.
   const onboard = (node: string) => held.get(`node-${node}`)?.heldData

@@ -51,6 +51,9 @@ export interface ProbeAnswer {
   value: number
   /** Which grid the field's value is from: a regional one's name, or the model's. */
   source: string
+  /** The surface where the pointer is (WEATHER_PLAN.md step 4): 10 m wind, gust, ceiling and visibility, and the
+   *  grid they are from (RTMA's analysis, HRRR, or the model). */
+  surface: { u: number; v: number; gust: number; ceilM: number; visM: number; source: string } | null
 }
 
 const frames = new Map<number, WxFrame>()
@@ -184,8 +187,13 @@ self.onmessage = async (e: MessageEvent<WxAsk>) => {
       // Where it comes from, for what is drawn from a regional grid or derived from the model.
       let source = f.model
       if (def?.id === 'radar') source = r.sourceAt('dbz', m.lat, m.lon, 0)
+      else if (def?.id === 'tops') source = Number.isNaN(r.value('etop', m.lat, m.lon, 0)) ? f.model : r.sourceAt('etop', m.lat, m.lon, 0)
       else if (def?.derived) source = r.sourceAt(def.id === 'icing' ? 'ice' : 'edr', m.lat, m.lon, Math.max(m.levelM, 1))
-      const answer: ProbeAnswer = { wind, value, source }
+      const u = r.value('u10', m.lat, m.lon, 0)
+      const surface = Number.isNaN(u)
+        ? null
+        : { u, v: r.value('v10', m.lat, m.lon, 0), gust: r.value('gust', m.lat, m.lon, 0), ceilM: r.value('ceil', m.lat, m.lon, 0), visM: r.value('vis', m.lat, m.lon, 0), source: r.sourceAt('u10', m.lat, m.lon, 0) }
+      const answer: ProbeAnswer = { wind, value, source, surface }
       return reply({ seq: m.seq, answer })
     }
   }

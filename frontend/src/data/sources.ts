@@ -23,7 +23,7 @@ export interface Source {
   id: string
   name: string
   group: string
-  shape: 'live' | 'reference' | 'grid'
+  shape: 'live' | 'reference' | 'grid' | 'tiles'
   /** As published; `stale` is worked out by the reader from when it last fetched. */
   state: SourceState
   error: string
@@ -47,6 +47,8 @@ export interface Source {
   fetcher: string
   /** A terrain source's squares: how many, how big, the spacing in degrees. */
   terrain?: { squares: number; bytes: number; spacingDeg: number }
+  /** An imagery source's map service (satellite): its WMS layer and style, and where it is drawn. */
+  imagery?: { layer: string; style: string; south: number; west: number; north: number; east: number; kind: string }
 }
 
 /** One model run as the gateway holds it, cut into tiles a node fetches for its reach. */

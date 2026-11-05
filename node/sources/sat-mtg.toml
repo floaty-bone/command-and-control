@@ -1,0 +1,20 @@
+# Meteosat Third Generation's infrared (FCI 10.5 µm, 1 km), every 10 minutes, from EUMETView: Europe, Africa and the Atlantic. For the operator to look at, drawn for the view by the browser; not held on board (WEATHER_PLAN.md
+# step 4). Neighbouring satellites meet at the edges of `bounds`.
+id = "sat-mtg"
+name = "Satellite, Meteosat MTG infrared (EUMETSAT)"
+group = "Weather"
+shape = "tiles"
+format = "wms"
+url = "https://view.eumetsat.int/geoserver/ows"
+wms_layer = "mtg_fd:ir105_hrfi"
+wms_style = "mtg_fd_ir105_hrfi_grayscale"
+imagery = "infrared"
+bounds = [-70.0, -45.0, 70.0, 45.0]
+every = "5m"
+licence = "EUMETSAT data policy (free use, credit EUMETSAT)"
+attribution = "EUMETSAT MTG-I FCI"
+
+[[layers]]
+id = "satellite"
+name = "Satellite"
+style = "area"

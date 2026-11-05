@@ -642,6 +642,28 @@ newest first; each cell a `TS` hazard from the surface to its cloud top (its pre
 moving as the product says (km/h), in force 45 minutes, its phase, coldest top and rain rate on its own lines.
 Measured live: 147 SIGMETs, 1 US SIGMET, 25 G-AIRMETs, 307 reports kept (39 hazards), 3,112 TAFs, 644 storm cells.
 
+*Built 2026-11-05 (the rest of the step).*
+- **The surface over the US:** HRRR (`wx-hrrr`, 3 km, hourly runs to +18 h) and RTMA's analysis (`wx-rtma`, 2.5 km,
+  hourly), two grid sources of surface fields only (no levels), cut to the boxes at NOMADS's filter like GFS, their
+  Lambert grids put on a 0.05° lattice by the mean of the points in each cell (`grib::decode_nearest`), held on
+  board like the global models, answered by `WeatherAt`. On the map they are read over the chosen model at the
+  surface, RTMA first near its hour, then HRRR where it covers the view; a model to pick is one with levels. The
+  probe adds a **Surface** line (`240° 12 G 19 kt · ceiling 1,800 ft · vis 8 km · RTMA`, the model elsewhere) and the
+  nearest **METAR** within 30 km (`GMMX 14 km · 140° 6 kt`). *Simplified:* METARs stand beside the model in the
+  readout rather than correcting its field; a correction belongs with item 15's surface checks at take-off and
+  landing.
+- **Tops:** MRMS's 18 dBZ echo tops over the US (`tops-mrms`, the radar path with `field = "etop"`, km read as
+  metres, every 2 minutes) and, everywhere, the model's cloud tops: GFS's pressures at the tops of its low, middle,
+  high and convective cloud, the highest as a height at the standard atmosphere (`ctop`, on the fine and world
+  grids). EUMETView gives Meteosat's cloud-top height only as a picture, not values, so it isn't used; its storm
+  cells' tops are. On the map **Tops** is a field, a heatmap in flight levels (quiet low down, lighter as it climbs),
+  the echo tops where observed, the model's elsewhere, the probe saying which.
+- **Satellite:** infrared from five geostationary satellites stitched by longitude (GOES-West, GOES-East, Meteosat
+  MTG, Meteosat IODC, Himawari), new `shape = "tiles"` sources (`format = "wms"`): NASA GIBS's and EUMETView's map
+  services. The node checks each answers and publishes it; nothing is held on board (looking only, not decision
+  data). The browser asks each for one picture of the view when the camera stops and draws it on the ground (so it
+  shows in the Terrain style too), cold tops white, lower cloud grey, the warm ground clear. One **Satellite** row.
+
 **What the operator sees.** The *Flight weather* group gains **TAF**, **SIGMETs**, **PIREPs** and **Storm cells**.
 A SIGMET is a hairline outline in the warning colour with `TS · FL250 · to 06:00`, drawn only while in force. A
 PIREP is a small tick at its place: `MOD TURB · FL120 · B738 · 40 min ago`. A storm cell is an outline with its

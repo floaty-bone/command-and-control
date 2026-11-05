@@ -17,7 +17,11 @@ stands by and takes over when the lease lapses, carrying on from the run already
 | GFS 0.25° | `wx-gfs.toml` | Public domain (NOAA) | assets, operators |
 | ECMWF IFS 0.25° | `wx-ecmwf.toml` | CC BY 4.0 (© ECMWF) | assets, operators |
 | Terrain heights, 3″ | `terrain.toml` | Mapzen / AWS Open Data (SRTM, GMTED, ETOPO1) | assets, operators |
+| HRRR 3 km (US, to +18 h) | `wx-hrrr.toml` | Public domain (NOAA) | assets, operators |
+| RTMA 2.5 km analysis (US) | `wx-rtma.toml` | Public domain (NOAA) | assets, operators |
 | METAR | `metar.toml` | Public domain (NOAA AWC) | assets, operators |
+| SIGMETs, US SIGMETs/AIRMETs, G-AIRMETs, PIREPs, TAFs | `sigmet`, `us-sigmet`, `g-airmet`, `pirep`, `taf` | Public domain (NOAA AWC) | assets, operators |
+| Storm cells (Meteosat RDT) | `storm-cells.toml` | EUMETSAT data policy | assets, operators |
 | Airfields | `ourairports.toml` | Public domain | assets, operators |
 
 An asset node holds, for each asset it publishes: a disk round where it is, round its home and round its live
@@ -41,7 +45,7 @@ epoch (0 for now); heights are metres above mean sea level.
 
 A `WeatherSample` carries `model`, `run_time` and `values` by field name (`u`, `v` m/s; `t` K; `rh`, `cc` %; `gh` m;
 `w` Pa/s; `ice` index; `edr` m²ᐟ³/s; and the surface fields `u10`, `v10`, `gust`, `t2`, `vis`, `ceil`, `cape`,
-`prate`, `pmsl`, `frz`, `ts`, `dbz`: the full list with units is `FIELDS` in `node/c2-wx/src/lib.rs`). Wind is the
+`prate`, `pmsl`, `frz`, `ts`, `dbz`, the cloud tops `ctop` and, over the US from MRMS, `etop`: the full list with units is `FIELDS` in `node/c2-wx/src/lib.rs`). Wind is the
 direction the air moves to (u east, v north). Where nothing answers, `values` is empty and `why` says
 `No forecast` (past the last hour held or before the run: never the last hour stretched) or `Not held`. A
 `TerrainSample` carries `elevation_m` and `held`; sea reads 0.
@@ -54,6 +58,13 @@ const reply = await client.query({
 })
 for (const s of reply.weather) console.log(s.alongM, s.values.u, s.values.v, s.values.t)
 ```
+
+## Hazards
+
+The briefing's hazards are live entities on every node that holds their sources (`TEMPLATE_FEATURE`, with
+`feature.hazard`, a `WxHazard`): kind, severity, base and top in metres (flight levels at standard pressure), valid
+from and to, where it moves and how fast, and its ring. A planner subscribes to features and keeps those whose
+`hazard` is set; one drops out when its time is over or its source withdraws it.
 
 ## Reading tiles directly
 

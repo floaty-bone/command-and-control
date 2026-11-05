@@ -1,0 +1,23 @@
+# NOAA's HRRR over the US: the 3 km rapid-refresh model, a run every hour to 18 h, the surface ForeFlight and Garmin
+# Pilot read over the US (wind, gust, temperature, ceiling, visibility, cloud, forecast radar, rain, CAPE). Its 2D
+# fields only, cut to the boxes the picture needs at NOMADS's filter and put on a 0.05° lattice, the mean of its
+# points in each cell; read over GFS and ECMWF at the surface where it covers (WEATHER_PLAN.md step 4).
+# https://rapidrefresh.noaa.gov/hrrr/
+id = "wx-hrrr"
+name = "HRRR 3 km (NOAA)"
+group = "Weather"
+shape = "grid"
+format = "hrrr-filter"
+model = "HRRR"
+url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_hrrr_2d.pl"
+runs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+available_after = "80m"
+steps = "0-18"
+levels = []
+step = 0.05
+bounds = [22.0, -134.0, 52.0, -61.0]
+max_tiles = 24
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA NCEP HRRR"
+# Held on board by every asset node for its reach, and by operator nodes for all of theirs (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]

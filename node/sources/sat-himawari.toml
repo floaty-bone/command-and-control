@@ -1,0 +1,19 @@
+# Himawari's clean infrared window (10.4 µm), every 10 minutes, from NASA's GIBS: Asia and the western Pacific. For the operator to look at, drawn for the view by the browser; not held on board (WEATHER_PLAN.md
+# step 4). Neighbouring satellites meet at the edges of `bounds`.
+id = "sat-himawari"
+name = "Satellite, Himawari infrared (JMA, via NASA GIBS)"
+group = "Weather"
+shape = "tiles"
+format = "wms"
+url = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi"
+wms_layer = "Himawari_AHI_Band13_Clean_Infrared"
+imagery = "infrared"
+bounds = [-70.0, 80.0, 70.0, 180.0]
+every = "5m"
+licence = "Open (NASA EOSDIS; JMA data, credit JMA)"
+attribution = "NASA GIBS, JMA Himawari AHI band 13"
+
+[[layers]]
+id = "satellite"
+name = "Satellite"
+style = "area"

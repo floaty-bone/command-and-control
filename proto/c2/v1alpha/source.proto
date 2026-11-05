@@ -55,6 +55,23 @@ message Source {
   // A terrain source's squares (WEATHER_PLAN.md step 3), each an object of type application/x-c2-terrain: a c2-wx
   // tile of one field, `elev`, metres above mean sea level. Hours are unused. Unset for any other source.
   TerrainSet terrain = 22;
+  // An imagery source's service (WEATHER_PLAN.md step 4): pictures the operator's browser fetches for its view, for
+  // looking at only. Unset for any other shape.
+  Imagery imagery = 23;
+}
+
+// Pictures from a map service, for the operator to look at (satellite): not decision data, so not held on board.
+message Imagery {
+  // A WMS 1.3.0 service (`Source.url`) and the layer and style asked of it.
+  string wms_layer = 1;
+  string wms_style = 2;
+  // Where it is drawn, degrees: neighbouring sources (Meteosat, GOES, Himawari) meet at these edges.
+  double south = 3;
+  double west = 4;
+  double north = 5;
+  double east = 6;
+  // "infrared": cold cloud tops bright, the warm ground clear.
+  string kind = 7;
 }
 
 // Terrain heights cut into squares, made once (terrain doesn't change).
@@ -165,6 +182,8 @@ enum SourceShape {
   SOURCE_SHAPE_REFERENCE = 2;
   // A model's grids, cut and tiled at the gateway: the weather.
   SOURCE_SHAPE_GRID = 3;
+  // Pictures from a map service, drawn by the operator's browser for its view: satellite.
+  SOURCE_SHAPE_TILES = 4;
 }
 
 enum SourceState {

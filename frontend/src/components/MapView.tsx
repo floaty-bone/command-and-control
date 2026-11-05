@@ -58,10 +58,11 @@ import {
   Viewer,
 } from 'cesium'
 import { LayerOverlay } from '../map/LayerOverlay'
+import { SatelliteOverlay } from '../map/SatelliteOverlay'
 import { WeatherLayer, type Box, type WeatherShown } from '../map/weather/WeatherLayer'
 import type { FrameInfo } from '../map/weather/wxWorker'
 import './WeatherStrip.css'
-import type { LayerItem } from '../data/sources'
+import type { LayerItem, Source } from '../data/sources'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isActive as isAlertActive, worstLevel, type Alert, type AlertLevel } from '../data/alerts'
@@ -153,6 +154,10 @@ interface Props {
   display?: MapDisplay
   /** Every item of the outside layers the operator has ticked (DATA_SOURCES_PLAN.md); none by default. */
   layerItems?: LayerItem[]
+  /** Every airfield's latest report held, drawn or not: the weather probe's nearest METAR. */
+  stations?: LayerItem[]
+  /** The satellite sources ticked, drawn for the view (WEATHER_PLAN.md step 4). */
+  imagery?: Source[]
   /** The weather drawn (WEATHER_PLAN.md step 2), without where it goes among the imagery; null for none. */
   weather?: Omit<WeatherShown, 'ground'> | null
   /** The view to fetch weather over, as the camera stops while weather is drawn; empty when it no longer is. */
@@ -189,6 +194,7 @@ const TRAIL_LIFT_M = 8
 // Kept out of the literal: Cesium honours it on polylines, but its typings don't list it there.
 const NO_DEPTH_TEST = { disableDepthTestDistance: Number.POSITIVE_INFINITY }
 const NO_PREVIEWS: { preview: Preview; bright: boolean }[] = []
+const NO_SOURCES: Source[] = []
 const NO_ITEMS: LayerItem[] = []
 
 // High Atlas, around Imlil (south of Marrakech, Morocco).
@@ -313,6 +319,8 @@ export default function MapView({
   trail = null,
   previews = NO_PREVIEWS,
   layerItems = NO_ITEMS,
+  stations = NO_ITEMS,
+  imagery = NO_SOURCES,
   weather = null,
   onWeatherView,
   onWeatherFrame,
@@ -339,6 +347,7 @@ export default function MapView({
   const groundAtRef = useRef<GroundHeight | null>(null)
   /** The ticked outside layers' points. */
   const layerOverlayRef = useRef<LayerOverlay | null>(null)
+  const satelliteRef = useRef<SatelliteOverlay | null>(null)
   /** The zone being drawn, as the coordinate panel reads it; null when nothing is being drawn. */
   const [draft, setDraft] = useState<DraftState | null>(null)
   // While choosing an objective: the zone rule the point under the cursor would break, if any.
@@ -516,6 +525,7 @@ export default function MapView({
       outline: px(1),
     })
     layerOverlayRef.current = layerOverlay
+    satelliteRef.current = new SatelliteOverlay(viewer)
     weatherRef.current = new WeatherLayer(viewer, windRef.current!)
     // For the headless checks in development: the camera, to set a view.
     if (import.meta.env.DEV) Object.assign(window, { __viewer: viewer, __flyTo: (lon: number, lat: number, h: number) => viewer.camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, h), orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 } }) })
@@ -2070,6 +2080,8 @@ export default function MapView({
       overlay.dispose()
       layerOverlay.destroy()
       layerOverlayRef.current = null
+      satelliteRef.current?.destroy()
+      satelliteRef.current = null
       weatherRef.current?.destroy()
       weatherRef.current = null
       viewer.destroy()
@@ -2144,6 +2156,12 @@ export default function MapView({
     const ground = mapStyle === 'terrain' ? groundRef.current : null
     w.set(weather ? { ...weather, ground } : { run: null, timeMs: 0, levelM: 0, field: null, wind: false, probe: false, limitMs: null, ground: null })
   })
+  useEffect(() => {
+    weatherRef.current?.setStations(stations)
+  }, [stations])
+  useEffect(() => {
+    satelliteRef.current?.set(imagery)
+  }, [imagery])
   // The ticked outside layers, and which of their items is selected.
   useEffect(() => {
     layerOverlayRef.current?.set(layerItems, selectedId)

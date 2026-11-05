@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::sources::file::parse_every;
 
 /// The formats a grid source is read in.
-pub const FORMATS: &[&str] = &["gfs-filter", "ecmwf-open", "dafs", "mrms", "opera", "hsaf", "wafs-wifs"];
+pub const FORMATS: &[&str] = &["gfs-filter", "ecmwf-open", "dafs", "mrms", "opera", "hsaf", "wafs-wifs", "hrrr-filter", "rtma-filter"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +57,9 @@ pub struct WeatherFile {
     pub max_tiles: usize,
     #[serde(default)]
     pub key_env: String,
+    /// The one field an observation's tiles carry: `dbz` for radar (the default), `etop` for MRMS's echo tops.
+    #[serde(default)]
+    pub field: Option<String>,
     /// Who holds it on board (WEATHER_PLAN.md step 3): "asset", "operator". Empty: operators, as they look.
     #[serde(default)]
     pub onboard: Vec<String>,
@@ -79,6 +82,11 @@ impl WeatherFile {
         let f: WeatherFile = toml::from_str(text).map_err(|e| e.to_string().trim().to_string())?;
         f.check()?;
         Ok(f)
+    }
+
+    /// A model of the surface only (HRRR's 2D fields, RTMA's analysis): no pressure levels.
+    pub fn surface_only(&self) -> bool {
+        matches!(self.format.as_str(), "hrrr-filter" | "rtma-filter")
     }
 
     fn check(&self) -> Result<(), String> {
@@ -104,6 +112,10 @@ impl WeatherFile {
         if super::radar::is_radar(&self.format) {
             if self.bounds.is_none() || self.every().is_err() || !self.levels.is_empty() {
                 return Err("a radar source has bounds, every and no levels".into());
+            }
+        } else if self.surface_only() {
+            if !self.levels.is_empty() {
+                return Err("a surface model (HRRR, RTMA) has no levels".into());
             }
         } else if self.on_heights() {
             if self.levels.is_empty() || self.levels.windows(2).any(|w| w[1] <= w[0]) {

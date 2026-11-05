@@ -71,7 +71,7 @@ const ZONE_M: f64 = 20_000.0;
 const COARSE_LEVELS: &[u16] = &[1000, 925, 850, 700, 600, 500, 400, 300, 250, 200];
 const COARSE_FIELDS: &[&str] = &[
     "u", "v", "gh", "t", "cc", "ice", "edr", "u10", "v10", "gust", "t2", "vis", "ceil", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
-    "ts", "frz", "dbz",
+    "ts", "frz", "dbz", "ctop",
 ];
 /// What the derived fields are worked out from, fetched with the world grid but not kept in it.
 const COARSE_INPUTS: &[&str] = &["rh", "w"];
@@ -409,6 +409,15 @@ async fn fetch_hour(
     if f.format == "dafs" {
         if fine {
             fine_layers = dafs::hour(&f.url, run_ms, hour, &f.levels, boxes).await?;
+        }
+        return Ok((fine_layers, world_layers));
+    }
+    if f.surface_only() {
+        if fine {
+            for b in boxes {
+                fine_layers.extend(models::surface_hour(&models::surface_url(&f.format, &f.url, run_ms, hour, b), *b).await?);
+                tokio::time::sleep(models::SPACING).await;
+            }
         }
         return Ok((fine_layers, world_layers));
     }

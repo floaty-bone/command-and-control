@@ -159,6 +159,14 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
    * @generated from field: c2.v1alpha.TerrainSet terrain = 22;
    */
   terrain?: TerrainSet | undefined;
+
+  /**
+   * An imagery source's service (WEATHER_PLAN.md step 4): pictures the operator's browser fetches for its view, for
+   * looking at only. Unset for any other shape.
+   *
+   * @generated from field: c2.v1alpha.Imagery imagery = 23;
+   */
+  imagery?: Imagery | undefined;
 };
 
 /**
@@ -166,6 +174,60 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
  * Use `create(SourceSchema)` to create a new message.
  */
 export declare const SourceSchema: GenMessage<Source>;
+
+/**
+ * Pictures from a map service, for the operator to look at (satellite): not decision data, so not held on board.
+ *
+ * @generated from message c2.v1alpha.Imagery
+ */
+export declare type Imagery = Message<"c2.v1alpha.Imagery"> & {
+  /**
+   * A WMS 1.3.0 service (`Source.url`) and the layer and style asked of it.
+   *
+   * @generated from field: string wms_layer = 1;
+   */
+  wmsLayer: string;
+
+  /**
+   * @generated from field: string wms_style = 2;
+   */
+  wmsStyle: string;
+
+  /**
+   * Where it is drawn, degrees: neighbouring sources (Meteosat, GOES, Himawari) meet at these edges.
+   *
+   * @generated from field: double south = 3;
+   */
+  south: number;
+
+  /**
+   * @generated from field: double west = 4;
+   */
+  west: number;
+
+  /**
+   * @generated from field: double north = 5;
+   */
+  north: number;
+
+  /**
+   * @generated from field: double east = 6;
+   */
+  east: number;
+
+  /**
+   * "infrared": cold cloud tops bright, the warm ground clear.
+   *
+   * @generated from field: string kind = 7;
+   */
+  kind: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Imagery.
+ * Use `create(ImagerySchema)` to create a new message.
+ */
+export declare const ImagerySchema: GenMessage<Imagery>;
 
 /**
  * Terrain heights cut into squares, made once (terrain doesn't change).
@@ -812,6 +874,13 @@ export enum SourceShape {
    * @generated from enum value: SOURCE_SHAPE_GRID = 3;
    */
   GRID = 3,
+
+  /**
+   * Pictures from a map service, drawn by the operator's browser for its view: satellite.
+   *
+   * @generated from enum value: SOURCE_SHAPE_TILES = 4;
+   */
+  TILES = 4,
 }
 
 /**

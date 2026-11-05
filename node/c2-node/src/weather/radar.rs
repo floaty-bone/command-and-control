@@ -45,6 +45,11 @@ pub fn tiling(f: &WeatherFile) -> (f64, f64) {
     if f.format == "hsaf" { (HSAF_STEP, HSAF_SIZE) } else { (f.step, RADAR_SIZE) }
 }
 
+/// The field an observation's tiles carry: radar's reflectivity, or MRMS's echo tops (WEATHER_PLAN.md step 4).
+pub fn field_of(f: &WeatherFile) -> &str {
+    f.field.as_deref().unwrap_or("dbz")
+}
+
 pub fn is_radar(format: &str) -> bool {
     matches!(format, "mrms" | "opera" | "hsaf")
 }
@@ -296,7 +301,13 @@ async fn newest(f: &WeatherFile, held_ms: i64) -> Result<Option<(i64, Raster)>, 
                 return Ok(None);
             }
             let gz = get(&format!("{}/{name}", f.url)).await?;
-            let r = tokio::task::spawn_blocking(move || mrms_raster(&gz)).await.map_err(|e| e.to_string())??;
+            let mut r = tokio::task::spawn_blocking(move || mrms_raster(&gz)).await.map_err(|e| e.to_string())??;
+            // Echo tops come in kilometres above sea level; 0 where no echo reaches 18 dBZ.
+            if field_of(f) == "etop" {
+                for v in &mut r.values {
+                    *v *= 1000.0;
+                }
+            }
             Ok(Some((t, Raster::LatLon(r))))
         }
         "opera" => {
@@ -384,7 +395,7 @@ async fn keep_tile(node: &Node, f: &WeatherFile, t: i64, raster: &Arc<Raster>, g
     let r = raster.clone();
     let values = tokio::task::spawn_blocking(move || r.on(&g)).await.map_err(|e| e.to_string())?;
     let mut tile = Tile::new(&f.model, t, (g.lat0, g.lon0), (g.step, g.step), (g.nlat, g.nlon), vec![0], Vec::new());
-    tile.field_mut("dbz").values = values;
+    tile.field_mut(field_of(f)).values = values;
     let bytes = tokio::task::spawn_blocking(move || tile.encode()).await.map_err(|e| e.to_string())?;
     let id = node.put_object(&bytes, RADAR).await?;
     // Every tile is the picture itself, drawn as the world grid is, at any zoom.
@@ -417,7 +428,7 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
                 tracing::info!(source = f.id, tiles = tiles.len(), kb = tiles.iter().map(|t| t.bytes).sum::<u32>() / 1024, age_s = (Node::now_ms() - t) / 1000, "radar held");
                 held.run_ms = t;
                 held.tiles = tiles;
-                held.fields = ["dbz".to_string()].into();
+                held.fields = [field_of(&f).to_string()].into();
                 held.state = SourceState::Ok;
                 held.error.clear();
                 held.fetched_ms = Node::now_ms();

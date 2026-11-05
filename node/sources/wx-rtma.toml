@@ -1,0 +1,21 @@
+# NOAA's RTMA over the US: the hourly 2.5 km analysis of what the surface is now (wind, gust, temperature, dew point,
+# ceiling, visibility, cloud), observations and the model blended; what a launch or a landing is judged against there.
+# Cut to the boxes the picture needs at NOMADS's filter, on a 0.05° lattice; it wins over every model at the surface
+# near its hour (WEATHER_PLAN.md step 4). https://www.nco.ncep.noaa.gov/pmb/products/rtma/
+id = "wx-rtma"
+name = "RTMA 2.5 km analysis (NOAA)"
+group = "Weather"
+shape = "grid"
+format = "rtma-filter"
+model = "RTMA"
+url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_rtma2p5.pl"
+runs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+available_after = "40m"
+steps = "0"
+levels = []
+step = 0.05
+bounds = [20.0, -131.0, 53.0, -60.0]
+max_tiles = 24
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA NCEP RTMA"
+onboard = ["asset", "operator"]

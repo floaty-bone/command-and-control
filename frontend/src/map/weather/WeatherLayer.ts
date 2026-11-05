@@ -17,6 +17,14 @@ import { weatherMaterial } from './wxShader'
  * until the camera moves again. Nothing runs while nothing is ticked.
  */
 
+/** An airfield's latest report, as the probe names it. */
+interface Station {
+  name: string
+  lat: number
+  lon: number
+  wind: string
+}
+
 export interface WeatherShown {
   run: WeatherRun | null
   /** Regional hazard grids read over the model where they hold a value (DAFS over the US). */
@@ -107,6 +115,33 @@ export class WeatherLayer {
   private removers: (() => void)[] = []
   /** The readout at the pointer: what is ticked, at the point under it. */
   private probe: HTMLDivElement
+  /** The airfields' latest reports, for the probe's nearest one (WEATHER_PLAN.md step 4). */
+  private stations: Station[] = []
+
+  /** The METARs held, whether or not their layer is drawn. */
+  setStations(items: { name: string; coords: [number, number][]; tags: [string, string][] }[]) {
+    this.stations = items.flatMap((i) => {
+      const [lat, lon] = i.coords[0] ?? []
+      if (lat === undefined) return []
+      const tag = (k: string) => i.tags.find(([key]) => key === k)?.[1] ?? ''
+      const dir = tag('Wind °')
+      const kt = tag('Wind kt')
+      const gust = tag('Gust kt')
+      const wind = kt ? `${dir === 'VRB' || !dir ? 'VRB' : `${dir.padStart(3, '0')}°`} ${kt}${gust ? ` G ${gust}` : ''} kt` : ''
+      return [{ name: i.name, lat, lon, wind }]
+    })
+  }
+
+  /** The nearest airfield's report within 30 km: "GMMX 14 km · 140° 6 kt". */
+  private nearestStation(lat: number, lon: number): string | null {
+    let best: { d: number; s: Station } | null = null
+    const k = Math.cos((lat * Math.PI) / 180)
+    for (const s of this.stations) {
+      const d = Math.hypot(s.lat - lat, (s.lon - lon) * k) * 111.2
+      if (d <= 30 && (!best || d < best.d)) best = { d, s }
+    }
+    return best ? `${best.s.name} ${Math.round(best.d)} km${best.s.wind ? ` · ${best.s.wind}` : ''}` : null
+  }
   private pointer: { x: number; y: number; cx: number; cy: number } | null = null
   private probeFrame = 0
   /** The view the node is told to fetch weather over, as the camera stops. */
@@ -220,12 +255,28 @@ export class WeatherLayer {
         // Where it comes from, for what is forecast from a regional grid or derived from the model.
         const src = a.source
         if (def.id === 'radar') text += src === 'H SAF' ? ' · satellite estimate' : RADARS.includes(src) ? ` · ${src}` : ` · forecast, ${src}`
+        else if (def.id === 'tops') text += src === 'MRMS-ET' ? ' · echo top, MRMS' : ` · cloud top, ${src}`
         else if (def.derived) text += src === 'DAFS' ? ` · ${def.id === 'icing' ? 'IFI' : 'GTG'}` : ` · ${src}, derived`
         // At the surface the clouds layer is the total cover, cloud at any height above the point, not cloud on
         // the ground: said, as "OVC · Surface" read as overcast at ground level.
         rows.push([def.id === 'clouds' && s.levelM <= 0 ? 'Clouds, any height' : def.label, text, ''])
       }
     }
+    // The surface, as the flight bags give it: wind and gust in knots, ceiling in feet, visibility; from RTMA's
+    // analysis or HRRR over the US, the model elsewhere, and the nearest airfield's report within 30 km.
+    const sfc = a.surface
+    if (sfc && !Number.isNaN(sfc.v)) {
+      const kt = (ms: number) => Math.round(ms / 0.514444)
+      const from = Math.round(((Math.atan2(-sfc.u, -sfc.v) * 180) / Math.PI + 360) % 360)
+      const gust = !Number.isNaN(sfc.gust) && kt(sfc.gust) >= kt(Math.hypot(sfc.u, sfc.v)) + 5 ? ` G ${kt(sfc.gust)}` : ''
+      const parts = [`${String(from).padStart(3, '0')}° ${kt(Math.hypot(sfc.u, sfc.v))}${gust} kt`]
+      if (!Number.isNaN(sfc.ceilM) && sfc.ceilM < 6000) parts.push(`ceiling ${(Math.round(sfc.ceilM / 0.3048 / 100) * 100).toLocaleString()} ft`)
+      if (!Number.isNaN(sfc.visM)) parts.push(`vis ${sfc.visM >= 10_000 ? '10+' : (sfc.visM / 1000).toFixed(sfc.visM < 5000 ? 1 : 0)} km`)
+      parts.push(sfc.source)
+      rows.push(['Surface', parts.join(' · '), ''])
+    }
+    const metar = this.nearestStation(lat, lon)
+    if (metar) rows.push(['METAR', metar, ''])
     if (!rows.length) {
       el.hidden = true
       return

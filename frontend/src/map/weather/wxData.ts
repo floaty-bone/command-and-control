@@ -289,7 +289,9 @@ export class WxFrame {
       const kept = frame ? { frame, fields: new Set(overlays[k].fields.filter((f) => f !== 'gh')), observed } : had && Math.abs(timeMs - had.frame.runMs) <= OBSERVED_MS ? had : null
       if (!kept) return
       base.overlays.push(kept)
-      if (observed) for (const f of kept.fields) base.observedOnly.add(f)
+      // Radar alone is drawn only where observed; an analysis of the surface (RTMA) wins where it is, the model
+      // answering elsewhere.
+      if (observed) for (const f of kept.fields) if (f === 'dbz' || f === 'etop') base.observedOnly.add(f)
     })
     return base
   }
@@ -559,14 +561,18 @@ export const OBSERVED_MS = 60 * 60_000
 export const isObservation = (r: WeatherRun) => r.tiles.length > 0 && r.tiles.every((t) => t.firstHour === 0 && t.lastHour === 0) && !r.fields.includes('u')
 
 /** Which overlay is read first where several hold a value: a radar network before the satellite estimate. */
-const PRECEDENCE = ['DAFS', 'MRMS', 'OPERA', 'H SAF']
+const PRECEDENCE = ['DAFS', 'RTMA', 'HRRR', 'MRMS-ET', 'MRMS', 'OPERA', 'H SAF']
 const precedence = (model: string) => {
   const k = PRECEDENCE.indexOf(model)
   return k < 0 ? PRECEDENCE.length : k
 }
 
-/** Whether a run is a model's (wind and the rest) rather than a regional hazard grid's (DAFS: icing, turbulence). */
-const isModel = (r: WeatherRun) => r.fields.includes('u') || r.fields.includes('u10')
+/**
+ * Whether a run is a model's (wind and the rest, aloft) rather than a regional grid read over one: a hazard grid
+ * (DAFS), an observation (radar, echo tops), or a model of the surface only (HRRR, RTMA: no levels), which wins over
+ * the global models at the surface where it covers (WEATHER_PLAN.md step 4).
+ */
+const isModel = (r: WeatherRun) => (r.fields.includes('u') || r.fields.includes('u10')) && r.levels.length > 0
 
 /** The latest held run of each model, from the grid sources. */
 export function runsOf(sources: { weather?: WeatherRun }[]): WeatherRun[] {

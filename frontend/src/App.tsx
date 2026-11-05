@@ -77,8 +77,12 @@ const NO_SAMPLES: readonly Sample[] = []
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
   const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client, sources, features, held } = useNodePicture()
+  // Every airfield's latest report, for the weather probe's nearest METAR (WEATHER_PLAN.md step 4).
+  const stations = useMemo(() => features.filter((f) => f.layer === 'src-metar/metar'), [features])
   // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
   const layers = useLayers(sources, features)
+  // The satellites ticked (WEATHER_PLAN.md step 4): every imagery source whose layer is on.
+  const imagery = useMemo(() => sources.filter((s) => s.imagery && s.layers.some((l) => layers.ticked.has(l.key))), [sources, layers.ticked])
   // Weather (WEATHER_PLAN.md step 2): read through this node from the tiles the gateway makes, none drawn until
   // ticked. The model chosen if it is held, else the first held.
   const [weather, setWeather] = useWeather()
@@ -1004,6 +1008,8 @@ export default function App() {
             mapStyle={mapStyle}
             display={mapDisplay}
             layerItems={layers.items}
+            stations={stations}
+            imagery={imagery}
             weather={mapWeather}
             onWeatherView={weatherView}
           />

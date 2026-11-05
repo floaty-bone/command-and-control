@@ -9,7 +9,7 @@ import type { WxReader } from './wxData'
  * aren't drawn: radar, lightning and the surface readout answer those with what is observed.
  */
 
-export type FieldId = 'radar' | 'temperature' | 'clouds' | 'icing' | 'turbulence' | 'freezing'
+export type FieldId = 'radar' | 'tops' | 'temperature' | 'clouds' | 'icing' | 'turbulence' | 'freezing'
 
 /** RGBA, 0–255. */
 export type Rgba = [number, number, number, number]
@@ -86,6 +86,36 @@ export const FIELDS: FieldDef[] = [
     text: (v) => `${Math.round(v)} dBZ`,
     edge: 0,
     unit: 'dBZ',
+  },
+  {
+    id: 'tops',
+    needs: 'etop|ctop',
+    reads: ['etop', 'ctop'],
+    label: 'Tops',
+    // How high the weather reaches (WEATHER_PLAN.md step 4): the storms' echo tops where MRMS sees them (the US), the
+    // model's cloud tops elsewhere. A heatmap in flight levels, quiet low down and clearer as it climbs past where
+    // we fly, so towering cells stand out without the alert colours.
+    value: (f, lat, lon) => {
+      const e = f.value('etop', lat, lon, 0)
+      if (!Number.isNaN(e)) return e > 0 ? e : NaN
+      return f.value('ctop', lat, lon, 0)
+    },
+    scale: { lo: 0, hi: 15000 },
+    ramp: [
+      { at: 1500, rgba: [150, 160, 176, 0] },
+      { at: 3000, rgba: [150, 160, 176, 60] },
+      { at: 6000, rgba: [120, 150, 200, 95] },
+      { at: 9000, rgba: [120, 120, 210, 125] },
+      { at: 12000, rgba: [170, 110, 210, 150] },
+      { at: 15000, rgba: [230, 230, 240, 170] },
+    ],
+    rampLegend: [3000, 6000, 9000, 12000],
+    stops: [],
+    fills: [CLEAR],
+    names: [],
+    text: (v) => `FL${String(Math.round(v / 0.3048 / 100)).padStart(3, '0')}`,
+    edge: 0,
+    unit: 'm',
   },
   {
     id: 'temperature',

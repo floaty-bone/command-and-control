@@ -43,6 +43,14 @@ impl Grid {
     }
 
     /// Where a point of a model's grid falls in the box, if it does, to within a hundredth of a step.
+    /// The grid point nearest a point, if it is within half a step of the grid.
+    pub fn nearest(&self, lat: f64, lon: f64) -> Option<usize> {
+        let i = ((lat - self.lat0) / self.step).round();
+        let lon = self.lon0 + (lon - self.lon0).rem_euclid(360.0);
+        let j = ((lon - self.lon0) / self.step).round();
+        (i >= 0.0 && j >= 0.0 && (i as usize) < self.nlat && (j as usize) < self.nlon).then(|| i as usize * self.nlon + j as usize)
+    }
+
     pub fn index_of(&self, lat: f64, lon: f64) -> Option<usize> {
         let fi = (lat - self.lat0) / self.step;
         let mut dl = lon - self.lon0;
@@ -75,6 +83,17 @@ pub struct Message {
 /// Every field in `bytes` placed on `grid`. A message whose packing can't be read fails the whole answer, saying
 /// which template, so a model changing its packing is seen at once rather than as a missing field.
 pub fn decode(bytes: &[u8], grid: &Grid) -> Result<Vec<Message>, String> {
+    decode_on(bytes, grid, false)
+}
+
+/// The same for a grid that isn't ours (HRRR's and RTMA's Lambert, 3 and 2.5 km): each point goes to the nearest
+/// point of `grid`, and each takes the mean of those that land on it, so a lattice coarser than the grid reads its
+/// cells' average and none is left between points.
+pub fn decode_nearest(bytes: &[u8], grid: &Grid) -> Result<Vec<Message>, String> {
+    decode_on(bytes, grid, true)
+}
+
+fn decode_on(bytes: &[u8], grid: &Grid, nearest: bool) -> Result<Vec<Message>, String> {
     let grib = grib::from_bytes(bytes).map_err(|e| format!("not GRIB2: {e}"))?;
     let mut out = Vec::new();
     for (_, sub) in grib.iter() {
@@ -97,9 +116,28 @@ pub fn decode(bytes: &[u8], grid: &Grid) -> Result<Vec<Message>, String> {
             .dispatch()
             .map_err(|e| format!("packing 5.{repr} of {category}.{number}: {e}"))?;
         let mut placed = vec![f32::NAN; grid.len()];
-        for ((lat, lon), v) in latlons.zip(values) {
-            if let Some(k) = grid.index_of(lat as f64, lon as f64) {
-                placed[k] = v;
+        if nearest {
+            let mut sum = vec![0.0f64; grid.len()];
+            let mut count = vec![0u32; grid.len()];
+            for ((lat, lon), v) in latlons.zip(values) {
+                if !v.is_finite() {
+                    continue;
+                }
+                if let Some(k) = grid.nearest(lat as f64, lon as f64) {
+                    sum[k] += f64::from(v);
+                    count[k] += 1;
+                }
+            }
+            for ((p, s), &n) in placed.iter_mut().zip(&sum).zip(&count) {
+                if n > 0 {
+                    *p = (s / f64::from(n)) as f32;
+                }
+            }
+        } else {
+            for ((lat, lon), v) in latlons.zip(values) {
+                if let Some(k) = grid.index_of(lat as f64, lon as f64) {
+                    placed[k] = v;
+                }
             }
         }
         out.push(Message {
@@ -161,6 +199,19 @@ mod tests {
         assert!((at(31.0, -8.0) - 278.3478).abs() < 0.01);
         assert!((at(30.25, -7.5) - 283.0978).abs() < 0.01);
         assert!(t2.values.iter().all(|v| v.is_finite()));
+    }
+
+    /// What a GRIB2 file holds: `C2_GRIB_PROBE=<file> cargo test -p c2-node --lib grib_probe -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn grib_probe() {
+        let bytes = std::fs::read(std::env::var("C2_GRIB_PROBE").unwrap()).unwrap();
+        let g = grib::from_bytes(&bytes[..]).unwrap();
+        for (_, sub) in g.iter() {
+            let p = sub.prod_def();
+            let s = p.fixed_surfaces().map(|(a, _)| (a.surface_type, a.value()));
+            println!("{}.{}.{} surface {:?} template {} grid {}", sub.indicator().discipline, p.parameter_category().unwrap_or(0), p.parameter_number().unwrap_or(0), s, p.prod_tmpl_num(), sub.grid_def().grid_tmpl_num());
+        }
     }
 
     #[test]

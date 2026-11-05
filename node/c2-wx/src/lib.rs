@@ -65,6 +65,10 @@ pub const FIELDS: &[(&str, &str, bool, f32)] = &[
     ("ts", "index", false, 1.0),
     // Radar reflectivity, observed (MRMS, OPERA), estimated from a rain rate (H SAF) or simulated by a model (REFC).
     ("dbz", "dBZ", false, 0.5),
+    // Tops (WEATHER_PLAN.md step 4), metres above sea level: MRMS's echo tops (18 dBZ) observed over the US, and the
+    // model's cloud tops (the highest of its cloud layers' tops) everywhere.
+    ("etop", "m", false, 10.0),
+    ("ctop", "m", false, 10.0),
     // Terrain heights (WEATHER_PLAN.md step 3), metres above mean sea level: a terrain tile's only field.
     ("elev", "m", false, 1.0),
 ];

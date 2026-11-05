@@ -100,6 +100,8 @@ fn name_of(m: &Message, levels: &[u16]) -> Option<(&'static str, Option<usize>, 
             _ => None,
         },
         101 => matches!(key, (0, 3, 1) | (0, 3, 0)).then_some(("pmsl", None, 0.01)),
+        // RTMA's total cloud is over the atmosphere as one layer; its ceiling a height of its own.
+        200 => (key == (0, 6, 1)).then_some(("tcc", None, 1.0)),
         10 => match key {
             (0, 6, 1) => Some(("tcc", None, 1.0)),
             // Composite reflectivity the model simulates (REFC): the forecast radar EFBs show past now.
@@ -109,7 +111,7 @@ fn name_of(m: &Message, levels: &[u16]) -> Option<(&'static str, Option<usize>, 
         214 => (key == (0, 6, 3)).then_some(("lcc", None, 1.0)),
         224 => (key == (0, 6, 4)).then_some(("mcc", None, 1.0)),
         234 => (key == (0, 6, 5)).then_some(("hcc", None, 1.0)),
-        215 => (key == (0, 3, 5)).then_some(("ceil", None, 1.0)),
+        215 => matches!(key, (0, 3, 5) | (0, 6, 13)).then_some(("ceil", None, 1.0)),
         _ => None,
     }
 }
@@ -118,6 +120,18 @@ fn name_of(m: &Message, levels: &[u16]) -> Option<(&'static str, Option<usize>, 
 /// over the hours before (rain, cloud), the value at the hour is taken.
 pub fn map_gfs(messages: Vec<Message>, levels: &[u16], grid: Grid) -> Vec<Layer> {
     let mut out: Vec<(Layer, u16)> = Vec::new();
+    // Cloud tops (WEATHER_PLAN.md step 4): the pressure at the top of each cloud layer the model gives (low,
+    // middle, high, convective), the highest of them as a height at the standard atmosphere, where any is.
+    let tops: Vec<&Message> = messages.iter().filter(|m| (m.discipline, m.category, m.number) == (0, 3, 0) && matches!(m.surface, 213 | 223 | 233 | 243)).collect();
+    if !tops.is_empty() {
+        let values: Vec<f32> = (0..grid.len())
+            .map(|k| {
+                let p = tops.iter().map(|m| m.values[k]).filter(|v| v.is_finite() && *v > 1_000.0).fold(f32::INFINITY, f32::min);
+                if p.is_finite() { (44_330.8 * (1.0 - (f64::from(p) / 101_325.0).powf(0.190_263))) as f32 } else { f32::NAN }
+            })
+            .collect();
+        out.push((Layer { field: "ctop", level: None, grid, values }, 0));
+    }
     for m in messages {
         let Some((field, level, factor)) = name_of(&m, levels) else {
             continue;
@@ -139,9 +153,9 @@ pub fn map_gfs(messages: Vec<Message>, levels: &[u16], grid: Grid) -> Vec<Layer>
 fn gfs_query(levels: &[u16], overview: bool) -> String {
     let vars: &[&str] = if overview {
         // What the world grid keeps, and what its icing, turbulence and thunderstorm risk are worked out from.
-        &["UGRD", "VGRD", "HGT", "TMP", "RH", "VVEL", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "TCDC", "PRATE", "CAPE", "REFC"]
+        &["UGRD", "VGRD", "HGT", "TMP", "RH", "VVEL", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "TCDC", "PRATE", "CAPE", "REFC", "PRES"]
     } else {
-        &["UGRD", "VGRD", "TMP", "RH", "HGT", "VVEL", "TCDC", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "CAPE", "PRATE", "PRMSL", "REFC"]
+        &["UGRD", "VGRD", "TMP", "RH", "HGT", "VVEL", "TCDC", "GUST", "VIS", "LCDC", "MCDC", "HCDC", "CAPE", "PRATE", "PRMSL", "REFC", "PRES"]
     };
     let mut q = String::new();
     for v in vars {
@@ -160,6 +174,10 @@ fn gfs_query(levels: &[u16], overview: bool) -> String {
             "high_cloud_layer",
             "entire_atmosphere",
             "cloud_ceiling",
+            "low_cloud_top_level",
+            "middle_cloud_top_level",
+            "high_cloud_top_level",
+            "convective_cloud_top_level",
         ]
     } else {
         &[
@@ -172,6 +190,10 @@ fn gfs_query(levels: &[u16], overview: bool) -> String {
             "high_cloud_layer",
             "entire_atmosphere",
             "cloud_ceiling",
+            "low_cloud_top_level",
+            "middle_cloud_top_level",
+            "high_cloud_top_level",
+            "convective_cloud_top_level",
         ]
     };
     for s in surfaces {
@@ -198,6 +220,48 @@ pub fn gfs_url(base: &str, run_ms: i64, hour: u16, levels: &[u16], grid: Option<
         ));
     }
     url
+}
+
+/// The NOMADS filter's address for a surface model's hour over a box (WEATHER_PLAN.md step 4): HRRR's 2D fields
+/// (CONUS, 3 km, hourly runs to 18 h) or RTMA's analysis (CONUS, 2.5 km, every hour), the surface flight bags show
+/// over the US.
+pub fn surface_url(format: &str, base: &str, run_ms: i64, hour: u16, g: &Grid) -> String {
+    let (day, hh) = run_parts(run_ms);
+    let (dir, file, vars, levels): (String, String, &[&str], &[&str]) = if format == "rtma-filter" {
+        (
+            format!("%2Frtma2p5.{day}"),
+            format!("rtma2p5.t{hh}z.2dvaranl_ndfd.grb2_wexp"),
+            &["UGRD", "VGRD", "GUST", "TMP", "DPT", "VIS", "CEIL", "TCDC", "HGT"],
+            &["10_m_above_ground", "2_m_above_ground", "surface", "cloud_ceiling", "entire_atmosphere_(considered_as_a_single_layer)"],
+        )
+    } else {
+        (
+            format!("%2Fhrrr.{day}%2Fconus"),
+            format!("hrrr.t{hh}z.wrfsfcf{hour:02}.grib2"),
+            &["UGRD", "VGRD", "GUST", "TMP", "VIS", "HGT", "TCDC", "REFC", "PRATE", "CAPE"],
+            &["10_m_above_ground", "2_m_above_ground", "surface", "cloud_ceiling", "entire_atmosphere"],
+        )
+    };
+    let mut url = format!("{base}?dir={dir}&file={file}");
+    for v in vars {
+        url.push_str(&format!("&var_{v}=on"));
+    }
+    for l in levels {
+        url.push_str(&format!("&lev_{l}=on"));
+    }
+    url.push_str(&format!("&subregion=&toplat={}&leftlon={}&rightlon={}&bottomlat={}", g.north(), g.lon0, g.east(), g.lat0));
+    url
+}
+
+/// A surface model's hour over a box: its Lambert grid put on the box, each point the mean of the model's in it.
+pub async fn surface_hour(url: &str, grid: Grid) -> Result<Vec<Layer>, String> {
+    let body = get(url, None).await?;
+    if !body.starts_with(b"GRIB") {
+        let head = String::from_utf8_lossy(&body[..body.len().min(120)]).replace('\n', " ");
+        return Err(format!("NOMADS answered without GRIB: {}", head.trim()));
+    }
+    let messages = tokio::task::spawn_blocking(move || grib::decode_nearest(&body, &grid)).await.map_err(|e| e.to_string())??;
+    Ok(map_gfs(messages, &[], grid))
 }
 
 /// One GFS forecast hour over a box (or the world, for the 1° grid).
@@ -365,5 +429,58 @@ not json"#;
         assert_eq!(lines.len(), 4);
         let picked: Vec<_> = lines.iter().filter_map(|l| ecmwf_name(l, &[1000, 850])).collect();
         assert_eq!(picked, vec![("u", Some(1), 1.0), ("lcc", None, 100.0)]);
+    }
+}
+
+#[cfg(test)]
+mod surface_tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/tests/fixtures/weather/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn hrrr_and_rtma_lambert_grids_land_on_the_lattice_with_every_surface_field() {
+        // Saved over 39–40° N 105–104° W: Colorado's Front Range.
+        let grid = Grid::spanning(39.0, -105.0, 40.0, -104.0, 0.05);
+        for (name, want) in [("hrrr-f001.grib2", &["u10", "v10", "gust", "t2", "vis", "ceil", "tcc", "dbz", "prate", "cape", "orog"][..]), ("rtma-anl.grib2", &["u10", "v10", "gust", "t2", "vis", "ceil", "tcc", "orog"][..])] {
+            let layers = map_gfs(grib::decode_nearest(&fixture(name), &grid).unwrap(), &[], grid);
+            for f in want {
+                let l = layers.iter().find(|l| l.field == *f).unwrap_or_else(|| panic!("{name}: no {f}"));
+                // The box's edge points may fall outside the cut; the inside is filled.
+                let inside = (2..grid.nlat - 2).flat_map(|i| (2..grid.nlon - 2).map(move |j| i * grid.nlon + j));
+                // A clear sky has no ceiling: missing there, as the model leaves it.
+                if *f != "ceil" {
+                    assert!(inside.clone().all(|k| l.values[k].is_finite()), "{name}: {f} has holes");
+                }
+            }
+            let t2 = layers.iter().find(|l| l.field == "t2").unwrap();
+            let k = grid.index_of(39.5, -104.5).unwrap();
+            assert!((230.0..320.0).contains(&t2.values[k]), "{name}: t2 {}", t2.values[k]);
+            let orog = layers.iter().find(|l| l.field == "orog").unwrap();
+            assert!((1_500.0..2_500.0).contains(&orog.values[k]), "{name}: the ground at Denver {}", orog.values[k]);
+        }
+    }
+
+    #[test]
+    fn cloud_tops_are_the_highest_layers_top_as_a_height() {
+        let grid = Grid::spanning(0.0, 0.0, 0.0, 0.25, 0.25);
+        let top = |surface: u8, pa: f32| Message { discipline: 0, category: 3, number: 0, surface, surface_value: 0.0, template: 8, values: vec![pa, f32::NAN] };
+        let layers = map_gfs(vec![top(213, 85_000.0), top(233, 30_000.0), top(243, f32::NAN)], &[], grid);
+        let ctop = layers.iter().find(|l| l.field == "ctop").unwrap();
+        // 300 hPa is 9,164 m at the standard atmosphere; no cloud reported is none.
+        assert!((ctop.values[0] - 9_164.0).abs() < 5.0, "{}", ctop.values[0]);
+        assert!(ctop.values[1].is_nan());
+    }
+
+    #[test]
+    fn a_surface_models_filter_asks_for_its_own_file_and_the_box() {
+        let g = Grid::spanning(35.0, -105.0, 40.0, -100.0, 0.05);
+        let run = 1_793_890_800_000; // 2026-11-05 15:00 UTC
+        let h = surface_url("hrrr-filter", "https://x/filter_hrrr_2d.pl", run, 3, &g);
+        assert!(h.contains("dir=%2Fhrrr.20261105%2Fconus&file=hrrr.t15z.wrfsfcf03.grib2") && h.contains("var_REFC=on") && h.contains("toplat=40&leftlon=-105"), "{h}");
+        let r = surface_url("rtma-filter", "https://x/filter_rtma2p5.pl", run, 0, &g);
+        assert!(r.contains("dir=%2Frtma2p5.20261105&file=rtma2p5.t15z.2dvaranl_ndfd.grb2_wexp") && r.contains("var_CEIL=on"), "{r}");
     }
 }

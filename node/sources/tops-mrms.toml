@@ -1,0 +1,20 @@
+# Echo tops over the US: NOAA MRMS's height of the 18 dBZ echo, every radar merged at 1 km every 2 minutes, how high
+# the storms reach (WEATHER_PLAN.md step 4). Elsewhere the models' cloud tops answer. https://mrms.ncep.noaa.gov/
+id = "tops-mrms"
+name = "Echo tops, MRMS (NOAA)"
+group = "Weather"
+shape = "grid"
+format = "mrms"
+model = "MRMS-ET"
+field = "etop"
+url = "https://mrms.ncep.noaa.gov/2D/EchoTop_18"
+runs = [0]
+available_after = "0m"
+steps = "0"
+levels = []
+every = "2m"
+step = 0.02
+bounds = [20.0, -130.0, 55.0, -60.0]
+max_tiles = 48
+licence = "Public domain (U.S. Government work)"
+attribution = "NOAA NSSL/NCEP MRMS"
