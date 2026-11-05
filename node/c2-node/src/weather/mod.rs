@@ -772,13 +772,13 @@ async fn restore(node: &Node, f: &WeatherFile) -> Held {
     // half in stayed half in until the next (the world grid ending at +18 h while the squares round the assets ran
     // on to +120 h, drawn alone as rectangles).
     let (pending, mut coarse_pending) = missing_hours(&run.tiles, &f.steps().unwrap_or_default(), &coarse_hours(f));
-    // A world grid made on other levels than the world grid's now (an older gateway's) is made again, all of it: its
+    // A world grid an older gateway made, on other levels or without cloud on them, is made again, all of it: its
     // derived fields depend on its levels, and one run must read the same at every hour.
     let want: Vec<u16> = COARSE_LEVELS.iter().copied().filter(|l| f.levels.contains(l)).collect();
     if let Some(t) = run.tiles.iter().find(|t| t.overview && t.first_hour <= t.last_hour) {
         let made = node.local_object(&t.object_id).await.and_then(|(_, b)| c2_wx::Tile::decode(&b).ok());
-        if made.is_some_and(|m| !m.levels.is_empty() && m.levels != want) {
-            tracing::info!(source = f.id, "the held world grid is on other levels; making it again");
+        if made.is_some_and(|m| !m.levels.is_empty() && (m.levels != want || m.field("cc").is_none())) {
+            tracing::info!(source = f.id, "the held world grid is an older gateway's; making it again");
             coarse_pending = coarse_hours(f).into_iter().collect();
         }
     }

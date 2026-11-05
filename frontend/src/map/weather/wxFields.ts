@@ -128,10 +128,15 @@ export const FIELDS: FieldDef[] = [
   {
     id: 'clouds',
     needs: 'cc|tcc',
-    reads: ['cc', 'tcc'],
+    reads: ['cc', 'tcc', 'rh'],
     label: 'Clouds',
-    // As ForeFlight's Clouds layer: the model's cover at the height chosen; at the surface, the total.
-    value: (f, lat, lon, alt) => (alt > 0 ? f.value('cc', lat, lon, alt) : f.value('tcc', lat, lon, 0)),
+    // As ForeFlight's Clouds layer: the model's cover at the height chosen; at the surface, the total. A model that
+    // gives no cloud on its levels (ECMWF's open data) has it worked out from humidity, as the gateway now does.
+    value: (f, lat, lon, alt) => {
+      if (alt <= 0) return f.value('tcc', lat, lon, 0)
+      const cc = f.value('cc', lat, lon, alt)
+      return Number.isNaN(cc) ? cloudOfRh(f.value('rh', lat, lon, alt), cloudRhAt(alt)) : cc
+    },
     scale: { lo: 0, hi: 100 },
     // In colour, as Garmin and the weather apps draw cloud cover: clear below a few tenths, then pale cyan through
     // sky blue and blue to a deep violet where it is overcast, so cover reads at a glance over the dark map.
@@ -220,6 +225,32 @@ export const FIELDS: FieldDef[] = [
 /** Whether a model's fields carry what a layer needs (any of its alternatives). */
 export const carries = (fields: { has: (f: string) => boolean } | string[], needs: string): boolean =>
   needs.split('|').some((n) => (Array.isArray(fields) ? fields.includes(n) : fields.has(n)))
+
+/**
+ * The humidity cloud starts to form at, by height: the gateway's table by pressure level
+ * (`c2_wx::derive::CLOUD_RH`), at each level's height in the standard atmosphere. For tiles from before it.
+ */
+const CLOUD_RH: [number, number][] = [
+  [110, 0.98], [760, 0.95], [1460, 0.93], [3010, 0.89], [4210, 0.87], [5570, 0.91], [7190, 0.93], [9160, 0.9], [10360, 0.9], [11790, 0.91],
+]
+function cloudRhAt(altM: number): number {
+  if (altM <= CLOUD_RH[0][0]) return CLOUD_RH[0][1]
+  for (let k = 1; k < CLOUD_RH.length; k++) {
+    const [z1, r1] = CLOUD_RH[k]
+    if (altM <= z1) {
+      const [z0, r0] = CLOUD_RH[k - 1]
+      return r0 + ((r1 - r0) * (altM - z0)) / (z1 - z0)
+    }
+  }
+  return CLOUD_RH[CLOUD_RH.length - 1][1]
+}
+
+/** Cloud cover, %, from relative humidity, %: Sundqvist's scheme, as `c2_wx::derive::cloud_of_rh`. */
+function cloudOfRh(rh: number, critical: number): number {
+  if (Number.isNaN(rh)) return NaN
+  const r = Math.min(rh / 100, 1)
+  return r <= critical ? 0 : 100 * (1 - Math.sqrt(Math.max(0, (1 - r) / (1 - critical))))
+}
 
 /**
  * EDR from Ellrod's index (×1e-7 s⁻²), on GTG's calibration through its thresholds: 4 light (0.15), 8 moderate,

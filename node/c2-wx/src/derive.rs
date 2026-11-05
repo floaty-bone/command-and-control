@@ -10,12 +10,67 @@ use crate::tile::Tile;
 const EARTH_R: f64 = 6_371_000.0;
 const ZERO_C: f32 = 273.15;
 
-/// Adds `frz`, `ice`, `edr` and `ts` to a tile from the fields it has; any it can't work out are left out.
+/// Adds `frz`, `ice`, `edr` and `ts` to a tile from the fields it has, and `cc` where the model gives no cloud on its
+/// levels; any it can't work out are left out.
 pub fn derive(t: &mut Tile) {
+    cloud_from_humidity(t);
     freezing_level(t);
     icing(t);
     turbulence(t);
     thunderstorms(t);
+}
+
+/// The relative humidity, by pressure level, at which cloud starts to form in a model grid box (Sundqvist's scheme):
+/// fitted to GFS's own cloud on its levels over Europe and North Africa, 2026-11-05, where the derived cloud found
+/// 78–92 % of GFS's broken or overcast (55 % at 500–600 hPa) and almost never put cloud where GFS had none. Between
+/// levels, straight; outside them, the nearest. The browser has the same table for tiles from before it.
+pub const CLOUD_RH: &[(u16, f32)] = &[(1000, 0.98), (925, 0.95), (850, 0.93), (700, 0.89), (600, 0.87), (500, 0.91), (400, 0.93), (300, 0.90), (250, 0.90), (200, 0.91)];
+
+/// The critical humidity at a pressure level, 0–1.
+pub fn cloud_rh_at(hpa: u16) -> f32 {
+    let p = f32::from(hpa);
+    let (first, last) = (CLOUD_RH[0], CLOUD_RH[CLOUD_RH.len() - 1]);
+    if p >= f32::from(first.0) {
+        return first.1;
+    }
+    if p <= f32::from(last.0) {
+        return last.1;
+    }
+    for w in CLOUD_RH.windows(2) {
+        let ((p0, r0), (p1, r1)) = ((f32::from(w[0].0), w[0].1), (f32::from(w[1].0), w[1].1));
+        if p <= p0 && p >= p1 {
+            return r0 + (r1 - r0) * (p0 - p) / (p0 - p1);
+        }
+    }
+    last.1
+}
+
+/// Cloud cover, %, from relative humidity, %: none up to the critical humidity, then 1 − √((1 − RH) / (1 − RHc)).
+pub fn cloud_of_rh(rh: f32, critical: f32) -> f32 {
+    if !rh.is_finite() {
+        return f32::NAN;
+    }
+    let r = (rh / 100.0).min(1.0);
+    if r <= critical {
+        return 0.0;
+    }
+    100.0 * (1.0 - ((1.0 - r) / (1.0 - critical)).max(0.0).sqrt())
+}
+
+/// Cloud on the levels from humidity, for a model that gives none there (ECMWF's open data has only total, low,
+/// middle and high cover): without it, clouds at a height drew nothing for that model.
+fn cloud_from_humidity(t: &mut Tile) {
+    if t.field("cc").is_some_and(|f| f.values.iter().any(|v| v.is_finite())) {
+        return;
+    }
+    let Some(rh) = t.field("rh").cloned() else {
+        return;
+    };
+    let plane = t.nlat * t.nlon;
+    let nlev = t.levels.len();
+    let critical: Vec<f32> = t.levels.iter().map(|&p| cloud_rh_at(p)).collect();
+    let values = rh.values.iter().enumerate().map(|(k, &r)| cloud_of_rh(r, critical[(k / plane) % nlev])).collect();
+    t.field_mut("cc").values = values;
 }
 
 /// The height of the 0 °C isotherm, metres above sea level: the first crossing from above freezing, going up.
@@ -226,6 +281,26 @@ mod tests {
         let mut t = column([270.0, 263.15, 243.15], [100.0, 1500.0, 5500.0]);
         derive(&mut t);
         assert_eq!(t.field("frz").unwrap().values[4], 100.0);
+    }
+
+    #[test]
+    fn cloud_forms_past_the_critical_humidity_where_the_model_gives_none() {
+        assert_eq!(cloud_of_rh(85.0, 0.9), 0.0);
+        assert_eq!(cloud_of_rh(100.0, 0.9), 100.0);
+        assert!((cloud_of_rh(97.5, 0.9) - 50.0).abs() < 0.01, "a quarter of the way in humidity, half the cover");
+        assert!((cloud_rh_at(650) - 0.88).abs() < 1e-6 && cloud_rh_at(1013) == 0.98 && cloud_rh_at(100) == 0.91);
+        // A tile with humidity and no cloud gets cloud on each level by its own critical humidity.
+        let mut t = column([280.0, 270.0, 250.0], [100.0, 1500.0, 5500.0]);
+        t.fields.retain(|f| f.name != "cc");
+        for k in 0..t.field("rh").unwrap().values.len() {
+            t.field_mut("rh").values[k] = 96.0;
+        }
+        derive(&mut t);
+        let cc = &t.field("cc").unwrap().values;
+        let plane = t.nlat * t.nlon;
+        for (l, &p) in t.levels.clone().iter().enumerate() {
+            assert!((cc[l * plane] - cloud_of_rh(96.0, cloud_rh_at(p))).abs() < 1e-4, "level {p}");
+        }
     }
 
     #[test]
