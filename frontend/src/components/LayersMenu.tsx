@@ -55,6 +55,34 @@ const Check = ({ on }: { on: boolean | 'some' }) => (
   </svg>
 )
 
+/**
+ * Which groups the operator has folded, by name, kept across reloads; `/sources` after a group's name is its
+ * Sources line. The map's own detail, terrain and every Sources line start folded: looked at once, not every day.
+ */
+const FOLD_KEY = 'layers-menu-folded'
+const FOLDED_FIRST = new Set([MAP_GROUP, 'Terrain'])
+function readFolds(): Record<string, boolean> {
+  try {
+    const v = JSON.parse(localStorage.getItem(FOLD_KEY) ?? '{}')
+    return v && typeof v === 'object' ? v : {}
+  } catch {
+    return {}
+  }
+}
+
+/** A fold's chevron, pointing down when open. */
+const Chevron = ({ open }: { open: boolean }) => (
+  <svg className="layers-menu__chevron" width="8" height="8" viewBox="0 0 8 8" aria-hidden data-open={open}>
+    <path d="M2 1.5 5 4 2 6.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+)
+
+const Fold = ({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) => (
+  <button className="layers-menu__fold" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Unfold'} ${label}`} onClick={onClick}>
+    <Chevron open={open} />
+  </button>
+)
+
 const all = (keys: boolean[]): boolean | 'some' => (keys.every(Boolean) ? true : keys.some(Boolean) ? 'some' : false)
 
 /**
@@ -67,6 +95,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
   const [rect, setRect] = useState<DOMRect | null>(null)
   const [filter, setFilter] = useState('')
   const open = rect !== null
+  const [folds, setFolds] = useState(readFolds)
 
   useEffect(() => {
     if (!open) return
@@ -87,6 +116,17 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
   }, [open])
 
   const q = filter.trim().toLowerCase()
+  // While filtering, everything that matches is shown, folded or not.
+  const isOpen = (key: string) => !!q || !(folds[key] ?? (FOLDED_FIRST.has(key) || key.endsWith('/sources')))
+  const toggleFold = (key: string) => {
+    const next = { ...folds, [key]: isOpen(key) }
+    setFolds(next)
+    try {
+      localStorage.setItem(FOLD_KEY, JSON.stringify(next))
+    } catch {
+      // Remembering the folds is a convenience; without storage they reset on reload.
+    }
+  }
   const shows = (name: string, group: string) => !q || name.toLowerCase().includes(q) || group.toLowerCase().includes(q)
   const groups = useMemo(() => groupsOf(sources), [sources])
   const items = layers.items
@@ -150,10 +190,15 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
             <div className="layers-menu__body">
               {mapRows.length > 0 && (
                 <>
-                  <div className="map-settings__group layers-menu__group" title={terrain ? undefined : 'Terrain style only: satellite imagery has its own'}>
-                    <span>{MAP_GROUP}</span>
+                  <div className="map-settings__group layers-menu__head" title={terrain ? undefined : 'Terrain style only: satellite imagery has its own'}>
+                    <Fold open={isOpen(MAP_GROUP)} label={MAP_GROUP} onClick={() => toggleFold(MAP_GROUP)} />
+                    <span className="layers-menu__group">
+                      <span className="layers-menu__nocheck" />
+                      {MAP_GROUP}
+                    </span>
+                    <span className="layers-menu__summary">{`${MAP_LAYERS.filter((l) => display[l.key]).length} on`}</span>
                   </div>
-                  {mapRows.map(({ key, label }) => (
+                  {isOpen(MAP_GROUP) && mapRows.map(({ key, label }) => (
                     <button
                       key={key}
                       className="map-settings__row map-settings__toggle"
@@ -188,10 +233,20 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                 const state = all(keys.map((k) => layers.ticked.has(k)))
                 const groupState = all([...keys.map((k) => layers.ticked.has(k)), ...(wx.length ? [weather.wind, weather.field !== null] : [])])
                 const anyOn = groupState !== false
+                const groupOpen = isOpen(group)
+                const sourcesKey = `${group}/sources`
+                // A group with layers keeps its sources on one folded line; one with none (terrain) lists them.
+                const foldSources = grids.length > 0 && (merged.length > 0 || wx.length > 0)
+                const onCount =
+                  merged.filter(({ entries }) => entries.every((e) => layers.ticked.has(e.l.key))).length + (wx.length ? Number(weather.wind) + Number(weather.field !== null) : 0)
+                // What is true of every weather row is said once, here: no model run held yet.
+                const summary = wx.length && !run ? 'No run yet' : onCount ? `${onCount} on` : ''
                 return (
                   <div key={group}>
+                    <div className="map-settings__group layers-menu__head">
+                      <Fold open={groupOpen} label={group} onClick={() => toggleFold(group)} />
                     <button
-                      className="map-settings__group layers-menu__group"
+                      className="layers-menu__group"
                       role="menuitemcheckbox"
                       aria-checked={groupState === 'some' ? 'mixed' : groupState}
                       disabled={!keys.length && !(wx.length && run)}
@@ -204,7 +259,9 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                       {keys.length > 0 || (wx.length > 0 && run) ? <Check on={groupState} /> : <span className="layers-menu__nocheck" />}
                       <span>{group}</span>
                     </button>
-                    {merged.map(({ name, entries }) => {
+                      <span className="layers-menu__summary">{summary}</span>
+                    </div>
+                    {groupOpen && merged.map(({ name, entries }) => {
                       // One row per name: a layer two sources feed (lightning from two satellites) is one tick.
                       const keys = entries.map((e) => e.l.key)
                       const states = entries.map((e) => sourceState(e.s, time))
@@ -240,12 +297,12 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                         </div>
                       )
                     })}
-                    {wx.map((w) => {
+                    {groupOpen && wx.map((w) => {
                       const on = w.id === 'wind' ? weather.wind : weather.field === w.id
                       const has = !!run && (carries(carried, w.needs) || (w.id === 'radar' && radarUp))
                       const inModel = !!run && (carries([...run.fields, ...hazardFields], w.needs) || (w.id === 'radar' && radarUp))
                       return (
-                        <div key={w.id} className="layers-menu__row">
+                        <div key={w.id} className="layers-menu__row" title={'derived' in w && w.derived ? "Worked out from the models' fields" : undefined}>
                           <button
                             className="map-settings__row map-settings__toggle layers-menu__toggle"
                             role="menuitemcheckbox"
@@ -255,31 +312,40 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                           >
                             <Check on={on} />
                             <span className="layers-menu__name">{w.label}</span>
-                            <span className="layers-menu__count">{'derived' in w && w.derived ? 'derived' : ''}</span>
                             <span className="layers-menu__age" data-tone={on && !inModel ? 'caution' : undefined}>
-                              {!run ? 'No run yet' : !has ? 'Not in the models' : !inModel ? `Not in ${run.model}` : ''}
+                              {!run ? '' : !has ? 'Not in the models' : !inModel ? `Not in ${run.model}` : ''}
                             </span>
                           </button>
                         </div>
                       )
                     })}
-                    {grids.map((s) => {
+                    {groupOpen && wx.length > 0 && runs.length > 1 && (
+                      <div className="map-settings__row layers-menu__model">
+                        <span className="layers-menu__name">Model</span>
+                        <span className="segmented" role="radiogroup" aria-label="Model">
+                          {runs.map((r) => (
+                            <button key={r.model} className="btn" role="radio" aria-checked={r.model === run?.model} aria-pressed={r.model === run?.model} onClick={() => onWeather({ model: r.model })}>
+                              {r.model}
+                            </button>
+                          ))}
+                        </span>
+                      </div>
+                    )}
+                    {groupOpen && foldSources && (
+                      <button className="map-settings__row map-settings__toggle layers-menu__sources" aria-expanded={isOpen(sourcesKey)} onClick={() => toggleFold(sourcesKey)}>
+                        <Chevron open={isOpen(sourcesKey)} />
+                        <span className="layers-menu__name">Sources</span>
+                        <span className="layers-menu__count">{grids.length}</span>
+                      </button>
+                    )}
+                    {groupOpen && (!foldSources || isOpen(sourcesKey)) && grids.map((s) => {
                       const st = sourceState(s, time)
                       const w = s.weather
                       const usable = w && st !== 'needsKey' && st !== 'refused'
-                      // With more than one model held, its rows choose which one the weather is drawn from.
-                      const pick = !!usable && runs.length > 1 && runs.some((r) => r.model === w.model)
-                      const active = pick && run?.model === w.model
-                      const Row = pick ? 'button' : 'div'
+                      // The model is chosen by the switch above: a source's row only says how it is doing.
                       return (
                         <div key={s.id} className="layers-menu__row" title={`${s.name} · ${s.attribution} · ${s.licence}`}>
-                          <Row
-                            className={`map-settings__row layers-menu__toggle layers-menu__source${pick ? ' map-settings__toggle' : ''}`}
-                            data-pick={pick || undefined}
-                            data-active={active || undefined}
-                            {...(pick ? { role: 'menuitemradio', 'aria-checked': active, onClick: () => onWeather({ model: w.model }) } : {})}
-                          >
-                            {pick && <span className="layers-menu__radio" data-on={active} aria-hidden />}
+                          <div className="map-settings__row layers-menu__toggle layers-menu__source">
                             <span className="layers-menu__name">{s.name}</span>
                             {s.terrain && <span className="layers-menu__count">{`${s.terrain.squares.toLocaleString()} squares`}</span>}
                             {usable && (
@@ -290,7 +356,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                             <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
                               {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
                             </span>
-                          </Row>
+                          </div>
                           <button className="layers-menu__info" aria-label={`${s.name}: source details`} title="Source details" onClick={() => onSelect(s.id)}>
                             i
                           </button>

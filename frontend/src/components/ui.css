@@ -647,6 +647,82 @@ button.layers-menu__group:disabled {
 .layers-menu__info:hover {
   color: var(--text);
 }
+/* Only the row under the pointer offers its source: a column of letters down the menu was noise. */
+.layers-menu__row .layers-menu__info {
+  opacity: 0;
+}
+.layers-menu__row:hover .layers-menu__info,
+.layers-menu__info:focus-visible {
+  opacity: 1;
+}
+
+/* A group's header: its fold, its tick and name, and a short summary at the right (how many are on, or what is
+   true of all its rows). The hairline and padding are the group's; the parts inside sit flat on it. */
+.layers-menu__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 4px;
+}
+.layers-menu__head .layers-menu__group {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+}
+.layers-menu__fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.layers-menu__fold:hover {
+  color: var(--text);
+}
+.layers-menu__chevron {
+  flex: none;
+  transition: transform 0.14s ease;
+}
+.layers-menu__chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+.layers-menu__summary {
+  flex: none;
+  padding-right: 2px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+/* The model the weather layers draw from: one switch, in the rows' grid. */
+.layers-menu__model {
+  padding-left: 28px;
+  color: var(--text-secondary);
+}
+.layers-menu__model .segmented .btn {
+  height: 16px;
+  padding: 0 6px;
+}
+/* A group's sources, folded into one quiet line: opened to see each feed's state and details. */
+.layers-menu__sources {
+  padding-left: 26px;
+  color: var(--text-tertiary);
+}
+.map-settings__toggle.layers-menu__sources[aria-checked],
+.layers-menu__sources {
+  color: var(--text-tertiary);
+}
+.layers-menu__source {
+  padding-left: 40px;
+}
 .layers-menu__empty {
   padding: 6px 10px;
   color: var(--text-tertiary);

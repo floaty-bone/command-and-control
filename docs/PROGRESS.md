@@ -882,3 +882,10 @@ scorecard update (`603e265`).
   source files (GOES-East, GOES-West, Meteosat MTG and IODC, Himawari) are deleted, so no node fetches or lists it.
   The node's WMS imagery source shape (`shape = "tiles"`) and the browser's overlay for it stay, unused, for a
   source that may want them later.
+- **The Layers menu, organised (2026-11-05).** It was 932 px of rows and scrolled; now 558 px, with nothing
+  dropped. Each group folds (its chevron beside its tick), remembered across reloads; folded it says how many of its
+  layers are on. The map's own detail and Terrain start folded. What was said on every row is said once in the
+  group's header (`No run yet`); `derived` moved to the row's tooltip. The model is one GFS | ECMWF switch under the
+  weather layers, in place of radio rows among the sources, and each group's sources (the ten weather grids, the
+  radar networks) sit on one folded **Sources** line with their state and age. A source's `i` shows only on the row
+  under the pointer. The filter still opens everything that matches.
