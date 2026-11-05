@@ -136,7 +136,7 @@ The forecast a crew flies on, held by the machine that flies it. Every step is d
 | 3 | On board: every node holds what it decides with for its reach (weather, terrain, any source by `onboard` in its file, an On board switch to turn it off); any node with internet fetches, once; the node's query API | ✅ | `a8553e3` |
 | 4 | What is there now, first over the US, North Africa and Europe: the surface (RTMA, HRRR), radar (MRMS, OPERA, H SAF), lightning (MTG LI, GOES GLM), echo and cloud tops, satellite (GOES, MTG, IODC, Himawari); the briefing and hazards: TAF, SIGMETs, G-AIRMETs, PIREPs, Meteosat storm cells | ✅ | `9a4c53a`, `263203a`, `320d15a` |
 | 5 | Moved to item 15, route planning, an item of its own (2026-11-05) | → 15 | |
-| 6 | A sounding anywhere in the inspector; the agent's weather tools and qualification (the route profile moved to item 15) | ✅ Qwen3.5 4B: operator 15 of 18, Propose | |
+| 6 | A sounding anywhere in the inspector; the agent's weather tools and qualification (the route profile moved to item 15) | ✅ Qwen3.5 4B: operator 15 of 18, Propose | `110a58c` |
 
 ## Item 13 — Data sources 🟡
 
