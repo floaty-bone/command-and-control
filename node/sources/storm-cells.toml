@@ -1,0 +1,20 @@
+# Thunderstorm cells over Meteosat's disk (Europe, Africa, the Atlantic), from EUMETSAT's nowcasting product RDT
+# (Rapid Developing Thunderstorms) through EUMETView: every 15 minutes, each cell an outline with its cloud top,
+# phase and motion, held as a hazard from the surface to its top (WEATHER_PLAN.md step 4).
+# https://view.eumetsat.int/
+id = "storm-cells"
+name = "Storm cells, Meteosat RDT (EUMETSAT)"
+group = "Flight weather"
+shape = "live"
+format = "rdt"
+url = "https://view.eumetsat.int/geoserver/ows"
+every = "5m"
+licence = "EUMETSAT data policy (free use, credit EUMETSAT)"
+attribution = "EUMETSAT NWC SAF RDT"
+# Held on board by every asset node and operator node (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]
+
+[[layers]]
+id = "storm-cells"
+name = "Storm cells"
+style = "area"

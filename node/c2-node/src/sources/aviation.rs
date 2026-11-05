@@ -12,7 +12,7 @@ use crate::pb::{LatLon, WxHazard};
 use crate::sources::timestamp;
 
 /// The formats read here.
-pub const FORMATS: &[&str] = &["awc-isigmet", "awc-airsigmet", "awc-gairmet", "awc-aircraftreports", "awc-taf"];
+pub const FORMATS: &[&str] = &["awc-isigmet", "awc-airsigmet", "awc-gairmet", "awc-aircraftreports", "awc-taf", "rdt"];
 
 const FT: f64 = 0.3048;
 const KT: f64 = 0.514_444;
@@ -29,6 +29,7 @@ pub fn read(f: &SourceFile, body: &[u8], now_ms: i64) -> Result<Vec<Item>, Strin
         "awc-gairmet" => Ok(gairmets(&json(body)?, now_ms)),
         "awc-aircraftreports" => reports(body),
         "awc-taf" => tafs(body),
+        "rdt" => storm_cells(body),
         other => Err(format!("no adapter for {other}")),
     }
 }
@@ -324,6 +325,117 @@ fn reports(body: &[u8]) -> Result<Vec<Item>, String> {
     Ok(out)
 }
 
+/// Meteosat's storm cells (RDT, Rapid Developing Thunderstorms, from EUMETSAT's nowcasting centre) come every 15
+/// minutes for its disk; EUMETView's WFS holds years of them, so the newest slot is asked for by its exact time
+/// (its `>=` filter answers nothing), newest first: a slot comes about half an hour after its time.
+pub async fn fetch_rdt(f: &SourceFile, now_ms: i64) -> Result<Vec<u8>, String> {
+    const SLOT: i64 = 15 * 60_000;
+    let newest = now_ms.div_euclid(SLOT) * SLOT;
+    let mut last = String::from("no storm cells in the last hour");
+    for k in 0..5 {
+        let filter = format!("time = '{}'", iso_of(newest - k * SLOT));
+        let url = format!(
+            "{}?service=WFS&version=2.0.0&request=GetFeature&typeNames=msg_fes:rdt&outputFormat=application/json&CQL_FILTER={}",
+            f.url,
+            super::http::encode(&filter)
+        );
+        let req = super::http::Request {
+            url: &url,
+            form: None,
+            timeout: std::time::Duration::from_secs(60),
+            max_bytes: f.max_mb as usize * 1_000_000,
+            range: None,
+        };
+        match super::http::fetch(&req).await {
+            // An empty slot answers a collection of nothing, about 150 bytes.
+            Ok(body) if body.len() > 200 => return Ok(body.to_vec()),
+            Ok(_) => {}
+            Err(why) => last = why,
+        }
+    }
+    Err(last)
+}
+
+/// "2026-11-05T17:30:00Z".
+fn iso_of(ms: i64) -> String {
+    let s = ms.div_euclid(1000);
+    let (y, m, d) = civil(s.div_euclid(86_400));
+    let rest = s.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+/// The year, month and day of a count of days since 1970 (Howard Hinnant's civil-from-days).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// The cells of one slot: each a hazard from the surface to its cloud top (its pressure as a height at the standard
+/// atmosphere), moving as the product says (km/h), in force for 45 minutes, so a late slot doesn't leave a gap.
+fn storm_cells(body: &[u8]) -> Result<Vec<Item>, String> {
+    let v: Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
+    let features = v.get("features").and_then(Value::as_array).ok_or("no features")?;
+    let mut out = Vec::new();
+    for f in features {
+        let p = f.get("properties").cloned().unwrap_or_default();
+        let Some(t) = time_of(&p, "time") else { continue };
+        // The outer ring of its first polygon.
+        let Some(outer) = f.pointer("/geometry/coordinates/0/0").and_then(Value::as_array) else { continue };
+        let mut area: Vec<LatLon> = outer
+            .iter()
+            .filter_map(|c| Some(LatLon { lat_deg: c.get(1)?.as_f64()?, lon_deg: c.get(0)?.as_f64()? }))
+            .collect();
+        if area.len() > 1 && area.first() == area.last() {
+            area.pop();
+        }
+        if area.len() < 3 {
+            continue;
+        }
+        let n = area.len() as f64;
+        let mid = (area.iter().map(|q| q.lat_deg).sum::<f64>() / n, area.iter().map(|q| q.lon_deg).sum::<f64>() / n);
+        // Cloud-top pressure in hPa (older products gave Pa).
+        let top_m = num(&p, "CTPressure").map_or(0.0, |hpa| {
+            let hpa = if hpa > 1100.0 { hpa / 100.0 } else { hpa };
+            44_330.8 * (1.0 - (hpa / 1013.25).powf(0.190_263))
+        });
+        let to_deg = num(&p, "MvtDirecti").unwrap_or(0.0);
+        let speed_kmh = num(&p, "MvtSpeed").unwrap_or(0.0);
+        let phase = text(&p, "PhaseLife").replace('_', " ");
+        let h = WxHazard {
+            kind: "TS".into(),
+            base_m: 0.0,
+            top_m,
+            valid_from: Some(timestamp(t)),
+            valid_to: Some(timestamp(t + 45 * 60_000)),
+            moving_to_deg: to_deg,
+            speed_mps: speed_kmh / 3.6,
+            area,
+            product: "RDT".into(),
+            issuer: "EUMETSAT".into(),
+            ..Default::default()
+        };
+        let fl = format!("FL{:03.0}", top_m / FT / 100.0);
+        let raw = format!("RDT storm cell {} · {phase} · top {fl} · moving {to_deg:.0}° {speed_kmh:.0} km/h", text(&p, "time"));
+        let mut tags = vec![("Phase".to_string(), phase.clone())];
+        if let Some(bt) = num(&p, "BTmin") {
+            tags.push(("Coldest top".into(), format!("{bt:.0} °C")));
+        }
+        if let Some(r) = num(&p, "CRainRate") {
+            tags.push(("Rain rate".into(), format!("{r:.1} mm/h")));
+        }
+        let id = format!("{}-{}", t / 1000, text(f, "id"));
+        out.push(hazard_item(id, format!("Storm cell · {phase}"), h, mid, raw, tags, Some(t)));
+    }
+    Ok(out)
+}
+
 /// Every airfield's forecast (the bulk XML): the raw TAF first, then each change group decoded on its own line.
 fn tafs(body: &[u8]) -> Result<Vec<Item>, String> {
     use quick_xml::events::Event as Xml;
@@ -595,6 +707,19 @@ mod tests {
         assert_eq!((h.kind.as_str(), h.severity.as_str()), ("TURB", "MOD"));
         assert!((h.base_m - 31_000.0 * FT).abs() < 0.1 && (h.top_m - 33_000.0 * FT).abs() < 0.1);
         assert_eq!(items[0].name, "MOD TURB");
+    }
+
+    #[test]
+    fn a_storm_cell_is_a_volume_to_its_cloud_top_moving_as_it_says() {
+        let body = br#"{"type":"FeatureCollection","features":[{"type":"Feature","id":"rdt.42","geometry":{"type":"MultiPolygon","coordinates":[[[[-3.98,34.76],[-3.98,34.69],[-3.84,34.54],[-3.81,34.72],[-3.98,34.76]]]]},"properties":{"BTmin":-51.07,"CTPressure":231,"MvtDirecti":83,"MvtSpeed":64.17,"PhaseLife":"Mature","CRainRate":2.2,"time":"2026-11-05T17:30:00Z"}}]}"#;
+        let items = read(&file("rdt"), body, NOW).unwrap();
+        let h = items[0].hazard.as_ref().unwrap();
+        assert_eq!((h.kind.as_str(), h.product.as_str(), h.area.len()), ("TS", "RDT", 4));
+        // 231 hPa is about 10,870 m at the standard atmosphere (226 hPa is the 11 km tropopause).
+        assert!((h.top_m - 10_870.0).abs() < 10.0, "{}", h.top_m);
+        assert!((h.speed_mps - 17.825).abs() < 0.01 && h.moving_to_deg == 83.0);
+        assert_eq!(items[0].name, "Storm cell · Mature");
+        assert_eq!(iso_of(1_793_899_800_000), "2026-11-05T17:30:00Z");
     }
 
     #[test]

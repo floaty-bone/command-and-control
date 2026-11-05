@@ -373,6 +373,9 @@ async fn restore(node: &Node, f: &SourceFile) -> Status {
 
 /// The source's answer, from its url or else each mirror in turn.
 async fn fetch(f: &SourceFile, key: Option<&str>) -> Result<Vec<u8>, String> {
+    if f.format == "rdt" {
+        return aviation::fetch_rdt(f, Node::now_ms()).await;
+    }
     let mut last = String::new();
     for url in std::iter::once(&f.url).chain(&f.mirrors) {
         let url = match key {

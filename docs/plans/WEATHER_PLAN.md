@@ -636,8 +636,11 @@ severe (`In SIGMET TS · SFC–FL400 · 1 h more`); lightning within 10 nmi in t
 6 nmi away, 4 min ago`). On the map a SIGMET or AIRMET is a hairline outline on the ground, in the warning colour for
 the loud kinds and a muted amber for the rest, a G-AIRMET dashed; clicked inside, it lights and is named at its
 northern edge (`TS · FL400 · to 18:00Z`); a PIREP of moderate or worse is the turbulence hat in the warning colour,
-others a quiet dot. RDT storm cells wait: EUMETView's WFS didn't answer from here today. Measured live: 147 SIGMETs,
-1 US SIGMET, 25 G-AIRMETs, 307 reports kept (39 hazards), 3,112 TAFs.
+others a quiet dot. Storm cells (`storm-cells`, `format = "rdt"`): Meteosat's RDT from EUMETView's WFS, which holds
+years of cells and answers nothing to a `>=` time filter, so the newest 15-minute slot is asked for by its exact time,
+newest first; each cell a `TS` hazard from the surface to its cloud top (its pressure at the standard atmosphere),
+moving as the product says (km/h), in force 45 minutes, its phase, coldest top and rain rate on its own lines.
+Measured live: 147 SIGMETs, 1 US SIGMET, 25 G-AIRMETs, 307 reports kept (39 hazards), 3,112 TAFs, 644 storm cells.
 
 **What the operator sees.** The *Flight weather* group gains **TAF**, **SIGMETs**, **PIREPs** and **Storm cells**.
 A SIGMET is a hairline outline in the warning colour with `TS · FL250 · to 06:00`, drawn only while in force. A
