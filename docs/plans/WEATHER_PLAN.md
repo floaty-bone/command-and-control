@@ -585,6 +585,12 @@ today); the moving-area maths; the METAR correction; in headless Chrome, each la
 
 ### Step 5 — The route, in the weather: checked continuously, planned through the wind
 
+> **Moved to roadmap item 15, route planning (2026-11-05).** The user: route planning "should be its own item because
+> it is extremely important", with "proper aviation grade algorithms… optimizers taking into account temperature,
+> wind, drone data… whatever is the state of the art". What follows is kept as the seed of that item's plan
+> (ROUTE_PLANNING_PLAN.md), which will be designed in full before it starts. This item's step 3 is still what it
+> stands on: the weather and terrain on the asset's node, and the node's query API.
+
 **What it adds.** On the asset's node:
 
 - **The route check, 4D.** The live order and every order queued after it are walked with the times the asset will
@@ -631,6 +637,10 @@ within one run the problem appears, the planner proposes round it, and a new ord
 link is cut and the asset keeps checking from what it holds.
 
 ### Step 6 — The inspector: a sounding anywhere, a profile along the route; the agent qualified
+
+> **2026-11-05:** the route profile moves to item 15 with the routes it profiles; this step keeps the sounding, the
+> meteogram, `weather_at` / `weather_along` for the agent and the **weather-hold** scenario. **through-the-wind**
+> goes with `plan_route` to item 15.
 
 **What the operator sees.**
 
