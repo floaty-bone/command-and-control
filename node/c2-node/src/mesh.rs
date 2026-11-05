@@ -4,7 +4,7 @@
 //! keeps a table of the peers it hears; one silent for six seconds is down. Everything a node sends
 //! is a `PeerMessage` stamped with its id and clock.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -117,6 +117,50 @@ pub struct Mesh {
     revoked: Mutex<HashSet<String>>,
 }
 
+/// A queue where a newer item replaces the one waiting under the same key, which keeps its place in line. What
+/// waits is bounded by the number of keys, not by how far behind the reader is.
+struct Latest<T = zenoh::sample::Sample> {
+    waiting: std::sync::Mutex<(HashMap<String, T>, VecDeque<String>)>,
+    wake: Notify,
+}
+
+impl<T> Default for Latest<T> {
+    fn default() -> Self {
+        Latest {
+            waiting: std::sync::Mutex::new((HashMap::new(), VecDeque::new())),
+            wake: Notify::new(),
+        }
+    }
+}
+
+impl<T> Latest<T> {
+    fn push(&self, key: String, item: T) {
+        let mut w = self.waiting.lock().unwrap();
+        let (items, order) = &mut *w;
+        if items.insert(key.clone(), item).is_none() {
+            order.push_back(key);
+        }
+        drop(w);
+        self.wake.notify_one();
+    }
+
+    fn try_pop(&self) -> Option<T> {
+        let mut w = self.waiting.lock().unwrap();
+        let (items, order) = &mut *w;
+        let key = order.pop_front()?;
+        items.remove(&key)
+    }
+
+    async fn pop(&self) -> T {
+        loop {
+            if let Some(item) = self.try_pop() {
+                return item;
+            }
+            self.wake.notified().await;
+        }
+    }
+}
+
 fn json_list(items: &[String]) -> String {
     let quoted: Vec<String> = items.iter().map(|e| format!("\"{e}\"")).collect();
     format!("[{}]", quoted.join(","))
@@ -156,13 +200,24 @@ impl Mesh {
         // (keep-alives included) until its lease runs out. A new node syncing the whole picture is that many.
         // Presence has a lane of its own: behind a new node's sync it would wait long enough for its peers
         // to count it down.
+        // Entities (positions, tracks, points) have a lane where a newer one replaces the one still waiting: only
+        // the latest of each matters, and a node that falls behind would otherwise work through minutes of stale
+        // positions in order, every one arriving older than the link timeout.
         let (inbox, received) = tokio::sync::mpsc::unbounded_channel();
         let (heartbeats, heard) = tokio::sync::mpsc::unbounded_channel();
+        let latest = Arc::new(Latest::default());
         let presence = format!("c2/{}/node/", config.group);
+        let entities = format!("c2/{}/eph/", config.group);
+        let lanes = latest.clone();
         let sub = session
             .declare_subscriber(format!("c2/{}/**", config.group))
             .callback(move |sample| {
-                let lane = match sample.key_expr().as_str().starts_with(&presence) {
+                let key = sample.key_expr().as_str();
+                if key.starts_with(&entities) {
+                    lanes.push(key.to_string(), sample);
+                    return;
+                }
+                let lane = match key.starts_with(&presence) {
                     true => &heartbeats,
                     false => &inbox,
                 };
@@ -205,6 +260,7 @@ impl Mesh {
 
         tokio::spawn(mesh.clone().read(received, Some(sub)));
         tokio::spawn(mesh.clone().read(heard, None));
+        tokio::spawn(mesh.clone().read_latest(latest));
         let _ = mesh.node.mesh.set(mesh.clone());
         let m = mesh.clone();
         tokio::spawn(async move {
@@ -378,14 +434,26 @@ impl Mesh {
     ) {
         let _sub = sub;
         while let Some(sample) = lane.recv().await {
-            if sample.payload().len() > MAX_MESSAGE {
-                self.reject("oversized");
-                continue;
-            }
-            let bytes = sample.payload().to_bytes();
-            if let Some((msg, role)) = self.unseal(&bytes).await {
-                self.receive(msg, &role, &bytes).await;
-            }
+            self.take(sample).await;
+        }
+    }
+
+    /// Reads the entity lane: the newest message for each key, oldest key first.
+    async fn read_latest(self: Arc<Self>, lane: Arc<Latest>) {
+        while !self.closed.load(Ordering::Relaxed) {
+            let sample = lane.pop().await;
+            self.take(sample).await;
+        }
+    }
+
+    async fn take(&self, sample: zenoh::sample::Sample) {
+        if sample.payload().len() > MAX_MESSAGE {
+            self.reject("oversized");
+            return;
+        }
+        let bytes = sample.payload().to_bytes();
+        if let Some((msg, role)) = self.unseal(&bytes).await {
+            self.receive(msg, &role, &bytes).await;
         }
     }
 
@@ -1259,4 +1327,22 @@ fn record_key(body: &PeerBody) -> Option<(i32, String)> {
         _ => return None,
     };
     Some((key.0 as i32, key.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Latest;
+
+    #[tokio::test]
+    async fn a_newer_item_replaces_the_one_waiting_and_keeps_its_place() {
+        let lane: Latest<u32> = Latest::default();
+        lane.push("a".into(), 1);
+        lane.push("b".into(), 2);
+        lane.push("a".into(), 3);
+        assert_eq!(lane.pop().await, 3);
+        assert_eq!(lane.pop().await, 2);
+        assert!(lane.try_pop().is_none());
+        lane.push("a".into(), 4);
+        assert_eq!(lane.pop().await, 4);
+    }
 }

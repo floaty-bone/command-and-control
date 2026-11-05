@@ -3261,10 +3261,29 @@ impl State {
                 }
                 let id = entity.entity_id.clone();
                 let now = self.clock.now();
+                // Late over a slow link: what has already expired is not shown at all, and an asset whose report is
+                // older than the link timeout arrives offline, rather than lit for the moment until the watch notices.
+                let now_ms = Node::now_ms();
+                let expired = !entity.no_expiry
+                    && entity.expiry_time.as_ref().is_some_and(|t| {
+                        t.seconds * 1000 + i64::from(t.nanos) / 1_000_000 <= now_ms
+                    });
+                if expired {
+                    return Err("already expired");
+                }
+                let stale = entity
+                    .provenance
+                    .as_ref()
+                    .and_then(|p| p.source_update_time.as_ref())
+                    .is_some_and(|t| (t.physical_ms as i64) < now_ms - LINK_TIMEOUT.as_millis() as i64);
                 let change = self
                     .store
                     .publish(&p.owner, entity, now)
                     .map_err(|_| "refused by the store")?;
+                let change = match stale {
+                    true => self.store.set_connection(&id, ConnectionStatus::Offline).unwrap_or(change),
+                    false => change,
+                };
                 Ok(Outcome::new(id, vec![Event::Entity(change)]))
             }
             PeerBody::Delete(d) => {

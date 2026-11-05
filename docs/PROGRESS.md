@@ -780,3 +780,14 @@ scorecard update (`603e265`).
   as a claim to have engaged, and the `uncertain` scenario's error pattern had held literal backspace characters where
   `\b` was meant since it was written, so it had been checking the wrong thing. The benchmark scorecard moves E25,
   E28, E29 and E30 to done.
+- **A node that falls behind catches up (fix, 2026-11-05).** On the full dev stack, ops-1 was receiving positions,
+  tracks and points about 400 s late, and the delay grew by about 0.6 s every second. Every node took everything from
+  the mesh into one unbounded queue with a single reader (signature check and state lock per message), so once it
+  fell behind it worked through minutes of stale positions in order. Every asset arrived older than the 60 s link
+  timeout: the top bar flickered between "6 links down" and "1 link down", and tracks and points (6 ↔ 25) appeared
+  and expired over and over, while the nodes grew to 1.5 GB each. Now entities (`eph/<id>`) have a lane of their own
+  where a newer message replaces the one still waiting (`mesh::Latest`), so what waits is bounded by the number of
+  entities. An entity that arrives already past its expiry is dropped, and an asset whose report is older than the
+  link timeout is stored already offline. Checked on the dev stack: 3 minutes on ops-1 with no link flips, the newest
+  reports under a second old, points and tracks changing one at a time, the top bar steady at "Live · 6 nodes", and
+  about 190 MB per node.

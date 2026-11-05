@@ -253,7 +253,12 @@ async fn forged_altered_and_oversized_messages_are_dropped() {
         "FORGED",
         &SigningKey::from_bytes(&[3; 32]),
     );
+    // Entities on one key replace each other while they wait, so each is let through before the next.
+    let rejected = async |n: u64| {
+        eventually(5, async || mesh_b.rejected.load(std::sync::atomic::Ordering::Relaxed) == n).await
+    };
     rogue.put(key, forged).await.unwrap();
+    assert!(rejected(1).await);
     // asset-1's own signature, on bytes changed after signing.
     let mut altered =
         Sealed::decode(&sealed_rename("asset-1", "alpha-1", "ALTERE", &key_a)[..]).unwrap();
@@ -264,11 +269,10 @@ async fn forged_altered_and_oversized_messages_are_dropped() {
         .unwrap();
     altered.message[at] = b'X';
     rogue.put(key, altered.encode_to_vec()).await.unwrap();
+    assert!(rejected(2).await);
     // Too big to look at.
     rogue.put(key, vec![0u8; 2 << 20]).await.unwrap();
-
-    let rejected = async || mesh_b.rejected.load(std::sync::atomic::Ordering::Relaxed) == 3;
-    assert!(eventually(5, rejected).await);
+    assert!(rejected(3).await);
     assert_eq!(
         get(&b, "alpha-1").await.unwrap().1.aliases.unwrap().name,
         "ALPHA-1"
