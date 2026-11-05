@@ -18,16 +18,23 @@ pub const CONTENT_TYPES: &[&str] = &[
     crate::sources::FEATURES,
     crate::weather::TILE,
     crate::weather::RADAR,
+    crate::weather::terrain::TERRAIN_TILE,
 ];
 
 /// How many objects of one content type a node keeps; the oldest of that type go first.
 pub const KEEP: usize = 2000;
 /// Radar: a picture every five minutes over each square in view, kept for about two hours of a busy view.
 pub const KEEP_RADAR: usize = 600;
+/// Terrain: a square is made once and never changes; a 500 km reach is about 1,300 of them.
+pub const KEEP_TERRAIN: usize = 20_000;
 
 /// The budget for objects of a content type.
 pub fn keep_for(content_type: &str) -> usize {
-    if content_type == crate::weather::RADAR { KEEP_RADAR } else { KEEP }
+    match content_type {
+        crate::weather::RADAR => KEEP_RADAR,
+        crate::weather::terrain::TERRAIN_TILE => KEEP_TERRAIN,
+        _ => KEEP,
+    }
 }
 
 /// An object's id: the SHA-256 of its bytes, in lowercase hex.

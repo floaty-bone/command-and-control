@@ -17,3 +17,5 @@ overview_steps = "0-120/3"
 levels = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200]
 licence = "Public domain (U.S. Government work)"
 attribution = "NOAA NCEP GFS"
+# Held on board by every asset node for its reach, and by operator nodes for all of theirs (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]

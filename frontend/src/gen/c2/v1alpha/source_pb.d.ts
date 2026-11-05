@@ -121,6 +121,43 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
    * @generated from field: c2.v1alpha.WeatherRun weather = 17;
    */
   weather?: WeatherRun | undefined;
+
+  /**
+   * Who holds it on board (WEATHER_PLAN.md step 3), by node role: "asset", "operator". Operator nodes hold every
+   * source while their operators look; one named here is held for the areas a node's assets can reach, before it
+   * is asked for, and kept on disk.
+   *
+   * @generated from field: repeated string onboard = 18;
+   */
+  onboard: string[];
+
+  /**
+   * Switched off on board by an operator (an override): nodes fetch nothing more of it, and let what they hold go
+   * at its next run or snapshot.
+   *
+   * @generated from field: bool onboard_off = 19;
+   */
+  onboardOff: boolean;
+
+  /**
+   * The node fetching it, and until when it holds the lease: another node with the same file stands by until then.
+   *
+   * @generated from field: string fetcher = 20;
+   */
+  fetcher: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp lease_until = 21;
+   */
+  leaseUntil?: Timestamp | undefined;
+
+  /**
+   * A terrain source's squares (WEATHER_PLAN.md step 3), each an object of type application/x-c2-terrain: a c2-wx
+   * tile of one field, `elev`, metres above mean sea level. Hours are unused. Unset for any other source.
+   *
+   * @generated from field: c2.v1alpha.TerrainSet terrain = 22;
+   */
+  terrain?: TerrainSet | undefined;
 };
 
 /**
@@ -128,6 +165,157 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
  * Use `create(SourceSchema)` to create a new message.
  */
 export declare const SourceSchema: GenMessage<Source>;
+
+/**
+ * Terrain heights cut into squares, made once (terrain doesn't change).
+ *
+ * @generated from message c2.v1alpha.TerrainSet
+ */
+export declare type TerrainSet = Message<"c2.v1alpha.TerrainSet"> & {
+  /**
+   * Between two heights, degrees: 1/1200 (3″, about 90 m).
+   *
+   * @generated from field: double spacing_deg = 1;
+   */
+  spacingDeg: number;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.WeatherTile tiles = 2;
+   */
+  tiles: WeatherTile[];
+
+  /**
+   * All the squares' size together.
+   *
+   * @generated from field: uint64 bytes = 3;
+   */
+  bytes: bigint;
+};
+
+/**
+ * Describes the message c2.v1alpha.TerrainSet.
+ * Use `create(TerrainSetSchema)` to create a new message.
+ */
+export declare const TerrainSetSchema: GenMessage<TerrainSet>;
+
+/**
+ * What a node holds on board (WEATHER_PLAN.md step 3), on its TEMPLATE_NODE entity.
+ *
+ * @generated from message c2.v1alpha.HeldData
+ */
+export declare type HeldData = Message<"c2.v1alpha.HeldData"> & {
+  /**
+   * The node's role: "asset", "operator", "gateway".
+   *
+   * @generated from field: string role = 1;
+   */
+  role: string;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.HeldSource sources = 2;
+   */
+  sources: HeldSource[];
+
+  /**
+   * The farthest it holds for, from any of its assets: the largest area's radius.
+   *
+   * @generated from field: double reach_m = 3;
+   */
+  reachM: number;
+
+  /**
+   * What it holds on board, and the most it may.
+   *
+   * @generated from field: uint64 bytes = 4;
+   */
+  bytes: bigint;
+
+  /**
+   * @generated from field: uint64 cap_bytes = 5;
+   */
+  capBytes: bigint;
+
+  /**
+   * The assets it holds for.
+   *
+   * @generated from field: repeated string asset_ids = 6;
+   */
+  assetIds: string[];
+};
+
+/**
+ * Describes the message c2.v1alpha.HeldData.
+ * Use `create(HeldDataSchema)` to create a new message.
+ */
+export declare const HeldDataSchema: GenMessage<HeldData>;
+
+/**
+ * @generated from message c2.v1alpha.HeldSource
+ */
+export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
+  /**
+   * The source's entity id and name.
+   *
+   * @generated from field: string source_id = 1;
+   */
+  sourceId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * Its objects held on board, and how many it wants: equal once it is all in.
+   *
+   * @generated from field: uint32 held = 3;
+   */
+  held: number;
+
+  /**
+   * @generated from field: uint32 wanted = 4;
+   */
+  wanted: number;
+
+  /**
+   * @generated from field: uint64 bytes = 5;
+   */
+  bytes: bigint;
+
+  /**
+   * The run held, for a model; when the newest thing held was made, for the rest.
+   *
+   * @generated from field: google.protobuf.Timestamp run_time = 6;
+   */
+  runTime?: Timestamp | undefined;
+
+  /**
+   * Switched off: kept until its next run, nothing more fetched.
+   *
+   * @generated from field: bool off = 7;
+   */
+  off: boolean;
+
+  /**
+   * Its items arrive as entities (a live source): counted, not fetched.
+   *
+   * @generated from field: bool live = 8;
+   */
+  live: boolean;
+
+  /**
+   * A model's run: "GFS". Empty for the rest.
+   *
+   * @generated from field: string model = 9;
+   */
+  model: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.HeldSource.
+ * Use `create(HeldSourceSchema)` to create a new message.
+ */
+export declare const HeldSourceSchema: GenMessage<HeldSource>;
 
 /**
  * A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).

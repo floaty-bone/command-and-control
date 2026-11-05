@@ -11,6 +11,7 @@ import type { Signal } from '../data/signals'
 import type { Point } from '../data/points'
 import type { Zone } from '../data/zones'
 import type { LayerItem, Source } from '../data/sources'
+import { entityToHeld, type HeldData } from '../data/onboard'
 import { entityToAsset, entityToFeature, entityToSource, entityToPoint, entityToRule, entityToSignal, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
 import { takeLegacyZones } from './legacyZones'
 import { NodeClient } from './nodeClient'
@@ -38,6 +39,8 @@ export interface NodePicture {
   /** Outside sources the gateway fetches (DATA_SOURCES_PLAN.md), and their live items. */
   sources: Source[]
   features: LayerItem[]
+  /** What each node holds on board (WEATHER_PLAN.md step 3), by node id. */
+  held: Map<string, HeldData>
   /** The socket is down or its heartbeats have stopped, and has been for a moment. The last picture stays. */
   nodeOffline: boolean
   /** Other nodes in the mesh, as the node the browser talks to sees them. */
@@ -111,6 +114,7 @@ const EMPTY: NodePicture = {
   alerts: [],
   sources: [],
   features: [],
+  held: new Map(),
   nodeOffline: false,
   peers: [],
   link: NO_LINK,
@@ -134,12 +138,13 @@ export function useNodePicture(): NodePicture {
     const alerts = new Map<string, Alert>()
     const sources = new Map<string, Source>()
     const features = new Map<string, LayerItem>()
+    const held = new Map<string, HeldData>()
     const peers = new Map<string, Peer>()
     let link = NO_LINK
     let dirty = true
     // Which collections changed since the last flush. An array whose contents haven't changed keeps
     // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
-    const changed = { assets: true, tracks: true, signals: true, points: true, zones: true, teams: true, rules: true, tasks: true, alerts: true, sources: true, features: true }
+    const changed = { assets: true, tracks: true, signals: true, points: true, zones: true, teams: true, rules: true, tasks: true, alerts: true, sources: true, features: true, held: true }
     let offsetMs = 0
     let ready = false
     // When the link went down (or the page started), so that a first connection doesn't flash offline.
@@ -148,7 +153,7 @@ export function useNodePicture(): NodePicture {
 
     const publish = () => {
       const c = { ...changed }
-      changed.assets = changed.tracks = changed.signals = changed.points = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = changed.sources = changed.features = false
+      changed.assets = changed.tracks = changed.signals = changed.points = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = changed.sources = changed.features = changed.held = false
       setPicture((p) => ({
         ...p,
         assets: c.assets ? [...assets.values()] : p.assets,
@@ -162,6 +167,7 @@ export function useNodePicture(): NodePicture {
         alerts: c.alerts ? [...alerts.values()] : p.alerts,
         sources: c.sources ? [...sources.values()] : p.sources,
         features: c.features ? [...features.values()] : p.features,
+        held: c.held ? new Map(held) : p.held,
         nodeOffline,
         peers: [...peers.values()],
         link,
@@ -218,6 +224,13 @@ export function useNodePicture(): NodePicture {
           else features.set(e.entityId, entityToFeature(e))
           changed.features = true
           break
+        case Template.NODE: {
+          const h = gone ? null : entityToHeld(e)
+          if (h) held.set(h.node, h)
+          else held.delete(e.entityId.replace(/^node-/, ''))
+          changed.held = true
+          break
+        }
         default:
           // A deleted entity carries little more than its id, so remove it from wherever it is.
           if (gone) {
@@ -230,6 +243,7 @@ export function useNodePicture(): NodePicture {
             rules.delete(e.entityId)
             if (features.delete(e.entityId)) changed.features = true
             if (sources.delete(e.entityId)) changed.sources = true
+            if (held.delete(e.entityId.replace(/^node-/, ''))) changed.held = true
             changed.assets = changed.tracks = changed.signals = changed.points = changed.zones = changed.teams = changed.rules = true
           }
       }

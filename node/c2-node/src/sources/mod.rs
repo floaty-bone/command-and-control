@@ -7,6 +7,7 @@
 pub mod adapters;
 pub mod file;
 pub mod http;
+pub mod lease;
 pub mod lightning;
 
 use std::path::Path;
@@ -77,6 +78,21 @@ pub async fn run(node: Arc<Node>, dir: &Path) {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+        if let Ok(t) = &text
+            && crate::weather::terrain::is_terrain(t)
+        {
+            match crate::weather::terrain::TerrainFile::parse(t) {
+                Ok(f) => {
+                    tokio::spawn(crate::weather::terrain::keep(node.clone(), f));
+                }
+                Err(why) => {
+                    tracing::warn!(file = %path.display(), why, "terrain source refused");
+                    let refused = Source { name: stem.clone(), shape: SourceShape::Grid as i32, state: SourceState::Refused as i32, error: why, ..Default::default() };
+                    publish(&node, entity_of(&stem.to_ascii_lowercase(), refused)).await;
+                }
+            }
+            continue;
+        }
         if let Ok(t) = &text
             && crate::weather::is_grid(t)
         {
@@ -182,18 +198,19 @@ async fn reannounce(node: Arc<Node>) {
     use tokio::sync::broadcast::error::RecvError;
     let mut events = node.events.subscribe();
     loop {
-        match events.recv().await {
+        let to_asset = match events.recv().await {
             Ok(event) => {
                 let crate::node::Event::Peer { info, .. } = &*event else {
                     continue;
                 };
-                if !info.up || info.revoked || info.role == "asset" {
+                if !info.up || info.revoked {
                     continue;
                 }
+                info.role == "asset"
             }
-            Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Lagged(_)) => false,
             Err(RecvError::Closed) => return,
-        }
+        };
         // A node that has just come up may not have heard this one yet, and drops what it can't check: wait for
         // both to have heard each other, then send once for every peer that came up meanwhile.
         tokio::time::sleep(SETTLE).await;
@@ -207,12 +224,17 @@ async fn reannounce(node: Arc<Node>) {
         let mine = owner(&node);
         let held: Vec<Entity> = {
             let st = node.state.lock().await;
+            // An asset node is sent only the items of sources assets hold on board (WEATHER_PLAN.md step 3).
+            let on_assets = |e: &Entity| {
+                let src = e.feature.as_ref().map(|f| f.source_id.clone()).unwrap_or_default();
+                st.store.get(&src).and_then(|s| s.source).is_some_and(|s| s.onboard.iter().any(|r| r == "asset"))
+            };
             st.store
                 .all_published()
                 .filter(|(o, e)| {
                     (*o == mine || *o == "sources")
                         && match e.ontology.as_ref().map(|o| o.template) {
-                            Some(t) if t == Template::Feature as i32 => true,
+                            Some(t) if t == Template::Feature as i32 => !to_asset || on_assets(e),
                             // A withdrawn source: the only one that expires.
                             Some(t) if t == Template::Source as i32 => !e.no_expiry,
                             _ => false,
@@ -250,6 +272,8 @@ struct Status {
 /// Fetches one source on its schedule, for as long as the gateway runs.
 async fn keep(node: Arc<Node>, f: SourceFile) {
     let every = f.every().expect("checked when read");
+    crate::sources::lease::turn(&node, &f.id).await;
+    tokio::spawn(crate::sources::lease::renew(node.clone(), f.id.clone()));
     let mut status = restore(&node, &f).await;
     let key = match f.key_env.as_str() {
         "" => None,
@@ -280,6 +304,7 @@ async fn keep(node: Arc<Node>, f: SourceFile) {
     }
     let mut retry = FIRST_RETRY;
     loop {
+        lease::turn(&node, &f.id).await;
         let wait = match fetch(&f, key.as_deref())
             .await
             .and_then(|body| adapters::read(&f, &body))
@@ -583,7 +608,16 @@ fn source_of(f: &SourceFile, s: &Status) -> Source {
         format: f.format.clone(),
         url: f.url.clone(),
         key_env: f.key_env.clone(),
-        weather: None,
+        onboard: f.onboard.clone(),
+        ..Default::default()
+    }
+}
+
+/// Why an `onboard` list is wrong, if it is.
+pub(crate) fn check_onboard(roles: &[String]) -> Result<(), String> {
+    match roles.iter().find(|r| !matches!(r.as_str(), "asset" | "operator")) {
+        Some(r) => Err(format!("onboard: {r:?} isn't a role; \"asset\" or \"operator\"")),
+        None => Ok(()),
     }
 }
 
@@ -605,8 +639,13 @@ pub(crate) fn entity_of(id: &str, source: Source) -> Entity {
     }
 }
 
-pub(crate) async fn publish(node: &Node, entity: Entity) {
+pub(crate) async fn publish(node: &Node, mut entity: Entity) {
     let id = entity.entity_id.clone();
+    // A source's entity says who fetches it, and holds the lease for as long again (`lease`).
+    if let Some(s) = entity.source.as_mut() {
+        s.fetcher = node.node_id.clone();
+        s.lease_until = Some(timestamp(Node::now_ms() + lease::lease().as_millis() as i64));
+    }
     let body = Request::PublishEntity(PublishEntity {
         entity: Some(entity),
     });

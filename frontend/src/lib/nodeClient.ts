@@ -4,6 +4,7 @@ import {
   ClientMessageSchema,
   ServerMessageSchema,
   SubscribeSchema,
+  QuerySchema,
   WhoCanSchema,
   type Accepted,
   type AgentEvent,
@@ -15,6 +16,7 @@ import {
   type ClientRole,
   type LinkStatus,
   type PeerEvent,
+  type QueryReply,
   type EventType,
   type Subscribe,
   type Welcome,
@@ -77,7 +79,7 @@ export class NodeClient {
   private nextId = 0
   private pending = new Map<string, { resolve: (a: Accepted) => void; reject: (e: Error) => void }>()
   private pendingHistory = new Map<string, { resolve: (points: TrailPoint[]) => void; reject: (e: Error) => void }>()
-  private pendingQuery = new Map<string, { resolve: (candidates: Candidate[]) => void; reject: (e: Error) => void }>()
+  private pendingQuery = new Map<string, { resolve: (reply: QueryReply) => void; reject: (e: Error) => void }>()
   private lastSubscription: Subscribe | null = null
   private watchdog: ReturnType<typeof setTimeout> | null = null
   private retry: ReturnType<typeof setTimeout> | null = null
@@ -186,9 +188,17 @@ export class NodeClient {
    * in its catalog, those that can (empty `why`) first, each nearest first.
    */
   whoCan(w: MessageInitShape<typeof WhoCanSchema>): Promise<Candidate[]> {
+    return this.query({ body: { case: 'whoCan', value: w } }).then((r) => r.candidates)
+  }
+
+  /**
+   * A question for the node: who can take an order, or the weather and the ground it holds on board
+   * (WEATHER_PLAN.md step 3: `weatherAt`, `weatherAlong`, `terrainAt`, `terrainAlong`).
+   */
+  query(q: MessageInitShape<typeof QuerySchema>): Promise<QueryReply> {
     return new Promise((resolve, reject) => {
       const requestId = String(++this.nextId)
-      const body: Request = { case: 'query', value: { body: { case: 'whoCan', value: w } } }
+      const body: Request = { case: 'query', value: q }
       if (!this.send(create(ClientMessageSchema, { requestId, body }))) {
         reject(new Error('Not connected to the node'))
         return
@@ -306,7 +316,7 @@ export class NodeClient {
       case 'queryReply': {
         const p = this.pendingQuery.get(b.value.requestId)
         this.pendingQuery.delete(b.value.requestId)
-        p?.resolve(b.value.candidates)
+        p?.resolve(b.value)
         break
       }
       case 'agentEvent':

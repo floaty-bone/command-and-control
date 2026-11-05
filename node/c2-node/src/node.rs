@@ -548,8 +548,20 @@ impl Node {
 
     /// Answers a question for the node's judgement: who can take an order.
     pub async fn query(&self, q: Query) -> Result<QueryReply, String> {
-        let Some(crate::pb::query::Body::WhoCan(w)) = q.body else {
-            return Err("empty query".into());
+        use crate::pb::query::Body;
+        // The weather and the ground, from what this node holds on board (WEATHER_PLAN.md step 3).
+        let reply = |weather, terrain| QueryReply { weather, terrain, ..Default::default() };
+        let w = match q.body {
+            Some(Body::WhoCan(w)) => w,
+            Some(Body::WeatherAt(w)) => return Ok(reply(crate::onboard::weather_at(self, &w.points, &w.model).await, Vec::new())),
+            Some(Body::WeatherAlong(w)) => {
+                return Ok(reply(crate::onboard::weather_along(self, &w.path, w.spacing_m, &w.model).await, Vec::new()));
+            }
+            Some(Body::TerrainAt(t)) => return Ok(reply(Vec::new(), crate::onboard::terrain_at(self, &t.points).await)),
+            Some(Body::TerrainAlong(t)) => {
+                return Ok(reply(Vec::new(), crate::onboard::terrain_along(self, &t.path, t.spacing_m).await));
+            }
+            None => return Err("empty query".into()),
         };
         let st = self.state.lock().await;
         let held = |id: &str, what: &str| st.store.get(id).ok_or_else(|| format!("No such {what}"));
@@ -575,6 +587,7 @@ impl Node {
         Ok(QueryReply {
             request_id: String::new(),
             candidates: capable::candidates(&assets, w.task_type(), target, busy),
+            ..Default::default()
         })
     }
 

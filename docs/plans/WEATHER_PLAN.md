@@ -485,6 +485,58 @@ their areas cover; a cut keeps them and the answers say their age; a new run rea
 throttled link (the `impair.rs` budget); `WeatherAt` and `TerrainAt` from an asset's node equal the fetcher's to the
 last bit; a source switched off is dropped at the next snapshot.
 
+**Designed in detail, 2026-11-05, against the code.**
+
+- **The file.** `onboard = ["asset", "operator"]` in any source file (grid, live or reference); without it a source is
+  held by operator nodes only as they look. GFS, ECMWF, METAR, airfields and the new `terrain` source say both.
+- **Any node with internet fetches; one at a time, by lease.** `--sources` is taken by any node, not only a
+  gateway. Every source entity says who fetches it (`Source.fetcher`) and until when (`Source.lease_until`, 3 min,
+  renewed every minute). A node with the same file stands by while another node's lease is live and that node's id
+  is lower than its own; when the lease lapses it takes over, carrying on from the run the last fetcher published
+  (its tiles are objects any node can fetch). Two fetchers after a split both fetch; once healed, the higher id
+  yields. Source entities and live items are written by a node's `sources` service, and any node's may write
+  them (the store's owner check treats every `<node>/sources` as one owner), so a takeover is a plain publish.
+- **Terrain is a source** (`node/sources/terrain.toml`, `format = "terrarium"`): AWS's Terrarium tiles (the map's
+  own terrain), at zoom 11, resampled at the fetching node into 0.25° squares at 3″ (about 90 m, the spacing of
+  SRTM3 and Copernicus GLO-90 and finer than a TAWS database's en-route 30″), each a `c2-wx` tile of one field,
+  `elev`, in whole metres. Sea and bathymetry read 0 (anything below −50 m: a dry depression reads higher than it is,
+  which errs safe for clearance). Terrain never changes: a square is made once. A 500 km reach is about 1,300 squares
+  and 110 MB; the demo's few dozen. Listed on its source entity as `Source.terrain` (the tile list, like a run's).
+- **What a node holds** (`onboard.rs`, every node, every 20 s). Its areas: on an asset node, a disk round each
+  asset it publishes and round its home, the asset's reach (at cruise on what it has left) plus a quarter or 50 km,
+  whichever is more (terrain: plus a quarter or 10 km, at least 30 km); round the target of its live order too. An
+  operator or gateway node takes every asset's. For each source whose `onboard` names the node's role and which isn't
+  switched off: a grid's fine tiles over the areas (the hour block holding now first, then later ones, then earlier;
+  nearest an asset first within a block), terrain's squares over the areas nearest first, a reference source's
+  snapshot whole. They are fetched one at a time from whichever peer holds them and **pinned**: a pinned object is
+  never pushed out by its type's budget. Pins outside what is wanted are let go (the object then ages out as any
+  other); a switched-off source keeps its pins until its next snapshot or run, so a route being flown keeps its
+  data. Pinned bytes are capped (`--onboard-mb`, 500 by default): the wanted list is cut where the cap is reached,
+  so it is the far and late ones that go. Live sources need nothing more: their items reach every node, asset
+  nodes too, when the source says `asset`.
+- **The node's own entity.** Each node publishes `node-<id>` (a new `TEMPLATE_NODE`), with `HeldData`: per source,
+  objects held and wanted, bytes, the run or snapshot held and when it was made; the assets and reach it holds for;
+  its bytes and cap. Every node sees what every other holds. (Cut off is told by age: a run two behind is said in
+  the warning colour.)
+- **The API** (`Query` in `api.proto`, so a workload on the node, such as a planner on the companion computer, an
+  operator and the agent all ask the same way): `WeatherAt` (4D points: latitude, longitude, metres above mean sea
+  level, time; every model held, or one), `WeatherAlong` (a 4D path, sampled every `spacing_m`, times interpolated
+  along each leg), `TerrainAt`, `TerrainAlong`. Each answer carries the model and run it came from, or why there is
+  none (`No forecast`: past the last step held, never the last step stretched; `Not held`). Answered from what the
+  node holds, fetching what it lacks from a peer while it can. `GetWeatherGrid` is the object fetch that already
+  exists (the run lists its tiles); `SubscribeWeather` is subscribing to the source entities; `QueryLayers` goes to
+  item 13's step 2 with the vector layers' spatial index.
+- **What the operator sees.** The asset inspector's **On board** row, from its node's `HeldData`: `GFS 06Z · ECMWF
+  00Z · Terrain · METAR · Airfields · 120 km`; `Fetching 7 of 12` while it fills; in the warning colour `Cut off ·
+  GFS 14 h old`. Clicked, one line per source with what it holds. The source inspector gains the **On board** switch
+  (an override, `source.onboard_off`, so every node sees it and the record says who) and `Held by asset-1, asset-2,
+  ops-1`.
+
+*Built 2026-11-05.* As designed, with: the cap in MB (10⁶ bytes); a fetcher yields to a lower id only (two
+starting at once both fetch until the higher's next pass); METAR and airfields arrive on asset nodes as they do
+everywhere (live entities, and the snapshot pinned); the terrain stub in `sim:weather` is a plane of known heights,
+read back within a metre. `docs/WEATHER.md` is the planner's reference.
+
 ### Step 4 — What is there now: radar, lightning, satellite, tops; the briefing and the hazards
 
 **What it adds.** The observed layers of *The layers* above, each from the source in its table. They are relayed as

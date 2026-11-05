@@ -76,6 +76,8 @@ message Entity {
   // The boxes a node's operators are looking at with weather drawn (WEATHER_PLAN.md step 2), published by that
   // node for a gateway to fetch the fine grid over; it expires when they stop looking.
   WeatherWanted weather_wanted = 39;
+  // What a TEMPLATE_NODE entity holds on board (WEATHER_PLAN.md step 3).
+  HeldData held_data = 40;
 }
 
 // Lattice's `transponderCodes`. Codes are kept as Lattice keeps them: Mode 3/A as its four octal digits read as
@@ -277,6 +279,8 @@ enum Template {
   TEMPLATE_SOURCE = 8;
   // One item of an outside source: context, drawn only when its layer is ticked.
   TEMPLATE_FEATURE = 9;
+  // A node of the mesh, as it says itself: what it holds on board.
+  TEMPLATE_NODE = 10;
 }
 
 // What the thing physically is. Drives the icon.

@@ -14,6 +14,7 @@ pub mod file;
 pub mod grib;
 pub mod models;
 pub mod radar;
+pub mod terrain;
 pub mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,6 +126,9 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
     if radar::is_radar(&f.format) {
         return radar::keep(node, f).await;
     }
+    // Another node may be fetching it: this one stands by, then carries on from the run that node published.
+    crate::sources::lease::turn(&node, &f.id).await;
+    tokio::spawn(crate::sources::lease::renew(node.clone(), f.id.clone()));
     let mut held = restore(&node, &f).await;
     if !f.key_env.is_empty() && std::env::var(&f.key_env).map_or(true, |k| k.trim().is_empty()) {
         held.state = SourceState::NeedsKey;
@@ -146,6 +150,11 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
     // When each run that wasn't out yet was last tried, so a late run is asked for again only every so often.
     let mut tried: BTreeMap<i64, i64> = BTreeMap::new();
     loop {
+        if crate::sources::lease::yields_to(&node, &f.id).await.is_some() {
+            // Yielded to another fetcher (a split healed): carry on from what it holds once it stops.
+            crate::sources::lease::turn(&node, &f.id).await;
+            held = restore(&node, &f).await;
+        }
         let wanted = wanted(&node, &f).await;
         let now = Node::now_ms();
         let idle = wanted.is_empty() && coarse_hours(&f).is_empty();
@@ -846,6 +855,8 @@ fn source_of(f: &WeatherFile, held: &Held) -> Source {
             previous_run_time: (held.previous_run_ms > 0).then(|| timestamp(held.previous_run_ms)),
             tiles: held.tiles.clone(),
         }),
+        onboard: f.onboard.clone(),
+        ..Default::default()
     }
 }
 

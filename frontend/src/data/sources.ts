@@ -39,6 +39,14 @@ export interface Source {
   layers: SourceLayer[]
   /** A grid source's run held (WEATHER_PLAN.md): the model's weather tiles. */
   weather?: WeatherRun
+  /** Who holds it on board (WEATHER_PLAN.md step 3): "asset", "operator". */
+  onboard: string[]
+  /** Switched off on board by an operator. */
+  onboardOff: boolean
+  /** The node fetching it, while its lease holds. */
+  fetcher: string
+  /** A terrain source's squares: how many, how big, the spacing in degrees. */
+  terrain?: { squares: number; bytes: number; spacingDeg: number }
 }
 
 /** One model run as the gateway holds it, cut into tiles a node fetches for its reach. */

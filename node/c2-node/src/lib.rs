@@ -19,6 +19,7 @@ pub mod mcu;
 pub mod mesh;
 pub mod node;
 pub mod objects;
+pub mod onboard;
 pub mod pki;
 pub mod problems;
 pub mod rules;

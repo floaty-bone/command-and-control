@@ -1634,6 +1634,33 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: WhoCan;
     case: "whoCan";
+  } | {
+    /**
+     * The weather and terrain the node holds on board (WEATHER_PLAN.md step 3): what a planner, the agent or an
+     * operator reads, answered with QueryReply's `weather` or `terrain`.
+     *
+     * @generated from field: c2.v1alpha.WeatherAt weather_at = 2;
+     */
+    value: WeatherAt;
+    case: "weatherAt";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.WeatherAlong weather_along = 3;
+     */
+    value: WeatherAlong;
+    case: "weatherAlong";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.TerrainAt terrain_at = 4;
+     */
+    value: TerrainAt;
+    case: "terrainAt";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.TerrainAlong terrain_along = 5;
+     */
+    value: TerrainAlong;
+    case: "terrainAlong";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1642,6 +1669,214 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
  * Use `create(QuerySchema)` to create a new message.
  */
 export declare const QuerySchema: GenMessage<Query>;
+
+/**
+ * A point in four dimensions: where, how high (metres above mean sea level) and when.
+ *
+ * @generated from message c2.v1alpha.Point4
+ */
+export declare type Point4 = Message<"c2.v1alpha.Point4"> & {
+  /**
+   * @generated from field: double lat_deg = 1;
+   */
+  latDeg: number;
+
+  /**
+   * @generated from field: double lon_deg = 2;
+   */
+  lonDeg: number;
+
+  /**
+   * @generated from field: double alt_m = 3;
+   */
+  altM: number;
+
+  /**
+   * Milliseconds since the epoch; 0 for now.
+   *
+   * @generated from field: int64 time_ms = 4;
+   */
+  timeMs: bigint;
+};
+
+/**
+ * Describes the message c2.v1alpha.Point4.
+ * Use `create(Point4Schema)` to create a new message.
+ */
+export declare const Point4Schema: GenMessage<Point4>;
+
+/**
+ * Every field at each point, from every model held, or only `model` ("GFS", "ECMWF").
+ *
+ * @generated from message c2.v1alpha.WeatherAt
+ */
+export declare type WeatherAt = Message<"c2.v1alpha.WeatherAt"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.Point4 points = 1;
+   */
+  points: Point4[];
+
+  /**
+   * @generated from field: string model = 2;
+   */
+  model: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherAt.
+ * Use `create(WeatherAtSchema)` to create a new message.
+ */
+export declare const WeatherAtSchema: GenMessage<WeatherAt>;
+
+/**
+ * The same along a path flown through its points in order, at the heights and times given: sampled every
+ * `spacing_m` along each leg (0: at the points only), height and time interpolated between its ends.
+ *
+ * @generated from message c2.v1alpha.WeatherAlong
+ */
+export declare type WeatherAlong = Message<"c2.v1alpha.WeatherAlong"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.Point4 path = 1;
+   */
+  path: Point4[];
+
+  /**
+   * @generated from field: double spacing_m = 2;
+   */
+  spacingM: number;
+
+  /**
+   * @generated from field: string model = 3;
+   */
+  model: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherAlong.
+ * Use `create(WeatherAlongSchema)` to create a new message.
+ */
+export declare const WeatherAlongSchema: GenMessage<WeatherAlong>;
+
+/**
+ * @generated from message c2.v1alpha.TerrainAt
+ */
+export declare type TerrainAt = Message<"c2.v1alpha.TerrainAt"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.LatLon points = 1;
+   */
+  points: LatLon[];
+};
+
+/**
+ * Describes the message c2.v1alpha.TerrainAt.
+ * Use `create(TerrainAtSchema)` to create a new message.
+ */
+export declare const TerrainAtSchema: GenMessage<TerrainAt>;
+
+/**
+ * The ground along a path, every `spacing_m` (0: 90 m, the terrain's own spacing), at most 10,000 samples.
+ *
+ * @generated from message c2.v1alpha.TerrainAlong
+ */
+export declare type TerrainAlong = Message<"c2.v1alpha.TerrainAlong"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.LatLon path = 1;
+   */
+  path: LatLon[];
+
+  /**
+   * @generated from field: double spacing_m = 2;
+   */
+  spacingM: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.TerrainAlong.
+ * Use `create(TerrainAlongSchema)` to create a new message.
+ */
+export declare const TerrainAlongSchema: GenMessage<TerrainAlong>;
+
+/**
+ * One model's weather at one point. When nothing held covers it, `values` is empty and `why` says so.
+ *
+ * @generated from message c2.v1alpha.WeatherSample
+ */
+export declare type WeatherSample = Message<"c2.v1alpha.WeatherSample"> & {
+  /**
+   * @generated from field: c2.v1alpha.Point4 at = 1;
+   */
+  at?: Point4 | undefined;
+
+  /**
+   * @generated from field: string model = 2;
+   */
+  model: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp run_time = 3;
+   */
+  runTime?: Timestamp | undefined;
+
+  /**
+   * By the tiles' names ("u", "t", "gust", "ice"), in their units (c2-wx's FIELDS).
+   *
+   * @generated from field: map<string, double> values = 4;
+   */
+  values: { [key: string]: number };
+
+  /**
+   * "No forecast": past the last hour held, or before the run. "Not held": no tile here.
+   *
+   * @generated from field: string why = 5;
+   */
+  why: string;
+
+  /**
+   * Metres along the path from its first point, for WeatherAlong.
+   *
+   * @generated from field: double along_m = 6;
+   */
+  alongM: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.WeatherSample.
+ * Use `create(WeatherSampleSchema)` to create a new message.
+ */
+export declare const WeatherSampleSchema: GenMessage<WeatherSample>;
+
+/**
+ * @generated from message c2.v1alpha.TerrainSample
+ */
+export declare type TerrainSample = Message<"c2.v1alpha.TerrainSample"> & {
+  /**
+   * @generated from field: c2.v1alpha.LatLon at = 1;
+   */
+  at?: LatLon | undefined;
+
+  /**
+   * Metres above mean sea level; meaningless unless `held`.
+   *
+   * @generated from field: double elevation_m = 2;
+   */
+  elevationM: number;
+
+  /**
+   * @generated from field: bool held = 3;
+   */
+  held: boolean;
+
+  /**
+   * @generated from field: double along_m = 4;
+   */
+  alongM: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.TerrainSample.
+ * Use `create(TerrainSampleSchema)` to create a new message.
+ */
+export declare const TerrainSampleSchema: GenMessage<TerrainSample>;
 
 /**
  * Which of the assets this node holds could take an order of this type on this target: a track for
@@ -1692,6 +1927,16 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: repeated c2.v1alpha.Candidate candidates = 2;
    */
   candidates: Candidate[];
+
+  /**
+   * @generated from field: repeated c2.v1alpha.WeatherSample weather = 3;
+   */
+  weather: WeatherSample[];
+
+  /**
+   * @generated from field: repeated c2.v1alpha.TerrainSample terrain = 4;
+   */
+  terrain: TerrainSample[];
 };
 
 /**

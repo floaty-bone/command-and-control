@@ -1,8 +1,25 @@
 import { ageText, runName, sizeText, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
+import type { HeldData } from '../data/onboard'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 
 /** The right panel for an outside source: where it comes from, how it is doing, under which licence. */
-export function SourceDetail({ source: s, time, ticked, onToggle }: { source: Source; time: number; ticked: ReadonlySet<string>; onToggle: (key: string) => void }) {
+export function SourceDetail({
+  source: s,
+  time,
+  ticked,
+  onToggle,
+  held,
+  onOnboard,
+}: {
+  source: Source
+  time: number
+  ticked: ReadonlySet<string>
+  onToggle: (key: string) => void
+  /** What every node holds on board, by node id. */
+  held: ReadonlyMap<string, HeldData>
+  /** Switches it on or off on board, for every node. */
+  onOnboard: (on: boolean) => void
+}) {
   const st = sourceState(s, time)
   const state = st === 'stale' ? 'Stale' : st === 'ok' ? 'Working' : (stateText(st) ?? '—')
   const every = s.everyS >= 86_400 ? `${s.everyS / 86_400} d` : s.everyS >= 3600 ? `${s.everyS / 3600} h` : `${Math.round(s.everyS / 60)} min`
@@ -12,7 +29,7 @@ export function SourceDetail({ source: s, time, ticked, onToggle }: { source: So
       <Section title="Source">
         <Prop label="State" tone={st === 'ok' ? undefined : 'warn'}>
           {state}
-          {s.fetchedAt > 0 && <span className="prop-meta">{ageText(time - s.fetchedAt)} ago</span>}
+          {s.fetchedAt > 0 && <span className="prop-meta">{ageText(time - s.fetchedAt) === 'now' ? 'now' : `${ageText(time - s.fetchedAt)} ago`}</span>}
         </Prop>
         {s.error && (
           <Prop label="Why" wrap>
@@ -20,7 +37,7 @@ export function SourceDetail({ source: s, time, ticked, onToggle }: { source: So
           </Prop>
         )}
         {s.shape !== 'grid' && <Prop label="Items">{s.itemCount.toLocaleString()}</Prop>}
-        <Prop label="Fetched">{`Every ${every} · ${s.shape === 'live' ? 'live' : s.shape === 'grid' ? 'each run' : 'snapshot'}`}</Prop>
+        <Prop label="Fetched">{s.terrain ? 'Once a square' : `Every ${every} · ${s.shape === 'live' ? 'live' : s.shape === 'grid' ? 'each run' : 'snapshot'}`}</Prop>
         <Prop label="From" wrap>
           <span className="prop-text" title={s.url}>
             {host(s.url)}
@@ -36,6 +53,16 @@ export function SourceDetail({ source: s, time, ticked, onToggle }: { source: So
         </Prop>
       </Section>
       {s.weather && <RunSection source={s} time={time} />}
+      {s.terrain && (
+        <Section title="Terrain">
+          <Prop label="Squares">
+            {`${s.terrain.squares.toLocaleString()} × 0.25°`}
+            <span className="prop-meta">{`${Math.round(s.terrain.spacingDeg * 3600)}″ · ${Math.round(s.terrain.spacingDeg * 111_000)} m`}</span>
+          </Prop>
+          <Prop label="Size">{sizeText(s.terrain.bytes)}</Prop>
+        </Section>
+      )}
+      <OnBoardSection source={s} held={held} onOnboard={onOnboard} />
       {s.layers.length > 0 && (
         <Section title="Layers">
           {s.layers.map((l) => (
@@ -49,6 +76,36 @@ export function SourceDetail({ source: s, time, ticked, onToggle }: { source: So
         </Section>
       )}
     </aside>
+  )
+}
+
+/**
+ * Who holds it on board (WEATHER_PLAN.md step 3): the roles its file names, the switch that turns it off for every
+ * node, which node fetches it and which hold it.
+ */
+function OnBoardSection({ source: s, held, onOnboard }: { source: Source; held: ReadonlyMap<string, HeldData>; onOnboard: (on: boolean) => void }) {
+  const holders = [...held.values()]
+    .filter((h) => h.sources.some((x) => x.sourceId === s.id && x.held > 0))
+    .map((h) => h.node)
+    .sort()
+  const roles = s.onboard.includes('asset') ? (s.onboard.includes('operator') ? 'Assets · operators' : 'Assets') : 'Operators, as they look'
+  return (
+    <Section title="On board">
+      <Prop label="Held by" tone={s.onboardOff ? 'quiet' : undefined}>
+        {s.onboardOff ? 'Off' : roles}
+        {s.onboard.length > 0 && (
+          <RowButton onClick={() => onOnboard(s.onboardOff)} title={s.onboardOff ? 'Hold it on board again, on every node' : 'Stop holding it on board, on every node: what is held goes at its next run'}>
+            {s.onboardOff ? 'On' : 'Off'}
+          </RowButton>
+        )}
+      </Prop>
+      {s.fetcher && <Prop label="Fetched by">{s.fetcher}</Prop>}
+      {holders.length > 0 && (
+        <Prop label="Nodes" wrap>
+          <span className="prop-text">{holders.join(' · ')}</span>
+        </Prop>
+      )}
+    </Section>
   )
 }
 

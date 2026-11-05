@@ -999,6 +999,10 @@ export function entityToSource(e: Entity): Source {
     format: s?.format ?? '',
     url: s?.url ?? '',
     keyEnv: s?.keyEnv ?? '',
+    onboard: [...(s?.onboard ?? [])],
+    onboardOff: s?.onboardOff ?? false,
+    fetcher: s?.fetcher ?? '',
+    ...(s?.terrain ? { terrain: { squares: s.terrain.tiles.length, bytes: Number(s.terrain.bytes), spacingDeg: s.terrain.spacingDeg } } : {}),
     layers: (s?.layers ?? []).map((l) => ({
       key: `${e.entityId}/${l.id}`,
       id: l.id,

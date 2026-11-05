@@ -522,7 +522,67 @@ enum AgentAuthority {
 message Query {
   oneof body {
     WhoCan who_can = 1;
+    // The weather and terrain the node holds on board (WEATHER_PLAN.md step 3): what a planner, the agent or an
+    // operator reads, answered with QueryReply's `weather` or `terrain`.
+    WeatherAt weather_at = 2;
+    WeatherAlong weather_along = 3;
+    TerrainAt terrain_at = 4;
+    TerrainAlong terrain_along = 5;
   }
+}
+
+// A point in four dimensions: where, how high (metres above mean sea level) and when.
+message Point4 {
+  double lat_deg = 1;
+  double lon_deg = 2;
+  double alt_m = 3;
+  // Milliseconds since the epoch; 0 for now.
+  int64 time_ms = 4;
+}
+
+// Every field at each point, from every model held, or only `model` ("GFS", "ECMWF").
+message WeatherAt {
+  repeated Point4 points = 1;
+  string model = 2;
+}
+
+// The same along a path flown through its points in order, at the heights and times given: sampled every
+// `spacing_m` along each leg (0: at the points only), height and time interpolated between its ends.
+message WeatherAlong {
+  repeated Point4 path = 1;
+  double spacing_m = 2;
+  string model = 3;
+}
+
+message TerrainAt {
+  repeated LatLon points = 1;
+}
+
+// The ground along a path, every `spacing_m` (0: 90 m, the terrain's own spacing), at most 10,000 samples.
+message TerrainAlong {
+  repeated LatLon path = 1;
+  double spacing_m = 2;
+}
+
+// One model's weather at one point. When nothing held covers it, `values` is empty and `why` says so.
+message WeatherSample {
+  Point4 at = 1;
+  string model = 2;
+  google.protobuf.Timestamp run_time = 3;
+  // By the tiles' names ("u", "t", "gust", "ice"), in their units (c2-wx's FIELDS).
+  map<string, double> values = 4;
+  // "No forecast": past the last hour held, or before the run. "Not held": no tile here.
+  string why = 5;
+  // Metres along the path from its first point, for WeatherAlong.
+  double along_m = 6;
+}
+
+message TerrainSample {
+  LatLon at = 1;
+  // Metres above mean sea level; meaningless unless `held`.
+  double elevation_m = 2;
+  bool held = 3;
+  double along_m = 4;
 }
 
 // Which of the assets this node holds could take an order of this type on this target: a track for
@@ -538,6 +598,8 @@ message QueryReply {
   string request_id = 1;
   // Every asset with the order in its catalog, those that can take it first, each nearest first.
   repeated Candidate candidates = 2;
+  repeated WeatherSample weather = 3;
+  repeated TerrainSample terrain = 4;
 }
 
 message Candidate {

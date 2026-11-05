@@ -182,7 +182,9 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                 }
                 const keys = usable.map(({ l }) => l.key)
                 // The models' own layers: wind, and one field at a time (ticking one unticks the other).
-                const wx = grids.length > 0 ? wxRows.filter((w) => shows(w.label, group) || grids.some((s) => shows(s.name, group))) : []
+                // Terrain is a grid too (WEATHER_PLAN.md step 3), held on board, but nothing the weather draws from.
+                const models = grids.filter((s) => !s.terrain)
+                const wx = models.length > 0 ? wxRows.filter((w) => shows(w.label, group) || models.some((s) => shows(s.name, group))) : []
                 const state = all(keys.map((k) => layers.ticked.has(k)))
                 const groupState = all([...keys.map((k) => layers.ticked.has(k)), ...(wx.length ? [weather.wind, weather.field !== null] : [])])
                 const anyOn = groupState !== false
@@ -279,6 +281,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                           >
                             {pick && <span className="layers-menu__radio" data-on={active} aria-hidden />}
                             <span className="layers-menu__name">{s.name}</span>
+                            {s.terrain && <span className="layers-menu__count">{`${s.terrain.squares.toLocaleString()} squares`}</span>}
                             {usable && (
                               <span className="layers-menu__count">
                                 {isObservation(w) ? clockName(w.runMs) : w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}

@@ -97,6 +97,9 @@ pub struct SourceFile {
     /// half the globe; we keep our regions).
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
+    /// Who holds it on board (WEATHER_PLAN.md step 3): "asset", "operator". Empty: operators, as they look.
+    #[serde(default)]
+    pub onboard: Vec<String>,
 }
 
 fn default_every() -> String {
@@ -122,6 +125,7 @@ impl SourceFile {
                 && s.bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         };
+        crate::sources::check_onboard(&self.onboard)?;
         if !good_id(&self.id) {
             return Err(format!(
                 "id {:?}: lowercase letters, digits and dashes, at most 40",

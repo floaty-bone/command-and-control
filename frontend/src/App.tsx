@@ -76,7 +76,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client, sources, features } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client, sources, features, held } = useNodePicture()
   // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
   const layers = useLayers(sources, features)
   // Weather (WEATHER_PLAN.md step 2): read through this node from the tiles the gateway makes, none drawn until
@@ -1139,7 +1139,16 @@ export default function App() {
               zones={zones.map((z) => ({ id: z.id, name: z.name }))}
             />
           ) : selectedSource ? (
-            <SourceDetail source={selectedSource} time={time} ticked={layers.ticked} onToggle={layers.toggle} />
+            <SourceDetail
+              source={selectedSource}
+              time={time}
+              ticked={layers.ticked}
+              onToggle={layers.toggle}
+              held={held}
+              onOnboard={(on) =>
+                act({ case: 'overrideEntity', value: { entityId: selectedSource.id, fieldPath: 'source.onboard_off', value: create(EntitySchema, { source: { onboardOff: !on } }) } })
+              }
+            />
           ) : selectedItem ? (
             <FeatureDetail
               item={selectedItem}
@@ -1215,6 +1224,7 @@ export default function App() {
               natoSymbols={mapDisplay.symbols === 'nato'}
               key={selected?.id ?? 'none'}
               asset={selected}
+              held={(selected?.node && held.get(selected.node)) || null}
               time={time}
               task={taskFor(tasks, selectedId)}
               failure={lastFailure(tasks, selectedId)}

@@ -69,9 +69,15 @@ struct Args {
     #[arg(long)]
     lattice_url: Option<String>,
 
-    /// A folder of data source files (*.toml, DATA_SOURCES_PLAN.md) to fetch and publish. Gateways only.
+    /// A folder of data source files (*.toml, DATA_SOURCES_PLAN.md) to fetch and publish: any node with internet.
+    /// Each source is fetched by one node at a time; another with the same file stands by (WEATHER_PLAN.md step 3).
     #[arg(long)]
     sources: Option<std::path::PathBuf>,
+
+    /// The most this node holds on board of the sources it keeps for its assets' reach, in MB (WEATHER_PLAN.md
+    /// step 3): the farthest and latest go first.
+    #[arg(long, default_value_t = 500)]
+    onboard_mb: u64,
 
     /// The flight controller under this node, as tcp:<host>:<port> (mcu-sitl serves 127.0.0.1:5760) or
     /// serial:<port>:<baud>. Needs --mcu-asset and --mcu-home.
@@ -260,13 +266,16 @@ async fn main() -> std::io::Result<()> {
             _ => tracing::warn!("--lattice-url needs LATTICE_TOKEN; not bridging to Lattice"),
         }
     }
+    // Any node with internet may fetch (WEATHER_PLAN.md step 3); each source by one node at a time, by lease.
     if let Some(dir) = args.sources {
-        if identity.role() != "gateway" {
-            tracing::warn!("only a gateway fetches data sources; ignoring --sources");
-        } else {
-            let node = node.clone();
-            tokio::spawn(async move { c2_node::sources::run(node, &dir).await });
-        }
+        let node = node.clone();
+        tokio::spawn(async move { c2_node::sources::run(node, &dir).await });
+    }
+    // Every node holds on board what its assets decide with, for their reach.
+    {
+        let node = node.clone();
+        let cap = args.onboard_mb.saturating_mul(1_000_000);
+        tokio::spawn(async move { c2_node::onboard::run(node, cap).await });
     }
     if let (Some(endpoint), Some(asset), Some(home)) = (args.mcu, args.mcu_asset, args.mcu_home) {
         let (mut mcu, commands) = c2_node::mcu::Mcu::new(asset.clone(), home);

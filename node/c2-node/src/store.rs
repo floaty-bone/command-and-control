@@ -59,11 +59,24 @@ struct Correction {
     provenance: Provenance,
 }
 
+/// Whether `by` may write what `holder` published: itself, or any node's sources service for another's
+/// (WEATHER_PLAN.md step 3: any node with internet fetches a source, one at a time by lease, and the next to take
+/// it over writes the same entities).
+fn same_owner(holder: &str, by: &str) -> bool {
+    let sources = |o: &str| o == "sources" || o.ends_with("/sources");
+    holder == by || (sources(holder) && sources(by))
+}
+
 /// Copies one field from an override's value onto the entity being viewed.
 type CopyField = fn(&mut Entity, &Entity);
 
 /// The fields an operator may override, and how each is copied from the override's value.
 const OVERRIDABLE: &[(&str, CopyField)] = &[
+    // A source switched off on board (WEATHER_PLAN.md step 3), for every node, by an operator.
+    ("source.onboard_off", |to, from| {
+        let off = from.source.as_ref().is_some_and(|s| s.onboard_off);
+        to.source.get_or_insert_with(Default::default).onboard_off = off;
+    }),
     ("mil_view.disposition", |to, from| {
         let disposition = from
             .mil_view
@@ -408,7 +421,7 @@ impl Store {
             provenance.source_update_time = Some(now);
         }
         let kind = match self.published.get(&entity.entity_id) {
-            Some((holder, _)) if holder != owner => {
+            Some((holder, _)) if !same_owner(holder, owner) => {
                 return Err(Rejection::NotOwner {
                     owner: holder.clone(),
                 });
@@ -434,7 +447,7 @@ impl Store {
     pub fn delete(&mut self, by: &str, id: &str) -> Result<Change, Rejection> {
         match self.published.get(id) {
             None => Err(Rejection::UnknownEntity),
-            Some((owner, _)) if owner != by => Err(Rejection::NotOwner {
+            Some((owner, _)) if !same_owner(owner, by) => Err(Rejection::NotOwner {
                 owner: owner.clone(),
             }),
             Some(_) => {

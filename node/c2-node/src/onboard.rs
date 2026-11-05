@@ -1,0 +1,604 @@
+//! On board (WEATHER_PLAN.md step 3): every node holds what it decides with for its assets' reach, so its planner,
+//! its agent and its own judgement keep working with no frontend and no link.
+//!
+//! A source file says who holds it (`onboard = ["asset", "operator"]`). Every 20 s each node works out its areas (on
+//! an asset node, round each asset it publishes, its home and its live order's target, as far as it can reach and
+//! a margin; on an operator or gateway node, every asset's), lists the objects of each such source over them in
+//! priority order (the forecast hours holding now first, nearest an asset first), fetches what it lacks from
+//! whichever peer holds it, one at a time, and pins it: a pinned object is never pushed out by its type's budget.
+//! What falls outside is let go and ages out as any other object. Pinned bytes are capped, the far and late cut
+//! first. The node says what it holds on its own entity (`node-<id>`, `HeldData`), and answers the weather and the
+//! ground at any point or along any path from what it holds (`Query`'s `WeatherAt`, `WeatherAlong`, `TerrainAt`,
+//! `TerrainAlong`).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use c2_wx::Tile;
+
+use crate::node::{Node, State};
+use crate::pb::client_message::Body as Request;
+use crate::pb::{
+    task_spec, Aliases, ClientRole, Entity, HeldData, HeldSource, LatLon, Ontology, Point4, PublishEntity, Source,
+    Template, TerrainSample, WeatherSample, WeatherTile,
+};
+use crate::sources::{ms, timestamp};
+
+/// How often a node looks at what it should hold; `C2_ONBOARD_S` for a check.
+fn every() -> Duration {
+    std::env::var("C2_ONBOARD_S")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(Duration::from_secs(20), Duration::from_secs)
+}
+
+/// The node's own entity is published again at least this often, and lives three times as long.
+const REPUBLISH_MS: i64 = 5 * 60_000;
+/// The most objects fetched in one pass, so what it holds is said as it fills.
+const PER_PASS: usize = 24;
+/// Decoded tiles kept in memory for queries.
+const CACHE: usize = 48;
+/// The most samples one query answers.
+const MAX_WEATHER: usize = 2_000;
+const MAX_TERRAIN: usize = 10_000;
+/// The terrain's own spacing, the default along a path.
+const TERRAIN_SPACING_M: f64 = 90.0;
+
+/// A disk of the globe: centre and radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Disc {
+    pub lat: f64,
+    pub lon: f64,
+    pub r_m: f64,
+}
+
+/// How far round an asset is held: its reach at least `least_m`, plus `frac` of it or `margin_m`, whichever is
+/// more.
+#[derive(Debug, Clone, Copy)]
+pub struct Margin {
+    pub least_m: f64,
+    pub frac: f64,
+    pub margin_m: f64,
+}
+
+/// The weather: 5° squares, so the reach of even a ground robot takes one whole.
+pub const WEATHER: Margin = Margin { least_m: 50_000.0, frac: 0.25, margin_m: 50_000.0 };
+/// The ground: 0.25° squares, so the margin can be tighter.
+pub const TERRAIN: Margin = Margin { least_m: 30_000.0, frac: 0.25, margin_m: 10_000.0 };
+
+/// The disks round one asset: where it is, its home and its live order's target, each as far as it can reach.
+pub fn asset_discs(e: &Entity, target: Option<(f64, f64)>, m: Margin) -> Vec<Disc> {
+    let Some((lat, lon)) = crate::capable::position(e) else {
+        return Vec::new();
+    };
+    let reach = crate::capable::reach(e);
+    let r = reach.as_ref().map_or(0.0, |r| r.metres).max(m.least_m);
+    let r = r + (r * m.frac).max(m.margin_m);
+    let mut out = vec![Disc { lat, lon, r_m: r }];
+    if let Some(home) = reach.map(|r| r.home) {
+        out.push(Disc { lat: home.0, lon: home.1, r_m: r });
+    }
+    if let Some((lat, lon)) = target {
+        out.push(Disc { lat, lon, r_m: m.least_m });
+    }
+    out
+}
+
+/// Where an order sends its asset, when it says.
+fn target_of(st: &State, asset_id: &str) -> Option<(f64, f64)> {
+    let task = st.tasks.live_for(asset_id)?;
+    let held = |id: &str| st.store.get(id).and_then(|e| crate::capable::position(&e));
+    match task.spec.as_ref()?.spec.as_ref()? {
+        task_spec::Spec::MoveTo(m) => m.point.as_ref().map(|p| (p.lat_deg, p.lon_deg)),
+        task_spec::Spec::Orbit(o) => o.center.as_ref().map(|p| (p.lat_deg, p.lon_deg)),
+        task_spec::Spec::Investigate(i) => held(&i.track_id),
+        task_spec::Spec::Engage(e) => held(&e.track_id),
+        task_spec::Spec::Search(s) => held(&s.zone_id),
+        _ => None,
+    }
+}
+
+/// The assets a node holds for: on an asset node those it publishes, on any other every asset it knows.
+pub fn assets_held_for(st: &State, node_id: &str, asset_node: bool) -> Vec<Entity> {
+    st.store
+        .all_published()
+        .filter(|(owner, e)| crate::capable::is_asset(e) && (!asset_node || crate::node::is_local(node_id, owner)))
+        .map(|(_, e)| e.clone())
+        .collect()
+}
+
+/// The areas a node holds for, with the given margin.
+pub fn areas(st: &State, assets: &[Entity], m: Margin) -> Vec<Disc> {
+    assets
+        .iter()
+        .flat_map(|e| asset_discs(e, target_of(st, &e.entity_id), m))
+        .collect()
+}
+
+/// The squares of `size` degrees (aligned on multiples of it from 90° S, 180° W) that any disk touches, nearest a
+/// disk's centre first, at most `max`, as their south-west corners.
+pub fn squares(discs: &[Disc], size: f64, max: usize) -> Vec<(f64, f64)> {
+    let key = |la: f64, lo: f64| ((la * 1e4).round() as i64, (c2_wx::wrap_lon(lo) * 1e4).round() as i64);
+    let mut found: BTreeMap<(i64, i64), f64> = BTreeMap::new();
+    for d in discs {
+        let dlat = d.r_m / 111_000.0;
+        let dlon = (d.r_m / (111_000.0 * d.lat.to_radians().cos().max(0.05))).min(180.0);
+        let s = c2_wx::tile_origin(d.lat - dlat, 0.0, size).0;
+        // West unwrapped, so a disk across the dateline walks east over it.
+        let w = ((d.lon - dlon + 180.0) / size).floor() * size - 180.0;
+        let n = (d.lat + dlat).min(89.999);
+        let mut la = s;
+        while la <= n {
+            let mut lo = w;
+            let mut steps = 0;
+            while lo <= d.lon + dlon && steps < 4_000 {
+                let near = haversine_m(d.lat, d.lon, d.lat.clamp(la, la + size), d.lon.clamp(lo, lo + size));
+                if near <= d.r_m {
+                    let e = found.entry(key(la, lo)).or_insert(f64::MAX);
+                    *e = e.min(near);
+                }
+                lo += size;
+                steps += 1;
+            }
+            la += size;
+        }
+    }
+    let mut list: Vec<((i64, i64), f64)> = found.into_iter().collect();
+    list.sort_by(|a, b| a.1.total_cmp(&b.1));
+    list.truncate(max);
+    list.into_iter().map(|((a, b), _)| (a as f64 / 1e4, b as f64 / 1e4)).collect()
+}
+
+pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let dp = p2 - p1;
+    let dl = (lon2 - lon1).to_radians();
+    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    2.0 * 6_371_000.0 * a.sqrt().min(1.0).asin()
+}
+
+/// The role a source names for this node: asset nodes hold what assets do; operators and gateways what operators do.
+fn role_key(node: &Node) -> &'static str {
+    if node.is_asset_node() { "asset" } else { "operator" }
+}
+
+/// One object a node wants on board.
+#[derive(Debug, Clone)]
+struct Want {
+    id: String,
+    source: String,
+    bytes: u64,
+    /// Lower first: (class, then rank within it).
+    order: (u8, i64, usize),
+}
+
+/// What one source asks of this node, worked out from its entity.
+fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64, f64)], now_ms: i64) -> Vec<Want> {
+    let mut out = Vec::new();
+    let rank_of = |list: &[(f64, f64)], t: &WeatherTile| {
+        list.iter()
+            .position(|&(la, lo)| (la - t.lat0).abs() < 1e-6 && (c2_wx::wrap_lon(lo) - c2_wx::wrap_lon(t.lon0)).abs() < 1e-6)
+    };
+    if let Some(run) = &s.weather {
+        let run_ms = run.run_time.as_ref().map_or(0, ms);
+        let now_h = (now_ms - run_ms) / 3_600_000;
+        for t in run.tiles.iter().filter(|t| !t.overview) {
+            let Some(near) = rank_of(weather, t) else { continue };
+            let (first, last) = (i64::from(t.first_hour), i64::from(t.last_hour));
+            // The block holding now first, then the ones after it in order, then those already past.
+            let (class, rank) = if (first..=last).contains(&now_h) {
+                (1, 0)
+            } else if first > now_h {
+                (3, first)
+            } else {
+                (4, now_h - last)
+            };
+            out.push(Want { id: t.object_id.clone(), source: source_id.into(), bytes: t.bytes.into(), order: (class, rank, near) });
+        }
+    }
+    if let Some(set) = &s.terrain {
+        for t in &set.tiles {
+            let Some(near) = rank_of(terrain, t) else { continue };
+            out.push(Want { id: t.object_id.clone(), source: source_id.into(), bytes: t.bytes.into(), order: (0, 0, near) });
+        }
+    }
+    for (k, part) in s.layers.iter().flat_map(|l| l.snapshot_parts.iter()).enumerate() {
+        out.push(Want { id: part.clone(), source: source_id.into(), bytes: 0, order: (2, 0, k) });
+    }
+    out
+}
+
+/// Runs for as long as the node does.
+pub async fn run(node: Arc<Node>, cap: u64) {
+    let mut last: Option<(HeldData, i64)> = None;
+    loop {
+        tokio::time::sleep(every()).await;
+        let held = pass(&node, cap).await;
+        let now = Node::now_ms();
+        if last.as_ref().is_none_or(|(h, at)| *h != held || now - at >= REPUBLISH_MS) {
+            publish(&node, held.clone()).await;
+            last = Some((held, now));
+        }
+    }
+}
+
+/// One look: what is wanted, fetched in order up to the cap, the rest let go. Returns what is held.
+async fn pass(node: &Node, cap: u64) -> HeldData {
+    let role = role_key(node);
+    let now = Node::now_ms();
+    let (sources, assets, weather, terrain, pinned) = {
+        let st = node.state.lock().await;
+        let assets = assets_held_for(&st, &node.node_id, node.is_asset_node());
+        let weather = squares(&areas(&st, &assets, WEATHER), crate::weather::SIZE, 400);
+        let terrain = squares(&areas(&st, &assets, TERRAIN), crate::weather::terrain::SQUARE, 20_000);
+        let reach = areas(&st, &assets, WEATHER).iter().map(|d| d.r_m).fold(0.0, f64::max);
+        let sources: Vec<(String, Source)> = st
+            .store
+            .snapshot()
+            .into_iter()
+            .filter(|e| e.ontology.as_ref().is_some_and(|o| o.template == Template::Source as i32))
+            .filter_map(|e| Some((e.entity_id.clone(), e.source?)))
+            .filter(|(_, s)| s.onboard.iter().any(|r| r == role))
+            .collect();
+        let pinned: BTreeMap<String, (String, u64)> = st
+            .db
+            .pinned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, src, b)| (id, (src, b)))
+            .collect();
+        (sources, (assets.iter().map(|a| a.entity_id.clone()).collect::<Vec<_>>(), reach), weather, terrain, pinned)
+    };
+    let (asset_ids, reach) = assets;
+    // Nothing to hold for: no assets here (an operator node before the picture comes, an asset node with none).
+    let mut wanted: Vec<Want> = Vec::new();
+    for (id, s) in &sources {
+        // The fetcher holds the lot anyway, kept under its own budgets.
+        if s.fetcher == node.node_id {
+            continue;
+        }
+        let w = wants_of(id, s, &weather, &terrain, now);
+        if s.onboard_off {
+            // Switched off: nothing more fetched, and what is held stays until its run or snapshot is replaced.
+            wanted.extend(w.into_iter().filter(|w| pinned.contains_key(&w.id)));
+        } else {
+            wanted.extend(w);
+        }
+    }
+    wanted.sort_by_key(|w| w.order);
+    // The cap, in order: what comes after it is the far and the late.
+    let mut total = 0u64;
+    let mut kept: Vec<Want> = Vec::new();
+    for mut w in wanted {
+        if let Some((_, b)) = pinned.get(&w.id) {
+            w.bytes = *b;
+        }
+        if total + w.bytes > cap && !kept.is_empty() {
+            continue;
+        }
+        total += w.bytes;
+        kept.push(w);
+    }
+    let keep_ids: BTreeSet<&str> = kept.iter().map(|w| w.id.as_str()).collect();
+    // Let go what isn't wanted any more.
+    {
+        let st = node.state.lock().await;
+        for id in pinned.keys().filter(|id| !keep_ids.contains(id.as_str())) {
+            let _ = st.db.unpin(id);
+        }
+    }
+    // Fetch what is missing, in order, a few a pass.
+    for w in kept.iter().filter(|w| !pinned.contains_key(&w.id)).take(PER_PASS) {
+        let got = node.object(&w.id).await;
+        if let Some((_, bytes)) = got {
+            let st = node.state.lock().await;
+            let _ = st.db.pin(&w.id, &w.source, bytes.len() as u64);
+        }
+    }
+    // What is held now, by source.
+    let pinned: BTreeMap<String, (String, u64)> = {
+        let st = node.state.lock().await;
+        st.db.pinned().unwrap_or_default().into_iter().map(|(id, src, b)| (id, (src, b))).collect()
+    };
+    let mut by_source: BTreeMap<&str, (u32, u32, u64)> = BTreeMap::new();
+    for w in &kept {
+        let e = by_source.entry(w.source.as_str()).or_default();
+        e.1 += 1;
+        if let Some((_, b)) = pinned.get(&w.id) {
+            e.0 += 1;
+            e.2 += b;
+        }
+    }
+    let held_sources = sources
+        .iter()
+        .filter(|(_, s)| s.fetcher != node.node_id)
+        .map(|(id, s)| {
+            let (held, wanted, bytes) = by_source.get(id.as_str()).copied().unwrap_or_default();
+            let live = s.shape == crate::pb::SourceShape::Live as i32;
+            HeldSource {
+                source_id: id.clone(),
+                name: s.name.clone(),
+                held: if live { s.item_count } else { held },
+                wanted: if live { s.item_count } else { wanted },
+                bytes,
+                run_time: s.weather.as_ref().and_then(|w| w.run_time).or(s.fetched_time),
+                off: s.onboard_off,
+                live,
+                model: s.weather.as_ref().map(|w| w.model.clone()).unwrap_or_default(),
+            }
+        })
+        .collect();
+    HeldData {
+        role: node.role.get().cloned().unwrap_or_default(),
+        sources: held_sources,
+        reach_m: reach,
+        bytes: pinned.values().map(|(_, b)| b).sum(),
+        cap_bytes: cap,
+        asset_ids,
+    }
+}
+
+/// The node's own entity, saying what it holds.
+async fn publish(node: &Node, held: HeldData) {
+    let entity = Entity {
+        entity_id: format!("node-{}", node.node_id),
+        is_live: true,
+        expiry_time: Some(timestamp(Node::now_ms() + 3 * REPUBLISH_MS)),
+        ontology: Some(Ontology { template: Template::Node as i32, ..Default::default() }),
+        aliases: Some(Aliases { name: node.node_id.clone(), ..Default::default() }),
+        held_data: Some(held),
+        ..Default::default()
+    };
+    let owner = format!("{}/onboard", node.node_id);
+    if let Err(why) = node
+        .apply_here(ClientRole::Workload, &owner, Request::PublishEntity(PublishEntity { entity: Some(entity) }))
+        .await
+    {
+        tracing::debug!(why, "the node's own entity wasn't taken");
+    }
+}
+
+// Answers from what is held.
+
+/// Decoded tiles by object id, each with when it was last used.
+type TileCache = Mutex<HashMap<String, (Arc<Tile>, u64)>>;
+
+/// Decoded tiles by object id, the most recently used kept.
+fn cache() -> &'static TileCache {
+    static CACHE_: std::sync::OnceLock<TileCache> = std::sync::OnceLock::new();
+    CACHE_.get_or_init(Default::default)
+}
+
+/// A tile, decoded: held here, or fetched from a peer while the link allows.
+async fn tile(node: &Node, id: &str) -> Option<Arc<Tile>> {
+    static USE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Some((t, used)) = cache().lock().expect("tile cache").get_mut(id) {
+        *used = n;
+        return Some(t.clone());
+    }
+    let (_, bytes) = node.object(id).await?;
+    let t = Arc::new(Tile::decode(&bytes).ok()?);
+    let mut c = cache().lock().expect("tile cache");
+    if c.len() >= CACHE
+        && let Some(oldest) = c.iter().min_by_key(|(_, (_, u))| *u).map(|(k, _)| k.clone())
+    {
+        c.remove(&oldest);
+    }
+    c.insert(id.to_string(), (t.clone(), n));
+    Some(t)
+}
+
+fn in_square(t: &WeatherTile, lat: f64, lon: f64) -> bool {
+    let dlon = (c2_wx::wrap_lon(lon) - c2_wx::wrap_lon(t.lon0)).rem_euclid(360.0);
+    lat >= t.lat0 - 1e-9 && lat <= t.lat0 + t.size_deg + 1e-9 && dlon <= t.size_deg + 1e-9
+}
+
+/// Every grid source with a run, as held: its model and run.
+async fn models(node: &Node) -> Vec<Source> {
+    let st = node.state.lock().await;
+    st.store
+        .snapshot()
+        .into_iter()
+        .filter_map(|e| e.source)
+        .filter(|s| s.weather.as_ref().is_some_and(|w| !w.tiles.is_empty() && w.model != "DAFS"))
+        .collect()
+}
+
+/// Every model's weather at each point, or only `model`'s.
+pub async fn weather_at(node: &Node, points: &[Point4], model: &str) -> Vec<WeatherSample> {
+    let sources = models(node).await;
+    let now = Node::now_ms();
+    let mut out = Vec::new();
+    for p in points.iter().take(MAX_WEATHER) {
+        let time_ms = if p.time_ms == 0 { now } else { p.time_ms };
+        for s in sources.iter().filter(|s| model.is_empty() || s.weather.as_ref().is_some_and(|w| w.model == model)) {
+            out.push(sample_one(node, s, p, time_ms).await);
+        }
+    }
+    out
+}
+
+/// One model at one point: from the fine tiles over it, or the world grid where those aren't held.
+async fn sample_one(node: &Node, s: &Source, p: &Point4, time_ms: i64) -> WeatherSample {
+    let run = s.weather.as_ref().expect("a model's source");
+    let run_ms = run.run_time.as_ref().map_or(0, ms);
+    let h = (time_ms - run_ms) as f64 / 3_600_000.0;
+    let mut answer = WeatherSample {
+        at: Some(Point4 { time_ms, ..*p }),
+        model: run.model.clone(),
+        run_time: run.run_time,
+        ..Default::default()
+    };
+    let last = run.step_hours.iter().copied().max().map_or(-1.0, f64::from);
+    if h < -1e-6 || h > last + 1e-6 {
+        answer.why = "No forecast".into();
+        return answer;
+    }
+    for overview in [false, true] {
+        // The blocks round the hour, so it is interpolated between steps that sit in two tiles.
+        let near: Vec<&WeatherTile> = run
+            .tiles
+            .iter()
+            .filter(|t| t.overview == overview && in_square(t, p.lat_deg, p.lon_deg))
+            .filter(|t| f64::from(t.first_hour) <= h.ceil() + 6.0 && f64::from(t.last_hour) >= h.floor() - 6.0)
+            .collect();
+        if near.is_empty() {
+            continue;
+        }
+        let mut tiles = c2_wx::Tiles::new();
+        for t in near {
+            if let Some(tile) = tile(node, &t.object_id).await {
+                tiles.add((*tile).clone());
+            }
+        }
+        if let Some(sample) = tiles.sample(&run.model, p.lat_deg, p.lon_deg, p.alt_m, time_ms) {
+            answer.values = sample.values.into_iter().filter(|(_, v)| v.is_finite()).collect();
+            answer.run_time = Some(timestamp(sample.run_ms));
+            return answer;
+        }
+    }
+    answer.why = "Not held".into();
+    answer
+}
+
+/// The same along a path, every `spacing_m`.
+pub async fn weather_along(node: &Node, path: &[Point4], spacing_m: f64, model: &str) -> Vec<WeatherSample> {
+    let now = Node::now_ms();
+    let timed: Vec<Point4> = path.iter().map(|p| Point4 { time_ms: if p.time_ms == 0 { now } else { p.time_ms }, ..*p }).collect();
+    let points = along(&timed, spacing_m, MAX_WEATHER);
+    let mut out = Vec::new();
+    for (p, d) in points {
+        for mut s in weather_at(node, std::slice::from_ref(&p), model).await {
+            s.along_m = d;
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Points every `spacing_m` along each leg (the ends included), height and time interpolated, with the distance
+/// from the first; at most `max`.
+pub fn along(path: &[Point4], spacing_m: f64, max: usize) -> Vec<(Point4, f64)> {
+    let mut out = Vec::new();
+    let mut d0 = 0.0;
+    for (k, p) in path.iter().enumerate() {
+        if k == 0 {
+            out.push((*p, 0.0));
+            continue;
+        }
+        let a = &path[k - 1];
+        let len = haversine_m(a.lat_deg, a.lon_deg, p.lat_deg, p.lon_deg);
+        let n = if spacing_m > 0.0 { (len / spacing_m).ceil().max(1.0) as usize } else { 1 };
+        for i in 1..=n {
+            let f = i as f64 / n as f64;
+            let q = Point4 {
+                lat_deg: a.lat_deg + (p.lat_deg - a.lat_deg) * f,
+                lon_deg: a.lon_deg + c2_wx::wrap_lon(p.lon_deg - a.lon_deg) * f,
+                alt_m: a.alt_m + (p.alt_m - a.alt_m) * f,
+                time_ms: a.time_ms + ((p.time_ms - a.time_ms) as f64 * f).round() as i64,
+            };
+            out.push((q, d0 + len * f));
+            if out.len() >= max {
+                return out;
+            }
+        }
+        d0 += len;
+    }
+    out
+}
+
+/// The terrain sources held: their squares.
+async fn terrain_tiles(node: &Node) -> Vec<WeatherTile> {
+    let st = node.state.lock().await;
+    st.store
+        .snapshot()
+        .into_iter()
+        .filter_map(|e| e.source.and_then(|s| s.terrain))
+        .flat_map(|t| t.tiles)
+        .collect()
+}
+
+/// The ground at each point.
+pub async fn terrain_at(node: &Node, points: &[LatLon]) -> Vec<TerrainSample> {
+    let squares = terrain_tiles(node).await;
+    let mut out = Vec::new();
+    for p in points.iter().take(MAX_TERRAIN) {
+        out.push(ground(node, &squares, p.lat_deg, p.lon_deg, 0.0).await);
+    }
+    out
+}
+
+/// The ground along a path, every `spacing_m` (the terrain's own spacing when 0).
+pub async fn terrain_along(node: &Node, path: &[LatLon], spacing_m: f64) -> Vec<TerrainSample> {
+    let squares = terrain_tiles(node).await;
+    let flat: Vec<Point4> = path.iter().map(|p| Point4 { lat_deg: p.lat_deg, lon_deg: p.lon_deg, ..Default::default() }).collect();
+    let spacing = if spacing_m > 0.0 { spacing_m } else { TERRAIN_SPACING_M };
+    let mut out = Vec::new();
+    for (p, d) in along(&flat, spacing, MAX_TERRAIN) {
+        out.push(ground(node, &squares, p.lat_deg, p.lon_deg, d).await);
+    }
+    out
+}
+
+async fn ground(node: &Node, squares: &[WeatherTile], lat: f64, lon: f64, along_m: f64) -> TerrainSample {
+    let mut out = TerrainSample { at: Some(LatLon { lat_deg: lat, lon_deg: lon }), along_m, ..Default::default() };
+    for t in squares.iter().filter(|t| in_square(t, lat, lon)) {
+        if let Some(tile) = tile(node, &t.object_id).await
+            && let Some(h) = c2_wx::ground(&tile, lat, lon)
+        {
+            out.elevation_m = h;
+            out.held = true;
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_sampled_at_its_spacing_with_height_and_time_between_its_ends() {
+        let a = Point4 { lat_deg: 31.0, lon_deg: -8.0, alt_m: 100.0, time_ms: 0 };
+        let b = Point4 { lat_deg: 31.0, lon_deg: -7.9, alt_m: 300.0, time_ms: 1_000_000 };
+        let pts = along(&[a, b], 1_000.0, 999);
+        // 0.1° of longitude at 31° N is 9.53 km: ten legs of 953 m.
+        assert_eq!(pts.len(), 11);
+        let (mid, d) = pts[5];
+        assert!((mid.alt_m - 200.0).abs() < 1e-9 && mid.time_ms == 500_000);
+        assert!((d - 4_765.0).abs() < 10.0, "{d}");
+        assert_eq!(along(&[a, b], 0.0, 999).len(), 2, "the points only");
+        assert_eq!(along(&[a, b], 1.0, 50).len(), 50, "capped");
+    }
+
+    #[test]
+    fn squares_nearest_first_and_only_those_a_disk_touches() {
+        let s = squares(&[Disc { lat: 31.05, lon: -7.9, r_m: 30_000.0 }], 0.25, 999);
+        assert_eq!(s[0], (31.0, -8.0), "its own square first");
+        // 30 km is 0.27° of latitude and 0.315° of longitude at 31° N.
+        assert!(s.contains(&(30.75, -8.0)) && s.contains(&(31.25, -8.0)));
+        assert!(!s.contains(&(31.5, -8.0)), "0.45° north is 50 km");
+        assert!(s.len() < 16, "{}", s.len());
+        assert_eq!(squares(&[Disc { lat: 31.05, lon: -7.9, r_m: 30_000.0 }], 0.25, 1), vec![(31.0, -8.0)]);
+    }
+
+    #[test]
+    fn the_block_holding_now_comes_before_later_ones_and_terrain_before_both() {
+        let run_ms = 0;
+        let tile = |first: u32, last: u32, id: &str| WeatherTile { lat0: 30.0, lon0: -10.0, size_deg: 5.0, first_hour: first, last_hour: last, object_id: id.into(), bytes: 10, overview: false };
+        let s = Source {
+            weather: Some(crate::pb::WeatherRun { run_time: Some(timestamp(run_ms)), tiles: vec![tile(0, 5, "past"), tile(12, 17, "later"), tile(6, 11, "now")], ..Default::default() }),
+            terrain: Some(crate::pb::TerrainSet { tiles: vec![WeatherTile { lat0: 31.0, lon0: -8.0, size_deg: 0.25, object_id: "ground".into(), ..Default::default() }], ..Default::default() }),
+            ..Default::default()
+        };
+        let mut w = wants_of("src-x", &s, &[(30.0, -10.0)], &[(31.0, -8.0)], 7 * 3_600_000);
+        w.sort_by_key(|w| w.order);
+        let ids: Vec<&str> = w.iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(ids, ["ground", "now", "later", "past"]);
+        // A square not over any area isn't wanted.
+        assert!(wants_of("src-x", &s, &[(35.0, -10.0)], &[], 0).is_empty());
+    }
+}

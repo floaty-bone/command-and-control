@@ -29,6 +29,10 @@ export interface MeshNode {
   assets?: string[]
   /** More arguments for its node, such as a gateway's `--sources`. */
   args?: string[]
+  /** Not started with the rest: `Mesh.start` starts it when the check wants it. */
+  later?: boolean
+  /** The Zenoh port it links to; the first node's by default. */
+  connect?: number
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -55,6 +59,10 @@ export interface Mesh {
   dir: string
   /** Starts an agent beside a node: scripted or a real model, with full authority to be qualified. */
   agent: (node: MeshNode, model: string, role: string, extra?: string[]) => ChildProcess
+  /** Starts a node given as `later`, and waits for it to listen. */
+  start: (id: string) => Promise<void>
+  /** Stops one node, as if it had failed. */
+  kill: (id: string) => void
   stop: () => Promise<void>
 }
 
@@ -69,19 +77,24 @@ export async function startMesh(nodes: MeshNode[]): Promise<Mesh> {
   const children: ChildProcess[] = []
   const pki = spawnSync(NODE_BIN, ['pki', '--dir', join(dir, 'pki'), ...nodes.flatMap((n) => ['--node', `${n.id}:${n.role}`])], { stdio: 'ignore' })
   if (pki.status !== 0) throw new Error('no certificates')
-  for (const n of nodes) {
+  const byId = new Map<string, ChildProcess>()
+  const run = (n: MeshNode) => {
     const args = ['--node-id', n.id, '--pki', join(dir, 'pki'), '--port', n.port, '--db', join(dir, `${n.id}.db`), '--listen', `tls/127.0.0.1:${n.zenoh}`]
-    if (n !== nodes[0]) args.push('--connect', `tls/127.0.0.1:${nodes[0].zenoh}`)
+    if (n !== nodes[0]) args.push('--connect', `tls/127.0.0.1:${n.connect ?? nodes[0].zenoh}`)
     args.push(...(n.args ?? []))
-    children.push(spawn(NODE_BIN, args.map(String), { stdio: 'ignore' }))
+    const child = spawn(NODE_BIN, args.map(String), { stdio: process.env.C2_MESH_LOGS ? 'inherit' : 'ignore' })
+    children.push(child)
+    byId.set(n.id, child)
   }
-  for (const n of nodes) {
+  const ready = async (n: MeshNode) => {
     const end = Date.now() + 30_000
     while (!(await listening(n.port))) {
       if (Date.now() > end) throw new Error(`${n.id} didn't start`)
       await sleep(250)
     }
   }
+  for (const n of nodes.filter((n) => !n.later)) run(n)
+  for (const n of nodes.filter((n) => !n.later)) await ready(n)
   // Every asset on its node, heard now and every 2 s, in real time.
   const started = Date.now()
   setEpoch(started)
@@ -107,6 +120,14 @@ export async function startMesh(nodes: MeshNode[]): Promise<Mesh> {
       const child = spawn(AGENT_BIN, args, { stdio: 'ignore' })
       children.push(child)
       return child
+    },
+    start: async (id) => {
+      const n = nodes.find((x) => x.id === id)!
+      run(n)
+      await ready(n)
+    },
+    kill: (id) => {
+      byId.get(id)?.kill()
     },
     stop: async () => {
       clearInterval(beat)

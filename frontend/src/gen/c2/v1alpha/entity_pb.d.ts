@@ -6,7 +6,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { LatLon, Position, Provenance } from "./common_pb";
-import type { Feature, Source, WeatherWanted } from "./source_pb";
+import type { Feature, HeldData, Source, WeatherWanted } from "./source_pb";
 import type { TaskType } from "./task_pb";
 
 /**
@@ -254,6 +254,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.WeatherWanted weather_wanted = 39;
    */
   weatherWanted?: WeatherWanted | undefined;
+
+  /**
+   * What a TEMPLATE_NODE entity holds on board (WEATHER_PLAN.md step 3).
+   *
+   * @generated from field: c2.v1alpha.HeldData held_data = 40;
+   */
+  heldData?: HeldData | undefined;
 };
 
 /**
@@ -1883,6 +1890,13 @@ export enum Template {
    * @generated from enum value: TEMPLATE_FEATURE = 9;
    */
   FEATURE = 9,
+
+  /**
+   * A node of the mesh, as it says itself: what it holds on board.
+   *
+   * @generated from enum value: TEMPLATE_NODE = 10;
+   */
+  NODE = 10,
 }
 
 /**

@@ -291,6 +291,8 @@ fn item_of(f: &SourceFile, (la, lo, t): Key, Cell { n, lat, lon }: Cell) -> Item
 /// Fetches one lightning source every `every`, for as long as the gateway runs.
 pub async fn keep(node: Arc<Node>, f: SourceFile) {
     let every = f.every().expect("checked when read");
+    crate::sources::lease::turn(&node, &f.id).await;
+    tokio::spawn(crate::sources::lease::renew(node.clone(), f.id.clone()));
     let Some(bounds) = f.bounds else {
         return;
     };
@@ -298,6 +300,7 @@ pub async fn keep(node: Arc<Node>, f: SourceFile) {
     publish(&node, entity_of(&f.id, source_of(&f, &status))).await;
     let mut held = Held::default();
     loop {
+        crate::sources::lease::turn(&node, &f.id).await;
         let now = Node::now_ms();
         let got = match f.format.as_str() {
             "glm" => glm_pass(&f, bounds, &mut held, now).await,

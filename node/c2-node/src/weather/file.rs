@@ -57,6 +57,9 @@ pub struct WeatherFile {
     pub max_tiles: usize,
     #[serde(default)]
     pub key_env: String,
+    /// Who holds it on board (WEATHER_PLAN.md step 3): "asset", "operator". Empty: operators, as they look.
+    #[serde(default)]
+    pub onboard: Vec<String>,
 }
 
 fn default_max_tiles() -> usize {
@@ -82,6 +85,7 @@ impl WeatherFile {
         if self.shape != "grid" {
             return Err("a weather file is shape = \"grid\"".into());
         }
+        crate::sources::check_onboard(&self.onboard)?;
         if !FORMATS.contains(&self.format.as_str()) {
             return Err(format!("format {:?} isn't one we read ({})", self.format, FORMATS.join(", ")));
         }

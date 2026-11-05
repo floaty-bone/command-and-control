@@ -395,11 +395,14 @@ async fn keep_tile(node: &Node, f: &WeatherFile, t: i64, raster: &Arc<Raster>, g
 /// gateway runs.
 pub async fn keep(node: Arc<Node>, f: WeatherFile) {
     let every = f.every().unwrap_or(Duration::from_secs(300));
+    crate::sources::lease::turn(&node, &f.id).await;
+    tokio::spawn(crate::sources::lease::renew(node.clone(), f.id.clone()));
     let (step, size) = tiling(&f);
     let mut held = Held { state: SourceState::Starting, ..Default::default() };
     publish(&node, entity_of(&f.id, super::source_of(&f, &held))).await;
     tokio::time::sleep(super::PICTURE_SETTLE).await;
     loop {
+        crate::sources::lease::turn(&node, &f.id).await;
         match newest(&f, held.run_ms).await {
             Ok(Some((t, raster))) => {
                 let raster = Arc::new(raster);

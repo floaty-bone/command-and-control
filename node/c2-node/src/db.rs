@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY, content_type TEXT NOT NU
 -- gateway holding 400 MB, under the node's lock, until its links timed out.
 CREATE INDEX IF NOT EXISTS objects_by_kind ON objects(content_type, stored);
 CREATE INDEX IF NOT EXISTS objects_by_stored ON objects(stored);
+CREATE TABLE IF NOT EXISTS onboard(id TEXT PRIMARY KEY, source TEXT NOT NULL, bytes INTEGER NOT NULL);
 ";
 
 impl Db {
@@ -247,11 +248,44 @@ impl Db {
         // Each kind of object has its own budget, so a stream of one (radar every five minutes) never pushes out
         // another (a model run's weather tiles, an asset's photos).
         self.conn.execute(
-            "DELETE FROM objects WHERE content_type = ?2 AND stored < (
+            "DELETE FROM objects WHERE content_type = ?2 AND id NOT IN (SELECT id FROM onboard) AND stored < (
                  SELECT stored FROM objects WHERE content_type = ?2 ORDER BY stored DESC LIMIT 1 OFFSET ?1 - 1)",
             params![keep as i64, content_type],
         )?;
         Ok(())
+    }
+
+    /// Holds an object on board (WEATHER_PLAN.md step 3): it is never pushed out by its type's budget.
+    pub fn pin(&self, id: &str, source: &str, bytes: u64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO onboard(id, source, bytes) VALUES(?1, ?2, ?3)",
+            params![id, source, bytes as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Lets an object held on board go: it then ages out under its type's budget as any other.
+    pub fn unpin(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM onboard WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Every object held on board, with its source and size: those whose bytes are really held.
+    pub fn pinned(&self) -> Result<Vec<(String, String, u64)>> {
+        let mut q = self.conn.prepare(
+            "SELECT p.id, p.source, p.bytes FROM onboard p JOIN objects o ON o.id = p.id ORDER BY p.id",
+        )?;
+        let rows = q.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64)))?;
+        rows.collect()
+    }
+
+    /// Whether an object is held, without reading it.
+    pub fn has_object(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM objects WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some())
     }
 
     /// An object's content type and bytes, if held.
@@ -521,6 +555,22 @@ fn bounds(e: &Entity) -> Option<(f64, f64, f64, f64)> {
 mod tests {
     use super::*;
     use crate::pb::{Circle, GeoShape, LatLon, Location, Polygon, Position};
+
+    #[test]
+    fn an_object_held_on_board_is_never_pushed_out() {
+        let db = Db::open(":memory:").unwrap();
+        db.put_object("a", "image/png", b"1", 2).unwrap();
+        db.pin("a", "src-x", 1).unwrap();
+        db.put_object("b", "image/png", b"2", 2).unwrap();
+        db.put_object("c", "image/png", b"3", 2).unwrap();
+        db.put_object("d", "image/png", b"4", 2).unwrap();
+        assert!(db.has_object("a").unwrap(), "pinned");
+        assert!(!db.has_object("b").unwrap(), "the oldest unpinned went");
+        assert_eq!(db.pinned().unwrap(), vec![("a".to_string(), "src-x".to_string(), 1)]);
+        db.unpin("a").unwrap();
+        db.put_object("e", "image/png", b"5", 2).unwrap();
+        assert!(!db.has_object("a").unwrap(), "let go, it ages out");
+    }
 
     #[test]
     fn objects_are_kept_by_id_and_the_oldest_go_first() {

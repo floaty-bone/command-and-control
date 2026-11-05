@@ -41,6 +41,60 @@ message Source {
   // A grid source's run as it is held (WEATHER_PLAN.md): the weather tiles a node fetches for its reach. Unset for
   // any other shape.
   WeatherRun weather = 17;
+  // Who holds it on board (WEATHER_PLAN.md step 3), by node role: "asset", "operator". Operator nodes hold every
+  // source while their operators look; one named here is held for the areas a node's assets can reach, before it
+  // is asked for, and kept on disk.
+  repeated string onboard = 18;
+  // Switched off on board by an operator (an override): nodes fetch nothing more of it, and let what they hold go
+  // at its next run or snapshot.
+  bool onboard_off = 19;
+  // The node fetching it, and until when it holds the lease: another node with the same file stands by until then.
+  string fetcher = 20;
+  google.protobuf.Timestamp lease_until = 21;
+  // A terrain source's squares (WEATHER_PLAN.md step 3), each an object of type application/x-c2-terrain: a c2-wx
+  // tile of one field, `elev`, metres above mean sea level. Hours are unused. Unset for any other source.
+  TerrainSet terrain = 22;
+}
+
+// Terrain heights cut into squares, made once (terrain doesn't change).
+message TerrainSet {
+  // Between two heights, degrees: 1/1200 (3″, about 90 m).
+  double spacing_deg = 1;
+  repeated WeatherTile tiles = 2;
+  // All the squares' size together.
+  uint64 bytes = 3;
+}
+
+// What a node holds on board (WEATHER_PLAN.md step 3), on its TEMPLATE_NODE entity.
+message HeldData {
+  // The node's role: "asset", "operator", "gateway".
+  string role = 1;
+  repeated HeldSource sources = 2;
+  // The farthest it holds for, from any of its assets: the largest area's radius.
+  double reach_m = 3;
+  // What it holds on board, and the most it may.
+  uint64 bytes = 4;
+  uint64 cap_bytes = 5;
+  // The assets it holds for.
+  repeated string asset_ids = 6;
+}
+
+message HeldSource {
+  // The source's entity id and name.
+  string source_id = 1;
+  string name = 2;
+  // Its objects held on board, and how many it wants: equal once it is all in.
+  uint32 held = 3;
+  uint32 wanted = 4;
+  uint64 bytes = 5;
+  // The run held, for a model; when the newest thing held was made, for the rest.
+  google.protobuf.Timestamp run_time = 6;
+  // Switched off: kept until its next run, nothing more fetched.
+  bool off = 7;
+  // Its items arrive as entities (a live source): counted, not fetched.
+  bool live = 8;
+  // A model's run: "GFS". Empty for the rest.
+  string model = 9;
 }
 
 // A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).

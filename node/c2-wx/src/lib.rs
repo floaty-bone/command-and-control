@@ -28,7 +28,7 @@ pub mod derive;
 pub mod sample;
 mod tile;
 
-pub use sample::{Sample, Tiles};
+pub use sample::{ground, Sample, Tiles};
 pub use tile::{Field, Tile, TileError, MISSING};
 
 /// The fields a tile may carry, with their units, whether on every level, and the precision they are kept to
@@ -65,7 +65,12 @@ pub const FIELDS: &[(&str, &str, bool, f32)] = &[
     ("ts", "index", false, 1.0),
     // Radar reflectivity, observed (MRMS, OPERA), estimated from a rain rate (H SAF) or simulated by a model (REFC).
     ("dbz", "dBZ", false, 0.5),
+    // Terrain heights (WEATHER_PLAN.md step 3), metres above mean sea level: a terrain tile's only field.
+    ("elev", "m", false, 1.0),
 ];
+
+/// A terrain tile's model name: one field, `elev`, one step, no levels.
+pub const TERRAIN: &str = "TERRAIN";
 
 /// Whether a field is on every level, by name.
 pub fn per_level(name: &str) -> Option<bool> {

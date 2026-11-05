@@ -11,6 +11,9 @@ every = "10m"
 licence = "Public domain (U.S. Government work)"
 attribution = "NOAA Aviation Weather Center"
 
+# Held on board by every asset node and operator node (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]
+
 [fields]
 id = "station_id"
 name = "station_id"

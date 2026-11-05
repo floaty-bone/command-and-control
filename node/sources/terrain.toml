@@ -1,0 +1,16 @@
+# The ground's height, from the map's own terrain: Mapzen's Terrarium tiles on AWS Open Data (SRTM, GMTED, ETOPO1
+# and national surveys), fetched at zoom 11 and resampled into 0.25° squares at 3 arc seconds, about 90 m (the
+# spacing of SRTM3 and Copernicus GLO-90). Made once for every asset's reach and held on board, for terrain
+# clearance, height above ground and line of sight (WEATHER_PLAN.md step 3). Sea reads 0.
+# https://registry.opendata.aws/terrain-tiles/
+id = "terrain"
+name = "Terrain heights"
+group = "Terrain"
+shape = "grid"
+format = "terrarium"
+url = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+zoom = 11
+spacing_arcsec = 3.0
+licence = "Open data (Mapzen terrain tiles; SRTM, GMTED2010, ETOPO1: public domain)"
+attribution = "Terrain © Mapzen, AWS Open Data"
+onboard = ["asset", "operator"]

@@ -22,6 +22,8 @@ import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
 import { InspectorHead, Prop, RowButton, Section, Tool } from './Inspector'
 import TaskGlyph from './TaskGlyph'
+import { heldText, onboardLine, shortName, type HeldData } from '../data/onboard'
+import { sizeText } from '../data/sources'
 import VideoTile from './VideoTile'
 import WhenTool from './WhenTool'
 
@@ -75,6 +77,8 @@ interface Props {
   jobOpen: boolean
   onJobOpen: (open: boolean) => void
   onGiveJob: (spec: Extract<TaskSpec, { type: 'job' }>, untilMs: number) => Promise<unknown>
+  /** What its node holds on board for it (WEATHER_PLAN.md step 3), if its node says. */
+  held: HeldData | null
 }
 
 /** How far around it a track counts as near, in metres. */
@@ -289,6 +293,8 @@ export default function DetailPanel(props: Props) {
 
           <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
 
+          {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} />}
+
           <Identity transponder={asset.transponder} altIds={asset.altIds} emergency={emergencyOf(asset)} />
 
           {/* What happened while no one was looking: on request. */}
@@ -379,6 +385,32 @@ function AssetContext(props: { asset: Asset; task: Task | null; zones: Zone[]; t
           {near.length > 3 && <span className="prop-meta">+{near.length - 3}</span>}
         </Prop>
       )}
+    </Section>
+  )
+}
+
+/**
+ * What its node holds on board to decide with (WEATHER_PLAN.md step 3): folded to one quiet line in its header,
+ * opened, one line per source. A run two behind is said in the warning colour, folded or not.
+ */
+function OnBoard({ held, time, onSelect }: { held: HeldData; time: number; onSelect: (id: string) => void }) {
+  const line = onboardLine(held, time)
+  return (
+    <Section title="On board" closed tools={<span className={`section-note${line.warn ? ' section-note--warn' : ''}`}>{line.text}</span>}>
+      {held.sources.map((s) => {
+        const t = heldText(s, time)
+        return (
+          <Prop key={s.sourceId} label={shortName(s)} tone={t.warn ? 'warn' : undefined}>
+            <button className="prop-link" title={`${s.name}: source details`} onClick={() => onSelect(s.sourceId)}>
+              {t.text}
+            </button>
+            {t.meta && <span className="prop-meta">{t.meta}</span>}
+          </Prop>
+        )
+      })}
+      <Prop label="Held">
+        <span title={`On ${held.node}`}>{`${sizeText(held.bytes)} / ${sizeText(held.capBytes)}`}</span>
+      </Prop>
     </Section>
   )
 }

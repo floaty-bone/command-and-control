@@ -183,6 +183,14 @@ fn bilinear(t: &Tile, f: &Field, step: usize, level: usize, lat: f64, lon: f64) 
     }
 }
 
+/// The ground's height at a point from a terrain tile (`TERRAIN`), metres above mean sea level; None outside it.
+pub fn ground(t: &Tile, lat: f64, lon: f64) -> Option<f64> {
+    if !t.covers(lat, lon) {
+        return None;
+    }
+    bilinear(t, t.field("elev")?, 0, 0, lat, lon)
+}
+
 /// Wind from its components: speed and the direction it blows *from*, degrees true, as aviation gives it.
 pub fn wind(u: f64, v: f64) -> (f64, f64) {
     let speed = u.hypot(v);

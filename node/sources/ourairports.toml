@@ -10,6 +10,9 @@ every = "7d"
 licence = "Public domain"
 attribution = "OurAirports"
 
+# Held on board by every asset node and operator node (WEATHER_PLAN.md step 3).
+onboard = ["asset", "operator"]
+
 [fields]
 id = "ident"
 name = "name"

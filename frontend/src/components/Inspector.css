@@ -807,3 +807,17 @@
   width: 100%;
   text-align: left;
 }
+
+/* A folded section's one-line summary, quiet beside its title (the asset's On board, WEATHER_PLAN.md step 3). */
+.section-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.section-note--warn {
+  color: var(--orange);
+}
