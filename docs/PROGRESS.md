@@ -148,7 +148,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 2.2 | The tables: best speed by state, altitude, headwind and cost index; the climb and descent schedule band by band; a fuel or energy lower bound for the search, never above a flown route; kept on disk by the model's hash; range against altitude in the Performance section | ✅ | `8c6a8a1` |
 | 2.3 | Refitted from flights, and the simulator burns by the model: one burn for both sides (`BurnTable`), each flight logged, `perf::fit`, large fits waiting for Accept or Keep | ✅ | `7a88b7d` |
 | 3.1 | The mesh and the compiled volumes: the corridor mesh, refined round A, B and every outline; zones, the briefing, storm cells, the models' hazards, the terrain floor and threats as volumes in 4D, asked at a point or along a leg | ✅ | `b4133a2` |
-| 3.2 | Terrain masking: a line-of-sight threat's viewshed from its antenna on the 3″ terrain (4/3 Earth), ray by ray as asked, kept until it moves 500 m; masked points not exposed in the compile; the antenna on the threat, its cover in the inspector and what it sees at the asset's height on the map | ✅ | |
+| 3.2 | Terrain masking: a line-of-sight threat's viewshed from its antenna on the 3″ terrain (4/3 Earth), ray by ray as asked, kept until it moves 500 m; masked points not exposed in the compile; the antenna on the threat, its cover in the inspector and what it sees at the asset's height on the map | ✅ | `6085c81` |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
