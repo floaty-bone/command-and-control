@@ -73,7 +73,7 @@ export function useMapDisplay() {
       for (const k of Object.keys(DEFAULT_DISPLAY) as (keyof MapDisplay)[]) {
         if (typeof saved[k] === typeof DEFAULT_DISPLAY[k]) (out as Record<string, unknown>)[k] = saved[k]
       }
-      out.brightness = Math.min(1.5, Math.max(0.5, out.brightness))
+      out.brightness = Math.min(1.5, Math.max(0.2, out.brightness))
       if (out.symbols !== 'marks' && out.symbols !== 'nato') out.symbols = DEFAULT_DISPLAY.symbols
       return out
     } catch {

@@ -7,7 +7,7 @@ interface Props {
   onChange: (value: MapDisplay) => void
 }
 
-const MIN = 0.5
+const MIN = 0.2
 const MAX = 1.5
 
 /** How assets and tracks are drawn. */
