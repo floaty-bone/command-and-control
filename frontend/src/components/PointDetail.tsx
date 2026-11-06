@@ -32,7 +32,7 @@ export default function PointDetail({ point: p, track, investigating, time, capa
       <InspectorHead
         icon={<span className="dot" style={{ background: DISPOSITION_VAR.unknown }} />}
         name={p.name}
-        sub={`Point · ${state}`}
+        sub={`${p.landingSite ? 'Landing site' : 'Point'} · ${state}`}
       >
         {p.state === 'dismissed' ? (
           <RowButton onClick={() => onDismiss(false)} title="Take it back">
@@ -56,7 +56,7 @@ export default function PointDetail({ point: p, track, investigating, time, capa
             <span title={ellipseText(p.uncertainty)}>{plusMinus(p.uncertainty)}</span>
           </Prop>
         )}
-        {track ? (
+        {p.landingSite ? null : track ? (
           <Prop label="Track">
             <button className="prop-link" onClick={() => onSelect(track.id)}>
               {track.name}
@@ -74,7 +74,7 @@ export default function PointDetail({ point: p, track, investigating, time, capa
         )}
       </Section>
       {/* Who could go and look, nearest first, as the node judges it. */}
-      {p.state === 'open' && !track && capable.length > 0 && (
+      {p.state === 'open' && !track && !p.landingSite && capable.length > 0 && (
         <Section title="Investigate">
           {capable.map((c) => (
             <button key={c.assetId} className="prop-pick" title={`Investigate with ${c.callsign}`} onClick={() => onInvestigate(c.assetId)}>

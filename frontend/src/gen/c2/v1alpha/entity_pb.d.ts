@@ -671,6 +671,13 @@ export declare type PointOfInterest = Message<"c2.v1alpha.PointOfInterest"> & {
    * @generated from field: string marked_by = 4;
    */
   markedBy: string;
+
+  /**
+   * Marked by an operator as somewhere an asset can land (ROUTE_PLANNING_PLAN step 3.3): the divert table lists it.
+   *
+   * @generated from field: bool landing_site = 5;
+   */
+  landingSite: boolean;
 };
 
 /**

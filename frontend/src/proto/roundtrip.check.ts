@@ -315,3 +315,17 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   if (diffs.length) throw new Error(`Route round trip lost data:\n${diffs.join('\n')}`)
   console.log('Plans, routes, presets, the settings table and the Performance section read back as sent')
 }
+
+// Step 3.3: an operator's landing site reads back as one, and the reach with its divert table as sent.
+{
+  const site = { id: 'poi-1', name: 'LS-001', lat: 31.1, lon: -7.9, note: '', state: 'open' as const, markedBy: 'Operator', at: 12, kept: true, landingSite: true }
+  const back = C.entityToPoint(fromBinary(EntitySchema, toBinary(EntitySchema, C.pointToEntity(site, 12))))
+  if (!back.landingSite || back.name !== 'LS-001') throw new Error(`landing site: ${JSON.stringify(back)}`)
+  const plain = C.entityToPoint(fromBinary(EntitySchema, toBinary(EntitySchema, C.pointToEntity({ ...site, landingSite: undefined }, 12))))
+  if ('landingSite' in plain) throw new Error('a plain point read back as a landing site')
+  const divert = { siteId: 'home', name: 'Home', kind: 'home', distanceM: 6000, bearingDeg: 270, timeS: 427, left: 259, leftPercent: 39.9, windMps: 4, gustMps: 6, why: '' }
+  const reach = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { reach: { outline: { points: [{ latDeg: 31, lonDeg: -7 }] }, returns: true, altM: 400, unit: 'Wh', diverts: [divert, { ...divert, siteId: 'GMMX', why: 'Behind Keep-out R-12' }], windHeld: true, reserveAtB: 15, reserveAtDivert: 5, radiusM: 20000 } })))
+  const r = reach.reach!
+  if (r.diverts.length !== 2 || r.diverts[1].why !== 'Behind Keep-out R-12' || r.diverts[0].leftPercent !== 39.9 || !r.returns || r.outline?.points.length !== 1) throw new Error(`reach: ${JSON.stringify(r)}`)
+  console.log('A landing site and a reach with its diverts read back as sent')
+}

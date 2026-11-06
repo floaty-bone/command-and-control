@@ -280,7 +280,7 @@ async fn orders_reach_the_agent_and_stale_updates_are_refused() {
 }
 
 #[tokio::test]
-async fn operators_may_only_publish_zones() {
+async fn operators_may_only_publish_zones_tracks_and_points() {
     let addr = start().await;
     let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
     let asset = op
@@ -291,6 +291,11 @@ async fn operators_may_only_publish_zones() {
         .request(publish(entity("z1", Template::Geo, "Zone")))
         .await;
     assert_eq!(zone.unwrap(), "z1");
+    // A mark, or a landing site (ROUTE_PLANNING_PLAN step 3.3), from the map's right-click menu.
+    let point = op
+        .request(publish(entity("poi-1", Template::Point, "LS-001")))
+        .await;
+    assert_eq!(point.unwrap(), "poi-1");
 }
 
 #[tokio::test]

@@ -26,10 +26,14 @@ export function maskFor(track: Track | null, assets: Asset[], tasks: Task[], las
     air.find((a) => a.id === lastAssetId) ??
     air.map((a) => ({ a, m: metresBetween(a.lat, a.lon, track.lat, track.lon) })).sort((x, y) => x.m - y.m)[0]?.a
   if (!asset) return null
+  return { asset, altM: plannedAltM(asset, tasks) }
+}
+
+/** The height an asset plans to fly at: the highest point of its live order's route still ahead, or where it is. */
+export function plannedAltM(asset: Asset, tasks: Task[]): number {
   const task = taskFor(tasks, asset.id)
   const ahead = task?.flight?.points.slice(task.flightIndex ?? 0) ?? []
-  const altM = ahead.length ? Math.max(...ahead.map((p) => p.altM)) : asset.alt
-  return { asset, altM }
+  return ahead.length ? Math.max(...ahead.map((p) => p.altM)) : asset.alt
 }
 
 /**

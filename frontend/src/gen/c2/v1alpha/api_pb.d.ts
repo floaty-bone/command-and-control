@@ -1702,6 +1702,15 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: ViewshedQuery;
     case: "viewshed";
+  } | {
+    /**
+     * How far an asset can go through the wind and where it can land (ROUTE_PLANNING_PLAN step 3.3), from what this
+     * node holds; answered with QueryReply's `reach`.
+     *
+     * @generated from field: c2.v1alpha.ReachQuery reach = 10;
+     */
+    value: ReachQuery;
+    case: "reach";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1819,6 +1828,195 @@ export declare type Line = Message<"c2.v1alpha.Line"> & {
  * Use `create(LineSchema)` to create a new message.
  */
 export declare const LineSchema: GenMessage<Line>;
+
+/**
+ * @generated from message c2.v1alpha.ReachQuery
+ */
+export declare type ReachQuery = Message<"c2.v1alpha.ReachQuery"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * The height it plans to fly at, metres above mean sea level; 0 for where it is.
+   *
+   * @generated from field: double alt_m = 2;
+   */
+  altM: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.ReachQuery.
+ * Use `create(ReachQuerySchema)` to create a new message.
+ */
+export declare const ReachQuerySchema: GenMessage<ReachQuery>;
+
+/**
+ * An asset's reach through the wind at its planned height, and its divert table: every landing site near enough to
+ * judge, best first, the ones it can't use last with the reason.
+ *
+ * @generated from message c2.v1alpha.Reach
+ */
+export declare type Reach = Message<"c2.v1alpha.Reach"> & {
+  /**
+   * Out, and home again with `reserve_at_b` left when it has a home: closed, a point every 5°. Empty when it
+   * can't get home from where it is.
+   *
+   * @generated from field: c2.v1alpha.Line outline = 1;
+   */
+  outline?: Line | undefined;
+
+  /**
+   * @generated from field: bool returns = 2;
+   */
+  returns: boolean;
+
+  /**
+   * @generated from field: double alt_m = 3;
+   */
+  altM: number;
+
+  /**
+   * "kg" or "Wh".
+   *
+   * @generated from field: string unit = 4;
+   */
+  unit: string;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.Divert diverts = 5;
+   */
+  diverts: Divert[];
+
+  /**
+   * Whether a forecast and terrain were held for it: without a forecast the air is taken as calm.
+   *
+   * @generated from field: bool wind_held = 6;
+   */
+  windHeld: boolean;
+
+  /**
+   * @generated from field: bool terrain_held = 7;
+   */
+  terrainHeld: boolean;
+
+  /**
+   * The reserves it was judged with, percent of full: its live order's, or the Range preset's.
+   *
+   * @generated from field: double reserve_at_b = 8;
+   */
+  reserveAtB: number;
+
+  /**
+   * @generated from field: double reserve_at_divert = 9;
+   */
+  reserveAtDivert: number;
+
+  /**
+   * How far round it the landing sites were looked for, metres.
+   *
+   * @generated from field: double radius_m = 10;
+   */
+  radiusM: number;
+
+  /**
+   * Why there is no reach, where it isn't fuel: "Planned 5,300 m is above its 2,500 m ceiling". Empty otherwise.
+   *
+   * @generated from field: string note = 11;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Reach.
+ * Use `create(ReachSchema)` to create a new message.
+ */
+export declare const ReachSchema: GenMessage<Reach>;
+
+/**
+ * A landing site as the divert table judges it.
+ *
+ * @generated from message c2.v1alpha.Divert
+ */
+export declare type Divert = Message<"c2.v1alpha.Divert"> & {
+  /**
+   * @generated from field: string site_id = 1;
+   */
+  siteId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * "home", "large_airport", "medium_airport", "small_airport", "heliport", "seaplane_base", "marked".
+   *
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: c2.v1alpha.LatLon at = 4;
+   */
+  at?: LatLon | undefined;
+
+  /**
+   * @generated from field: double distance_m = 5;
+   */
+  distanceM: number;
+
+  /**
+   * @generated from field: double bearing_deg = 6;
+   */
+  bearingDeg: number;
+
+  /**
+   * Round anything hard in the way, through the wind; 0 where it can't get there.
+   *
+   * @generated from field: double time_s = 7;
+   */
+  timeS: number;
+
+  /**
+   * What it has left there, in `Reach.unit`, and as a percentage of full.
+   *
+   * @generated from field: double left = 8;
+   */
+  left: number;
+
+  /**
+   * @generated from field: double left_percent = 9;
+   */
+  leftPercent: number;
+
+  /**
+   * The wind and gust there when it arrives.
+   *
+   * @generated from field: double wind_mps = 10;
+   */
+  windMps: number;
+
+  /**
+   * @generated from field: double gust_mps = 11;
+   */
+  gustMps: number;
+
+  /**
+   * Why it can't land there: "Behind Keep-out R-12", "Reserve 3% · minimum 5%", "Gust 14 m/s · limit 12",
+   * "Can't hover at 3,100 m density altitude". Empty when it can.
+   *
+   * @generated from field: string why = 12;
+   */
+  why: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Divert.
+ * Use `create(DivertSchema)` to create a new message.
+ */
+export declare const DivertSchema: GenMessage<Divert>;
 
 /**
  * @generated from message c2.v1alpha.BurnTableQuery
@@ -2566,6 +2764,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: c2.v1alpha.Viewshed viewshed = 8;
    */
   viewshed?: Viewshed | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Reach reach = 9;
+   */
+  reach?: Reach | undefined;
 };
 
 /**

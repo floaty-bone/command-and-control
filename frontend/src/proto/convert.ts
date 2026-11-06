@@ -716,7 +716,7 @@ export function pointToEntity(p: Point, now: number): Entity {
     milView: { disposition: PbDisposition.UNKNOWN },
     location: { position: { latDeg: p.lat, lonDeg: p.lon } },
     locationUncertainty: p.uncertainty ? { positionErrorEllipse: p.uncertainty } : undefined,
-    pointOfInterest: { note: p.note, state: POINT_STATE.to(p.state), trackId: p.trackId ?? '', markedBy: p.markedBy },
+    pointOfInterest: { note: p.note, state: POINT_STATE.to(p.state), trackId: p.trackId ?? '', markedBy: p.markedBy, landingSite: p.landingSite ?? false },
   })
 }
 
@@ -740,6 +740,7 @@ export function entityToPoint(e: Entity): Point {
     state: POINT_STATE.from(poi?.state ?? 0, 'open'),
     ...(poi?.trackId ? { trackId: poi.trackId } : {}),
     markedBy: poi?.markedBy ?? '',
+    ...(poi?.landingSite ? { landingSite: true } : {}),
     at: fromTime(e.createdTime),
     kept: e.noExpiry,
     ...(decided ? { decided: { by: deciderOf(decided.provenance), at: fromHlc(decided.provenance?.sourceUpdateTime) } } : {}),

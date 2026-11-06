@@ -258,6 +258,9 @@ pub struct Params {
     pub threat_buffer: f64,
     pub fine_spacing: f64,
     pub lateral_spacing: f64,
+    /// How far apart the ground is read for the terrain floor, metres: the terrain's own 90 m for a route; a quick
+    /// look over a wide disc (the reach, step 3.3) reads it coarser.
+    pub terrain_sample: f64,
     pub costs: Costs,
 }
 
@@ -316,6 +319,7 @@ impl Params {
             threat_buffer: n("threat_buffer", 2000.0),
             fine_spacing: n("fine_spacing", 250.0),
             lateral_spacing: n("lateral_spacing", 2000.0),
+            terrain_sample: terrain::TERRAIN_CELL_M,
             costs: Costs {
                 zone: n("zone_soft_cost", 0.5),
                 icing: n("hazard_cost.icing", 1.0),
@@ -739,7 +743,7 @@ impl Constraints {
         let keep_ins = (0..vols.len() as u32).filter(|&k| vols[k as usize].rule == Rule::KeepIn).collect();
         let index = Index::build(area, p.lateral_spacing.max(1000.0), &boxes);
         let terrain = inputs.ground.map(|g| {
-            terrain::Raster::build(&frame, area, g, p.floor_agl, p.terrain_clearance, p.terrain_radius)
+            terrain::Raster::build(&frame, area, g, p.floor_agl, p.terrain_clearance, p.terrain_radius, p.terrain_sample)
         });
         let lowest = terrain.as_ref().and_then(|r| r.min_floor()).unwrap_or(p.floor_agl);
         let step = p.band_step.max(1.0);
@@ -1028,6 +1032,11 @@ impl Constraints {
             prev = Some(here);
         }
         out
+    }
+
+    /// The terrain floor at a point, m MSL: None where no ground is held there.
+    pub fn floor(&self, p: Sd) -> Option<f64> {
+        self.terrain.as_ref().and_then(|r| r.floor(p))
     }
 
     /// Whether a point is in the corridor.

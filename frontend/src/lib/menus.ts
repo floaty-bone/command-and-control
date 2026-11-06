@@ -51,6 +51,8 @@ export interface MenuActions {
   trackAt: (lat: number, lon: number) => void
   /** Marks a point there: seen, worth a look, not yet a track. */
   pointAt: (lat: number, lon: number) => void
+  /** Marks somewhere an asset can land: the divert table lists it. */
+  landingAt: (lat: number, lon: number) => void
   copyPoint: (lat: number, lon: number) => void
 }
 
@@ -62,6 +64,7 @@ export function groundMenu(at: GroundPoint, a: MenuActions): MenuItem[] {
     { label: 'New Zone', onSelect: () => a.drawZone('polygon') },
     { label: 'Add Track', onSelect: () => a.trackAt(at.lat, at.lon) },
     { label: 'Mark Point', onSelect: () => a.pointAt(at.lat, at.lon) },
+    { label: 'Mark Landing Site', onSelect: () => a.landingAt(at.lat, at.lon) },
     { label: 'Copy Coordinates', meta: `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, onSelect: () => a.copyPoint(at.lat, at.lon) },
   ]
 }

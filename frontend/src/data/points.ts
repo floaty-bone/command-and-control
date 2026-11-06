@@ -36,6 +36,8 @@ export interface Point {
   decided?: Decided
   /** The simulator's own: the contact a sensor's glimpse was of. */
   contactId?: string
+  /** Marked by an operator as somewhere an asset can land: the divert table lists it (ROUTE_PLANNING_PLAN step 3.3). */
+  landingSite?: boolean
 }
 
 export type PointState = 'open' | 'tracked' | 'dismissed'
@@ -51,16 +53,17 @@ const GLIMPSE_EVERY_S = 120
 /** A glimpse is three times less sure than a look. */
 const GLIMPSE_ERROR = 3
 
-/** The next free POI-NNN name. */
-export function nextPointName(points: Point[]): string {
-  const used = points.map((p) => /^POI-(\d+)$/.exec(p.name)?.[1]).map(Number).filter(Number.isFinite)
-  return `POI-${String(Math.max(0, ...used) + 1).padStart(3, '0')}`
+/** The next free POI-NNN name, or LS-NNN for a landing site. */
+export function nextPointName(points: Point[], prefix = 'POI'): string {
+  const used = points.map((p) => new RegExp(`^${prefix}-(\\d+)$`).exec(p.name)?.[1]).map(Number).filter(Number.isFinite)
+  return `${prefix}-${String(Math.max(0, ...used) + 1).padStart(3, '0')}`
 }
 
 /** An operator's mark: open, kept until dismissed. */
-export const markedPoint = (points: Point[], id: string, lat: number, lon: number, by: string, time: number): Point => ({
+export const markedPoint = (points: Point[], id: string, lat: number, lon: number, by: string, time: number, landingSite = false): Point => ({
   id,
-  name: nextPointName(points),
+  name: nextPointName(points, landingSite ? 'LS' : 'POI'),
+  ...(landingSite ? { landingSite } : {}),
   lat,
   lon,
   note: '',

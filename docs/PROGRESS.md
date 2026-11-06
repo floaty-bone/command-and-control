@@ -149,6 +149,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 2.3 | Refitted from flights, and the simulator burns by the model: one burn for both sides (`BurnTable`), each flight logged, `perf::fit`, large fits waiting for Accept or Keep | ✅ | `7a88b7d` |
 | 3.1 | The mesh and the compiled volumes: the corridor mesh, refined round A, B and every outline; zones, the briefing, storm cells, the models' hazards, the terrain floor and threats as volumes in 4D, asked at a point or along a leg | ✅ | `b4133a2` |
 | 3.2 | Terrain masking: a line-of-sight threat's viewshed from its antenna on the 3″ terrain (4/3 Earth), ray by ray as asked, kept until it moves 500 m; masked points not exposed in the compile; the antenna on the threat, its cover in the inspector and what it sees at the asset's height on the map | ✅ | `6085c81` |
+| 3.3 | Reachability and diverts: the reach through the wind at the planned height drawn for the selected asset; the outward and backward Dijkstra fields; every landing site (home, held airfields, operators' marked sites) filtered and ranked in the inspector's Diverts | ✅ | |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -292,6 +293,23 @@ compile measures an AGL ceiling from the ground under each point, and the viewsh
 it. Checked: `c2-route` 75 (an AGL ceiling over a ridge and a plain; the outline under and over one); `c2-node`
 (the reference goes with the ceiling); `check:schema`; headless Chrome: flipped before a value is typed, kept with
 `500`, flipped back and forth through the node.
+
+**Step 3.3 (2026-11-06).** `c2-route::reach`: a `Flyer` flies hops through the forecast's wind by the performance
+model at the best-range speed for each segment's headwind; the drawn reach is a ray every 5° flown out until what is
+left, less `reserve_at_b` and the way home, runs out (a circle carried downwind in a uniform wind, as tested); the
+`field` is a Dijkstra over the mesh at the planned height, outward time-dependent, backward for 4.1's heuristic.
+`c2-route::divert` filters every site (runway, reach round hard volumes, `reserve_at_divert`, wind and gust there on
+arrival, hover at its density altitude) and ranks by minutes, reserve, wind and facilities. The node answers
+`Query.reach` from what it holds: zones, the briefing and threats mapped by the new `inputs.rs` (step 3.4 uses it
+too), the held forecast (`HeldWeather`) and terrain, OurAirports' held airfields, and operators' landing sites (a
+point with `landing_site`, **Mark Landing Site** on the map's menu; operators may now publish points, which Mark Point
+needed and was refused). One reach at a time, kept 15 s; a 250 km disc takes 2–5 s in the debug build. The map draws
+the node's shape in place of the still-air ellipse; the asset inspector's folded **Diverts** says the best site,
+distance and fuel left, opened the ranked list with reasons. In the demo ALPHA-1's best divert is Marrakesh Menara
+(62.8 km, 73%); its own home fails (`Can't hover at 3,700 m density altitude` at 82% fuel); BRAVO-2 has no reach
+because it flies over the quadcopter's placeholder 2,500 m ceiling, which the reach now says. Checked: `c2-route` 84;
+`c2-node` tests; `check:schema`; `npm run sim:reach` (new, 7240–7241, internet). `npm run dev` must restart for the
+node part.
 
 *The selected threat's volume (2026-11-06).* At the user's request, a selected threat with a range and a ceiling is
 drawn as the volume it reaches, the way a zone's is: nearly clear walls in its colour from the ground to its ceiling,

@@ -540,6 +540,9 @@ message Query {
     // Where a line-of-sight threat can't see for the ground (ROUTE_PLANNING_PLAN step 3.2), from the terrain this node
     // holds; answered with QueryReply's `viewshed`.
     ViewshedQuery viewshed = 9;
+    // How far an asset can go through the wind and where it can land (ROUTE_PLANNING_PLAN step 3.3), from what this
+    // node holds; answered with QueryReply's `reach`.
+    ReachQuery reach = 10;
   }
 }
 
@@ -571,6 +574,57 @@ message Viewshed {
 
 message Line {
   repeated LatLon points = 1;
+}
+
+message ReachQuery {
+  string asset_id = 1;
+  // The height it plans to fly at, metres above mean sea level; 0 for where it is.
+  double alt_m = 2;
+}
+
+// An asset's reach through the wind at its planned height, and its divert table: every landing site near enough to
+// judge, best first, the ones it can't use last with the reason.
+message Reach {
+  // Out, and home again with `reserve_at_b` left when it has a home: closed, a point every 5°. Empty when it
+  // can't get home from where it is.
+  Line outline = 1;
+  bool returns = 2;
+  double alt_m = 3;
+  // "kg" or "Wh".
+  string unit = 4;
+  repeated Divert diverts = 5;
+  // Whether a forecast and terrain were held for it: without a forecast the air is taken as calm.
+  bool wind_held = 6;
+  bool terrain_held = 7;
+  // The reserves it was judged with, percent of full: its live order's, or the Range preset's.
+  double reserve_at_b = 8;
+  double reserve_at_divert = 9;
+  // How far round it the landing sites were looked for, metres.
+  double radius_m = 10;
+  // Why there is no reach, where it isn't fuel: "Planned 5,300 m is above its 2,500 m ceiling". Empty otherwise.
+  string note = 11;
+}
+
+// A landing site as the divert table judges it.
+message Divert {
+  string site_id = 1;
+  string name = 2;
+  // "home", "large_airport", "medium_airport", "small_airport", "heliport", "seaplane_base", "marked".
+  string kind = 3;
+  LatLon at = 4;
+  double distance_m = 5;
+  double bearing_deg = 6;
+  // Round anything hard in the way, through the wind; 0 where it can't get there.
+  double time_s = 7;
+  // What it has left there, in `Reach.unit`, and as a percentage of full.
+  double left = 8;
+  double left_percent = 9;
+  // The wind and gust there when it arrives.
+  double wind_mps = 10;
+  double gust_mps = 11;
+  // Why it can't land there: "Behind Keep-out R-12", "Reserve 3% · minimum 5%", "Gust 14 m/s · limit 12",
+  // "Can't hover at 3,100 m density altitude". Empty when it can.
+  string why = 12;
 }
 
 message BurnTableQuery {
@@ -769,6 +823,7 @@ message QueryReply {
   Performance performance = 6;
   BurnTable burn_table = 7;
   Viewshed viewshed = 8;
+  Reach reach = 9;
 }
 
 message Candidate {

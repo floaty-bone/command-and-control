@@ -823,7 +823,7 @@ model's hash:
   - Headless Chrome on that mesh: the line fits the panel, and the outline is drawn inside the ring (seen over the
     Marrakesh plain to the north, hidden in the Atlas to the south). No console errors.
 
-#### Step 3.3 — Reachability and diverts
+#### Step 3.3 — Reachability and diverts ✅
 
 **What the operator sees.**
 - **The reach ring.** For the selected asset it becomes reach in the wind at its planned altitude: a shape, longer
@@ -842,6 +842,46 @@ model's hash:
 - reach on a uniform wind field matches the analytic shape
 - a site behind a hard volume drops out
 - the divert ranking on a fixed scene
+
+**Done (2026-11-06).** Settled while building it:
+- **`Flyer`** (`c2-route::reach`) flies straight hops at a height a segment at a time through the wind at each
+  segment's middle, by `perf::leg`, at a fixed airspeed or the best-range speed for that segment's headwind (chosen
+  among 24 airspeeds, kept by headwind and height). The forecast is a `Winds` trait (wind, temperature, gust).
+- **The ring** is rays every 5° from the asset, each flown out until what is left, less `reserve_at_b` (and the way
+  home when it has one), runs out. Fuel and wind only; what is in the way is the divert table's. In still air at a
+  fixed speed it is a circle; in a uniform wind the same circle carried downwind by wind × endurance (the test).
+- **The field** is a label-setting Dijkstra over a mesh at the planned altitude, raised over the terrain floor at a
+  join's ends and middle, joins that meet a hard limit not taken, climbs not priced (4.1's). Outward it is
+  time-dependent (state and time carried node to node). Backward (B, a site: 4.1's heuristic) the time at a node is
+  the start plus the straight distance from A at still-air speed, priced at the start state, so it errs high. The
+  plan's "backward from every site" became one outward field from the asset on a disc mesh (a hover frame), which
+  answers every site at once.
+- **The disc**: the still-air range with `reserve_at_divert` kept, plus a fifth, 5–250 km; coarse spacing a fortieth
+  of it (1–8 km), a quarter of that round sites and outlines. Its compile reads the ground every half fine spacing
+  (`Params.terrain_sample`, 90 m for routes), so a 250 km disc takes 2–5 s in the debug build.
+- **The divert table** (`c2-route::divert`): filter in order landing (runway-only vehicles need an airport), reach
+  through the field (`Inside Keep-out R-12`, `Behind …`, `Out of reach`; the ceiling and terrain said plainly),
+  reserve, wind and gust 10 m over the site on arrival, hover at the site's density altitude with the arrival mass.
+  Merit: minutes, plus half a point per reserve point under 30%, plus ten × wind share past half its limit, less
+  facilities (home 15, large airport 6, medium 4, small or heliport 2, marked 0, seaplane −5).
+- **Sites**: home, OurAirports' held airfields (nearest 40; parts decoded once and kept), and operators' landing
+  sites: a point with `PointOfInterest.landing_site`, **Mark Landing Site** on the map's ground menu, named LS-001.
+  Operators may now publish points (Mark Point was refused before: only zones and tracks were allowed).
+- **On the wire**: `Query.reach` (`ReachQuery`: asset, planned height) → `Reach` (outline, returns, unit, diverts,
+  wind and terrain held, reserves, radius, a note when the planned height is over the vehicle's ceiling). One worked
+  out at a time on a node, answers kept 15 s. The node maps zones, the briefing and threats onto the compile
+  (`inputs.rs`, for 3.4 too) and reads the forecast held (`onboard::HeldWeather`, GFS first) without waiting.
+- **The screen**: the map draws the node's shape (`Reach & return`) in place of the still-air ellipse once it answers;
+  none when it can't get home. The inspector's **Diverts** section, folded, says the best site, distance and fuel
+  left there; opened, every site ranked (12 shown), those failing dimmed with why; `None held: calm air` without a
+  forecast.
+- **Seen in the demo's numbers**: ALPHA-1 can't land at its own home at 82% fuel (`Can't hover at 3,700 m density
+  altitude`); Marrakesh Menara is its best divert. BRAVO-2 flies over the quadcopter's placeholder 2,500 m ceiling,
+  so it has no reach (`Planned 5,300 m is above its 2,500 m ceiling`): the open question from step 2.1.
+- **Checks**: `c2-route` 84 (7 new: the drifted circle, reach and return, the best-range speed into wind, the field
+  against straight hops, the fixed divert scene, the filter's reasons, the ceiling wording, density altitude);
+  `c2-node` inputs mapping and operators publishing points; `check:schema`; `npm run sim:reach` (new, ports
+  7240–7241, needs the internet).
 
 #### Step 3.4 — The 4D route check
 

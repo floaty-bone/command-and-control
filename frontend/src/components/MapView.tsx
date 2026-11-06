@@ -173,6 +173,11 @@ interface Props {
   /** The selected threat's viewshed at the asset's planned height (ROUTE_PLANNING_PLAN step 3.2): the edges between
    * where it sees and where the ground hides, each a line, closed where it comes round. */
   viewshed?: { trackId: string; altM: number; lines: { lat: number; lon: number }[][] } | null
+  /**
+   * The selected asset's reach through the wind from its node (ROUTE_PLANNING_PLAN step 3.3): drawn in place of the
+   * still-air ellipse once it answers.
+   */
+  reach?: { assetId: string; returns: boolean; points: { lat: number; lon: number }[] } | null
   ref?: Ref<MapHandle>
 }
 
@@ -329,6 +334,7 @@ export default function MapView({
   onWeatherView,
   onWeatherFrame,
   viewshed = null,
+  reach = null,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -358,19 +364,19 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather, viewshed })
+  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather, viewshed, reach })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
   // `onSelect` must always be current. Without this guard each of those renders re-synced every
   // entity and requested a full globe render for a
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
-  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; shownBearing: string | null; previews: Props['previews']; viewshed: Props['viewshed'] } | null>(null)
+  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; shownBearing: string | null; previews: Props['previews']; viewshed: Props['viewshed']; reach: Props['reach'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather, viewshed }
+    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather, viewshed, reach }
     const was = synced.current
-    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.shownBearing === shownBearing && was.previews === previews && was.viewshed === viewshed) return
-    synced.current = { assets, tasks, tracks, zones, selectedId, shownBearing, previews, viewshed }
+    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.shownBearing === shownBearing && was.previews === previews && was.viewshed === viewshed && was.reach === reach) return
+    synced.current = { assets, tasks, tracks, zones, selectedId, shownBearing, previews, viewshed, reach }
     // The fleet moved or the selection changed: only the marker layer needs redrawing. Heights
     // first, so the redraw places markers on this tick's terrain rather than the last one's.
     syncAltitude.current?.()
@@ -783,10 +789,17 @@ export default function MapView({
         const weapon = (a.munitions ?? []).filter((m) => canFire(m) && !m.oneWay && m.rangeM > 0).sort((x, y) => y.rangeM - x.rangeM)[0]
         if (weapon) add(`weapon:${a.id}`, onScreen(a.lat, a.lon, height, circle(weapon.rangeM)), assetColor(a), 0.5 * dim, false, `${weapon.name} ${distanceText(weapon.rangeM)}`)
         const reach = reachOf(a)
+        // Its node's reach through the wind, once it answers: a shape, longer downwind.
+        const shaped = live.current.reach
+        if (shaped?.assetId === a.id && shaped.points.length > 2) {
+          const cosLat = Math.cos((a.lat * Math.PI) / 180)
+          const offsets = shaped.points.slice(0, -1).map((p) => ({ north: (p.lat - a.lat) * M_PER_DEG, east: (p.lon - a.lon) * M_PER_DEG * cosLat }))
+          add(`reach:${a.id}`, onScreen(a.lat, a.lon, height, offsets), assetColor(a), 0.45 * dim, true, shaped.returns ? 'Reach & return' : 'Reach')
+        }
         if (reach) {
           const between = metresBetween(a.lat, a.lon, reach.home.lat, reach.home.lon)
           const half = reach.metres / 2
-          if (half > between / 2) {
+          if (half > between / 2 && shaped?.assetId !== a.id) {
             const mid = { lat: (a.lat + reach.home.lat) / 2, lon: (a.lon + reach.home.lon) / 2 }
             const shape = outlineOf(
               { probability: 1, semiMajorM: half, semiMinorM: Math.sqrt(half * half - (between / 2) ** 2), orientationDeg: bearingTo(a.lat, a.lon, reach.home.lat, reach.home.lon) },

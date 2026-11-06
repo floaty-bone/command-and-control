@@ -201,6 +201,8 @@ message PointOfInterest {
   string track_id = 3;
   // Who marked it: an asset's callsign, a TAK callsign, an operator's node.
   string marked_by = 4;
+  // Marked by an operator as somewhere an asset can land (ROUTE_PLANNING_PLAN step 3.3): the divert table lists it.
+  bool landing_site = 5;
 }
 
 enum PointState {

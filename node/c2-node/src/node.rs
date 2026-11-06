@@ -610,6 +610,9 @@ impl Node {
             Some(Body::Viewshed(v)) => {
                 return Ok(QueryReply { viewshed: Some(crate::masking::viewshed(self, &v).await?), ..Default::default() });
             }
+            Some(Body::Reach(r)) => {
+                return Ok(QueryReply { reach: Some(crate::diverts::reach(self, &r).await?), ..Default::default() });
+            }
             None => return Err("empty query".into()),
         };
         let st = self.state.lock().await;
@@ -2407,8 +2410,12 @@ impl State {
                         presets::edit(self.presets.get(&entity.entity_id), &entity, &by, now);
                     return Ok(self.apply_preset(doc, true));
                 }
-                // An operator may also place a track by hand, from the map's right-click menu.
-                if operator && template != Some(Template::Geo) && template != Some(Template::Track)
+                // An operator may also place a track by hand, or mark a point or a landing site, from the map's
+                // right-click menu.
+                if operator
+                    && template != Some(Template::Geo)
+                    && template != Some(Template::Track)
+                    && template != Some(Template::Point)
                 {
                     return Err(denied());
                 }

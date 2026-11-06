@@ -545,10 +545,44 @@ pub async fn terrain_along(node: &Node, path: &[LatLon], spacing_m: f64) -> Vec<
 /// The ground held over a disk, decoded, for work that reads it point by point without waiting (terrain masking).
 pub struct HeldGround {
     tiles: Vec<(WeatherTile, Arc<Tile>)>,
+    /// The tiles by their square, at the size of the first: a point is looked up, not searched for.
+    size: f64,
+    by_square: HashMap<(i64, i64), Vec<usize>>,
+    /// Every tile that size: none need searching for.
+    uniform: bool,
+}
+
+impl HeldGround {
+    fn new(tiles: Vec<(WeatherTile, Arc<Tile>)>) -> HeldGround {
+        let size = tiles.first().map_or(0.0, |(t, _)| t.size_deg);
+        let mut by_square: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        let mut uniform = true;
+        for (k, (t, _)) in tiles.iter().enumerate() {
+            if (t.size_deg - size).abs() < 1e-9 {
+                by_square.entry(square_key(t.lat0 + size / 2.0, t.lon0 + size / 2.0, size)).or_default().push(k);
+            } else {
+                uniform = false;
+            }
+        }
+        HeldGround { tiles, size, by_square, uniform }
+    }
+}
+
+fn square_key(lat: f64, lon: f64, size: f64) -> (i64, i64) {
+    (((lat + 90.0) / size).floor() as i64, ((c2_wx::wrap_lon(lon) + 180.0) / size).floor() as i64)
 }
 
 impl c2_route::compile::Ground for HeldGround {
     fn ground_msl(&self, at: c2_route::geo::LatLon) -> Option<f64> {
+        if self.size > 0.0 {
+            let found = self.by_square.get(&square_key(at.lat, at.lon, self.size)).and_then(|ks| {
+                ks.iter().map(|&k| &self.tiles[k]).find_map(|(_, tile)| c2_wx::ground(tile, at.lat, at.lon))
+            });
+            if found.is_some() || self.uniform {
+                return found;
+            }
+        }
+        // Squares of another size.
         self.tiles
             .iter()
             .filter(|(t, _)| in_square(t, at.lat, at.lon))
@@ -574,7 +608,105 @@ pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
     ids.sort();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     ids.hash(&mut h);
-    (HeldGround { tiles }, h.finish())
+    (HeldGround::new(tiles), h.finish())
+}
+
+/// The forecast held over a disk for a span of hours, decoded, for work that reads it point by point without
+/// waiting (the reach, the divert table, the planner's compile): one model, GFS where held, else the first held.
+/// Samples are kept by 0.05°, 100 m and a quarter hour, finer than any model a node holds.
+pub struct HeldWeather {
+    model: String,
+    fine: c2_wx::Tiles,
+    overview: c2_wx::Tiles,
+    kept: std::cell::RefCell<HashMap<(i64, i64, i64, i64), Option<Vec<(String, f64)>>>>,
+}
+
+/// Height over the model's ground within which its surface gust is taken to apply, metres.
+pub const GUST_LAYER_M: f64 = 300.0;
+
+impl HeldWeather {
+    pub fn is_empty(&self) -> bool {
+        self.fine.is_empty() && self.overview.is_empty()
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn sample(&self, lat: f64, lon: f64, alt: f64, t_ms: i64) -> Option<Vec<(String, f64)>> {
+        let key = ((lat * 20.0).round() as i64, (lon * 20.0).round() as i64, (alt / 100.0).round() as i64, t_ms / 900_000);
+        if let Some(v) = self.kept.borrow().get(&key) {
+            return v.clone();
+        }
+        let v = [&self.fine, &self.overview]
+            .iter()
+            .find_map(|t| t.sample(&self.model, lat, lon, alt, t_ms))
+            .map(|s| s.values);
+        self.kept.borrow_mut().insert(key, v.clone());
+        v
+    }
+}
+
+fn field(v: &[(String, f64)], name: &str) -> Option<f64> {
+    v.iter().find(|(k, _)| k == name).map(|(_, x)| *x).filter(|x| x.is_finite())
+}
+
+impl c2_route::reach::Winds for HeldWeather {
+    fn aloft(&self, at: c2_route::geo::LatLon, alt_m: f64, t_ms: i64) -> Option<c2_route::reach::Aloft> {
+        let v = self.sample(at.lat, at.lon, alt_m, t_ms)?;
+        let near_ground = field(&v, "orog").is_none_or(|g| alt_m - g <= GUST_LAYER_M);
+        Some(c2_route::reach::Aloft {
+            wind: c2_route::perf::Wind { east_mps: field(&v, "u")?, north_mps: field(&v, "v")? },
+            temp_c: field(&v, "t").map(|k| k - 273.15),
+            gust_mps: field(&v, "gust").filter(|_| near_ground),
+        })
+    }
+}
+
+impl c2_route::compile::Weather for HeldWeather {
+    fn at(&self, at: c2_route::geo::LatLon, alt_msl: f64, t_ms: i64) -> Option<c2_route::compile::Wx> {
+        let v = self.sample(at.lat, at.lon, alt_msl, t_ms)?;
+        let near_ground = field(&v, "orog").is_none_or(|g| alt_msl - g <= GUST_LAYER_M);
+        Some(c2_route::compile::Wx {
+            wind_mps: field(&v, "u")?.hypot(field(&v, "v")?),
+            gust_mps: field(&v, "gust").filter(|_| near_ground),
+            icing: field(&v, "ice").map_or(0, |i| i.round().clamp(0.0, 3.0) as u8),
+            edr: field(&v, "edr").unwrap_or(f64::NAN),
+            precip_mm_h: field(&v, "prate").unwrap_or(0.0),
+        })
+    }
+}
+
+/// The forecast held over `disc` from `from_ms` to `to_ms`.
+pub async fn held_weather(node: &Node, disc: Disc, from_ms: i64, to_ms: i64) -> HeldWeather {
+    let sources = models(node).await;
+    let run = sources
+        .iter()
+        .filter_map(|s| s.weather.as_ref())
+        .find(|w| w.model == "GFS")
+        .or_else(|| sources.iter().filter_map(|s| s.weather.as_ref()).next());
+    let mut out = HeldWeather {
+        model: String::new(),
+        fine: c2_wx::Tiles::new(),
+        overview: c2_wx::Tiles::new(),
+        kept: Default::default(),
+    };
+    let Some(run) = run else { return out };
+    out.model = run.model.clone();
+    let run_ms = run.run_time.as_ref().map_or(0, ms);
+    let (h0, h1) = ((from_ms - run_ms) as f64 / 3_600_000.0, (to_ms - run_ms) as f64 / 3_600_000.0);
+    let over = |t: &&WeatherTile| {
+        let sq = squares(&[disc], t.size_deg, usize::MAX);
+        sq.iter().any(|(la, lo)| (la - t.lat0).abs() < 1e-6 && (lo - c2_wx::wrap_lon(t.lon0)).abs() < 1e-6)
+            && f64::from(t.first_hour) <= h1.ceil() + 6.0
+            && f64::from(t.last_hour) >= h0.floor() - 6.0
+    };
+    for t in run.tiles.iter().filter(over) {
+        if let Some(tile) = tile(node, &t.object_id).await {
+            if t.overview { out.overview.add((*tile).clone()) } else { out.fine.add((*tile).clone()) }
+        }
+    }
+    out
 }
 
 async fn ground(node: &Node, squares: &[WeatherTile], lat: f64, lon: f64, along_m: f64) -> TerrainSample {

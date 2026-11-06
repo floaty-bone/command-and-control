@@ -28,7 +28,7 @@ import VideoTile from './VideoTile'
 import WhenTool from './WhenTool'
 import RouteTool from './RouteTool'
 import type { Plan, RouteTable, SavedPreset } from '../data/route'
-import type { Performance } from '../gen/c2/v1alpha/api_pb'
+import type { Divert, Performance, Reach } from '../gen/c2/v1alpha/api_pb'
 import PerformanceSection from './PerformanceSection'
 
 interface Props {
@@ -87,6 +87,8 @@ interface Props {
   route: RouteToolProps
   /** Its vehicle's performance model as its node works it out now (step 2.1); null without one. */
   performance: Performance | null
+  /** Its reach through the wind and divert table from its node (step 3.3); null until it answers. */
+  reach?: Reach | null
   /** Takes or turns down a refit waiting for an operator (step 2.3), by its proposal's id. */
   onDecideFit: (proposalId: string, accept: boolean) => void
 }
@@ -323,6 +325,8 @@ export default function DetailPanel(props: Props) {
 
           <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
 
+          {props.reach && <Diverts reach={props.reach} />}
+
           {props.performance && <PerformanceSection perf={props.performance} onDecide={props.onDecideFit} />}
 
           {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} />}
@@ -415,6 +419,68 @@ function AssetContext(props: { asset: Asset; task: Task | null; zones: Zone[]; t
             </span>
           ))}
           {near.length > 3 && <span className="prop-meta">+{near.length - 3}</span>}
+        </Prop>
+      )}
+    </Section>
+  )
+}
+
+/** The rows the Diverts list shows before saying how many more. */
+const DIVERTS_SHOWN = 12
+
+/** A site as the list names it: an airfield by its code where it has one ("GMMX"), else its name. */
+function siteName(d: Divert): string {
+  return /^[A-Z0-9]{3,4} /.test(d.name) ? d.name.split(' ')[0] : d.name
+}
+
+const kmText = (m: number) => (m < 10_000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000)} km`)
+
+/**
+ * Where it could land now (ROUTE_PLANNING_PLAN step 3.3): folded, the best site and what it would have left there
+ * in its header; opened, every site ranked, those it can't use last, dimmed, each with why.
+ */
+function Diverts({ reach }: { reach: Reach }) {
+  const best = reach.diverts.find((d) => !d.why)
+  const note = best ? `${siteName(best)} · ${kmText(best.distanceM)} · ${Math.round(best.leftPercent)}%` : reach.note ? 'Over its ceiling' : 'None in reach'
+  const hidden = reach.diverts.length - DIVERTS_SHOWN
+  return (
+    <Section
+      title="Diverts"
+      closed
+      tools={
+        <span className={`section-note${best ? '' : ' section-note--warn'}`} title={best ? `${best.name}: ${Math.round(best.left)} ${reach.unit} left there, reserve ${Math.round(reach.reserveAtDivert)}%` : `Reserve ${Math.round(reach.reserveAtDivert)}%`}>
+          {note}
+        </span>
+      }
+    >
+      {reach.note && (
+        <Prop label="Reach" tone="warn">
+          <span className="prop-text" title={reach.note}>
+            {reach.note}
+          </span>
+        </Prop>
+      )}
+      {reach.diverts.slice(0, DIVERTS_SHOWN).map((d) => (
+        <Prop key={d.siteId} label={siteName(d)} tone={d.why ? 'quiet' : undefined}>
+          {d.why ? (
+            <span className="prop-text" title={`${d.name} · ${kmText(d.distanceM)}: ${d.why}`}>
+              {d.why}
+            </span>
+          ) : (
+            <span title={`${d.name}: ${Math.round(d.left)} ${reach.unit} left, wind ${Math.round(d.windMps)} m/s`}>
+              {kmText(d.distanceM)} <span className="prop-meta">{`${Math.round(d.timeS / 60)} min · ${Math.round(d.leftPercent)}%`}</span>
+            </span>
+          )}
+        </Prop>
+      ))}
+      {hidden > 0 && (
+        <Prop label="" tone="quiet">
+          {`+${hidden} more`}
+        </Prop>
+      )}
+      {!reach.windHeld && (
+        <Prop label="Wind" tone="quiet">
+          None held: calm air
         </Prop>
       )}
     </Section>

@@ -59,17 +59,21 @@ impl Raster {
         floor_agl: f64,
         clearance: f64,
         radius: f64,
+        sample: f64,
     ) -> Raster {
         let area = area.grow(radius);
         let (w, h) = (area.s1 - area.s0, area.d1 - area.d0);
-        let mut cell = TERRAIN_CELL_M;
+        // The ground is read every `sample` metres: the terrain's own spacing for a route, coarser for a quick look
+        // over a wide disc (the reach), which may then miss a peak between samples.
+        let sample = sample.max(TERRAIN_CELL_M);
+        let mut cell = sample;
         if (w / cell).ceil() * (h / cell).ceil() > MAX_CELLS as f64 {
             cell = (w * h / MAX_CELLS as f64).sqrt().ceil();
         }
         let nx = (w / cell).ceil().max(1.0) as usize;
         let ny = (h / cell).ceil().max(1.0) as usize;
-        // Samples every `cell / sub`, no more than the terrain's own spacing apart.
-        let sub = (cell / TERRAIN_CELL_M).ceil().max(1.0) as usize;
+        // Samples every `cell / sub`, no more than `sample` apart.
+        let sub = (cell / sample).ceil().max(1.0) as usize;
         let step = cell / sub as f64;
         let row = |k: usize| -> Vec<f32> {
             let d = area.d0 + k as f64 * step;

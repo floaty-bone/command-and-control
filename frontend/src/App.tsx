@@ -26,7 +26,8 @@ import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
 import { usePerformance } from './lib/usePerformance'
-import { maskFor, useViewshed } from './lib/useViewshed'
+import { maskFor, plannedAltM, useViewshed } from './lib/useViewshed'
+import { useReach } from './lib/useReach'
 import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, engageRefusal, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
@@ -371,9 +372,9 @@ export default function App() {
   // A point: marked by an operator (theirs to publish, kept until dismissed), dismissed or taken back, or made a
   // track, each decision an override so the point's publisher doesn't undo it.
   const markPoint = useCallback(
-    (lat: number, lon: number) => {
+    (lat: number, lon: number, landingSite = false) => {
       const id = `poi-${crypto.randomUUID()}`
-      act({ case: 'publishEntity', value: { entity: pointToEntity(markedPoint(points, id, lat, lon, 'Operator', time), time) } })
+      act({ case: 'publishEntity', value: { entity: pointToEntity(markedPoint(points, id, lat, lon, 'Operator', time, landingSite), time) } })
       setSelectedId(id)
     },
     [act, points, time, setSelectedId],
@@ -883,7 +884,8 @@ export default function App() {
       setTasking(null)
       setDrawing(shape)
     },
-    pointAt: markPoint,
+    pointAt: (lat: number, lon: number) => markPoint(lat, lon),
+    landingAt: (lat: number, lon: number) => markPoint(lat, lon, true),
     trackAt: (lat, lon) => {
       const id = `trk-${crypto.randomUUID()}`
       act({ case: 'publishEntity', value: { entity: trackToEntity(manualTrack(tracks, id, lat, lon, time), time) } })
@@ -977,6 +979,19 @@ export default function App() {
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
   const performance = usePerformance(client, selected?.id ?? null, nodeOffline)
+  // Its reach through the wind and its divert table (ROUTE_PLANNING_PLAN step 3.3), at the height it plans to fly.
+  const reachOn = selected && selected.kind === 'air' && !selected.source ? selected : null
+  const reach = useReach(
+    client,
+    reachOn ? { assetId: reachOn.id, altM: plannedAltM(reachOn, tasks), lat: reachOn.lat, lon: reachOn.lon, left: reachOn.battery } : null,
+    nodeOffline,
+  )
+  const reachId = reachOn?.id
+  const mapReach = useMemo(
+    // Answered with no outline (it can't get home from here): nothing is drawn, not the still-air ellipse.
+    () => (reach && reachId ? { assetId: reachId, returns: reach.returns, points: (reach.outline?.points ?? []).map((p) => ({ lat: p.latDeg, lon: p.lonDeg })) } : null),
+    [reach, reachId],
+  )
   // An operator's Accept or Keep on a refit that moves a figure by more than 30% (ROUTE_PLANNING_PLAN step 2.3): an
   // override on the asset's fit, which its home node acts on.
   const selectedAssetId = selected?.id
@@ -1122,6 +1137,7 @@ export default function App() {
             weather={mapWeather}
             onWeatherView={weatherView}
             viewshed={mapViewshed}
+            reach={mapReach}
           />
           </Suspense>
         </div>
@@ -1363,6 +1379,7 @@ export default function App() {
               asset={selected}
               held={(selected?.node && held.get(selected.node)) || null}
               performance={performance}
+              reach={reach}
               onDecideFit={decideFit}
               time={time}
               task={taskFor(tasks, selectedId)}
