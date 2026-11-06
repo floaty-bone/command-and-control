@@ -149,7 +149,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 2.3 | Refitted from flights, and the simulator burns by the model: one burn for both sides (`BurnTable`), each flight logged, `perf::fit`, large fits waiting for Accept or Keep | ✅ | `7a88b7d` |
 | 3.1 | The mesh and the compiled volumes: the corridor mesh, refined round A, B and every outline; zones, the briefing, storm cells, the models' hazards, the terrain floor and threats as volumes in 4D, asked at a point or along a leg | ✅ | `b4133a2` |
 | 3.2 | Terrain masking: a line-of-sight threat's viewshed from its antenna on the 3″ terrain (4/3 Earth), ray by ray as asked, kept until it moves 500 m; masked points not exposed in the compile; the antenna on the threat, its cover in the inspector and what it sees at the asset's height on the map | ✅ | `6085c81` |
-| 3.3 | Reachability and diverts: the reach through the wind at the planned height drawn for the selected asset; the outward and backward Dijkstra fields; every landing site (home, held airfields, operators' marked sites) filtered and ranked in the inspector's Diverts | ✅ | |
+| 3.3 | Reachability and diverts: the reach through the wind at the planned height drawn for the selected asset; the outward and backward Dijkstra fields; every landing site (home, held airfields, operators' marked sites) filtered and ranked in the inspector's Diverts | ✅ | `89c73bf` |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
