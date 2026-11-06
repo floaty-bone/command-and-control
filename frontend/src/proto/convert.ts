@@ -20,6 +20,7 @@ import {
   PointState,
   Template,
   ZoneKind as PbZoneKind,
+  AltRef as PbAltRef,
   type Aliases as PbAliases,
   type Entity,
   IndicatorsSchema,
@@ -56,7 +57,7 @@ import { POINT_LIFE_S, type Point } from '../data/points'
 import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { vehicleOf } from '../vehicles'
 import { isVehicleTypeId } from '../vehicles'
-import type { Zone, ZoneKind } from '../data/zones'
+import type { AltRef, Level, Zone, ZoneKind } from '../data/zones'
 import { LayerStyle as PbLayerStyle, SourceShape, SourceState as PbSourceState, type FeatureSet } from '../gen/c2/v1alpha/source_pb'
 import { decodeCoords, type LayerItem, type LayerStyle, type Source, type SourceState } from '../data/sources'
 
@@ -150,6 +151,8 @@ const SENSOR_STATE = table<SensorState, OperationalState>({
   degraded: OperationalState.DEGRADED,
   off: OperationalState.OFF,
 })
+const ALT_REF = table<AltRef, PbAltRef>({ msl: PbAltRef.MSL, agl: PbAltRef.AGL })
+
 const ZONE_KIND = table<ZoneKind, PbZoneKind>({
   keepIn: PbZoneKind.KEEP_IN,
   keepOut: PbZoneKind.KEEP_OUT,
@@ -184,6 +187,9 @@ export const HIGH_VALUE_PATH = 'target_priority.high_value_target'
 export const SIGNAL_TRACK_PATH = 'signal.track_id'
 /** The field an operator's threat range overrides. */
 export const THREAT_RANGE_PATH = 'target_priority.threat_range_m'
+/** The fields an operator's threat ceiling and line of sight override (ROUTE_PLANNING_PLAN step 1.1). */
+export const THREAT_CEILING_PATH = 'target_priority.threat_ceiling_m'
+export const LINE_OF_SIGHT_PATH = 'target_priority.line_of_sight'
 /** The field a merge or split overrides, on the secondary. */
 export const CORRELATION_PATH = 'correlation'
 /** The field each operator decision on a track overrides. */
@@ -192,6 +198,8 @@ const DECISION_PATH: Record<keyof Track['decisions'], string> = {
   threat: THREAT_PATH,
   highValue: HIGH_VALUE_PATH,
   threatRange: THREAT_RANGE_PATH,
+  threatCeiling: THREAT_CEILING_PATH,
+  lineOfSight: LINE_OF_SIGHT_PATH,
   correlation: CORRELATION_PATH,
   ...FLAG_PATH,
 }
@@ -526,8 +534,8 @@ export function trackToEntity(t: Track, now: number): Entity {
       trackedBy: t.trackedBy,
     },
     targetPriority:
-      t.threat || t.highValue || t.threatRangeM
-        ? { threat: t.threat, highValueTarget: t.highValue, threatRangeM: t.threatRangeM ?? 0 }
+      t.threat || t.highValue || t.threatRangeM || t.threatCeilingM || t.lineOfSight
+        ? { threat: t.threat, highValueTarget: t.highValue, threatRangeM: t.threatRangeM ?? 0, threatCeilingM: t.threatCeilingM ?? 0, lineOfSight: t.lineOfSight ?? false }
         : undefined,
     media: t.media?.length
       ? {
@@ -573,6 +581,8 @@ export function entityToTrack(e: Entity): Track {
     threat: e.targetPriority?.threat ?? false,
     highValue: e.targetPriority?.highValueTarget ?? false,
     ...(e.targetPriority?.threatRangeM ? { threatRangeM: e.targetPriority.threatRangeM } : {}),
+    ...(e.targetPriority?.threatCeilingM ? { threatCeilingM: e.targetPriority.threatCeilingM } : {}),
+    ...(e.targetPriority?.lineOfSight ? { lineOfSight: true } : {}),
     lat: p?.latDeg ?? 0,
     lon: p?.lonDeg ?? 0,
     alt: p?.altHaeM ?? 0,
@@ -740,7 +750,20 @@ export function zoneToEntity(z: Zone): Entity {
           ? { case: 'polygon', value: { points: z.shape.polygon.map(ll) } }
           : { case: 'circle', value: { center: ll(z.shape.circle.center), radiusM: z.shape.circle.radiusM } },
     },
-    geoDetails: { zoneKind: ZONE_KIND.to(z.kind) },
+    geoDetails: {
+      zoneKind: ZONE_KIND.to(z.kind),
+      vertical:
+        z.floor || z.ceiling
+          ? {
+              floorM: z.floor?.m ?? 0,
+              floorRef: z.floor ? ALT_REF.to(z.floor.ref) : PbAltRef.UNSPECIFIED,
+              ceilingM: z.ceiling?.m ?? 0,
+              ceilingRef: z.ceiling ? ALT_REF.to(z.ceiling.ref) : PbAltRef.UNSPECIFIED,
+            }
+          : undefined,
+      active: (z.active ?? []).map((w) => ({ start: toTime(w.start), end: toTime(w.end) })),
+      hostile: z.hostile ?? false,
+    },
   })
 }
 
@@ -785,6 +808,16 @@ export function entityToRule(e: Entity): Rule {
   }
 }
 
+/** A zone's floor and ceiling, each only when its reference is set. */
+function levelsOf(e: Entity): { floor?: Level; ceiling?: Level } {
+  const v = e.geoDetails?.vertical
+  if (!v) return {}
+  return {
+    ...(v.floorRef ? { floor: { m: v.floorM, ref: ALT_REF.from(v.floorRef, 'agl') } } : {}),
+    ...(v.ceilingRef ? { ceiling: { m: v.ceilingM, ref: ALT_REF.from(v.ceilingRef, 'msl') } } : {}),
+  }
+}
+
 export function entityToZone(e: Entity): Zone {
   const ll = (p: { latDeg: number; lonDeg: number } | undefined) => ({ lat: p?.latDeg ?? 0, lon: p?.lonDeg ?? 0 })
   const shape = e.geoShape?.shape
@@ -792,6 +825,9 @@ export function entityToZone(e: Entity): Zone {
     id: e.entityId,
     name: e.aliases?.name ?? '',
     kind: ZONE_KIND.from(e.geoDetails?.zoneKind ?? 0, 'watch'),
+    ...levelsOf(e),
+    ...(e.geoDetails?.active.length ? { active: e.geoDetails.active.map((w) => ({ start: fromTime(w.start), end: fromTime(w.end) })) } : {}),
+    ...(e.geoDetails?.hostile ? { hostile: true } : {}),
     shape:
       shape?.case === 'circle'
         ? { circle: { center: ll(shape.value.center), radiusM: shape.value.radiusM } }

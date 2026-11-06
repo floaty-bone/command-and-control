@@ -197,3 +197,56 @@ export const TrashIcon = () => (
     />
   </svg>
 )
+
+/**
+ * A number typed in place in a property row: committed on Enter or blur, Escape puts it back. Empty clears it
+ * (`onSet(undefined)`); one outside `min`–`max`, or not a number, goes back to what it was. `scale` divides what is
+ * held for showing, so metres can be typed in km.
+ */
+export function NumberField({ value, onSet, label, min = 0, max, scale = 1, digits = 0, width }: { value: number | undefined; onSet: (v: number | undefined) => void; label: string; min?: number; max: number; scale?: number; digits?: number; width?: string }) {
+  const shown = value === undefined ? '' : String(Math.round((value / scale) * 10 ** digits) / 10 ** digits)
+  const [draft, setDraft] = useState(shown)
+  const [was, setWas] = useState(shown)
+  // Another operator's value, or this one coming back from the node, resets the draft in place.
+  if (shown !== was) {
+    setWas(shown)
+    setDraft(shown)
+  }
+  const commit = () => {
+    if (draft.trim() === '') return value !== undefined && onSet(undefined)
+    const typed = Number(draft.replace(',', '.'))
+    if (!Number.isFinite(typed) || typed < min || typed > max) return setDraft(shown)
+    const next = Math.round(typed * scale)
+    if (next !== (value === undefined ? undefined : Math.round(value))) onSet(next)
+  }
+  return (
+    <input
+      className="prop-number"
+      style={width ? { width } : undefined}
+      aria-label={label}
+      inputMode="decimal"
+      placeholder="—"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          setDraft(shown)
+          const el = e.currentTarget
+          requestAnimationFrame(() => el.blur())
+        }
+      }}
+    />
+  )
+}
+
+/** Two words a click switches between, such as AGL and MSL: shows what is set, says what a click makes it. */
+export function Flip<T extends string>({ value, options, onChange, label }: { value: T; options: [T, T]; onChange: (v: T) => void; label: string }) {
+  const other = value === options[0] ? options[1] : options[0]
+  return (
+    <button type="button" className="prop-flip" aria-label={`${label}: ${value.toUpperCase()}`} title={`${value.toUpperCase()}: click for ${other.toUpperCase()}`} onClick={() => onChange(other)}>
+      {value.toUpperCase()}
+    </button>
+  )
+}

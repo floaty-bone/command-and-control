@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ALERT_LEVEL_LABEL, isActive, worstLevel, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import { ruleOf, ruleWatches, type Rule } from '../data/rules'
@@ -5,15 +6,22 @@ import type { Task } from '../data/tasks'
 import type { Team } from '../data/teams'
 import { ago, type Track } from '../data/tracks'
 import {
+  activeAt,
   areaKm2,
-  contains,
+  isInside,
+  expired,
+  levelsProblem,
   shapeSummary,
+  windowText,
+  type AltRef,
+  type Level,
   ZONE_KIND_LABEL,
   ZONE_NAME_MAX,
   type Zone,
   type ZoneKind,
 } from '../data/zones'
-import { InspectorHead, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
+import { Flip, InspectorHead, NumberField, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
+import ZoneWindowPopover from './ZoneWindowPopover'
 import Select from './Select'
 import ZoneGlyph from './ZoneGlyph'
 
@@ -28,6 +36,8 @@ interface Props {
   onSelect: (id: string) => void
   onRename: (name: string) => void
   onSetKind: (kind: ZoneKind) => void
+  /** Its floor, ceiling, times in force or hostility. */
+  onSetLimits: (change: Pick<Partial<Zone>, 'floor' | 'ceiling' | 'active' | 'hostile'>) => void
   /** Asks, in a popover at the point given, whether to delete it. */
   onDelete: (x: number, y: number) => void
   /** The rules on this zone, and the orders they have given. */
@@ -47,12 +57,12 @@ interface Props {
  * never carries over from one zone to the next. Delete is a tool in the header; it asks once, beside the tool.
  */
 export default function ZoneDetail(props: Props) {
-  const { zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onDelete, intent } = props
+  const { zone, assets, tracks, alerts, onSelect, onRename, onSetKind, onSetLimits, onDelete, intent } = props
   const { rules, teams, tasks, time, onSetRule, onDeleteRule } = props
   const active = alerts.filter((a) => a.zoneId === zone.id && isActive(a))
   const inside = [
-    ...assets.filter((a) => contains(zone, a.lat, a.lon)).map((a) => ({ id: a.id, name: a.callsign })),
-    ...tracks.filter((t) => contains(zone, t.lat, t.lon)).map((t) => ({ id: t.id, name: t.name })),
+    ...assets.filter((a) => isInside(zone, a)).map((a) => ({ id: a.id, name: a.callsign })),
+    ...tracks.filter((t) => isInside(zone, t)).map((t) => ({ id: t.id, name: t.name })),
   ]
 
   // What its rules have sent, newest first: the firings, each one click from the asset it sent.
@@ -71,12 +81,45 @@ export default function ZoneDetail(props: Props) {
   }
   const whoName = (r: Rule) => who(r).find((o) => o.value === r.responderId)?.label ?? 'Nearest'
 
+  // A level typed that can't stand is refused here, with the reason, and never sent.
+  const [refused, setRefused] = useState<string | null>(null)
+  const [adding, setAdding] = useState<{ x: number; y: number } | null>(null)
+  const setLevel = (which: 'floor' | 'ceiling', level: Level | undefined) => {
+    const next = { floor: zone.floor, ceiling: zone.ceiling, [which]: level }
+    const why = levelsProblem(next.floor, next.ceiling)
+    setRefused(why)
+    if (!why) onSetLimits({ [which]: level })
+  }
+  // Floor above the ground and ceiling above sea level by default (choice 4); each can be flipped, before or after
+  // a value is typed.
+  const [refs, setRefs] = useState<{ floor: AltRef; ceiling: AltRef }>({ floor: 'agl', ceiling: 'msl' })
+  const level = (which: 'floor' | 'ceiling') => {
+    const l = zone[which]
+    const fallback = refs[which]
+    return (
+      <>
+        <NumberField
+          label={`${which === 'floor' ? 'Floor' : 'Ceiling'} in m`}
+          value={l?.m}
+          onSet={(m) => setLevel(which, m === undefined ? undefined : { m, ref: l?.ref ?? fallback })}
+          max={30000}
+          width="6ch"
+        />
+        <span className="prop-meta">m</span>
+        <Flip label={which === 'floor' ? 'Floor from' : 'Ceiling from'} value={l?.ref ?? fallback} options={['agl', 'msl']} onChange={(ref) => (l ? setLevel(which, { ...l, ref }) : setRefs({ ...refs, [which]: ref }))} />
+        {!l && <span className="prop-meta">{which === 'floor' ? 'ground' : 'unlimited'}</span>}
+      </>
+    )
+  }
+  const windows = zone.active ?? []
+  const state = !windows.length ? null : expired(zone, time) ? 'Expired' : activeAt(zone, time) ? 'In force' : 'Not in force'
+
   return (
     <aside className="inspector">
       <InspectorHead
         icon={<ZoneGlyph kind={zone.kind} level={worstLevel(active)} />}
         name={zone.name}
-        sub={ZONE_KIND_LABEL[zone.kind]}
+        sub={[ZONE_KIND_LABEL[zone.kind], state].filter(Boolean).join(' · ')}
         rename={{ max: ZONE_NAME_MAX, onRename, focus: intent?.n }}
       >
         <Tool
@@ -95,6 +138,46 @@ export default function ZoneDetail(props: Props) {
         <Prop label="Kind">
           <Select id="zone-kind" value={zone.kind} options={KINDS.map((k) => ({ value: k, label: ZONE_KIND_LABEL[k] }))} onChange={onSetKind} />
         </Prop>
+        {zone.kind === 'keepOut' && (
+          <Prop label="Hostile">
+            <label className="check" title="Held by the other side: an order through it is planned as contested">
+              <input type="checkbox" aria-label="Hostile" checked={!!zone.hostile} onChange={(e) => onSetLimits({ hostile: e.target.checked })} />
+            </label>
+          </Prop>
+        )}
+        <Prop label="Floor">{level('floor')}</Prop>
+        <Prop label="Ceiling">{level('ceiling')}</Prop>
+        {refused && <p className="prop-refused">{refused}</p>}
+        <Prop label="Active" wrap>
+          <span className="zone-windows">
+            {windows.length ? (
+              windows.map((w, i) => (
+                <span key={`${w.start}-${w.end}`} className={`zone-window${w.end <= time ? ' zone-window--past' : ''}`}>
+                  {windowText(w, time)}
+                  <button className="zone-window__remove" aria-label={`Remove ${windowText(w, time)}`} title="Remove" onClick={() => onSetLimits({ active: windows.filter((_, j) => j !== i) })}>
+                    <svg width="7" height="7" viewBox="0 0 8 8" aria-hidden="true">
+                      <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                </span>
+              ))
+            ) : (
+              <span className="prop-meta">Always</span>
+            )}
+            <button
+              className="prop-flip"
+              aria-label="Add a time it is in force"
+              title="Add a time it is in force"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                setAdding({ x: r.left, y: r.bottom + 4 })
+              }}
+            >
+              +
+            </button>
+          </span>
+        </Prop>
+        {adding && <ZoneWindowPopover x={adding.x} y={adding.y} now={time} onAdd={(w) => onSetLimits({ active: [...windows, w] })} onClose={() => setAdding(null)} />}
         <Prop label="Shape">{shapeSummary(zone)}</Prop>
         <Prop label="Area">{areaKm2(zone).toFixed(2)} km²</Prop>
       </Section>

@@ -20,7 +20,7 @@ import TrackDetail from './components/TrackDetail'
 import ZoneDetail from './components/ZoneDetail'
 import { needsAttention, worstLevel } from './data/alerts'
 import { linksDown } from './data/assets'
-import { addZone, contains, outline, renameZone, setZoneKind, zoneCenter, type LatLon, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
+import { addZone, contains, outline, renameZone, setZoneKind, setZoneLimits, zoneCenter, type LatLon, type Zone, type ZoneKind, type ZoneShape } from './data/zones'
 import { previewOf } from './data/preview'
 import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
@@ -39,7 +39,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, pointToEntity, THREAT_PATH, THREAT_RANGE_PATH, trackToEntity, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, pointToEntity, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, trackToEntity, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -364,6 +364,24 @@ export default function App() {
       }),
     [act],
   )
+  // How high a threat reaches, and whether terrain hides from it (ROUTE_PLANNING_PLAN step 1.1): each its own
+  // override, so setting one never undoes another operator's other.
+  const setThreatCeiling = useCallback(
+    (trackId: string, metres: number) =>
+      act({
+        case: 'overrideEntity',
+        value: { entityId: trackId, fieldPath: THREAT_CEILING_PATH, value: create(EntitySchema, { targetPriority: { threatCeilingM: metres } }) },
+      }),
+    [act],
+  )
+  const setLineOfSight = useCallback(
+    (trackId: string, on: boolean) =>
+      act({
+        case: 'overrideEntity',
+        value: { entityId: trackId, fieldPath: LINE_OF_SIGHT_PATH, value: create(EntitySchema, { targetPriority: { lineOfSight: on } }) },
+      }),
+    [act],
+  )
   const flagTrack = useCallback(
     (trackId: string, flag: TrackFlag, on: boolean) =>
       act({
@@ -627,6 +645,12 @@ export default function App() {
   const setSelectedZoneKind = useCallback(
     (kind: ZoneKind) => {
       if (selectedId) publishZone(selectedId, (z) => setZoneKind([z], z.id, kind)[0])
+    },
+    [selectedId, publishZone],
+  )
+  const setSelectedZoneLimits = useCallback(
+    (change: Parameters<typeof setZoneLimits>[2]) => {
+      if (selectedId) publishZone(selectedId, (z) => setZoneLimits([z], z.id, change)[0])
     },
     [selectedId, publishZone],
   )
@@ -949,6 +973,7 @@ export default function App() {
   const trailLabel = trail.available === null ? null : trail.available ? 'Last 10 min' : 'Unavailable'
   const hoverAsset = hover ? assets.find((a) => a.id === hover.id) ?? null : null
   const hoverTrack = hover ? tracks.find((t) => t.id === hover.id) ?? null : null
+  const hoverZone = hover && !hoverAsset && !hoverTrack ? zones.find((z) => z.id === hover.id) ?? null : null
 
   return (
     <div
@@ -1008,6 +1033,7 @@ export default function App() {
               )
             }
             onPickObjective={pickObjective}
+            pickFor={tasking ? { assetId: tasking.assetId, startAt: startAt(when.start, time) ?? undefined } : null}
             drawing={drawing}
             onDrawShape={setDrawing}
             onDrawn={zoneDrawn}
@@ -1180,6 +1206,7 @@ export default function App() {
               onSelect={select}
               onRename={renameSelectedZone}
               onSetKind={setSelectedZoneKind}
+              onSetLimits={setSelectedZoneLimits}
               onDelete={(x, y) => askRemove(selectedZone.id, { x, y })}
               rules={rules.filter((r) => r.zoneId === selectedZone.id)}
               teams={teams}
@@ -1236,6 +1263,8 @@ export default function App() {
               onClassify={classifySelected}
               onFlag={(flag, on) => flagTrack(selectedTrack.id, flag, on)}
               onThreatRange={(m) => setThreatRange(selectedTrack.id, m)}
+              onThreatCeiling={(m) => setThreatCeiling(selectedTrack.id, m)}
+              onLineOfSight={(on) => setLineOfSight(selectedTrack.id, on)}
               fromSignal={signals.find((s) => s.trackId === selectedTrack.id) ?? null}
               tracks={tracks}
               onMerge={(otherId) => mergeTracks(selectedTrack.id, otherId)}
@@ -1349,6 +1378,7 @@ export default function App() {
       {hover && !menu && hoverTrack && (
         <HoverCard asset={null} task={null} track={hoverTrack} time={time} x={hover.x} y={hover.y} />
       )}
+      {hover && !menu && hoverZone && <HoverCard asset={null} task={null} track={null} zone={hoverZone} time={time} x={hover.x} y={hover.y} />}
     </div>
   )
 }

@@ -10,7 +10,7 @@ import { file_c2_v1alpha_entity } from "./entity_pb";
  * Describes the file c2/v1alpha/zone.proto.
  */
 export const file_c2_v1alpha_zone = /*@__PURE__*/
-  fileDesc("ChVjMi92MWFscGhhL3pvbmUucHJvdG8SCmMyLnYxYWxwaGEivgEKB1pvbmVEb2MSCgoCaWQYASABKAkSIgoEbmFtZRgCIAEoCzIULmMyLnYxYWxwaGEuWm9uZU5hbWUSJwoEa2luZBgDIAEoCzIZLmMyLnYxYWxwaGEuWm9uZUtpbmRGaWVsZBIkCgVzaGFwZRgEIAEoCzIVLmMyLnYxYWxwaGEuWm9uZVNoYXBlEiAKB2RlbGV0ZWQYBSABKAsyDy5jMi52MWFscGhhLkhsYxISCgpjcmVhdGVkX2J5GAYgASgJIjkKCFpvbmVOYW1lEg0KBXZhbHVlGAEgASgJEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMiVAoNWm9uZUtpbmRGaWVsZBIjCgV2YWx1ZRgBIAEoDjIULmMyLnYxYWxwaGEuWm9uZUtpbmQSHgoFc3RhbXAYAiABKAsyDy5jMi52MWFscGhhLkhsYyJQCglab25lU2hhcGUSIwoFdmFsdWUYASABKAsyFC5jMi52MWFscGhhLkdlb1NoYXBlEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMimAEKB1RlYW1Eb2MSCgoCaWQYASABKAkSIgoEbmFtZRgCIAEoCzIULmMyLnYxYWxwaGEuVGVhbU5hbWUSJwoHbWVtYmVycxgDIAMoCzIWLmMyLnYxYWxwaGEuVGVhbU1lbWJlchIgCgdkZWxldGVkGAQgASgLMg8uYzIudjFhbHBoYS5IbGMSEgoKY3JlYXRlZF9ieRgFIAEoCSI5CghUZWFtTmFtZRINCgV2YWx1ZRgBIAEoCRIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjIk4KClRlYW1NZW1iZXISEAoIYXNzZXRfaWQYASABKAkSDgoGbWVtYmVyGAIgASgIEh4KBXN0YW1wGAMgASgLMg8uYzIudjFhbHBoYS5IbGMiowEKB1J1bGVEb2MSCgoCaWQYASABKAkSJwoEc3BlYxgCIAEoCzIZLmMyLnYxYWxwaGEuUnVsZVNwZWNGaWVsZBItCgdlbmFibGVkGAMgASgLMhwuYzIudjFhbHBoYS5SdWxlRW5hYmxlZEZpZWxkEiAKB2RlbGV0ZWQYBCABKAsyDy5jMi52MWFscGhhLkhsYxISCgpjcmVhdGVkX2J5GAUgASgJIlAKDVJ1bGVTcGVjRmllbGQSHwoFdmFsdWUYASABKAsyEC5jMi52MWFscGhhLlJ1bGUSHgoFc3RhbXAYAiABKAsyDy5jMi52MWFscGhhLkhsYyJBChBSdWxlRW5hYmxlZEZpZWxkEg0KBXZhbHVlGAEgASgIEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGNiBnByb3RvMw", [file_c2_v1alpha_common, file_c2_v1alpha_entity]);
+  fileDesc("ChVjMi92MWFscGhhL3pvbmUucHJvdG8SCmMyLnYxYWxwaGEiywIKB1pvbmVEb2MSCgoCaWQYASABKAkSIgoEbmFtZRgCIAEoCzIULmMyLnYxYWxwaGEuWm9uZU5hbWUSJwoEa2luZBgDIAEoCzIZLmMyLnYxYWxwaGEuWm9uZUtpbmRGaWVsZBIkCgVzaGFwZRgEIAEoCzIVLmMyLnYxYWxwaGEuWm9uZVNoYXBlEiAKB2RlbGV0ZWQYBSABKAsyDy5jMi52MWFscGhhLkhsYxISCgpjcmVhdGVkX2J5GAYgASgJEi8KCHZlcnRpY2FsGAcgASgLMh0uYzIudjFhbHBoYS5ab25lVmVydGljYWxGaWVsZBIrCgZhY3RpdmUYCCABKAsyGy5jMi52MWFscGhhLlpvbmVBY3RpdmVGaWVsZBItCgdob3N0aWxlGAkgASgLMhwuYzIudjFhbHBoYS5ab25lSG9zdGlsZUZpZWxkIlwKEVpvbmVWZXJ0aWNhbEZpZWxkEicKBXZhbHVlGAEgASgLMhguYzIudjFhbHBoYS5ab25lVmVydGljYWwSHgoFc3RhbXAYAiABKAsyDy5jMi52MWFscGhhLkhsYyJaCg9ab25lQWN0aXZlRmllbGQSJwoHd2luZG93cxgBIAMoCzIWLmMyLnYxYWxwaGEuVGltZVdpbmRvdxIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjIkEKEFpvbmVIb3N0aWxlRmllbGQSDQoFdmFsdWUYASABKAgSHgoFc3RhbXAYAiABKAsyDy5jMi52MWFscGhhLkhsYyI5Cghab25lTmFtZRINCgV2YWx1ZRgBIAEoCRIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjIlQKDVpvbmVLaW5kRmllbGQSIwoFdmFsdWUYASABKA4yFC5jMi52MWFscGhhLlpvbmVLaW5kEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMiUAoJWm9uZVNoYXBlEiMKBXZhbHVlGAEgASgLMhQuYzIudjFhbHBoYS5HZW9TaGFwZRIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjIpgBCgdUZWFtRG9jEgoKAmlkGAEgASgJEiIKBG5hbWUYAiABKAsyFC5jMi52MWFscGhhLlRlYW1OYW1lEicKB21lbWJlcnMYAyADKAsyFi5jMi52MWFscGhhLlRlYW1NZW1iZXISIAoHZGVsZXRlZBgEIAEoCzIPLmMyLnYxYWxwaGEuSGxjEhIKCmNyZWF0ZWRfYnkYBSABKAkiOQoIVGVhbU5hbWUSDQoFdmFsdWUYASABKAkSHgoFc3RhbXAYAiABKAsyDy5jMi52MWFscGhhLkhsYyJOCgpUZWFtTWVtYmVyEhAKCGFzc2V0X2lkGAEgASgJEg4KBm1lbWJlchgCIAEoCBIeCgVzdGFtcBgDIAEoCzIPLmMyLnYxYWxwaGEuSGxjIqMBCgdSdWxlRG9jEgoKAmlkGAEgASgJEicKBHNwZWMYAiABKAsyGS5jMi52MWFscGhhLlJ1bGVTcGVjRmllbGQSLQoHZW5hYmxlZBgDIAEoCzIcLmMyLnYxYWxwaGEuUnVsZUVuYWJsZWRGaWVsZBIgCgdkZWxldGVkGAQgASgLMg8uYzIudjFhbHBoYS5IbGMSEgoKY3JlYXRlZF9ieRgFIAEoCSJQCg1SdWxlU3BlY0ZpZWxkEh8KBXZhbHVlGAEgASgLMhAuYzIudjFhbHBoYS5SdWxlEh4KBXN0YW1wGAIgASgLMg8uYzIudjFhbHBoYS5IbGMiQQoQUnVsZUVuYWJsZWRGaWVsZBINCgV2YWx1ZRgBIAEoCBIeCgVzdGFtcBgCIAEoCzIPLmMyLnYxYWxwaGEuSGxjYgZwcm90bzM", [file_c2_v1alpha_common, file_c2_v1alpha_entity]);
 
 /**
  * Describes the message c2.v1alpha.ZoneDoc.
@@ -20,65 +20,86 @@ export const ZoneDocSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_zone, 0);
 
 /**
+ * Describes the message c2.v1alpha.ZoneVerticalField.
+ * Use `create(ZoneVerticalFieldSchema)` to create a new message.
+ */
+export const ZoneVerticalFieldSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_zone, 1);
+
+/**
+ * Describes the message c2.v1alpha.ZoneActiveField.
+ * Use `create(ZoneActiveFieldSchema)` to create a new message.
+ */
+export const ZoneActiveFieldSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_zone, 2);
+
+/**
+ * Describes the message c2.v1alpha.ZoneHostileField.
+ * Use `create(ZoneHostileFieldSchema)` to create a new message.
+ */
+export const ZoneHostileFieldSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_zone, 3);
+
+/**
  * Describes the message c2.v1alpha.ZoneName.
  * Use `create(ZoneNameSchema)` to create a new message.
  */
 export const ZoneNameSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 1);
+  messageDesc(file_c2_v1alpha_zone, 4);
 
 /**
  * Describes the message c2.v1alpha.ZoneKindField.
  * Use `create(ZoneKindFieldSchema)` to create a new message.
  */
 export const ZoneKindFieldSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 2);
+  messageDesc(file_c2_v1alpha_zone, 5);
 
 /**
  * Describes the message c2.v1alpha.ZoneShape.
  * Use `create(ZoneShapeSchema)` to create a new message.
  */
 export const ZoneShapeSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 3);
+  messageDesc(file_c2_v1alpha_zone, 6);
 
 /**
  * Describes the message c2.v1alpha.TeamDoc.
  * Use `create(TeamDocSchema)` to create a new message.
  */
 export const TeamDocSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 4);
+  messageDesc(file_c2_v1alpha_zone, 7);
 
 /**
  * Describes the message c2.v1alpha.TeamName.
  * Use `create(TeamNameSchema)` to create a new message.
  */
 export const TeamNameSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 5);
+  messageDesc(file_c2_v1alpha_zone, 8);
 
 /**
  * Describes the message c2.v1alpha.TeamMember.
  * Use `create(TeamMemberSchema)` to create a new message.
  */
 export const TeamMemberSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 6);
+  messageDesc(file_c2_v1alpha_zone, 9);
 
 /**
  * Describes the message c2.v1alpha.RuleDoc.
  * Use `create(RuleDocSchema)` to create a new message.
  */
 export const RuleDocSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 7);
+  messageDesc(file_c2_v1alpha_zone, 10);
 
 /**
  * Describes the message c2.v1alpha.RuleSpecField.
  * Use `create(RuleSpecFieldSchema)` to create a new message.
  */
 export const RuleSpecFieldSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 8);
+  messageDesc(file_c2_v1alpha_zone, 11);
 
 /**
  * Describes the message c2.v1alpha.RuleEnabledField.
  * Use `create(RuleEnabledFieldSchema)` to create a new message.
  */
 export const RuleEnabledFieldSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_zone, 9);
+  messageDesc(file_c2_v1alpha_zone, 12);
 

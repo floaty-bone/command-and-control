@@ -1072,6 +1072,7 @@ async fn two_operators_edit_one_zone_across_a_cut_and_keep_both_edits() {
     let mut rekinded = zone("z-1", "NO-GO");
     rekinded.geo_details = Some(GeoDetails {
         zone_kind: ZoneKind::Watch as i32,
+        ..Default::default()
     });
     b.apply(Operator, "ops-2/browser", publish(rekinded))
         .await
@@ -1207,6 +1208,7 @@ async fn one_node_cut_off_in_a_mesh_of_three_rejoins_and_all_agree() {
     let mut rekinded = zone("z-1", "NO-GO");
     rekinded.geo_details = Some(GeoDetails {
         zone_kind: ZoneKind::Watch as i32,
+        ..Default::default()
     });
     o2.apply(Operator, "ops-2/browser", publish(rekinded))
         .await

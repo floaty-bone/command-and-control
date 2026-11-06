@@ -54,6 +54,10 @@ export interface Track {
   highValue: boolean
   /** How far it can reach us, as an operator judges it (`targetPriority.threatRangeM`); absent until someone says. */
   threatRangeM?: number
+  /** How high it reaches, metres above sea level (`targetPriority.threatCeilingM`); absent is unlimited. */
+  threatCeilingM?: number
+  /** It sees by line of sight, so terrain hides from it (`targetPriority.lineOfSight`). */
+  lineOfSight?: boolean
   /** Last sensed position and motion; frozen while nothing holds the track. */
   lat: number
   lon: number
@@ -188,7 +192,7 @@ export function manualTrack(tracks: Track[], id: string, lat: number, lon: numbe
 /** The yes/no calls an operator can make on a track besides its disposition. */
 export type TrackFlag = 'threat' | 'highValue'
 /** Everything an operator can decide about a track. */
-export type Decision = 'disposition' | TrackFlag | 'threatRange' | 'correlation' | FlagDecision
+export type Decision = 'disposition' | TrackFlag | 'threatRange' | 'threatCeiling' | 'lineOfSight' | 'correlation' | FlagDecision
 /** An operator's decision: by whom (a node, or a TAK user's callsign), at what simulation second. */
 export interface Decided {
   by: string

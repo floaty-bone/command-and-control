@@ -18,6 +18,26 @@ message ZoneDoc {
   Hlc deleted = 5;
   // The operator who drew it, "<node>/<client>".
   string created_by = 6;
+  // Its floor and ceiling, when it is in force, and whether it is hostile (ROUTE_PLANNING_PLAN step 1.1). Each
+  // its own field, so an edit to the times never loses an edit to the levels.
+  ZoneVerticalField vertical = 7;
+  ZoneActiveField active = 8;
+  ZoneHostileField hostile = 9;
+}
+
+message ZoneVerticalField {
+  ZoneVertical value = 1;
+  Hlc stamp = 2;
+}
+
+message ZoneActiveField {
+  repeated TimeWindow windows = 1;
+  Hlc stamp = 2;
+}
+
+message ZoneHostileField {
+  bool value = 1;
+  Hlc stamp = 2;
 }
 
 message ZoneName {

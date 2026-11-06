@@ -8,6 +8,7 @@ import { activity, targetLabel, TASK_DEFS, type Task } from '../data/tasks'
 import { timeText } from '../data/when'
 import { ago, flagsOf, isStale, uncertaintyAt, type Track } from '../data/tracks'
 import { plusMinus } from '../data/uncertainty'
+import { activeAt, limitsText, ZONE_KIND_LABEL, type Zone } from '../data/zones'
 import { DISPOSITION_VAR } from '../lib/tokens'
 import { PowerBar } from './Telemetry'
 import './HoverCard.css'
@@ -25,6 +26,8 @@ interface Props {
   /** Its next order for later, if it has one. */
   next?: Task | null
   track: Track | null
+  /** A zone under the pointer, when it has times in force or levels to tell. */
+  zone?: Zone | null
   time: number
   /** Where the pointer was when the card opened, in window pixels. */
   x: number
@@ -34,7 +37,7 @@ interface Props {
 const OFFSET = 12
 
 /** The few facts worth a glance, beside the pointer: no click, no panel. Never takes the pointer. */
-export default function HoverCard({ asset, task, next, track, time, x, y }: Props) {
+export default function HoverCard({ asset, task, next, track, zone, time, x, y }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const at = useRef({ x, y })
 
@@ -52,7 +55,7 @@ export default function HoverCard({ asset, task, next, track, time, x, y }: Prop
   useLayoutEffect(() => {
     at.current = { x, y }
     place()
-  }, [x, y, asset?.id, track?.id])
+  }, [x, y, asset?.id, track?.id, zone?.id])
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -113,6 +116,16 @@ export default function HoverCard({ asset, task, next, track, time, x, y }: Prop
         <div className="mono hover-card__values">
           {[uncertain && plusMinus(uncertain), `${Math.round(track.speed)} kn`, ago(time, track.lastSeen)].filter(Boolean).join(' · ')}
         </div>
+      </div>
+    )
+  }
+
+  if (zone) {
+    return (
+      <div ref={ref} className={`hover-card${activeAt(zone, time) ? '' : ' hover-card--stale'}`} role="tooltip">
+        <div className="hover-card__title">{zone.name}</div>
+        <div className="hover-card__meta">{[ZONE_KIND_LABEL[zone.kind], zone.hostile && 'Hostile'].filter(Boolean).join(' · ')}</div>
+        <div className="mono hover-card__values">{limitsText(zone, time)}</div>
       </div>
     )
   }

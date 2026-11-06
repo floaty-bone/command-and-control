@@ -9,8 +9,9 @@ use std::collections::HashMap;
 
 use crate::hlc;
 use crate::pb::{
-    Aliases, Entity, GeoDetails, Hlc, Ontology, Provenance, Template, ZoneDoc, ZoneKindField,
-    ZoneName, ZoneShape,
+    AltRef, Aliases, Entity, GeoDetails, Hlc, Ontology, Provenance, Template, TimeWindow,
+    ZoneActiveField, ZoneDoc, ZoneHostileField, ZoneKindField, ZoneName, ZoneShape, ZoneVertical,
+    ZoneVerticalField,
 };
 
 pub(crate) fn newer(a: Option<&Hlc>, b: Option<&Hlc>) -> bool {
@@ -34,6 +35,9 @@ pub fn last_edit(d: &ZoneDoc) -> Option<&Hlc> {
         d.name.as_ref().and_then(|f| f.stamp.as_ref()),
         d.kind.as_ref().and_then(|f| f.stamp.as_ref()),
         d.shape.as_ref().and_then(|f| f.stamp.as_ref()),
+        d.vertical.as_ref().and_then(|f| f.stamp.as_ref()),
+        d.active.as_ref().and_then(|f| f.stamp.as_ref()),
+        d.hostile.as_ref().and_then(|f| f.stamp.as_ref()),
     ])
 }
 
@@ -80,6 +84,24 @@ pub fn merge(into: &mut ZoneDoc, other: &ZoneDoc) -> bool {
     ) {
         into.shape = other.shape.clone();
     }
+    if newer(
+        other.vertical.as_ref().and_then(|f| f.stamp.as_ref()),
+        into.vertical.as_ref().and_then(|f| f.stamp.as_ref()),
+    ) {
+        into.vertical = other.vertical.clone();
+    }
+    if newer(
+        other.active.as_ref().and_then(|f| f.stamp.as_ref()),
+        into.active.as_ref().and_then(|f| f.stamp.as_ref()),
+    ) {
+        into.active = other.active.clone();
+    }
+    if newer(
+        other.hostile.as_ref().and_then(|f| f.stamp.as_ref()),
+        into.hostile.as_ref().and_then(|f| f.stamp.as_ref()),
+    ) {
+        into.hostile = other.hostile.clone();
+    }
     if newer(other.deleted.as_ref(), into.deleted.as_ref()) {
         into.deleted = other.deleted.clone();
     }
@@ -110,6 +132,13 @@ pub fn entity(d: &ZoneDoc) -> Entity {
         geo_shape: d.shape.as_ref().and_then(|f| f.value.clone()),
         geo_details: Some(GeoDetails {
             zone_kind: d.kind.as_ref().map(|f| f.value).unwrap_or_default(),
+            vertical: d.vertical.as_ref().and_then(|f| f.value.clone()),
+            active: d
+                .active
+                .as_ref()
+                .map(|f| f.windows.clone())
+                .unwrap_or_default(),
+            hostile: d.hostile.as_ref().is_some_and(|f| f.value),
         }),
         provenance: Some(Provenance {
             source_node_id: edit.as_ref().map(|t| t.node_id.clone()).unwrap_or_default(),
@@ -135,6 +164,10 @@ pub fn edit(held: Option<&ZoneDoc>, e: &Entity, by: &str, now: Hlc) -> ZoneDoc {
         .map(|g| g.zone_kind)
         .unwrap_or_default();
     let shape = e.geo_shape.clone();
+    let geo = e.geo_details.clone().unwrap_or_default();
+    // An empty vertical is the same as none: from the ground, unlimited.
+    let vertical = geo.vertical.filter(|v| *v != ZoneVertical::default());
+    let windows = merge_windows(geo.active);
     let mut d = held.cloned().unwrap_or_else(|| ZoneDoc {
         id: e.entity_id.clone(),
         created_by: by.to_string(),
@@ -157,10 +190,120 @@ pub fn edit(held: Option<&ZoneDoc>, e: &Entity, by: &str, now: Hlc) -> ZoneDoc {
     if fresh || d.shape.as_ref().map(|f| &f.value) != Some(&shape) {
         d.shape = Some(ZoneShape {
             value: shape,
+            stamp: Some(now.clone()),
+        });
+    }
+    // These are stamped only once set, so a zone drawn without them reads as it did before them.
+    let held_vertical = d.vertical.as_ref().and_then(|f| f.value.clone());
+    if held_vertical != vertical {
+        d.vertical = Some(ZoneVerticalField {
+            value: vertical,
+            stamp: Some(now.clone()),
+        });
+    }
+    let held_windows = d
+        .active
+        .as_ref()
+        .map(|f| f.windows.clone())
+        .unwrap_or_default();
+    if held_windows != windows {
+        d.active = Some(ZoneActiveField {
+            windows,
+            stamp: Some(now.clone()),
+        });
+    }
+    if d.hostile.as_ref().is_some_and(|f| f.value) != geo.hostile {
+        d.hostile = Some(ZoneHostileField {
+            value: geo.hostile,
             stamp: Some(now),
         });
     }
     d
+}
+
+fn ms(t: &Option<prost_types::Timestamp>) -> i64 {
+    t.as_ref()
+        .map_or(0, |t| t.seconds * 1000 + i64::from(t.nanos) / 1_000_000)
+}
+
+/// Windows in order, overlapping or touching ones joined, empty ones dropped.
+pub fn merge_windows(mut w: Vec<TimeWindow>) -> Vec<TimeWindow> {
+    w.retain(|x| ms(&x.end) > ms(&x.start));
+    w.sort_by_key(|x| ms(&x.start));
+    let mut out: Vec<TimeWindow> = Vec::with_capacity(w.len());
+    for x in w {
+        match out.last_mut() {
+            Some(last) if ms(&x.start) <= ms(&last.end) => {
+                if ms(&x.end) > ms(&last.end) {
+                    last.end = x.end;
+                }
+            }
+            _ => out.push(x),
+        }
+    }
+    out
+}
+
+/// Why a zone as published can't stand, or `None`: a floor not below its ceiling on the same reference, or a
+/// window that ends before it starts. A floor above ground and a ceiling above sea level can only be compared
+/// over known ground, so they pass here.
+pub fn invalid(e: &Entity) -> Option<String> {
+    let geo = e.geo_details.as_ref()?;
+    if let Some(v) = &geo.vertical {
+        let (f, c) = (v.floor_ref(), v.ceiling_ref());
+        if f != AltRef::Unspecified && f == c && v.floor_m >= v.ceiling_m {
+            return Some(format!(
+                "Floor {:.0} m is not below the ceiling {:.0} m",
+                v.floor_m, v.ceiling_m
+            ));
+        }
+    }
+    if geo.active.iter().any(|w| ms(&w.end) <= ms(&w.start)) {
+        return Some("A window ends before it starts".into());
+    }
+    None
+}
+
+/// Whether a zone is in force at `at_ms`: always when it lists no windows.
+pub fn active_at(geo: &GeoDetails, at_ms: i64) -> bool {
+    geo.active.is_empty()
+        || geo
+            .active
+            .iter()
+            .any(|w| ms(&w.start) <= at_ms && at_ms < ms(&w.end))
+}
+
+/// Whether every window has passed: such a zone stays drawn, dim, and binds nothing again.
+pub fn expired(geo: &GeoDetails, at_ms: i64) -> bool {
+    !geo.active.is_empty() && geo.active.iter().all(|w| ms(&w.end) <= at_ms)
+}
+
+/// Whether a zone binds something at `alt_msl` metres above sea level, over ground at `ground_msl` (if known),
+/// at `at_ms`: not outside its windows, below its floor or above its ceiling. A limit above ground over ground
+/// that isn't known binds, the safe side.
+pub fn applies(geo: &GeoDetails, alt_msl: f64, ground_msl: Option<f64>, at_ms: i64) -> bool {
+    if !active_at(geo, at_ms) {
+        return false;
+    }
+    let Some(v) = &geo.vertical else {
+        return true;
+    };
+    let level = |m: f64, r: AltRef| match r {
+        AltRef::Unspecified => None,
+        AltRef::Msl => Some(m),
+        AltRef::Agl => ground_msl.map(|g| g + m),
+    };
+    if let Some(floor) = level(v.floor_m, v.floor_ref())
+        && alt_msl < floor
+    {
+        return false;
+    }
+    if let Some(ceiling) = level(v.ceiling_m, v.ceiling_ref())
+        && alt_msl > ceiling
+    {
+        return false;
+    }
+    true
 }
 
 /// A zone stored before zones were collaborative: an entity, every field stamped with its
@@ -231,6 +374,7 @@ mod tests {
             }),
             geo_details: Some(GeoDetails {
                 zone_kind: kind as i32,
+                ..Default::default()
             }),
             ..Default::default()
         }
@@ -272,6 +416,111 @@ mod tests {
 
         // Idempotent.
         assert!(!merge(&mut ab, &rekinded));
+    }
+
+    fn t(ms: i64) -> Option<prost_types::Timestamp> {
+        Some(prost_types::Timestamp {
+            seconds: ms / 1000,
+            nanos: 0,
+        })
+    }
+
+    fn window(a: i64, b: i64) -> TimeWindow {
+        TimeWindow {
+            start: t(a),
+            end: t(b),
+        }
+    }
+
+    fn limits(z: &mut Entity, floor: (f64, AltRef), ceiling: (f64, AltRef)) {
+        z.geo_details.as_mut().unwrap().vertical = Some(ZoneVertical {
+            floor_m: floor.0,
+            floor_ref: floor.1 as i32,
+            ceiling_m: ceiling.0,
+            ceiling_ref: ceiling.1 as i32,
+        });
+    }
+
+    #[test]
+    fn levels_times_and_hostile_merge_like_the_other_fields() {
+        let base = edit(None, &zone("R-12", ZoneKind::KeepOut), "a/b", at(1, "a"));
+        // A zone drawn without them stamps none of them.
+        assert!(base.vertical.is_none() && base.active.is_none() && base.hostile.is_none());
+
+        let mut levels = zone("R-12", ZoneKind::KeepOut);
+        limits(&mut levels, (0.0, AltRef::Agl), (3000.0, AltRef::Msl));
+        let levelled = edit(Some(&base), &levels, "a/b", at(5, "a"));
+        let mut times = zone("R-12", ZoneKind::KeepOut);
+        times.geo_details.as_mut().unwrap().active = vec![window(14_000, 16_000)];
+        times.geo_details.as_mut().unwrap().hostile = true;
+        let timed = edit(Some(&base), &times, "c/b", at(6, "c"));
+        assert!(timed.vertical.is_none(), "only the changed fields are stamped");
+
+        let mut ab = levelled.clone();
+        merge(&mut ab, &timed);
+        let mut ba = timed.clone();
+        merge(&mut ba, &levelled);
+        assert_eq!(ab, ba);
+        let geo = entity(&ab).geo_details.unwrap();
+        assert_eq!(geo.vertical.unwrap().ceiling_m, 3000.0);
+        assert_eq!(geo.active.len(), 1);
+        assert!(geo.hostile);
+        assert!(!merge(&mut ab, &timed));
+
+        // Clearing them is an edit too, and wins by its stamp.
+        let cleared = edit(Some(&ab), &zone("R-12", ZoneKind::KeepOut), "a/b", at(9, "a"));
+        let mut d = ab.clone();
+        merge(&mut d, &cleared);
+        let geo = entity(&d).geo_details.unwrap();
+        assert!(geo.vertical.is_none() && geo.active.is_empty() && !geo.hostile);
+    }
+
+    #[test]
+    fn overlapping_windows_merge() {
+        let w = merge_windows(vec![
+            window(50_000, 60_000),
+            window(10_000, 20_000),
+            window(15_000, 30_000),
+            window(30_000, 40_000),
+            window(70_000, 70_000),
+        ]);
+        assert_eq!(w, vec![window(10_000, 40_000), window(50_000, 60_000)]);
+    }
+
+    #[test]
+    fn a_zone_binds_only_inside_its_window_and_levels() {
+        let mut z = zone("R-12", ZoneKind::KeepOut);
+        z.geo_details.as_mut().unwrap().active = vec![window(14_000_000, 16_000_000)];
+        limits(&mut z, (100.0, AltRef::Agl), (3000.0, AltRef::Msl));
+        let geo = z.geo_details.clone().unwrap();
+        let ground = Some(500.0);
+        // Inside the window, between its levels.
+        assert!(applies(&geo, 1000.0, ground, 15_000_000));
+        // Before and after it.
+        assert!(!applies(&geo, 1000.0, ground, 13_999_000));
+        assert!(!applies(&geo, 1000.0, ground, 16_000_000));
+        // Above the ceiling, and below the floor over this ground.
+        assert!(!applies(&geo, 3100.0, ground, 15_000_000));
+        assert!(!applies(&geo, 550.0, ground, 15_000_000));
+        // Ground unknown: a floor above it can't be judged, so it binds.
+        assert!(applies(&geo, 550.0, None, 15_000_000));
+        // No windows is always; all passed is expired.
+        assert!(!expired(&geo, 15_000_000));
+        assert!(expired(&geo, 16_000_000));
+        let always = zone("NO-GO", ZoneKind::KeepOut).geo_details.unwrap();
+        assert!(applies(&always, 0.0, None, 0) && !expired(&always, 0));
+    }
+
+    #[test]
+    fn inverted_limits_and_backward_windows_are_refused() {
+        let mut z = zone("R-12", ZoneKind::KeepOut);
+        limits(&mut z, (3000.0, AltRef::Msl), (1000.0, AltRef::Msl));
+        assert!(invalid(&z).unwrap().starts_with("Floor 3000 m"));
+        // Different references can't be compared without the ground.
+        limits(&mut z, (3000.0, AltRef::Agl), (1000.0, AltRef::Msl));
+        assert_eq!(invalid(&z), None);
+        z.geo_details.as_mut().unwrap().active = vec![window(20_000, 10_000)];
+        assert!(invalid(&z).is_some());
     }
 
     #[test]

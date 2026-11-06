@@ -1,7 +1,7 @@
 import { isActive, worstLevel, type Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Track } from '../data/tracks'
-import { contains, ZONE_KIND_LABEL, ZONE_NAME_MAX, type Zone } from '../data/zones'
+import { isInside, ZONE_KIND_LABEL, ZONE_NAME_MAX, type Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import DataTable, { type Column } from './DataTable'
@@ -29,7 +29,7 @@ export default function ZonePanel({ zones, assets, tracks, alerts, selectedId, o
     return <p className="sidebar__empty">No zones yet.</p>
   }
   const inside = (z: Zone) =>
-    assets.filter((a) => contains(z, a.lat, a.lon)).length + tracks.filter((t) => contains(z, t.lat, t.lon)).length
+    assets.filter((a) => isInside(z, a)).length + tracks.filter((t) => isInside(z, t)).length
   const columns: Column<Zone>[] = [
     {
       label: '',

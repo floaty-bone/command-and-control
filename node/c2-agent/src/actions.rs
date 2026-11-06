@@ -265,9 +265,11 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
             }
             if !text("kind").is_empty() {
                 let kind = zone_kind(&text("kind"))?;
-                changed.geo_details = Some(GeoDetails {
-                    zone_kind: kind as i32,
-                });
+                // Only the kind: its levels, times and hostility stay as they are.
+                changed
+                    .geo_details
+                    .get_or_insert_with(GeoDetails::default)
+                    .zone_kind = kind as i32;
                 what.push(format!("make it {}", kind_text(kind)));
             }
             if what.is_empty() {
@@ -1091,6 +1093,7 @@ fn zone_entity(id: &str, name: &str, kind: ZoneKind, shape: geo_shape::Shape) ->
         geo_shape: Some(GeoShape { shape: Some(shape) }),
         geo_details: Some(GeoDetails {
             zone_kind: kind as i32,
+            ..Default::default()
         }),
         ..base(id, Template::Geo, name)
     }

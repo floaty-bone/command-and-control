@@ -215,15 +215,17 @@ Each is marked **(recommended)**. **The user took every recommendation on 2026-1
 
 ## On the wire
 
-**`entity.proto`.** Zone fields are collaborative fields in `ZoneDoc`, each with its own stamp:
+**`entity.proto` and `zone.proto`.** Clients see a zone's new fields on its entity's `GeoDetails`; nodes keep each as
+a collaborative field in `ZoneDoc` with its own stamp, the pattern name, kind and shape already use:
 
 | Where | Field | Step |
 | ----- | ----- | ---- |
-| `ZoneDoc` | `ZoneVertical vertical = 7`: `{ double floor_m; AltRef floor_ref; double ceiling_m; AltRef ceiling_ref; Hlc stamp }`. Unset means the ground to unlimited | 1.1 |
-| `ZoneDoc` | `ZoneActive active = 8`: `{ repeated TimeWindow windows; Hlc stamp }`. Empty means always | 1.1 |
-| `ZoneDoc` | `ZoneHostile hostile = 9`: `{ bool value; Hlc stamp }` | 1.1 |
-| `TargetPriority` | `double threat_ceiling_m = 4` (0 means unlimited), `bool line_of_sight = 5` | 1.1 |
-| `enum AltRef` | `ALT_REF_UNSPECIFIED`, `ALT_REF_MSL`, `ALT_REF_AGL` | 1.1 |
+| `GeoDetails` | `ZoneVertical vertical = 2`: `{ double floor_m; AltRef floor_ref; double ceiling_m; AltRef ceiling_ref }`. A limit whose reference is unspecified is absent: no floor is the ground, no ceiling unlimited | 1.1 ✅ |
+| `GeoDetails` | `repeated TimeWindow active = 3` (`{ Timestamp start; Timestamp end }`), merged and in order. Empty means always | 1.1 ✅ |
+| `GeoDetails` | `bool hostile = 4` | 1.1 ✅ |
+| `ZoneDoc` | `ZoneVerticalField vertical = 7`, `ZoneActiveField active = 8`, `ZoneHostileField hostile = 9`: each `{ value; Hlc stamp }` | 1.1 ✅ |
+| `TargetPriority` | `double threat_ceiling_m = 4` (m MSL; 0 means unlimited), `bool line_of_sight = 5`, each its own override path | 1.1 ✅ |
+| `enum AltRef` | `ALT_REF_UNSPECIFIED`, `ALT_REF_MSL`, `ALT_REF_AGL` | 1.1 ✅ |
 | `PresetDoc` | `{ id; name; base; settings; deleted; created_by }`, collaborative (choice 8) | 1.2 |
 
 **`task.proto`:**
@@ -269,7 +271,7 @@ steps are grouped in seven parts.
 
 ### Part 1 — The wire
 
-#### Step 1.1 — Zones and threats in three dimensions and time
+#### Step 1.1 — Zones and threats in three dimensions and time ✅
 
 **What the operator sees.**
 - **Zones.** A zone's inspector gains **Floor**, **Ceiling** (number fields with an `AGL`/`MSL` toggle each),
@@ -279,8 +281,11 @@ steps are grouped in seven parts.
 
 **Details.**
 - **The wire:** `ZoneDoc` fields 7–9 merged by stamp like the others; `TargetPriority` 4–5.
-- **`why_not`:** respects floor, ceiling and windows. A zone not active at the time of arrival doesn't refuse; an
-  order whose point is inside a keep-out above its ceiling isn't refused.
+- **The zone checks** respect floor, ceiling and windows. A zone not active at the time of arrival doesn't count; an
+  order whose point is inside a keep-out flown above its ceiling isn't warned. (Found while building it: no zone
+  refuses an order today. `why_not` never looked at zones; what an operator meets is the browser's pick warning, "click
+  to send anyway", and the alerts. Those now judge zones in 3D and time, with the node's `zones::applies` as the same
+  rule for the planner. Refusing on a zone is step 3.4's.)
 
 **Edge cases.**
 - **Inverted limits:** a floor above the ceiling is refused in the field with the reason.
@@ -289,8 +294,12 @@ steps are grouped in seven parts.
 
 **How it is checked.**
 - **`check:schema`.**
-- **Rust tests:** the merge of each new field, and `why_not` inside and outside a window and above a ceiling.
+- **Rust tests:** the merge of each new field, and `zones::applies` inside and outside a window and above a ceiling.
+- **`check:zones`** (new): the same rule in the browser, the pick warning and the alerts.
+- **`sim:zones`** (new): two operators on two nodes; edits to different fields at once both stand.
 - **Headless Chrome:** edited on one operator, seen on another.
+
+**Done (2026-11-06).** As above, every check passing; see PROGRESS.md for what each found.
 
 #### Step 1.2 — Settings, presets and routes on the wire; the simulator flies a route
 

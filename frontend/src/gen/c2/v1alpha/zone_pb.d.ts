@@ -5,7 +5,7 @@
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { Hlc } from "./common_pb";
-import type { GeoShape, Rule, ZoneKind } from "./entity_pb";
+import type { GeoShape, Rule, TimeWindow, ZoneKind, ZoneVertical } from "./entity_pb";
 
 /**
  * Describes the file c2/v1alpha/zone.proto.
@@ -54,6 +54,24 @@ export declare type ZoneDoc = Message<"c2.v1alpha.ZoneDoc"> & {
    * @generated from field: string created_by = 6;
    */
   createdBy: string;
+
+  /**
+   * Its floor and ceiling, when it is in force, and whether it is hostile (ROUTE_PLANNING_PLAN step 1.1). Each
+   * its own field, so an edit to the times never loses an edit to the levels.
+   *
+   * @generated from field: c2.v1alpha.ZoneVerticalField vertical = 7;
+   */
+  vertical?: ZoneVerticalField | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.ZoneActiveField active = 8;
+   */
+  active?: ZoneActiveField | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.ZoneHostileField hostile = 9;
+   */
+  hostile?: ZoneHostileField | undefined;
 };
 
 /**
@@ -61,6 +79,69 @@ export declare type ZoneDoc = Message<"c2.v1alpha.ZoneDoc"> & {
  * Use `create(ZoneDocSchema)` to create a new message.
  */
 export declare const ZoneDocSchema: GenMessage<ZoneDoc>;
+
+/**
+ * @generated from message c2.v1alpha.ZoneVerticalField
+ */
+export declare type ZoneVerticalField = Message<"c2.v1alpha.ZoneVerticalField"> & {
+  /**
+   * @generated from field: c2.v1alpha.ZoneVertical value = 1;
+   */
+  value?: ZoneVertical | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.ZoneVerticalField.
+ * Use `create(ZoneVerticalFieldSchema)` to create a new message.
+ */
+export declare const ZoneVerticalFieldSchema: GenMessage<ZoneVerticalField>;
+
+/**
+ * @generated from message c2.v1alpha.ZoneActiveField
+ */
+export declare type ZoneActiveField = Message<"c2.v1alpha.ZoneActiveField"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.TimeWindow windows = 1;
+   */
+  windows: TimeWindow[];
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.ZoneActiveField.
+ * Use `create(ZoneActiveFieldSchema)` to create a new message.
+ */
+export declare const ZoneActiveFieldSchema: GenMessage<ZoneActiveField>;
+
+/**
+ * @generated from message c2.v1alpha.ZoneHostileField
+ */
+export declare type ZoneHostileField = Message<"c2.v1alpha.ZoneHostileField"> & {
+  /**
+   * @generated from field: bool value = 1;
+   */
+  value: boolean;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.ZoneHostileField.
+ * Use `create(ZoneHostileFieldSchema)` to create a new message.
+ */
+export declare const ZoneHostileFieldSchema: GenMessage<ZoneHostileField>;
 
 /**
  * @generated from message c2.v1alpha.ZoneName

@@ -821,3 +821,56 @@
 .section-note--warn {
   color: var(--orange);
 }
+
+/* A reference a click switches, such as AGL / MSL beside a level: the unit's quiet grey, brighter on hover. */
+.prop-flip {
+  height: 18px;
+  padding: 0 3px;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.prop-flip:hover {
+  color: var(--text);
+}
+.prop-flip:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+/* A value typed that can't stand, and why, under its row. */
+.prop-refused {
+  margin: 0;
+  padding: 0 0 2px;
+  color: var(--caution);
+  font-size: 11px;
+}
+/* A zone's times in force, one after another; a past one dim. */
+.zone-windows {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.zone-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.zone-window--past {
+  color: var(--text-tertiary);
+}
+.zone-window__remove {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.zone-window__remove:hover {
+  color: var(--text);
+}

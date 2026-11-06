@@ -30,13 +30,117 @@ export interface LatLon {
  */
 export type ZoneShape = { polygon: LatLon[] } | { circle: { center: LatLon; radiusM: number } }
 
+/** What a zone's floor or ceiling is measured from: mean sea level or the ground under it. */
+export type AltRef = 'msl' | 'agl'
+
+/** A floor or a ceiling, in metres. */
+export interface Level {
+  m: number
+  ref: AltRef
+}
+
+/** When a zone is in force: from `start` until `end`, in seconds on the node's clock. */
+export interface ZoneWindow {
+  start: number
+  end: number
+}
+
 /** An area drawn on the map that means something — Lattice's `TEMPLATE_GEO`, with `noExpiry`. */
 export interface Zone {
   id: string
   name: string
   kind: ZoneKind
   shape: ZoneShape
+  /** Its floor (absent: the ground) and ceiling (absent: unlimited) (ROUTE_PLANNING_PLAN step 1.1). */
+  floor?: Level
+  ceiling?: Level
+  /** When it is in force, merged and in order. Absent or empty: always. */
+  active?: ZoneWindow[]
+  /** A keep-out held by the other side. */
+  hostile?: boolean
 }
+
+/** Windows in order, overlapping or touching ones joined, empty ones dropped (the node's `merge_windows`). */
+export function mergeWindows(windows: ZoneWindow[]): ZoneWindow[] {
+  const out: ZoneWindow[] = []
+  for (const w of [...windows].filter((x) => x.end > x.start).sort((a, b) => a.start - b.start)) {
+    const last = out[out.length - 1]
+    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end)
+    else out.push({ ...w })
+  }
+  return out
+}
+
+/** Whether it is in force at `at`: always when it lists no windows. */
+export const activeAt = (zone: Zone, at: number) => !zone.active?.length || zone.active.some((w) => w.start <= at && at < w.end)
+
+/** Whether every window has passed: it stays drawn, dim, and binds nothing again. */
+export const expired = (zone: Zone, at: number) => !!zone.active?.length && zone.active.every((w) => w.end <= at)
+
+/**
+ * Whether a zone binds something at `altMsl` metres over ground at `groundMsl` (if known), at `at`: not outside
+ * its windows, below its floor or above its ceiling. A level above ground over unknown ground binds, the safe
+ * side. The node's `zones::applies` is the same rule.
+ */
+export function appliesAt(zone: Zone, at: number, altMsl?: number, groundMsl?: number): boolean {
+  return activeAt(zone, at) && withinLevels(zone, altMsl, groundMsl)
+}
+
+/** Whether a height is between a zone's floor and ceiling, whenever it is in force. Unknown heights are within. */
+export function withinLevels(zone: Zone, altMsl?: number, groundMsl?: number): boolean {
+  if (altMsl === undefined) return true
+  const level = (l: Level | undefined) => (!l ? undefined : l.ref === 'msl' ? l.m : groundMsl === undefined ? undefined : groundMsl + l.m)
+  const floor = level(zone.floor)
+  const ceiling = level(zone.ceiling)
+  return !(floor !== undefined && altMsl < floor) && !(ceiling !== undefined && altMsl > ceiling)
+}
+
+/** Why these levels can't stand, or null: a floor not below its ceiling on the same reference. */
+export function levelsProblem(floor: Level | undefined, ceiling: Level | undefined): string | null {
+  if (floor && ceiling && floor.ref === ceiling.ref && floor.m >= ceiling.m) {
+    return `Floor ${floor.m.toLocaleString('en-GB')} m is not below the ceiling ${ceiling.m.toLocaleString('en-GB')} m`
+  }
+  return null
+}
+
+const two = (n: number) => String(n).padStart(2, '0')
+const clock = (s: number) => {
+  const d = new Date(s * 1000)
+  return `${two(d.getHours())}:${two(d.getMinutes())}`
+}
+const day = (s: number) => {
+  const d = new Date(s * 1000)
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)}`
+}
+
+/** "14:00–16:30", with the day when it isn't `today`'s, and the end's day when it runs past midnight. */
+export function windowText(w: ZoneWindow, today: number): string {
+  const sameDay = (a: number, b: number) => new Date(a * 1000).toDateString() === new Date(b * 1000).toDateString()
+  const start = sameDay(w.start, today) ? clock(w.start) : `${day(w.start)} ${clock(w.start)}`
+  const end = sameDay(w.end, w.start) ? clock(w.end) : `${day(w.end)} ${clock(w.end)}`
+  return `${start}–${end}`
+}
+
+/** "0–3,000 m MSL", "500 m AGL – 3,000 m MSL", "Above 300 m AGL", or null with neither. */
+export function levelsText(zone: Zone): string | null {
+  const { floor, ceiling } = zone
+  if (!floor && !ceiling) return null
+  const m = (l: Level) => `${l.m.toLocaleString('en-GB')} m`
+  const r = (l: Level) => l.ref.toUpperCase()
+  if (floor && ceiling) return floor.ref === ceiling.ref ? `${floor.m.toLocaleString('en-GB')}–${m(ceiling)} ${r(ceiling)}` : `${m(floor)} ${r(floor)} – ${m(ceiling)} ${r(ceiling)}`
+  if (ceiling) return `0–${m(ceiling)} ${r(ceiling)}`
+  return `Above ${m(floor!)} ${r(floor!)}`
+}
+
+/** The hover card's line: "Active 14:00–16:30 · 0–3,000 m MSL", or null for a zone with neither. */
+export function limitsText(zone: Zone, now: number): string | null {
+  const times = zone.active?.length ? `Active ${zone.active.map((w) => windowText(w, now)).join(', ')}` : null
+  const parts = [times, levelsText(zone)].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
+}
+
+/** Whether something is in a zone's volume: inside its shape, between its floor and ceiling. */
+export const isInside = (zone: Zone, at: { lat: number; lon: number; alt?: number }) => contains(zone, at.lat, at.lon) && withinLevels(zone, at.alt)
 
 /** Polygon vertices as metres east/north of a reference point, in the same flat frame as geo.ts. */
 const toLocal = (points: LatLon[], ref: LatLon) => {
@@ -145,11 +249,12 @@ export function outline(zone: Zone, spacingM = 40, maxPoints = Infinity): LatLon
  * inside a keep-out zone, or (when there are keep-in zones) outside all of them. The same rules the
  * alert engine applies, asked before the order goes rather than after the asset arrives.
  */
-export function objectiveConflict(zones: Zone[], lat: number, lon: number): string | null {
-  const out = zones.find((z) => z.kind === 'keepOut' && contains(z, lat, lon))
+export function objectiveConflict(zones: Zone[], lat: number, lon: number, at = Date.now() / 1000, altMsl?: number): string | null {
+  // Only zones in force at arrival, at the height it will be there, count.
+  const out = zones.find((z) => z.kind === 'keepOut' && appliesAt(z, at, altMsl) && contains(z, lat, lon))
   if (out) return `Inside keep-out ${out.name}`
-  const keepIns = zones.filter((z) => z.kind === 'keepIn')
-  if (keepIns.length && !keepIns.some((z) => contains(z, lat, lon))) {
+  const keepIns = zones.filter((z) => z.kind === 'keepIn' && activeAt(z, at))
+  if (keepIns.length && !keepIns.some((z) => appliesAt(z, at, altMsl) && contains(z, lat, lon))) {
     return `Outside keep-in ${keepIns.map((z) => z.name).join(', ')}`
   }
   return null
@@ -172,6 +277,10 @@ export const renameZone = (zones: Zone[], id: string, name: string) =>
   edit(zones, id, { name: name.trim().slice(0, ZONE_NAME_MAX) })
 
 export const setZoneKind = (zones: Zone[], id: string, kind: ZoneKind) => edit(zones, id, { kind })
+
+/** Its levels, times or hostility: what the inspector edits besides the name and kind. */
+export const setZoneLimits = (zones: Zone[], id: string, change: Pick<Partial<Zone>, 'floor' | 'ceiling' | 'active' | 'hostile'>) =>
+  edit(zones, id, { ...change, ...(change.active ? { active: mergeWindows(change.active) } : {}) })
 
 export const removeZone = (zones: Zone[], id: string) => zones.filter((z) => z.id !== id)
 

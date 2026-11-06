@@ -2286,6 +2286,9 @@ impl State {
                     if entity.entity_id.is_empty() {
                         return Err("entity_id is empty".into());
                     }
+                    if let Some(why) = zones::invalid(&entity) {
+                        return Err(why);
+                    }
                     let now = self.clock.now();
                     let by = owner_key(self.clock.node_id(), owner);
                     let doc = zones::edit(self.zones.get(&entity.entity_id), &entity, &by, now);

@@ -138,6 +138,21 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .get_or_insert_with(Default::default)
             .threat_range_m = range;
     }),
+    ("target_priority.threat_ceiling_m", |to, from| {
+        let ceiling = from
+            .target_priority
+            .as_ref()
+            .map_or(0.0, |t| t.threat_ceiling_m);
+        to.target_priority
+            .get_or_insert_with(Default::default)
+            .threat_ceiling_m = ceiling;
+    }),
+    ("target_priority.line_of_sight", |to, from| {
+        let los = from.target_priority.as_ref().is_some_and(|t| t.line_of_sight);
+        to.target_priority
+            .get_or_insert_with(Default::default)
+            .line_of_sight = los;
+    }),
     // The track an operator made from a signal: the link only, the rest of the signal stays its publisher's.
     ("signal.track_id", |to, from| {
         let id = from
@@ -922,6 +937,49 @@ mod tests {
         .unwrap();
         let p = s.get("t1").unwrap().target_priority.unwrap();
         assert!(!p.threat && p.high_value_target);
+    }
+
+    #[test]
+    fn a_threats_ceiling_and_line_of_sight_are_overrides_of_their_own() {
+        use crate::pb::TargetPriority;
+        let mut s = Store::new();
+        s.publish("sim", track("t1", 1, Disposition::Unknown), at(1))
+            .unwrap();
+        let with = |p: TargetPriority| Entity {
+            target_priority: Some(p),
+            ..Default::default()
+        };
+        let range = with(TargetPriority {
+            threat_range_m: 20_000.0,
+            ..Default::default()
+        });
+        s.override_field("t1", "target_priority.threat_range_m", range, operator())
+            .unwrap();
+        let ceiling = with(TargetPriority {
+            threat_ceiling_m: 6000.0,
+            ..Default::default()
+        });
+        s.override_field(
+            "t1",
+            "target_priority.threat_ceiling_m",
+            ceiling,
+            operator(),
+        )
+        .unwrap();
+        let los = with(TargetPriority {
+            line_of_sight: true,
+            ..Default::default()
+        });
+        s.override_field("t1", "target_priority.line_of_sight", los, operator())
+            .unwrap();
+        s.publish("sim", track("t1", 2, Disposition::Unknown), at(2))
+            .unwrap();
+        // Each set by its own path, none undoing another, all surviving the next report.
+        let p = s.get("t1").unwrap().target_priority.unwrap();
+        assert_eq!(
+            (p.threat_range_m, p.threat_ceiling_m, p.line_of_sight),
+            (20_000.0, 6000.0, true)
+        );
     }
 
     #[test]

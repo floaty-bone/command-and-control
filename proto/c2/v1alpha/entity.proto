@@ -526,6 +526,10 @@ message TargetPriority {
   bool high_value_target = 2;
   // How far it can reach us, as an operator judges it: drawn as a ring round it. 0 when nobody has said.
   double threat_range_m = 3;
+  // How high it reaches, metres above sea level: its reach is a cylinder up to here. 0 when unlimited.
+  double threat_ceiling_m = 4;
+  // It sees by line of sight (a radar, a located emitter, an optical sensor): terrain hides from it.
+  bool line_of_sight = 5;
 }
 
 // Two tracks of one thing, as an operator has said: set on the secondary, which then shows as part of its
@@ -589,6 +593,37 @@ message Circle {
 // What an area means.
 message GeoDetails {
   ZoneKind zone_kind = 1;
+  // How high it reaches (ROUTE_PLANNING_PLAN step 1.1). Unset: from the ground to unlimited.
+  ZoneVertical vertical = 2;
+  // When it is in force, merged and in order. Empty: always.
+  repeated TimeWindow active = 3;
+  // A keep-out held by the other side, not only airspace we keep clear of: what makes an order through it
+  // Contested.
+  bool hostile = 4;
+}
+
+// A zone's floor and ceiling, each with its reference. A limit whose reference is unspecified is absent: no floor
+// is the ground, no ceiling is unlimited.
+message ZoneVertical {
+  double floor_m = 1;
+  AltRef floor_ref = 2;
+  double ceiling_m = 3;
+  AltRef ceiling_ref = 4;
+}
+
+// What an altitude is measured from.
+enum AltRef {
+  ALT_REF_UNSPECIFIED = 0;
+  // Mean sea level.
+  ALT_REF_MSL = 1;
+  // The ground under it.
+  ALT_REF_AGL = 2;
+}
+
+// From `start` until `end`.
+message TimeWindow {
+  google.protobuf.Timestamp start = 1;
+  google.protobuf.Timestamp end = 2;
 }
 
 // Lattice's control-area types, plus a watch area standing in for its engagement and hazard zones.

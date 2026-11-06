@@ -100,6 +100,26 @@ for (let t = 1; t <= 600; t++) {
     if (track) w = assignTask(w, 'g4', { type: 'engage', trackId: track.id, trackName: track.name })
     if (track) w = { ...w, tracks: classify(w.tracks, track.id, 'hostile', w.time) }
     if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, threat: true, highValue: true, decisions: { ...t.decisions, threat: { by: 'ops-2', at: w.time } } } : t)) }
+    // Its reach in three dimensions (ROUTE_PLANNING_PLAN step 1.1): a range, a ceiling, seen by line of sight.
+    if (track)
+      w = {
+        ...w,
+        tracks: w.tracks.map((t) =>
+          t.id === track.id
+            ? { ...t, threatRangeM: 20_000, threatCeilingM: 6000, lineOfSight: true, decisions: { ...t.decisions, threatRange: { by: 'ops-1', at: w.time }, threatCeiling: { by: 'ops-1', at: w.time }, lineOfSight: { by: 'ops-2', at: w.time } } }
+            : t,
+        ),
+      }
+    // Zones with levels, times in force and hostility: every combination the wire carries.
+    w = {
+      ...w,
+      zones: [
+        ...w.zones,
+        { id: 'z-r12', name: 'R-12', kind: 'keepOut', shape: { circle: { center: { lat: 31.06, lon: -7.9 }, radiusM: 900 } }, floor: { m: 150, ref: 'agl' }, ceiling: { m: 3000, ref: 'msl' }, active: [{ start: w.time + 60, end: w.time + 600 }, { start: w.time + 3600, end: w.time + 7200 }], hostile: true },
+        { id: 'z-cap', name: 'CAP', kind: 'keepIn', shape: { polygon: [{ lat: 31.0, lon: -7.9 }, { lat: 31.01, lon: -7.9 }, { lat: 31.01, lon: -7.89 }] }, ceiling: { m: 1200, ref: 'agl' } },
+        { id: 'z-hi', name: 'HI', kind: 'watch', shape: { circle: { center: { lat: 31.02, lon: -7.92 }, radiusM: 400 } }, floor: { m: 2000, ref: 'msl' } },
+      ],
+    }
     // Two stills on the first track.
     if (track) w = { ...w, tracks: w.tracks.map((t) => (t.id === track.id ? { ...t, media: [1, 2].map((n) => ({ objectId: String(n).repeat(64), contentType: 'image/jpeg', at: w.time - n, caption: 'From ALPHA-1' })) } : t)) }
     // Who the first track is (IDENTITY_PLAN): an interrogator's reply, the names it goes by, its flags; and flags on

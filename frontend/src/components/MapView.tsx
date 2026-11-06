@@ -73,8 +73,9 @@ import { sensorOf } from '../data/sensors'
 import { isAirborne } from '../data/contacts'
 import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
 import { outlineOf } from '../data/uncertainty'
-import { areaKm2, contains, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { advance, bearingTo, metresBetween, M_PER_DEG } from '../data/geo'
+import { activeAt, areaKm2, contains, limitsText, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
+import { advance, bearingTo, KNOT_MS, metresBetween, M_PER_DEG } from '../data/geo'
+import { vehicleOf } from '../vehicles'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
 import type { Preview } from '../data/preview'
 import { MarkerOverlay, type ProjectedMarker, type ProjectedRing, type ProjectedTrack } from '../lib/MarkerOverlay'
@@ -144,6 +145,9 @@ interface Props {
   /** The hint shown while picking, naming the order and the asset ("Click where ALPHA-1 should go"). */
   pickPrompt: ReactNode
   onPickObjective: (lat: number, lon: number) => void
+  /** Who the point is picked for and when it sets off, so the warning judges zones as it will find them: in force
+   * at its arrival, at its height. */
+  pickFor?: { assetId: string; startAt?: number } | null
   /** While set, clicks draw a zone of this shape instead of selecting. */
   drawing: DrawShape | null
   onDrawShape: (shape: DrawShape) => void
@@ -305,6 +309,7 @@ export default function MapView({
   onContextMenu,
   onHover,
   picking,
+  pickFor,
   pickPrompt,
   onPickObjective,
   drawing,
@@ -349,7 +354,7 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn, weatherOn: !!weather })
+  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
@@ -358,7 +363,7 @@ export default function MapView({
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
   const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; shownBearing: string | null; previews: Props['previews'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, onPickObjective, drawing, onDrawn, weatherOn: !!weather }
+    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather }
     const was = synced.current
     if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.shownBearing === shownBearing && was.previews === previews) return
     synced.current = { assets, tasks, tracks, zones, selectedId, shownBearing, previews }
@@ -1216,6 +1221,7 @@ export default function MapView({
         filled: boolean
         level: AlertLevel | null
         selected: boolean
+        dim: boolean
       }
     >()
     /**
@@ -1245,8 +1251,10 @@ export default function MapView({
         // Selected: a heavier line and a stronger fill (keep-in included, so its area shows while
         // it's being looked at). Not the accent colour: an alerting zone keeps its alert colour.
         const selected = zone.id === live.current.selectedId
+        // Not in force now (before its windows, between them, or after the last): drawn dim, binding nothing.
+        const dim = !activeAt(zone, live.current.time)
         const same =
-          existing?.zone === zone && existing.filled === wantsFill && existing.level === level && existing.selected === selected
+          existing?.zone === zone && existing.filled === wantsFill && existing.level === level && existing.selected === selected && existing.dim === dim
         if (same && !resample) continue
         const points = existing?.zone === zone ? existing.points : outline(zone, 40, ZONE_MAX_POINTS)
         // Terrain streams in patchily, so some samples can have no ground under them yet. Fill
@@ -1276,8 +1284,8 @@ export default function MapView({
         }
         changed = true
 
-        const line = level ? Color.fromCssColorString(ALERT_COLOR[level]) : ZONE_LINE
-        const fillAlpha = selected ? Math.max(style.fill, 0.05) + 0.08 : style.fill
+        const line = level ? Color.fromCssColorString(ALERT_COLOR[level]) : dim ? ZONE_LINE.withAlpha(0.4) : ZONE_LINE
+        const fillAlpha = (selected ? Math.max(style.fill, 0.05) + 0.08 : style.fill) * (dim && !level ? 0.4 : 1)
         let fill: Entity | null = null
         if (groundReady && fillAlpha > 0) {
           // The fill needs only the shape's corners (a circle gets a coarse ring): triangulating
@@ -1312,7 +1320,7 @@ export default function MapView({
             ...tag(line),
           },
         })
-        zoneEntities.set(zone.id, { fill, line: lineEntity, label, zone, points, heights, filled: wantsFill, level, selected })
+        zoneEntities.set(zone.id, { fill, line: lineEntity, label, zone, points, heights, filled: wantsFill, level, selected, dim })
       }
       for (const [id, z] of zoneEntities) {
         if (seen.has(id)) continue
@@ -2030,6 +2038,9 @@ export default function MapView({
     // loop over a handful of points, not a terrain pick, and runs on every move; the callback
     // fires only when the answer changes. Not while the camera moves or a zone is being drawn.
     let hovered: string | null = null
+    // The zone under the cursor whose card says something (times in force or levels), from the last ground pick:
+    // a marker over it still wins.
+    let zoneHovered: string | null = null
     const setHovered = (id: string | null, e?: { x: number; y: number }) => {
       if (id === hovered) return
       hovered = id
@@ -2041,7 +2052,7 @@ export default function MapView({
     scene.canvas.addEventListener('pointerdown', hoverCanvasLeave)
     handler.setInputAction((e: ScreenSpaceEventHandler.MotionEvent) => {
       const now = performance.now()
-      setHovered(moving || live.current.drawing ? null : markerAt(e.endPosition), e.endPosition)
+      setHovered(moving || live.current.drawing ? null : (markerAt(e.endPosition) ?? zoneHovered), e.endPosition)
       const drawing = live.current.drawing !== null
       // Hovering is picked at most every 60 ms. While drawing, the rubber band has to keep up with
       // the cursor, so it picks on every mouse event (the browser delivers one per frame).
@@ -2059,14 +2070,21 @@ export default function MapView({
       // the hover rate even while drawing.
       if (now - lastReadout < 60) return
       lastReadout = now
-      if (!hit) return setCursor(null)
+      if (!hit) {
+        zoneHovered = null
+        return setCursor(null)
+      }
       const c = Cartographic.fromCartesian(hit)
       const lat = CesiumMath.toDegrees(c.latitude)
       const lon = CesiumMath.toDegrees(c.longitude)
       setCursor({ lat, lon })
+      // The smallest such zone under the cursor, as a click picks the smallest.
+      const under = drawing || live.current.picking ? [] : live.current.zones.filter((z) => limitsText(z, live.current.time) && contains(z, lat, lon))
+      zoneHovered = under.sort((a, b) => areaKm2(a) - areaKm2(b))[0]?.id ?? null
+      if (!moving && !markerAt(e.endPosition)) setHovered(zoneHovered, e.endPosition)
       // React bails out of an unchanged string, so this only re-renders when the verdict changes.
       // Cleared whenever not picking, so the next pick never opens on the last one's warning.
-      setPickWarning(live.current.picking ? objectiveConflict(live.current.zones, lat, lon) : null)
+      setPickWarning(live.current.picking ? pickConflict(live.current, lat, lon) : null)
     }, ScreenSpaceEventType.MOUSE_MOVE)
 
     return () => {
@@ -2278,4 +2296,22 @@ export default function MapView({
       )}
     </div>
   )
+}
+
+/**
+ * The zone a point picked for an asset would break, judged as the asset will find it: zones in force when it gets
+ * there, at the height it flies, cruising straight from where it is. For a team, or an asset not known, now and
+ * any height.
+ */
+function pickConflict(
+  l: { zones: Zone[]; assets: Asset[]; time: number; pickFor?: { assetId: string; startAt?: number } | null },
+  lat: number,
+  lon: number,
+): string | null {
+  const a = l.pickFor ? l.assets.find((x) => x.id === l.pickFor!.assetId) : undefined
+  const leave = Math.max(l.time, l.pickFor?.startAt ?? l.time)
+  if (!a) return objectiveConflict(l.zones, lat, lon, leave)
+  const knots = a.speed > 1 ? a.speed : vehicleOf(a).cruiseKnots
+  const arrive = leave + metresBetween(a.lat, a.lon, lat, lon) / Math.max(1, knots * KNOT_MS)
+  return objectiveConflict(l.zones, lat, lon, arrive, a.alt)
 }

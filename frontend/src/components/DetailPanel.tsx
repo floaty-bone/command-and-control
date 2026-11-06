@@ -12,7 +12,7 @@ import { DISPOSITION_LABEL } from '../data/disposition'
 import { metresBetween } from '../data/geo'
 import { isRearming, munitionFor } from '../data/supplies'
 import type { Track } from '../data/tracks'
-import { contains, type Zone } from '../data/zones'
+import { isInside, type Zone } from '../data/zones'
 import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, catalogFor, countdown, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
@@ -353,7 +353,7 @@ function EngageReview(props: { asset: Asset; spec: Extract<TaskSpec, { type: 'en
  */
 function AssetContext(props: { asset: Asset; task: Task | null; zones: Zone[]; tracks: Track[]; onSelect: (id: string) => void }) {
   const { asset, task, zones, tracks, onSelect } = props
-  const inside = zones.filter((z) => contains(z, asset.lat, asset.lon))
+  const inside = zones.filter((z) => isInside(z, asset))
   const targetId = task && 'trackId' in task.spec ? task.spec.trackId : null
   const target = targetId ? tracks.find((t) => t.id === targetId) : undefined
   const near = tracks

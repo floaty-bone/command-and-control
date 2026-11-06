@@ -97,13 +97,13 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 0/17 (planned; step 1.1 next) |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 1/17 (step 1.2 next) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
 ---
 
-## Item 15 — Route planning ⬜
+## Item 15 — Route planning 🟡
 
 Split out of item 14 (its step 5) on 2026-11-05, because it is the most important use of everything item 14 puts on
 board. The user: proper aviation-grade path planning, with optimisers that account for temperature, wind and the
@@ -139,6 +139,29 @@ limits. Research and discussion kept in [route-planning/](./reference/route-plan
 all eight recommended choices (2026-11-06) and asked for the full vehicle data in step 2.1 (engine map, idle
 thrust, store drag and release, VTOL hover margin and transitions, limits, navigation accuracy, radar
 cross-section, rotorcraft batteries), each with a placeholder.
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1.1 | Zones and threats in three dimensions and time: a zone's floor and ceiling (each AGL or MSL), times in force and hostility, each its own collaborative field; a threat's ceiling and line of sight, each its own override; the pick warning and the alerts judge zones in force on arrival, at the asset's height; zones out of force drawn dim, with a hover card | ✅ | (this commit) |
+
+**Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
+with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
+reference, and a window that ends before it starts; overlapping windows merge. `zones::applies` (node) and
+`appliesAt` (browser) are the one rule: in force, between the levels; a level above ground over unknown ground binds.
+The zone inspector has Hostile (keep-outs), Floor and Ceiling (number, `m`, a click flips AGL/MSL), Active (each
+window, × to remove, + for the scheduler's dd/mm/yyyy and HH:MM fields), and its state in the header (`Keep-out ·
+Not in force`); Inside counts only what is between the levels. A threat with a range gains Ceiling (m MSL) and Line
+of sight. Found while checking: no zone refused an order anywhere; the browser's pick warning ("click to send anyway")
+and the alerts are what an operator meets, so those now judge zones in 3D and time, and refusing stays with step 3.4.
+Checked: Rust (zone merge of each field, windows, the rule, refusals, the two overrides through a report; node 194,
+mesh 31, agent and the rest pass); `check:schema` (zones with every combination, a threat with both fields);
+`check:zones` (29); `sim:zones` (two operators on a mesh of their own, 7200–7201: a zone drawn on one has everything
+on the other; edits to different fields at once both stand; inverted levels refused with the reason; a threat's
+ceiling set on one and line of sight on the other stand on both, through the next reports); headless Chrome, two
+operators on 7200 and 7201: the edits typed in one inspector are shown in the other, the refusal is shown in the
+field, the zone is drawn dim with its hover card (`Active 05:00–07:00 · 150 m AGL – 3,000 m MSL`), and the threat's
+fields set on one are shown, credited, on the other. No console errors. Headless Chrome once threw Cesium's "height
+must be greater than 0" in a background tab; one browser per operator avoids it.
 
 ---
 

@@ -1369,6 +1369,20 @@ export declare type TargetPriority = Message<"c2.v1alpha.TargetPriority"> & {
    * @generated from field: double threat_range_m = 3;
    */
   threatRangeM: number;
+
+  /**
+   * How high it reaches, metres above sea level: its reach is a cylinder up to here. 0 when unlimited.
+   *
+   * @generated from field: double threat_ceiling_m = 4;
+   */
+  threatCeilingM: number;
+
+  /**
+   * It sees by line of sight (a radar, a located emitter, an optical sensor): terrain hides from it.
+   *
+   * @generated from field: bool line_of_sight = 5;
+   */
+  lineOfSight: boolean;
 };
 
 /**
@@ -1586,6 +1600,28 @@ export declare type GeoDetails = Message<"c2.v1alpha.GeoDetails"> & {
    * @generated from field: c2.v1alpha.ZoneKind zone_kind = 1;
    */
   zoneKind: ZoneKind;
+
+  /**
+   * How high it reaches (ROUTE_PLANNING_PLAN step 1.1). Unset: from the ground to unlimited.
+   *
+   * @generated from field: c2.v1alpha.ZoneVertical vertical = 2;
+   */
+  vertical?: ZoneVertical | undefined;
+
+  /**
+   * When it is in force, merged and in order. Empty: always.
+   *
+   * @generated from field: repeated c2.v1alpha.TimeWindow active = 3;
+   */
+  active: TimeWindow[];
+
+  /**
+   * A keep-out held by the other side, not only airspace we keep clear of: what makes an order through it
+   * Contested.
+   *
+   * @generated from field: bool hostile = 4;
+   */
+  hostile: boolean;
 };
 
 /**
@@ -1593,6 +1629,63 @@ export declare type GeoDetails = Message<"c2.v1alpha.GeoDetails"> & {
  * Use `create(GeoDetailsSchema)` to create a new message.
  */
 export declare const GeoDetailsSchema: GenMessage<GeoDetails>;
+
+/**
+ * A zone's floor and ceiling, each with its reference. A limit whose reference is unspecified is absent: no floor
+ * is the ground, no ceiling is unlimited.
+ *
+ * @generated from message c2.v1alpha.ZoneVertical
+ */
+export declare type ZoneVertical = Message<"c2.v1alpha.ZoneVertical"> & {
+  /**
+   * @generated from field: double floor_m = 1;
+   */
+  floorM: number;
+
+  /**
+   * @generated from field: c2.v1alpha.AltRef floor_ref = 2;
+   */
+  floorRef: AltRef;
+
+  /**
+   * @generated from field: double ceiling_m = 3;
+   */
+  ceilingM: number;
+
+  /**
+   * @generated from field: c2.v1alpha.AltRef ceiling_ref = 4;
+   */
+  ceilingRef: AltRef;
+};
+
+/**
+ * Describes the message c2.v1alpha.ZoneVertical.
+ * Use `create(ZoneVerticalSchema)` to create a new message.
+ */
+export declare const ZoneVerticalSchema: GenMessage<ZoneVertical>;
+
+/**
+ * From `start` until `end`.
+ *
+ * @generated from message c2.v1alpha.TimeWindow
+ */
+export declare type TimeWindow = Message<"c2.v1alpha.TimeWindow"> & {
+  /**
+   * @generated from field: google.protobuf.Timestamp start = 1;
+   */
+  start?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp end = 2;
+   */
+  end?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.TimeWindow.
+ * Use `create(TimeWindowSchema)` to create a new message.
+ */
+export declare const TimeWindowSchema: GenMessage<TimeWindow>;
 
 /**
  * The orders an asset advertises. It can only be given these.
@@ -2313,6 +2406,37 @@ export enum OperationalState {
  * Describes the enum c2.v1alpha.OperationalState.
  */
 export declare const OperationalStateSchema: GenEnum<OperationalState>;
+
+/**
+ * What an altitude is measured from.
+ *
+ * @generated from enum c2.v1alpha.AltRef
+ */
+export enum AltRef {
+  /**
+   * @generated from enum value: ALT_REF_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Mean sea level.
+   *
+   * @generated from enum value: ALT_REF_MSL = 1;
+   */
+  MSL = 1,
+
+  /**
+   * The ground under it.
+   *
+   * @generated from enum value: ALT_REF_AGL = 2;
+   */
+  AGL = 2,
+}
+
+/**
+ * Describes the enum c2.v1alpha.AltRef.
+ */
+export declare const AltRefSchema: GenEnum<AltRef>;
 
 /**
  * Lattice's control-area types, plus a watch area standing in for its engagement and hazard zones.
