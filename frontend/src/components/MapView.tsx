@@ -105,7 +105,7 @@ import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
 import { ZoneLineMaterialProperty } from '../map/zoneLine'
 import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
-import { ALERT_COLOR, COLORS, DISPOSITION_COLOR, OBJECTIVE_COLOR as OBJECTIVE_CSS, OFFLINE_COLOR } from '../lib/tokens'
+import { ALERT_COLOR, COLORS, DISPOSITION_COLOR, hex, OBJECTIVE_COLOR as OBJECTIVE_CSS, OFFLINE_COLOR } from '../lib/tokens'
 import { soundingAt, soundingId } from '../data/sounding'
 import './MapView.css'
 
@@ -1417,7 +1417,40 @@ export default function MapView({
         zoneEntities.delete(id)
         changed = true
       }
+      if (syncThreatVolume(resample)) changed = true
       return changed
+    }
+    /**
+     * The selected threat's reach as the volume it is, drawn as a zone's is: nearly clear walls in its colour from the
+     * ground to its ceiling, a haze across the top, and the ceiling as a hairline (following the ground when it is
+     * above the ground). Only the selected one, and only with a range and a ceiling: an unlimited one is its ring.
+     */
+    let threatVolume: { sig: string; entities: Entity[] } = { sig: '', entities: [] }
+    const syncThreatVolume = (resample: boolean): boolean => {
+      const t = live.current.tracks.find((x) => x.id === live.current.selectedId)
+      const want = t?.threat && t.threatRangeM && t.threatCeilingM ? t : null
+      const sig = want
+        ? [want.id, want.lat.toFixed(4), want.lon.toFixed(4), want.threatRangeM, want.threatCeilingM, want.threatCeilingRef ?? 'msl', want.disposition].join(' ')
+        : ''
+      if (sig === threatVolume.sig && !(resample && want)) return false
+      for (const e of threatVolume.entities) viewer.entities.remove(e)
+      const entities = want
+        ? buildVolume(
+            {
+              id: `threat:${want.id}`,
+              name: want.name,
+              kind: 'keepOut',
+              shape: { circle: { center: { lat: want.lat, lon: want.lon }, radiusM: want.threatRangeM! } },
+              ceiling: { m: want.threatCeilingM!, ref: want.threatCeilingRef ?? 'msl' },
+            },
+            Color.fromCssColorString(hex(DISPOSITION_COLOR[want.disposition])),
+            // Fainter than a selected zone's 0.09: a threat's colour is saturated where a zone's is grey.
+            0.06,
+            true,
+          )
+        : []
+      threatVolume = { sig, entities }
+      return true
     }
     // --- Proposals -------------------------------------------------------------
     // What the agent proposes, drawn until the operator decides (REWORK_PLAN 3.1): dashed, so it

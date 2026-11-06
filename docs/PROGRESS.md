@@ -293,6 +293,12 @@ it. Checked: `c2-route` 75 (an AGL ceiling over a ridge and a plain; the outline
 (the reference goes with the ceiling); `check:schema`; headless Chrome: flipped before a value is typed, kept with
 `500`, flipped back and forth through the node.
 
+*The selected threat's volume (2026-11-06).* At the user's request, a selected threat with a range and a ceiling is
+drawn as the volume it reaches, the way a zone's is: nearly clear walls in its colour from the ground to its ceiling,
+a haze across the top (0.06, fainter than a zone's: its colour is saturated), and the ceiling as a hairline,
+following the ground for an AGL ceiling. Unselected threats and unlimited ones keep only their ring. Checked in
+headless Chrome on a test mesh: RADAR-1 at 3,000 m AGL drawn round its ring. No console errors.
+
 ---
 
 ## Item 14 — Weather ✅
