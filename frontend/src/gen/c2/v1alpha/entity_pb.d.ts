@@ -1593,6 +1593,14 @@ export declare type TargetPriority = Message<"c2.v1alpha.TargetPriority"> & {
    * @generated from field: double threat_antenna_m = 6;
    */
   threatAntennaM: number;
+
+  /**
+   * What `threat_ceiling_m` is measured from: unspecified is the sea, AGL the ground under each point it reaches. Set
+   * with the ceiling, on its override path.
+   *
+   * @generated from field: c2.v1alpha.AltRef threat_ceiling_ref = 7;
+   */
+  threatCeilingRef: AltRef;
 };
 
 /**

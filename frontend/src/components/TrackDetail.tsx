@@ -14,7 +14,8 @@ import { ellipseText, plusMinus } from '../data/uncertainty'
 import { frequencyText, type Signal } from '../data/signals'
 import type { Viewshed } from '../gen/c2/v1alpha/api_pb'
 import { DISPOSITION_COLOR, hex } from '../lib/tokens'
-import { InspectorHead, NumberField, Prop, RowButton, Section } from './Inspector'
+import { Flip, InspectorHead, NumberField, Prop, RowButton, Section } from './Inspector'
+import { useState } from 'react'
 import './FlagMark.css'
 
 interface Props {
@@ -30,8 +31,8 @@ interface Props {
   onFlag: (flag: TrackFlag, on: boolean) => void
   /** Say how far it reaches, in metres; 0 clears it. */
   onThreatRange: (metres: number) => void
-  /** Say how high it reaches, metres above sea level; 0 clears it (unlimited). */
-  onThreatCeiling: (metres: number) => void
+  /** Say how high it reaches, metres above the sea or (`agl`) the ground; 0 clears it (unlimited). */
+  onThreatCeiling: (metres: number, agl: boolean) => void
   /** Say whether it sees by line of sight, so terrain hides from it. */
   onLineOfSight: (on: boolean) => void
   /** Say how high its antenna is above its ground, metres; 0 clears it (10 m). */
@@ -69,6 +70,9 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
   const iffSuggests = suggestionOf(t, time)
   const holders = t.trackedBy.map((id) => assets.find((a) => a.id === id)?.callsign ?? id)
   const uncertain = uncertaintyAt(t, time)
+  // What a ceiling is measured from: the track's own once it has one, or what was flipped to before one is typed.
+  const [ceilingRef, setCeilingRef] = useState<'agl' | 'msl'>('msl')
+  const ceilingFrom = t.threatCeilingM ? (t.threatCeilingRef ?? 'msl') : ceilingRef
 
   return (
     <aside className="inspector">
@@ -148,8 +152,15 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         {t.threat && !!t.threatRangeM && (
           <>
             <Prop label="Ceiling">
-              <NumberField label="Threat ceiling in m MSL" value={t.threatCeilingM || undefined} onSet={(m) => onThreatCeiling(m ?? 0)} max={30000} width="6ch" />
-              <span className="prop-meta">m MSL</span>
+              <NumberField label={`Threat ceiling in m ${ceilingFrom.toUpperCase()}`} value={t.threatCeilingM || undefined} onSet={(m) => onThreatCeiling(m ?? 0, ceilingFrom === 'agl')} max={30000} width="6ch" />
+              <span className="prop-meta">m</span>
+              <Flip
+                label="Ceiling from"
+                value={ceilingFrom}
+                options={['agl', 'msl']}
+                onChange={(ref) => (t.threatCeilingM ? onThreatCeiling(t.threatCeilingM, ref === 'agl') : setCeilingRef(ref))}
+              />
+              {!t.threatCeilingM && <span className="prop-meta">unlimited</span>}
             </Prop>
             <Prop label="Line of sight">
               <label className="check" title="It sees by line of sight (a radar, an emitter, an optical sensor): terrain hides from it">

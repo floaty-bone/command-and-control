@@ -138,14 +138,15 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .get_or_insert_with(Default::default)
             .threat_range_m = range;
     }),
+    // The ceiling and what it is measured from go together.
     ("target_priority.threat_ceiling_m", |to, from| {
-        let ceiling = from
+        let (ceiling, reference) = from
             .target_priority
             .as_ref()
-            .map_or(0.0, |t| t.threat_ceiling_m);
-        to.target_priority
-            .get_or_insert_with(Default::default)
-            .threat_ceiling_m = ceiling;
+            .map_or((0.0, 0), |t| (t.threat_ceiling_m, t.threat_ceiling_ref));
+        let tp = to.target_priority.get_or_insert_with(Default::default);
+        tp.threat_ceiling_m = ceiling;
+        tp.threat_ceiling_ref = reference;
     }),
     ("target_priority.line_of_sight", |to, from| {
         let los = from.target_priority.as_ref().is_some_and(|t| t.line_of_sight);
@@ -969,6 +970,7 @@ mod tests {
             .unwrap();
         let ceiling = with(TargetPriority {
             threat_ceiling_m: 6000.0,
+            threat_ceiling_ref: crate::pb::AltRef::Agl as i32,
             ..Default::default()
         });
         s.override_field(
@@ -998,6 +1000,7 @@ mod tests {
             (p.threat_range_m, p.threat_ceiling_m, p.line_of_sight, p.threat_antenna_m),
             (20_000.0, 6000.0, true, 25.0)
         );
+        assert_eq!(p.threat_ceiling_ref(), crate::pb::AltRef::Agl, "the reference goes with the ceiling");
     }
 
     #[test]

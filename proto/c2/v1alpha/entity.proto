@@ -592,6 +592,9 @@ message TargetPriority {
   // Its antenna (or sensor) above its ground, metres: where terrain masking is worked out from (ROUTE_PLANNING_PLAN
   // step 3.2). 0 when nobody has said: 10 m.
   double threat_antenna_m = 6;
+  // What `threat_ceiling_m` is measured from: unspecified is the sea, AGL the ground under each point it reaches. Set
+  // with the ceiling, on its override path.
+  AltRef threat_ceiling_ref = 7;
 }
 
 // Two tracks of one thing, as an operator has said: set on the secondary, which then shows as part of its

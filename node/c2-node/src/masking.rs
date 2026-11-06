@@ -65,7 +65,8 @@ pub async fn viewshed(node: &Node, q: &ViewshedQuery) -> Result<Viewshed, String
             return Err("No threat range".into());
         }
         let antenna = if tp.threat_antenna_m > 0.0 { tp.threat_antenna_m } else { DEFAULT_ANTENNA_M };
-        (Ll::new(lat, lon), tp.threat_range_m, antenna, tp.threat_ceiling_m)
+        let agl = tp.threat_ceiling_ref() == crate::pb::AltRef::Agl;
+        (Ll::new(lat, lon), tp.threat_range_m, antenna, (tp.threat_ceiling_m, agl))
     };
     let (ground, generation) = held_ground(node, Disc { lat: at.lat, lon: at.lon, r_m: range }).await;
     let ground: SharedGround = Arc::new(ground);
@@ -81,9 +82,10 @@ pub async fn viewshed(node: &Node, q: &ViewshedQuery) -> Result<Viewshed, String
             (Some(c), _) => masked_text(c),
             (None, _) => "No terrain cover".to_string(),
         };
-        // Over its ceiling it reaches nothing, seen or not.
-        let outlines = if alt > 0.0 && (ceiling <= 0.0 || alt <= ceiling) {
-            v.outline(alt, BINS)
+        // Over its ceiling it reaches nothing, seen or not: above the sea at once, above the ground point by point.
+        let (top, agl) = ceiling;
+        let outlines = if alt > 0.0 && (top <= 0.0 || agl || alt <= top) {
+            v.outline(alt, BINS, (top > 0.0 && agl).then_some(top))
                 .into_iter()
                 .map(|l| Line { points: l.into_iter().map(|p| LatLon { lat_deg: p.lat, lon_deg: p.lon }).collect() })
                 .collect()

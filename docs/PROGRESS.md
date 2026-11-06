@@ -286,6 +286,13 @@ rerun); `check:schema`; `npm run sim:mask` (new, 7230–7231, real terrain over 
 13 ms); headless Chrome on that mesh: the line fits the panel's default width once shortened, and the outline is
 seen over the Marrakesh plain and hidden in the Atlas. No console errors.
 
+*Threat ceiling from the ground (2026-11-06).* At the user's request, a threat's Ceiling has the zones' AGL/MSL
+switch beside it (`TargetPriority.threat_ceiling_ref`, set with the ceiling on its override path; unset is MSL). The
+compile measures an AGL ceiling from the ground under each point, and the viewshed's outline leaves out what is over
+it. Checked: `c2-route` 75 (an AGL ceiling over a ridge and a plain; the outline under and over one); `c2-node`
+(the reference goes with the ceiling); `check:schema`; headless Chrome: flipped before a value is typed, kept with
+`500`, flipped back and forth through the node.
+
 ---
 
 ## Item 14 — Weather ✅

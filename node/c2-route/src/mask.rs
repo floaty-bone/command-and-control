@@ -253,25 +253,29 @@ impl Viewshed {
             .max_by(|a, b| (a.below_agl * (a.to_m - a.from_m)).total_cmp(&(b.below_agl * (b.to_m - b.from_m))))
     }
 
-    /// Where it sees at `alt` m MSL and where it doesn't, as lines between the two; inside the ground counts as
-    /// not seen. Each ray is cut into `bins` along its reach, read at each bin's middle; the lines are open where
+    /// Where it sees at `alt` m MSL and where it doesn't, as lines between the two; inside the ground, and above
+    /// `ceiling_agl` over the ground where it is given, count as not seen. Each ray is cut into `bins` along its reach, read at each bin's middle; the lines are open where
     /// they meet the reach. Marching squares over (ray, bin), the fan's first ray following its last.
-    pub fn outline(&self, alt: f64, bins: usize) -> Vec<Vec<LatLon>> {
+    pub fn outline(&self, alt: f64, bins: usize, ceiling_agl: Option<f64>) -> Vec<Vec<LatLon>> {
         if self.antenna_msl.is_none() {
             return Vec::new();
         }
         let bins = bins.clamp(2, self.n);
         let per = self.n as f64 / bins as f64;
         let rows = bins + 1;
-        // seen[i * rows + j]: row 0 is the antenna, always seen; row j the middle of bin j − 1.
-        let mut seen = vec![true; self.rays * rows];
+        // seen[i * rows + j]: row 0 is the antenna, seen unless over its ceiling; row j the middle of bin j − 1.
+        // Over its ceiling above its own ground, the antenna's place isn't reached either.
+        let home = self.antenna_msl.map(|h| h - self.antenna_m);
+        let at_home = !ceiling_agl.zip(home).is_some_and(|(c, g)| alt > g + c);
+        let mut seen = vec![at_home; self.rays * rows];
         let radius = |j: usize| if j == 0 { 0.0 } else { ((j as f64 - 0.5) * per).floor() * self.step + self.step };
         for i in 0..self.rays {
             let ray = self.ray(i);
             for j in 1..rows {
                 let k = (((j as f64 - 0.5) * per).floor() as usize).min(self.n - 1);
                 let (m, g) = (ray.mask[k], ray.ground[k]);
-                seen[i * rows + j] = !(alt < m as f64 || (!g.is_nan() && alt < g as f64));
+                let over = ceiling_agl.is_some_and(|c| !g.is_nan() && alt > g as f64 + c);
+                seen[i * rows + j] = !(alt < m as f64 || (!g.is_nan() && alt < g as f64) || over);
             }
         }
         let v = |i: usize, j: usize| seen[(i % self.rays) * rows + j];

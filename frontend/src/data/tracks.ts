@@ -56,6 +56,8 @@ export interface Track {
   threatRangeM?: number
   /** How high it reaches, metres above sea level (`targetPriority.threatCeilingM`); absent is unlimited. */
   threatCeilingM?: number
+  /** What the ceiling is measured from (`targetPriority.threatCeilingRef`): the ground under it, or absent for the sea. */
+  threatCeilingRef?: 'agl'
   /** It sees by line of sight, so terrain hides from it (`targetPriority.lineOfSight`). */
   lineOfSight?: boolean
   /** Its antenna above its ground, metres, where terrain masking is worked out from (`targetPriority.threatAntennaM`);

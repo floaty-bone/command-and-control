@@ -342,10 +342,11 @@ impl Recorder {
                     "{:.0} m",
                     e.target_priority.as_ref().map_or(0.0, |t| t.threat_range_m)
                 ),
-                "target_priority.threat_ceiling_m" => format!(
-                    "{:.0} m",
-                    e.target_priority.as_ref().map_or(0.0, |t| t.threat_ceiling_m)
-                ),
+                "target_priority.threat_ceiling_m" => {
+                    let tp = e.target_priority.clone().unwrap_or_default();
+                    let from = if tp.threat_ceiling_ref() == crate::pb::AltRef::Agl { "AGL" } else { "MSL" };
+                    format!("{:.0} m {from}", tp.threat_ceiling_m)
+                }
                 "target_priority.threat_antenna_m" => format!(
                     "{:.0} m",
                     e.target_priority.as_ref().map_or(0.0, |t| t.threat_antenna_m)

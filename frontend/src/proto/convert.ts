@@ -545,7 +545,7 @@ export function trackToEntity(t: Track, now: number): Entity {
     },
     targetPriority:
       t.threat || t.highValue || t.threatRangeM || t.threatCeilingM || t.lineOfSight || t.threatAntennaM
-        ? { threat: t.threat, highValueTarget: t.highValue, threatRangeM: t.threatRangeM ?? 0, threatCeilingM: t.threatCeilingM ?? 0, lineOfSight: t.lineOfSight ?? false, threatAntennaM: t.threatAntennaM ?? 0 }
+        ? { threat: t.threat, highValueTarget: t.highValue, threatRangeM: t.threatRangeM ?? 0, threatCeilingM: t.threatCeilingM ?? 0, threatCeilingRef: t.threatCeilingRef === 'agl' ? PbAltRef.AGL : PbAltRef.UNSPECIFIED, lineOfSight: t.lineOfSight ?? false, threatAntennaM: t.threatAntennaM ?? 0 }
         : undefined,
     media: t.media?.length
       ? {
@@ -592,6 +592,7 @@ export function entityToTrack(e: Entity): Track {
     highValue: e.targetPriority?.highValueTarget ?? false,
     ...(e.targetPriority?.threatRangeM ? { threatRangeM: e.targetPriority.threatRangeM } : {}),
     ...(e.targetPriority?.threatCeilingM ? { threatCeilingM: e.targetPriority.threatCeilingM } : {}),
+    ...(e.targetPriority?.threatCeilingM && e.targetPriority.threatCeilingRef === PbAltRef.AGL ? { threatCeilingRef: 'agl' as const } : {}),
     ...(e.targetPriority?.lineOfSight ? { lineOfSight: true } : {}),
     ...(e.targetPriority?.threatAntennaM ? { threatAntennaM: e.targetPriority.threatAntennaM } : {}),
     lat: p?.latDeg ?? 0,

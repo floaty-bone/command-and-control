@@ -31,7 +31,7 @@ import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, engageRefusal, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
 import { AgentAuthority } from './gen/c2/v1alpha/api_pb'
-import { EntitySchema } from './gen/c2/v1alpha/entity_pb'
+import { AltRef, EntitySchema } from './gen/c2/v1alpha/entity_pb'
 import { FLAG_PATH, type FlagDecision } from './data/identity'
 import type { NodeClient } from './lib/nodeClient'
 import { useNodePicture } from './lib/useNodePicture'
@@ -410,10 +410,10 @@ export default function App() {
   // How high a threat reaches, and whether terrain hides from it (ROUTE_PLANNING_PLAN step 1.1): each its own
   // override, so setting one never undoes another operator's other.
   const setThreatCeiling = useCallback(
-    (trackId: string, metres: number) =>
+    (trackId: string, metres: number, agl: boolean) =>
       act({
         case: 'overrideEntity',
-        value: { entityId: trackId, fieldPath: THREAT_CEILING_PATH, value: create(EntitySchema, { targetPriority: { threatCeilingM: metres } }) },
+        value: { entityId: trackId, fieldPath: THREAT_CEILING_PATH, value: create(EntitySchema, { targetPriority: { threatCeilingM: metres, threatCeilingRef: agl ? AltRef.AGL : AltRef.UNSPECIFIED } }) },
       }),
     [act],
   )
@@ -1342,7 +1342,7 @@ export default function App() {
               onClassify={classifySelected}
               onFlag={(flag, on) => flagTrack(selectedTrack.id, flag, on)}
               onThreatRange={(m) => setThreatRange(selectedTrack.id, m)}
-              onThreatCeiling={(m) => setThreatCeiling(selectedTrack.id, m)}
+              onThreatCeiling={(m, agl) => setThreatCeiling(selectedTrack.id, m, agl)}
               onLineOfSight={(on) => setLineOfSight(selectedTrack.id, on)}
               onThreatAntenna={(m) => setThreatAntenna(selectedTrack.id, m)}
               viewshed={viewshed}

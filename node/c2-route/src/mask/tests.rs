@@ -107,7 +107,7 @@ fn ground_not_held_never_hides() {
     let none: SharedGround = Arc::new(Ring { r: 20.0 * KM, width: 200.0, height: 500.0, held: Some(-1.0) });
     let v = Viewshed::new(origin(), 10.0, 40.0 * KM, none, None, 0);
     assert!(v.mask_msl(destination(origin(), 0.0, 30.0 * KM)).is_none());
-    assert!(v.cover(None).is_none() && v.outline(100.0, 50).is_empty());
+    assert!(v.cover(None).is_none() && v.outline(100.0, 50, None).is_empty());
     // Held only to 15 km: the ridge isn't known, so behind it is seen.
     let short: SharedGround = Arc::new(Ring { r: 20.0 * KM, width: 200.0, height: 500.0, held: Some(15.0 * KM) });
     let v = Viewshed::new(origin(), 10.0, 40.0 * KM, short, None, 0);
@@ -142,7 +142,7 @@ fn the_outline_at_a_height_lies_where_the_shade_reaches_it() {
     while behind(x, 19.95 * KM) < 700.0 {
         x += 10.0;
     }
-    let lines = v.outline(700.0, 200);
+    let lines = v.outline(700.0, 200, None);
     assert_eq!(lines.len(), 1, "one ring round it");
     let ring = &lines[0];
     assert_eq!(ring.first(), ring.last(), "closed");
@@ -151,9 +151,15 @@ fn the_outline_at_a_height_lies_where_the_shade_reaches_it() {
         assert!((d - x).abs() < 450.0, "{d} against {x}");
     }
     // Below the ridge's top, the ridge itself is ground it can't be seen in, so the line runs at its near edge.
-    for p in &v.outline(300.0, 200)[0] {
+    for p in &v.outline(300.0, 200, None)[0] {
         assert!((distance_m(origin(), *p) - 19.9 * KM).abs() < 450.0);
     }
     // High over everything, nothing to draw.
-    assert!(v.outline(5000.0, 200).is_empty());
+    assert!(v.outline(5000.0, 200, None).is_empty());
+    // A ceiling 400 m above the ground: on flat ground at 0, 450 m is over it everywhere.
+    assert!(v.outline(450.0, 200, Some(400.0)).is_empty(), "over its ceiling everywhere: nothing to draw");
+    // At 350 m under a 400 m ceiling the ridge still bounds what it sees.
+    for p in &v.outline(350.0, 200, Some(400.0))[0] {
+        assert!((distance_m(origin(), *p) - 19.9 * KM).abs() < 450.0);
+    }
 }

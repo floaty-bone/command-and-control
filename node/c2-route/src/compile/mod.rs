@@ -154,8 +154,9 @@ pub struct Threat {
     pub name: String,
     pub at: LatLon,
     pub range_m: f64,
-    /// m MSL; 0 is unlimited.
+    /// m MSL, or above the ground under each point with `ceiling_agl`; 0 is unlimited.
     pub ceiling_m: f64,
+    pub ceiling_agl: bool,
     pub line_of_sight: bool,
     /// Its antenna (or sensor) above its ground, m; 0 is `mask::DEFAULT_ANTENNA_M`.
     pub antenna_m: f64,
@@ -714,7 +715,7 @@ impl Constraints {
                 t0: 0,
                 windows: Vec::new(),
                 base: None,
-                top: (t.ceiling_m > 0.0).then(|| Alt::msl(t.ceiling_m)),
+                top: (t.ceiling_m > 0.0).then_some(Alt { m: t.ceiling_m, agl: t.ceiling_agl }),
                 reach: t.range_m + p.threat_buffer + grown,
                 mask,
             });
