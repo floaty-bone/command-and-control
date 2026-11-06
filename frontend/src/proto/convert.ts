@@ -196,6 +196,8 @@ export const THREAT_RANGE_PATH = 'target_priority.threat_range_m'
 /** The fields an operator's threat ceiling and line of sight override (ROUTE_PLANNING_PLAN step 1.1). */
 export const THREAT_CEILING_PATH = 'target_priority.threat_ceiling_m'
 export const LINE_OF_SIGHT_PATH = 'target_priority.line_of_sight'
+/** The field an operator's antenna height on a threat overrides (ROUTE_PLANNING_PLAN step 3.2). */
+export const THREAT_ANTENNA_PATH = 'target_priority.threat_antenna_m'
 /** The field a merge or split overrides, on the secondary. */
 export const CORRELATION_PATH = 'correlation'
 /** The field each operator decision on a track overrides. */
@@ -206,6 +208,7 @@ const DECISION_PATH: Record<keyof Track['decisions'], string> = {
   threatRange: THREAT_RANGE_PATH,
   threatCeiling: THREAT_CEILING_PATH,
   lineOfSight: LINE_OF_SIGHT_PATH,
+  threatAntenna: THREAT_ANTENNA_PATH,
   correlation: CORRELATION_PATH,
   ...FLAG_PATH,
 }
@@ -541,8 +544,8 @@ export function trackToEntity(t: Track, now: number): Entity {
       trackedBy: t.trackedBy,
     },
     targetPriority:
-      t.threat || t.highValue || t.threatRangeM || t.threatCeilingM || t.lineOfSight
-        ? { threat: t.threat, highValueTarget: t.highValue, threatRangeM: t.threatRangeM ?? 0, threatCeilingM: t.threatCeilingM ?? 0, lineOfSight: t.lineOfSight ?? false }
+      t.threat || t.highValue || t.threatRangeM || t.threatCeilingM || t.lineOfSight || t.threatAntennaM
+        ? { threat: t.threat, highValueTarget: t.highValue, threatRangeM: t.threatRangeM ?? 0, threatCeilingM: t.threatCeilingM ?? 0, lineOfSight: t.lineOfSight ?? false, threatAntennaM: t.threatAntennaM ?? 0 }
         : undefined,
     media: t.media?.length
       ? {
@@ -590,6 +593,7 @@ export function entityToTrack(e: Entity): Track {
     ...(e.targetPriority?.threatRangeM ? { threatRangeM: e.targetPriority.threatRangeM } : {}),
     ...(e.targetPriority?.threatCeilingM ? { threatCeilingM: e.targetPriority.threatCeilingM } : {}),
     ...(e.targetPriority?.lineOfSight ? { lineOfSight: true } : {}),
+    ...(e.targetPriority?.threatAntennaM ? { threatAntennaM: e.targetPriority.threatAntennaM } : {}),
     lat: p?.latDeg ?? 0,
     lon: p?.lonDeg ?? 0,
     alt: p?.altHaeM ?? 0,

@@ -537,7 +537,40 @@ message Query {
     // A vehicle's burn as a table (ROUTE_PLANNING_PLAN step 2.3), for the simulator to burn by the same model as the
     // node; answered with QueryReply's `burn_table`.
     BurnTableQuery burn_table = 8;
+    // Where a line-of-sight threat can't see for the ground (ROUTE_PLANNING_PLAN step 3.2), from the terrain this node
+    // holds; answered with QueryReply's `viewshed`.
+    ViewshedQuery viewshed = 9;
   }
+}
+
+message ViewshedQuery {
+  string track_id = 1;
+  // The height the outline is drawn at, metres above mean sea level: where it sees a target at that height and where
+  // it doesn't. 0 for no outline.
+  double alt_m = 2;
+  // The cover is looked for toward here (the operator's asset); unset, anywhere round it.
+  LatLon toward = 3;
+}
+
+// A threat's viewshed in a line and an outline: the deepest cover toward a point (or anywhere), and the edges of what
+// it sees at a height out to its range, each a line, closed where it comes round to its first point.
+message Viewshed {
+  // "Hidden below 400 m AGL behind the ridge, 12 km NE", "No terrain cover" or "Terrain not held".
+  string masked = 1;
+  // The cover: hidden below this above the ground, behind a crest this far and on this bearing from it. 0 with none.
+  double below_agl_m = 2;
+  double crest_m = 3;
+  double bearing_deg = 4;
+  repeated Line outlines = 5;
+  double alt_m = 6;
+  // Whether the ground under its antenna is held: without it nothing is masked.
+  bool terrain_held = 7;
+  // The antenna height it was worked out from, metres above its ground.
+  double antenna_m = 8;
+}
+
+message Line {
+  repeated LatLon points = 1;
 }
 
 message BurnTableQuery {
@@ -735,6 +768,7 @@ message QueryReply {
   RouteSettings route_settings = 5;
   Performance performance = 6;
   BurnTable burn_table = 7;
+  Viewshed viewshed = 8;
 }
 
 message Candidate {

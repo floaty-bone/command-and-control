@@ -42,6 +42,8 @@ export interface ProjectedRing {
   color: number
   opacity: number
   dashed: boolean
+  /** A line with two ends rather than a loop. */
+  open?: boolean
 }
 
 const TRACK_R = 5 // px: nominal mark radius
@@ -728,7 +730,7 @@ export class MarkerOverlay {
       m.gapSize = r.dashed ? 4 : 0
       // Two points are a line of bearing, not a loop.
       const n = r.points.length / 2
-      setLine(line, r.points, n, n > 2, this.height)
+      setLine(line, r.points, n, n > 2 && !r.open, this.height)
       line.visible = true
     }
     for (const [key, line] of this.rings) if (!seen.has(key)) line.visible = false

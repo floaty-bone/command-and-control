@@ -225,6 +225,7 @@ a collaborative field in `ZoneDoc` with its own stamp, the pattern name, kind an
 | `GeoDetails` | `bool hostile = 4` | 1.1 ✅ |
 | `ZoneDoc` | `ZoneVerticalField vertical = 7`, `ZoneActiveField active = 8`, `ZoneHostileField hostile = 9`: each `{ value; Hlc stamp }` | 1.1 ✅ |
 | `TargetPriority` | `double threat_ceiling_m = 4` (m MSL; 0 means unlimited), `bool line_of_sight = 5`, each its own override path | 1.1 ✅ |
+| `TargetPriority` | `double threat_antenna_m = 6` (m above its ground; 0 means 10 m), its own override path | 3.2 ✅ |
 | `enum AltRef` | `ALT_REF_UNSPECIFIED`, `ALT_REF_MSL`, `ALT_REF_AGL` | 1.1 ✅ |
 | `PresetDoc` | `{ id; name; spec (base, settings, choices); deleted; created_by }`, collaborative (choice 8); clients see `TEMPLATE_PRESET` with `RoutePreset` | 1.2 ✅ |
 
@@ -244,6 +245,8 @@ a collaborative field in `ZoneDoc` with its own stamp, the pattern name, kind an
 - `PlanSweep { from, to, PlanRequest, repeated SweepAxis axes (setting, from, to, steps; at most 2 axes, 25 points) }`:
   returns the non-dominated routes.
 - `RouteCheck { task_id }`: the findings.
+- `ViewshedQuery { track_id, alt_m, LatLon toward }` (step 3.2 ✅, answered with `QueryReply.viewshed`): a
+  line-of-sight threat's cover toward a point and the outline of what it sees at a height.
 - `RouteSettingsQuery {}` (step 1.2 ✅, answered with `QueryReply.route_settings`): the settings table itself, with units, bounds, defaults per preset and each line of meaning, for
   screens and the agent.
 
@@ -758,7 +761,7 @@ model's hash:
   - the mesh refined round a compiled keep-out, with no node inside it open
   - `bench_mesh_and_compile` (ignored) prints the table above
 
-#### Step 3.2 — Terrain masking
+#### Step 3.2 — Terrain masking ✅
 
 **What the operator sees.**
 - **In the threat's inspector:** a **Masked** line (`Hidden below 400 m AGL behind the ridge, 12 km NE`).
@@ -776,6 +779,49 @@ model's hash:
 - the shadow behind a synthetic ridge matches the geometry
 - radar-horizon height at 50 km matches the formula
 - a cached viewshed is reused until the move threshold
+
+**Done (2026-11-06).** Settled while building it:
+- **One ray answers every height** (`c2-route::mask`). A viewshed is a fan of rays from the antenna, each sampled
+  every 90 m to its reach. Heights are taken over a sphere 4/3 the Earth's radius, and each sample keeps the steepest
+  slope to the ground before it. So `mask` is the lowest height (m MSL) a target there is seen at, for every band at
+  once, rather than a viewshed per band as the details above had it.
+- **The fan.** The planner's keeps neighbouring rays no more than two steps apart at the reach (360–4,096 rays). The
+  display's is fixed at 720.
+- **Lazy, conservative.** Rays are worked out the first time a point under them is asked. A point between rays and
+  samples takes the lowest mask of the four round it, so it is hidden only if all four say so. Ground not held never
+  masks: unknown ground could only hide more. A threat whose own ground isn't held hides nothing.
+- **Kept.** `Masks` keeps a threat's viewshed until it moves more than 500 m, its antenna changes, a longer reach is
+  asked, or the ground held changes (its generation, a hash of the terrain objects used).
+- **In the compile.** A line-of-sight threat in range is counted `masked` rather than `exposed` where the ground hides
+  the point. That holds only while the threat can't have moved 500 m at its speed since it was seen. Past that it
+  could be anywhere in its grown ring, so it counts as seeing.
+- **The antenna** is `TargetPriority.threat_antenna_m` (6), its own override path, 0 meaning 10 m. It is the
+  inspector's **Antenna** field (`m AGL`, `10` as the placeholder), shown once Line of sight is ticked. An airborne
+  threat is still masked from its ground plus its antenna; that is left for later.
+- **On the wire.** `Query.viewshed` (`ViewshedQuery`: track, height, toward) is answered with `Viewshed`: the node's
+  sentence (`Hidden below 1,600 m AGL behind the ridge, 2.1 km SW`, `No terrain cover`, `Terrain not held`), the cover
+  as numbers, and the outline's lines. The node reads its held terrain without waiting (`onboard::HeldGround`).
+- **The cover.** Along the ray toward the asset (or, with none given, the deepest round it), the longest run of shade
+  at least 50 m deep, weighed by depth. "Hidden below" is that run's median depth, and the crest is the sample that
+  sets its mask.
+- **The outline.** Marching squares over (ray, 250 cuts along the reach): inside the ground counts as not seen, the
+  lines are open where they meet the reach, simplified to half a cut, and none over the threat's ceiling.
+- **The inspector line.** `Hidden below · 1,600 m AGL · 2.1 km SW`, with the node's sentence in the hover. The
+  sentence didn't fit the panel's default width. It is worked out toward the aircraft last selected (or the one of
+  ours nearest), at the highest point of its live route still ahead, or else where it is.
+- **The map.** The outline is drawn for the selected threat only, at that height, in its colour at 0.4: dimmer than
+  its ring.
+- **Checks:**
+  - `c2-route` 75, 8 new: the ridge's shadow within a metre of the geometry; the radar horizon at 50 km (80.4 m);
+    rays built only when asked; the cache; ground not held; the cover; the outline; a line-of-sight threat in the
+    compile, moving and not.
+  - `c2-node`: the sentence's wording; the antenna override through a report.
+  - `check:schema`.
+  - `npm run sim:mask` (new, ports 7230–7231, needs the internet; the operator node fetches real terrain): the
+    antenna override stands; toward GOLF-7 the line is named; 3 lines at 2,500 m, all within range; a second ask in
+    13 ms from the kept viewshed; nothing outlined over the ceiling; the deepest cover with no heading.
+  - Headless Chrome on that mesh: the line fits the panel, and the outline is drawn inside the ring (seen over the
+    Marrakesh plain to the north, hidden in the Atlas to the south). No console errors.
 
 #### Step 3.3 — Reachability and diverts
 

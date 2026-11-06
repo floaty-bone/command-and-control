@@ -203,7 +203,7 @@ export const TrashIcon = () => (
  * (`onSet(undefined)`); one outside `min`–`max`, or not a number, goes back to what it was. `scale` divides what is
  * held for showing, so metres can be typed in km.
  */
-export function NumberField({ value, onSet, label, min = 0, max, scale = 1, digits = 0, width }: { value: number | undefined; onSet: (v: number | undefined) => void; label: string; min?: number; max: number; scale?: number; digits?: number; width?: string }) {
+export function NumberField({ value, onSet, label, min = 0, max, scale = 1, digits = 0, width, placeholder = '—' }: { value: number | undefined; onSet: (v: number | undefined) => void; label: string; min?: number; max: number; scale?: number; digits?: number; width?: string; placeholder?: string }) {
   const shown = value === undefined ? '' : String(Math.round((value / scale) * 10 ** digits) / 10 ** digits)
   const [draft, setDraft] = useState(shown)
   const [was, setWas] = useState(shown)
@@ -225,7 +225,7 @@ export function NumberField({ value, onSet, label, min = 0, max, scale = 1, digi
       style={width ? { width } : undefined}
       aria-label={label}
       inputMode="decimal"
-      placeholder="—"
+      placeholder={placeholder}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}

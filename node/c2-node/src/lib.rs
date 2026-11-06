@@ -16,6 +16,7 @@ pub mod identity;
 pub mod impair;
 pub mod jobs;
 pub mod lattice;
+pub mod masking;
 pub mod mcu;
 pub mod mesh;
 pub mod node;

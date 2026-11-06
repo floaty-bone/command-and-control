@@ -12,6 +12,7 @@ import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, uncertaintyAt, type Track, type TrackFlag } from '../data/tracks'
 import { ellipseText, plusMinus } from '../data/uncertainty'
 import { frequencyText, type Signal } from '../data/signals'
+import type { Viewshed } from '../gen/c2/v1alpha/api_pb'
 import { DISPOSITION_COLOR, hex } from '../lib/tokens'
 import { InspectorHead, NumberField, Prop, RowButton, Section } from './Inspector'
 import './FlagMark.css'
@@ -33,6 +34,11 @@ interface Props {
   onThreatCeiling: (metres: number) => void
   /** Say whether it sees by line of sight, so terrain hides from it. */
   onLineOfSight: (on: boolean) => void
+  /** Say how high its antenna is above its ground, metres; 0 clears it (10 m). */
+  onThreatAntenna: (metres: number) => void
+  /** Where the ground hides from it, from the node's terrain, and whose heading and height that is worked out for. */
+  viewshed: Viewshed | null
+  maskedFor: { callsign: string; altM: number } | null
   /** The signal it was made from, if an operator made it from one. */
   fromSignal: Signal | null
   /** Every track on screen, for the ones near enough to merge with. */
@@ -51,7 +57,7 @@ interface Props {
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, onThreatCeiling, onLineOfSight, fromSignal, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, onThreatCeiling, onLineOfSight, onThreatAntenna, viewshed, maskedFor, fromSignal, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
   // The suggestion has its own strip above; it isn't offered twice.
   const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
   // The assets that could go and look, nearest first, as the node judges it: nothing is offered
@@ -151,6 +157,25 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
                 {t.lineOfSight && t.decisions.lineOfSight && <span className="prop-meta">{decidedText(t.decisions.lineOfSight, time)}</span>}
               </label>
             </Prop>
+            {/* Where terrain masking is worked out from, and what it hides (ROUTE_PLANNING_PLAN step 3.2): the
+                deepest cover toward the asset it is worked out for, whose planned height the map outlines. */}
+            {t.lineOfSight && (
+              <>
+                <Prop label="Antenna">
+                  <NumberField label="Antenna height in m above its ground" value={t.threatAntennaM || undefined} onSet={(m) => onThreatAntenna(m ?? 0)} max={500} width="6ch" placeholder="10" />
+                  <span className="prop-meta">m AGL</span>
+                </Prop>
+                {/* One line, the node's sentence in its hover: how low to fly, and where the crest is. */}
+                {viewshed && (
+                  <Prop label={viewshed.belowAglM ? 'Hidden below' : 'Masked'} tone={viewshed.belowAglM ? undefined : 'quiet'}>
+                    <span className="prop-text" title={maskTitle(viewshed.masked, maskedFor)}>
+                      {viewshed.belowAglM ? `${groupedM(viewshed.belowAglM)} m AGL` : viewshed.masked}
+                    </span>
+                    {!!viewshed.belowAglM && <span className="prop-meta">{`${crestText(viewshed.crestM)} ${compass(viewshed.bearingDeg)}`}</span>}
+                  </Prop>
+                )}
+              </>
+            )}
           </>
         )}
       </Section>
@@ -243,5 +268,15 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
     </aside>
   )
 }
+
+/** The Masked line's hover: the node's sentence, and whose heading and height it is worked out for. */
+function maskTitle(masked: string, m: { callsign: string; altM: number } | null): string {
+  return m ? `${masked}, toward ${m.callsign}. The outline on the map is what it sees at ${m.callsign}’s planned ${Math.round(m.altM).toLocaleString('en-GB')} m MSL.` : masked
+}
+
+/** Hidden below, as the node rounds it: to 10 m, past 1,000 m to 50. */
+const groupedM = (m: number) => (m < 1000 ? Math.floor(m / 10) * 10 : Math.floor(m / 50) * 50).toLocaleString('en-GB')
+const crestText = (m: number) => (m < 10_000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000)} km`)
+const compass = (deg: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.floor((((deg % 360) + 360) % 360 + 22.5) / 45) % 8]
 
 /** A threat's range in km, set on Enter or leaving the field; Esc puts it back. Nonsense is ignored. */

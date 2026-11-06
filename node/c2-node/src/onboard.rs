@@ -542,6 +542,41 @@ pub async fn terrain_along(node: &Node, path: &[LatLon], spacing_m: f64) -> Vec<
     out
 }
 
+/// The ground held over a disk, decoded, for work that reads it point by point without waiting (terrain masking).
+pub struct HeldGround {
+    tiles: Vec<(WeatherTile, Arc<Tile>)>,
+}
+
+impl c2_route::compile::Ground for HeldGround {
+    fn ground_msl(&self, at: c2_route::geo::LatLon) -> Option<f64> {
+        self.tiles
+            .iter()
+            .filter(|(t, _)| in_square(t, at.lat, at.lon))
+            .find_map(|(_, tile)| c2_wx::ground(tile, at.lat, at.lon))
+    }
+}
+
+/// The ground held over `disc`, and a generation that changes when what is held there does.
+pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
+    use std::hash::{Hash, Hasher};
+    let mut tiles = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    for t in terrain_tiles(node).await {
+        let same = |(la, lo): &(f64, f64)| (la - t.lat0).abs() < 1e-6 && (lo - c2_wx::wrap_lon(t.lon0)).abs() < 1e-6;
+        if !squares(&[disc], t.size_deg, usize::MAX).iter().any(same) {
+            continue;
+        }
+        if let Some(tile) = tile(node, &t.object_id).await {
+            ids.push(t.object_id.clone());
+            tiles.push((t, tile));
+        }
+    }
+    ids.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ids.hash(&mut h);
+    (HeldGround { tiles }, h.finish())
+}
+
 async fn ground(node: &Node, squares: &[WeatherTile], lat: f64, lon: f64, along_m: f64) -> TerrainSample {
     let mut out = TerrainSample { at: Some(LatLon { lat_deg: lat, lon_deg: lon }), along_m, ..Default::default() };
     for t in squares.iter().filter(|t| in_square(t, lat, lon)) {

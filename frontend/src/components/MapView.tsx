@@ -170,6 +170,9 @@ interface Props {
   trail?: MapTrail | null
   /** The agent's proposals waiting for a decision, drawn dashed; `bright` the one pointed at. */
   previews?: { preview: Preview; bright: boolean }[]
+  /** The selected threat's viewshed at the asset's planned height (ROUTE_PLANNING_PLAN step 3.2): the edges between
+   * where it sees and where the ground hides, each a line, closed where it comes round. */
+  viewshed?: { trackId: string; altM: number; lines: { lat: number; lon: number }[][] } | null
   ref?: Ref<MapHandle>
 }
 
@@ -325,6 +328,7 @@ export default function MapView({
   weather = null,
   onWeatherView,
   onWeatherFrame,
+  viewshed = null,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -354,19 +358,19 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
-  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather })
+  const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather, viewshed })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
   // re-renders App on every pointermove, and this effect has no dependency list because
   // `onSelect` must always be current. Without this guard each of those renders re-synced every
   // entity and requested a full globe render for a
   // scene that had not changed, i.e. a hundred full redraws a second while resizing a panel.
-  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; shownBearing: string | null; previews: Props['previews'] } | null>(null)
+  const synced = useRef<{ assets: Asset[]; tasks: Task[]; tracks: Track[]; zones: Zone[]; selectedId: string | null; shownBearing: string | null; previews: Props['previews']; viewshed: Props['viewshed'] } | null>(null)
   useEffect(() => {
-    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather }
+    live.current = { assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather, viewshed }
     const was = synced.current
-    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.shownBearing === shownBearing && was.previews === previews) return
-    synced.current = { assets, tasks, tracks, zones, selectedId, shownBearing, previews }
+    if (was?.assets === assets && was.tasks === tasks && was.tracks === tracks && was.zones === zones && was.selectedId === selectedId && was.shownBearing === shownBearing && was.previews === previews && was.viewshed === viewshed) return
+    synced.current = { assets, tasks, tracks, zones, selectedId, shownBearing, previews, viewshed }
     // The fleet moved or the selection changed: only the marker layer needs redrawing. Heights
     // first, so the redraw places markers on this tick's terrain rather than the last one's.
     syncAltitude.current?.()
@@ -764,9 +768,9 @@ export default function MapView({
       const labels: { text: string; x: number; y: number }[] = []
       // The selected signal's or point's brackets and name, as an asset's or track's are.
       const tags: Tag[] = []
-      const add = (key: string, pts: Float32Array | null, color: number, opacity: number, dashed: boolean, label?: string) => {
+      const add = (key: string, pts: Float32Array | null, color: number, opacity: number, dashed: boolean, label?: string, open?: boolean) => {
         if (!pts) return
-        rings.push({ key, points: pts, color, opacity, dashed })
+        rings.push({ key, points: pts, color, opacity, dashed, open })
         // A ring too small to read round has no room for a name either.
         const top = topOf(pts)
         if (label && top.tall >= 30) labels.push({ text: label, x: top.x, y: top.y })
@@ -875,6 +879,17 @@ export default function MapView({
         const selected = t.id === selectedId
         const height = trackHeights.get(t.id) ?? drawHeight(t.alt)
         add(`threat:${t.id}`, onScreen(t.lat, t.lon, height, circle(t.threatRangeM + grown)), DISPOSITION_COLOR[t.disposition], selected ? 0.85 : 0.45, false, selected ? `Threat ${distanceText(t.threatRangeM)}` : undefined)
+        // Its viewshed at the asset's planned height, the selected threat's only: a quiet line where what it sees
+        // meets what the ground hides, drawn at that height (its slice through the volume it sees).
+        const shed = live.current.viewshed
+        if (selected && shed?.trackId === t.id) {
+          const cosLat = Math.cos((t.lat * Math.PI) / 180)
+          shed.lines.forEach((line, i) => {
+            const offsets = line.map((p) => ({ north: (p.lat - t.lat) * M_PER_DEG, east: (p.lon - t.lon) * M_PER_DEG * cosLat }))
+            const closed = line.length > 2 && line[0].lat === line[line.length - 1].lat && line[0].lon === line[line.length - 1].lon
+            add(`shed:${t.id}:${i}`, onScreen(t.lat, t.lon, drawHeight(shed.altM), closed ? offsets.slice(0, -1) : offsets), DISPOSITION_COLOR[t.disposition], 0.4, false, undefined, !closed)
+          })
+        }
       }
       return { rings, labels, tags }
     }

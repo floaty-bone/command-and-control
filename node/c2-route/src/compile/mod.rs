@@ -13,7 +13,7 @@
 //! | The models | icing and turbulence past the tolerance, wind past `wind_limit`, gust past `gust_limit` | icing and turbulence within it, gust over 70% of the limit, rain or snow |
 //! | Terrain | under the floor: the highest ground within `terrain_clearance_radius` plus `terrain_clearance`, or `floor` above the ground | |
 //! | Ceiling | above `ceiling` (the vehicle's, or lower) | |
-//! | Threat | (exposure, the search's to judge) inside its ring plus `threat_buffer`, up to its ceiling, growing at its speed since seen | |
+//! | Threat | (exposure, the search's to judge) inside its ring plus `threat_buffer`, up to its ceiling, growing at its speed since seen; a line-of-sight one not where the ground hides from it (`mask`), while it can't have moved `mask::MOVE_M` | |
 //!
 //! Volumes are found through a grid index over the corridor; keep-ins, which bind everywhere, are always asked.
 //! The compile is plain data with no wire types: the node maps zones, the briefing, threats, its weather and its
@@ -22,7 +22,10 @@
 pub mod terrain;
 pub mod weather;
 
+use std::sync::Arc;
+
 use crate::geo::{Frame, LatLon, Sd};
+use crate::mask::{Masks, SharedGround, Viewshed, DEFAULT_ANTENNA_M, MOVE_M};
 use crate::settings::{Effective, Value};
 use crate::shape::{segment_dist, Bbox, Shape};
 
@@ -154,6 +157,8 @@ pub struct Threat {
     /// m MSL; 0 is unlimited.
     pub ceiling_m: f64,
     pub line_of_sight: bool,
+    /// Its antenna (or sensor) above its ground, m; 0 is `mask::DEFAULT_ANTENNA_M`.
+    pub antenna_m: f64,
     /// How fast it can move, m/s: its ring grows by this since it was seen.
     pub speed_mps: f64,
     pub seen_ms: i64,
@@ -189,6 +194,15 @@ pub struct Vehicle {
     pub gust_limit_mps: f64,
 }
 
+/// What line-of-sight threats are masked with: the viewsheds kept, and the ground they are worked out on, with
+/// its generation (a change of what is held makes new ones).
+#[derive(Clone, Copy)]
+pub struct Masking<'a> {
+    pub masks: &'a Masks,
+    pub ground: &'a SharedGround,
+    pub generation: u64,
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct Inputs<'a> {
     pub zones: &'a [Zone],
@@ -196,6 +210,8 @@ pub struct Inputs<'a> {
     pub threats: &'a [Threat],
     pub ground: Option<&'a dyn Ground>,
     pub weather: Option<&'a dyn Weather>,
+    /// None: no threat is masked.
+    pub masking: Option<Masking<'a>>,
 }
 
 /// The times a route may be flown in, ms since the epoch: from its departure to the end of its longest flight.
@@ -366,6 +382,8 @@ pub struct Here {
     /// Threats whose reach covers it, and the first of them.
     pub exposed: u16,
     pub first_exposed: Option<u32>,
+    /// Line-of-sight threats whose reach covers it but which the ground hides it from.
+    pub masked: u16,
     /// The highest ground in its terrain cell, and the floor there, m MSL.
     pub ground: Option<f64>,
     pub floor: Option<f64>,
@@ -406,6 +424,8 @@ struct Vol {
     top: Option<Alt>,
     /// How far past its outline it reaches across the window, metres: for the index.
     reach: f64,
+    /// A line-of-sight threat's viewshed.
+    mask: Option<Arc<Viewshed>>,
 }
 
 impl Vol {
@@ -620,6 +640,7 @@ impl Constraints {
                 base: z.floor,
                 top: z.ceiling,
                 reach,
+                mask: None,
             });
         }
         for h in inputs.hazards {
@@ -671,10 +692,15 @@ impl Constraints {
                 base: (h.base_m > 0.0).then(|| Alt::msl(h.base_m)),
                 top,
                 reach,
+                mask: None,
             });
         }
         for t in inputs.threats {
             let grown = t.speed_mps * ((window.to_ms - t.seen_ms).max(0) as f64 / 1000.0);
+            let antenna = if t.antenna_m > 0.0 { t.antenna_m } else { DEFAULT_ANTENNA_M };
+            let mask = inputs.masking.filter(|_| t.line_of_sight).map(|m| {
+                m.masks.get(&t.id, t.at, antenna, t.range_m + p.threat_buffer + MOVE_M, m.ground, m.generation)
+            });
             vols.push(Vol {
                 name: if t.name.is_empty() { t.id.clone() } else { t.name.clone() },
                 rule: Rule::Threat {
@@ -690,6 +716,7 @@ impl Constraints {
                 base: None,
                 top: (t.ceiling_m > 0.0).then(|| Alt::msl(t.ceiling_m)),
                 reach: t.range_m + p.threat_buffer + grown,
+                mask,
             });
         }
         let boxes: Vec<Option<Bbox>> = vols
@@ -787,6 +814,11 @@ impl Constraints {
     /// Whether a threat volume is seen by line of sight (masked by terrain, step 3.2).
     pub fn line_of_sight(&self, vol: u32) -> bool {
         matches!(self.vols[vol as usize].rule, Rule::Threat { line_of_sight: true, .. })
+    }
+
+    /// A line-of-sight threat's viewshed, where masking was given.
+    pub fn mask(&self, vol: u32) -> Option<&Viewshed> {
+        self.vols[vol as usize].mask.as_deref()
     }
 
     /// A hard limit in words.
@@ -918,8 +950,15 @@ impl Constraints {
                     }
                 }
                 Rule::Threat { radius, speed, seen_ms, .. } => {
-                    let grown = radius + speed * ((t - seen_ms).max(0) as f64 / 1000.0);
-                    if v.shape.signed_dist(p) <= grown && v.within(alt, h.ground, 0.0) {
+                    let moved = speed * ((t - seen_ms).max(0) as f64 / 1000.0);
+                    if v.shape.signed_dist(p) <= radius + moved && v.within(alt, h.ground, 0.0) {
+                        // Masked only while it can't have left the place its viewshed was worked out from.
+                        let hidden = moved <= MOVE_M
+                            && v.mask.as_ref().is_some_and(|m| m.hidden(self.frame.to_latlon(p), alt));
+                        if hidden {
+                            h.masked += 1;
+                            continue;
+                        }
                         if h.exposed == 0 {
                             h.first_exposed = Some(k);
                         }

@@ -26,6 +26,7 @@ import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
 import { usePerformance } from './lib/usePerformance'
+import { maskFor, useViewshed } from './lib/useViewshed'
 import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, engageRefusal, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
@@ -41,7 +42,7 @@ import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
 import { AUTO_PLAN, baseOf, type Plan, type RouteTable, type SavedPreset } from './data/route'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, trackToEntity, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -157,6 +158,9 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [wxOn, wxSpan, wxNowMs, weather.offsetH, setWeather])
+  // The asset selected last, which a selected threat's masking is worked out for.
+  const [lastAssetId, setLastAssetId] = useState<string | null>(null)
+  if (selectedId && selectedId !== lastAssetId && assets.some((a) => a.id === selectedId)) setLastAssetId(selectedId)
   const setSelectedId = useCallback((id: string | null) => {
     setNotice(null)
     if (!soundingAt(id)) setBeforeSounding(id)
@@ -418,6 +422,14 @@ export default function App() {
       act({
         case: 'overrideEntity',
         value: { entityId: trackId, fieldPath: LINE_OF_SIGHT_PATH, value: create(EntitySchema, { targetPriority: { lineOfSight: on } }) },
+      }),
+    [act],
+  )
+  const setThreatAntenna = useCallback(
+    (trackId: string, metres: number) =>
+      act({
+        case: 'overrideEntity',
+        value: { entityId: trackId, fieldPath: THREAT_ANTENNA_PATH, value: create(EntitySchema, { targetPriority: { threatAntennaM: metres } }) },
       }),
     [act],
   )
@@ -986,6 +998,14 @@ export default function App() {
   // then matches nothing, which reads everywhere as no selection (empty panel, no highlight or
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
   const selectedTrack = tracks.find((t) => t.id === selectedId) ?? null
+  // A line-of-sight threat's terrain masking (ROUTE_PLANNING_PLAN step 3.2), worked out for the aircraft last
+  // selected (or the nearest) at its planned height.
+  const maskedFor = useMemo(() => maskFor(selectedTrack, assets, tasks, lastAssetId), [selectedTrack, assets, tasks, lastAssetId])
+  const viewshed = useViewshed(client, selectedTrack, maskedFor)
+  const mapViewshed = useMemo(
+    () => (viewshed && selectedTrack ? { trackId: selectedTrack.id, altM: viewshed.altM, lines: viewshed.outlines.map((l) => l.points.map((p) => ({ lat: p.latDeg, lon: p.lonDeg }))) } : null),
+    [viewshed, selectedTrack],
+  )
   const capableOnTrack = {
     investigate: useWhoCan(client, 'investigate', selectedTrack?.id ?? null),
     engage: useWhoCan(client, 'engage', selectedTrack?.id ?? null),
@@ -1101,6 +1121,7 @@ export default function App() {
             stations={stations}
             weather={mapWeather}
             onWeatherView={weatherView}
+            viewshed={mapViewshed}
           />
           </Suspense>
         </div>
@@ -1323,6 +1344,9 @@ export default function App() {
               onThreatRange={(m) => setThreatRange(selectedTrack.id, m)}
               onThreatCeiling={(m) => setThreatCeiling(selectedTrack.id, m)}
               onLineOfSight={(on) => setLineOfSight(selectedTrack.id, on)}
+              onThreatAntenna={(m) => setThreatAntenna(selectedTrack.id, m)}
+              viewshed={viewshed}
+              maskedFor={maskedFor && { callsign: maskedFor.asset.callsign, altM: maskedFor.altM }}
               fromSignal={signals.find((s) => s.trackId === selectedTrack.id) ?? null}
               tracks={tracks}
               onMerge={(otherId) => mergeTracks(selectedTrack.id, otherId)}

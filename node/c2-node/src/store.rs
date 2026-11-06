@@ -153,6 +153,12 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
             .get_or_insert_with(Default::default)
             .line_of_sight = los;
     }),
+    ("target_priority.threat_antenna_m", |to, from| {
+        let antenna = from.target_priority.as_ref().map_or(0.0, |t| t.threat_antenna_m);
+        to.target_priority
+            .get_or_insert_with(Default::default)
+            .threat_antenna_m = antenna;
+    }),
     // The track an operator made from a signal: the link only, the rest of the signal stays its publisher's.
     ("signal.track_id", |to, from| {
         let id = from
@@ -978,13 +984,19 @@ mod tests {
         });
         s.override_field("t1", "target_priority.line_of_sight", los, operator())
             .unwrap();
+        let antenna = with(TargetPriority {
+            threat_antenna_m: 25.0,
+            ..Default::default()
+        });
+        s.override_field("t1", "target_priority.threat_antenna_m", antenna, operator())
+            .unwrap();
         s.publish("sim", track("t1", 2, Disposition::Unknown), at(2))
             .unwrap();
         // Each set by its own path, none undoing another, all surviving the next report.
         let p = s.get("t1").unwrap().target_priority.unwrap();
         assert_eq!(
-            (p.threat_range_m, p.threat_ceiling_m, p.line_of_sight),
-            (20_000.0, 6000.0, true)
+            (p.threat_range_m, p.threat_ceiling_m, p.line_of_sight, p.threat_antenna_m),
+            (20_000.0, 6000.0, true, 25.0)
         );
     }
 

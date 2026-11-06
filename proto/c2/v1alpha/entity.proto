@@ -589,6 +589,9 @@ message TargetPriority {
   double threat_ceiling_m = 4;
   // It sees by line of sight (a radar, a located emitter, an optical sensor): terrain hides from it.
   bool line_of_sight = 5;
+  // Its antenna (or sensor) above its ground, metres: where terrain masking is worked out from (ROUTE_PLANNING_PLAN
+  // step 3.2). 0 when nobody has said: 10 m.
+  double threat_antenna_m = 6;
 }
 
 // Two tracks of one thing, as an operator has said: set on the secondary, which then shows as part of its

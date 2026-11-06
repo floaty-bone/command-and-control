@@ -1585,6 +1585,14 @@ export declare type TargetPriority = Message<"c2.v1alpha.TargetPriority"> & {
    * @generated from field: bool line_of_sight = 5;
    */
   lineOfSight: boolean;
+
+  /**
+   * Its antenna (or sensor) above its ground, metres: where terrain masking is worked out from (ROUTE_PLANNING_PLAN
+   * step 3.2). 0 when nobody has said: 10 m.
+   *
+   * @generated from field: double threat_antenna_m = 6;
+   */
+  threatAntennaM: number;
 };
 
 /**

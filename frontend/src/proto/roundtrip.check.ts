@@ -107,7 +107,7 @@ for (let t = 1; t <= 600; t++) {
         ...w,
         tracks: w.tracks.map((t) =>
           t.id === track.id
-            ? { ...t, threatRangeM: 20_000, threatCeilingM: 6000, lineOfSight: true, decisions: { ...t.decisions, threatRange: { by: 'ops-1', at: w.time }, threatCeiling: { by: 'ops-1', at: w.time }, lineOfSight: { by: 'ops-2', at: w.time } } }
+            ? { ...t, threatRangeM: 20_000, threatCeilingM: 6000, lineOfSight: true, threatAntennaM: 25, decisions: { ...t.decisions, threatRange: { by: 'ops-1', at: w.time }, threatCeiling: { by: 'ops-1', at: w.time }, lineOfSight: { by: 'ops-2', at: w.time }, threatAntenna: { by: 'ops-2', at: w.time } } }
             : t,
         ),
       }

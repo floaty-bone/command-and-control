@@ -8,10 +8,13 @@
 //! Step 3.1 brings the corridor `mesh` and the compiled constraints (`compile`): zones, the briefing, the models'
 //! hazards, storm cells, terrain and threats as volumes in 4D, in the frame of the direct line (`geo`).
 //!
+//! Step 3.2 brings terrain masking (`mask`): where a line-of-sight threat can't see, ray by ray, worked out lazily.
+//!
 //! Plain data with no wire types, so every rule is a unit test; the node maps its protobuf messages onto these.
 
 pub mod compile;
 pub mod geo;
+pub mod mask;
 pub mod mesh;
 pub mod perf;
 pub mod settings;

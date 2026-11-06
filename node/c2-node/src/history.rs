@@ -346,6 +346,10 @@ impl Recorder {
                     "{:.0} m",
                     e.target_priority.as_ref().map_or(0.0, |t| t.threat_ceiling_m)
                 ),
+                "target_priority.threat_antenna_m" => format!(
+                    "{:.0} m",
+                    e.target_priority.as_ref().map_or(0.0, |t| t.threat_antenna_m)
+                ),
                 "target_priority.line_of_sight" => e
                     .target_priority
                     .as_ref()

@@ -1693,6 +1693,15 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: BurnTableQuery;
     case: "burnTable";
+  } | {
+    /**
+     * Where a line-of-sight threat can't see for the ground (ROUTE_PLANNING_PLAN step 3.2), from the terrain this node
+     * holds; answered with QueryReply's `viewshed`.
+     *
+     * @generated from field: c2.v1alpha.ViewshedQuery viewshed = 9;
+     */
+    value: ViewshedQuery;
+    case: "viewshed";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1701,6 +1710,115 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
  * Use `create(QuerySchema)` to create a new message.
  */
 export declare const QuerySchema: GenMessage<Query>;
+
+/**
+ * @generated from message c2.v1alpha.ViewshedQuery
+ */
+export declare type ViewshedQuery = Message<"c2.v1alpha.ViewshedQuery"> & {
+  /**
+   * @generated from field: string track_id = 1;
+   */
+  trackId: string;
+
+  /**
+   * The height the outline is drawn at, metres above mean sea level: where it sees a target at that height and where
+   * it doesn't. 0 for no outline.
+   *
+   * @generated from field: double alt_m = 2;
+   */
+  altM: number;
+
+  /**
+   * The cover is looked for toward here (the operator's asset); unset, anywhere round it.
+   *
+   * @generated from field: c2.v1alpha.LatLon toward = 3;
+   */
+  toward?: LatLon | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.ViewshedQuery.
+ * Use `create(ViewshedQuerySchema)` to create a new message.
+ */
+export declare const ViewshedQuerySchema: GenMessage<ViewshedQuery>;
+
+/**
+ * A threat's viewshed in a line and an outline: the deepest cover toward a point (or anywhere), and the edges of what
+ * it sees at a height out to its range, each a line, closed where it comes round to its first point.
+ *
+ * @generated from message c2.v1alpha.Viewshed
+ */
+export declare type Viewshed = Message<"c2.v1alpha.Viewshed"> & {
+  /**
+   * "Hidden below 400 m AGL behind the ridge, 12 km NE", "No terrain cover" or "Terrain not held".
+   *
+   * @generated from field: string masked = 1;
+   */
+  masked: string;
+
+  /**
+   * The cover: hidden below this above the ground, behind a crest this far and on this bearing from it. 0 with none.
+   *
+   * @generated from field: double below_agl_m = 2;
+   */
+  belowAglM: number;
+
+  /**
+   * @generated from field: double crest_m = 3;
+   */
+  crestM: number;
+
+  /**
+   * @generated from field: double bearing_deg = 4;
+   */
+  bearingDeg: number;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.Line outlines = 5;
+   */
+  outlines: Line[];
+
+  /**
+   * @generated from field: double alt_m = 6;
+   */
+  altM: number;
+
+  /**
+   * Whether the ground under its antenna is held: without it nothing is masked.
+   *
+   * @generated from field: bool terrain_held = 7;
+   */
+  terrainHeld: boolean;
+
+  /**
+   * The antenna height it was worked out from, metres above its ground.
+   *
+   * @generated from field: double antenna_m = 8;
+   */
+  antennaM: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.Viewshed.
+ * Use `create(ViewshedSchema)` to create a new message.
+ */
+export declare const ViewshedSchema: GenMessage<Viewshed>;
+
+/**
+ * @generated from message c2.v1alpha.Line
+ */
+export declare type Line = Message<"c2.v1alpha.Line"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.LatLon points = 1;
+   */
+  points: LatLon[];
+};
+
+/**
+ * Describes the message c2.v1alpha.Line.
+ * Use `create(LineSchema)` to create a new message.
+ */
+export declare const LineSchema: GenMessage<Line>;
 
 /**
  * @generated from message c2.v1alpha.BurnTableQuery
@@ -2443,6 +2561,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: c2.v1alpha.BurnTable burn_table = 7;
    */
   burnTable?: BurnTable | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Viewshed viewshed = 8;
+   */
+  viewshed?: Viewshed | undefined;
 };
 
 /**

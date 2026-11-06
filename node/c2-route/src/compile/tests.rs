@@ -244,6 +244,7 @@ fn threats_expose_to_their_ceiling_and_grow_at_their_speed() {
             range_m: 10.0 * KM,
             ceiling_m: 3000.0,
             line_of_sight: true,
+            antenna_m: 0.0,
             speed_mps: 0.0,
             seen_ms: T0,
         },
@@ -254,6 +255,7 @@ fn threats_expose_to_their_ceiling_and_grow_at_their_speed() {
             range_m: 2.0 * KM,
             ceiling_m: 0.0,
             line_of_sight: false,
+            antenna_m: 0.0,
             speed_mps: 10.0,
             seen_ms: T0,
         },
@@ -290,6 +292,43 @@ impl Ground for Ridge {
         }
         Some(if (q.s - 50.0 * KM).abs() <= 100.0 { 1000.0 } else { 100.0 })
     }
+}
+
+#[test]
+fn a_line_of_sight_threat_does_not_see_behind_the_ridge() {
+    use crate::mask::{Masks, SharedGround};
+    let g: SharedGround = std::sync::Arc::new(Ridge(frame()));
+    let masks = Masks::default();
+    let threat = |id: &str, los: bool, speed: f64| Threat {
+        id: id.into(),
+        name: id.into(),
+        at: ll(40.0, 0.0),
+        range_m: 20.0 * KM,
+        ceiling_m: 0.0,
+        line_of_sight: los,
+        antenna_m: 0.0,
+        speed_mps: speed,
+        seen_ms: T0,
+    };
+    let exposure = |t: Threat, s: f64, alt: f64, time: i64| {
+        let threats = [t];
+        let inputs = Inputs {
+            threats: &threats,
+            masking: Some(Masking { masks: &masks, ground: &g, generation: 0 }),
+            ..Default::default()
+        };
+        let h = compile(params(0, &[]), inputs).at(at(s, 0.0), alt, time);
+        (h.exposed, h.masked)
+    };
+    // 10 km behind its antenna (110 m MSL) the ridge's 1,000 m top casts shade to about 1,460 m at 55 km.
+    assert_eq!(exposure(threat("r", true, 0.0), 55.0, 400.0, T0), (0, 1));
+    assert_eq!(exposure(threat("r", true, 0.0), 55.0, 1600.0, T0), (1, 0));
+    assert_eq!(exposure(threat("r", true, 0.0), 45.0, 400.0, T0), (1, 0), "in front of the ridge");
+    // Not by line of sight: terrain hides nothing from it.
+    assert_eq!(exposure(threat("n", false, 0.0), 55.0, 400.0, T0), (1, 0));
+    // A threat that may have moved past 500 m since seen is masked no longer.
+    assert_eq!(exposure(threat("m", true, 1.0), 55.0, 400.0, T0 + 400_000), (0, 1));
+    assert_eq!(exposure(threat("m", true, 1.0), 55.0, 400.0, T0 + 600_000), (1, 0));
 }
 
 #[test]
@@ -437,6 +476,7 @@ fn bench_mesh_and_compile() {
             range_m: 15.0 * KM,
             ceiling_m: 0.0,
             line_of_sight: true,
+            antenna_m: 0.0,
             speed_mps: 0.0,
             seen_ms: T0,
         }];

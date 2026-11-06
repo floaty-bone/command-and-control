@@ -607,6 +607,9 @@ impl Node {
                 let table = tokio::task::spawn_blocking(move || crate::perf::burn_table(&m)).await.map_err(|e| e.to_string())?;
                 return Ok(QueryReply { burn_table: Some(table), ..Default::default() });
             }
+            Some(Body::Viewshed(v)) => {
+                return Ok(QueryReply { viewshed: Some(crate::masking::viewshed(self, &v).await?), ..Default::default() });
+            }
             None => return Err("empty query".into()),
         };
         let st = self.state.lock().await;
