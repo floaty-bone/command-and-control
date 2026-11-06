@@ -6,6 +6,8 @@ import type { Disposition } from './disposition'
 import { advance, KNOT_MS } from './geo'
 import type { VehicleTelemetry } from './vehicleTelemetry'
 import { vehicleOf, type VehicleTypeId } from '../vehicles'
+import { burnTableOf, lookup } from '../vehicles/burn'
+import { gauges, oatDeviation } from '../vehicles/readings'
 
 export type AssetKind = 'air' | 'sea' | 'ground'
 export type AssetStatus = 'active' | 'idle' | 'alert'
@@ -76,6 +78,8 @@ export interface Asset {
   home?: { lat: number; lon: number }
   /** How long it lasts at cruise, as it says (`powerState.movingRuntimeS`); worked out from its type when it doesn't. */
   movingRuntimeS?: number
+  /** How long it lasts doing what it is doing, as it says (`powerState.runtimeS`); worked out when it doesn't. */
+  runtimeS?: number
   /** Its own transponder codes (`transponderCodes`), for one fitted with one. */
   transponder?: Transponder
   /** Every other name it goes by (`aliases.alternateIds`). */
@@ -126,20 +130,35 @@ export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idl
  */
 export const LOW_BATTERY = 25
 
+/** Stores it still carries, as the node counts them: its payload, one at most, a one-way attack not. */
+const storesOf = (a: Asset) => Math.min(1, (a.munitions ?? []).filter((m) => !m.oneWay).reduce((n, m) => n + m.quantity, 0))
+
 /**
- * Percent of its charge or fuel per second the asset is using right now: its endurance at cruise, less
- * when standing still by as much as its type says (a hover costs nearly as much as flight).
+ * Percent of its charge or fuel per second the asset is using right now. An airframe whose model its node has sent
+ * (`vehicles/burn.ts`) burns by it: at its height, speed and `vsMps` climb, in the day's air as its gauges report it
+ * at `time`. Otherwise its endurance at cruise, less when standing still by as much as its type says (a hover costs
+ * nearly as much as flight).
  */
-export function drainRate(a: Asset): number {
+export function drainRate(a: Asset, vsMps = 0, time?: number): number {
+  const table = burnTableOf(a.id)
+  if (table) {
+    const tempDevK = time === undefined ? 0 : oatDeviation(gauges(a, time))
+    const flying = { altM: a.alt, tempDevK, airspeedMps: a.speed * KNOT_MS, vsMps }
+    return (lookup(table, a.battery / 100, table.stores.length > 1 ? storesOf(a) : 0, flying) * 100) / 3600
+  }
   const { enduranceMin, idleDraw } = vehicleOf(a).power
   return (100 / (enduranceMin * 60)) * (a.speed === 0 ? idleDraw : 1)
 }
 
-/** Seconds of battery left at the rate it's using now (Lattice's `remainingRuntimeS`). */
-export const runtimeS = (a: Asset) => a.battery / drainRate(a)
+/** Seconds of battery left at the rate it's using now (Lattice's `remainingRuntimeS`), as it says when it does. */
+export const runtimeS = (a: Asset) => a.runtimeS ?? a.battery / drainRate(a)
 
-/** Seconds it lasts going somewhere at cruise, whatever it is doing now: what its reach is judged on. */
-export const movingRuntimeS = (a: Asset) => a.movingRuntimeS ?? (a.battery / 100) * vehicleOf(a).power.enduranceMin * 60
+/** Seconds it lasts going somewhere at cruise, level where it is, whatever it is doing now: what its reach is judged on. */
+export function movingRuntimeS(a: Asset): number {
+  if (a.movingRuntimeS !== undefined) return a.movingRuntimeS
+  if (burnTableOf(a.id)) return a.battery / drainRate({ ...a, speed: vehicleOf(a).cruiseKnots })
+  return (a.battery / 100) * vehicleOf(a).power.enduranceMin * 60
+}
 
 /**
  * How far it can go on what it has left at cruise, and where home is; null for one that doesn't say (from
@@ -194,7 +213,7 @@ export const linksDown = (assets: Asset[]) => assets.filter(isOffline).length
  * report, so it must not drift or drain on screen. Only its link state moves, once the silence
  * passes the timeout.
  */
-export function stepAssets(assets: Asset[], dt: number, time: number): Asset[] {
+export function stepAssets(assets: Asset[], dt: number, time: number, altBefore?: Map<string, number>): Asset[] {
   return assets.map((a) => {
     if (isSilent(a.id, time)) {
       const link: Link = time - a.lastHeard > LINK_TIMEOUT_S ? 'offline' : 'online'
@@ -202,7 +221,9 @@ export function stepAssets(assets: Asset[], dt: number, time: number): Asset[] {
     }
     // An update arrived: it is online again from this tick, whatever it was before.
     const heard = { lastHeard: time, link: 'online' as const }
-    const battery = Math.max(0, a.battery - drainRate(a) * dt)
+    const before = altBefore?.get(a.id)
+    const vs = before !== undefined && dt > 0 ? (a.alt - before) / dt : 0
+    const battery = Math.max(0, a.battery - drainRate(a, vs, time) * dt)
     return a.speed === 0
       ? { ...a, ...heard, battery }
       : { ...a, ...heard, battery, ...advance(a.lat, a.lon, a.heading, a.speed * KNOT_MS * dt) }

@@ -80,6 +80,49 @@ message Entity {
   HeldData held_data = 40;
   // What a TEMPLATE_PRESET entity is: a route preset an operator saved (ROUTE_PLANNING_PLAN step 1.2).
   RoutePreset route_preset = 41;
+  // What a TEMPLATE_FIT entity is: an asset's model refitted from its flights (ROUTE_PLANNING_PLAN step 2.3).
+  PerformanceFit performance_fit = 42;
+}
+
+// An asset's performance model as its home node has refitted it from the flights it logged: the figures it fitted
+// and what they replace, a large change waiting for an operator, and how well the model agrees with this flight.
+// Entity `fit-<asset id>`, published by the asset's node; every node plans with it.
+message PerformanceFit {
+  string asset_id = 1;
+  string vehicle = 2;
+  // Flights fitted on, in all.
+  uint32 flights = 3;
+  // The figures in use that were fitted.
+  repeated FittedFigure figures = 4;
+  // A fit that moves a figure by more than 30%, waiting for an operator's Accept or Keep.
+  FitProposal pending = 5;
+  // What the last refit came to, in a line: "Factor 1.06 from 3 flights", "No better on held-out legs: kept".
+  string note = 6;
+  google.protobuf.Timestamp fitted_time = 7;
+  // The flight now: the share of its fuel or charge it reported using, the share the model in use predicts along
+  // its track, and over how many seconds (silences left out).
+  double flight_used = 8;
+  double flight_predicted = 9;
+  double flight_seconds = 10;
+  // An operator's answer to `pending`, as an override: "accept:<id>" or "keep:<id>".
+  string decision = 11;
+}
+
+message FittedFigure {
+  // "nav.performance_factor", "aero.cd0".
+  string key = 1;
+  double value = 2;
+  // What it was before: in a proposal, the figure in use; in use, the vehicle's own.
+  double was = 3;
+}
+
+message FitProposal {
+  string id = 1;
+  repeated FittedFigure figures = 2;
+  uint32 flights = 3;
+  // Relative RMS error on the held-out legs: the model in use, and the fit.
+  double rms_before = 4;
+  double rms_after = 5;
 }
 
 // A saved route preset: a built-in preset with settings changed. Collaborative like a zone (zone.proto's PresetDoc).
@@ -295,6 +338,8 @@ enum Template {
   TEMPLATE_NODE = 10;
   // A route preset an operator saved, which every node sees and any order may use.
   TEMPLATE_PRESET = 11;
+  // An asset's performance model refitted from its flights, by its home node, for every node to plan with.
+  TEMPLATE_FIT = 12;
 }
 
 // What the thing physically is. Drives the icon.

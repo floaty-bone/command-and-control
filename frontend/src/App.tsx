@@ -965,6 +965,23 @@ export default function App() {
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
   const performance = usePerformance(client, selected?.id ?? null, nodeOffline)
+  // An operator's Accept or Keep on a refit that moves a figure by more than 30% (ROUTE_PLANNING_PLAN step 2.3): an
+  // override on the asset's fit, which its home node acts on.
+  const selectedAssetId = selected?.id
+  const decideFit = useCallback(
+    (proposalId: string, accept: boolean) => {
+      if (!selectedAssetId) return
+      act({
+        case: 'overrideEntity',
+        value: {
+          entityId: `fit-${selectedAssetId}`,
+          fieldPath: 'performance_fit.decision',
+          value: create(EntitySchema, { performanceFit: { decision: `${accept ? 'accept' : 'keep'}:${proposalId}` } }),
+        },
+      })
+    },
+    [act, selectedAssetId],
+  )
   // A selected track can be dropped from under the operator once it goes unseen too long. Its id
   // then matches nothing, which reads everywhere as no selection (empty panel, no highlight or
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
@@ -1322,6 +1339,7 @@ export default function App() {
               asset={selected}
               held={(selected?.node && held.get(selected.node)) || null}
               performance={performance}
+              onDecideFit={decideFit}
               time={time}
               task={taskFor(tasks, selectedId)}
               failure={lastFailure(tasks, selectedId)}

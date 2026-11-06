@@ -7,7 +7,9 @@
 
 pub mod air;
 mod battery;
+pub mod burn;
 pub mod figures;
+pub mod fit;
 mod jet;
 mod limits;
 mod rotor;

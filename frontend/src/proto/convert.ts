@@ -469,6 +469,7 @@ export function entityToAsset(e: Entity): Asset {
     ...(e.taskCatalog?.weatherLimits?.windMps ? { weatherLimits: { windMs: e.taskCatalog.weatherLimits.windMps, gustMs: e.taskCatalog.weatherLimits.gustMps } } : {}),
     ...(e.taskCatalog?.home ? { home: { lat: e.taskCatalog.home.latDeg, lon: e.taskCatalog.home.lonDeg } } : {}),
     ...(e.powerState?.movingRuntimeS ? { movingRuntimeS: e.powerState.movingRuntimeS } : {}),
+    ...(e.powerState?.runtimeS ? { runtimeS: e.powerState.runtimeS } : {}),
     ...identityOf(e),
     ...(Object.keys(decisionsOf(e, FLAG_PATH)).length ? { decisions: decisionsOf(e, FLAG_PATH) } : {}),
   }

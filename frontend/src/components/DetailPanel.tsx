@@ -87,6 +87,8 @@ interface Props {
   route: RouteToolProps
   /** Its vehicle's performance model as its node works it out now (step 2.1); null without one. */
   performance: Performance | null
+  /** Takes or turns down a refit waiting for an operator (step 2.3), by its proposal's id. */
+  onDecideFit: (proposalId: string, accept: boolean) => void
 }
 
 /** The Route tool's own props, passed through as one. */
@@ -321,7 +323,7 @@ export default function DetailPanel(props: Props) {
 
           <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
 
-          {props.performance && <PerformanceSection perf={props.performance} />}
+          {props.performance && <PerformanceSection perf={props.performance} onDecide={props.onDecideFit} />}
 
           {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} />}
 

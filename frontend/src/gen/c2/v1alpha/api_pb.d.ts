@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
-import type { ContingencyAction, Entity, SetpointMode, Template } from "./entity_pb";
+import type { ContingencyAction, Entity, FitProposal, FittedFigure, SetpointMode, Template } from "./entity_pb";
 import type { PlanRequest, Task, TaskSpec, TaskType } from "./task_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { WeatherBox } from "./source_pb";
@@ -1684,6 +1684,15 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: PerformanceQuery;
     case: "performance";
+  } | {
+    /**
+     * A vehicle's burn as a table (ROUTE_PLANNING_PLAN step 2.3), for the simulator to burn by the same model as the
+     * node; answered with QueryReply's `burn_table`.
+     *
+     * @generated from field: c2.v1alpha.BurnTableQuery burn_table = 8;
+     */
+    value: BurnTableQuery;
+    case: "burnTable";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1692,6 +1701,114 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
  * Use `create(QuerySchema)` to create a new message.
  */
 export declare const QuerySchema: GenMessage<Query>;
+
+/**
+ * @generated from message c2.v1alpha.BurnTableQuery
+ */
+export declare type BurnTableQuery = Message<"c2.v1alpha.BurnTableQuery"> & {
+  /**
+   * The vehicle's id: "delta-vtol".
+   *
+   * @generated from field: string vehicle = 1;
+   */
+  vehicle: string;
+
+  /**
+   * An airframe that burns differently from its type: its model's performance factor (its fuel flow or power over
+   * the type's). Zero is the vehicle file's own.
+   *
+   * @generated from field: double performance_factor = 2;
+   */
+  performanceFactor: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.BurnTableQuery.
+ * Use `create(BurnTableQuerySchema)` to create a new message.
+ */
+export declare const BurnTableQuerySchema: GenMessage<BurnTableQuery>;
+
+/**
+ * What a vehicle uses, as a share of its usable fuel or charge an hour, at every point of six axes: fuel or charge
+ * left (share), stores carried, the day's temperature off the standard (K), altitude (m MSL), true airspeed (m/s; a
+ * jet's starts with 0, its hover, then its minimum) and climb (m/s). Read multilinearly, each axis held to its
+ * ends; between a jet's hover and its minimum it is held to `held_min_mps`. The vehicle's own model, never a fit.
+ *
+ * @generated from message c2.v1alpha.BurnTable
+ */
+export declare type BurnTable = Message<"c2.v1alpha.BurnTable"> & {
+  /**
+   * @generated from field: string vehicle = 1;
+   */
+  vehicle: string;
+
+  /**
+   * The model's hash, hex: a changed vehicle file makes a new table.
+   *
+   * @generated from field: string hash = 2;
+   */
+  hash: string;
+
+  /**
+   * "kg" or "Wh", and how much is usable full.
+   *
+   * @generated from field: string unit = 3;
+   */
+  unit: string;
+
+  /**
+   * @generated from field: double usable = 4;
+   */
+  usable: number;
+
+  /**
+   * @generated from field: repeated double shares = 5;
+   */
+  shares: number[];
+
+  /**
+   * @generated from field: repeated double stores = 6;
+   */
+  stores: number[];
+
+  /**
+   * @generated from field: repeated double temp_devs_k = 7;
+   */
+  tempDevsK: number[];
+
+  /**
+   * @generated from field: repeated double alts_m = 8;
+   */
+  altsM: number[];
+
+  /**
+   * @generated from field: repeated double airspeeds_mps = 9;
+   */
+  airspeedsMps: number[];
+
+  /**
+   * @generated from field: repeated double vs_mps = 10;
+   */
+  vsMps: number[];
+
+  /**
+   * @generated from field: double held_min_mps = 11;
+   */
+  heldMinMps: number;
+
+  /**
+   * Share of usable an hour, the last axis (climb) fastest.
+   *
+   * @generated from field: repeated float rates = 12;
+   */
+  rates: number[];
+};
+
+/**
+ * Describes the message c2.v1alpha.BurnTable.
+ * Use `create(BurnTableSchema)` to create a new message.
+ */
+export declare const BurnTableSchema: GenMessage<BurnTable>;
 
 /**
  * @generated from message c2.v1alpha.RouteSettingsQuery
@@ -1854,6 +1971,46 @@ export declare type Performance = Message<"c2.v1alpha.Performance"> & {
    * @generated from field: double best_alt_m = 21;
    */
   bestAltM: number;
+
+  /**
+   * Refitted from its flights (ROUTE_PLANNING_PLAN step 2.3): how many, a fit waiting for an operator, the last
+   * refit's line, and the flight now as reported against the model.
+   *
+   * @generated from field: uint32 flights = 22;
+   */
+  flights: number;
+
+  /**
+   * @generated from field: c2.v1alpha.FitProposal pending_fit = 23;
+   */
+  pendingFit?: FitProposal | undefined;
+
+  /**
+   * @generated from field: string fit_note = 24;
+   */
+  fitNote: string;
+
+  /**
+   * @generated from field: double flight_used = 25;
+   */
+  flightUsed: number;
+
+  /**
+   * @generated from field: double flight_predicted = 26;
+   */
+  flightPredicted: number;
+
+  /**
+   * @generated from field: double flight_seconds = 27;
+   */
+  flightSeconds: number;
+
+  /**
+   * The fitted figures in use, against the vehicle's own.
+   *
+   * @generated from field: repeated c2.v1alpha.FittedFigure fitted = 28;
+   */
+  fitted: FittedFigure[];
 };
 
 /**
@@ -2281,6 +2438,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: c2.v1alpha.Performance performance = 6;
    */
   performance?: Performance | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.BurnTable burn_table = 7;
+   */
+  burnTable?: BurnTable | undefined;
 };
 
 /**

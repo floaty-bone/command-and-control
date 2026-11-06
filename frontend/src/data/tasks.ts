@@ -700,7 +700,9 @@ export function stepWorld(world: World, dt: number): World {
   // where the asset holding it is now. A sensor we aren't hearing from holds nothing — its last
   // report is already in the track, which now ages and goes stale like any other.
   // One being turned round draws nothing while it waits.
-  const moved = stepAssets(ordered, dt, time).map((a, i) => (isRearming(a, time) ? { ...a, battery: ordered[i].battery } : a))
+  // Each burns by its climb this tick: the altitude before against the one its order gave it.
+  const altBefore = new Map(assets.map((a) => [a.id, a.alt]))
+  const moved = stepAssets(ordered, dt, time, altBefore).map((a, i) => (isRearming(a, time) ? { ...a, battery: ordered[i].battery } : a))
   const contacts = stepContacts(world.contacts, dt)
   const sensed = sense(world.tracks, world.tracksOpened, contacts, moved.filter((a) => !silent.has(a.id)), time)
   // And the interrogators ask what is in the air what it is.

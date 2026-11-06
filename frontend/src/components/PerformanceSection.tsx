@@ -1,5 +1,6 @@
 import { type MouseEvent, useState } from 'react'
 import type { Performance, RangeAtAltitude } from '../gen/c2/v1alpha/api_pb'
+import type { FittedFigure } from '../gen/c2/v1alpha/entity_pb'
 import { Prop, Section } from './Inspector'
 import './PerformanceSection.css'
 
@@ -16,26 +17,95 @@ function per(rangePerUnitM: number, unit: string): string {
   return unit === 'Wh' ? `${Math.round(rangePerUnitM)} km/kWh` : `${(rangePerUnitM / 1000).toFixed(1)} km/kg`
 }
 
+/** What an operator calls each figure a fit moves. */
+const FIGURE_NAME: Record<string, string> = {
+  'nav.performance_factor': 'Factor',
+  'aero.cd0': 'Drag',
+  'aero.k': 'Induced',
+  'engine.flow_scale': 'Fuel map',
+  'rotor.flat_plate_m2': 'Drag',
+  'rotor.body_cda_m2': 'Drag',
+  'rotor.induced_factor': 'Induced',
+  'rotor.figure_of_merit': 'Merit',
+}
+
+/** A fitted figure as an operator reads it: "Factor 1.06", "Drag +15%". */
+function figureText(f: FittedFigure): string {
+  if (f.key === 'nav.performance_factor') return `Factor ${f.value.toFixed(2)}`
+  const name = FIGURE_NAME[f.key] ?? f.key.split('.').pop() ?? f.key
+  return `${name} ${f.value >= f.was ? '+' : '−'}${Math.abs((f.value / f.was - 1) * 100).toFixed(0)}%`
+}
+
+/** The figures a fit moves, the largest move first; those it left where they were are not named. */
+const moved = (figures: FittedFigure[]) =>
+  figures
+    .filter((f) => Math.abs(f.value - f.was) > 1e-9 * Math.max(1, Math.abs(f.was)))
+    .sort((a, b) => Math.abs(b.value / b.was - 1) - Math.abs(a.value / a.was - 1))
+
+/** Every change, for a tooltip. */
+const changes = (figures: FittedFigure[]) => moved(figures).map(figureText).join(', ') || 'No change'
+
+/** The largest change, for one line beside Accept and Keep: "Drag +40%". The rest are on hover. */
+function change(figures: FittedFigure[]): string {
+  const m = moved(figures)
+  return m.length ? figureText(m[0]) : 'No change'
+}
+
 /**
  * The asset's performance model (ROUTE_PLANNING_PLAN step 2.1), folded: where its figures come from, and what the
- * model gives where it is now. Placeholders are guesses, so the source says how many are left.
+ * model gives where it is now. Placeholders are guesses, so the source says how many are left. Refitted from its
+ * flights (step 2.3), it says what the fit changed, how this flight agrees with it, and asks before a fit that moves
+ * a figure by more than 30%.
  */
-export default function PerformanceSection({ perf }: { perf: Performance }) {
+export default function PerformanceSection({ perf, onDecide }: { perf: Performance; onDecide: (proposalId: string, accept: boolean) => void }) {
   const [at, setAt] = useState<number | null>(null)
   const rows = perf.rangeByAltitude
   const best = rows.find((r) => r.altM === perf.bestAltM) ?? null
   const shown = at != null ? rows[at] : best
-  const guesses = perf.placeholders > 0 && perf.source !== 'Placeholder' ? ` · ${perf.placeholders} of ${perf.figures} placeholders` : ''
+  // Fitted, the line is long enough: how many are still guesses is on hover.
+  const guesses = perf.placeholders > 0 && perf.source !== 'Placeholder' && perf.flights === 0 ? ` · ${perf.placeholders} of ${perf.figures} placeholders` : ''
   const missing = perf.missing.length > 0 ? `Left out of its file, so placeholders: ${perf.missing.join(', ')}` : undefined
+  const fitted = perf.fitted.length > 0 ? `Fitted: ${changes(perf.fitted)} against its vehicle's` : undefined
+  const about = [fitted, perf.fitNote, missing ?? `${perf.name}: ${perf.figures} figures, ${perf.placeholders} placeholders`].filter(Boolean).join('\n')
+  const pending = perf.pendingFit
+  // This flight against the model: how much more (or less) it used than the model says along its track.
+  const off = perf.flightPredicted > 0 && perf.flightSeconds >= 120 ? perf.flightUsed / perf.flightPredicted - 1 : null
   return (
     <Section title="Performance" closed>
       <Prop label="Model" tone={perf.source === 'Placeholder' ? 'quiet' : undefined}>
-        <span className="prop-text" title={missing ?? `${perf.name}: ${perf.figures} figures, ${perf.placeholders} placeholders`}>
+        <span className="prop-text" title={about}>
           {perf.source}
           {guesses}
           {perf.missing.length > 0 && ` · ${perf.missing.length} missing`}
         </span>
       </Prop>
+      {pending && (
+        <Prop label="Refit" tone="warn">
+          <span
+            className="perf-fit__what"
+            title={`${changes(pending.figures)}. From ${pending.flights} flight${pending.flights === 1 ? '' : 's'}: off by ${(pending.rmsAfter * 100).toFixed(1)}% on held-out legs, against ${(pending.rmsBefore * 100).toFixed(1)}% now. Moves a figure by more than 30%, so it waits.`}
+          >
+            {change(pending.figures)}
+          </span>{' '}
+          <button className="prop-link" title="Plan with the refitted model" onClick={() => onDecide(pending.id, true)}>
+            Accept
+          </button>{' '}
+          <button className="prop-link" title="Keep the model in use" onClick={() => onDecide(pending.id, false)}>
+            Keep
+          </button>
+        </Prop>
+      )}
+      {off !== null && (
+        <Prop label="This flight" tone={Math.abs(off) < 0.05 ? 'quiet' : 'warn'}>
+          <span
+            className="prop-text"
+            title={`Used ${(perf.flightUsed * 100).toFixed(1)}% of its ${perf.unit === 'Wh' ? 'charge' : 'fuel'} in ${Math.round(perf.flightSeconds / 60)} min; the model says ${(perf.flightPredicted * 100).toFixed(1)}% along the same track`}
+          >
+            {off >= 0 ? '+' : '−'}
+            {Math.abs(off * 100).toFixed(1)}% <span className="prop-dim">on the model</span>
+          </span>
+        </Prop>
+      )}
       {/* Its model goes no higher: the figures below are its ceiling's. */}
       {perf.altM > perf.ceilingM + 0.5 && (
         <Prop label="Ceiling" tone="warn">

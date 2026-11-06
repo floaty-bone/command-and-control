@@ -534,7 +534,40 @@ message Query {
     RouteSettingsQuery route_settings = 6;
     // An asset's performance model (ROUTE_PLANNING_PLAN step 2.1), answered with QueryReply's `performance`.
     PerformanceQuery performance = 7;
+    // A vehicle's burn as a table (ROUTE_PLANNING_PLAN step 2.3), for the simulator to burn by the same model as the
+    // node; answered with QueryReply's `burn_table`.
+    BurnTableQuery burn_table = 8;
   }
+}
+
+message BurnTableQuery {
+  // The vehicle's id: "delta-vtol".
+  string vehicle = 1;
+  // An airframe that burns differently from its type: its model's performance factor (its fuel flow or power over
+  // the type's). Zero is the vehicle file's own.
+  double performance_factor = 2;
+}
+
+// What a vehicle uses, as a share of its usable fuel or charge an hour, at every point of six axes: fuel or charge
+// left (share), stores carried, the day's temperature off the standard (K), altitude (m MSL), true airspeed (m/s; a
+// jet's starts with 0, its hover, then its minimum) and climb (m/s). Read multilinearly, each axis held to its
+// ends; between a jet's hover and its minimum it is held to `held_min_mps`. The vehicle's own model, never a fit.
+message BurnTable {
+  string vehicle = 1;
+  // The model's hash, hex: a changed vehicle file makes a new table.
+  string hash = 2;
+  // "kg" or "Wh", and how much is usable full.
+  string unit = 3;
+  double usable = 4;
+  repeated double shares = 5;
+  repeated double stores = 6;
+  repeated double temp_devs_k = 7;
+  repeated double alts_m = 8;
+  repeated double airspeeds_mps = 9;
+  repeated double vs_mps = 10;
+  double held_min_mps = 11;
+  // Share of usable an hour, the last axis (climb) fastest.
+  repeated float rates = 12;
 }
 
 message RouteSettingsQuery {}
@@ -579,6 +612,16 @@ message Performance {
   // ceiling every 250 m (ROUTE_PLANNING_PLAN step 2.2): the section's chart. `best_alt_m` is where it goes furthest.
   repeated RangeAtAltitude range_by_altitude = 20;
   double best_alt_m = 21;
+  // Refitted from its flights (ROUTE_PLANNING_PLAN step 2.3): how many, a fit waiting for an operator, the last
+  // refit's line, and the flight now as reported against the model.
+  uint32 flights = 22;
+  FitProposal pending_fit = 23;
+  string fit_note = 24;
+  double flight_used = 25;
+  double flight_predicted = 26;
+  double flight_seconds = 27;
+  // The fitted figures in use, against the vehicle's own.
+  repeated FittedFigure fitted = 28;
 }
 
 message RangeAtAltitude {
@@ -691,6 +734,7 @@ message QueryReply {
   repeated TerrainSample terrain = 4;
   RouteSettings route_settings = 5;
   Performance performance = 6;
+  BurnTable burn_table = 7;
 }
 
 message Candidate {

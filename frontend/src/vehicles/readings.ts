@@ -56,14 +56,14 @@ export const groundAttitude = (m: Motion, g: Gauges): Attitude => ({ roll: g.dri
 
 /**
  * A small turbojet and its fuel: N1 and EGT are the two an operator watches; oil, vibration, fuel and the
- * generator's electrical bus are the rest.
+ * generator's electrical bus are the rest. `flowKgH` is what it burns, when its model says.
  */
-export function turbojet(g: Gauges, load: number, level: number, fuelCapacityKg: number): Reading[] {
+export function turbojet(g: Gauges, load: number, level: number, fuelCapacityKg: number, flowKgH?: number): Reading[] {
   const r = g.reading
   return [
     r('Engine', 'engine.n1', 'N1', 22 + 70 * load + g.drift(0.6, 3), '%', 0, 110, { cautionAbove: 100, warningAbove: 104, primary: true }),
     r('Engine', 'engine.egt', 'EGT', 420 + 330 * load + g.drift(6, 4), '°C', 0, 900, { cautionAbove: 800, warningAbove: 850, primary: true }),
-    r('Engine', 'engine.ff', 'Fuel flow', 20 + 140 * load + g.drift(2, 6), 'kg/h', 0, 250),
+    r('Engine', 'engine.ff', 'Fuel flow', flowKgH ?? 20 + 140 * load + g.drift(2, 6), 'kg/h', 0, 250),
     r('Engine', 'engine.oil-p', 'Oil press', 30 + 40 * load + g.drift(1, 7), 'psi', 0, 100, { cautionBelow: 25, warningBelow: 15 }),
     r('Engine', 'engine.oil-t', 'Oil temp', 70 + 40 * load + g.drift(1.5, 8), '°C', 0, 160, { cautionAbove: 120, warningAbove: 140 }),
     r('Engine', 'engine.vib', 'Vibration', 0.6 + 0.5 * load + g.drift(0.15, 9), 'ips', 0, 5, { cautionAbove: 2.5, warningAbove: 4 }),
@@ -138,8 +138,11 @@ export const datalink = (g: Gauges): Reading[] => [
   g.reading('Datalink', 'link.latency', 'Latency', 45 + Math.abs(g.drift(15, 18)), 'ms', 0, 500, { cautionAbove: 250, warningAbove: 400 }),
 ]
 
+/** The day's temperature off the standard where it is, K: what its OAT reads, and what it burns in. */
+export const oatDeviation = (g: Gauges) => g.drift(1, 19)
+
 /** The air it flies in: the standard atmosphere's lapse rate, give or take the day, and the wind. */
 export const airData = (g: Gauges, altM: number): Reading[] => [
-  g.reading('Air data', 'air.oat', 'OAT', 15 - 6.5 * (altM / 1000) + g.drift(1, 19), '°C', -60, 50, { cautionBelow: -40 }),
+  g.reading('Air data', 'air.oat', 'OAT', 15 - 6.5 * (altM / 1000) + oatDeviation(g), '°C', -60, 50, { cautionBelow: -40 }),
   g.reading('Air data', 'air.wind', 'Wind', 12 + g.drift(3, 20), 'kn', 0, 60, { cautionAbove: 35 }),
 ]

@@ -97,7 +97,7 @@ turbulence = "moderate"        # none, light, moderate, severe
 flight_time_min = 150.0
 
 [nav]
-performance_factor = 1.0       # x fuel flow; refitted from flights in step 2.3
+performance_factor = 1.0       # x fuel flow; each airframe's is refitted from its flights (step 2.3, fit-<asset>)
 gnss_h_m = 5.0                 # 95%
 gnss_v_m = 8.0
 baro_m = 15.0                  # after QNH

@@ -1,3 +1,16 @@
+/* A refit waiting for an operator: what it changes on one line, cut short before Accept and Keep are. */
+.perf-fit__what {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perf-fit__what + .prop-link,
+.perf-fit__what ~ .prop-link {
+  flex: none;
+}
+
 /* The Performance section's chart: specific range against altitude, one quiet line under its row. */
 .perf-chart {
   align-items: start;

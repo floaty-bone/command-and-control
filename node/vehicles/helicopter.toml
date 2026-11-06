@@ -3,8 +3,8 @@
 # and fuselage parasite power; the pack by a one-RC Thevenin model.
 #
 # Every figure is a placeholder until it is measured. They are sized to agree with each other: hover about 2.3 kW
-# and least power about 1.3 kW near 16 m/s at 25 kg, sea level. The simulator's 70 kt for 130 min is demo-scale and
-# does not agree (the model gives about 75 min at 36 m/s); step 2.3 makes the simulator burn by this model.
+# and least power about 1.3 kW near 16 m/s at 25 kg, sea level: about 75 min at 36 m/s. The simulator burns by this
+# model (step 2.3), each airframe with its own performance factor, which its node refits from its flights.
 # A field left out of this file falls back to the built-in placeholder, and the inspector says which.
 
 vehicle = "helicopter"

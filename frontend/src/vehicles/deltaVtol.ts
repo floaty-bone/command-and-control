@@ -1,3 +1,5 @@
+import { drainRate } from '../data/assets'
+import { burnTableOf } from './burn'
 import { airData, datalink, gauges, navigation, turbojet, wingAttitude } from './readings'
 import type { VehicleType } from './types'
 
@@ -25,9 +27,13 @@ export const DELTA_VTOL: VehicleType = {
   engage: 'sorties',
   telemetry: (asset, motion, time) => {
     const g = gauges(asset, time)
+    // Its tank and its burn as its model gives them, once its node has sent it (ROUTE_PLANNING_PLAN step 2.3).
+    const table = burnTableOf(asset.id)
+    const capacity = table?.usable ?? 40
+    const flow = table ? (drainRate(asset, motion.verticalSpeed, time) / 100) * 3600 * capacity : undefined
     return {
       attitude: wingAttitude(asset, motion, g),
-      readings: [...turbojet(g, motion.load, asset.battery, 180), ...navigation(g), ...datalink(g), ...airData(g, asset.alt)],
+      readings: [...turbojet(g, motion.load, asset.battery, capacity, flow), ...navigation(g), ...datalink(g), ...airData(g, asset.alt)],
     }
   },
 }

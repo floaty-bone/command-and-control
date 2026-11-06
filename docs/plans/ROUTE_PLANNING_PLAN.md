@@ -599,6 +599,77 @@ model's hash:
 - **Rust tests:** flights synthesised from known coefficients are refitted to within 5%.
 - **`sim`:** the fuel the simulator reports matches `perf::leg` along the flown track.
 
+**Done (2026-11-06).** Settled while building it:
+- **One burn for both sides.** `c2-route`'s `perf::burn::share_rate` is the share of usable fuel or charge a second
+  at any point an asset reports (height, the day's temperature off the standard, airspeed, climb, what it has left,
+  what it carries), from `Model::point`. A pack's share follows its current, not its power, so a cold or nearly
+  empty pack runs down faster. A point the model doesn't fly is worked out at the nearest one it does: above the
+  ceiling at the ceiling, a jet slower than its minimum at its minimum, airspeed and climb within limits, and past
+  thrust or power at full. It agrees with `perf::leg` within 3% (a test).
+- **The simulator burns by it** through `BurnTable`, which the node serves (`Query.burn_table`): the share an hour on
+  six axes (fuel or charge, stores, temperature, altitude, airspeed, climb), read multilinearly the same way in Rust
+  and TypeScript (`vehicles/burn.ts`). A pack's temperature axis is every 5 K, because its capacity and resistance
+  bend at 0 °C and −10 °C. Read between its points, the table is within 3% of the model. The simulator asks for each
+  airframe's own table at start, its type's model with that airframe's performance factor: ALPHA-1 1.05, BRAVO-2 0.97,
+  GOLF-7 1.04, HOTEL-8 1.03 (`C2_SIM_AIRFRAMES` sets others). Until a table comes, the old flat rate stands.
+  - The factor multiplies power, not the share burnt. A pack's current grows faster than its power, so the two
+    differ by about half a per cent at 1.08 and 2.5% at 1.6.
+  - The delta wing's fuel-flow gauge and tank are now the model's (40.5 kg, not 180).
+  - `runtimeS` and `movingRuntimeS` come from the burn, and the browser reads `runtimeS` off the wire.
+  - Endurance follows the models, not the demo's minutes: the helicopter now lasts about 75 min at its 70 kt, not
+    130.
+- **The log.** The asset's home node logs each report its workload publishes for an asset with a model (not while
+  it is turned round) to `flights/<node>/<asset>/current.csv` beside its database. A restart carries the flight on.
+  - A rise of more than one point in the share is a refuel and ends the flight. It is kept as `<n>-<ms>.csv`, the
+    last 20, if it lasted 3 min and used 1%.
+  - Airspeed is the reported speed until a vehicle reports its true airspeed; the climb is the attitude's vertical
+    speed; the temperature is `air.oat`.
+  - No throttle is logged: no vehicle reports one, and the fit doesn't need it.
+- **The refit** (`perf::fit`). Each flight is cut into segments of 60 s or more, unbroken by silences over 5 s.
+  - The observation is the share reported used over a segment; the prediction is the burn along the same reports,
+    by trapezoids.
+  - Levenberg–Marquardt in the logarithm of each figure, the noise 2% of the use plus 0.05 points, and a prior of
+    30% towards the figures in use, so a term the flights don't exercise stays where it was.
+  - Under 5 flights it fits `nav.performance_factor`. From 5 the jet fits `aero.cd0`, `aero.k` and
+    `engine.flow_scale` (the factor folded into the scale), and a rotorcraft its parasite drag area, its induced
+    factor (figure of merit for the quadcopter) and the factor. Hovers are what separate the jet's map from its
+    polar.
+  - One segment in four is held out. A fit worse there than the model in use by more than 0.1% (relative RMS) is
+    not taken, and nor is one with fewer than 8 segments.
+- **The result is the asset's `fit-<id>` entity** (`TEMPLATE_FIT`, `PerformanceFit`), owned by `<node>/fits` and
+  restored from the database like any other: the fitted figures with what they replace, the note, and the flight now
+  against the model, every 30 s.
+  - Every node plans with it (`fits::model_for`); the Performance section's source then reads `Fitted · n flights`.
+  - A fit moving any figure by more than 30% waits as `pending`. An operator's Accept or Keep is the override
+    `performance_fit.decision` = `accept:<id>` or `keep:<id>`, and the asset's node acts on it within 5 s. An answer
+    to an older proposal does nothing.
+- **The operator sees** two rows in the Performance section, under Model:
+  - **Refit**, in the caution colour while a large fit waits: its largest change on one line (`Factor 1.60`,
+    `Drag +40%`), then `Accept` and `Keep` as inline links. Hovering gives every change and the held-out errors.
+    Fitted, the Model line drops its placeholder count to hover, so it fits the panel's default width.
+  - **This flight**: how much more or less it used than the model says along its track (`+0.4% on the model`),
+    quiet within 5% and in the caution colour past it.
+  - Hovering over Model gives what was fitted and the last refit's line.
+- **Checks:**
+  - `c2-route` 45: the burn against a leg, the table against the model, the envelope; one flight finds its factor;
+    five flights fit the jet's polar and map, the helicopter and the quadcopter to within 5%; a large fit; a fit worse
+    on held-out legs kept back; too little flown; silences.
+  - `c2-node` 207: a refuel ends a flight and it survives a restart; a large fit waits and is decided; a fitted
+    airframe is planned with its fit; the burn table.
+  - `check:schema`: the fit, the proposal and the burn table on the wire.
+  - **`npm run sim:fit`** (a mesh of its own, ports 7220-7221). It sends a second's report every 50 ms, so a
+    12-minute flight takes 40 s.
+    - HOTEL-8, burning as its type, reports 0.997 of what the model gives along its track.
+    - BRAVO-2 at 1.08 is refitted to 1.077 and reads `Fitted · 1 flight` on the operator's node. Its next flight
+      agrees with the refitted model to 1.0003.
+    - GOLF-7 at 1.6 waits, is accepted from the operator's node, and is taken at 1.596.
+  - A test mesh in headless Chrome: the inspector's rows.
+- **Open:**
+  - **The search's tables.** A fitted airframe's tables (step 2.2) aren't built yet. Part 4 builds them per airframe
+    by the fitted model's hash, as `Tables::load_or_build` already keys them.
+  - **Whole-percent reports.** A real vehicle reporting its charge in whole percent needs longer segments than
+    60 s: a minute's use is a fraction of a point. The noise floor, 0.05 points, assumes the simulator's precision.
+
 ### Part 3 — The constraints
 
 #### Step 3.1 — The mesh and the compiled volumes

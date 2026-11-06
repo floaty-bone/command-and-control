@@ -268,6 +268,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.RoutePreset route_preset = 41;
    */
   routePreset?: RoutePreset | undefined;
+
+  /**
+   * What a TEMPLATE_FIT entity is: an asset's model refitted from its flights (ROUTE_PLANNING_PLAN step 2.3).
+   *
+   * @generated from field: c2.v1alpha.PerformanceFit performance_fit = 42;
+   */
+  performanceFit?: PerformanceFit | undefined;
 };
 
 /**
@@ -275,6 +282,157 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * An asset's performance model as its home node has refitted it from the flights it logged: the figures it fitted
+ * and what they replace, a large change waiting for an operator, and how well the model agrees with this flight.
+ * Entity `fit-<asset id>`, published by the asset's node; every node plans with it.
+ *
+ * @generated from message c2.v1alpha.PerformanceFit
+ */
+export declare type PerformanceFit = Message<"c2.v1alpha.PerformanceFit"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * @generated from field: string vehicle = 2;
+   */
+  vehicle: string;
+
+  /**
+   * Flights fitted on, in all.
+   *
+   * @generated from field: uint32 flights = 3;
+   */
+  flights: number;
+
+  /**
+   * The figures in use that were fitted.
+   *
+   * @generated from field: repeated c2.v1alpha.FittedFigure figures = 4;
+   */
+  figures: FittedFigure[];
+
+  /**
+   * A fit that moves a figure by more than 30%, waiting for an operator's Accept or Keep.
+   *
+   * @generated from field: c2.v1alpha.FitProposal pending = 5;
+   */
+  pending?: FitProposal | undefined;
+
+  /**
+   * What the last refit came to, in a line: "Factor 1.06 from 3 flights", "No better on held-out legs: kept".
+   *
+   * @generated from field: string note = 6;
+   */
+  note: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp fitted_time = 7;
+   */
+  fittedTime?: Timestamp | undefined;
+
+  /**
+   * The flight now: the share of its fuel or charge it reported using, the share the model in use predicts along
+   * its track, and over how many seconds (silences left out).
+   *
+   * @generated from field: double flight_used = 8;
+   */
+  flightUsed: number;
+
+  /**
+   * @generated from field: double flight_predicted = 9;
+   */
+  flightPredicted: number;
+
+  /**
+   * @generated from field: double flight_seconds = 10;
+   */
+  flightSeconds: number;
+
+  /**
+   * An operator's answer to `pending`, as an override: "accept:<id>" or "keep:<id>".
+   *
+   * @generated from field: string decision = 11;
+   */
+  decision: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.PerformanceFit.
+ * Use `create(PerformanceFitSchema)` to create a new message.
+ */
+export declare const PerformanceFitSchema: GenMessage<PerformanceFit>;
+
+/**
+ * @generated from message c2.v1alpha.FittedFigure
+ */
+export declare type FittedFigure = Message<"c2.v1alpha.FittedFigure"> & {
+  /**
+   * "nav.performance_factor", "aero.cd0".
+   *
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * @generated from field: double value = 2;
+   */
+  value: number;
+
+  /**
+   * What it was before: in a proposal, the figure in use; in use, the vehicle's own.
+   *
+   * @generated from field: double was = 3;
+   */
+  was: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.FittedFigure.
+ * Use `create(FittedFigureSchema)` to create a new message.
+ */
+export declare const FittedFigureSchema: GenMessage<FittedFigure>;
+
+/**
+ * @generated from message c2.v1alpha.FitProposal
+ */
+export declare type FitProposal = Message<"c2.v1alpha.FitProposal"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.FittedFigure figures = 2;
+   */
+  figures: FittedFigure[];
+
+  /**
+   * @generated from field: uint32 flights = 3;
+   */
+  flights: number;
+
+  /**
+   * Relative RMS error on the held-out legs: the model in use, and the fit.
+   *
+   * @generated from field: double rms_before = 4;
+   */
+  rmsBefore: number;
+
+  /**
+   * @generated from field: double rms_after = 5;
+   */
+  rmsAfter: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.FitProposal.
+ * Use `create(FitProposalSchema)` to create a new message.
+ */
+export declare const FitProposalSchema: GenMessage<FitProposal>;
 
 /**
  * A saved route preset: a built-in preset with settings changed. Collaborative like a zone (zone.proto's PresetDoc).
@@ -2073,6 +2231,13 @@ export enum Template {
    * @generated from enum value: TEMPLATE_PRESET = 11;
    */
   PRESET = 11,
+
+  /**
+   * An asset's performance model refitted from its flights, by its home node, for every node to plan with.
+   *
+   * @generated from enum value: TEMPLATE_FIT = 12;
+   */
+  FIT = 12,
 }
 
 /**

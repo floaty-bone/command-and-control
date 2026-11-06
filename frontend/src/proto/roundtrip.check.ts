@@ -15,7 +15,7 @@ import { AlertSchema } from '../gen/c2/v1alpha/alert_pb'
 import { ClientMessageSchema, QueryReplySchema, RouteSettingsSchema } from '../gen/c2/v1alpha/api_pb'
 import * as C from './convert'
 import { assignTask, BASE, initialWorld, stepWorld, stopTask, type World } from '../data/tasks'
-import { movingRuntimeS } from '../data/assets'
+import { movingRuntimeS, runtimeS } from '../data/assets'
 import { vehicleOf } from '../vehicles'
 import { INITIAL_ZONES } from '../data/zones'
 import { classify } from '../data/tracks'
@@ -78,6 +78,7 @@ function check(w: World) {
     ...a,
     home: a.home ?? BASE,
     movingRuntimeS: a.movingRuntimeS ?? movingRuntimeS(a),
+    runtimeS: a.runtimeS ?? runtimeS(a),
     ...(a.source ? {} : { weatherLimits: { windMs: vehicleOf(a).weather.windMs, gustMs: vehicleOf(a).weather.gustMs } }),
   }))
   round('asset', said, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
@@ -286,10 +287,26 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   const t = C.routeTableFromProto(fromBinary(RouteSettingsSchema, toBinary(RouteSettingsSchema, table)))
   if (t.settings[0].numbers.contested !== 60 || t.settings[0].unit !== 'm AGL' || t.presets[0].name !== 'Range') throw new Error(`route table: ${JSON.stringify(t)}`)
   // The Performance section (step 2.1), as the node answers it.
-  const perf = { vehicle: 'delta-vtol', name: 'Delta wing', source: 'Fitted · 14 flights', figures: 97, placeholders: 80, missing: ['aero.k'], massKg: 85.5, maxTakeoffKg: 106, left: 20, unit: 'kg', hoverPerMin: 1.4, hoverRefused: '', cruiseMps: 56.6, turnRadiusM: 188.5, maxBankDeg: 60, bestRangeMps: 63.8, rangePerUnitM: 9860, altM: 5800, ceilingM: 6000, bestAltM: 6000 }
+  // Refitted (step 2.3): its flights, the note, this flight against the model.
+  const perf = { vehicle: 'delta-vtol', name: 'Delta wing', source: 'Fitted · 14 flights', figures: 97, placeholders: 80, missing: ['aero.k'], massKg: 85.5, maxTakeoffKg: 106, left: 20, unit: 'kg', hoverPerMin: 1.4, hoverRefused: '', cruiseMps: 56.6, turnRadiusM: 188.5, maxBankDeg: 60, bestRangeMps: 63.8, rangePerUnitM: 9860, altM: 5800, ceilingM: 6000, bestAltM: 6000, flights: 14, fitNote: 'Factor 1.050 from 14 flights', flightUsed: 0.12, flightPredicted: 0.115, flightSeconds: 1800 }
   const reply = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { performance: perf })))
-  const { $typeName: _, rangeByAltitude: noRows, ...p } = reply.performance!
+  const { $typeName: _, rangeByAltitude: noRows, fitted: noFigures, pendingFit: noProposal, ...p } = reply.performance!
   same(perf, p, 'performance')
+  if (noFigures.length || noProposal) throw new Error('a fit from nowhere')
+  // A fit waiting for an operator, and the figures in use, every one back.
+  const proposal = { id: '42', figures: [{ key: 'nav.performance_factor', value: 1.45, was: 1 }], flights: 3, rmsBefore: 0.3, rmsAfter: 0.01 }
+  const fitted = [{ key: 'aero.cd0', value: 0.025, was: 0.022 }]
+  const asked = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { performance: { ...perf, pendingFit: proposal, fitted } })))
+  const { $typeName: _p, figures: pf, ...pp } = asked.performance!.pendingFit!
+  same({ ...proposal, figures: undefined }, { ...pp, figures: undefined }, 'pending fit')
+  same(proposal.figures, pf.map(({ $typeName: _f, ...f }) => f), 'pending figures')
+  same(fitted, asked.performance!.fitted.map(({ $typeName: _f, ...f }) => f), 'fitted figures')
+  // The fit's entity, and the operator's answer as an override's value.
+  const fit = fromBinary(EntitySchema, toBinary(EntitySchema, create(EntitySchema, { entityId: 'fit-a1', performanceFit: { assetId: 'a1', flights: 3, pending: proposal, decision: 'accept:42' } })))
+  if (fit.performanceFit?.pending?.id !== '42' || fit.performanceFit.decision !== 'accept:42') throw new Error(`fit entity: ${JSON.stringify(fit.performanceFit)}`)
+  // A vehicle's burn table, its rates as floats.
+  const burn = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { burnTable: { vehicle: 'quadcopter', hash: 'ab', unit: 'Wh', usable: 650, shares: [0, 1], stores: [0], tempDevsK: [0], altsM: [0], airspeedsMps: [0], vsMps: [0], rates: [0.5, 0.75] } })))
+  if (burn.burnTable?.rates.join() !== '0.5,0.75' || burn.burnTable.usable !== 650) throw new Error(`burn table: ${JSON.stringify(burn.burnTable)}`)
   // Its chart (step 2.2): range against altitude, every row back.
   const rows = [{ altM: 0, rangePerUnitM: 9860, airspeedMps: 63.8 }, { altM: 6000, rangePerUnitM: 18200, airspeedMps: 76 }]
   const charted = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { performance: { ...perf, rangeByAltitude: rows } })))

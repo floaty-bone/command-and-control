@@ -258,6 +258,12 @@ async fn main() -> std::io::Result<()> {
             }
         });
     }
+    // Each of its assets' flights, logged beside the database and refitted after each (ROUTE_PLANNING_PLAN step 2.3).
+    if args.db.to_str() != Some(":memory:") {
+        let dir = args.db.parent().map_or_else(|| "flights".into(), |p| p.join("flights")).join(&node.node_id);
+        node.state.lock().await.fits.dir = Some(dir);
+    }
+    tokio::spawn(c2_node::fits::run(node.clone()));
     if let Some(dir) = &args.history {
         if identity.role() == "gateway" {
             c2_node::history::spawn(node.clone(), dir.join(&node.node_id))

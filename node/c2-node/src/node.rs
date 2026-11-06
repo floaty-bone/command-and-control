@@ -177,6 +177,8 @@ pub struct State {
     /// Each vehicle's performance tables (ROUTE_PLANNING_PLAN step 2.2), worked out off the async runtime at start
     /// and kept on disk by the model's hash; empty until they are.
     pub tables: std::collections::BTreeMap<String, std::sync::Arc<c2_route::perf::tables::Tables>>,
+    /// Each of this node's assets' flight now, logged for the refit (ROUTE_PLANNING_PLAN step 2.3).
+    pub fits: crate::fits::Logs,
     /// What this node needs to know about; `None` for everything.
     pub scope: Option<Scope>,
     /// For each record held for another node, by (kind, id): the sealed message its owner sent
@@ -341,6 +343,7 @@ impl Node {
             presets: Presets::restore(kept.presets),
             vehicles: c2_route::perf::Library::builtin(),
             tables: Default::default(),
+            fits: Default::default(),
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
@@ -588,8 +591,21 @@ impl Node {
             Some(Body::Performance(p)) => {
                 let st = self.state.lock().await;
                 let e = st.store.get(&p.asset_id).ok_or("No such asset")?;
-                let performance = crate::perf::performance(&st.vehicles, &e)?;
+                let fit = crate::fits::of(&st.store, &p.asset_id);
+                let performance = crate::perf::performance(&st.vehicles, fit.as_ref(), &e)?;
                 return Ok(QueryReply { performance: Some(performance), ..Default::default() });
+            }
+            Some(Body::BurnTable(b)) => {
+                let m = self.state.lock().await.vehicles.get(&b.vehicle).cloned().ok_or("No model for that vehicle")?;
+                let m = match b.performance_factor {
+                    f if f > 0.0 => {
+                        let factor = [(c2_route::perf::fit::FACTOR.to_string(), f)].into();
+                        c2_route::perf::fit::with_values(&m, &factor, 0)?
+                    }
+                    _ => m,
+                };
+                let table = tokio::task::spawn_blocking(move || crate::perf::burn_table(&m)).await.map_err(|e| e.to_string())?;
+                return Ok(QueryReply { burn_table: Some(table), ..Default::default() });
             }
             None => return Err("empty query".into()),
         };
@@ -2410,6 +2426,10 @@ impl State {
                     .publish(owner, entity, now)
                     .map_err(|e| e.to_string())?;
                 self.share_entity(owner, &change);
+                // An asset whose home this is: its report goes in its flight's log, for the refit.
+                if template == Some(Template::Asset) && role == ClientRole::Workload {
+                    self.fits.observe(&self.vehicles, &change.entity);
+                }
                 let mut events = vec![Event::Entity(change)];
                 // Heard from: the orders that were waiting for it reach it now.
                 let stamp = self.node_stamp();

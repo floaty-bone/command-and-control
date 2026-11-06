@@ -39,6 +39,7 @@ import {
   trackToEntity,
 } from '../src/proto/convert'
 import { simulateTelemetry, type Previous } from '../src/vehicles'
+import { airframeOf, burnTableOf, setAirframe, setBurnTable } from '../src/vehicles/burn'
 import { HOME, INITIAL_ASSETS } from '../src/vehicles/fleet'
 
 /**
@@ -242,10 +243,51 @@ client.onStatus = (up) => {
   sentAlerts.clear()
 }
 
+// --- What each vehicle burns ---------------------------------------------------------------------
+
+/**
+ * How each airframe burns against its type's model, as its performance factor (ROUTE_PLANNING_PLAN step 2.3): no two
+ * are alike, and finding out by how much is what its node's refit is for. `C2_SIM_AIRFRAMES` ("a1=1.4,h7=1") sets any.
+ */
+const AIRFRAMES: Record<string, number> = {
+  a1: 1.05,
+  a2: 0.97,
+  h7: 1.04,
+  q8: 1.03,
+  ...Object.fromEntries(
+    (process.env.C2_SIM_AIRFRAMES ?? '')
+      .split(',')
+      .filter(Boolean)
+      .map((kv) => kv.split('='))
+      .map(([id, f]) => [id, Number(f)]),
+  ),
+}
+for (const [id, f] of Object.entries(AIRFRAMES)) if (Number.isFinite(f) && f > 0) setAirframe(id, f)
+
+/** Each airframe's burn, from the node's model of its type with its own factor; asked again until every one has come. */
+async function loadBurnTables() {
+  const missing: string[] = []
+  for (const a of INITIAL_ASSETS.filter((a) => a.type && a.type !== 'ground-robot' && !burnTableOf(a.id))) {
+    try {
+      const r = await client.query({ body: { case: 'burnTable', value: { vehicle: a.type, performanceFactor: airframeOf(a.id) } } })
+      if (!r.burnTable) throw new Error('no table')
+      setBurnTable(a.id, r.burnTable)
+      console.log(`sim: ${a.callsign} burns by its node's ${a.type} model, factor ${airframeOf(a.id)}`)
+    } catch (e) {
+      missing.push(`${a.callsign} (${e instanceof Error ? e.message : e})`)
+    }
+  }
+  if (missing.length) {
+    console.warn(`sim: no burn table yet for ${missing.join(', ')}; burning at the flat rate, asking again in 10 s`)
+    setTimeout(() => void loadBurnTables(), 10_000)
+  }
+}
+
 // --- Startup ------------------------------------------------------------------------------------
 
 async function start() {
   await client.connect()
+  await loadBurnTables()
   // Simulation second 0 is now, not when the process started: waiting for the node (a cargo build
   // takes a minute) would otherwise leave the simulation that far behind the node's clock for good,
   // and every track would read as stale.

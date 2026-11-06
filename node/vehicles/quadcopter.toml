@@ -3,8 +3,8 @@
 # pack by the helicopter's Thevenin model.
 #
 # Every figure is a placeholder until it is measured. They are sized to agree with each other: hover about 830 W
-# and least power about 420 W near 14 m/s at 8.5 kg, sea level, on 24-inch rotors. The simulator's 40 kt for
-# 90 min is demo-scale (the model gives about 70 min); step 2.3 makes the simulator burn by this model.
+# and least power about 420 W near 14 m/s at 8.5 kg, sea level, on 24-inch rotors: about 70 min. The simulator burns
+# by this model (step 2.3), each airframe with its own performance factor, which its node refits from its flights.
 # A field left out of this file falls back to the built-in placeholder, and the inspector says which.
 
 vehicle = "quadcopter"

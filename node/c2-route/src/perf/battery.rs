@@ -122,6 +122,23 @@ impl Battery {
         Some(ocv * i)
     }
 
+    /// The share of the usable window `power` (W) at the terminals takes a second, in steady flight: the RC pair
+    /// charged to its steady sag. A demand past what the pack can give is taken at its open-circuit voltage.
+    pub fn share_per_s(&self, s: &State, power: f64, ambient_c: f64) -> f64 {
+        let pack = self.pack_temp(ambient_c);
+        let r1 = self.r1_ohm * self.resistance_factor(pack);
+        let mut at = State { v_rc: 0.0, ..*s };
+        let mut i = power / (self.ocv_cell(s.soc) * self.cells).max(1e-9);
+        for _ in 0..3 {
+            match self.current(&at, power, ambient_c) {
+                Ok((now, _)) => i = now,
+                Err(_) => break,
+            }
+            at.v_rc = i * r1;
+        }
+        i / (3600.0 * self.capacity_at(pack)) / (self.soc_max - self.soc_min).max(1e-9)
+    }
+
     /// Draw `power` (W) at the terminals for `dt` seconds in air at `ambient_c`: the energy taken from the cells,
     /// Wh. Refused at the pack's temperature limits, past its C-rate, below its cut-off under load or at the floor
     /// of its window.

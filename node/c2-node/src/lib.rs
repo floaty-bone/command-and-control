@@ -9,6 +9,7 @@ pub mod capable;
 pub mod cot;
 pub mod crash;
 pub mod db;
+pub mod fits;
 pub mod history;
 pub mod hlc;
 pub mod identity;

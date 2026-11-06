@@ -193,6 +193,12 @@ const OVERRIDABLE: &[(&str, CopyField)] = &[
         let on = from.indicators.as_ref().is_some_and(|i| i.emergency);
         to.indicators.get_or_insert_with(Default::default).emergency = on;
     }),
+    // An operator's Accept or Keep on a fit waiting for one (ROUTE_PLANNING_PLAN step 2.3): the asset's node acts
+    // on it; the rest of the fit stays that node's.
+    ("performance_fit.decision", |to, from| {
+        let d = from.performance_fit.as_ref().map(|f| f.decision.clone()).unwrap_or_default();
+        to.performance_fit.get_or_insert_with(Default::default).decision = d;
+    }),
     // Merge and split: the whole component, so a split's record of what it was split from goes with it.
     ("correlation", |to, from| {
         to.correlation = from.correlation.clone();
