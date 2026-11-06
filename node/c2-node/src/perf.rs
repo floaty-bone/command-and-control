@@ -4,7 +4,7 @@
 
 use c2_route::perf::{Library, Model, summary};
 
-use crate::pb::{Entity, Performance};
+use crate::pb::{Entity, Performance, RangeAtAltitude};
 
 /// Stores it still carries: the payload of a vehicle that has one, counted from its munitions.
 fn stores(e: &Entity) -> u32 {
@@ -47,6 +47,12 @@ pub fn performance(lib: &Library, e: &Entity) -> Result<Performance, String> {
         range_per_unit_m: s.range_per_unit_m,
         alt_m: s.alt_m,
         ceiling_m: s.ceiling_m,
+        range_by_altitude: s
+            .range_by_altitude
+            .iter()
+            .map(|&(alt_m, range_per_unit_m, airspeed_mps)| RangeAtAltitude { alt_m, range_per_unit_m, airspeed_mps })
+            .collect(),
+        best_alt_m: s.best_alt_m,
     })
 }
 
@@ -81,6 +87,9 @@ mod tests {
         assert!((p.left - 20.0).abs() < 1e-9 && (p.mass_kg - 85.5).abs() < 1e-9, "{p:?}");
         assert!(p.hover_per_min > 1.0 && p.hover_refused.is_empty());
         assert_eq!(p.placeholders, p.figures);
+        // Its chart: sea level to its ceiling, the jet going furthest high.
+        assert_eq!(p.range_by_altitude.len(), 25);
+        assert!(p.best_alt_m >= 5000.0, "{}", p.best_alt_m);
         // Delivered, it is 20 kg lighter.
         let light = performance(&lib, &delta(50.0, 0, 500.0)).unwrap();
         assert!((p.mass_kg - light.mass_kg - 20.0).abs() < 1e-9);

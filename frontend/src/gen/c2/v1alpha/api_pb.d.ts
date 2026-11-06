@@ -1841,6 +1841,19 @@ export declare type Performance = Message<"c2.v1alpha.Performance"> & {
    * @generated from field: double ceiling_m = 19;
    */
   ceilingM: number;
+
+  /**
+   * Specific range against altitude at its mass now, in still air in the standard atmosphere, sea level to its
+   * ceiling every 250 m (ROUTE_PLANNING_PLAN step 2.2): the section's chart. `best_alt_m` is where it goes furthest.
+   *
+   * @generated from field: repeated c2.v1alpha.RangeAtAltitude range_by_altitude = 20;
+   */
+  rangeByAltitude: RangeAtAltitude[];
+
+  /**
+   * @generated from field: double best_alt_m = 21;
+   */
+  bestAltM: number;
 };
 
 /**
@@ -1848,6 +1861,34 @@ export declare type Performance = Message<"c2.v1alpha.Performance"> & {
  * Use `create(PerformanceSchema)` to create a new message.
  */
 export declare const PerformanceSchema: GenMessage<Performance>;
+
+/**
+ * @generated from message c2.v1alpha.RangeAtAltitude
+ */
+export declare type RangeAtAltitude = Message<"c2.v1alpha.RangeAtAltitude"> & {
+  /**
+   * @generated from field: double alt_m = 1;
+   */
+  altM: number;
+
+  /**
+   * How far a unit of fuel (kg) or energy (Wh) takes it at its best-range airspeed there, metres.
+   *
+   * @generated from field: double range_per_unit_m = 2;
+   */
+  rangePerUnitM: number;
+
+  /**
+   * @generated from field: double airspeed_mps = 3;
+   */
+  airspeedMps: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.RangeAtAltitude.
+ * Use `create(RangeAtAltitudeSchema)` to create a new message.
+ */
+export declare const RangeAtAltitudeSchema: GenMessage<RangeAtAltitude>;
 
 /**
  * Every setting a route is planned with, and the built-in presets: one table that the operator's screen, the agent

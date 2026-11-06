@@ -174,6 +174,9 @@ pub struct State {
     pub presets: Presets,
     /// Each vehicle's performance model: the vehicles folder's files over the built-in placeholders.
     pub vehicles: c2_route::perf::Library,
+    /// Each vehicle's performance tables (ROUTE_PLANNING_PLAN step 2.2), worked out off the async runtime at start
+    /// and kept on disk by the model's hash; empty until they are.
+    pub tables: std::collections::BTreeMap<String, std::sync::Arc<c2_route::perf::tables::Tables>>,
     /// What this node needs to know about; `None` for everything.
     pub scope: Option<Scope>,
     /// For each record held for another node, by (kind, id): the sealed message its owner sent
@@ -337,6 +340,7 @@ impl Node {
             rules: Rules::restore(kept.rules, &fired),
             presets: Presets::restore(kept.presets),
             vehicles: c2_route::perf::Library::builtin(),
+            tables: Default::default(),
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,

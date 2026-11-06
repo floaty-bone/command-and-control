@@ -241,6 +241,23 @@ async fn main() -> std::io::Result<()> {
         tracing::info!(dir = %dir.display(), vehicles = lib.models.len(), "performance models");
         node.state.lock().await.vehicles = lib;
     }
+    {
+        // The planner's tables for every vehicle, kept beside the database by each model's hash.
+        let lib = node.state.lock().await.vehicles.clone();
+        let dir = args.db.parent().map(|p| p.join("tables"));
+        let node = node.clone();
+        tokio::spawn(async move {
+            for (id, m) in lib.models {
+                let dir = dir.clone();
+                let started = std::time::Instant::now();
+                let Ok(t) = tokio::task::spawn_blocking(move || c2_route::perf::tables::Tables::load_or_build(&m, dir.as_deref())).await else {
+                    continue;
+                };
+                tracing::info!(vehicle = %id, ms = started.elapsed().as_millis() as u64, "performance tables");
+                node.state.lock().await.tables.insert(id, std::sync::Arc::new(t));
+            }
+        });
+    }
     if let Some(dir) = &args.history {
         if identity.role() == "gateway" {
             c2_node::history::spawn(node.clone(), dir.join(&node.node_id))

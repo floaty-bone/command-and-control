@@ -540,6 +540,49 @@ model's hash:
 - a climb's fuel between bands is additive across intermediate bands
 - the lower bound never exceeds a computed route's fuel
 
+**Done (2026-11-06).** Settled while building it:
+- **The module** is `c2-route`'s `perf::tables`. Every figure comes from `Model::point`, so the tables and `leg`
+  agree. `best_speed` is the direct answer: a 1 m/s scan, then a golden-section search round the best. It minimises
+  fuel or energy per metre over the ground, plus the cost index's price on time: (burn + CI/60) / ground speed.
+  `best_range` now calls it.
+- **The axes:** state is fuel or charge share (0, ¼, ½, ¾, full) × stores carried (0 or 1). Mass is what changes
+  for the jet; for a battery it is the charge, which moves the voltage sag. Altitude every 250 m to the ceiling.
+  Headwind −30 to +30 m/s every 5. Cost index 0, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2 and 5. The table is read
+  multilinearly; any corner that can't fly level gives `None`, and the caller asks `best_speed`.
+- **The climb** through each band is flown at the speed that costs least over cruising the same ground, per metre
+  gained. It climbs as steeply as its thrust or power allows (the helicopter on its continuous power, not its 30 s
+  peak), up to its climb limit. **The descent** is flown at the band's best-range speed, as steep as it may: its
+  descent limit, or for the jet what idle allows. Fuel, time and distance between any two heights are differences
+  of sums from sea level, so they add across bands by construction.
+- **The lower bound:**
+  - The least a metre costs at each share with nothing carried: any altitude to the ceiling, any temperature within
+    30 K of standard, and a tailwind of `wind_mps`. `leg` refuses stronger wind, so the bound holds.
+  - It is less a glide's free distance for the height it may lose. For the jet that is its clean best L/D (16 with
+    the tailwind); for a rotorcraft, twice its best W·V/P.
+  - The jet's bound is integrated kilometre by kilometre, at the least cost of any share at or below the one it has
+    left.
+  - Checked against 900 random routes, sawtooth climbs included.
+- **Kept on disk** in `node/tables/<vehicle>-<hash>.tables`, keyed by the hash of every figure. Every number is
+  stored exact. A file is written beside its final name and then renamed, and one cut short is made again. A build
+  takes 0.3–0.8 s here in release, longer on a companion. The node builds the tables at start, off the async
+  runtime, and holds them (`State.tables`) for the search.
+- **Figures, full, still air, ISA:**
+  - Delta wing: 9.86 km/kg at 64 m/s at sea level; best at its 6,000 m ceiling, 18.2 km/kg at 76 m/s. It flies 68
+    m/s into a 10 m/s headwind and 82 m/s at cost index 0.3. A climb to 6,000 m takes 6.7 min, 34 km and 4.6 kg; the
+    idle descent 9.4 min, 39 km and 1.5 kg.
+  - Helicopter: best range 26 m/s at sea level, best altitude its 3,000 m ceiling, barely better.
+  - Quadcopter: 18 m/s; best at sea level.
+- **Found: the cost index on a battery.** The cost index's 0–5 is fuel in kg a minute. On a battery it is read as Wh
+  a minute, where 5 buys almost nothing: the helicopter burns about 35 Wh a minute. Step 4.2 scales it by the
+  vehicle's cruise burn, so one index means the same trade on every vehicle.
+- **The operator sees** two new rows under Best range, from `Performance.range_by_altitude` and `best_alt_m`:
+  - **Best altitude** (`6,000 m 19.1 km/kg`). Its best-range speed is on hover, because speed and range together
+    didn't fit the panel's default width. The Best range row above already gives the speed where the asset flies.
+  - **By altitude**: a 24 px line of km per unit against altitude from sea level to the ceiling, the best altitude
+    a dot and the asset's altitude a hairline. Pointing at it reads that altitude in the row above, which becomes
+    **At**.
+  - Batteries read in km/kWh (`70 km/kWh`), not `0.07 km/Wh`; Best range too.
+
 #### Step 2.3 — Refitted from flights, and the simulator burns by the model
 
 **What the operator sees.**

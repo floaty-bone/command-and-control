@@ -575,6 +575,17 @@ message Performance {
   // worked out at its ceiling.
   double alt_m = 18;
   double ceiling_m = 19;
+  // Specific range against altitude at its mass now, in still air in the standard atmosphere, sea level to its
+  // ceiling every 250 m (ROUTE_PLANNING_PLAN step 2.2): the section's chart. `best_alt_m` is where it goes furthest.
+  repeated RangeAtAltitude range_by_altitude = 20;
+  double best_alt_m = 21;
+}
+
+message RangeAtAltitude {
+  double alt_m = 1;
+  // How far a unit of fuel (kg) or energy (Wh) takes it at its best-range airspeed there, metres.
+  double range_per_unit_m = 2;
+  double airspeed_mps = 3;
 }
 
 // Every setting a route is planned with, and the built-in presets: one table that the operator's screen, the agent

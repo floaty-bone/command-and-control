@@ -11,6 +11,7 @@ pub mod figures;
 mod jet;
 mod limits;
 mod rotor;
+pub mod tables;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -537,22 +538,9 @@ pub fn specific_range(m: &Model, s: &State, air: &Air, airspeed: f64, headwind: 
     (per_s > 0.0).then_some(gs / per_s)
 }
 
-/// The airspeed that goes furthest on its fuel or energy, level, into `headwind`, and how far a unit takes it:
-/// scanned every 0.25 m/s across what it may fly (step 2.2 makes these tables).
+/// The airspeed that goes furthest on its fuel or energy, level, into `headwind`, and how far a unit takes it.
 pub fn best_range(m: &Model, s: &State, air: &Air, headwind: f64) -> Option<(f64, f64)> {
-    let lo = m.limits.airspeed_min_mps.max(m.stall_mps(s, air) * 1.1).max(1.0);
-    let hi = m.limits.airspeed_max_mps;
-    let mut best: Option<(f64, f64)> = None;
-    let mut v = lo;
-    while v <= hi + 1e-9 {
-        if let Some(sr) = specific_range(m, s, air, v, headwind)
-            && best.is_none_or(|(_, b)| sr > b)
-        {
-            best = Some((v, sr));
-        }
-        v += 0.25;
-    }
-    best
+    tables::best_speed(m, s, air, headwind, 0.0).map(|(v, c)| (v, if c > 0.0 { 1.0 / c } else { 0.0 }))
 }
 
 /// The inspector's Performance section, worked out for where the asset is now.
@@ -584,6 +572,10 @@ pub struct Summary {
     /// Where it is, and its ceiling: above it the figures are worked out at the ceiling.
     pub alt_m: f64,
     pub ceiling_m: f64,
+    /// Altitude, metres a unit of fuel or energy takes it and the airspeed it does so at, sea level to the ceiling:
+    /// at its mass now, in still air in the standard atmosphere. And the altitude it goes furthest at.
+    pub range_by_altitude: Vec<(f64, f64, f64)>,
+    pub best_alt_m: f64,
 }
 
 /// The Performance section for an asset with `share` of its fuel or charge left and `stores` carried, at `alt_m`
@@ -596,6 +588,8 @@ pub fn summary(m: &Model, share: f64, stores: u32, alt_m: f64, cruise_mps: f64) 
     let best = best_range(m, &s, &a, 0.0);
     let counts = m.figures.counts();
     let bank = m.limits.bank_deg;
+    let by_alt = tables::range_by_altitude(m, &s);
+    let best_alt_m = by_alt.iter().fold((0.0, 0.0), |b, r| if r.1 > b.1 { (r.0, r.1) } else { b }).0;
     Summary {
         vehicle: m.vehicle().to_string(),
         name: m.figures.name.clone(),
@@ -616,6 +610,8 @@ pub fn summary(m: &Model, share: f64, stores: u32, alt_m: f64, cruise_mps: f64) 
         range_per_unit_m: best.map_or(0.0, |b| b.1),
         alt_m,
         ceiling_m: m.limits.ceiling_m,
+        range_by_altitude: by_alt,
+        best_alt_m,
     }
 }
 

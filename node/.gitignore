@@ -11,3 +11,5 @@ logs/
 target-test/
 # The agent's transcripts and jobs: written by `c2-agent --transcript` and `--jobs`.
 agent/
+# The route planner's performance tables: worked out by each node, kept by the model's hash.
+/tables/

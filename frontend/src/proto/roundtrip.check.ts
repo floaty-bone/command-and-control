@@ -286,10 +286,15 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   const t = C.routeTableFromProto(fromBinary(RouteSettingsSchema, toBinary(RouteSettingsSchema, table)))
   if (t.settings[0].numbers.contested !== 60 || t.settings[0].unit !== 'm AGL' || t.presets[0].name !== 'Range') throw new Error(`route table: ${JSON.stringify(t)}`)
   // The Performance section (step 2.1), as the node answers it.
-  const perf = { vehicle: 'delta-vtol', name: 'Delta wing', source: 'Fitted · 14 flights', figures: 97, placeholders: 80, missing: ['aero.k'], massKg: 85.5, maxTakeoffKg: 106, left: 20, unit: 'kg', hoverPerMin: 1.4, hoverRefused: '', cruiseMps: 56.6, turnRadiusM: 188.5, maxBankDeg: 60, bestRangeMps: 63.8, rangePerUnitM: 9860, altM: 5800, ceilingM: 6000 }
+  const perf = { vehicle: 'delta-vtol', name: 'Delta wing', source: 'Fitted · 14 flights', figures: 97, placeholders: 80, missing: ['aero.k'], massKg: 85.5, maxTakeoffKg: 106, left: 20, unit: 'kg', hoverPerMin: 1.4, hoverRefused: '', cruiseMps: 56.6, turnRadiusM: 188.5, maxBankDeg: 60, bestRangeMps: 63.8, rangePerUnitM: 9860, altM: 5800, ceilingM: 6000, bestAltM: 6000 }
   const reply = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { performance: perf })))
-  const { $typeName: _, ...p } = reply.performance!
+  const { $typeName: _, rangeByAltitude: noRows, ...p } = reply.performance!
   same(perf, p, 'performance')
+  // Its chart (step 2.2): range against altitude, every row back.
+  const rows = [{ altM: 0, rangePerUnitM: 9860, airspeedMps: 63.8 }, { altM: 6000, rangePerUnitM: 18200, airspeedMps: 76 }]
+  const charted = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { performance: { ...perf, rangeByAltitude: rows } })))
+  same(rows, charted.performance!.rangeByAltitude.map(({ $typeName: _t, ...r }) => r), 'range by altitude')
+  if (noRows.length) throw new Error('rows from nowhere')
   if (diffs.length) throw new Error(`Route round trip lost data:\n${diffs.join('\n')}`)
   console.log('Plans, routes, presets, the settings table and the Performance section read back as sent')
 }
