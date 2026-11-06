@@ -754,6 +754,42 @@
   color: var(--text-tertiary);
 }
 
+/* What an order's route meets ahead (ROUTE_PLANNING_PLAN step 3.4): one line a finding, its level's square light
+   as the problem line has it, what in the value grey and where after it, quieter. Lines wrap: where is long. */
+.ahead {
+  padding: 0 var(--s3) 0 calc(var(--s3) + 14px);
+}
+.ahead__row {
+  display: grid;
+  grid-template-columns: 6px minmax(0, 1fr);
+  column-gap: var(--s2);
+  align-items: baseline;
+  padding: 3px 0;
+  line-height: 14px;
+}
+.ahead__mark {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  transform: translateY(-1px);
+}
+.ahead__row--caution .ahead__mark {
+  background: var(--orange);
+}
+.ahead__row--warning .ahead__mark {
+  background: var(--red);
+}
+.ahead__text {
+  overflow-wrap: anywhere;
+}
+.ahead__what {
+  color: var(--text-value);
+}
+.ahead__detail {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Who a rule sends: a quiet dropdown inline in its row, brighter once it names someone. Doubled class:
    ui.css loads after this file. */
 .select.rule__who {

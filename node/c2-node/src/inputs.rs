@@ -74,11 +74,17 @@ pub fn hazard(e: &Entity) -> Option<Hazard> {
     })
 }
 
-/// A track an operator has given a threat range. Where it was last seen is taken as now: a moving threat's growth
-/// is the route check's (step 3.4).
+/// Slower than this a track is taken as standing still, m/s: a parked vehicle's report jitters.
+pub const MOVING_MPS: f64 = 1.0;
+
+/// A track an operator has given a threat range. One that moves (step 3.4) can be anywhere its speed takes it since
+/// it was last heard of, so its ring grows from then at that speed; one that stands is where it was, now.
 pub fn threat(e: &Entity, now_ms: i64) -> Option<Threat> {
     let tp = e.target_priority.as_ref().filter(|t| t.threat_range_m > 0.0)?;
     let (lat, lon) = crate::capable::position(e)?;
+    let speed = e.location.as_ref().map_or(0.0, |l| l.speed_mps);
+    let moving = speed >= MOVING_MPS;
+    let heard = e.provenance.as_ref().and_then(|p| p.source_update_time.as_ref()).map(|t| t.physical_ms as i64);
     Some(Threat {
         id: e.entity_id.clone(),
         name: e.aliases.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
@@ -88,8 +94,8 @@ pub fn threat(e: &Entity, now_ms: i64) -> Option<Threat> {
         ceiling_agl: tp.threat_ceiling_ref() == AltRef::Agl,
         line_of_sight: tp.line_of_sight,
         antenna_m: tp.threat_antenna_m,
-        speed_mps: 0.0,
-        seen_ms: now_ms,
+        speed_mps: if moving { speed } else { 0.0 },
+        seen_ms: if moving { heard.filter(|&h| h > 0 && h <= now_ms).unwrap_or(now_ms) } else { now_ms },
     })
 }
 
@@ -136,6 +142,16 @@ mod tests {
         };
         let th = threat(&t, 5).unwrap();
         assert_eq!((th.range_m, th.line_of_sight, th.seen_ms), (8000.0, true, 5));
+        assert_eq!(th.speed_mps, 0.0, "standing");
+        // Moving at 12 m/s, last heard of at 2: grows from then.
+        let mut moving = t.clone();
+        moving.location.as_mut().unwrap().speed_mps = 12.0;
+        moving.provenance = Some(crate::pb::Provenance {
+            source_update_time: Some(crate::pb::Hlc { physical_ms: 2, ..Default::default() }),
+            ..Default::default()
+        });
+        let th = threat(&moving, 5).unwrap();
+        assert_eq!((th.speed_mps, th.seen_ms), (12.0, 2));
         assert!(threat(&Entity { target_priority: None, ..t }, 5).is_none());
     }
 }

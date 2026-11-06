@@ -631,8 +631,16 @@ impl Store {
                     .is_some_and(|f| f.hazard.is_some() || f.kind == "flash")
             });
             let wx = crate::problems::weather(&e, items, now_ms());
+            // The route ahead, as its home node checked it (ROUTE_PLANNING_PLAN step 3.4).
+            let route = self
+                .published
+                .get(&crate::checks::entity_id(&e.entity_id))
+                .and_then(|(_, c)| c.route_check.as_ref())
+                .map(crate::checks::problems)
+                .unwrap_or_default();
             if let Some(p) = e.problems.as_mut() {
                 p.problems.extend(wx);
+                p.problems.extend(route);
             }
         }
         let Some(list) = self.corrections.get(&e.entity_id) else {

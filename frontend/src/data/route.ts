@@ -76,6 +76,27 @@ export interface FlightRoute {
   modelSource: string
 }
 
+/** One thing an order's route meets ahead (ROUTE_PLANNING_PLAN step 3.4): a hard limit, never flown past, or a caution. */
+export interface RouteFinding {
+  id: string
+  hard: boolean
+  /** "Enters R-12", "Gust 19 m/s", "3 min inside T-0412's reach". */
+  what: string
+  /** "1,200 m · in 40 min · 12 km ahead · limit 15". */
+  detail: string
+}
+
+/** What the asset's node found walking one of its orders ahead: the live one from where it is, one for later from its start. */
+export interface OrderCheck {
+  taskId: string
+  live: boolean
+  findings: RouteFinding[]
+  /** What it couldn't check: "No weather yet". */
+  note: string
+  /** "GFS 06Z · ECMWF 00Z". */
+  forecast: string
+}
+
 export const GROUP_LABEL: Record<RouteSetting['group'], string> = {
   objective: 'Objective',
   limits: 'Limits',

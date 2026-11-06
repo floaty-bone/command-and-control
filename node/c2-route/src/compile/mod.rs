@@ -418,6 +418,8 @@ enum Term {
 
 #[derive(Debug, Clone)]
 struct Vol {
+    /// The zone's, hazard's or threat's own id.
+    id: String,
     name: String,
     rule: Rule,
     shape: Shape,
@@ -636,6 +638,7 @@ impl Constraints {
                 ZoneKind::Watch => (Rule::Watch, 0.0),
             };
             vols.push(Vol {
+                id: z.id.clone(),
                 name: if z.name.is_empty() { z.id.clone() } else { z.name.clone() },
                 rule,
                 shape: outline(&z.outline),
@@ -679,6 +682,7 @@ impl Constraints {
                 None
             };
             vols.push(Vol {
+                id: h.id.clone(),
                 name: [h.product.as_str(), h.kind.as_str(), h.severity.as_str()]
                     .iter()
                     .filter(|s| !s.is_empty())
@@ -707,6 +711,7 @@ impl Constraints {
                 m.masks.get(&t.id, t.at, antenna, t.range_m + p.threat_buffer + MOVE_M, m.ground, m.generation)
             });
             vols.push(Vol {
+                id: t.id.clone(),
                 name: if t.name.is_empty() { t.id.clone() } else { t.name.clone() },
                 rule: Rule::Threat {
                     radius: t.range_m + p.threat_buffer,
@@ -814,6 +819,24 @@ impl Constraints {
     /// A volume's name, for the reasons a route gives.
     pub fn name(&self, vol: u32) -> &str {
         &self.vols[vol as usize].name
+    }
+
+    /// A volume's own id: its zone's, hazard's or threat's.
+    pub fn vol_id(&self, vol: u32) -> &str {
+        &self.vols[vol as usize].id
+    }
+
+    /// A volume's active windows, ms since the epoch; empty is always.
+    pub fn windows(&self, vol: u32) -> &[(i64, i64)] {
+        &self.vols[vol as usize].windows
+    }
+
+    /// How fast a threat volume's threat can move, m/s; 0 for anything else.
+    pub fn threat_speed(&self, vol: u32) -> f64 {
+        match self.vols[vol as usize].rule {
+            Rule::Threat { speed, .. } => speed,
+            _ => 0.0,
+        }
     }
 
     /// Whether a threat volume is seen by line of sight (masked by terrain, step 3.2).

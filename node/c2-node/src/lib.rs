@@ -6,6 +6,7 @@ pub mod agent_proc;
 pub mod alerts;
 pub mod backoff;
 pub mod capable;
+pub mod checks;
 pub mod cot;
 pub mod crash;
 pub mod db;

@@ -82,7 +82,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, presets, alerts, nodeOffline, peers, link, client, sources, features, held } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, presets, alerts, nodeOffline, peers, link, client, sources, features, held, checks } = useNodePicture()
   // Every airfield's latest report, for the weather probe's nearest METAR (WEATHER_PLAN.md step 4).
   const stations = useMemo(() => features.filter((f) => f.layer === 'src-metar/metar'), [features])
   // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
@@ -1225,6 +1225,7 @@ export default function App() {
             <OrderDetail
               task={selectedTask}
               order={selectedTeamOrder}
+              check={selectedTask ? checks.get(selectedTask.id) : undefined}
               assets={assets}
               teams={teams}
               ruleZone={(ruleId) => zones.find((z) => z.id === rules.find((r) => r.id === ruleId)?.zoneId)?.name}

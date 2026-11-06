@@ -13,8 +13,11 @@
 //! Step 3.3 brings `reach` (how far through the wind, and what any point costs to get to or back from) and the
 //! `divert` table (every landing site filtered and ranked).
 //!
+//! Step 3.4 brings the 4D route `check`: a route walked ahead through the wind, both models and every constraint.
+//!
 //! Plain data with no wire types, so every rule is a unit test; the node maps its protobuf messages onto these.
 
+pub mod check;
 pub mod compile;
 pub mod divert;
 pub mod geo;

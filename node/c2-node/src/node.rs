@@ -1881,6 +1881,13 @@ impl Node {
         owner: &str,
         body: Request,
     ) -> Result<String, String> {
+        // A new order for an asset whose home this is: refused if its route meets a hard limit (ROUTE_PLANNING_PLAN
+        // step 3.4). Worked out before the lock is taken for the order, from what this node holds.
+        if let Request::CreateTask(c) = &body
+            && let Some(why) = crate::checks::refusal(self, c).await
+        {
+            return Err(why);
+        }
         let mut st = self.state.lock().await;
         let done = st.handle(role, owner, body)?;
         let id = done.id.clone();
@@ -2841,7 +2848,7 @@ impl State {
     /// The route an order is planned along (ROUTE_PLANNING_PLAN step 1.2), with Auto's preset picked: for now the
     /// direct line, at the asset's altitude and cruise, for an order that goes to one place. None for any other, or
     /// for an asset that doesn't say where it is.
-    fn route_for(&self, c: &CreateTask, plan: &crate::pb::PlanRequest) -> Option<crate::pb::Route> {
+    pub(crate) fn route_for(&self, c: &CreateTask, plan: &crate::pb::PlanRequest) -> Option<crate::pb::Route> {
         use crate::pb::task_spec::Spec;
         let asset = self.store.get(&c.assignee_id)?;
         let from = asset.location.as_ref()?.position.clone()?;

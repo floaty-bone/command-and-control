@@ -1,4 +1,5 @@
 import type { Asset } from '../data/assets'
+import type { OrderCheck } from '../data/route'
 import { isActive, isScheduled, jobStatus, logDetail, logWhat, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoFull, type Task, type TaskSpec } from '../data/tasks'
 import { leadOf, type TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
@@ -11,6 +12,8 @@ interface Props {
   /** The order: one to an asset, or a team's, read from its shares. Neither: it is no longer kept. */
   task: Task | null
   order: TeamOrder | null
+  /** What its route meets ahead, as its asset's node checked it (ROUTE_PLANNING_PLAN step 3.4). */
+  check?: OrderCheck
   assets: Asset[]
   teams: Team[]
   /** A rule's zone's name, by the rule's id, for an order a rule gave. */
@@ -33,7 +36,7 @@ const targetOf = (spec: TaskSpec) =>
  * entry by entry, oldest first, each with its time, what happened and who did it, as the node that owns it
  * recorded it. A team's order lists its shares, each a click from its own.
  */
-export default function OrderDetail({ task, order, assets, teams, ruleZone, time, onSelect, onStop, onRetime }: Props) {
+export default function OrderDetail({ task, order, check, assets, teams, ruleZone, time, onSelect, onStop, onRetime }: Props) {
   if (!task && !order) {
     return (
       <aside className="inspector">
@@ -103,6 +106,39 @@ export default function OrderDetail({ task, order, assets, teams, ruleZone, time
         {first.startAt !== undefined && <Prop label="Starts">{timeText(first.startAt, time)}</Prop>}
         {first.endAt !== undefined && <Prop label="Ends">{timeText(first.endAt, time)}</Prop>}
       </Section>
+
+      {check && (later || live) && (
+        <Section title="Route ahead">
+          {/* Hard limits first, then cautions, each by how far ahead: a square light in its level's colour, as on the
+              asset's problem line, then what and where. Clear says the forecast it was walked through. */}
+          <div className="ahead" role="list" aria-label="Route ahead">
+            {check.findings.map((f) => (
+              <div key={f.id} className={`ahead__row ahead__row--${f.hard ? 'warning' : 'caution'}`} role="listitem" title={f.hard ? 'A hard limit: never flown past' : 'A caution'}>
+                <span className="ahead__mark" />
+                <span className="ahead__text">
+                  <span className="ahead__what">{f.what}</span>
+                  {f.detail && <span className="ahead__detail"> · {f.detail}</span>}
+                </span>
+              </div>
+            ))}
+            {check.findings.length === 0 && (
+              <div className="ahead__row" role="listitem">
+                <span className="ahead__mark" />
+                <span className="ahead__text">
+                  <span className="ahead__what">Clear</span>
+                  {check.forecast && <span className="ahead__detail"> · {check.forecast}</span>}
+                </span>
+              </div>
+            )}
+            {check.note && (
+              <div className="ahead__row" role="listitem">
+                <span className="ahead__mark" />
+                <span className="ahead__text ahead__detail">{check.note}</span>
+              </div>
+            )}
+          </div>
+        </Section>
+      )}
 
       {order && order.type === 'job' && spec.type === 'job' && spec.succession && (
         <Section title="Lead">

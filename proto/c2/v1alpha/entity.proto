@@ -82,6 +82,46 @@ message Entity {
   RoutePreset route_preset = 41;
   // What a TEMPLATE_FIT entity is: an asset's model refitted from its flights (ROUTE_PLANNING_PLAN step 2.3).
   PerformanceFit performance_fit = 42;
+  // What a TEMPLATE_ROUTE_CHECK entity is: the 4D check of an asset's orders (ROUTE_PLANNING_PLAN step 3.4).
+  RouteCheck route_check = 43;
+}
+
+// The 4D check of an asset's live and queued orders (ROUTE_PLANNING_PLAN step 3.4): each route walked from where the
+// asset is (a queued one from its start) through the wind, both forecast models, the zones, the briefing, the threats
+// and the terrain. Entity `check-<asset id>`, published by the asset's node; every node shows the live order's
+// findings on the asset's problem line.
+message RouteCheck {
+  string asset_id = 1;
+  // The live order first, then the queued ones by start.
+  repeated OrderCheck orders = 2;
+  google.protobuf.Timestamp checked_time = 3;
+  // The forecast it was walked through: "GFS 06Z · ECMWF 00Z"; empty with none held.
+  string forecast = 4;
+  // What it couldn't check: "No weather yet".
+  string note = 5;
+}
+
+message OrderCheck {
+  string task_id = 1;
+  // The asset's order now, rather than one for later.
+  bool live = 2;
+  // The worst first: hard limits, then cautions, each by when it is met.
+  repeated RouteFinding findings = 3;
+}
+
+// One thing a route meets: a hard limit (never flown past, and a new order meeting one is refused) or a caution.
+message RouteFinding {
+  // Stable while the same thing is met: "zone-<id>", "gust", "exposure-<id>", "reserve".
+  string id = 1;
+  bool hard = 2;
+  // "Gust 19 m/s", "Enters R-12", "3 min inside T-0412's reach", "Reserve at B 6%".
+  string what = 3;
+  // Where and when: "1,200 m · in 40 min · 12 km ahead · limit 15".
+  string detail = 4;
+  // Where it is first met, and when.
+  Point4 at = 5;
+  // Metres along the route ahead.
+  double along_m = 6;
 }
 
 // An asset's performance model as its home node has refitted it from the flights it logged: the figures it fitted
@@ -342,6 +382,8 @@ enum Template {
   TEMPLATE_PRESET = 11;
   // An asset's performance model refitted from its flights, by its home node, for every node to plan with.
   TEMPLATE_FIT = 12;
+  // What an asset's home node found walking its orders' routes ahead, for every node to show.
+  TEMPLATE_ROUTE_CHECK = 13;
 }
 
 // What the thing physically is. Drives the icon.

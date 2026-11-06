@@ -329,3 +329,31 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   if (r.diverts.length !== 2 || r.diverts[1].why !== 'Behind Keep-out R-12' || r.diverts[0].leftPercent !== 39.9 || !r.returns || r.outline?.points.length !== 1) throw new Error(`reach: ${JSON.stringify(r)}`)
   console.log('A landing site and a reach with its diverts read back as sent')
 }
+
+// Step 3.4: an asset's route check reads back as one check per order, every finding as sent.
+{
+  const zone = { id: 'zone-z1', hard: true, what: 'Enters R-12', detail: 'in 12 min · 30 km ahead · active 14:00–16:30Z' }
+  const exposure = { id: 'exposure-t1', hard: false, what: '3 min inside T-0412’s reach', detail: 'in 4 min · 15 km ahead' }
+  const e = create(EntitySchema, {
+    entityId: 'check-a1',
+    ontology: { template: Template.ROUTE_CHECK },
+    routeCheck: {
+      assetId: 'a1',
+      orders: [
+        { taskId: 't1', live: true, findings: [{ ...zone, at: { latDeg: 31, lonDeg: -7, altM: 1200, timeMs: 5n }, alongM: 30000 }, exposure] },
+        { taskId: 't2', live: false, findings: [] },
+      ],
+      forecast: 'GFS 06Z · ECMWF 00Z',
+      note: '',
+    },
+  })
+  const back = C.entityToChecks(fromBinary(EntitySchema, toBinary(EntitySchema, e)))
+  const want = [
+    { taskId: 't1', live: true, findings: [zone, exposure], note: '', forecast: 'GFS 06Z · ECMWF 00Z' },
+    { taskId: 't2', live: false, findings: [], note: '', forecast: 'GFS 06Z · ECMWF 00Z' },
+  ]
+  if (JSON.stringify(back) !== JSON.stringify(want)) throw new Error(`route check: ${JSON.stringify(back)}`)
+  const raw = fromBinary(EntitySchema, toBinary(EntitySchema, e)).routeCheck!.orders[0].findings[0]
+  if (raw.at?.altM !== 1200 || raw.alongM !== 30000) throw new Error(`a finding's place: ${JSON.stringify(raw.at)}`)
+  console.log('A route check reads back as one check per order, every finding as sent')
+}

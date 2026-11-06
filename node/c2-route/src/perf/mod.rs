@@ -257,6 +257,24 @@ impl Model {
         &self.figures.vehicle
     }
 
+    /// Whether a figure ("limits.gust_mps") comes from somewhere better than a placeholder: what may refuse an order.
+    pub fn trusted(&self, key: &str) -> bool {
+        self.figures.all.get(key).is_some_and(|(_, s)| *s != figures::Source::Placeholder)
+    }
+
+    /// The key of its ceiling figure: the engine's for a jet, else its limit.
+    pub fn ceiling_key(&self) -> &'static str {
+        match self.lift {
+            Lift::Jet(_) => "engine.ceiling_m",
+            _ => "limits.ceiling_m",
+        }
+    }
+
+    /// Whether every figure comes from somewhere better than a placeholder: its fuel may refuse an order.
+    pub fn all_trusted(&self) -> bool {
+        self.figures.all.values().all(|(_, s)| *s != figures::Source::Placeholder)
+    }
+
     pub fn unit(&self) -> Unit {
         match self.lift {
             Lift::Jet(_) => Unit::Kg,

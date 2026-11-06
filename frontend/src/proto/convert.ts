@@ -44,7 +44,7 @@ import {
   type Route as PbRoute,
 } from '../gen/c2/v1alpha/task_pb'
 import type { RouteSettings as PbRouteSettings } from '../gen/c2/v1alpha/api_pb'
-import type { FlightRoute, Plan, RouteSetting, RouteTable, SavedPreset } from '../data/route'
+import type { FlightRoute, OrderCheck, Plan, RouteSetting, RouteTable, SavedPreset } from '../data/route'
 import type { Alert, AlertLevel } from '../data/alerts'
 import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
@@ -1211,6 +1211,19 @@ export function presetToEntity(p: SavedPreset): Entity {
     aliases: { name: p.name },
     routePreset: { name: p.name, base: p.base, settings: { ...p.settings }, choices: { ...p.choices } },
   })
+}
+
+/** An asset's `check-` entity as one check per order (ROUTE_PLANNING_PLAN step 3.4). */
+export function entityToChecks(e: Entity): OrderCheck[] {
+  const r = e.routeCheck
+  if (!r) return []
+  return r.orders.map((o) => ({
+    taskId: o.taskId,
+    live: o.live,
+    findings: o.findings.map((f) => ({ id: f.id, hard: f.hard, what: f.what, detail: f.detail })),
+    note: r.note,
+    forecast: r.forecast,
+  }))
 }
 
 export function entityToPreset(e: Entity): SavedPreset {

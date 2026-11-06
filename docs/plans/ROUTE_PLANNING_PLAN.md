@@ -883,7 +883,7 @@ model's hash:
   `c2-node` inputs mapping and operators publishing points; `check:schema`; `npm run sim:reach` (new, ports
   7240–7241, needs the internet).
 
-#### Step 3.4 — The 4D route check
+#### Step 3.4 — The 4D route check ✅
 
 **What the operator sees.**
 - **Problems with where and when:**
@@ -909,6 +909,58 @@ model's hash:
 - **Rust tests:** a headwind leg is checked at its later time; refusal versus caution.
 - **`sim:route` (new):** a stub gust over a live route raises its problem; an order across an active keep-out is
   refused.
+
+**Done (2026-11-07).** Settled while building it:
+- **`c2-route::check`** walks a route a sample at a time (the compile's leg step, at most 500 m), each sample at the
+  time it is reached: every piece is flown by `perf::leg` at its point's airspeed through the first model held (GFS
+  first), so a headwind leg is checked later, and fuel or charge is burnt on the way. The compile is built without the
+  models (`Inputs.weather` None) over a narrow corridor round the route; the walk reads every model itself, every
+  kilometre, for wind, gust, icing and turbulence, so each finding carries its value.
+- **Two models** are priced as the mean plus `model_risk` × half their spread (risk 1 is the worse of the two). Where
+  the two fall either side of the limit, the line names both: `GFS 19 · ECMWF 12`.
+- **What refuses.** A finding is hard or a caution. Hard: a keep-out or keep-in in its window, the briefing's hard
+  areas, storm cells, the terrain floor where held, and a limit someone stands behind. Following "a placeholder
+  model cautions; it never refuses on fuel by itself" to its end, **a limit taken from a placeholder vehicle figure
+  cautions too**: the vehicle's ceiling, wind, gust, icing and turbulence limits refuse only once that figure is
+  measured, fitted or the manufacturer's (`Model::trusted`), or when an operator's setting or the day's
+  `weather_limits` is tighter. Fuel refuses only when no figure of the model is a placeholder. A forecast older than
+  12 hours (`STALE_AFTER_H`: two runs missed) cautions only and says how old. Exposure cautions: the person who gave
+  the order accepted it. Today every vehicle is a placeholder, so in the demo the ceiling, wind and reserve caution
+  and zones, the briefing and the terrain refuse.
+- **The lines.** `what` and `detail`, as the problem line has them: `Gust 19 m/s` · `1,200 m · in 40 min · 12 km
+  ahead · limit 15`; `Enters R-12` · `in 12 min · 30 km ahead · active 14:00–16:30Z` (`Inside R-12` when it starts
+  there); `3 min inside T-0412's reach` · `in 4 min · 15 km ahead · where it could be by then, at 12 m/s`; `Reserve
+  at B 6%` · `minimum 10% · placeholder model`; `Out of charge 4.2 km short of B`; `Above the ceiling` · `5,300 m · now
+  · here · ceiling 2,500 m (placeholder)`; `Terrain not held` · `the whole route` or `12 km of it from 30 km ahead`.
+  Times of day are UTC with a Z; how soon is relative, said again at every check. Hard ones first, then by distance.
+- **Moving threats.** A track moving at 1 m/s or more grows its ring from when it was last heard of at its speed
+  (`inputs::threat`); one standing is where it is now.
+- **On the node** (`checks.rs`): every 5 s it looks at each asset it is home to, and walks the live order from where
+  the asset is (its nearest leg on) and each order queued for later from its start, when what it reads has changed
+  (zones, briefing hazards, threats, forecast and terrain sources, the order: hashed whole) or `check_every` has
+  passed (60 s by default). What it finds is the asset's **`check-<id>` entity** (`TEMPLATE_ROUTE_CHECK`,
+  `RouteCheck`: one `OrderCheck` per order, its `RouteFinding`s, the forecast walked through, a note such as `No
+  weather yet`), published like `fit-<id>` and so seen on every node. The plan's `RouteCheck` query was not needed:
+  the entity is the answer, and stays current. Every node puts the live order's findings on the asset's problem
+  line (`route-<id>`; hard a warning, caution a caution).
+- **Refusing.** `apply_here` asks `checks::refusal` before it takes a new order for an asset this node is home to: the
+  route it would plan (`route_for`) is walked, and the first hard finding refuses it (`Enters R-CHK · in 5 min · 16 km
+  ahead`). An order held while the asset's node is out of reach is judged when it gets there. Nothing that stops the
+  check (no model, no position) refuses anything. Until the search (Part 4) the route is the direct line, so a
+  keep-out on it refuses rather than being flown round.
+- **The screen.** The order's inspector has **Route ahead**, for a live or queued order: a line a finding, its
+  level's square light as on the problem line, what then where; `Clear · GFS 06Z` when nothing is met; the note
+  quieter below. So an order for later shows what it will meet before it starts.
+- **Checks:** `c2-route` 90 (6 new: a headwind leg met at its later time against a windowed keep-out; a limit
+  refusing only on a figure someone stands behind, and a stale forecast cautioning; two models priced by the risk
+  and named when they disagree; reserve, exposure and the ceiling; unheld terrain; the words); `c2-node` 211
+  (what is left of a route; the live order's findings as problem lines; a moving threat's ring); `check:schema`; the
+  plan's `sim:route` became **`npm run sim:check`** (new, ports 7250–7251, no internet: an order across an active
+  keep-out refused by name; the same zone in force only from three hours on lets it through; the live order checked,
+  `No weather yet` and `Terrain not held`; a stub SIGMET for thunderstorms across the route ahead a warning on
+  ALPHA-1's problem line on the operator's node; expired, gone). The stub gust became the stub SIGMET: a model on a
+  mesh needs `sim:weather`'s GRIB stub server; model gusts are the Rust tests'. `sim:route`, `sim:zones`,
+  `sim:reach`, `check:route`, `check:zones` still pass. Headless Chrome on that mesh: the problem line and Route ahead as above.
 
 ### Part 4 — The search
 

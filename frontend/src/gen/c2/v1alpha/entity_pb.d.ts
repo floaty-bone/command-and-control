@@ -5,7 +5,7 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import type { LatLon, Position, Provenance } from "./common_pb";
+import type { LatLon, Point4, Position, Provenance } from "./common_pb";
 import type { Feature, HeldData, Source, WeatherWanted } from "./source_pb";
 import type { TaskType } from "./task_pb";
 
@@ -275,6 +275,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.PerformanceFit performance_fit = 42;
    */
   performanceFit?: PerformanceFit | undefined;
+
+  /**
+   * What a TEMPLATE_ROUTE_CHECK entity is: the 4D check of an asset's orders (ROUTE_PLANNING_PLAN step 3.4).
+   *
+   * @generated from field: c2.v1alpha.RouteCheck route_check = 43;
+   */
+  routeCheck?: RouteCheck | undefined;
 };
 
 /**
@@ -282,6 +289,136 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * The 4D check of an asset's live and queued orders (ROUTE_PLANNING_PLAN step 3.4): each route walked from where the
+ * asset is (a queued one from its start) through the wind, both forecast models, the zones, the briefing, the threats
+ * and the terrain. Entity `check-<asset id>`, published by the asset's node; every node shows the live order's
+ * findings on the asset's problem line.
+ *
+ * @generated from message c2.v1alpha.RouteCheck
+ */
+export declare type RouteCheck = Message<"c2.v1alpha.RouteCheck"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * The live order first, then the queued ones by start.
+   *
+   * @generated from field: repeated c2.v1alpha.OrderCheck orders = 2;
+   */
+  orders: OrderCheck[];
+
+  /**
+   * @generated from field: google.protobuf.Timestamp checked_time = 3;
+   */
+  checkedTime?: Timestamp | undefined;
+
+  /**
+   * The forecast it was walked through: "GFS 06Z · ECMWF 00Z"; empty with none held.
+   *
+   * @generated from field: string forecast = 4;
+   */
+  forecast: string;
+
+  /**
+   * What it couldn't check: "No weather yet".
+   *
+   * @generated from field: string note = 5;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.RouteCheck.
+ * Use `create(RouteCheckSchema)` to create a new message.
+ */
+export declare const RouteCheckSchema: GenMessage<RouteCheck>;
+
+/**
+ * @generated from message c2.v1alpha.OrderCheck
+ */
+export declare type OrderCheck = Message<"c2.v1alpha.OrderCheck"> & {
+  /**
+   * @generated from field: string task_id = 1;
+   */
+  taskId: string;
+
+  /**
+   * The asset's order now, rather than one for later.
+   *
+   * @generated from field: bool live = 2;
+   */
+  live: boolean;
+
+  /**
+   * The worst first: hard limits, then cautions, each by when it is met.
+   *
+   * @generated from field: repeated c2.v1alpha.RouteFinding findings = 3;
+   */
+  findings: RouteFinding[];
+};
+
+/**
+ * Describes the message c2.v1alpha.OrderCheck.
+ * Use `create(OrderCheckSchema)` to create a new message.
+ */
+export declare const OrderCheckSchema: GenMessage<OrderCheck>;
+
+/**
+ * One thing a route meets: a hard limit (never flown past, and a new order meeting one is refused) or a caution.
+ *
+ * @generated from message c2.v1alpha.RouteFinding
+ */
+export declare type RouteFinding = Message<"c2.v1alpha.RouteFinding"> & {
+  /**
+   * Stable while the same thing is met: "zone-<id>", "gust", "exposure-<id>", "reserve".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: bool hard = 2;
+   */
+  hard: boolean;
+
+  /**
+   * "Gust 19 m/s", "Enters R-12", "3 min inside T-0412's reach", "Reserve at B 6%".
+   *
+   * @generated from field: string what = 3;
+   */
+  what: string;
+
+  /**
+   * Where and when: "1,200 m · in 40 min · 12 km ahead · limit 15".
+   *
+   * @generated from field: string detail = 4;
+   */
+  detail: string;
+
+  /**
+   * Where it is first met, and when.
+   *
+   * @generated from field: c2.v1alpha.Point4 at = 5;
+   */
+  at?: Point4 | undefined;
+
+  /**
+   * Metres along the route ahead.
+   *
+   * @generated from field: double along_m = 6;
+   */
+  alongM: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.RouteFinding.
+ * Use `create(RouteFindingSchema)` to create a new message.
+ */
+export declare const RouteFindingSchema: GenMessage<RouteFinding>;
 
 /**
  * An asset's performance model as its home node has refitted it from the flights it logged: the figures it fitted
@@ -2261,6 +2398,13 @@ export enum Template {
    * @generated from enum value: TEMPLATE_FIT = 12;
    */
   FIT = 12,
+
+  /**
+   * What an asset's home node found walking its orders' routes ahead, for every node to show.
+   *
+   * @generated from enum value: TEMPLATE_ROUTE_CHECK = 13;
+   */
+  ROUTE_CHECK = 13,
 }
 
 /**

@@ -616,6 +616,7 @@ pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
 /// Samples are kept by 0.05°, 100 m and a quarter hour, finer than any model a node holds.
 pub struct HeldWeather {
     model: String,
+    run_ms: i64,
     fine: c2_wx::Tiles,
     overview: c2_wx::Tiles,
     kept: std::cell::RefCell<HashMap<(i64, i64, i64, i64), Option<Vec<(String, f64)>>>>,
@@ -685,15 +686,43 @@ pub async fn held_weather(node: &Node, disc: Disc, from_ms: i64, to_ms: i64) -> 
         .filter_map(|s| s.weather.as_ref())
         .find(|w| w.model == "GFS")
         .or_else(|| sources.iter().filter_map(|s| s.weather.as_ref()).next());
-    let mut out = HeldWeather {
-        model: String::new(),
-        fine: c2_wx::Tiles::new(),
-        overview: c2_wx::Tiles::new(),
-        kept: Default::default(),
-    };
-    let Some(run) = run else { return out };
+    match run {
+        Some(run) => held_run(node, run, disc, from_ms, to_ms).await,
+        None => HeldWeather::empty(),
+    }
+}
+
+/// Every model held over `disc` from `from_ms` to `to_ms`, GFS first, each with its run (the route check prices
+/// them together). Those with nothing over the disc are left out.
+pub async fn held_models(node: &Node, disc: Disc, from_ms: i64, to_ms: i64) -> Vec<HeldWeather> {
+    let mut runs: Vec<_> = models(node).await.into_iter().filter_map(|s| s.weather).collect();
+    runs.sort_by_key(|w| (w.model != "GFS", w.model.clone()));
+    let mut out = Vec::new();
+    for run in &runs {
+        let h = held_run(node, run, disc, from_ms, to_ms).await;
+        if !h.is_empty() {
+            out.push(h);
+        }
+    }
+    out
+}
+
+impl HeldWeather {
+    fn empty() -> HeldWeather {
+        HeldWeather { model: String::new(), run_ms: 0, fine: c2_wx::Tiles::new(), overview: c2_wx::Tiles::new(), kept: Default::default() }
+    }
+
+    /// When its run is from, ms since the epoch.
+    pub fn run_ms(&self) -> i64 {
+        self.run_ms
+    }
+}
+
+async fn held_run(node: &Node, run: &crate::pb::WeatherRun, disc: Disc, from_ms: i64, to_ms: i64) -> HeldWeather {
+    let mut out = HeldWeather::empty();
     out.model = run.model.clone();
     let run_ms = run.run_time.as_ref().map_or(0, ms);
+    out.run_ms = run_ms;
     let (h0, h1) = ((from_ms - run_ms) as f64 / 3_600_000.0, (to_ms - run_ms) as f64 / 3_600_000.0);
     let over = |t: &&WeatherTile| {
         let sq = squares(&[disc], t.size_deg, usize::MAX);
