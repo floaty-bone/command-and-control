@@ -1249,7 +1249,7 @@ export default function MapView({
     }
     /**
      * A zone with a ceiling drawn as the volume it is: walls from its floor (the ground when it has none) to its
-     * ceiling in the zone's own colour, nearly clear, so what is inside still reads. The zone's outline stays on the
+     * ceiling in the zone's own colour and a cap across the ceiling, a haze nearly clear, so what is inside still reads. The zone's outline stays on the
      * ground; only while it is selected (`edges`) are its ceiling and floor drawn as solid hairlines, so the operator
      * sees exactly where it ends. Levels above ground follow the ground
      * sample by sample; levels above sea level are flat.
@@ -1274,6 +1274,15 @@ export default function MapView({
         viewer.entities.add({ polyline: { positions: ringAt(hs), width: 1, arcType: ArcType.NONE, material: new ColorMaterialProperty(line) } })
       return [
         ...(edges ? [edge(ceilH), ...(zone.floor ? [edge(floorH)] : [])] : []),
+        // The same haze across its ceiling, so it reads as a filled volume from above too, not only side-on.
+        viewer.entities.add({
+          polygon: {
+            hierarchy: new PolygonHierarchy(ringAt(ceilH).slice(0, -1)),
+            perPositionHeight: true,
+            material: new ColorMaterialProperty(line.withAlpha(alpha)),
+            outline: false,
+          },
+        }),
         viewer.entities.add({
           wall: {
             positions: ringAt(ceilH),
