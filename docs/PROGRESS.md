@@ -221,6 +221,13 @@ nothing on a battery (the helicopter burns ~35 Wh/min); step 4.2 scales it by th
 BRAVO-2, the row fitting the panel's default width, pointing read at 2,000 m (`12.5 km/kg`), no console errors but
 the test's media port.
 
+**Zone volumes (2026-11-06).** At the user's request, a zone with a ceiling is drawn on the map as the volume it
+is: nearly clear walls from its floor (the ground when it has none) to its ceiling in the zone's own colour, the
+ceiling's outline in the zone's line style, the floor's when it is off the ground, and a hairline up each corner of
+a polygon; dim out of force, a little stronger selected or alerting. Kept light for the operator's computer: the
+volume has its own ring (a polygon's corners and a point every 250 m, a circle 48 points, 120 at most) and static
+entities rebuilt only when the zone or the ground under it changes. The user checked it in the app.
+
 ---
 
 ## Item 14 — Weather ✅
