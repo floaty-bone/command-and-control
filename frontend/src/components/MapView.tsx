@@ -1392,7 +1392,7 @@ export default function MapView({
         })
         // Its walls: barely there (the near and far wall overlap, so half what a fill would be), a little more while
         // selected or alerting, fainter still out of force.
-        const volumeStyle = { line, alpha: (level ? 0.16 : selected ? 0.12 : 0.08) * (dim && !level ? 0.5 : 1) }
+        const volumeStyle = { line, alpha: (level ? 0.12 : selected ? 0.09 : 0.06) * (dim && !level ? 0.5 : 1) }
         const volume = buildVolume(zone, line, volumeStyle.alpha, selected)
         zoneEntities.set(zone.id, { fill, line: lineEntity, label, volume, volumeStyle, zone, points, heights, filled: wantsFill, level, selected, dim })
       }
