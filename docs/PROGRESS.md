@@ -223,7 +223,8 @@ the test's media port.
 
 **Zone volumes (2026-11-06).** At the user's request, a zone with a ceiling is drawn on the map as the volume it
 is: nearly clear walls from its floor (the ground when it has none) to its ceiling in the zone's own colour, with
-no edges of their own (no ceiling or floor outline, no corner lines: the zone's outline stays on the ground); dim
+no corner lines and the zone's outline on the ground; its ceiling and floor drawn as solid hairlines only while
+it is selected, to show exactly where it ends; dim
 out of force, a little stronger selected or alerting. Kept light for the operator's computer: the
 volume has its own ring (a polygon's corners and a point every 250 m, a circle 48 points, 120 at most) and static
 entities rebuilt only when the zone or the ground under it changes. The user checked it in the app.

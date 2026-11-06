@@ -1249,11 +1249,12 @@ export default function MapView({
     }
     /**
      * A zone with a ceiling drawn as the volume it is: walls from its floor (the ground when it has none) to its
-     * ceiling in the zone's own colour, nearly clear, so what is inside still reads. No edges of its own: the zone's
-     * outline stays on the ground, and the walls' colour is the volume. Levels above ground follow the ground
+     * ceiling in the zone's own colour, nearly clear, so what is inside still reads. The zone's outline stays on the
+     * ground; only while it is selected (`edges`) are its ceiling and floor drawn as solid hairlines, so the operator
+     * sees exactly where it ends. Levels above ground follow the ground
      * sample by sample; levels above sea level are flat.
      */
-    const buildVolume = (zone: Zone, line: Color, alpha: number): Entity[] => {
+    const buildVolume = (zone: Zone, line: Color, alpha: number, edges: boolean): Entity[] => {
       const ceiling = zone.ceiling
       if (!ceiling) return []
       // Its own light ring, not the outline's 300 samples: walls are the most geometry a zone draws, so a polygon
@@ -1268,10 +1269,14 @@ export default function MapView({
       const floorH = heights.map((h, i) => (zone.floor ? Math.max(at(zone.floor, i), h) : h))
       const ceilH = heights.map((_, i) => Math.max(at(ceiling, i), floorH[i]))
       if (ceilH.every((c, i) => c - floorH[i] < drawHeight(1))) return []
+      const ringAt = (hs: number[]) => points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, hs[i]))
+      const edge = (hs: number[]) =>
+        viewer.entities.add({ polyline: { positions: ringAt(hs), width: 1, arcType: ArcType.NONE, material: new ColorMaterialProperty(line) } })
       return [
+        ...(edges ? [edge(ceilH), ...(zone.floor ? [edge(floorH)] : [])] : []),
         viewer.entities.add({
           wall: {
-            positions: points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, ceilH[i])),
+            positions: ringAt(ceilH),
             minimumHeights: floorH,
             maximumHeights: ceilH,
             material: new ColorMaterialProperty(line.withAlpha(alpha)),
@@ -1330,7 +1335,7 @@ export default function MapView({
           if (existing.volume.length) {
             for (const e of existing.volume) viewer.entities.remove(e)
             const v = existing.volumeStyle!
-            existing.volume = buildVolume(zone, v.line, v.alpha)
+            existing.volume = buildVolume(zone, v.line, v.alpha, existing.selected)
           }
           changed = true
           continue
@@ -1379,7 +1384,7 @@ export default function MapView({
         // Its walls: barely there (the near and far wall overlap, so half what a fill would be), a little more while
         // selected or alerting, fainter still out of force.
         const volumeStyle = { line, alpha: (level ? 0.1 : selected ? 0.07 : 0.04) * (dim && !level ? 0.5 : 1) }
-        const volume = buildVolume(zone, line, volumeStyle.alpha)
+        const volume = buildVolume(zone, line, volumeStyle.alpha, selected)
         zoneEntities.set(zone.id, { fill, line: lineEntity, label, volume, volumeStyle, zone, points, heights, filled: wantsFill, level, selected, dim })
       }
       for (const [id, z] of zoneEntities) {
