@@ -97,7 +97,7 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | ROUTE_PLANNING_PLAN.md (to be written before it starts) | ⬜ |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 0/17 (planned; step 1.1 next) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
@@ -119,6 +119,26 @@ ROUTE_PLANNING_PLAN.md before it starts. Its seed is WEATHER_PLAN step 5 and ste
 - **The route check, 4D:** every queued order walked at the times and heights it will be flown, re-run as data
   changes; reach in the wind; refusals and cautions with where and when.
 - **The operator's view:** the proposal on the map with its saving, and the route profile (an airgram along it).
+
+**State of the art surveyed (2026-11-06), two rounds, the second deeper and centred on the turbojet delta wing:**
+[ROUTE_PLANNING_SURVEY.md](./reference/ROUTE_PLANNING_SURVEY.md). The field poses it as reachability plus a few
+discrete choices with the physics inside each: hard 4D limits first, then search over turn points, altitude bands
+and waypoints, ranked by one operator-set scalar (cost index), re-planned on events past a benefit threshold. For
+the small turbojet, altitude dominates range (it cruises near idle low down), a minute's hover costs ~20 km of
+cruise fuel, and mass falls a lot with fuel. Eight architectures are compared (airline TD A* with vertical profile;
+military 4D A* with threat and terrain masking; DWR/TAP candidate test; Garmin/ELP merit table and contingency;
+optimal control; level-set reachability; sampling with Dubins; run-time assurance per ASTM F3269 on the H743) and
+three mixes offered.
+
+**Planned (2026-11-06):** [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md), 17 steps in seven parts (wire,
+vehicle, constraints, search, operator and agent, re-planning, flight controller). One planner on the asset's node;
+mission profiles (Range, Fastest, Contested, Contested low) are presets of a full exposed settings table (cost
+weights, limits, margins, search resolution, re-plan rules) that the operator and the LLM agent dial, the agent
+within authority bounds the node enforces; sweeps return the non-dominated routes with cost by term and binding
+limits. Research and discussion kept in [route-planning/](./reference/route-planning/README.md). The user took
+all eight recommended choices (2026-11-06) and asked for the full vehicle data in step 2.1 (engine map, idle
+thrust, store drag and release, VTOL hover margin and transitions, limits, navigation accuracy, radar
+cross-section, rotorcraft batteries), each with a placeholder.
 
 ---
 
