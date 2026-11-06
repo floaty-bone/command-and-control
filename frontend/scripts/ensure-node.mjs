@@ -66,6 +66,8 @@ function start(n) {
   const args = ['--node-id', n.id, '--pki', '../node/pki', '--port', n.port, '--db', `../node/${n.id}.db`]
   args.push('--listen', `tls/127.0.0.1:${n.zenoh}`)
   for (const p of n.connect) args.push('--connect', `tls/127.0.0.1:${p}`)
+  // Every node flies its assets' legs through their vehicles' performance models (ROUTE_PLANNING_PLAN step 2.1).
+  args.push('--vehicles', '../node/vehicles')
   if (n.history) args.push('--history', '../node/history')
   if (n.cot) args.push('--cot-tcp', n.cot)
   // Outside data (DATA_SOURCES_PLAN.md): every source file in node/sources, fetched by the gateway.

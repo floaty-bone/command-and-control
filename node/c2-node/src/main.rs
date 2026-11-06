@@ -79,6 +79,11 @@ struct Args {
     #[arg(long, default_value_t = 500)]
     onboard_mb: u64,
 
+    /// A folder of vehicle performance models (`<vehicle>.toml`, ROUTE_PLANNING_PLAN step 2.1), each over its
+    /// built-in placeholder; a figure a file leaves out stays the placeholder. Without it, the placeholders.
+    #[arg(long)]
+    vehicles: Option<std::path::PathBuf>,
+
     /// The flight controller under this node, as tcp:<host>:<port> (mcu-sitl serves 127.0.0.1:5760) or
     /// serial:<port>:<baud>. Needs --mcu-asset and --mcu-home.
     #[arg(long, requires_all = ["mcu_asset", "mcu_home"])]
@@ -227,6 +232,14 @@ async fn main() -> std::io::Result<()> {
             center: args.scope_center,
         });
         tracing::info!(km, center = ?args.scope_center, "keeping only what is in scope");
+    }
+    if let Some(dir) = &args.vehicles {
+        let lib = c2_route::perf::Library::load(dir);
+        for w in &lib.warnings {
+            tracing::warn!(warning = %w, "vehicle model");
+        }
+        tracing::info!(dir = %dir.display(), vehicles = lib.models.len(), "performance models");
+        node.state.lock().await.vehicles = lib;
     }
     if let Some(dir) = &args.history {
         if identity.role() == "gateway" {

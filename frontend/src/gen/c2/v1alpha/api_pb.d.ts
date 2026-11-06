@@ -1676,6 +1676,14 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: RouteSettingsQuery;
     case: "routeSettings";
+  } | {
+    /**
+     * An asset's performance model (ROUTE_PLANNING_PLAN step 2.1), answered with QueryReply's `performance`.
+     *
+     * @generated from field: c2.v1alpha.PerformanceQuery performance = 7;
+     */
+    value: PerformanceQuery;
+    case: "performance";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1696,6 +1704,150 @@ export declare type RouteSettingsQuery = Message<"c2.v1alpha.RouteSettingsQuery"
  * Use `create(RouteSettingsQuerySchema)` to create a new message.
  */
 export declare const RouteSettingsQuerySchema: GenMessage<RouteSettingsQuery>;
+
+/**
+ * The asset's vehicle model, worked out for where it is now: its altitude in the standard atmosphere, its fuel or
+ * charge, the stores it still carries.
+ *
+ * @generated from message c2.v1alpha.PerformanceQuery
+ */
+export declare type PerformanceQuery = Message<"c2.v1alpha.PerformanceQuery"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.PerformanceQuery.
+ * Use `create(PerformanceQuerySchema)` to create a new message.
+ */
+export declare const PerformanceQuerySchema: GenMessage<PerformanceQuery>;
+
+/**
+ * The inspector's Performance section: which figures are guesses, and what the model gives now.
+ *
+ * @generated from message c2.v1alpha.Performance
+ */
+export declare type Performance = Message<"c2.v1alpha.Performance"> & {
+  /**
+   * Its vehicle's id ("delta-vtol") and name ("Delta wing").
+   *
+   * @generated from field: string vehicle = 1;
+   */
+  vehicle: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * "Placeholder", "Manufacturer", "Measured" or "Fitted · 14 flights".
+   *
+   * @generated from field: string source = 3;
+   */
+  source: string;
+
+  /**
+   * How many figures the model has, and how many of them are still placeholders.
+   *
+   * @generated from field: uint32 figures = 4;
+   */
+  figures: number;
+
+  /**
+   * @generated from field: uint32 placeholders = 5;
+   */
+  placeholders: number;
+
+  /**
+   * Figures its file leaves out, the placeholder standing in.
+   *
+   * @generated from field: repeated string missing = 6;
+   */
+  missing: string[];
+
+  /**
+   * @generated from field: double mass_kg = 7;
+   */
+  massKg: number;
+
+  /**
+   * @generated from field: double max_takeoff_kg = 8;
+   */
+  maxTakeoffKg: number;
+
+  /**
+   * Fuel (kg) or usable energy (Wh) left; `unit` says which.
+   *
+   * @generated from field: double left = 9;
+   */
+  left: number;
+
+  /**
+   * @generated from field: string unit = 10;
+   */
+  unit: string;
+
+  /**
+   * Hover burn a minute where it is, in `unit`; 0 with `hover_refused` saying why it can't hover there.
+   *
+   * @generated from field: double hover_per_min = 11;
+   */
+  hoverPerMin: number;
+
+  /**
+   * @generated from field: string hover_refused = 12;
+   */
+  hoverRefused: string;
+
+  /**
+   * @generated from field: double cruise_mps = 13;
+   */
+  cruiseMps: number;
+
+  /**
+   * @generated from field: double turn_radius_m = 14;
+   */
+  turnRadiusM: number;
+
+  /**
+   * @generated from field: double max_bank_deg = 15;
+   */
+  maxBankDeg: number;
+
+  /**
+   * The best-range airspeed in still air where it is, and how far a unit of fuel or energy takes it.
+   *
+   * @generated from field: double best_range_mps = 16;
+   */
+  bestRangeMps: number;
+
+  /**
+   * @generated from field: double range_per_unit_m = 17;
+   */
+  rangePerUnitM: number;
+
+  /**
+   * Where it is and the most its model flies to, metres above mean sea level: above it, the figures above are
+   * worked out at its ceiling.
+   *
+   * @generated from field: double alt_m = 18;
+   */
+  altM: number;
+
+  /**
+   * @generated from field: double ceiling_m = 19;
+   */
+  ceilingM: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.Performance.
+ * Use `create(PerformanceSchema)` to create a new message.
+ */
+export declare const PerformanceSchema: GenMessage<Performance>;
 
 /**
  * Every setting a route is planned with, and the built-in presets: one table that the operator's screen, the agent
@@ -2083,6 +2235,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: c2.v1alpha.RouteSettings route_settings = 5;
    */
   routeSettings?: RouteSettings | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Performance performance = 6;
+   */
+  performance?: Performance | undefined;
 };
 
 /**

@@ -487,6 +487,9 @@ dependencies = [
 [[package]]
 name = "c2-route"
 version = "0.1.0"
+dependencies = [
+ "toml",
+]
 
 [[package]]
 name = "c2-wx"

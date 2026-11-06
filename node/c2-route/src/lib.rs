@@ -2,7 +2,10 @@
 //! named, documented, bounded settings that the operator's screen, the agent's tools and the node all read, the
 //! built-in presets made of them, and the authority rules an agent's changes are held to.
 //!
-//! Plain data with no I/O and no wire types, so every rule is a unit test; the node maps its protobuf messages
-//! onto these.
+//! Step 2.1 brings each vehicle's performance model (`perf`): what a leg costs it through the wind and the day's
+//! temperature, from its file in `node/vehicles/`.
+//!
+//! Plain data with no wire types, so every rule is a unit test; the node maps its protobuf messages onto these.
 
+pub mod perf;
 pub mod settings;

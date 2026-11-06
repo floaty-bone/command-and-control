@@ -407,7 +407,7 @@ the simulator's cruise and endurance, and records the fitted values here.
 | | drag polar `CD = CD0 + K·CL²` | | `CD0` 0.022, `K` 0.14 (aspect ratio 2.8, e 0.8): L/D max ≈ 9 | every leg |
 | | `CL max` | | 1.0 | stall speed (≈ 28 m/s at maximum mass, sea level) |
 | | drag rise Mach | | 0.6 | `airspeed_max` at altitude |
-| Stores | store mass | kg | 20 (`Guided 20 kg`) | mass until release |
+| Stores | payload mass | kg | 20 (the delivery payload, `Payload 20 kg`) | mass until delivered |
 | | store drag area `ΔCD0·S` | m² | 0.012 | drag until release |
 | | release envelope | m/s, °, m AGL | 40–100 m/s, bank ≤ 30°, 150–3,000 m AGL | the leg into the objective |
 | | after release | | mass and drag drop at the release point; trim change ignored | every leg after it |
@@ -489,6 +489,39 @@ it calls only this.
 - hover at maximum mass is refused above its density altitude and allowed at landing mass
 - releasing the store lowers fuel flow on the next leg by the predicted drag and mass
 - a cold battery leg ends with less energy left than the same leg at 25 °C
+
+**Done (2026-11-06).** Settled while building it:
+- **The model** is `c2-route`'s `perf` module (no I/O but reading the folder): `leg`, `hover`, `transition`,
+  `release`, `best_range` and `summary`, over a jet (polar, corrected-parameter engine map, VTOL on its thrust), a
+  helicopter (momentum and blade-element power) and a multirotor, the two rotorcraft on a Thevenin battery with its
+  temperature factors. A leg is integrated in 10 s steps; refused legs name the setting or part they run into.
+  `within_vehicle` refuses an order's change past the vehicle's own limit; `clamp` holds a preset to it.
+- **The files** are `node/vehicles/<vehicle>.toml` (74, 59 and 53 figures), compiled in as the placeholders. A node
+  started with `--vehicles <dir>` lays each file over its built-in model; a figure left out stays the placeholder and
+  is named, a typo or a figure that isn't a number is a warning and the built-in stands. `npm run dev` passes
+  `../node/vehicles` to every node. A vehicle is named by the asset's `ontology.specific_type`.
+- **Fitted for the delta wing**, from the table above:
+  - `thrust_max_n` 1,400 and `flow_max_kg_h` 138 (not 1,250 and 128): with 1,250 N, 5% installation loss and 10%
+    held for control it could not lift 105 kg at sea level. The hover margin is T/W 1.05 after that 10%, which puts
+    the hover ceiling at maximum mass near 1,000 m of density altitude, as above.
+  - `flow_scale` 1.098: the map's flow scale that gives the simulator's 120 min at 110 kt at sea level.
+  - `max_takeoff_kg` 106 (not 105): full it is 45 + 40.5 fuel + 20 payload.
+  - Best range in still air at sea level, store on: 64 m/s (not 57), 9.9 km/kg, 23 kg/h; at 6,000 m 76 m/s and 18.2
+    km/kg. Hover at maximum mass at sea level: 1.67 kg/min. Stall 27.7 m/s at 106 kg.
+- **The rotorcraft as the model gives them:** the helicopter hovers on 2.39 kW, least 1.26 kW at 16 m/s, best range
+  26 m/s; the quadcopter hovers on 618 W, least 339 W at 13 m/s, best range 17 m/s. Hover at 2,000 m costs the
+  helicopter only 3% more than at sea level (its blades' profile power falls as the induced power rises), so the test
+  asks for more than 2%, not 5%.
+- **The Performance section** is asked of the operator's node (`PerformanceQuery`, every 10 s while the asset is
+  selected) and folded by default: Model (its source, with how many are still placeholders once some are not, and
+  how many its file left out), Mass of maximum, Fuel or Energy, Hover per minute where it is (`Not here`, quiet, with
+  the reason on hover), Turn at cruise and `max_bank`, and Best range in still air there. A ground robot has no
+  model and no section.
+- **Above its ceiling.** The demo flies over the High Atlas: GOLF-7 at 4,600 m and HOTEL-8 at 4,500 m are above
+  their placeholder ceilings (3,000 m, 2,500 m). The section says so in the caution colour (`3,000 m · flying
+  4,600 m`) and works its figures out at the ceiling.
+- **Checks:** `c2-route` 25 (the seven above, the files, the limits, the summary); `c2-node` 203 with the section
+  from an entity; `check:schema` (the section); a test node in headless Chrome: ALPHA-1, GOLF-7 and DELTA-4.
 
 #### Step 2.2 — The tables: best speed, climb and descent, lower bounds
 

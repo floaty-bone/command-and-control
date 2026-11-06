@@ -1,0 +1,111 @@
+# The delta wing's performance model (ROUTE_PLANNING_PLAN.md step 2.1): a turbojet delta that takes off and lands
+# vertically on its engine. The route planner on its node flies every leg through this file.
+#
+# Every figure is a placeholder until it is measured: first values, chosen to agree with each other and with the
+# simulator (110 kt and 120 min at sea level, 20 kg out). Their basis is published JetCat P80 / P300 and PBS TJ100
+# figures and the textbook drag polar. A figure measured on the bench, in a wind tunnel or in flight replaces its
+# placeholder here, and [sources] names where it came from; the inspector says how many are still guesses.
+# A field left out of this file falls back to the built-in placeholder, and the inspector says which.
+
+vehicle = "delta-vtol"
+name = "Delta wing"
+kind = "jet"
+# Where every figure comes from unless [sources] says otherwise: placeholder, manufacturer, measured or fitted.
+source = "placeholder"
+# Flights the fitted figures were fitted from (step 2.3).
+flights = 0
+
+[mass]
+empty_kg = 45.0
+fuel_usable_kg = 40.0
+fuel_unusable_kg = 0.5
+fuel_density_kg_l = 0.80       # Jet A-1
+max_takeoff_kg = 106.0        # full: 45 + 40.5 fuel + 20 payload, with 0.5 kg spare
+
+[engine]
+# TJ100-class single-spool turbojet, sized to hover the airframe: it cruises near idle low down.
+thrust_max_n = 1400.0          # static, sea level ISA, uninstalled
+flow_max_kg_h = 138.0          # at maximum, sea level ISA
+idle_thrust_n = 80.0           # sea level ISA: decides the steepest idle descent and whether it can slow down
+idle_flow_kg_h = 12.0
+spool_s = 4.0                  # idle to maximum
+installation_loss = 0.05       # share of thrust lost to the intake and nozzle installed
+# The part-throttle map in corrected parameters (thrust/delta, flow/(delta*sqrt(theta))), each as a share of
+# maximum: scaled from the P80's part-throttle TSFC (0.21-0.95 kg/(N h) across 4-78 N).
+thrust_share = [0.057, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00]
+flow_share   = [0.087, 0.117, 0.150, 0.185, 0.258, 0.335, 0.415, 0.500, 0.590, 0.686, 0.790, 1.000]
+thrust_lapse_mach = 0.35       # maximum thrust falls by this share per Mach (ram drag past ram recovery)
+thrust_theta_exp = 0.7         # maximum thrust ~ theta^-exp on a hot day: the spool limit is in corrected speed
+flow_mach = 0.30               # fuel flow rises by this share per Mach at the same thrust
+flow_scale = 1.098             # fitted: the map's flow scale that gives the simulator's 120 min at 110 kt
+ceiling_m = 6000.0             # running ceiling, MSL (sources conflict: 6, 8 or 10 km)
+relight_alt_max_m = 4000.0     # relight envelope after a flame-out
+relight_speed_min_mps = 40.0
+relight_speed_max_mps = 80.0
+temp_min_c = -35.0             # ambient
+temp_max_c = 45.0
+generator_w = 750.0            # payload and avionics power
+
+[aero]
+wing_area_m2 = 2.2
+span_m = 2.5
+cd0 = 0.022                    # clean
+k = 0.14                       # induced drag factor: aspect ratio 2.8, Oswald 0.8; L/D max about 9
+cl_max = 1.0                   # stall about 28 m/s at maximum mass, sea level
+mach_drag_rise = 0.60          # drag rise Mach
+drag_rise_k = 20.0             # wave drag 20 (M - Mdd)^4 past it (Lock)
+
+[stores]
+mass_kg = 20.0                 # the 20 kg delivery payload, one carried
+drag_area_m2 = 0.012           # delta CD0 x S until delivered
+release_speed_min_mps = 40.0
+release_speed_max_mps = 100.0
+release_bank_max_deg = 30.0
+release_agl_min_m = 150.0
+release_agl_max_m = 3000.0
+# On release mass and drag drop at the release point; the trim change is ignored.
+
+[vtol]
+hover_margin = 1.05            # thrust over weight the hover needs ...
+control_reserve = 0.10         # ... after this share of thrust is held back for attitude control
+forward_s = 15.0               # hover to wing
+forward_m = 400.0
+forward_kg = 0.5
+forward_climb_m = 20.0
+back_s = 20.0                  # wing to hover
+back_m = 600.0
+back_kg = 0.6
+back_entry_mps = 30.0
+transition_wind_mps = 12.0
+transition_min_agl_m = 30.0
+landing_crosswind_mps = 8.0
+
+[limits]
+load_factor_max = 4.0
+load_factor_min = -1.5
+bank_deg = 60.0
+climb_mps = 15.0               # sea level
+descent_mps = 20.0
+airspeed_min_mps = 32.0
+airspeed_best_range_mps = 64.0 # in still air at sea level with the store on, as the model gives it
+airspeed_max_mps = 110.0
+airspeed_never_mps = 120.0
+wind_mps = 25.0                # as the simulator
+gust_mps = 32.0
+icing = "none"                 # certification: none, trace, light, moderate
+turbulence = "moderate"        # none, light, moderate, severe
+flight_time_min = 150.0
+
+[nav]
+performance_factor = 1.0       # x fuel flow; refitted from flights in step 2.3
+gnss_h_m = 5.0                 # 95%
+gnss_v_m = 8.0
+baro_m = 15.0                  # after QNH
+tracking_m = 50.0              # path-tracking error, 95%
+rcs_front_m2 = 0.05            # detection range scales as RCS^(1/4) against a radar's stated range
+rcs_side_m2 = 0.5
+rcs_rear_m2 = 0.1
+landing = "pad"                # pad, or any clear ground
+
+[sources]
+# "mass.empty_kg" = "manufacturer"

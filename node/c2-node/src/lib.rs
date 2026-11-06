@@ -20,6 +20,7 @@ pub mod mesh;
 pub mod node;
 pub mod objects;
 pub mod onboard;
+pub mod perf;
 pub mod pki;
 pub mod presets;
 pub mod problems;

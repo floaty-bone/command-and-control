@@ -532,10 +532,50 @@ message Query {
     TerrainAlong terrain_along = 5;
     // The route planner's settings table (ROUTE_PLANNING_PLAN step 1.2), answered with QueryReply's `route_settings`.
     RouteSettingsQuery route_settings = 6;
+    // An asset's performance model (ROUTE_PLANNING_PLAN step 2.1), answered with QueryReply's `performance`.
+    PerformanceQuery performance = 7;
   }
 }
 
 message RouteSettingsQuery {}
+
+// The asset's vehicle model, worked out for where it is now: its altitude in the standard atmosphere, its fuel or
+// charge, the stores it still carries.
+message PerformanceQuery {
+  string asset_id = 1;
+}
+
+// The inspector's Performance section: which figures are guesses, and what the model gives now.
+message Performance {
+  // Its vehicle's id ("delta-vtol") and name ("Delta wing").
+  string vehicle = 1;
+  string name = 2;
+  // "Placeholder", "Manufacturer", "Measured" or "Fitted · 14 flights".
+  string source = 3;
+  // How many figures the model has, and how many of them are still placeholders.
+  uint32 figures = 4;
+  uint32 placeholders = 5;
+  // Figures its file leaves out, the placeholder standing in.
+  repeated string missing = 6;
+  double mass_kg = 7;
+  double max_takeoff_kg = 8;
+  // Fuel (kg) or usable energy (Wh) left; `unit` says which.
+  double left = 9;
+  string unit = 10;
+  // Hover burn a minute where it is, in `unit`; 0 with `hover_refused` saying why it can't hover there.
+  double hover_per_min = 11;
+  string hover_refused = 12;
+  double cruise_mps = 13;
+  double turn_radius_m = 14;
+  double max_bank_deg = 15;
+  // The best-range airspeed in still air where it is, and how far a unit of fuel or energy takes it.
+  double best_range_mps = 16;
+  double range_per_unit_m = 17;
+  // Where it is and the most its model flies to, metres above mean sea level: above it, the figures above are
+  // worked out at its ceiling.
+  double alt_m = 18;
+  double ceiling_m = 19;
+}
 
 // Every setting a route is planned with, and the built-in presets: one table that the operator's screen, the agent
 // and the node all read (`c2-route`'s settings.rs).
@@ -639,6 +679,7 @@ message QueryReply {
   repeated WeatherSample weather = 3;
   repeated TerrainSample terrain = 4;
   RouteSettings route_settings = 5;
+  Performance performance = 6;
 }
 
 message Candidate {

@@ -28,6 +28,8 @@ import VideoTile from './VideoTile'
 import WhenTool from './WhenTool'
 import RouteTool from './RouteTool'
 import type { Plan, RouteTable, SavedPreset } from '../data/route'
+import type { Performance } from '../gen/c2/v1alpha/api_pb'
+import PerformanceSection from './PerformanceSection'
 
 interface Props {
   asset: Asset | null
@@ -83,6 +85,8 @@ interface Props {
   held: HeldData | null
   /** What the next order's route is planned for (ROUTE_PLANNING_PLAN step 1.2). */
   route: RouteToolProps
+  /** Its vehicle's performance model as its node works it out now (step 2.1); null without one. */
+  performance: Performance | null
 }
 
 /** The Route tool's own props, passed through as one. */
@@ -316,6 +320,8 @@ export default function DetailPanel(props: Props) {
           )}
 
           <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
+
+          {props.performance && <PerformanceSection perf={props.performance} />}
 
           {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} />}
 

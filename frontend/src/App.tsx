@@ -25,6 +25,7 @@ import { previewOf } from './data/preview'
 import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
+import { usePerformance } from './lib/usePerformance'
 import { useAgent } from './lib/useAgent'
 import { alertMenu, assetMenu, engageRefusal, assetsMenu, groundMenu, taskMenu, teamMenu, trackMenu, zoneMenu, type GroundPoint, type MenuActions, type MenuTarget } from './lib/menus'
 import { create } from '@bufbuild/protobuf'
@@ -963,6 +964,7 @@ export default function App() {
   const attentionLevel = worstLevel(attention)
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
+  const performance = usePerformance(client, selected?.id ?? null, nodeOffline)
   // A selected track can be dropped from under the operator once it goes unseen too long. Its id
   // then matches nothing, which reads everywhere as no selection (empty panel, no highlight or
   // cage), and track ids are never reused, so it can't come back pointing at a different track.
@@ -1319,6 +1321,7 @@ export default function App() {
               key={selected?.id ?? 'none'}
               asset={selected}
               held={(selected?.node && held.get(selected.node)) || null}
+              performance={performance}
               time={time}
               task={taskFor(tasks, selectedId)}
               failure={lastFailure(tasks, selectedId)}

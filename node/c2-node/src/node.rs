@@ -172,6 +172,8 @@ pub struct State {
     pub rules: Rules,
     /// Every saved route preset, collaborative like zones.
     pub presets: Presets,
+    /// Each vehicle's performance model: the vehicles folder's files over the built-in placeholders.
+    pub vehicles: c2_route::perf::Library,
     /// What this node needs to know about; `None` for everything.
     pub scope: Option<Scope>,
     /// For each record held for another node, by (kind, id): the sealed message its owner sent
@@ -334,6 +336,7 @@ impl Node {
             teams: Teams::restore(kept.teams),
             rules: Rules::restore(kept.rules, &fired),
             presets: Presets::restore(kept.presets),
+            vehicles: c2_route::perf::Library::builtin(),
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
@@ -577,6 +580,12 @@ impl Node {
             }
             Some(Body::RouteSettings(_)) => {
                 return Ok(QueryReply { route_settings: Some(route::settings()), ..Default::default() });
+            }
+            Some(Body::Performance(p)) => {
+                let st = self.state.lock().await;
+                let e = st.store.get(&p.asset_id).ok_or("No such asset")?;
+                let performance = crate::perf::performance(&st.vehicles, &e)?;
+                return Ok(QueryReply { performance: Some(performance), ..Default::default() });
             }
             None => return Err("empty query".into()),
         };

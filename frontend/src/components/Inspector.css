@@ -292,6 +292,10 @@
 .prop__value--quiet {
   color: var(--text-tertiary);
 }
+/* What qualifies a value beside it: "of 106", "at 110 kt, 60°". */
+.prop-dim {
+  color: var(--text-tertiary);
+}
 /* A value that leads somewhere: the name of a thing to select. */
 .prop-link {
   padding: 0;

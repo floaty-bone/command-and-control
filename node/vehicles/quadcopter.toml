@@ -1,0 +1,81 @@
+# The quadcopter's performance model (ROUTE_PLANNING_PLAN.md step 2.1): four fixed-pitch rotors on a 6-cell
+# lithium-ion pack. Power by momentum theory with a figure of merit, the disk tilted into the body's drag; the
+# pack by the helicopter's Thevenin model.
+#
+# Every figure is a placeholder until it is measured. They are sized to agree with each other: hover about 830 W
+# and least power about 420 W near 14 m/s at 8.5 kg, sea level, on 24-inch rotors. The simulator's 40 kt for
+# 90 min is demo-scale (the model gives about 70 min); step 2.3 makes the simulator burn by this model.
+# A field left out of this file falls back to the built-in placeholder, and the inspector says which.
+
+vehicle = "quadcopter"
+name = "Quadcopter"
+kind = "multirotor"
+source = "placeholder"
+flights = 0
+
+[mass]
+empty_kg = 7.0                 # with its battery
+max_takeoff_kg = 9.0
+
+[rotor]
+count = 4
+radius_m = 0.30
+figure_of_merit = 0.65         # hover
+induced_factor_forward = 1.10  # forward flight's induced power over momentum theory's
+body_cda_m2 = 0.05             # level, drag area
+body_cda_tilt = 0.6            # drag area grows by this share per radian of tilt
+motor_eff = 0.85               # motor, ESC and wiring
+power_max_w = 2000.0           # electrical
+descent_recovery = 0.0
+
+[battery]
+cells = 6
+capacity_ah = 32.0             # 710 Wh at 22.2 V nominal
+ocv_soc = [0.00, 0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00]
+ocv_v   = [3.00, 3.30, 3.45, 3.58, 3.65, 3.71, 3.76, 3.82, 3.90, 3.98, 4.07, 4.20]
+r0_mohm = 15.0
+r1_mohm = 8.0
+c1_f = 1500.0
+resistance_0c = 2.0
+resistance_m10c = 3.0
+capacity_0c = 0.85
+capacity_m10c = 0.75
+cutoff_cell_v = 3.3
+soc_max = 0.95
+soc_min = 0.05
+temp_min_c = -10.0
+temp_max_c = 55.0
+discharge_max_c = 5.0
+pack_temp_rise_c = 8.0
+
+[stores]
+mass_kg = 1.5                  # the drop
+drag_area_m2 = 0.005
+
+[limits]
+climb_mps = 5.0
+descent_mps = 3.0
+bank_deg = 35.0                # tilt
+load_factor_max = 2.0
+airspeed_min_mps = 0.0
+airspeed_max_mps = 20.0
+wind_mps = 10.0
+gust_mps = 14.0
+ceiling_m = 2500.0
+hover_power_margin = 0.30
+icing = "none"
+turbulence = "light"
+flight_time_min = 120.0
+
+[nav]
+performance_factor = 1.0
+gnss_h_m = 5.0
+gnss_v_m = 10.0
+baro_m = 10.0
+tracking_m = 10.0
+rcs_front_m2 = 0.02
+rcs_side_m2 = 0.02
+rcs_rear_m2 = 0.02
+landing = "any"
+
+[sources]

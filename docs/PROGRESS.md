@@ -144,6 +144,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | ---- | ---- | ------ | ------ |
 | 1.1 | Zones and threats in three dimensions and time: a zone's floor and ceiling (each AGL or MSL), times in force and hostility, each its own collaborative field; a threat's ceiling and line of sight, each its own override; the pick warning and the alerts judge zones in force on arrival, at the asset's height; zones out of force drawn dim, with a hover card | ✅ | `6a4d0ef` |
 | 1.2 | Settings, presets and routes on the wire: the planner's table of 64 settings (`c2-route`) and four presets, served by the node; an order's plan (preset and changes) checked by the node, the agent held to its authority; saved presets shared by every node; a route on every Move to and Return to base (the direct line for now), flown by the simulator point by point; the Route tool in the Orders header | ✅ | `018158c` |
+| 2.1 | Performance models per vehicle: `node/vehicles/<vehicle>.toml`, every figure with its source; `c2-route`'s `perf` flies a leg, a hover, a transition and a release through them; the delta wing fitted to the simulator's 110 kt and 120 min; the asset inspector's folded Performance section from its node | ✅ | |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -187,6 +188,20 @@ operator seen on the other, an order naming it routed on ALPHA-1's node with flo
 the order and threat buffer 1000 from Contested; a typo refused by name; an order with no plan is Auto, planned as
 Range); headless Chrome on two operators, one after the other: Contested picked, `floor` lit at 120 and reset, 10 m
 refused for `terrain_clearance` (`Within 30–2000 m`), a preset saved on one and its floor of 45 shown on the other.
+
+**Step 2.1 (2026-11-06).** Each vehicle's performance model is a file, `node/vehicles/<vehicle>.toml` (delta wing 74
+figures, helicopter 59, quadcopter 53, each a placeholder for now), compiled into `c2-route` as the fallback and laid
+over by a node's `--vehicles` folder (`npm run dev` passes it). `c2-route::perf` flies one leg through the wind and
+the day's temperature (`leg`), a hover, a transition and a release, refusing what can't be flown by the limit it hits;
+the jet is a drag polar and a corrected-parameter engine map, the rotorcraft momentum theory on a Thevenin battery.
+Fitted: the delta wing's flow scale 1.098 gives the simulator's 120 min at 110 kt; its thrust went to 1,400 N and its
+maximum mass to 106 kg so it can hover full; its best range is 64 m/s at sea level (all in the plan). On the wire:
+`PerformanceQuery` and `Performance`; the asset inspector has a folded **Performance** section from its node (Model,
+Mass, Fuel or Energy, Hover, Turn, Best range). Found while checking: GOLF-7 and HOTEL-8 fly the High Atlas above
+their placeholder ceilings (3,000 and 2,500 m); the section says so in the caution colour. Checked: `c2-route` 25;
+`c2-node` 203, `api` 15, mesh 31 (one cut-off test failed once under load and passed alone and in a rerun of all 31);
+`check:schema`; headless Chrome on a test node (ALPHA-1 `Hover · Not here` at 5,800 m, GOLF-7's ceiling line, no
+section for DELTA-4), no console errors.
 
 ---
 
