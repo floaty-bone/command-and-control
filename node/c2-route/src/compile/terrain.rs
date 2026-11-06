@@ -1,0 +1,194 @@
+//! The terrain floor on a raster in the planner's frame: each cell's highest ground (the most of its corners'),
+//! then the highest within `terrain_clearance_radius` by a square max filter (the square holds the circle, so it
+//! errs high), plus `terrain_clearance`, or the ground plus `floor` where that is higher.
+
+use crate::geo::{Frame, Sd};
+use crate::shape::Bbox;
+
+use super::Ground;
+
+/// The terrain's own spacing (3″ ≈ 90 m): the raster is no coarser unless it would pass `MAX_CELLS`.
+pub const TERRAIN_CELL_M: f64 = 90.0;
+pub const MAX_CELLS: usize = 16_000_000;
+
+#[derive(Debug, Clone)]
+pub struct Raster {
+    pub s0: f64,
+    pub d0: f64,
+    pub cell: f64,
+    pub nx: usize,
+    pub ny: usize,
+    /// Each cell's highest ground, m MSL; NaN where not held.
+    ground: Vec<f32>,
+    /// Each cell's floor, m MSL; NaN where any ground it depends on is not held.
+    floor: Vec<f32>,
+}
+
+/// The most over `[i − r, i + r]` of each element, NaN (not held) winning: a monotonic queue, O(n).
+fn max_filter(line: &mut [f32], r: usize, scratch: &mut Vec<f32>) {
+    let n = line.len();
+    if r == 0 || n == 0 {
+        return;
+    }
+    scratch.clear();
+    scratch.extend(line.iter().map(|v| if v.is_nan() { f32::INFINITY } else { *v }));
+    let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut next = 0;
+    for (i, out) in line.iter_mut().enumerate() {
+        let hi = (i + r).min(n - 1);
+        while next <= hi {
+            while q.back().is_some_and(|&k| scratch[k] <= scratch[next]) {
+                q.pop_back();
+            }
+            q.push_back(next);
+            next += 1;
+        }
+        while q.front().is_some_and(|&k| k + r < i) {
+            q.pop_front();
+        }
+        let m = scratch[*q.front().unwrap()];
+        *out = if m.is_infinite() { f32::NAN } else { m };
+    }
+}
+
+impl Raster {
+    pub fn build(
+        frame: &Frame,
+        area: Bbox,
+        ground: &dyn Ground,
+        floor_agl: f64,
+        clearance: f64,
+        radius: f64,
+    ) -> Raster {
+        let area = area.grow(radius);
+        let (w, h) = (area.s1 - area.s0, area.d1 - area.d0);
+        let mut cell = TERRAIN_CELL_M;
+        if (w / cell).ceil() * (h / cell).ceil() > MAX_CELLS as f64 {
+            cell = (w * h / MAX_CELLS as f64).sqrt().ceil();
+        }
+        let nx = (w / cell).ceil().max(1.0) as usize;
+        let ny = (h / cell).ceil().max(1.0) as usize;
+        // Samples every `cell / sub`, no more than the terrain's own spacing apart.
+        let sub = (cell / TERRAIN_CELL_M).ceil().max(1.0) as usize;
+        let step = cell / sub as f64;
+        let row = |k: usize| -> Vec<f32> {
+            let d = area.d0 + k as f64 * step;
+            (0..=nx * sub)
+                .map(|m| {
+                    let p = Sd::new(area.s0 + m as f64 * step, d);
+                    ground.ground_msl(frame.to_latlon(p)).map_or(f32::NAN, |g| g as f32)
+                })
+                .collect()
+        };
+        let mut highest = vec![f32::NAN; nx * ny];
+        let mut below = row(0);
+        for y in 0..ny {
+            let mut best = vec![f32::NEG_INFINITY; nx];
+            let mut fold = |r: &[f32]| {
+                for (x, b) in best.iter_mut().enumerate() {
+                    for v in &r[x * sub..=(x + 1) * sub] {
+                        *b = if v.is_nan() || b.is_nan() { f32::NAN } else { b.max(*v) };
+                    }
+                }
+            };
+            fold(&below);
+            for k in 1..=sub {
+                let r = row(y * sub + k);
+                fold(&r);
+                if k == sub {
+                    below = r;
+                }
+            }
+            highest[y * nx..(y + 1) * nx].copy_from_slice(&best);
+        }
+        let r = (radius / cell).ceil() as usize;
+        let mut dilated = highest.clone();
+        let mut scratch = Vec::new();
+        for y in 0..ny {
+            max_filter(&mut dilated[y * nx..(y + 1) * nx], r, &mut scratch);
+        }
+        let mut col = vec![0f32; ny];
+        for x in 0..nx {
+            for y in 0..ny {
+                col[y] = dilated[y * nx + x];
+            }
+            max_filter(&mut col, r, &mut scratch);
+            for y in 0..ny {
+                dilated[y * nx + x] = col[y];
+            }
+        }
+        let floor = highest
+            .iter()
+            .zip(&dilated)
+            .map(|(&g, &m)| {
+                // f32::max takes the number over a NaN: not held must stay not held.
+                if g.is_nan() || m.is_nan() {
+                    f32::NAN
+                } else {
+                    (m + clearance as f32).max(g + floor_agl as f32)
+                }
+            })
+            .collect();
+        Raster {
+            s0: area.s0,
+            d0: area.d0,
+            cell,
+            nx,
+            ny,
+            ground: highest,
+            floor,
+        }
+    }
+
+    fn index(&self, p: Sd) -> Option<usize> {
+        let x = ((p.s - self.s0) / self.cell).floor();
+        let y = ((p.d - self.d0) / self.cell).floor();
+        if x < 0.0 || y < 0.0 || x >= self.nx as f64 || y >= self.ny as f64 {
+            return None;
+        }
+        Some(y as usize * self.nx + x as usize)
+    }
+
+    fn val(v: f32) -> Option<f64> {
+        if v.is_nan() { None } else { Some(v as f64) }
+    }
+
+    /// The highest ground in the point's cell, m MSL.
+    pub fn ground(&self, p: Sd) -> Option<f64> {
+        self.index(p).and_then(|k| Self::val(self.ground[k]))
+    }
+
+    /// The lowest a route may fly at the point, m MSL.
+    pub fn floor(&self, p: Sd) -> Option<f64> {
+        self.index(p).and_then(|k| Self::val(self.floor[k]))
+    }
+
+    /// The lowest floor anywhere held: where the altitude bands start.
+    pub fn min_floor(&self) -> Option<f64> {
+        self.floor
+            .iter()
+            .filter(|v| !v.is_nan())
+            .fold(None, |m: Option<f32>, &v| Some(m.map_or(v, |m| m.min(v))))
+            .map(|v| v as f64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_max_filter_spreads_peaks_and_unknowns() {
+        let mut s = Vec::new();
+        let mut l = vec![0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0];
+        max_filter(&mut l, 1, &mut s);
+        assert_eq!(l, vec![0.0, 5.0, 5.0, 5.0, 0.0, 0.0, 0.0]);
+        let mut l = vec![1.0, f32::NAN, 1.0, 1.0, 2.0];
+        max_filter(&mut l, 1, &mut s);
+        assert!(l[0].is_nan() && l[1].is_nan() && l[2].is_nan());
+        assert_eq!(&l[3..], &[2.0, 2.0]);
+        let mut l = vec![3.0, 1.0, 2.0];
+        max_filter(&mut l, 5, &mut s);
+        assert_eq!(l, vec![3.0, 3.0, 3.0]);
+    }
+}

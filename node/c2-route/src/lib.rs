@@ -5,7 +5,14 @@
 //! Step 2.1 brings each vehicle's performance model (`perf`): what a leg costs it through the wind and the day's
 //! temperature, from its file in `node/vehicles/`.
 //!
+//! Step 3.1 brings the corridor `mesh` and the compiled constraints (`compile`): zones, the briefing, the models'
+//! hazards, storm cells, terrain and threats as volumes in 4D, in the frame of the direct line (`geo`).
+//!
 //! Plain data with no wire types, so every rule is a unit test; the node maps its protobuf messages onto these.
 
+pub mod compile;
+pub mod geo;
+pub mod mesh;
 pub mod perf;
 pub mod settings;
+pub mod shape;

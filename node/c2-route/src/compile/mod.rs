@@ -1,0 +1,1000 @@
+//! The compiled constraints (ROUTE_PLANNING_PLAN step 3.1, the survey's layer 0): everything a route must not do
+//! and everything it pays for, as volumes in the planner's frame with their levels and times, asked at any point,
+//! height and time (`Constraints::at`) or along a leg (`Constraints::leg`).
+//!
+//! | Input | Hard | Costed |
+//! | ----- | ---- | ------ |
+//! | Keep-out zone | inside, or within `zone_buffer` (and `ZONE_VERTICAL_BUFFER_MAX` above and below) | within `zone_soft_band` beyond |
+//! | Keep-in zone | outside every active one, or within `zone_buffer` of its edge | within `zone_soft_band` inside that |
+//! | Watch zone | | inside (`zone_soft_cost`) |
+//! | SIGMET, AIRMET, G-AIRMET | inside its area plus `sigmet_standoff`, at its levels, while valid: thunderstorms, ash, cyclones, and icing or turbulence past the tolerance | icing or turbulence within the tolerance, inside the area; low-level wind shear and surface wind as gust |
+//! | Pilot report | as a SIGMET, `PIREP_RADIUS_M` round it at its levels | |
+//! | Storm cell (RDT) | within `convective_standoff`, to `CONVECTIVE_TOP_MARGIN_M` over its top, moving | within `convective_soft_band` beyond |
+//! | The models | icing and turbulence past the tolerance, wind past `wind_limit`, gust past `gust_limit` | icing and turbulence within it, gust over 70% of the limit, rain or snow |
+//! | Terrain | under the floor: the highest ground within `terrain_clearance_radius` plus `terrain_clearance`, or `floor` above the ground | |
+//! | Ceiling | above `ceiling` (the vehicle's, or lower) | |
+//! | Threat | (exposure, the search's to judge) inside its ring plus `threat_buffer`, up to its ceiling, growing at its speed since seen | |
+//!
+//! Volumes are found through a grid index over the corridor; keep-ins, which bind everywhere, are always asked.
+//! The compile is plain data with no wire types: the node maps zones, the briefing, threats, its weather and its
+//! terrain onto `Inputs`.
+
+pub mod terrain;
+pub mod weather;
+
+use crate::geo::{Frame, LatLon, Sd};
+use crate::settings::{Effective, Value};
+use crate::shape::{segment_dist, Bbox, Shape};
+
+/// A keep-out's buffer above and below is its `zone_buffer`, up to this: airspace is stacked closer vertically
+/// than across (about 500 ft).
+pub const ZONE_VERTICAL_BUFFER_MAX: f64 = 150.0;
+/// How far over a storm cell's top it still counts (about 5,000 ft).
+pub const CONVECTIVE_TOP_MARGIN_M: f64 = 1500.0;
+/// The radius a pilot report at a point is taken to cover.
+pub const PIREP_RADIUS_M: f64 = 10_000.0;
+/// Gust above this share of the limit is costed.
+pub const GUST_SOFT_SHARE: f64 = 0.7;
+/// Rain or snow above this rate is costed, mm/h.
+pub const PRECIP_SOFT_MM_H: f64 = 0.1;
+
+/// The icing scale: a report may say trace, a model's index can't.
+pub const ICE_NONE: u8 = 0;
+pub const ICE_TRACE: u8 = 1;
+pub const ICE_LIGHT: u8 = 2;
+pub const ICE_MODERATE: u8 = 3;
+pub const ICE_SEVERE: u8 = 4;
+/// The turbulence scale.
+pub const TURB_NONE: u8 = 0;
+pub const TURB_LIGHT: u8 = 1;
+pub const TURB_MODERATE: u8 = 2;
+pub const TURB_SEVERE: u8 = 3;
+pub const TURB_EXTREME: u8 = 4;
+/// EDR thresholds, m^2/3 s⁻¹: the ones `c2-wx` grades turbulence by (GTG's moderate).
+pub const EDR_LIGHT: f64 = 0.15;
+pub const EDR_MODERATE: f64 = 0.22;
+pub const EDR_SEVERE: f64 = 0.34;
+
+/// A model's icing index (`c2_wx::derive::icing_index`: 0 none, 1 light, 2 moderate, 3 severe) on the icing scale.
+pub fn ice_of_index(i: u8) -> u8 {
+    match i {
+        0 => ICE_NONE,
+        1 => ICE_LIGHT,
+        2 => ICE_MODERATE,
+        _ => ICE_SEVERE,
+    }
+}
+
+pub fn turb_of_edr(edr: f64) -> u8 {
+    match edr {
+        e if e.is_nan() || e < EDR_LIGHT => TURB_NONE,
+        e if e < EDR_MODERATE => TURB_LIGHT,
+        e if e < EDR_SEVERE => TURB_MODERATE,
+        _ => TURB_SEVERE,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Inputs
+
+/// A height, above the sea or above the ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Alt {
+    pub m: f64,
+    pub agl: bool,
+}
+
+impl Alt {
+    pub fn msl(m: f64) -> Alt {
+        Alt { m, agl: false }
+    }
+
+    pub fn agl(m: f64) -> Alt {
+        Alt { m, agl: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoneKind {
+    KeepIn,
+    KeepOut,
+    Watch,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outline {
+    Polygon(Vec<LatLon>),
+    Circle { c: LatLon, r: f64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Zone {
+    pub id: String,
+    pub name: String,
+    pub kind: ZoneKind,
+    pub outline: Outline,
+    /// None is the ground.
+    pub floor: Option<Alt>,
+    /// None is unlimited.
+    pub ceiling: Option<Alt>,
+    /// Active windows, ms since the epoch, start to end; empty is always.
+    pub windows: Vec<(i64, i64)>,
+    pub hostile: bool,
+}
+
+/// A briefing hazard as `WxHazard` carries it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Hazard {
+    pub id: String,
+    /// "TS", "TURB", "ICE", "VA", "TC", "MTW", "IFR", "MT_OBSC", "CONVECTIVE", "LLWS", "SFC_WND", "FZLVL".
+    pub kind: String,
+    /// "TRC", "LGT", "MOD", "SEV"; empty where it doesn't say.
+    pub severity: String,
+    /// "SIGMET", "AIRMET", "G-AIRMET", "PIREP", "RDT".
+    pub product: String,
+    /// m MSL; 0 base is the surface and 0 top is not said.
+    pub base_m: f64,
+    pub top_m: f64,
+    /// ms since the epoch; 0 is open.
+    pub valid_from_ms: i64,
+    pub valid_to_ms: i64,
+    pub moving_to_deg: f64,
+    pub speed_mps: f64,
+    /// Empty for a report at a point.
+    pub area: Vec<LatLon>,
+    pub at: LatLon,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Threat {
+    pub id: String,
+    pub name: String,
+    pub at: LatLon,
+    pub range_m: f64,
+    /// m MSL; 0 is unlimited.
+    pub ceiling_m: f64,
+    pub line_of_sight: bool,
+    /// How fast it can move, m/s: its ring grows by this since it was seen.
+    pub speed_mps: f64,
+    pub seen_ms: i64,
+}
+
+/// The ground under a point, m MSL: None where not held.
+pub trait Ground {
+    fn ground_msl(&self, at: LatLon) -> Option<f64>;
+}
+
+/// What the forecast says at a point, height and time.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Wx {
+    pub wind_mps: f64,
+    /// Where the forecast's surface gust applies (the layer near the ground); None above it.
+    pub gust_mps: Option<f64>,
+    /// `c2_wx`'s icing index, 0–3.
+    pub icing: u8,
+    pub edr: f64,
+    pub precip_mm_h: f64,
+}
+
+/// The forecast at a point: None where not held. Asked by the compile at its grid points only.
+pub trait Weather {
+    fn at(&self, at: LatLon, alt_msl: f64, t_ms: i64) -> Option<Wx>;
+}
+
+/// What the vehicle allows, for the settings whose `none` is the vehicle's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Vehicle {
+    pub ceiling_m: f64,
+    pub wind_limit_mps: f64,
+    pub gust_limit_mps: f64,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Inputs<'a> {
+    pub zones: &'a [Zone],
+    pub hazards: &'a [Hazard],
+    pub threats: &'a [Threat],
+    pub ground: Option<&'a dyn Ground>,
+    pub weather: Option<&'a dyn Weather>,
+}
+
+/// The times a route may be flown in, ms since the epoch: from its departure to the end of its longest flight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Settings
+
+/// What a minute costs in each costed term, kg of fuel (Wh for a battery vehicle).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Costs {
+    pub zone: f64,
+    pub icing: f64,
+    pub turbulence: f64,
+    pub convection: f64,
+    pub precipitation: f64,
+    pub gust: f64,
+}
+
+/// The settings the compile reads, in metres and seconds, the vehicle's figures in place of `none`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Params {
+    pub floor_agl: f64,
+    pub ceiling: f64,
+    /// Cruise only at these, m MSL.
+    pub bands: Option<Vec<f64>>,
+    pub band_step: f64,
+    pub terrain_clearance: f64,
+    pub terrain_radius: f64,
+    pub wind_limit: f64,
+    pub gust_limit: f64,
+    pub icing_tolerance: u8,
+    pub turbulence_tolerance: u8,
+    pub convective_standoff: f64,
+    pub convective_soft: f64,
+    pub sigmet_standoff: f64,
+    pub zone_buffer: f64,
+    pub zone_soft: f64,
+    pub threat_buffer: f64,
+    pub fine_spacing: f64,
+    pub lateral_spacing: f64,
+    pub costs: Costs,
+}
+
+fn num(e: &Effective, key: &str) -> Option<f64> {
+    match e.get(key) {
+        Some(Value::Num(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+fn text<'a>(e: &'a Effective, key: &str) -> Option<&'a str> {
+    match e.get(key) {
+        Some(Value::Text(t)) => Some(t),
+        _ => None,
+    }
+}
+
+impl Params {
+    /// From a plan's settings (`settings::resolve`), the vehicle's figures where a setting is the vehicle's, and a
+    /// limit set looser than the vehicle held to the vehicle.
+    pub fn from_settings(e: &Effective, v: &Vehicle) -> Params {
+        let n = |k: &str, d: f64| num(e, k).unwrap_or(d);
+        let capped = |k: &str, vehicle: f64| num(e, k).map_or(vehicle, |x| x.min(vehicle));
+        let bands = text(e, "bands").map(|t| {
+            let mut b: Vec<f64> = t.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            b.sort_by(f64::total_cmp);
+            b.dedup();
+            b
+        });
+        Params {
+            floor_agl: n("floor", 300.0),
+            ceiling: capped("ceiling", v.ceiling_m),
+            bands,
+            band_step: n("band_step", 300.0),
+            terrain_clearance: n("terrain_clearance", 150.0),
+            terrain_radius: n("terrain_clearance_radius", 1000.0),
+            wind_limit: capped("wind_limit", v.wind_limit_mps),
+            gust_limit: capped("gust_limit", v.gust_limit_mps),
+            icing_tolerance: match text(e, "icing_tolerance") {
+                Some("trace") => ICE_TRACE,
+                Some("light") => ICE_LIGHT,
+                Some("moderate") => ICE_MODERATE,
+                _ => ICE_NONE,
+            },
+            turbulence_tolerance: match text(e, "turbulence_tolerance") {
+                Some("light") => TURB_LIGHT,
+                Some("moderate") => TURB_MODERATE,
+                Some("severe") => TURB_SEVERE,
+                _ => TURB_NONE,
+            },
+            convective_standoff: n("convective_standoff", 37.0) * 1000.0,
+            convective_soft: n("convective_soft_band", 20.0) * 1000.0,
+            sigmet_standoff: n("sigmet_standoff", 10.0) * 1000.0,
+            zone_buffer: n("zone_buffer", 500.0),
+            zone_soft: n("zone_soft_band", 1000.0),
+            threat_buffer: n("threat_buffer", 2000.0),
+            fine_spacing: n("fine_spacing", 250.0),
+            lateral_spacing: n("lateral_spacing", 2000.0),
+            costs: Costs {
+                zone: n("zone_soft_cost", 0.5),
+                icing: n("hazard_cost.icing", 1.0),
+                turbulence: n("hazard_cost.turbulence", 0.5),
+                convection: n("hazard_cost.convection", 2.0),
+                precipitation: n("hazard_cost.precipitation", 0.2),
+                gust: n("hazard_cost.gust", 0.5),
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Volumes
+
+/// Why a point is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    Terrain,
+    Ceiling,
+    KeepOut,
+    OutsideKeepIn,
+    /// Thunderstorms in the briefing, or a storm cell within its standoff.
+    Convective,
+    Icing,
+    Turbulence,
+    /// Ash, a cyclone, any other SIGMET.
+    Hazard,
+    Wind,
+    Gust,
+}
+
+/// A hard limit met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Block {
+    pub what: What,
+    /// The volume that closes it (`Constraints::name`); None for the terrain, the ceiling and the models.
+    pub vol: Option<u32>,
+}
+
+/// The costed terms a point is in.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Soft {
+    pub zone: bool,
+    pub icing: bool,
+    pub turbulence: bool,
+    pub convection: bool,
+    pub precipitation: bool,
+    pub gust: bool,
+}
+
+impl Soft {
+    pub fn any(&self) -> bool {
+        self.zone || self.icing || self.turbulence || self.convection || self.precipitation || self.gust
+    }
+}
+
+/// Everything about one point, height and time.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Here {
+    pub blocked: Option<Block>,
+    pub soft: Soft,
+    /// kg of fuel (or Wh) a minute here costs over its own burn.
+    pub rate: f64,
+    /// Threats whose reach covers it, and the first of them.
+    pub exposed: u16,
+    pub first_exposed: Option<u32>,
+    /// The highest ground in its terrain cell, and the floor there, m MSL.
+    pub ground: Option<f64>,
+    pub floor: Option<f64>,
+    pub terrain_held: bool,
+    pub weather_held: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Rule {
+    KeepOut,
+    KeepIn,
+    Watch,
+    /// Hard inside the area plus a standoff.
+    Hard(What, f64),
+    Soft(Term),
+    /// A storm cell: hard within the standoff, costed in the band beyond.
+    Cell,
+    Threat { radius: f64, speed: f64, seen_ms: i64, line_of_sight: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Term {
+    Icing,
+    Turbulence,
+    Gust,
+}
+
+#[derive(Debug, Clone)]
+struct Vol {
+    name: String,
+    rule: Rule,
+    shape: Shape,
+    /// Metres a millisecond, in the frame; zero when it doesn't move.
+    vel: Sd,
+    t0: i64,
+    windows: Vec<(i64, i64)>,
+    base: Option<Alt>,
+    top: Option<Alt>,
+    /// How far past its outline it reaches across the window, metres: for the index.
+    reach: f64,
+}
+
+impl Vol {
+    fn active(&self, t: i64) -> bool {
+        self.windows.is_empty() || self.windows.iter().any(|&(a, b)| (a == 0 || t >= a) && (b == 0 || t < b))
+    }
+
+    /// Where the point sits against the outline at time `t`: the point moved back by the outline's motion.
+    fn dist(&self, p: Sd, t: i64) -> f64 {
+        if self.vel == Sd::default() {
+            return self.shape.signed_dist(p);
+        }
+        let dt = (t - self.t0) as f64;
+        self.shape.signed_dist(Sd::new(p.s - self.vel.s * dt, p.d - self.vel.d * dt))
+    }
+
+    /// The volume's floor and ceiling at a point, m MSL, grown by `margin` (shrunk if negative). A height above the
+    /// ground where the ground isn't held is taken as the sea's, the lowest it could be.
+    fn levels(&self, ground: Option<f64>, margin: f64) -> (f64, f64) {
+        let level = |a: &Alt| if a.agl { ground.unwrap_or(0.0) + a.m } else { a.m };
+        (
+            self.base.as_ref().map_or(f64::NEG_INFINITY, |a| level(a) - margin),
+            self.top.as_ref().map_or(f64::INFINITY, |a| level(a) + margin),
+        )
+    }
+
+    fn within(&self, alt: f64, ground: Option<f64>, margin: f64) -> bool {
+        let (lo, hi) = self.levels(ground, margin);
+        alt >= lo && alt <= hi
+    }
+}
+
+/// The scale a reported severity is on, by kind; a SIGMET that says none is severe, anything else moderate.
+fn severity(h: &Hazard, ice: bool) -> u8 {
+    let s = h.severity.trim().to_ascii_uppercase();
+    let sigmet = h.product.to_ascii_uppercase().contains("SIGMET");
+    match (s.as_str(), ice) {
+        ("TRC" | "TRACE", true) => ICE_TRACE,
+        ("LGT" | "LIGHT", true) => ICE_LIGHT,
+        ("MOD" | "MODERATE", true) => ICE_MODERATE,
+        ("SEV" | "SEVERE", true) => ICE_SEVERE,
+        ("TRC" | "TRACE" | "LGT" | "LIGHT", false) => TURB_LIGHT,
+        ("MOD" | "MODERATE", false) => TURB_MODERATE,
+        ("SEV" | "SEVERE", false) => TURB_SEVERE,
+        ("EXTM" | "EXTRM" | "EXTREME", false) => TURB_EXTREME,
+        (_, true) if sigmet => ICE_SEVERE,
+        (_, true) => ICE_MODERATE,
+        (_, false) if sigmet => TURB_SEVERE,
+        (_, false) => TURB_MODERATE,
+    }
+}
+
+/// What a hazard closes or costs, if anything.
+fn rule_of(h: &Hazard, p: &Params) -> Option<Rule> {
+    let kind = h.kind.trim().to_ascii_uppercase();
+    let product = h.product.trim().to_ascii_uppercase();
+    let standoff = p.sigmet_standoff;
+    Some(match kind.as_str() {
+        "ICE" => {
+            let s = severity(h, true);
+            if s > p.icing_tolerance {
+                Rule::Hard(What::Icing, standoff)
+            } else {
+                Rule::Soft(Term::Icing)
+            }
+        }
+        "TURB" | "MTW" => {
+            let s = severity(h, false);
+            if s > p.turbulence_tolerance {
+                Rule::Hard(What::Turbulence, standoff)
+            } else {
+                Rule::Soft(Term::Turbulence)
+            }
+        }
+        "TS" | "CONVECTIVE" if product == "RDT" => Rule::Cell,
+        "TS" | "CONVECTIVE" => Rule::Hard(What::Convective, standoff),
+        "VA" | "TC" => Rule::Hard(What::Hazard, standoff),
+        "LLWS" | "SFC_WND" => Rule::Soft(Term::Gust),
+        "IFR" | "MT_OBSC" | "FZLVL" => return None,
+        _ if product.contains("SIGMET") && !product.starts_with("G-") => Rule::Hard(What::Hazard, standoff),
+        _ => return None,
+    })
+}
+
+/// The grid that finds the volumes near a point.
+#[derive(Debug, Clone)]
+struct Index {
+    area: Bbox,
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    start: Vec<u32>,
+    ids: Vec<u32>,
+}
+
+impl Index {
+    fn build(area: Bbox, cell: f64, boxes: &[Option<Bbox>]) -> Index {
+        let nx = ((area.s1 - area.s0) / cell).ceil().max(1.0) as usize;
+        let ny = ((area.d1 - area.d0) / cell).ceil().max(1.0) as usize;
+        let mut lists: Vec<Vec<u32>> = vec![Vec::new(); nx * ny];
+        for (id, b) in boxes.iter().enumerate() {
+            let Some(b) = b else { continue };
+            if !b.overlaps(&area) {
+                continue;
+            }
+            let x0 = (((b.s0 - area.s0) / cell).floor().max(0.0) as usize).min(nx - 1);
+            let x1 = (((b.s1 - area.s0) / cell).floor().max(0.0) as usize).min(nx - 1);
+            let y0 = (((b.d0 - area.d0) / cell).floor().max(0.0) as usize).min(ny - 1);
+            let y1 = (((b.d1 - area.d0) / cell).floor().max(0.0) as usize).min(ny - 1);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    lists[y * nx + x].push(id as u32);
+                }
+            }
+        }
+        let mut start = Vec::with_capacity(lists.len() + 1);
+        let mut ids = Vec::new();
+        start.push(0);
+        for l in lists {
+            ids.extend(l);
+            start.push(ids.len() as u32);
+        }
+        Index {
+            area,
+            cell,
+            nx,
+            ny,
+            start,
+            ids,
+        }
+    }
+
+    fn near(&self, p: Sd) -> &[u32] {
+        let x = ((p.s - self.area.s0) / self.cell).floor();
+        let y = ((p.d - self.area.d0) / self.cell).floor();
+        if x < 0.0 || y < 0.0 || x >= self.nx as f64 || y >= self.ny as f64 {
+            return &[];
+        }
+        let k = y as usize * self.nx + x as usize;
+        &self.ids[self.start[k] as usize..self.start[k + 1] as usize]
+    }
+}
+
+/// Along a leg: the first hard limit met and where, and the time spent in each cost.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LegCheck {
+    /// The hard limit, and how far along the leg (0–1) it is first met.
+    pub blocked: Option<(Block, f64)>,
+    /// kg (or Wh) the leg's costed terms add.
+    pub cost: f64,
+    /// Seconds in any costed term.
+    pub soft_s: f64,
+    /// Seconds inside a threat's reach.
+    pub exposed_s: f64,
+    /// Whether every sample had terrain and weather held.
+    pub terrain_held: bool,
+    pub weather_held: bool,
+}
+
+/// Every constraint over a corridor, compiled.
+#[derive(Debug, Clone)]
+pub struct Constraints {
+    pub frame: Frame,
+    pub params: Params,
+    pub window: Window,
+    /// The corridor's box in the frame.
+    pub area: Bbox,
+    /// The cruise levels, m MSL, lowest first.
+    pub levels: Vec<f64>,
+    /// Whether the route may also fly at the floor itself (no `bands` set): the terrain-following level that low
+    /// and masked legs use.
+    pub floor_level: bool,
+    /// Metres between a leg's samples.
+    pub step: f64,
+    vols: Vec<Vol>,
+    keep_ins: Vec<u32>,
+    index: Index,
+    terrain: Option<terrain::Raster>,
+    weather: Option<weather::Grid>,
+}
+
+impl Constraints {
+    /// Compiles everything over the corridor round A–B (`frame`), `width` metres wide, for flights within `window`.
+    pub fn compile(frame: Frame, width: f64, params: Params, window: Window, inputs: Inputs) -> Constraints {
+        let hw = width / 2.0;
+        let area = Bbox {
+            s0: -hw,
+            d0: -hw,
+            s1: frame.length + hw,
+            d1: hw,
+        };
+        let p = &params;
+        let span = (window.to_ms - window.from_ms).max(0);
+        let mut vols: Vec<Vol> = Vec::new();
+        let outline = |o: &Outline| match o {
+            Outline::Polygon(r) => Shape::Polygon(r.iter().map(|&q| frame.to_sd(q)).collect()),
+            Outline::Circle { c, r } => Shape::Circle { c: frame.to_sd(*c), r: *r },
+        };
+        for z in inputs.zones {
+            let (rule, reach) = match z.kind {
+                ZoneKind::KeepOut => (Rule::KeepOut, p.zone_buffer + p.zone_soft),
+                ZoneKind::KeepIn => (Rule::KeepIn, 0.0),
+                ZoneKind::Watch => (Rule::Watch, 0.0),
+            };
+            vols.push(Vol {
+                name: if z.name.is_empty() { z.id.clone() } else { z.name.clone() },
+                rule,
+                shape: outline(&z.outline),
+                vel: Sd::default(),
+                t0: 0,
+                windows: z.windows.clone(),
+                base: z.floor,
+                top: z.ceiling,
+                reach,
+            });
+        }
+        for h in inputs.hazards {
+            let Some(rule) = rule_of(h, p) else { continue };
+            let point = h.area.is_empty();
+            if point && h.base_m == 0.0 && h.top_m == 0.0 {
+                // A report with no level can't be placed.
+                continue;
+            }
+            let shape = if point {
+                Shape::Circle { c: frame.to_sd(h.at), r: PIREP_RADIUS_M }
+            } else {
+                Shape::Polygon(h.area.iter().map(|&q| frame.to_sd(q)).collect())
+            };
+            let reach = match rule {
+                Rule::Hard(_, standoff) => standoff,
+                Rule::Cell => p.convective_standoff + p.convective_soft,
+                _ => 0.0,
+            };
+            let vel = if h.speed_mps > 0.0 {
+                let centre = frame.to_latlon(shape.centre());
+                let v = frame.velocity_sd(centre, h.moving_to_deg, h.speed_mps);
+                Sd::new(v.s / 1000.0, v.d / 1000.0)
+            } else {
+                Sd::default()
+            };
+            let top = if h.top_m > 0.0 {
+                let margin = if rule == Rule::Cell { CONVECTIVE_TOP_MARGIN_M } else { 0.0 };
+                Some(Alt::msl(h.top_m + margin))
+            } else {
+                None
+            };
+            vols.push(Vol {
+                name: [h.product.as_str(), h.kind.as_str(), h.severity.as_str()]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                rule,
+                shape,
+                vel,
+                t0: if h.valid_from_ms > 0 { h.valid_from_ms } else { window.from_ms },
+                windows: if h.valid_from_ms > 0 || h.valid_to_ms > 0 {
+                    vec![(h.valid_from_ms, h.valid_to_ms)]
+                } else {
+                    Vec::new()
+                },
+                base: (h.base_m > 0.0).then(|| Alt::msl(h.base_m)),
+                top,
+                reach,
+            });
+        }
+        for t in inputs.threats {
+            let grown = t.speed_mps * ((window.to_ms - t.seen_ms).max(0) as f64 / 1000.0);
+            vols.push(Vol {
+                name: if t.name.is_empty() { t.id.clone() } else { t.name.clone() },
+                rule: Rule::Threat {
+                    radius: t.range_m + p.threat_buffer,
+                    speed: t.speed_mps,
+                    seen_ms: t.seen_ms,
+                    line_of_sight: t.line_of_sight,
+                },
+                shape: Shape::Point(frame.to_sd(t.at)),
+                vel: Sd::default(),
+                t0: 0,
+                windows: Vec::new(),
+                base: None,
+                top: (t.ceiling_m > 0.0).then(|| Alt::msl(t.ceiling_m)),
+                reach: t.range_m + p.threat_buffer + grown,
+            });
+        }
+        let boxes: Vec<Option<Bbox>> = vols
+            .iter()
+            .map(|v| {
+                if v.rule == Rule::KeepIn {
+                    return None;
+                }
+                let moved = |ms: i64| Sd::new(v.vel.s * (ms - v.t0) as f64, v.vel.d * (ms - v.t0) as f64);
+                Some(
+                    v.shape
+                        .bbox()
+                        .grow(v.reach + 1.0)
+                        .swept(moved(window.from_ms))
+                        .swept(moved(window.from_ms + span)),
+                )
+            })
+            .collect();
+        let keep_ins = (0..vols.len() as u32).filter(|&k| vols[k as usize].rule == Rule::KeepIn).collect();
+        let index = Index::build(area, p.lateral_spacing.max(1000.0), &boxes);
+        let terrain = inputs.ground.map(|g| {
+            terrain::Raster::build(&frame, area, g, p.floor_agl, p.terrain_clearance, p.terrain_radius)
+        });
+        let lowest = terrain.as_ref().and_then(|r| r.min_floor()).unwrap_or(p.floor_agl);
+        let step = p.band_step.max(1.0);
+        let (levels, floor_level) = match &p.bands {
+            Some(b) => (b.iter().copied().filter(|&x| x <= p.ceiling && x >= 0.0).collect(), false),
+            None => {
+                let mut l = Vec::new();
+                let mut a = (lowest / step).ceil() * step;
+                while a <= p.ceiling + 1e-6 {
+                    l.push(a);
+                    a += step;
+                }
+                (l, true)
+            }
+        };
+        let weather = inputs.weather.map(|w| {
+            // The forecast's levels: every band step from the lowest ground (the floor-following level flies there)
+            // to the ceiling, whatever the cruise bands.
+            let ground = terrain.as_ref().and_then(|r| r.min_floor()).map_or(0.0, |f| (f - p.floor_agl).max(0.0));
+            let mut wl = Vec::new();
+            let mut a = (ground / step).floor() * step;
+            while a <= p.ceiling + step - 1e-6 {
+                wl.push(a);
+                a += step;
+            }
+            weather::Grid::build(&frame, area, p.lateral_spacing, wl, window, w)
+        });
+        // Half the fine spacing, and no more than the clearance radius, so no ground inside the radius of the leg
+        // falls between two samples' dilated cells.
+        let leg_step = (p.fine_spacing / 2.0).min(p.terrain_radius).clamp(45.0, 500.0);
+        Constraints {
+            frame,
+            params,
+            window,
+            area,
+            levels,
+            floor_level,
+            step: leg_step,
+            vols,
+            keep_ins,
+            index,
+            terrain,
+            weather,
+        }
+    }
+
+    /// The outlines the mesh refines round: zones, briefing areas, storm cells at the window's start, threat
+    /// rings with their buffer.
+    pub fn outlines(&self) -> Vec<Shape> {
+        self.vols
+            .iter()
+            .map(|v| match (&v.rule, &v.shape) {
+                (Rule::Threat { radius, .. }, s) => Shape::Circle { c: s.centre(), r: *radius },
+                (_, s) if v.vel != Sd::default() => {
+                    let dt = (self.window.from_ms - v.t0) as f64;
+                    let shift = |q: &Sd| Sd::new(q.s + v.vel.s * dt, q.d + v.vel.d * dt);
+                    match s {
+                        Shape::Polygon(r) => Shape::Polygon(r.iter().map(shift).collect()),
+                        Shape::Circle { c, r } => Shape::Circle { c: shift(c), r: *r },
+                        Shape::Point(c) => Shape::Point(shift(c)),
+                    }
+                }
+                (_, s) => s.clone(),
+            })
+            .collect()
+    }
+
+    /// A volume's name, for the reasons a route gives.
+    pub fn name(&self, vol: u32) -> &str {
+        &self.vols[vol as usize].name
+    }
+
+    /// Whether a threat volume is seen by line of sight (masked by terrain, step 3.2).
+    pub fn line_of_sight(&self, vol: u32) -> bool {
+        matches!(self.vols[vol as usize].rule, Rule::Threat { line_of_sight: true, .. })
+    }
+
+    /// A hard limit in words.
+    pub fn describe(&self, b: &Block) -> String {
+        let named = |what: &str| match b.vol {
+            Some(v) => format!("{what} {}", self.name(v)),
+            None => what.to_string(),
+        };
+        match b.what {
+            What::Terrain => "Under the terrain floor".to_string(),
+            What::Ceiling => format!("Above the ceiling, {:.0} m", self.params.ceiling),
+            What::KeepOut => named("Keep-out"),
+            What::OutsideKeepIn => "Outside every keep-in".to_string(),
+            What::Convective => named("Thunderstorms"),
+            What::Icing => named("Icing"),
+            What::Turbulence => named("Turbulence"),
+            What::Hazard => named("Hazard"),
+            What::Wind => format!("Wind over {:.0} m/s", self.params.wind_limit),
+            What::Gust => format!("Gust over {:.0} m/s", self.params.gust_limit),
+        }
+    }
+
+    /// kg (or Wh) a minute in these terms costs.
+    pub fn rate(&self, s: &Soft) -> f64 {
+        let c = &self.params.costs;
+        let on = |b: bool, x: f64| if b { x } else { 0.0 };
+        on(s.zone, c.zone)
+            + on(s.icing, c.icing)
+            + on(s.turbulence, c.turbulence)
+            + on(s.convection, c.convection)
+            + on(s.precipitation, c.precipitation)
+            + on(s.gust, c.gust)
+    }
+
+    /// Everything at a point (in the frame), height (m MSL) and time.
+    pub fn at(&self, p: Sd, alt: f64, t: i64) -> Here {
+        let mut h = Here::default();
+        let block = |what, vol| Some(Block { what, vol });
+        if let Some(r) = &self.terrain {
+            h.ground = r.ground(p);
+            h.floor = r.floor(p);
+            h.terrain_held = h.floor.is_some();
+        }
+        if let Some(f) = h.floor
+            && alt < f - 1e-6
+        {
+            h.blocked = block(What::Terrain, None);
+            return h;
+        }
+        if alt > self.params.ceiling + 1e-6 {
+            h.blocked = block(What::Ceiling, None);
+            return h;
+        }
+        let prm = &self.params;
+        let vb = prm.zone_buffer.min(ZONE_VERTICAL_BUFFER_MAX);
+        // Keep-ins: inside one that is active, clear of its edge, or closed.
+        let mut any_in = false;
+        let mut clear = false;
+        let mut near_edge = true;
+        for &k in &self.keep_ins {
+            let v = &self.vols[k as usize];
+            if !v.active(t) {
+                continue;
+            }
+            any_in = true;
+            let inside = -v.dist(p, t);
+            if inside >= prm.zone_buffer && v.within(alt, h.ground, -vb) {
+                clear = true;
+                if inside >= prm.zone_buffer + prm.zone_soft {
+                    near_edge = false;
+                }
+            }
+        }
+        if any_in && !clear {
+            h.blocked = block(What::OutsideKeepIn, None);
+            return h;
+        }
+        if any_in && near_edge {
+            h.soft.zone = true;
+        }
+        for &k in self.index.near(p) {
+            let v = &self.vols[k as usize];
+            if !v.active(t) {
+                continue;
+            }
+            match &v.rule {
+                Rule::KeepIn => {}
+                Rule::KeepOut => {
+                    let d = v.dist(p, t);
+                    if d < prm.zone_buffer && v.within(alt, h.ground, vb) {
+                        h.blocked = block(What::KeepOut, Some(k));
+                        return h;
+                    }
+                    if d < prm.zone_buffer + prm.zone_soft && v.within(alt, h.ground, vb) {
+                        h.soft.zone = true;
+                    }
+                }
+                Rule::Watch => {
+                    if v.dist(p, t) <= 0.0 && v.within(alt, h.ground, 0.0) {
+                        h.soft.zone = true;
+                    }
+                }
+                Rule::Hard(what, standoff) => {
+                    if v.dist(p, t) <= *standoff && v.within(alt, h.ground, 0.0) {
+                        h.blocked = block(*what, Some(k));
+                        return h;
+                    }
+                }
+                Rule::Soft(term) => {
+                    if v.dist(p, t) <= 0.0 && v.within(alt, h.ground, 0.0) {
+                        match term {
+                            Term::Icing => h.soft.icing = true,
+                            Term::Turbulence => h.soft.turbulence = true,
+                            Term::Gust => h.soft.gust = true,
+                        }
+                    }
+                }
+                Rule::Cell => {
+                    if !v.within(alt, h.ground, 0.0) {
+                        continue;
+                    }
+                    let d = v.dist(p, t);
+                    if d < prm.convective_standoff {
+                        h.blocked = block(What::Convective, Some(k));
+                        return h;
+                    }
+                    if d < prm.convective_standoff + prm.convective_soft {
+                        h.soft.convection = true;
+                    }
+                }
+                Rule::Threat { radius, speed, seen_ms, .. } => {
+                    let grown = radius + speed * ((t - seen_ms).max(0) as f64 / 1000.0);
+                    if v.shape.signed_dist(p) <= grown && v.within(alt, h.ground, 0.0) {
+                        if h.exposed == 0 {
+                            h.first_exposed = Some(k);
+                        }
+                        h.exposed += 1;
+                    }
+                }
+            }
+        }
+        if let Some(w) = self.weather.as_ref().and_then(|g| g.at(p, alt, t)) {
+            h.weather_held = true;
+            if w.ice > prm.icing_tolerance {
+                h.blocked = block(What::Icing, None);
+                return h;
+            }
+            if w.turb > prm.turbulence_tolerance {
+                h.blocked = block(What::Turbulence, None);
+                return h;
+            }
+            if w.wind as f64 > prm.wind_limit {
+                h.blocked = block(What::Wind, None);
+                return h;
+            }
+            if !w.gust.is_nan() {
+                if w.gust as f64 > prm.gust_limit {
+                    h.blocked = block(What::Gust, None);
+                    return h;
+                }
+                if w.gust as f64 > GUST_SOFT_SHARE * prm.gust_limit {
+                    h.soft.gust = true;
+                }
+            }
+            h.soft.icing |= w.ice > ICE_NONE;
+            h.soft.turbulence |= w.turb > TURB_NONE;
+            h.soft.precipitation |= w.precip as f64 > PRECIP_SOFT_MM_H;
+        }
+        h.rate = self.rate(&h.soft);
+        h
+    }
+
+    /// Along a leg from `p0` at `alt0` and `t0` to `p1` at `alt1` and `t1`, sampled every `step` metres, height and
+    /// time linear between its ends. Costs and exposure by the trapezoid rule over the samples.
+    pub fn leg(&self, p0: Sd, alt0: f64, t0: i64, p1: Sd, alt1: f64, t1: i64) -> LegCheck {
+        let n = ((p0.dist(p1) / self.step).ceil() as usize).max(1);
+        let dt_s = (t1 - t0) as f64 / 1000.0 / n as f64;
+        let mut out = LegCheck {
+            terrain_held: true,
+            weather_held: true,
+            ..Default::default()
+        };
+        let mut prev: Option<Here> = None;
+        for k in 0..=n {
+            let f = k as f64 / n as f64;
+            let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
+            let here = self.at(p, alt0 + (alt1 - alt0) * f, t0 + ((t1 - t0) as f64 * f).round() as i64);
+            out.terrain_held &= here.terrain_held;
+            out.weather_held &= here.weather_held;
+            if let Some(b) = here.blocked {
+                out.blocked = Some((b, f));
+                return out;
+            }
+            if let Some(q) = prev {
+                out.cost += (q.rate + here.rate) / 2.0 * dt_s / 60.0;
+                out.soft_s += (q.soft.any() as u8 + here.soft.any() as u8) as f64 / 2.0 * dt_s;
+                out.exposed_s += ((q.exposed > 0) as u8 + (here.exposed > 0) as u8) as f64 / 2.0 * dt_s;
+            }
+            prev = Some(here);
+        }
+        out
+    }
+
+    /// Whether a point is in the corridor.
+    pub fn in_corridor(&self, p: Sd) -> bool {
+        segment_dist(p, Sd::new(0.0, 0.0), Sd::new(self.frame.length, 0.0)) <= (self.area.d1 - self.area.d0) / 2.0
+    }
+}
+
+#[cfg(test)]
+mod tests;

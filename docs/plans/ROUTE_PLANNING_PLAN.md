@@ -672,7 +672,7 @@ model's hash:
 
 ### Part 3 — The constraints
 
-#### Step 3.1 — The mesh and the compiled volumes
+#### Step 3.1 — The mesh and the compiled volumes ✅
 
 **What the operator sees.** Nothing new on its own. It feeds 3.4.
 
@@ -693,6 +693,70 @@ model's hash:
 - a windowed zone blocks only inside its window
 - a SIGMET blocks only at its levels
 - the terrain floor on a synthetic ridge
+
+**Done (2026-11-06).** Settled while building it:
+- **The frame** (`geo.rs`): every point is along the direct line from A (`s`) and across it, right positive (`d`),
+  on the great circle, so a 500 km route plans on one sheet whose error is the cosine of the cross-track angle.
+  A and B the same point (a hover, a hold) points the frame north.
+- **The mesh** (`mesh.rs`) is a quadtree over a square lattice aligned on A: `fine_spacing` × 2ⁿ far from anything
+  (the largest that is no more than `lateral_spacing`; 2,000 m by default), `fine_spacing` within `fine_radius` of
+  A, B and every outline, and beyond that no coarser than half the distance to the radius, so it doubles step by
+  step. Each point is joined to the points at its own spacing and at half it in sixteen directions (headings every
+  18–27°), both ways; twice the spacing only repeated headings and doubled the joins, so it was dropped. B, off the
+  lattice, is joined to the fine points round it. Past 1.5 million points the mesh is refused, naming the settings.
+  `corridor_width = auto` tries a quarter of the distance (at least 20 km), doubling to 500 km; the widening loop is
+  the search's (4.1).
+- **Refinement** is round each volume's outline (a threat's ring with its buffer, a moving cell where it is at
+  departure), not round the models' hazard edges: the models' grids are 3–25 km anyway.
+- **The compile** (`compile/`) takes plain inputs the node will map in 3.4 (`Zone`, `Hazard` as `WxHazard` carries
+  it, `Threat`, and the `Ground` and `Weather` traits), the vehicle's ceiling and limits for the settings whose
+  `none` is the vehicle's, and a window (departure to the end of the longest flight). It answers `at(point, height,
+  time)`: the first hard limit met and its volume, the costed terms and their rate in kg/min, the threats whose reach
+  covers it, the ground and the floor. And `leg(...)`, sampled every half `fine_spacing` and no further apart than
+  the clearance radius, with costs and exposure by the trapezoid rule.
+- **Rules decided** (the table is in `compile/mod.rs`'s header):
+  - A keep-out's vertical buffer is its `zone_buffer` up to 150 m: airspace stacks closer vertically than across.
+  - Keep-ins bind everywhere while active: outside every active one, or within `zone_buffer` of its edge, is closed.
+  - A watch zone is costed by `zone_soft_cost`, as the table says.
+  - The briefing by kind. Thunderstorms, ash, cyclones and any other SIGMET are hard within `sigmet_standoff` at
+    their levels while valid. Icing and turbulence are hard past the tolerance and costed inside the area within it
+    (a SIGMET that gives no severity is severe, anything else moderate). Low-level wind shear and surface wind are
+    costed as gust. IFR, mountain obscuration and the freezing level are left out. A pilot report covers 10 km round
+    it at its levels; one with no level is dropped.
+  - Storm cells (RDT) are hard within `convective_standoff` up to 1,500 m over their top, costed in
+    `convective_soft_band`, and move at their speed from their time.
+  - The icing scale has trace below light: a report can say it, a model's index can't.
+  - The models are sampled on a grid at `lateral_spacing` (at least 3 km, HRRR's spacing), every `band_step` from the
+    lowest ground to the ceiling, every hour; a query takes the worse of the two levels either side.
+  - The terrain floor is a raster at 3″ (coarser only past 16 million cells, each cell still the most of samples 90 m
+    apart), a square max filter for the radius (it holds the circle, so it errs high), then the higher of that plus
+    `terrain_clearance` and the ground plus `floor`. Where no ground is held there is no floor and nothing is closed
+    for it (`terrain_held` false: 3.4's `Terrain not held`).
+  - Levels: every `band_step` from the lowest floor to the ceiling, plus the floor itself as a terrain-following
+    level (what masked legs fly); with `bands` set, those only.
+  - Threats are exposure, not a hard limit: whether reach is avoided or costed is the search's (4.3).
+- **Measured** (release, this PC, a hilly synthetic terrain, the Range preset's mesh, auto width):
+
+  | Route | Corridor | Compile | Mesh | Points | Joins | Levels |
+  | ----- | -------- | ------- | ---- | ------ | ----- | ------ |
+  | 50 km | 20 km | 35 ms | 81 ms | 21,220 | 166,853 | 19 |
+  | 200 km | 50 km | 0.30 s | 0.21 s | 67,671 | 534,946 | 19 |
+  | 500 km | 125 km | 1.5 s | 0.34 s | 93,008 | 735,003 | 19 |
+
+  The compile is mostly the terrain raster (9.6 million cells at 500 km). The node's real terrain and weather
+  lookups will be slower than the test's; 3.4 measures them.
+- **Checks:** `c2-route` 67, 22 new:
+  - the frame's round trip; signed distances
+  - the mesh: fine at the ends and coarse between, never coarser than its rule, inside the corridor, connected,
+    joined both ways, sixteen headings, B off the lattice, a hover, refused past its size
+  - zones: a windowed keep-out with its buffers and ceiling; a keep-in; a watch zone costed along a leg
+  - the briefing: a SIGMET only at its levels and while valid, a leg closed where it meets the standoff; icing and
+    turbulence against their tolerance; a moving storm cell and its band; a pilot report
+  - threats to their ceiling, growing at their speed; exposure seconds along a leg
+  - the terrain floor over a synthetic ridge in Range and Contested low, a leg closed short of it, no ground held
+  - the models' hazards and a tightened gust; the settings held to the vehicle; listed bands
+  - the mesh refined round a compiled keep-out, with no node inside it open
+  - `bench_mesh_and_compile` (ignored) prints the table above
 
 #### Step 3.2 — Terrain masking
 

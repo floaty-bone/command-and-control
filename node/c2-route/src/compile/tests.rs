@@ -1,0 +1,465 @@
+use super::*;
+use crate::geo::destination;
+use crate::mesh::{Mesh, Spec};
+use crate::settings::{resolve, Changes};
+
+const T0: i64 = 1_800_000_000_000;
+const MIN: i64 = 60_000;
+const KM: f64 = 1000.0;
+
+const VEHICLE: Vehicle = Vehicle {
+    ceiling_m: 6000.0,
+    wind_limit_mps: 20.0,
+    gust_limit_mps: 15.0,
+};
+
+fn frame() -> Frame {
+    let a = LatLon::new(31.0, -7.0);
+    Frame::new(a, destination(a, 90.0, 100.0 * KM))
+}
+
+fn params(preset: usize, choices: &[(&str, &str)]) -> Params {
+    let c = Changes {
+        choices: choices.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        ..Default::default()
+    };
+    Params::from_settings(&resolve(preset, &[&c]), &VEHICLE)
+}
+
+fn window() -> Window {
+    Window {
+        from_ms: T0,
+        to_ms: T0 + 120 * MIN,
+    }
+}
+
+fn compile(p: Params, inputs: Inputs) -> Constraints {
+    Constraints::compile(frame(), 40.0 * KM, p, window(), inputs)
+}
+
+/// A point in the frame, km.
+fn at(s: f64, d: f64) -> Sd {
+    Sd::new(s * KM, d * KM)
+}
+
+fn ll(s: f64, d: f64) -> LatLon {
+    frame().to_latlon(at(s, d))
+}
+
+fn square(s0: f64, d0: f64, s1: f64, d1: f64) -> Vec<LatLon> {
+    vec![ll(s0, d0), ll(s1, d0), ll(s1, d1), ll(s0, d1)]
+}
+
+fn what(c: &Constraints, p: Sd, alt: f64, t: i64) -> Option<What> {
+    c.at(p, alt, t).blocked.map(|b| b.what)
+}
+
+fn zone(kind: ZoneKind, outline: Outline) -> Zone {
+    Zone {
+        id: "z-1".into(),
+        name: "R-12".into(),
+        kind,
+        outline,
+        floor: None,
+        ceiling: None,
+        windows: Vec::new(),
+        hostile: false,
+    }
+}
+
+#[test]
+fn a_windowed_zone_blocks_only_inside_its_window() {
+    let mut z = zone(ZoneKind::KeepOut, Outline::Circle { c: ll(50.0, 0.0), r: 3.0 * KM });
+    z.windows = vec![(T0 + 30 * MIN, T0 + 60 * MIN)];
+    z.ceiling = Some(Alt::msl(2000.0));
+    let zones = [z];
+    let c = compile(params(0, &[]), Inputs { zones: &zones, ..Default::default() });
+    let inside = at(50.0, 0.0);
+    assert_eq!(what(&c, inside, 1000.0, T0 + 10 * MIN), None);
+    assert_eq!(what(&c, inside, 1000.0, T0 + 45 * MIN), Some(What::KeepOut));
+    assert_eq!(what(&c, inside, 1000.0, T0 + 60 * MIN), None, "the window's end is open");
+    // The buffer (500 m) is hard, the soft band (1 km beyond) costed.
+    let t = T0 + 45 * MIN;
+    assert_eq!(what(&c, at(53.4, 0.0), 1000.0, t), Some(What::KeepOut));
+    let soft = c.at(at(53.8, 0.0), 1000.0, t);
+    assert!(soft.blocked.is_none() && soft.soft.zone && soft.rate == 0.5);
+    assert!(!c.at(at(55.0, 0.0), 1000.0, t).soft.zone);
+    // Over its ceiling, past the vertical buffer (150 m), it is flown over.
+    assert_eq!(what(&c, inside, 2100.0, t), Some(What::KeepOut));
+    assert_eq!(what(&c, inside, 2200.0, t), None);
+    let b = c.at(inside, 1000.0, t).blocked.unwrap();
+    assert_eq!(c.describe(&b), "Keep-out R-12");
+}
+
+#[test]
+fn a_keep_in_closes_everything_outside_it_while_active() {
+    let mut z = zone(ZoneKind::KeepIn, Outline::Polygon(square(-5.0, -10.0, 60.0, 10.0)));
+    z.windows = vec![(T0, T0 + 60 * MIN)];
+    let zones = [z];
+    let c = compile(params(0, &[]), Inputs { zones: &zones, ..Default::default() });
+    let t = T0 + MIN;
+    assert_eq!(what(&c, at(30.0, 0.0), 1000.0, t), None);
+    assert!(!c.at(at(30.0, 0.0), 1000.0, t).soft.zone);
+    assert_eq!(what(&c, at(70.0, 0.0), 1000.0, t), Some(What::OutsideKeepIn));
+    assert_eq!(what(&c, at(59.8, 0.0), 1000.0, t), Some(What::OutsideKeepIn), "inside its buffer");
+    assert!(c.at(at(59.0, 0.0), 1000.0, t).soft.zone, "inside its soft band");
+    assert_eq!(what(&c, at(70.0, 0.0), 1000.0, T0 + 90 * MIN), None, "past its window");
+}
+
+#[test]
+fn a_watch_zone_is_costed_along_a_leg() {
+    let zones = [zone(ZoneKind::Watch, Outline::Polygon(square(40.0, -20.0, 60.0, 20.0)))];
+    let c = compile(params(0, &[]), Inputs { zones: &zones, ..Default::default() });
+    // 40 km at 100 m/s: 200 s of it inside.
+    let leg = c.leg(at(30.0, 0.0), 1000.0, T0, at(70.0, 0.0), 1000.0, T0 + 400_000);
+    assert!(leg.blocked.is_none());
+    assert!((leg.soft_s - 200.0).abs() < 2.0, "{}", leg.soft_s);
+    assert!((leg.cost - 200.0 / 60.0 * 0.5).abs() < 0.02, "{}", leg.cost);
+    assert!(!leg.terrain_held && !leg.weather_held);
+}
+
+fn sigmet(kind: &str, severity: &str, product: &str, base: f64, top: f64) -> Hazard {
+    Hazard {
+        id: "h-1".into(),
+        kind: kind.into(),
+        severity: severity.into(),
+        product: product.into(),
+        base_m: base,
+        top_m: top,
+        valid_from_ms: T0,
+        valid_to_ms: T0 + 60 * MIN,
+        area: square(40.0, -20.0, 60.0, 20.0),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_sigmet_blocks_only_at_its_levels_and_while_valid() {
+    let hazards = [sigmet("TS", "", "SIGMET", 3000.0, 9000.0)];
+    let c = compile(params(0, &[]), Inputs { hazards: &hazards, ..Default::default() });
+    let (inside, t) = (at(50.0, 0.0), T0 + 10 * MIN);
+    assert_eq!(what(&c, inside, 2000.0, t), None, "below its base");
+    assert_eq!(what(&c, inside, 5000.0, t), Some(What::Convective));
+    assert_eq!(what(&c, inside, 5000.0, T0 + 90 * MIN), None, "past its validity");
+    // Its standoff, 10 km in Range.
+    assert_eq!(what(&c, at(68.0, 0.0), 5000.0, t), Some(What::Convective));
+    assert_eq!(what(&c, at(72.0, 0.0), 5000.0, t), None);
+    let b = c.at(inside, 5000.0, t).blocked.unwrap();
+    assert_eq!(c.describe(&b), "Thunderstorms SIGMET TS");
+    // A leg through it at its levels is closed where it meets the standoff.
+    let leg = c.leg(at(10.0, 0.0), 5000.0, t, at(90.0, 0.0), 5000.0, t + 10 * MIN);
+    let (block, f) = leg.blocked.unwrap();
+    assert_eq!(block.what, What::Convective);
+    assert!((f - 0.25).abs() < 0.01, "{f}");
+}
+
+#[test]
+fn icing_and_turbulence_against_their_tolerance() {
+    let hazards = [
+        sigmet("ICE", "MOD", "G-AIRMET", 0.0, 4000.0),
+        Hazard {
+            area: square(70.0, -20.0, 80.0, 20.0),
+            ..sigmet("TURB", "MOD", "G-AIRMET", 0.0, 0.0)
+        },
+    ];
+    let inputs = Inputs { hazards: &hazards, ..Default::default() };
+    let t = T0 + MIN;
+    // Range: no icing, light turbulence.
+    let c = compile(params(0, &[]), inputs);
+    assert_eq!(what(&c, at(50.0, 0.0), 1000.0, t), Some(What::Icing));
+    assert_eq!(what(&c, at(50.0, 0.0), 4500.0, t), None);
+    assert_eq!(what(&c, at(75.0, 0.0), 4500.0, t), Some(What::Turbulence));
+    // Moderate tolerated: costed, not closed.
+    let c = compile(params(0, &[("icing_tolerance", "moderate"), ("turbulence_tolerance", "moderate")]), inputs);
+    let ice = c.at(at(50.0, 0.0), 1000.0, t);
+    assert!(ice.blocked.is_none() && ice.soft.icing && ice.rate == 1.0);
+    let turb = c.at(at(75.0, 0.0), 4500.0, t);
+    assert!(turb.blocked.is_none() && turb.soft.turbulence);
+    // A G-AIRMET has no standoff when it's only costed: just outside is free.
+    assert!(!c.at(at(61.0, 0.0), 1000.0, t).soft.any());
+    // Surface-only kinds are left alone.
+    let ifr = [sigmet("IFR", "", "G-AIRMET", 0.0, 0.0)];
+    let c = compile(params(0, &[]), Inputs { hazards: &ifr, ..Default::default() });
+    assert!(c.outlines().is_empty());
+}
+
+#[test]
+fn a_storm_cell_moves_and_has_its_bands() {
+    let hazards = [Hazard {
+        id: "rdt-1".into(),
+        kind: "TS".into(),
+        product: "RDT".into(),
+        top_m: 10_000.0,
+        valid_from_ms: T0,
+        valid_to_ms: T0 + 120 * MIN,
+        // Moving along the track at 20 m/s.
+        moving_to_deg: 90.0,
+        speed_mps: 20.0,
+        area: square(49.0, -1.0, 51.0, 1.0),
+        ..Default::default()
+    }];
+    let c = compile(params(0, &[]), Inputs { hazards: &hazards, ..Default::default() });
+    // Standoff 37 km, then a 20 km band.
+    assert_eq!(what(&c, at(51.0 + 30.0, 0.0), 3000.0, T0), Some(What::Convective));
+    let band = c.at(at(51.0 + 50.0, 0.0), 3000.0, T0);
+    assert!(band.blocked.is_none() && band.soft.convection && band.rate == 2.0);
+    assert!(!c.at(at(51.0 + 60.0, 0.0), 3000.0, T0).soft.any());
+    // Half an hour later it has moved 36 km towards that point.
+    assert_eq!(what(&c, at(51.0 + 60.0, 0.0), 3000.0, T0 + 30 * MIN), Some(What::Convective));
+    // Behind it, clear.
+    assert_eq!(what(&c, at(20.0, 0.0), 3000.0, T0 + 30 * MIN), None);
+    // The mesh refines round it where it is at the window's start.
+    let o = c.outlines();
+    assert_eq!(o.len(), 1);
+    assert!(o[0].edge_dist(at(51.0, 0.0)) < 10.0);
+}
+
+#[test]
+fn a_report_at_a_point_needs_its_levels() {
+    let pirep = |base, top| Hazard {
+        kind: "TURB".into(),
+        severity: "SEV".into(),
+        product: "PIREP".into(),
+        base_m: base,
+        top_m: top,
+        at: ll(50.0, 0.0),
+        ..Default::default()
+    };
+    let hazards = [pirep(0.0, 0.0), pirep(2000.0, 3000.0)];
+    let c = compile(params(0, &[]), Inputs { hazards: &hazards, ..Default::default() });
+    assert_eq!(c.outlines().len(), 1, "the one with no level is dropped");
+    // 10 km round it plus the 10 km standoff.
+    assert_eq!(what(&c, at(68.0, 0.0), 2500.0, T0), Some(What::Turbulence));
+    assert_eq!(what(&c, at(72.0, 0.0), 2500.0, T0), None);
+    assert_eq!(what(&c, at(50.0, 0.0), 3500.0, T0), None);
+}
+
+#[test]
+fn threats_expose_to_their_ceiling_and_grow_at_their_speed() {
+    let threats = [
+        Threat {
+            id: "t-1".into(),
+            name: "T-0412".into(),
+            at: ll(50.0, 0.0),
+            range_m: 10.0 * KM,
+            ceiling_m: 3000.0,
+            line_of_sight: true,
+            speed_mps: 0.0,
+            seen_ms: T0,
+        },
+        Threat {
+            id: "t-2".into(),
+            name: "T-0413".into(),
+            at: ll(20.0, 15.0),
+            range_m: 2.0 * KM,
+            ceiling_m: 0.0,
+            line_of_sight: false,
+            speed_mps: 10.0,
+            seen_ms: T0,
+        },
+    ];
+    let c = compile(params(0, &[]), Inputs { threats: &threats, ..Default::default() });
+    // Ring 10 km plus the 2 km buffer.
+    let h = c.at(at(61.0, 0.0), 1000.0, T0);
+    assert!(h.blocked.is_none(), "exposure is the search's to judge");
+    assert_eq!((h.exposed, h.first_exposed.map(|v| c.name(v))), (1, Some("T-0412")));
+    assert!(c.line_of_sight(h.first_exposed.unwrap()));
+    assert_eq!(c.at(at(63.0, 0.0), 1000.0, T0).exposed, 0);
+    assert_eq!(c.at(at(61.0, 0.0), 3500.0, T0).exposed, 0, "over its ceiling");
+    // The moving one: 4 km ring, grown 10 km in 1,000 s.
+    assert_eq!(c.at(at(20.0, 5.0), 1000.0, T0).exposed, 0);
+    assert_eq!(c.at(at(20.0, 5.0), 1000.0, T0 + 1_000_000).exposed, 1);
+    // Exposure seconds along a leg: 24 km of ring across at 100 m/s.
+    let leg = c.leg(at(30.0, 0.0), 1000.0, T0, at(70.0, 0.0), 1000.0, T0 + 400_000);
+    assert!((leg.exposed_s - 240.0).abs() < 2.0, "{}", leg.exposed_s);
+    // The mesh refines round the ring with its buffer.
+    match &c.outlines()[0] {
+        Shape::Circle { c: centre, r } => assert!(centre.dist(at(50.0, 0.0)) < 0.01 && *r == 12.0 * KM),
+        o => panic!("{o:?}"),
+    }
+}
+
+/// A ridge 200 m wide across the track at 50 km, 1,000 m high, on ground at 100 m; no ground held before 10 km.
+struct Ridge(Frame);
+
+impl Ground for Ridge {
+    fn ground_msl(&self, p: LatLon) -> Option<f64> {
+        let q = self.0.to_sd(p);
+        if q.s < 10.0 * KM {
+            return None;
+        }
+        Some(if (q.s - 50.0 * KM).abs() <= 100.0 { 1000.0 } else { 100.0 })
+    }
+}
+
+#[test]
+fn the_terrain_floor_over_a_ridge() {
+    let ridge = Ridge(frame());
+    let inputs = Inputs { ground: Some(&ridge), ..Default::default() };
+    // Range: 150 m over anything within 1 km, or 300 m over the ground.
+    let c = compile(params(0, &[]), inputs);
+    let floor = |s: f64| c.at(at(s, 0.0), 0.0, T0).floor.unwrap();
+    assert_eq!(floor(50.0), 1300.0, "on the ridge, 300 m over it is higher");
+    assert_eq!(floor(51.0), 1150.0, "within the radius of the ridge's edge");
+    assert_eq!(floor(48.9), 1150.0);
+    assert_eq!(floor(51.4), 400.0, "past it");
+    assert_eq!(floor(30.0), 400.0);
+    assert_eq!(what(&c, at(50.0, 5.0), 1250.0, T0), Some(What::Terrain));
+    assert_eq!(what(&c, at(50.0, 5.0), 1350.0, T0), None);
+    assert_eq!(what(&c, at(51.0, 5.0), 1100.0, T0), Some(What::Terrain));
+    assert_eq!(what(&c, at(51.0, 5.0), 1200.0, T0), None);
+    // Bands start at the lowest floor's band (400 m → 600 m) and run to the vehicle's ceiling.
+    assert_eq!(c.levels.first(), Some(&600.0));
+    assert_eq!(c.levels.last(), Some(&6000.0));
+    assert!(c.floor_level);
+    // A leg across it below the floor is closed short of the ridge, by the radius.
+    let leg = c.leg(at(40.0, 0.0), 1100.0, T0, at(60.0, 0.0), 1100.0, T0 + 200_000);
+    let (b, f) = leg.blocked.unwrap();
+    assert_eq!(b.what, What::Terrain);
+    let met = 40.0 + 20.0 * f;
+    assert!((48.7..=48.95).contains(&met), "{met}");
+    // Where no ground is held there is no floor, and nothing is closed for it.
+    let none = c.at(at(5.0, 0.0), 50.0, T0);
+    assert!(!none.terrain_held && none.floor.is_none() && none.blocked.is_none());
+    // Contested low: 30 m within 150 m.
+    let c = compile(params(3, &[]), inputs);
+    let floor = |s: f64| c.at(at(s, 0.0), 0.0, T0).floor.unwrap();
+    assert_eq!(floor(50.0), 1030.0);
+    assert_eq!(floor(50.5), 130.0);
+}
+
+/// Moderate icing from 3,000 to 4,000 m, a 12 m/s gust under 1,000 m, 25 m/s of wind over 5,000 m, rain under 2,000 m;
+/// nothing held after two hours.
+struct Forecast;
+
+impl Weather for Forecast {
+    fn at(&self, _: LatLon, alt: f64, t: i64) -> Option<Wx> {
+        if t > T0 + 120 * MIN {
+            return None;
+        }
+        Some(Wx {
+            wind_mps: if alt > 5000.0 { 25.0 } else { 8.0 },
+            gust_mps: (alt < 1000.0).then_some(12.0),
+            icing: if (3000.0..=4000.0).contains(&alt) { 2 } else { 0 },
+            edr: 0.05,
+            precip_mm_h: if alt < 2000.0 { 1.0 } else { 0.0 },
+        })
+    }
+}
+
+#[test]
+fn the_models_hazards() {
+    let inputs = Inputs { weather: Some(&Forecast), ..Default::default() };
+    let c = compile(params(0, &[]), inputs);
+    let p = at(50.0, 0.0);
+    assert_eq!(what(&c, p, 3500.0, T0), Some(What::Icing));
+    assert_eq!(what(&c, p, 2900.0, T0), Some(What::Icing), "the worse of the levels either side");
+    assert_eq!(what(&c, p, 2500.0, T0), None);
+    assert_eq!(what(&c, p, 5600.0, T0), Some(What::Wind));
+    let low = c.at(p, 500.0, T0);
+    assert!(low.weather_held && low.blocked.is_none());
+    assert!(low.soft.gust && low.soft.precipitation, "12 m/s is over 70% of 15");
+    assert!((low.rate - 0.7).abs() < 1e-9);
+    // Tightened under the gust: closed.
+    let tight = Changes {
+        settings: [("gust_limit".to_string(), 10.0)].into(),
+        ..Default::default()
+    };
+    let c2 = compile(Params::from_settings(&resolve(0, &[&tight]), &VEHICLE), inputs);
+    assert_eq!(what(&c2, p, 500.0, T0), Some(What::Gust));
+    // Moderate icing tolerated: costed.
+    let c3 = compile(params(0, &[("icing_tolerance", "moderate")]), inputs);
+    assert!(c3.at(p, 3500.0, T0).soft.icing);
+    // Past the hours held, nothing is said.
+    let late = c.at(p, 3500.0, T0 + 160 * MIN);
+    assert!(!late.weather_held && late.blocked.is_none());
+}
+
+#[test]
+fn the_settings_and_the_vehicle() {
+    let p = params(0, &[]);
+    assert_eq!((p.ceiling, p.wind_limit, p.gust_limit), (6000.0, 20.0, 15.0));
+    assert_eq!((p.convective_standoff, p.sigmet_standoff, p.threat_buffer), (37_000.0, 10_000.0, 2000.0));
+    assert_eq!((p.icing_tolerance, p.turbulence_tolerance), (ICE_NONE, TURB_LIGHT));
+    let looser = Changes {
+        settings: [("ceiling".to_string(), 9000.0)].into(),
+        choices: [("bands".to_string(), "3000, 1500".to_string())].into(),
+    };
+    let p = Params::from_settings(&resolve(0, &[&looser]), &VEHICLE);
+    assert_eq!(p.ceiling, 6000.0, "never above the vehicle's");
+    assert_eq!(p.bands, Some(vec![1500.0, 3000.0]));
+    let c = compile(p, Inputs::default());
+    assert_eq!((c.levels.clone(), c.floor_level), (vec![1500.0, 3000.0], false));
+    assert_eq!(what(&c, at(50.0, 0.0), 6100.0, T0), Some(What::Ceiling));
+    assert_eq!(c.step, 125.0);
+    assert!(c.in_corridor(at(50.0, 19.0)) && !c.in_corridor(at(50.0, 21.0)));
+}
+
+#[test]
+fn the_mesh_refines_round_what_was_compiled() {
+    let zones = [zone(ZoneKind::KeepOut, Outline::Circle { c: ll(50.0, 0.0), r: 5.0 * KM })];
+    let c = compile(params(0, &[]), Inputs { zones: &zones, ..Default::default() });
+    let spec = Spec::from_settings(&resolve(0, &[]), 40.0 * KM);
+    let m = Mesh::build(c.frame.clone(), &spec, &c.outlines()).unwrap();
+    let edge = m.nearest(at(45.0, 0.0));
+    assert_eq!(m.nodes[edge as usize].spacing, 250.0);
+    let far = m.nearest(at(25.0, 15.0));
+    assert_eq!(m.nodes[far as usize].spacing, 2000.0);
+    // No node inside the keep-out is open.
+    let t = T0;
+    let open_inside = m
+        .nodes
+        .iter()
+        .filter(|n| n.at.dist(at(50.0, 0.0)) < 5.0 * KM && c.at(n.at, 1000.0, t).blocked.is_none())
+        .count();
+    assert_eq!(open_inside, 0);
+}
+
+/// Sizes and times for the plan: `cargo test -p c2-route --release -- --ignored --nocapture bench`.
+#[test]
+#[ignore]
+fn bench_mesh_and_compile() {
+    struct Hills;
+    impl Ground for Hills {
+        fn ground_msl(&self, p: LatLon) -> Option<f64> {
+            Some(500.0 + 400.0 * (p.lat * 40.0).sin() * (p.lon * 37.0).cos())
+        }
+    }
+    for km in [50.0, 200.0, 500.0] {
+        let a = LatLon::new(31.0, -7.0);
+        let f = Frame::new(a, destination(a, 60.0, km * KM));
+        let width = crate::mesh::auto_widths(km * KM)[0];
+        let zones = [zone(ZoneKind::KeepOut, Outline::Circle { c: f.to_latlon(at(km / 2.0, 3.0)), r: 8.0 * KM })];
+        let threats = [Threat {
+            id: "t".into(),
+            name: "t".into(),
+            at: f.to_latlon(at(km / 3.0, -5.0)),
+            range_m: 15.0 * KM,
+            ceiling_m: 0.0,
+            line_of_sight: true,
+            speed_mps: 0.0,
+            seen_ms: T0,
+        }];
+        let t = std::time::Instant::now();
+        let c = Constraints::compile(
+            f.clone(),
+            width,
+            params(0, &[]),
+            window(),
+            Inputs { zones: &zones, threats: &threats, ground: Some(&Hills), weather: Some(&Forecast), ..Default::default() },
+        );
+        let compiled = t.elapsed();
+        let t = std::time::Instant::now();
+        let m = Mesh::build(f, &Spec::from_settings(&resolve(0, &[]), width), &c.outlines()).unwrap();
+        let meshed = t.elapsed();
+        println!(
+            "{km} km, corridor {:.0} km: compile {:?}, mesh {:?}, {} points, {} joins, {} levels",
+            width / KM,
+            compiled,
+            meshed,
+            m.len(),
+            m.edges(),
+            c.levels.len()
+        );
+    }
+}
