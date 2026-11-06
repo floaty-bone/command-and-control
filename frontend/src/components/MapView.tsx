@@ -1215,9 +1215,9 @@ export default function MapView({
         fill: Entity | null
         line: Entity
         label: Entity
-        /** Its volume, for a zone with a ceiling: the walls, the ceiling's and floor's outlines, the corners. */
+        /** Its volume, for a zone with a ceiling: its walls. */
         volume: Entity[]
-        volumeStyle?: { line: Color; alpha: number; width: number }
+        volumeStyle?: { line: Color; alpha: number }
         zone: Zone
         points: LatLon[]
         heights: number[]
@@ -1249,15 +1249,15 @@ export default function MapView({
     }
     /**
      * A zone with a ceiling drawn as the volume it is: walls from its floor (the ground when it has none) to its
-     * ceiling in the zone's own colour, nearly clear, so what is inside still reads; the ceiling's outline in the
-     * zone's line style, the floor's too when it is off the ground, and a hairline up each corner of a polygon.
-     * Levels above ground follow the ground sample by sample; levels above sea level are flat.
+     * ceiling in the zone's own colour, nearly clear, so what is inside still reads. No edges of its own: the zone's
+     * outline stays on the ground, and the walls' colour is the volume. Levels above ground follow the ground
+     * sample by sample; levels above sea level are flat.
      */
-    const buildVolume = (zone: Zone, line: Color, style: (typeof zoneStyle)[ZoneKind], alpha: number, width: number): Entity[] => {
+    const buildVolume = (zone: Zone, line: Color, alpha: number): Entity[] => {
       const ceiling = zone.ceiling
       if (!ceiling) return []
-      // Its own light ring, not the outline's 300 samples: walls and their edges are the most geometry a zone
-      // draws, so a polygon keeps its corners and a point every 250 m between them, a circle 48 points, 120 at most.
+      // Its own light ring, not the outline's 300 samples: walls are the most geometry a zone draws, so a polygon
+      // keeps its corners and a point every 250 m between them, a circle 48 points, 120 at most.
       const points = 'polygon' in zone.shape ? densify(zone.shape.polygon, 250, VOLUME_MAX_POINTS) : outline(zone, 40, 48)
       const sampled = points.map((p) => groundAt(p.lat, p.lon))
       const known = sampled.filter((h): h is number => h !== undefined)
@@ -1268,39 +1268,17 @@ export default function MapView({
       const floorH = heights.map((h, i) => (zone.floor ? Math.max(at(zone.floor, i), h) : h))
       const ceilH = heights.map((_, i) => Math.max(at(ceiling, i), floorH[i]))
       if (ceilH.every((c, i) => c - floorH[i] < drawHeight(1))) return []
-      const ringAt = (hs: number[]) => points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, hs[i]))
-      const edge = (positions: Cartesian3[], w: number, a: number, dashed: boolean) =>
-        viewer.entities.add({
-          polyline: {
-            positions,
-            width: w,
-            arcType: ArcType.NONE,
-            material: dashed
-              ? new ZoneLineMaterialProperty(line.withAlpha(a), style.dashLength ?? 0, style.dashPattern ?? 0b11111111).asProperty()
-              : new ColorMaterialProperty(line.withAlpha(a)),
-          },
-        })
-      const out: Entity[] = [
+      return [
         viewer.entities.add({
           wall: {
-            positions: ringAt(ceilH),
+            positions: points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, ceilH[i])),
             minimumHeights: floorH,
             maximumHeights: ceilH,
             material: new ColorMaterialProperty(line.withAlpha(alpha)),
             outline: false,
           },
         }),
-        edge(ringAt(ceilH), width, line.alpha, true),
       ]
-      if (zone.floor) out.push(edge(ringAt(floorH), width, line.alpha, true))
-      // The corners: a polygon's own vertices, found among the outline's samples; a circle has none.
-      if ('polygon' in zone.shape) {
-        for (const c of zone.shape.polygon) {
-          const i = points.reduce((best, p, k) => (Math.hypot(p.lat - c.lat, p.lon - c.lon) < Math.hypot(points[best].lat - c.lat, points[best].lon - c.lon) ? k : best), 0)
-          out.push(edge([Cartesian3.fromDegrees(points[i].lon, points[i].lat, floorH[i]), Cartesian3.fromDegrees(points[i].lon, points[i].lat, ceilH[i])], 1, line.alpha * 0.6, false))
-        }
-      }
-      return out
     }
     const syncZones = () => {
       const seen = new Set<string>()
@@ -1352,7 +1330,7 @@ export default function MapView({
           if (existing.volume.length) {
             for (const e of existing.volume) viewer.entities.remove(e)
             const v = existing.volumeStyle!
-            existing.volume = buildVolume(zone, v.line, style, v.alpha, v.width)
+            existing.volume = buildVolume(zone, v.line, v.alpha)
           }
           changed = true
           continue
@@ -1400,8 +1378,8 @@ export default function MapView({
         })
         // Its walls: barely there (the near and far wall overlap, so half what a fill would be), a little more while
         // selected or alerting, fainter still out of force.
-        const volumeStyle = { line, alpha: (level ? 0.07 : selected ? 0.05 : 0.025) * (dim && !level ? 0.5 : 1), width: (level ? 1.5 : 1) + (selected ? 0.5 : 0) }
-        const volume = buildVolume(zone, line, style, volumeStyle.alpha, volumeStyle.width)
+        const volumeStyle = { line, alpha: (level ? 0.1 : selected ? 0.07 : 0.04) * (dim && !level ? 0.5 : 1) }
+        const volume = buildVolume(zone, line, volumeStyle.alpha)
         zoneEntities.set(zone.id, { fill, line: lineEntity, label, volume, volumeStyle, zone, points, heights, filled: wantsFill, level, selected, dim })
       }
       for (const [id, z] of zoneEntities) {
