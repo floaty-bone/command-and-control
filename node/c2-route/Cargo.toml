@@ -1,0 +1,9 @@
+[package]
+name = "c2-route"
+version = "0.1.0"
+description = "The route planner on the asset's node: its settings, presets and authority (ROUTE_PLANNING_PLAN.md)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

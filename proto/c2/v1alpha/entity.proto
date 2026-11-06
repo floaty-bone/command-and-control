@@ -78,6 +78,18 @@ message Entity {
   WeatherWanted weather_wanted = 39;
   // What a TEMPLATE_NODE entity holds on board (WEATHER_PLAN.md step 3).
   HeldData held_data = 40;
+  // What a TEMPLATE_PRESET entity is: a route preset an operator saved (ROUTE_PLANNING_PLAN step 1.2).
+  RoutePreset route_preset = 41;
+}
+
+// A saved route preset: a built-in preset with settings changed. Collaborative like a zone (zone.proto's PresetDoc).
+message RoutePreset {
+  string name = 1;
+  // The built-in preset it changes: "range", "fastest", "contested" or "contested_low".
+  string base = 2;
+  // As PlanRequest's.
+  map<string, double> settings = 3;
+  map<string, string> choices = 4;
 }
 
 // Lattice's `transponderCodes`. Codes are kept as Lattice keeps them: Mode 3/A as its four octal digits read as
@@ -281,6 +293,8 @@ enum Template {
   TEMPLATE_FEATURE = 9;
   // A node of the mesh, as it says itself: what it holds on board.
   TEMPLATE_NODE = 10;
+  // A route preset an operator saved, which every node sees and any order may use.
+  TEMPLATE_PRESET = 11;
 }
 
 // What the thing physically is. Drives the icon.

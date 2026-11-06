@@ -8,7 +8,7 @@ import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
  * Describes the file c2/v1alpha/common.proto.
  */
 export const file_c2_v1alpha_common = /*@__PURE__*/
-  fileDesc("ChdjMi92MWFscGhhL2NvbW1vbi5wcm90bxIKYzIudjFhbHBoYSI8CgNIbGMSEwoLcGh5c2ljYWxfbXMYASABKAYSDwoHbG9naWNhbBgCIAEoDRIPCgdub2RlX2lkGAMgASgJIioKBkxhdExvbhIPCgdsYXRfZGVnGAEgASgBEg8KB2xvbl9kZWcYAiABKAEiPwoIUG9zaXRpb24SDwoHbGF0X2RlZxgBIAEoARIPCgdsb25fZGVnGAIgASgBEhEKCWFsdF9oYWVfbRgDIAEoASKBAQoKUHJvdmVuYW5jZRIWCg5zb3VyY2Vfbm9kZV9pZBgBIAEoCRIYChBpbnRlZ3JhdGlvbl9uYW1lGAIgASgJEisKEnNvdXJjZV91cGRhdGVfdGltZRgDIAEoCzIPLmMyLnYxYWxwaGEuSGxjEhQKDGRlcml2ZWRfZnJvbRgEIAMoCWIGcHJvdG8z");
+  fileDesc("ChdjMi92MWFscGhhL2NvbW1vbi5wcm90bxIKYzIudjFhbHBoYSI8CgNIbGMSEwoLcGh5c2ljYWxfbXMYASABKAYSDwoHbG9naWNhbBgCIAEoDRIPCgdub2RlX2lkGAMgASgJIioKBkxhdExvbhIPCgdsYXRfZGVnGAEgASgBEg8KB2xvbl9kZWcYAiABKAEiSgoGUG9pbnQ0Eg8KB2xhdF9kZWcYASABKAESDwoHbG9uX2RlZxgCIAEoARINCgVhbHRfbRgDIAEoARIPCgd0aW1lX21zGAQgASgDIj8KCFBvc2l0aW9uEg8KB2xhdF9kZWcYASABKAESDwoHbG9uX2RlZxgCIAEoARIRCglhbHRfaGFlX20YAyABKAEigQEKClByb3ZlbmFuY2USFgoOc291cmNlX25vZGVfaWQYASABKAkSGAoQaW50ZWdyYXRpb25fbmFtZRgCIAEoCRIrChJzb3VyY2VfdXBkYXRlX3RpbWUYAyABKAsyDy5jMi52MWFscGhhLkhsYxIUCgxkZXJpdmVkX2Zyb20YBCADKAliBnByb3RvMw");
 
 /**
  * Describes the message c2.v1alpha.Hlc.
@@ -25,16 +25,23 @@ export const LatLonSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_common, 1);
 
 /**
+ * Describes the message c2.v1alpha.Point4.
+ * Use `create(Point4Schema)` to create a new message.
+ */
+export const Point4Schema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_common, 2);
+
+/**
  * Describes the message c2.v1alpha.Position.
  * Use `create(PositionSchema)` to create a new message.
  */
 export const PositionSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_common, 2);
+  messageDesc(file_c2_v1alpha_common, 3);
 
 /**
  * Describes the message c2.v1alpha.Provenance.
  * Use `create(ProvenanceSchema)` to create a new message.
  */
 export const ProvenanceSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_common, 3);
+  messageDesc(file_c2_v1alpha_common, 4);
 

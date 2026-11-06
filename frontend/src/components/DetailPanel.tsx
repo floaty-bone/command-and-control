@@ -26,6 +26,8 @@ import { heldText, onboardLine, shortName, type HeldData } from '../data/onboard
 import { sizeText } from '../data/sources'
 import VideoTile from './VideoTile'
 import WhenTool from './WhenTool'
+import RouteTool from './RouteTool'
+import type { Plan, RouteTable, SavedPreset } from '../data/route'
 
 interface Props {
   asset: Asset | null
@@ -79,6 +81,17 @@ interface Props {
   onGiveJob: (spec: Extract<TaskSpec, { type: 'job' }>, untilMs: number) => Promise<unknown>
   /** What its node holds on board for it (WEATHER_PLAN.md step 3), if its node says. */
   held: HeldData | null
+  /** What the next order's route is planned for (ROUTE_PLANNING_PLAN step 1.2). */
+  route: RouteToolProps
+}
+
+/** The Route tool's own props, passed through as one. */
+export interface RouteToolProps {
+  plan: Plan
+  table: RouteTable | null
+  saved: SavedPreset[]
+  onChange: (p: Plan) => void
+  onSave: (name: string) => void
 }
 
 /** How far around it a track counts as near, in metres. */
@@ -93,7 +106,7 @@ const NEAR_M = 1000
 export default function DetailPanel(props: Props) {
   const { asset, time, task, failure, picking, onOrder, onStop, onCancel, onResume } = props
   const { zones, tracks, onSelect, activity: events, engage, onConfirmEngage, onCancelEngage, when, onWhen } = props
-  const { scheduled, onReschedule, onStartNow, onCancelTask, agent, onOpenAgent, job, jobOpen, onJobOpen, onGiveJob } = props
+  const { scheduled, onReschedule, onStartNow, onCancelTask, agent, onOpenAgent, job, jobOpen, onJobOpen, onGiveJob, route } = props
   // A job needs an agent that may at least propose: one that only looks takes none.
   const takesJobs = !!agent?.up && (agent.authority === AgentAuthority.ACT || agent.authority === AgentAuthority.PROPOSE)
   if (!asset) {
@@ -147,7 +160,18 @@ export default function DetailPanel(props: Props) {
 
           {/* What it can be told to do comes first. One from outside takes no orders. */}
           {!asset.source && (
-            <Section title={task ? 'Retask' : 'Orders'} tools={!ap?.contingency && <WhenTool when={when} now={time} onChange={onWhen} />}>
+            <Section
+              title={task ? 'Retask' : 'Orders'}
+              tools={
+                !ap?.contingency && (
+                  <>
+                    {/* An aircraft's route is planned by its node, from the preset and settings set here. */}
+                    {asset.kind === 'air' && <RouteTool {...route} />}
+                    <WhenTool when={when} now={time} onChange={onWhen} />
+                  </>
+                )
+              }
+            >
               {ap?.contingency ? (
                 // Its flight controller has taken over and takes no orders: resuming is the only thing to do.
                 <Prop label="Autopilot" tone="warn">

@@ -261,6 +261,13 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.HeldData held_data = 40;
    */
   heldData?: HeldData | undefined;
+
+  /**
+   * What a TEMPLATE_PRESET entity is: a route preset an operator saved (ROUTE_PLANNING_PLAN step 1.2).
+   *
+   * @generated from field: c2.v1alpha.RoutePreset route_preset = 41;
+   */
+  routePreset?: RoutePreset | undefined;
 };
 
 /**
@@ -268,6 +275,43 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
  * Use `create(EntitySchema)` to create a new message.
  */
 export declare const EntitySchema: GenMessage<Entity>;
+
+/**
+ * A saved route preset: a built-in preset with settings changed. Collaborative like a zone (zone.proto's PresetDoc).
+ *
+ * @generated from message c2.v1alpha.RoutePreset
+ */
+export declare type RoutePreset = Message<"c2.v1alpha.RoutePreset"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * The built-in preset it changes: "range", "fastest", "contested" or "contested_low".
+   *
+   * @generated from field: string base = 2;
+   */
+  base: string;
+
+  /**
+   * As PlanRequest's.
+   *
+   * @generated from field: map<string, double> settings = 3;
+   */
+  settings: { [key: string]: number };
+
+  /**
+   * @generated from field: map<string, string> choices = 4;
+   */
+  choices: { [key: string]: string };
+};
+
+/**
+ * Describes the message c2.v1alpha.RoutePreset.
+ * Use `create(RoutePresetSchema)` to create a new message.
+ */
+export declare const RoutePresetSchema: GenMessage<RoutePreset>;
 
 /**
  * Lattice's `transponderCodes`. Codes are kept as Lattice keeps them: Mode 3/A as its four octal digits read as
@@ -2022,6 +2066,13 @@ export enum Template {
    * @generated from enum value: TEMPLATE_NODE = 10;
    */
   NODE = 10,
+
+  /**
+   * A route preset an operator saved, which every node sees and any order may use.
+   *
+   * @generated from enum value: TEMPLATE_PRESET = 11;
+   */
+  PRESET = 11,
 }
 
 /**

@@ -12,7 +12,7 @@ import { EntitySchema, Template } from '../gen/c2/v1alpha/entity_pb'
 import { FeatureSetSchema, LayerStyle, SourceRole, SourceShape, SourceState } from '../gen/c2/v1alpha/source_pb'
 import { TaskSchema } from '../gen/c2/v1alpha/task_pb'
 import { AlertSchema } from '../gen/c2/v1alpha/alert_pb'
-import { ClientMessageSchema } from '../gen/c2/v1alpha/api_pb'
+import { ClientMessageSchema, RouteSettingsSchema } from '../gen/c2/v1alpha/api_pb'
 import * as C from './convert'
 import { assignTask, BASE, initialWorld, stepWorld, stopTask, type World } from '../data/tasks'
 import { movingRuntimeS } from '../data/assets'
@@ -25,7 +25,7 @@ import { acknowledge } from '../data/alerts'
 const SIM_ONLY: Record<string, string[]> = {
   asset: ['status', 'anchor', 'expended'],
   track: ['contactId', 'picture', 'cov', 'wander'],
-  task: ['route', 'routeIndex', 'routeLengthM', 'sortie'],
+  task: ['route', 'routeIndex', 'routeLengthM', 'sortie', 'flightIndex'],
   zone: [],
   alert: [],
 }
@@ -258,4 +258,33 @@ console.log(`All ${statuses.length} task statuses round-trip`)
     got.length === 2 && got.every((b, k) => b.south === boxes[k].south && b.west === boxes[k].west && b.north === boxes[k].north && b.east === boxes[k].east)
   if (!same(asked) || !same(view.weatherWanted?.boxes ?? [])) throw new Error(`weather view: ${JSON.stringify(asked)} ${JSON.stringify(view.weatherWanted)}`)
   console.log('A weather view reads back as asked and as published')
+}
+
+// Routes (ROUTE_PLANNING_PLAN step 1.2): an order's plan and route, a saved preset, and the settings table.
+{
+  const plan = { preset: 'contested', settings: { floor: 120, arrive_at: 1_793_000_000_000 }, choices: { icing_tolerance: 'trace', bands: '1500,3000', max_time_to_divert: 'off' } }
+  const flight = {
+    preset: 'contested',
+    modelSource: 'None yet: the direct line at cruise',
+    points: [
+      { lat: 31.05, lon: -7.9, altM: 5800, timeMs: 1_793_000_000_000, airspeedMps: 56.6, why: 'From here' },
+      { lat: 31.06, lon: -7.95, altM: 5800, timeMs: 1_793_000_090_000, airspeedMps: 56.6, why: 'Direct, at its altitude and cruise' },
+    ],
+  }
+  const task = { id: 'x', name: 'TASK-X', assetId: 'a1', spec: { type: 'moveTo' as const, point: { lat: 31.06, lon: -7.95 } }, status: 'executing' as const, remainingM: 4000, plan, flight }
+  const back = C.protoToTask(fromBinary(TaskSchema, toBinary(TaskSchema, C.taskToProto(task as never))))
+  same(normalise(task, 'task'), normalise(back, 'task'), 'task with a route')
+  const order = fromBinary(ClientMessageSchema, toBinary(ClientMessageSchema, create(ClientMessageSchema, { body: { case: 'createTask', value: { assigneeId: 'a1', plan: C.planToProto(plan) } } })))
+  if (order.body.case !== 'createTask' || !order.body.value.plan) throw new Error('an order lost its plan')
+  same(plan, C.planFromProto(order.body.value.plan), 'order plan')
+  const saved = { id: 'preset-1', name: 'Night low', base: 'contested', settings: { floor: 45 }, choices: { models: 'ecmwf' } }
+  same(saved, C.entityToPreset(fromBinary(EntitySchema, toBinary(EntitySchema, C.presetToEntity(saved)))), 'preset')
+  const table = create(RouteSettingsSchema, {
+    settings: [{ key: 'floor', group: 'limits', unit: 'm AGL', kind: 'number', min: 0, max: 5000, tighter: 'higher', agent: 'tighten', meaning: 'Lowest', numberDefaults: { range: 300, contested: 60 } }],
+    presets: [{ id: 'range', name: 'Range', meaning: 'Far' }],
+  })
+  const t = C.routeTableFromProto(fromBinary(RouteSettingsSchema, toBinary(RouteSettingsSchema, table)))
+  if (t.settings[0].numbers.contested !== 60 || t.settings[0].unit !== 'm AGL' || t.presets[0].name !== 'Range') throw new Error(`route table: ${JSON.stringify(t)}`)
+  if (diffs.length) throw new Error(`Route round trip lost data:\n${diffs.join('\n')}`)
+  console.log('Plans, routes, presets and the settings table read back as sent')
 }

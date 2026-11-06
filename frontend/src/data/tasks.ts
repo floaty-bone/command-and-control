@@ -1,4 +1,5 @@
 import { localTimes } from './when'
+import type { FlightRoute, Plan } from './route'
 import { evaluate, type Alert } from './alerts'
 import { CONTINGENCY_ACTIVITY, isSilent, LOW_BATTERY, POWER_LABEL, stepAssets, type Asset } from './assets'
 import { vehicleOf } from '../vehicles'
@@ -212,6 +213,12 @@ export interface Task {
   startAt?: number
   /** When it ends if it hasn't by itself. */
   endAt?: number
+  /** What its route is planned for, as its node keeps it (ROUTE_PLANNING_PLAN step 1.2). */
+  plan?: Plan
+  /** The route its node planned, flown point by point. */
+  flight?: FlightRoute
+  /** The simulator's own: which of the route's points it is flying to. */
+  flightIndex?: number
 }
 
 /** One entry in an order's history. */
@@ -502,6 +509,8 @@ export function stepWorld(world: World, dt: number): World {
   const steering = new Map<string, number | null>()
   /** Speed in knots for an asset keeping its place on a team's orbit; others fly at their own. */
   const pace = new Map<string, number>()
+  /** The altitude an aircraft flying its node's route climbs or descends to, metres. */
+  const level = new Map<string, number>()
   /** What each asset fired this tick, those that came home to be turned round, and those spent. */
   const fires = new Map<string, Munition>()
   const turnaround = new Set<string>()
@@ -612,6 +621,23 @@ export function stepWorld(world: World, dt: number): World {
       }
       return task
     }
+    // An aircraft with a route from its node (ROUTE_PLANNING_PLAN step 1.2) flies its points in turn, each at its
+    // altitude and airspeed. The first is where it was when the route was planned.
+    const points = task.flight?.points ?? []
+    if (asset.kind === 'air' && points.length >= 2 && (task.spec.type === 'moveTo' || task.spec.type === 'returnToBase')) {
+      let index = Math.max(1, task.flightIndex ?? 1)
+      while (index < points.length - 1 && metresBetween(asset.lat, asset.lon, points[index].lat, points[index].lon) <= ARRIVAL_M) index += 1
+      const next = points[index]
+      const left = routeLength(asset, points.slice(index))
+      if (index === points.length - 1 && left <= ARRIVAL_M) {
+        if (task.spec.type === 'returnToBase') turnaround.add(asset.id)
+        return { ...task, status: 'complete', flightIndex: index, remainingM: 0 }
+      }
+      steering.set(asset.id, bearingTo(asset.lat, asset.lon, next.lat, next.lon))
+      if (next.airspeedMps > 0) pace.set(asset.id, next.airspeedMps / KNOT_MS)
+      level.set(asset.id, next.altM)
+      return { ...task, flightIndex: index, remainingM: left }
+    }
     if (!to) {
       steering.set(asset.id, null)
       return task
@@ -646,8 +672,11 @@ export function stepWorld(world: World, dt: number): World {
     const heading = steering.get(asset.id)
     if (heading === null) return { ...asset, speed: 0, status: 'active', anchor: undefined }
     if (heading !== undefined) {
+      const target = level.get(asset.id)
       return {
         ...asset,
+        // Climbing or descending to the route's altitude at a gentle 5 m/s.
+        ...(target !== undefined ? { alt: asset.alt + Math.max(-5 * dt, Math.min(5 * dt, target - asset.alt)) } : {}),
         heading,
         // A standing asset has to be given a speed to go anywhere.
         speed: pace.get(asset.id) ?? (asset.speed || vehicleOf(asset).cruiseKnots),

@@ -24,10 +24,12 @@ use crate::mesh::Mesh;
 use crate::pb::{
     Alert, ClientRole, ConnectionStatus, CreateTask, DeliveryState, Entity, HistoryReply, Hlc,
     LeftOut, LinkImpairment, LinkStatus, NodeLink, PeerCorrection, PeerDelete, PeerEntity,
-    Provenance, Query, QueryHistory, QueryReply, RecordKind, RuleDoc, SignedRevocations, Task,
+    PresetDoc, Provenance, Query, QueryHistory, QueryReply, RecordKind, RuleDoc, SignedRevocations, Task,
     TaskErrorCode, TaskStatus, TeamDoc, Template, ZoneDoc, client_message::Body as Request,
     peer_message::Body as PeerBody, task_spec,
 };
+use crate::presets::{self, Presets};
+use crate::route;
 use crate::rules::{self, Rules};
 use crate::store::{self, ChangeKind, Store};
 use crate::tasks::{self, Tasks};
@@ -168,6 +170,8 @@ pub struct State {
     pub teams: Teams,
     /// Every rule, collaborative like zones, and which tracks each has fired for.
     pub rules: Rules,
+    /// Every saved route preset, collaborative like zones.
+    pub presets: Presets,
     /// What this node needs to know about; `None` for everything.
     pub scope: Option<Scope>,
     /// For each record held for another node, by (kind, id): the sealed message its owner sent
@@ -197,6 +201,8 @@ struct Outcome {
     team: Option<TeamDoc>,
     /// A rule that changed, to store.
     rule: Option<RuleDoc>,
+    /// A saved route preset that changed, to store.
+    preset: Option<PresetDoc>,
 }
 
 impl Outcome {
@@ -209,6 +215,7 @@ impl Outcome {
             zone: None,
             team: None,
             rule: None,
+            preset: None,
         }
     }
 }
@@ -305,6 +312,12 @@ impl Node {
                 .filter(|r| rules::is_live(r))
                 .map(|r| (RULE_OWNER.to_string(), rules::entity(r))),
         );
+        entities.extend(
+            kept.presets
+                .iter()
+                .filter(|p| presets::is_live(p))
+                .map(|p| (PRESET_OWNER.to_string(), presets::entity(p))),
+        );
         let fired = db.meta(RULES_FIRED)?.unwrap_or_default();
         let state = State {
             clock,
@@ -320,6 +333,7 @@ impl Node {
             zones: Zones::restore(kept.zones),
             teams: Teams::restore(kept.teams),
             rules: Rules::restore(kept.rules, &fired),
+            presets: Presets::restore(kept.presets),
             scope: None,
             seals: kept.seals.into_iter().collect(),
             revocations: kept.revocations,
@@ -560,6 +574,9 @@ impl Node {
             Some(Body::TerrainAt(t)) => return Ok(reply(Vec::new(), crate::onboard::terrain_at(self, &t.points).await)),
             Some(Body::TerrainAlong(t)) => {
                 return Ok(reply(Vec::new(), crate::onboard::terrain_along(self, &t.path, t.spacing_m).await));
+            }
+            Some(Body::RouteSettings(_)) => {
+                return Ok(QueryReply { route_settings: Some(route::settings()), ..Default::default() });
             }
             None => return Err("empty query".into()),
         };
@@ -911,6 +928,19 @@ impl Node {
                 if team_orders::type_of(spec) == crate::pb::TaskType::Engage {
                     return Err("Engage is the operator's alone".into());
                 }
+                // Its route's settings within its authority: what its job allows, or the preset it picked.
+                let st = self.state.lock().await;
+                let proposed = route::normalise(c.plan.clone());
+                if let Some(why) = route::invalid(&proposed, &st.presets) {
+                    return Err(why);
+                }
+                let job = st
+                    .tasks
+                    .get(&c.parent_task_id)
+                    .filter(|t| crate::jobs::of(t).is_some())
+                    .and_then(|t| t.plan.clone());
+                let range = c2_route::settings::preset_index("range").expect("range");
+                route::agent_may(job.as_ref(), &proposed, &st.presets, range)?;
             }
             Request::PublishEntity(p) => {
                 let template = p
@@ -1886,6 +1916,7 @@ impl Node {
             team_id: order.team_id,
             start_time: order.start_time,
             complete_before: order.complete_before,
+            plan: Some(route::normalise(order.plan)),
             ..Default::default()
         };
         let stamp = tasks::Stamp {
@@ -2016,6 +2047,7 @@ impl Node {
                 start_time: task.start_time,
                 complete_before: task.complete_before,
                 leave_out: Vec::new(),
+                plan: task.plan.clone(),
             };
             let owner = owner_key(&self.node_id, &by.integration_name);
             match mesh
@@ -2160,6 +2192,15 @@ impl Node {
                 stamp: rules::stamp(doc),
                 home: String::new(),
                 body: PeerBody::Rule(doc.clone()),
+            });
+        }
+        for doc in st.presets.all() {
+            out.push(Record {
+                kind: RecordKind::Preset,
+                id: doc.id.clone(),
+                stamp: presets::stamp(doc),
+                home: String::new(),
+                body: PeerBody::Preset(doc.clone()),
             });
         }
         if let Some(signed) = &st.revocations {
@@ -2318,6 +2359,22 @@ impl State {
                     let doc = rules::edit(self.rules.get(&entity.entity_id), &entity, &by, now);
                     return Ok(self.apply_rule(doc, true));
                 }
+                if template == Some(Template::Preset) {
+                    if !operator {
+                        return Err(denied());
+                    }
+                    if entity.entity_id.is_empty() {
+                        return Err("entity_id is empty".into());
+                    }
+                    if let Some(why) = presets::invalid(&entity) {
+                        return Err(why);
+                    }
+                    let now = self.clock.now();
+                    let by = owner_key(self.clock.node_id(), owner);
+                    let doc =
+                        presets::edit(self.presets.get(&entity.entity_id), &entity, &by, now);
+                    return Ok(self.apply_preset(doc, true));
+                }
                 // An operator may also place a track by hand, from the map's right-click menu.
                 if operator && template != Some(Template::Geo) && template != Some(Template::Track)
                 {
@@ -2405,6 +2462,14 @@ impl State {
                 doc.deleted = Some(self.clock.now());
                 Ok(self.apply_rule(doc, true))
             }
+            Request::DeleteEntity(d) if self.presets.get(&d.entity_id).is_some() => {
+                if !operator {
+                    return Err(denied());
+                }
+                let mut doc = self.presets.get(&d.entity_id).cloned().expect("checked");
+                doc.deleted = Some(self.clock.now());
+                Ok(self.apply_preset(doc, true))
+            }
             Request::DeleteEntity(d) if self.teams.get(&d.entity_id).is_some() => {
                 if !operator {
                     return Err(denied());
@@ -2458,6 +2523,11 @@ impl State {
                 if !operator {
                     return Err(denied());
                 }
+                let plan = route::normalise(c.plan.clone());
+                if let Some(why) = route::invalid(&plan, &self.presets) {
+                    return Err(why);
+                }
+                let routed = self.route_for(&c, &plan);
                 let spec = c.spec.ok_or("no order")?;
                 // Its flight controller has taken over: an order would only wait behind the contingency.
                 if self
@@ -2487,6 +2557,8 @@ impl State {
                     parent_task_id: c.parent_task_id.clone(),
                     team_id: c.team_id.clone(),
                     note: String::new(),
+                    plan: Some(plan),
+                    route: routed,
                 };
                 let stamp = self.stamp(owner);
                 let changes = self
@@ -2704,6 +2776,79 @@ impl State {
         done
     }
 
+    /// Merges a saved route preset's doc in, as `apply_zone` does a zone's.
+    fn apply_preset(&mut self, doc: PresetDoc, local: bool) -> Outcome {
+        let id = doc.id.clone();
+        let Some(merged) = self.presets.merge(doc) else {
+            return Outcome::new(id, Vec::new());
+        };
+        let change = if presets::is_live(&merged) {
+            Some(self.store.set_derived(PRESET_OWNER, presets::entity(&merged)))
+        } else {
+            self.store.remove_derived(&id)
+        };
+        if local {
+            self.outbound.push(PeerBody::Preset(merged.clone()));
+        }
+        let mut done = Outcome::new(id, change.into_iter().map(Event::Entity).collect());
+        done.preset = Some(merged);
+        done
+    }
+
+    /// The route an order is planned along (ROUTE_PLANNING_PLAN step 1.2), with Auto's preset picked: for now the
+    /// direct line, at the asset's altitude and cruise, for an order that goes to one place. None for any other, or
+    /// for an asset that doesn't say where it is.
+    fn route_for(&self, c: &CreateTask, plan: &crate::pb::PlanRequest) -> Option<crate::pb::Route> {
+        use crate::pb::task_spec::Spec;
+        let asset = self.store.get(&c.assignee_id)?;
+        let from = asset.location.as_ref()?.position.clone()?;
+        let catalog = asset.task_catalog.clone().unwrap_or_default();
+        let to = match c.spec.as_ref()?.spec.as_ref()? {
+            Spec::MoveTo(m) => m.point.clone()?,
+            Spec::ReturnToBase(_) => catalog.home.clone()?,
+            _ => return None,
+        };
+        let shapes: Vec<(crate::pb::GeoShape, bool)> = self
+            .zones
+            .all()
+            .filter(|d| zones::is_live(d))
+            .map(zones::entity)
+            .filter_map(|e| {
+                let geo = e.geo_details?;
+                let hostile = geo.hostile && geo.zone_kind() == crate::pb::ZoneKind::KeepOut;
+                Some((e.geo_shape?, hostile))
+            })
+            .filter(|(_, hostile)| *hostile)
+            .collect();
+        let rings: Vec<route::Danger> = self
+            .store
+            .snapshot()
+            .into_iter()
+            .filter_map(|e| {
+                let t = e.target_priority.as_ref()?;
+                let p = e.location.as_ref()?.position.as_ref()?;
+                (t.threat && t.threat_range_m > 0.0).then_some(route::Danger::Ring {
+                    lat: p.lat_deg,
+                    lon: p.lon_deg,
+                    range_m: t.threat_range_m,
+                })
+            })
+            .collect();
+        let dangers = rings
+            .into_iter()
+            .chain(shapes.iter().map(|(s, _)| route::Danger::Hostile(s)));
+        let auto = route::auto_preset(
+            (from.lat_deg, from.lon_deg),
+            (to.lat_deg, to.lon_deg),
+            plan,
+            dangers,
+        );
+        let used = route::effective(plan, &self.presets, auto);
+        let base = c2_route::settings::preset_index(&plan.preset).unwrap_or(auto);
+        let start = c.start_time.as_ref().map_or(0, tasks::ms).max(Node::now_ms());
+        Some(route::direct(base, &from, &to, catalog.cruise_mps, &used, start))
+    }
+
     /// What an order is aimed at, as this node holds it: its track or zone, if it names one.
     fn aimed(&self, spec: &crate::pb::TaskSpec) -> Option<Entity> {
         team_orders::target_id(spec).and_then(|id| self.store.get(id))
@@ -2712,6 +2857,10 @@ impl State {
     /// Why the asset an order is for can't take it, if this node holds the asset and it can't. One
     /// that advertises no catalog says nothing about itself, and is left to judge for itself.
     fn refusal(&self, c: &CreateTask) -> Option<String> {
+        // A plan naming what doesn't exist is refused before anything else, wherever the order goes.
+        if let Some(why) = route::invalid(&route::normalise(c.plan.clone()), &self.presets) {
+            return Some(why);
+        }
         // A job is for the asset's agent, not the asset: `job_refusal` judges it.
         if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
             return None;
@@ -3369,6 +3518,7 @@ impl State {
             PeerBody::Zone(doc) => Ok(self.apply_zone(doc, false)),
             PeerBody::Team(doc) => Ok(self.apply_team(doc, false)),
             PeerBody::Rule(doc) => Ok(self.apply_rule(doc, false)),
+            PeerBody::Preset(doc) => Ok(self.apply_preset(doc, false)),
             PeerBody::Impairment(link) => {
                 self.link = link;
                 Ok(Outcome::new("", vec![Event::Link(LinkStatus::default())]))
@@ -3395,6 +3545,7 @@ impl State {
             done.zone.as_ref(),
             done.team.as_ref(),
             done.rule.as_ref(),
+            done.preset.as_ref(),
         );
     }
 
@@ -3406,6 +3557,7 @@ impl State {
         zone: Option<&ZoneDoc>,
         team: Option<&TeamDoc>,
         rule: Option<&RuleDoc>,
+        preset: Option<&PresetDoc>,
     ) {
         let State {
             clock,
@@ -3453,6 +3605,9 @@ impl State {
             if let Some(r) = rule {
                 w.put_rule(r)?;
             }
+            if let Some(p) = preset {
+                w.put_preset(p)?;
+            }
             if let Some((id, path, value, by)) = correction {
                 w.put_correction(id, path, value, by)?;
             }
@@ -3485,9 +3640,12 @@ pub const TEAM_OWNER: &str = "*/teams";
 /// The owner the store files rules under, as zones.
 pub const RULE_OWNER: &str = "*/rules";
 
+/// The owner the store files saved route presets under, as zones.
+pub const PRESET_OWNER: &str = "*/presets";
+
 /// Whether the store's entity under `owner` is derived from a collaborative doc, not published.
 pub fn is_derived(owner: &str) -> bool {
-    owner == ZONE_OWNER || owner == TEAM_OWNER || owner == RULE_OWNER
+    owner == ZONE_OWNER || owner == TEAM_OWNER || owner == RULE_OWNER || owner == PRESET_OWNER
 }
 
 /// Whether `owner` is a client of this node. Owners without a node prefix predate the mesh and
@@ -3697,7 +3855,7 @@ pub fn spawn_expiry(node: Arc<Node>) {
             if events.is_empty() {
                 continue;
             }
-            st.write(&events, None, &[], None, None, None);
+            st.write(&events, None, &[], None, None, None, None);
             for event in events {
                 let _ = node.events.send(Arc::new(event));
             }

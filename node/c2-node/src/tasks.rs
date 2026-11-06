@@ -111,6 +111,9 @@ pub struct NewOrder {
     pub complete_before_ms: Option<i64>,
     /// Said with its Given entry: why this asset, when it isn't the one asked for.
     pub note: String,
+    /// What its route is planned for, and the route (ROUTE_PLANNING_PLAN step 1.2).
+    pub plan: Option<crate::pb::PlanRequest>,
+    pub route: Option<crate::pb::Route>,
 }
 
 /// Something that changed, as subscribers should now see it.
@@ -359,6 +362,8 @@ impl Tasks {
             delivery_state: delivery as i32,
             parent_task_id: order.parent_task_id,
             team_id: order.team_id,
+            plan: order.plan,
+            route: order.route,
             ..Default::default()
         };
         log(&mut task, TaskLogKind::Created, stamp, &order.note);
@@ -639,6 +644,9 @@ impl Tasks {
         // Which team order it is part of is the node's, like who gave it.
         task.parent_task_id = held.parent_task_id.clone();
         task.team_id = held.team_id.clone();
+        // So are its plan and route: planned by the node, flown by the agent.
+        task.plan = held.plan.clone();
+        task.route = held.route.clone();
         if task.delivery_state() == DeliveryState::Unspecified {
             task.delivery_state = held.delivery_state;
         }

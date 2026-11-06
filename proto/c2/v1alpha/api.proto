@@ -152,6 +152,8 @@ message CreateTask {
   // For an order to a team: members it isn't for, left out as the reply says, such as the members an
   // agent stood down for once a person took them over.
   repeated string leave_out = 9;
+  // What its route is planned for (ROUTE_PLANNING_PLAN step 1.2). Unset is the Auto preset.
+  PlanRequest plan = 10;
 }
 
 // Ask the assignee to stop. It may accept or refuse, and answers through UpdateTask.
@@ -528,16 +530,52 @@ message Query {
     WeatherAlong weather_along = 3;
     TerrainAt terrain_at = 4;
     TerrainAlong terrain_along = 5;
+    // The route planner's settings table (ROUTE_PLANNING_PLAN step 1.2), answered with QueryReply's `route_settings`.
+    RouteSettingsQuery route_settings = 6;
   }
 }
 
-// A point in four dimensions: where, how high (metres above mean sea level) and when.
-message Point4 {
-  double lat_deg = 1;
-  double lon_deg = 2;
-  double alt_m = 3;
-  // Milliseconds since the epoch; 0 for now.
-  int64 time_ms = 4;
+message RouteSettingsQuery {}
+
+// Every setting a route is planned with, and the built-in presets: one table that the operator's screen, the agent
+// and the node all read (`c2-route`'s settings.rs).
+message RouteSettings {
+  repeated RouteSetting settings = 1;
+  repeated RoutePresetInfo presets = 2;
+}
+
+message RouteSetting {
+  // "cost_index", "hazard_cost.icing".
+  string key = 1;
+  // "objective", "limits", "search", "replan".
+  string group = 2;
+  // As the operator sees it: "m", "kg/min", "%"; empty for none.
+  string unit = 3;
+  // "number", "choice", "list" (comma-separated numbers) or "time" (milliseconds since the epoch).
+  string kind = 4;
+  double min = 5;
+  double max = 6;
+  // A choice's options, tightest first.
+  repeated string options = 7;
+  // The word for no value, for a setting that may have none: "vehicle", "auto", "off", "none", "now".
+  string none = 8;
+  // Which way is tighter for a limit: "lower" or "higher" (a choice's options are tightest first); empty for none.
+  string tighter = 9;
+  // What the agent may do with it: "free", "tighten" or "never".
+  string agent = 10;
+  // Its line of meaning: what it trades.
+  string meaning = 11;
+  // Its value in each built-in preset, by preset id: a number, or, for a choice or a list, its text. A preset with
+  // neither has none (`none`).
+  map<string, double> number_defaults = 12;
+  map<string, string> choice_defaults = 13;
+}
+
+message RoutePresetInfo {
+  string id = 1;
+  string name = 2;
+  // What it is for, in a line.
+  string meaning = 3;
 }
 
 // Every field at each point, from every model held, or only `model` ("GFS", "ECMWF").
@@ -600,6 +638,7 @@ message QueryReply {
   repeated Candidate candidates = 2;
   repeated WeatherSample weather = 3;
   repeated TerrainSample terrain = 4;
+  RouteSettings route_settings = 5;
 }
 
 message Candidate {

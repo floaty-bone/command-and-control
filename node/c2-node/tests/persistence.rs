@@ -92,6 +92,7 @@ fn order() -> Body {
         start_time: None,
         complete_before: None,
         leave_out: Vec::new(),
+        plan: None,
         assignee_id: "a1".into(),
         spec: Some(hold()),
     })

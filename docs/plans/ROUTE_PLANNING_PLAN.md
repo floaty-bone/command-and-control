@@ -226,15 +226,15 @@ a collaborative field in `ZoneDoc` with its own stamp, the pattern name, kind an
 | `ZoneDoc` | `ZoneVerticalField vertical = 7`, `ZoneActiveField active = 8`, `ZoneHostileField hostile = 9`: each `{ value; Hlc stamp }` | 1.1 ✅ |
 | `TargetPriority` | `double threat_ceiling_m = 4` (m MSL; 0 means unlimited), `bool line_of_sight = 5`, each its own override path | 1.1 ✅ |
 | `enum AltRef` | `ALT_REF_UNSPECIFIED`, `ALT_REF_MSL`, `ALT_REF_AGL` | 1.1 ✅ |
-| `PresetDoc` | `{ id; name; base; settings; deleted; created_by }`, collaborative (choice 8) | 1.2 |
+| `PresetDoc` | `{ id; name; spec (base, settings, choices); deleted; created_by }`, collaborative (choice 8); clients see `TEMPLATE_PRESET` with `RoutePreset` | 1.2 ✅ |
 
 **`task.proto`:**
 
 | Field | What | Step |
 | ----- | ---- | ---- |
-| `Task.plan = 20` | `PlanRequest { string preset; map<string, double> settings; map<string, string> choices; repeated AgentBounds bounds; }`. `settings` holds the numeric overrides and `choices` the enumerated ones. Unset means the preset's value | 1.2 |
-| `Task.route = 21` | `Route { string preset; repeated RoutePoint points; RouteCost cost; repeated Binding binding; repeated RouteOption options; string model_source; Timestamp planned_at; string forecast_run; map<string, double> settings_used; }` | 1.2 (shape), 4.2 (filled) |
-| `RoutePoint` | `{ Point4 at; double airspeed_mps; double fuel_left; double min_safe_alt_m; bool exposed; bool visible; string why; }` | 1.2 |
+| `Task.plan = 20` | `PlanRequest { string preset; map<string, double> settings; map<string, string> choices; repeated AgentBounds bounds; }`. `settings` holds the numeric overrides and `choices` the enumerated ones. Unset means the preset's value. Also `CreateTask.plan = 10` | 1.2 ✅ |
+| `Task.route = 21` | `Route { string preset; repeated RoutePoint points; RouteCost cost; repeated Binding binding; repeated RouteOption options; string model_source; Timestamp planned_at; string forecast_run; map<string, double> settings_used; }` | 1.2 ✅ (shape), 4.2 (filled) |
+| `RoutePoint` | `{ Point4 at; double airspeed_mps; double fuel_left; double min_safe_alt_m; bool exposed; bool visible; string why; }` (`Point4` moved to common.proto) | 1.2 ✅ |
 | `RouteCost` | `{ double total; map<string, double> terms; double time_s; double fuel_used; double reserve_at_b; double exposed_s; double visible_s; double hidden_share; double hazard_s; double model_spread; }` | 4.2 |
 | `Binding` | `{ string setting; double value; double margin; string where; }`, e.g. `reserve_at_b`, 10.0, 0.4, "at B". A limit within 10% of its value counts as binding | 4.4 |
 | `RouteOption` | `{ string label; map<string, double> settings; RouteCost cost; repeated Binding binding; repeated RoutePoint points; }` | 4.2 |
@@ -244,7 +244,7 @@ a collaborative field in `ZoneDoc` with its own stamp, the pattern name, kind an
 - `PlanSweep { from, to, PlanRequest, repeated SweepAxis axes (setting, from, to, steps; at most 2 axes, 25 points) }`:
   returns the non-dominated routes.
 - `RouteCheck { task_id }`: the findings.
-- `Settings {}`: the settings table itself, with units, bounds, defaults per preset and each line of meaning, for
+- `RouteSettingsQuery {}` (step 1.2 ✅, answered with `QueryReply.route_settings`): the settings table itself, with units, bounds, defaults per preset and each line of meaning, for
   screens and the agent.
 
 `check:schema` round-trips every field, and `convert.ts` maps each both ways.
@@ -301,7 +301,7 @@ steps are grouped in seven parts.
 
 **Done (2026-11-06).** As above, every check passing; see PROGRESS.md for what each found.
 
-#### Step 1.2 — Settings, presets and routes on the wire; the simulator flies a route
+#### Step 1.2 — Settings, presets and routes on the wire; the simulator flies a route ✅
 
 **What the operator sees.**
 - **The order dialog** gains one compact row: the preset (`Auto · Range · Fastest · Contested · Contested low`, a
@@ -333,6 +333,39 @@ steps are grouped in seven parts.
   - the authority rules: tighten passes, loosen fails, operator-widened passes
 - **`npm run test`:** the grid's lit state and reset.
 - **Headless Chrome:** the dialog's settings and a saved preset seen on a second operator.
+
+**Done (2026-11-06).** Settled while building it:
+- **The table** is `node/c2-route/src/settings.rs`, a crate of its own with no wire types: 65 settings, the four
+  presets, `check`, `resolve` and `agent_may`. The node maps it (`c2-node/src/route.rs`) and serves it as
+  `RouteSettingsQuery`; the browser reads only what the node sends.
+- **Contested low** is Contested with `floor` 30 m, `terrain_clearance` 30 m, `terrain_clearance_radius` 150 m,
+  `visibility_cost` 1 and `masking_bonus` 1.
+- **None.** A value the tables give as *vehicle*, *auto*, *off*, *none* or *now* is a setting's `none`; for a limit it
+  is always the loosest. On the wire a numeric setting set to none travels in `choices` as its word
+  (`"max_time_to_divert": "off"`), and `bands` as comma-separated metres. Bounds that read "≤ vehicle" are the widest
+  sane range until step 2.1 gives each vehicle its own.
+- **Which way is tighter** is part of each limit; a list is tighter as a subset. `depart_at`, `arrive_at` and
+  `arrival_tolerance` are the agent's to set (the qualification scenario sets `arrive_at`). `adopt.cut_off` is not a
+  setting: it follows `adopt.*` within the job's limits.
+- **Authority.** An agent's order is judged against its job's plan and bounds; with no job, against the preset it
+  picked as that preset stands, so picking Contested under a Range job is refused for loosening `floor`. An agent
+  can't set bounds. Checked in `agent_change`, so every agent's order passes it on whichever node the agent runs.
+- **Auto** picks Contested when a marked threat's ring plus `threat_buffer`, or a hostile keep-out, lies on the
+  direct line (sampled every 200 m), Range otherwise; `Route.preset` says which.
+- **The route** is planned on the asset's node for Move to and Return to base: the direct line from where the asset
+  is, at its own altitude (HAE taken as MSL until the terrain step) and its catalog's cruise, with `settings_used`.
+  Other orders carry their plan and no route yet. The plan and route are the node's: an agent's report can't change
+  them.
+- **The order dialog** is the Orders header: a Route tool beside When, reading the preset (`Auto`, `Contested · 2`),
+  lit once anything differs from Auto, shown for aircraft and teams. The order given next takes it and it goes back to
+  Auto, as When does. Saving makes a `TEMPLATE_PRESET` entity (`PresetDoc`, collaborative, name and spec each their
+  own field); a preset saved from a saved one keeps that one's changes under the order's, so presets stand on a
+  built-in base only.
+- **Checks:** `c2-route` tests (presets within bounds, table whole, tighten/loosen/widened, preset changes judged by
+  value); `c2-node` tests (preset merge, plan validity, saved preset over its base, agent against its job, Auto,
+  direct line; the API end to end); `check:schema` (plan, route, preset, table); `check:route` (lit, reset, preset
+  change, typed values, and the simulator flying a dog-leg route at its altitudes and airspeed); `sim:route` (new, ports
+  7210-7212); headless Chrome on two operators.
 
 ### Part 2 — The vehicle
 

@@ -38,7 +38,13 @@ import {
   TaskType as PbTaskType,
   type Task as PbTask,
   type TaskSpec as PbTaskSpec,
+  PlanRequestSchema,
+  RouteSchema,
+  type PlanRequest as PbPlanRequest,
+  type Route as PbRoute,
 } from '../gen/c2/v1alpha/task_pb'
+import type { RouteSettings as PbRouteSettings } from '../gen/c2/v1alpha/api_pb'
+import type { FlightRoute, Plan, RouteSetting, RouteTable, SavedPreset } from '../data/route'
 import type { Alert, AlertLevel } from '../data/alerts'
 import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
@@ -925,6 +931,8 @@ export function taskToProto(t: Task): PbTask {
     progress: { remainingM: t.remainingM ?? undefined, fraction: t.progress },
     parentTaskId: t.parentId ?? '',
     teamId: t.teamId ?? '',
+    plan: t.plan ? planToProto(t.plan) : undefined,
+    route: t.flight ? flightToProto(t.flight) : undefined,
   })
 }
 
@@ -949,6 +957,8 @@ export function protoToTask(p: PbTask): Task {
   if (p.teamId) task.teamId = p.teamId
   if (p.startTime) task.startAt = fromTime(p.startTime)
   if (p.completeBefore) task.endAt = fromTime(p.completeBefore)
+  if (p.plan) task.plan = planFromProto(p.plan)
+  if (p.route?.points.length) task.flight = flightFromProto(p.route)
   if (p.history.length) {
     task.history = p.history.map((e): TaskLogEntry => {
       const entry: TaskLogEntry = { kind: LOG_KIND[e.kind] ?? 'status', by: e.by, at: fromHlc(e.time) }
@@ -1128,4 +1138,75 @@ export function featureSetToItems(set: FeatureSet): LayerItem[] {
     at: 0,
     magnitude: 0,
   }))
+}
+
+// --- Routes (ROUTE_PLANNING_PLAN step 1.2) ------------------------------------------------------
+
+export function planToProto(p: Plan): MessageInitShape<typeof PlanRequestSchema> {
+  return { preset: p.preset, settings: { ...p.settings }, choices: { ...p.choices } }
+}
+
+export function planFromProto(p: PbPlanRequest): Plan {
+  return { preset: p.preset || 'auto', settings: { ...p.settings }, choices: { ...p.choices } }
+}
+
+export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSchema> {
+  return {
+    preset: f.preset,
+    modelSource: f.modelSource,
+    points: f.points.map((x) => ({ at: { latDeg: x.lat, lonDeg: x.lon, altM: x.altM, timeMs: BigInt(x.timeMs) }, airspeedMps: x.airspeedMps, why: x.why })),
+  }
+}
+
+export function flightFromProto(r: PbRoute): FlightRoute {
+  return {
+    preset: r.preset,
+    modelSource: r.modelSource,
+    points: r.points.map((x) => ({
+      lat: x.at?.latDeg ?? 0,
+      lon: x.at?.lonDeg ?? 0,
+      altM: x.at?.altM ?? 0,
+      timeMs: Number(x.at?.timeMs ?? 0n),
+      airspeedMps: x.airspeedMps,
+      why: x.why,
+    })),
+  }
+}
+
+export function routeTableFromProto(t: PbRouteSettings): RouteTable {
+  return {
+    settings: t.settings.map(
+      (s): RouteSetting => ({
+        key: s.key,
+        group: s.group as RouteSetting['group'],
+        unit: s.unit,
+        kind: s.kind as RouteSetting['kind'],
+        min: s.min,
+        max: s.max,
+        options: [...s.options],
+        none: s.none,
+        agent: s.agent as RouteSetting['agent'],
+        meaning: s.meaning,
+        numbers: { ...s.numberDefaults },
+        texts: { ...s.choiceDefaults },
+      }),
+    ),
+    presets: t.presets.map((p) => ({ id: p.id, name: p.name, meaning: p.meaning })),
+  }
+}
+
+export function presetToEntity(p: SavedPreset): Entity {
+  return create(EntitySchema, {
+    entityId: p.id,
+    isLive: true,
+    noExpiry: true,
+    ontology: { template: Template.PRESET },
+    aliases: { name: p.name },
+    routePreset: { name: p.name, base: p.base, settings: { ...p.settings }, choices: { ...p.choices } },
+  })
+}
+
+export function entityToPreset(e: Entity): SavedPreset {
+  const p = e.routePreset
+  return { id: e.entityId, name: p?.name ?? e.aliases?.name ?? '', base: p?.base ?? 'range', settings: { ...p?.settings }, choices: { ...p?.choices } }
 }

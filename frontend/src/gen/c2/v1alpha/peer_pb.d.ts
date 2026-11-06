@@ -8,7 +8,7 @@ import type { Hlc, Provenance } from "./common_pb";
 import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
 import type { AgentEvent, AgentJobs, AgentPresence, ClientMessage, LinkImpairment } from "./api_pb";
-import type { RuleDoc, TeamDoc, ZoneDoc } from "./zone_pb";
+import type { PresetDoc, RuleDoc, TeamDoc, ZoneDoc } from "./zone_pb";
 import type { SignedCertificate, SignedRevocations } from "./security_pb";
 import type { Entity } from "./entity_pb";
 
@@ -134,6 +134,12 @@ export declare type PeerMessage = Message<"c2.v1alpha.PeerMessage"> & {
      */
     value: AgentRelay;
     case: "agent";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.PresetDoc preset = 19;
+     */
+    value: PresetDoc;
+    case: "preset";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -547,6 +553,13 @@ export enum RecordKind {
    * @generated from enum value: RECORD_KIND_RULE = 8;
    */
   RULE = 8,
+
+  /**
+   * Saved route presets, collaborative like zones.
+   *
+   * @generated from enum value: RECORD_KIND_PRESET = 9;
+   */
+  PRESET = 9,
 }
 
 /**

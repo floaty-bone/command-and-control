@@ -5,11 +5,11 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { ContingencyAction, Entity, SetpointMode, Template } from "./entity_pb";
-import type { Task, TaskSpec, TaskType } from "./task_pb";
+import type { PlanRequest, Task, TaskSpec, TaskType } from "./task_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { WeatherBox } from "./source_pb";
 import type { Alert } from "./alert_pb";
-import type { Hlc, LatLon, Position } from "./common_pb";
+import type { Hlc, LatLon, Point4, Position } from "./common_pb";
 import type { SignedRevocations } from "./security_pb";
 
 /**
@@ -550,6 +550,13 @@ export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
    * @generated from field: repeated string leave_out = 9;
    */
   leaveOut: string[];
+
+  /**
+   * What its route is planned for (ROUTE_PLANNING_PLAN step 1.2). Unset is the Auto preset.
+   *
+   * @generated from field: c2.v1alpha.PlanRequest plan = 10;
+   */
+  plan?: PlanRequest | undefined;
 };
 
 /**
@@ -1661,6 +1668,14 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: TerrainAlong;
     case: "terrainAlong";
+  } | {
+    /**
+     * The route planner's settings table (ROUTE_PLANNING_PLAN step 1.2), answered with QueryReply's `route_settings`.
+     *
+     * @generated from field: c2.v1alpha.RouteSettingsQuery route_settings = 6;
+     */
+    value: RouteSettingsQuery;
+    case: "routeSettings";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1671,39 +1686,165 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
 export declare const QuerySchema: GenMessage<Query>;
 
 /**
- * A point in four dimensions: where, how high (metres above mean sea level) and when.
- *
- * @generated from message c2.v1alpha.Point4
+ * @generated from message c2.v1alpha.RouteSettingsQuery
  */
-export declare type Point4 = Message<"c2.v1alpha.Point4"> & {
-  /**
-   * @generated from field: double lat_deg = 1;
-   */
-  latDeg: number;
-
-  /**
-   * @generated from field: double lon_deg = 2;
-   */
-  lonDeg: number;
-
-  /**
-   * @generated from field: double alt_m = 3;
-   */
-  altM: number;
-
-  /**
-   * Milliseconds since the epoch; 0 for now.
-   *
-   * @generated from field: int64 time_ms = 4;
-   */
-  timeMs: bigint;
+export declare type RouteSettingsQuery = Message<"c2.v1alpha.RouteSettingsQuery"> & {
 };
 
 /**
- * Describes the message c2.v1alpha.Point4.
- * Use `create(Point4Schema)` to create a new message.
+ * Describes the message c2.v1alpha.RouteSettingsQuery.
+ * Use `create(RouteSettingsQuerySchema)` to create a new message.
  */
-export declare const Point4Schema: GenMessage<Point4>;
+export declare const RouteSettingsQuerySchema: GenMessage<RouteSettingsQuery>;
+
+/**
+ * Every setting a route is planned with, and the built-in presets: one table that the operator's screen, the agent
+ * and the node all read (`c2-route`'s settings.rs).
+ *
+ * @generated from message c2.v1alpha.RouteSettings
+ */
+export declare type RouteSettings = Message<"c2.v1alpha.RouteSettings"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.RouteSetting settings = 1;
+   */
+  settings: RouteSetting[];
+
+  /**
+   * @generated from field: repeated c2.v1alpha.RoutePresetInfo presets = 2;
+   */
+  presets: RoutePresetInfo[];
+};
+
+/**
+ * Describes the message c2.v1alpha.RouteSettings.
+ * Use `create(RouteSettingsSchema)` to create a new message.
+ */
+export declare const RouteSettingsSchema: GenMessage<RouteSettings>;
+
+/**
+ * @generated from message c2.v1alpha.RouteSetting
+ */
+export declare type RouteSetting = Message<"c2.v1alpha.RouteSetting"> & {
+  /**
+   * "cost_index", "hazard_cost.icing".
+   *
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * "objective", "limits", "search", "replan".
+   *
+   * @generated from field: string group = 2;
+   */
+  group: string;
+
+  /**
+   * As the operator sees it: "m", "kg/min", "%"; empty for none.
+   *
+   * @generated from field: string unit = 3;
+   */
+  unit: string;
+
+  /**
+   * "number", "choice", "list" (comma-separated numbers) or "time" (milliseconds since the epoch).
+   *
+   * @generated from field: string kind = 4;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: double min = 5;
+   */
+  min: number;
+
+  /**
+   * @generated from field: double max = 6;
+   */
+  max: number;
+
+  /**
+   * A choice's options, tightest first.
+   *
+   * @generated from field: repeated string options = 7;
+   */
+  options: string[];
+
+  /**
+   * The word for no value, for a setting that may have none: "vehicle", "auto", "off", "none", "now".
+   *
+   * @generated from field: string none = 8;
+   */
+  none: string;
+
+  /**
+   * Which way is tighter for a limit: "lower" or "higher" (a choice's options are tightest first); empty for none.
+   *
+   * @generated from field: string tighter = 9;
+   */
+  tighter: string;
+
+  /**
+   * What the agent may do with it: "free", "tighten" or "never".
+   *
+   * @generated from field: string agent = 10;
+   */
+  agent: string;
+
+  /**
+   * Its line of meaning: what it trades.
+   *
+   * @generated from field: string meaning = 11;
+   */
+  meaning: string;
+
+  /**
+   * Its value in each built-in preset, by preset id: a number, or, for a choice or a list, its text. A preset with
+   * neither has none (`none`).
+   *
+   * @generated from field: map<string, double> number_defaults = 12;
+   */
+  numberDefaults: { [key: string]: number };
+
+  /**
+   * @generated from field: map<string, string> choice_defaults = 13;
+   */
+  choiceDefaults: { [key: string]: string };
+};
+
+/**
+ * Describes the message c2.v1alpha.RouteSetting.
+ * Use `create(RouteSettingSchema)` to create a new message.
+ */
+export declare const RouteSettingSchema: GenMessage<RouteSetting>;
+
+/**
+ * @generated from message c2.v1alpha.RoutePresetInfo
+ */
+export declare type RoutePresetInfo = Message<"c2.v1alpha.RoutePresetInfo"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * What it is for, in a line.
+   *
+   * @generated from field: string meaning = 3;
+   */
+  meaning: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.RoutePresetInfo.
+ * Use `create(RoutePresetInfoSchema)` to create a new message.
+ */
+export declare const RoutePresetInfoSchema: GenMessage<RoutePresetInfo>;
 
 /**
  * Every field at each point, from every model held, or only `model` ("GFS", "ECMWF").
@@ -1937,6 +2078,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: repeated c2.v1alpha.TerrainSample terrain = 4;
    */
   terrain: TerrainSample[];
+
+  /**
+   * @generated from field: c2.v1alpha.RouteSettings route_settings = 5;
+   */
+  routeSettings?: RouteSettings | undefined;
 };
 
 /**

@@ -44,6 +44,99 @@ message Task {
   // An order for later: the asset's node keeps it SCHEDULED until then, and then gives it as any
   // other order. Unset for an order to carry out now.
   google.protobuf.Timestamp start_time = 19;
+  // What its route is planned for (ROUTE_PLANNING_PLAN step 1.2): the preset and what differs from it. Set by the
+  // node from the order; an order from an older client gets the Auto preset.
+  PlanRequest plan = 20;
+  // The route the asset flies, planned by its node. Unset for an order with nowhere to go.
+  Route route = 21;
+}
+
+// What a route is planned for: a preset of the settings (ROUTE_PLANNING_PLAN, "The settings"), and what differs from
+// it. The node refuses an unknown setting, a value outside its bounds, and an agent's change outside its authority.
+message PlanRequest {
+  // "auto", a built-in preset ("range", "fastest", "contested", "contested_low") or a saved one's id. Empty is auto.
+  string preset = 1;
+  // Numeric settings by name, in the units the table gives; times in milliseconds since the epoch.
+  map<string, double> settings = 2;
+  // Enumerated settings by name ("icing_tolerance": "trace"); a list as comma-separated numbers ("bands":
+  // "1500,3000"); and a numeric setting set to its word for none ("max_time_to_divert": "off").
+  map<string, string> choices = 3;
+  // How far the agent may move a setting (Authority bounds). Only a person's order sets them.
+  repeated AgentBounds bounds = 4;
+}
+
+// The range an agent may set one numeric setting in, whether that tightens or loosens it.
+message AgentBounds {
+  string setting = 1;
+  double min = 2;
+  double max = 3;
+}
+
+// A planned route: where, how high, how fast and when, and why.
+message Route {
+  // The preset it was planned with, Auto resolved ("contested").
+  string preset = 1;
+  repeated RoutePoint points = 2;
+  RouteCost cost = 3;
+  // Every limit it presses against.
+  repeated Binding binding = 4;
+  // Routes besides the best, each different enough to be worth a look.
+  repeated RouteOption options = 5;
+  // Which performance model the figures come from, and whether it is a placeholder.
+  string model_source = 6;
+  google.protobuf.Timestamp planned_at = 7;
+  // The forecast run it was planned through, such as "GFS 2026-11-06 06Z".
+  string forecast_run = 8;
+  // The numeric settings it was planned with, after the preset and the order's changes.
+  map<string, double> settings_used = 9;
+}
+
+message RoutePoint {
+  Point4 at = 1;
+  double airspeed_mps = 2;
+  // Fuel (kg) or energy (Wh) left there.
+  double fuel_left = 3;
+  // The lowest it may fly there, metres above mean sea level.
+  double min_safe_alt_m = 4;
+  // Inside a threat's reach.
+  bool exposed = 5;
+  // Seen by a line-of-sight threat, outside its reach.
+  bool visible = 6;
+  // Why the route turns or changes level here.
+  string why = 7;
+}
+
+// What a route costs, by term, in the units of its fuel (kg for fuel, Wh for a battery).
+message RouteCost {
+  double total = 1;
+  map<string, double> terms = 2;
+  double time_s = 3;
+  double fuel_used = 4;
+  // Percent of fuel or energy left at B.
+  double reserve_at_b = 5;
+  double exposed_s = 6;
+  double visible_s = 7;
+  // The share of the route hidden from every line-of-sight threat, 0 to 1.
+  double hidden_share = 8;
+  double hazard_s = 9;
+  // How far the two models disagree along it, as cost.
+  double model_spread = 10;
+}
+
+// A limit the route is at or within 10% of: the setting, its value, how far off it the route stays, and where.
+message Binding {
+  string setting = 1;
+  double value = 2;
+  double margin = 3;
+  string where = 4;
+}
+
+message RouteOption {
+  string label = 1;
+  map<string, double> settings = 2;
+  RouteCost cost = 3;
+  repeated Binding binding = 4;
+  repeated RoutePoint points = 5;
 }
 
 // One entry in an order's history.

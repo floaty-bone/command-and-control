@@ -97,7 +97,7 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 1/17 (step 1.2 next) |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 2/17 (step 2.1 next) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
@@ -143,6 +143,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1.1 | Zones and threats in three dimensions and time: a zone's floor and ceiling (each AGL or MSL), times in force and hostility, each its own collaborative field; a threat's ceiling and line of sight, each its own override; the pick warning and the alerts judge zones in force on arrival, at the asset's height; zones out of force drawn dim, with a hover card | ✅ | `6a4d0ef` |
+| 1.2 | Settings, presets and routes on the wire: the planner's table of 64 settings (`c2-route`) and four presets, served by the node; an order's plan (preset and changes) checked by the node, the agent held to its authority; saved presets shared by every node; a route on every Move to and Return to base (the direct line for now), flown by the simulator point by point; the Route tool in the Orders header | ✅ | |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -162,6 +163,30 @@ operators on 7200 and 7201: the edits typed in one inspector are shown in the ot
 field, the zone is drawn dim with its hover card (`Active 05:00–07:00 · 150 m AGL – 3,000 m MSL`), and the threat's
 fields set on one are shown, credited, on the other. No console errors. Headless Chrome once threw Cesium's "height
 must be greater than 0" in a background tab; one browser per operator avoids it.
+
+**Step 1.2 (2026-11-06).** A new crate, `node/c2-route`, holds the settings table (`settings.rs`): 64 settings in four
+groups, each with its unit, bounds, its value in Range, Fastest, Contested and Contested low, which way is tighter,
+what the agent may do with it, and its line of meaning; `check` refuses an unknown name or a value outside bounds,
+`resolve` lays a saved preset and an order's changes over a built-in one, `agent_may` holds an agent's order to its
+job's plan and bounds (tighten a limit, never loosen it or touch exposure or adoption, anything within bounds the
+operator gave). On the wire: `Task.plan`/`route` (20, 21), `CreateTask.plan`, `PlanRequest`, `Route` and its parts,
+`RouteSettingsQuery`, and saved presets as `PresetDoc` (collaborative, `TEMPLATE_PRESET`). The node normalises a plan
+(none is Auto), refuses a bad one on the operator's node and the asset's, picks Auto's preset (Contested when a marked
+threat's ring plus `threat_buffer`, or a hostile keep-out, lies on the direct line), and plans Move to and Return to
+base as the direct line at the asset's altitude and cruise with the settings it used; an agent's report can't change
+either. The simulator flies a route's points at their altitudes and airspeeds. The operator sets the next order's
+route in the Orders header (aircraft and teams): a Route tool beside When reading the preset, lit once anything
+differs, opening the preset dropdown and a folded Settings grid (dense rows by group; a changed value's label lit, a
+click on it resets it; a hover gives meaning, bounds and who may change it; a bad value held in the caution colour
+with the reason), with Save as preset in its header. Found while checking: the second operator never got the table
+when its first ask went before its socket was up; it now asks again every 2 s until it comes. Checked: Rust
+(`c2-route` 7; node 202 with presets and routes; `api` 15 with a new end-to-end test; mesh 31; every other suite);
+`check:schema`; `check:route` (new: lit, reset, preset change, typed values, and ALPHA-1 flying a dog-leg route
+through its corner, climbing 300 m, at 50 m/s); `sim:route` (new, 7210–7212: the table served, a preset saved on one
+operator seen on the other, an order naming it routed on ALPHA-1's node with floor 45 from the preset, reserve 20 from
+the order and threat buffer 1000 from Contested; a typo refused by name; an order with no plan is Auto, planned as
+Range); headless Chrome on two operators, one after the other: Contested picked, `floor` lit at 120 and reset, 10 m
+refused for `terrain_clearance` (`Within 30–2000 m`), a preset saved on one and its floor of 45 shown on the other.
 
 ---
 

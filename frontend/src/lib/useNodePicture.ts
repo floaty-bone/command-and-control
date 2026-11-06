@@ -5,6 +5,7 @@ import type { Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
 import type { Task } from '../data/tasks'
 import type { Rule } from '../data/rules'
+import type { SavedPreset } from '../data/route'
 import type { Team } from '../data/teams'
 import type { Track } from '../data/tracks'
 import type { Signal } from '../data/signals'
@@ -12,7 +13,7 @@ import type { Point } from '../data/points'
 import type { Zone } from '../data/zones'
 import type { LayerItem, Source } from '../data/sources'
 import { entityToHeld, type HeldData } from '../data/onboard'
-import { entityToAsset, entityToFeature, entityToSource, entityToPoint, entityToRule, entityToSignal, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
+import { entityToAsset, entityToFeature, entityToSource, entityToPoint, entityToPreset, entityToRule, entityToSignal, entityToTeam, entityToTrack, entityToZone, protoToAlert, protoToTask, setEpoch, zoneToEntity } from '../proto/convert'
 import { takeLegacyZones } from './legacyZones'
 import { NodeClient } from './nodeClient'
 
@@ -35,6 +36,8 @@ export interface NodePicture {
   zones: Zone[]
   teams: Team[]
   rules: Rule[]
+  /** Saved route presets (ROUTE_PLANNING_PLAN step 1.2). */
+  presets: SavedPreset[]
   alerts: Alert[]
   /** Outside sources the gateway fetches (DATA_SOURCES_PLAN.md), and their live items. */
   sources: Source[]
@@ -111,6 +114,7 @@ const EMPTY: NodePicture = {
   zones: [],
   teams: [],
   rules: [],
+  presets: [],
   alerts: [],
   sources: [],
   features: [],
@@ -134,6 +138,7 @@ export function useNodePicture(): NodePicture {
     const zones = new Map<string, Zone>()
     const teams = new Map<string, Team>()
     const rules = new Map<string, Rule>()
+    const presets = new Map<string, SavedPreset>()
     const tasks = new Map<string, Task>()
     const alerts = new Map<string, Alert>()
     const sources = new Map<string, Source>()
@@ -144,7 +149,7 @@ export function useNodePicture(): NodePicture {
     let dirty = true
     // Which collections changed since the last flush. An array whose contents haven't changed keeps
     // its identity, so the map rebuilds zones only when a zone changed, not on every asset update.
-    const changed = { assets: true, tracks: true, signals: true, points: true, zones: true, teams: true, rules: true, tasks: true, alerts: true, sources: true, features: true, held: true }
+    const changed = { assets: true, tracks: true, signals: true, points: true, zones: true, teams: true, rules: true, presets: true, tasks: true, alerts: true, sources: true, features: true, held: true }
     let offsetMs = 0
     let ready = false
     // When the link went down (or the page started), so that a first connection doesn't flash offline.
@@ -153,7 +158,7 @@ export function useNodePicture(): NodePicture {
 
     const publish = () => {
       const c = { ...changed }
-      changed.assets = changed.tracks = changed.signals = changed.points = changed.zones = changed.teams = changed.rules = changed.tasks = changed.alerts = changed.sources = changed.features = changed.held = false
+      changed.assets = changed.tracks = changed.signals = changed.points = changed.zones = changed.teams = changed.rules = changed.presets = changed.tasks = changed.alerts = changed.sources = changed.features = changed.held = false
       setPicture((p) => ({
         ...p,
         assets: c.assets ? [...assets.values()] : p.assets,
@@ -162,6 +167,7 @@ export function useNodePicture(): NodePicture {
         points: c.points ? [...points.values()].sort((a, b) => a.at - b.at) : p.points,
         zones: c.zones ? [...zones.values()] : p.zones,
         rules: c.rules ? [...rules.values()] : p.rules,
+        presets: c.presets ? [...presets.values()].sort((a, b) => a.name.localeCompare(b.name)) : p.presets,
         teams: c.teams ? [...teams.values()].sort((a, b) => a.name.localeCompare(b.name)) : p.teams,
         tasks: c.tasks ? [...tasks.values()] : p.tasks,
         alerts: c.alerts ? [...alerts.values()] : p.alerts,
@@ -214,6 +220,11 @@ export function useNodePicture(): NodePicture {
           else rules.set(e.entityId, entityToRule(e))
           changed.rules = true
           break
+        case Template.PRESET:
+          if (gone) presets.delete(e.entityId)
+          else presets.set(e.entityId, entityToPreset(e))
+          changed.presets = true
+          break
         case Template.SOURCE:
           if (gone) sources.delete(e.entityId)
           else sources.set(e.entityId, entityToSource(e))
@@ -241,6 +252,7 @@ export function useNodePicture(): NodePicture {
             zones.delete(e.entityId)
             teams.delete(e.entityId)
             rules.delete(e.entityId)
+            if (presets.delete(e.entityId)) changed.presets = true
             if (features.delete(e.entityId)) changed.features = true
             if (sources.delete(e.entityId)) changed.sources = true
             if (held.delete(e.entityId.replace(/^node-/, ''))) changed.held = true

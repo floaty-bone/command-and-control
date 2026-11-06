@@ -21,6 +21,15 @@ message LatLon {
   double lon_deg = 2;
 }
 
+// A point in four dimensions: where, how high (metres above mean sea level) and when.
+message Point4 {
+  double lat_deg = 1;
+  double lon_deg = 2;
+  double alt_m = 3;
+  // Milliseconds since the epoch; 0 for now.
+  int64 time_ms = 4;
+}
+
 // A point in space. Heights are above the ellipsoid (HAE), as Lattice's are: convert from mean sea
 // level before publishing.
 message Position {

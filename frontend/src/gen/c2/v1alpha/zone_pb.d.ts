@@ -5,7 +5,7 @@
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { Hlc } from "./common_pb";
-import type { GeoShape, Rule, TimeWindow, ZoneKind, ZoneVertical } from "./entity_pb";
+import type { GeoShape, RoutePreset, Rule, TimeWindow, ZoneKind, ZoneVertical } from "./entity_pb";
 
 /**
  * Describes the file c2/v1alpha/zone.proto.
@@ -386,4 +386,91 @@ export declare type RuleEnabledField = Message<"c2.v1alpha.RuleEnabledField"> & 
  * Use `create(RuleEnabledFieldSchema)` to create a new message.
  */
 export declare const RuleEnabledFieldSchema: GenMessage<RuleEnabledField>;
+
+/**
+ * A saved route preset as nodes replicate it (ROUTE_PLANNING_PLAN step 1.2, choice 8): collaborative like a zone. Its
+ * name is one field and what it sets another, each keeping its newest edit. Clients see it as a TEMPLATE_PRESET entity.
+ *
+ * @generated from message c2.v1alpha.PresetDoc
+ */
+export declare type PresetDoc = Message<"c2.v1alpha.PresetDoc"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: c2.v1alpha.PresetNameField name = 2;
+   */
+  name?: PresetNameField | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.PresetSpecField spec = 3;
+   */
+  spec?: PresetSpecField | undefined;
+
+  /**
+   * When it was deleted; unset while it stands. An edit stamped after this brings it back.
+   *
+   * @generated from field: c2.v1alpha.Hlc deleted = 4;
+   */
+  deleted?: Hlc | undefined;
+
+  /**
+   * The operator who saved it, "<node>/<client>".
+   *
+   * @generated from field: string created_by = 5;
+   */
+  createdBy: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.PresetDoc.
+ * Use `create(PresetDocSchema)` to create a new message.
+ */
+export declare const PresetDocSchema: GenMessage<PresetDoc>;
+
+/**
+ * @generated from message c2.v1alpha.PresetNameField
+ */
+export declare type PresetNameField = Message<"c2.v1alpha.PresetNameField"> & {
+  /**
+   * @generated from field: string value = 1;
+   */
+  value: string;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.PresetNameField.
+ * Use `create(PresetNameFieldSchema)` to create a new message.
+ */
+export declare const PresetNameFieldSchema: GenMessage<PresetNameField>;
+
+/**
+ * @generated from message c2.v1alpha.PresetSpecField
+ */
+export declare type PresetSpecField = Message<"c2.v1alpha.PresetSpecField"> & {
+  /**
+   * Its base and settings; `name` there is ignored.
+   *
+   * @generated from field: c2.v1alpha.RoutePreset value = 1;
+   */
+  value?: RoutePreset | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Hlc stamp = 2;
+   */
+  stamp?: Hlc | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.PresetSpecField.
+ * Use `create(PresetSpecFieldSchema)` to create a new message.
+ */
+export declare const PresetSpecFieldSchema: GenMessage<PresetSpecField>;
 

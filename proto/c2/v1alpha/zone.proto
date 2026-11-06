@@ -103,3 +103,26 @@ message RuleEnabledField {
   bool value = 1;
   Hlc stamp = 2;
 }
+
+// A saved route preset as nodes replicate it (ROUTE_PLANNING_PLAN step 1.2, choice 8): collaborative like a zone. Its
+// name is one field and what it sets another, each keeping its newest edit. Clients see it as a TEMPLATE_PRESET entity.
+message PresetDoc {
+  string id = 1;
+  PresetNameField name = 2;
+  PresetSpecField spec = 3;
+  // When it was deleted; unset while it stands. An edit stamped after this brings it back.
+  Hlc deleted = 4;
+  // The operator who saved it, "<node>/<client>".
+  string created_by = 5;
+}
+
+message PresetNameField {
+  string value = 1;
+  Hlc stamp = 2;
+}
+
+message PresetSpecField {
+  // Its base and settings; `name` there is ignored.
+  RoutePreset value = 1;
+  Hlc stamp = 2;
+}

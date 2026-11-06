@@ -443,6 +443,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "c2-route",
  "c2-wx",
  "clap",
  "csv",
@@ -482,6 +483,10 @@ dependencies = [
  "windows-sys 0.61.2",
  "zenoh",
 ]
+
+[[package]]
+name = "c2-route"
+version = "0.1.0"
 
 [[package]]
 name = "c2-wx"

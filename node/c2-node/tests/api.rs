@@ -245,6 +245,7 @@ async fn orders_reach_the_agent_and_stale_updates_are_refused() {
             start_time: None,
             complete_before: None,
             leave_out: Vec::new(),
+            plan: None,
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -305,6 +306,7 @@ async fn workloads_cannot_give_orders_or_acknowledge() {
             start_time: None,
             complete_before: None,
             leave_out: Vec::new(),
+            plan: None,
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
         }))
@@ -848,4 +850,143 @@ async fn an_agent_is_held_to_what_its_model_is_qualified_for() {
             break;
         }
     }
+}
+
+/// What a query answers, or why not.
+async fn query(c: &mut Client, q: c2_node::pb::query::Body) -> Result<c2_node::pb::QueryReply, String> {
+    c.next += 1;
+    let id = format!("r{}", c.next);
+    c.send(&id, Body::Query(c2_node::pb::Query { body: Some(q) })).await;
+    loop {
+        match c.read_wire().await.expect("connection closed") {
+            Down::QueryReply(r) if r.request_id == id => return Ok(r),
+            Down::Rejected(r) if r.request_id == id => return Err(r.reason),
+            other => c.backlog.push_back(other),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_order_carries_its_plan_and_route_and_names_only_what_exists() {
+    use c2_node::pb::{LatLon, MoveTo, PlanRequest, Position, RoutePreset, TaskCatalog};
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    sim.subscribe(Subscribe { tasks: true, ..all() }).await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+
+    // The table, for screens and the agent.
+    let table = query(&mut op, c2_node::pb::query::Body::RouteSettings(Default::default()))
+        .await
+        .unwrap()
+        .route_settings
+        .unwrap();
+    let floor = table.settings.iter().find(|s| s.key == "floor").unwrap();
+    assert_eq!((floor.unit.as_str(), floor.number_defaults["contested"]), ("m AGL", 60.0));
+    assert_eq!(table.presets.len(), 4);
+
+    let mut a1 = entity("a1", Template::Asset, "ALPHA-1");
+    a1.location = Some(Location {
+        position: Some(Position { lat_deg: 31.05, lon_deg: -7.9, alt_hae_m: 5800.0 }),
+        ..Default::default()
+    });
+    a1.task_catalog = Some(TaskCatalog {
+        task_types: vec![c2_node::pb::TaskType::MoveTo as i32],
+        cruise_mps: 56.0,
+        ..Default::default()
+    });
+    sim.request(publish(a1)).await.unwrap();
+
+    let order = |plan: Option<PlanRequest>| {
+        Body::CreateTask(CreateTask {
+            assignee_id: "a1".into(),
+            spec: Some(TaskSpec {
+                spec: Some(task_spec::Spec::MoveTo(MoveTo {
+                    point: Some(LatLon { lat_deg: 31.06, lon_deg: -7.95 }),
+                })),
+            }),
+            plan,
+            ..Default::default()
+        })
+    };
+    let plan = |preset: &str, settings: &[(&str, f64)]| PlanRequest {
+        preset: preset.into(),
+        settings: settings.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        ..Default::default()
+    };
+    // A typo, a value out of bounds and a preset nobody saved are refused, with what is wrong.
+    assert_eq!(op.request(order(Some(plan("range", &[("flor", 100.0)])))).await.unwrap_err(), "Unknown setting: flor");
+    assert_eq!(
+        op.request(order(Some(plan("range", &[("terrain_clearance", 10.0)])))).await.unwrap_err(),
+        "terrain_clearance: 10 is outside 30–2000 m"
+    );
+    assert_eq!(op.request(order(Some(plan("preset-x", &[])))).await.unwrap_err(), "Unknown preset: preset-x");
+
+    // An order from an older client is Auto, and Auto with nothing in the way is Range: the direct line.
+    op.request(order(None)).await.unwrap();
+    let task = loop {
+        if let Some(Down::TaskEvent(t)) = sim.recv_within(2000).await {
+            break t.task.unwrap();
+        }
+    };
+    assert_eq!(task.plan.as_ref().unwrap().preset, "auto");
+    let route = task.route.as_ref().unwrap();
+    assert_eq!(route.preset, "range");
+    assert_eq!(route.points.len(), 2);
+    let b = route.points[1].at.as_ref().unwrap();
+    assert_eq!((b.lat_deg, b.lon_deg, b.alt_m), (31.06, -7.95, 5800.0));
+    assert_eq!(route.points[1].airspeed_mps, 56.0);
+    assert_eq!(route.settings_used["floor"], 300.0);
+
+    // A saved preset any order may name; its own settings over its base's, and the order's over those.
+    op.request(publish(Entity {
+        entity_id: "preset-night".into(),
+        ontology: Some(Ontology { template: Template::Preset as i32, ..Default::default() }),
+        route_preset: Some(RoutePreset {
+            name: "Night low".into(),
+            base: "contested".into(),
+            settings: [("floor".to_string(), 45.0)].into(),
+            choices: Default::default(),
+        }),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    op.request(order(Some(plan("preset-night", &[("cost_index", 1.0)])))).await.unwrap();
+    let task = loop {
+        if let Some(Down::TaskEvent(t)) = sim.recv_within(2000).await
+            && t.task.as_ref().is_some_and(|t| t.plan.as_ref().is_some_and(|p| p.preset == "preset-night"))
+        {
+            break t.task.unwrap();
+        }
+    };
+    let used = &task.route.as_ref().unwrap().settings_used;
+    assert_eq!((used["floor"], used["cost_index"], used["threat_buffer"]), (45.0, 1.0, 1000.0));
+
+    // The agent's report can't change what the node planned.
+    let mut report = task.clone();
+    report.status = TaskStatus::Sent as i32;
+    report.status_version += 1;
+    report.route = None;
+    report.plan = None;
+    sim.request(Body::UpdateTask(UpdateTask { task: Some(report) })).await.unwrap();
+    let kept = loop {
+        if let Some(Down::TaskEvent(t)) = sim.recv_within(2000).await
+            && t.task.as_ref().is_some_and(|t| t.status == TaskStatus::Sent as i32)
+        {
+            break t.task.unwrap();
+        }
+    };
+    assert_eq!(kept.plan, task.plan);
+    assert_eq!(kept.route, task.route);
+
+    // A preset needs a name and settings that exist.
+    let bad = op
+        .request(publish(Entity {
+            entity_id: "preset-bad".into(),
+            ontology: Some(Ontology { template: Template::Preset as i32, ..Default::default() }),
+            route_preset: Some(RoutePreset { name: "Bad".into(), base: "range".into(), settings: [("flor".to_string(), 1.0)].into(), choices: Default::default() }),
+            ..Default::default()
+        }))
+        .await;
+    assert_eq!(bad.unwrap_err(), "Unknown setting: flor");
 }

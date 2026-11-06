@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["c2-node", "c2-agent", "c2-wx"]
+members = ["c2-node", "c2-agent", "c2-wx", "c2-route"]
 
 [workspace.package]
 edition = "2024"

@@ -39,7 +39,8 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, pointToEntity, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, trackToEntity, zoneToEntity } from './proto/convert'
+import { AUTO_PLAN, baseOf, type Plan, type RouteTable, type SavedPreset } from './data/route'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, trackToEntity, zoneToEntity } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
@@ -78,7 +79,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, alerts, nodeOffline, peers, link, client, sources, features, held } = useNodePicture()
+  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, presets, alerts, nodeOffline, peers, link, client, sources, features, held } = useNodePicture()
   // Every airfield's latest report, for the weather probe's nearest METAR (WEATHER_PLAN.md step 4).
   const stations = useMemo(() => features.filter((f) => f.layer === 'src-metar/metar'), [features])
   // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
@@ -219,12 +220,48 @@ export default function App() {
   // acknowledgement handshake they just set off rather than having to go looking for it. Not while the
   // agent's panel is open, and not for orders anyone else gives: those would pull the operator away.
   const showOrders = useCallback(() => setRailTab((tab) => (tab === 'agent' ? tab : 'tasks')), [])
+  // What the next order's route is planned for (ROUTE_PLANNING_PLAN step 1.2): a preset and what differs from it, set
+  // in the Orders header like When; the order given next takes it, and it goes back to Auto. The table is the node's.
+  const [plan, setPlan] = useState<Plan>(AUTO_PLAN)
+  const [routeTable, setRouteTable] = useState<RouteTable | null>(null)
+  // Asked again every 2 s until it comes: the first ask can go before the socket is up.
+  const [routeAsk, setRouteAsk] = useState(0)
+  useEffect(() => {
+    if (!client || nodeOffline || routeTable) return
+    let again: ReturnType<typeof setTimeout> | undefined
+    client
+      .query({ body: { case: 'routeSettings', value: {} } })
+      .then((r) => (r.routeSettings ? setRouteTable(routeTableFromProto(r.routeSettings)) : Promise.reject(new Error('no table'))))
+      .catch(() => {
+        again = setTimeout(() => setRouteAsk((n) => n + 1), 2000)
+      })
+    return () => clearTimeout(again)
+  }, [client, nodeOffline, routeTable, routeAsk])
+  const savePreset = useCallback(
+    (name: string) => {
+      const base = baseOf(plan, presets)
+      const mine = presets.find((p) => p.id === plan.preset)
+      // A saved preset stands on a built-in one: one saved from another keeps that one's changes under the order's.
+      const preset: SavedPreset = {
+        id: `preset-${Date.now().toString(36)}`,
+        name,
+        base,
+        settings: { ...mine?.settings, ...plan.settings },
+        choices: { ...mine?.choices, ...plan.choices },
+      }
+      act({ case: 'publishEntity', value: { entity: presetToEntity(preset) } })
+      setPlan({ preset: preset.id, settings: {}, choices: {} })
+    },
+    [act, plan, presets],
+  )
+  const route = useMemo(() => ({ plan, table: routeTable, saved: presets, onChange: setPlan, onSave: savePreset }), [plan, routeTable, presets, savePreset])
   const send = useCallback(
     (assetId: string, spec: TaskSpec, w: When = NOW) => {
       showOrders()
-      return act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w) } })
+      setPlan(AUTO_PLAN)
+      return act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w), plan: planToProto(plan) } })
     },
-    [act, timing, showOrders],
+    [act, timing, showOrders, plan],
   )
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
@@ -246,14 +283,15 @@ export default function App() {
       showOrders()
       const name = (id: string) => assets.find((a) => a.id === id)?.callsign ?? id
       client
-        .accepted({ case: 'createTask', value: { assigneeId: team.id, spec: { spec: specToProto(spec) }, ...timing(when) } })
+        .accepted({ case: 'createTask', value: { assigneeId: team.id, spec: { spec: specToProto(spec) }, ...timing(when), plan: planToProto(plan) } })
         .then(({ leftOut }) => {
           if (leftOut.length) setNotice(`Left out of ${team.name}'s order: ${leftOut.map((l) => `${name(l.assetId)} (${l.why})`).join(', ')}`)
         })
         .catch((e: unknown) => setNotice(e instanceof Error ? e.message : 'The order failed'))
       setWhen(NOW)
+      setPlan(AUTO_PLAN)
     },
-    [client, assets, timing, when, showOrders],
+    [client, assets, timing, when, showOrders, plan],
   )
   const order = useCallback(
     (assetId: string, spec: TaskSpec) => {
@@ -1162,6 +1200,7 @@ export default function App() {
               onStop={() => stopAsset(selectedTeam.id)}
               when={when}
               onWhen={setWhen}
+              route={route}
               onReschedule={reschedule}
               intent={zoneIntent?.id === selectedTeam.id ? zoneIntent : null}
               agent={teamAgent(selectedTeam.memberIds)}
@@ -1291,6 +1330,7 @@ export default function App() {
               onResume={() => selectedId && resumeAsset(selectedId)}
               when={when}
               onWhen={setWhen}
+              route={route}
               scheduled={tasks.filter((t) => t.assetId === selectedId && isScheduled(t, time))}
               onReschedule={reschedule}
               onStartNow={startNow}

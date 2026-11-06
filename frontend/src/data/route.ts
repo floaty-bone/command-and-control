@@ -1,0 +1,220 @@
+/**
+ * What an order's route is planned for (ROUTE_PLANNING_PLAN step 1.2): a preset of the planner's settings and what
+ * the operator changed from it. The table itself (units, bounds, defaults per preset, meaning) is the node's, served
+ * by its `routeSettings` query, so the screen, the agent and the node read one table.
+ */
+
+/** One setting, as the node's table gives it. */
+export interface RouteSetting {
+  key: string
+  group: 'objective' | 'limits' | 'search' | 'replan'
+  unit: string
+  kind: 'number' | 'choice' | 'list' | 'time'
+  min: number
+  max: number
+  /** A choice's options, tightest first. */
+  options: string[]
+  /** The word for no value ("vehicle", "auto", "off", "none", "now"), where a setting may have none. */
+  none: string
+  agent: 'free' | 'tighten' | 'never'
+  meaning: string
+  /** Its value in each built-in preset: a number, or a choice's option (or a list's text). Absent is `none`. */
+  numbers: Record<string, number>
+  texts: Record<string, string>
+}
+
+export interface PresetInfo {
+  id: string
+  name: string
+  meaning: string
+}
+
+export interface RouteTable {
+  settings: RouteSetting[]
+  presets: PresetInfo[]
+}
+
+/** A preset an operator saved: a built-in one with settings changed, which every node sees. */
+export interface SavedPreset {
+  id: string
+  name: string
+  /** The built-in preset it changes. */
+  base: string
+  settings: Record<string, number>
+  choices: Record<string, string>
+}
+
+/** An order's plan: the preset it names ("auto", a built-in one or a saved one's id), and what differs from it. */
+export interface Plan {
+  preset: string
+  settings: Record<string, number>
+  choices: Record<string, string>
+}
+
+export const AUTO = 'auto'
+export const AUTO_PLAN: Plan = { preset: AUTO, settings: {}, choices: {} }
+
+/** A setting's value: a number, a choice's option or a list's text, or null for its `none`. */
+export type Value = number | string | null
+
+/** One point of the route the asset flies, as its node planned it. */
+export interface FlightPoint {
+  lat: number
+  lon: number
+  /** Metres. */
+  altM: number
+  /** When it is there, ms since the epoch; 0 for unknown. */
+  timeMs: number
+  airspeedMps: number
+  why: string
+}
+
+/** The route an order is flown along, from its node: the preset it was planned with (Auto resolved) and its points. */
+export interface FlightRoute {
+  preset: string
+  points: FlightPoint[]
+  modelSource: string
+}
+
+export const GROUP_LABEL: Record<RouteSetting['group'], string> = {
+  objective: 'Objective',
+  limits: 'Limits',
+  search: 'Search',
+  replan: 'Re-plan',
+}
+
+/** How the preset reads in the order header: "Auto", "Contested", "Night low". */
+export function presetName(id: string, table: RouteTable | null, saved: SavedPreset[]): string {
+  if (id === AUTO) return 'Auto'
+  return table?.presets.find((p) => p.id === id)?.name ?? saved.find((s) => s.id === id)?.name ?? id
+}
+
+/** The built-in preset a plan's values stand on. Auto is shown as Range: the node picks Contested past a threat. */
+export function baseOf(plan: Plan, saved: SavedPreset[]): string {
+  if (plan.preset === AUTO) return 'range'
+  return saved.find((s) => s.id === plan.preset)?.base ?? plan.preset
+}
+
+/** The preset's own value for a setting, before the order's changes: the built-in one's, under a saved one's. */
+export function presetValue(s: RouteSetting, plan: Plan, saved: SavedPreset[]): Value {
+  const mine = saved.find((p) => p.id === plan.preset)
+  if (mine) {
+    if (s.key in mine.settings) return mine.settings[s.key]
+    if (s.key in mine.choices) return ownText(s, mine.choices[s.key])
+  }
+  const base = baseOf(plan, saved)
+  if (base in s.numbers) return s.numbers[base]
+  if (base in s.texts) return s.texts[base]
+  return null
+}
+
+/** A choice's text as a value: a number set to its `none` is none. */
+const ownText = (s: RouteSetting, text: string): Value => (s.kind === 'choice' || (s.kind === 'list' && text && text !== s.none) ? text : null)
+
+/** Whether the order changed this setting from its preset: what is lit. */
+export const isChanged = (plan: Plan, key: string) => key in plan.settings || key in plan.choices
+
+/** The value the order plans with. */
+export function valueOf(s: RouteSetting, plan: Plan, saved: SavedPreset[]): Value {
+  if (s.key in plan.settings) return plan.settings[s.key]
+  if (s.key in plan.choices) return ownText(s, plan.choices[s.key])
+  return presetValue(s, plan, saved)
+}
+
+/** The plan with one setting set; set back to the preset's own value, it is no longer a change. */
+export function setValue(plan: Plan, s: RouteSetting, v: Value, saved: SavedPreset[]): Plan {
+  const settings = { ...plan.settings }
+  const choices = { ...plan.choices }
+  delete settings[s.key]
+  delete choices[s.key]
+  const next = { ...plan, settings, choices }
+  if (v === presetValue(s, plan, saved)) return next
+  if (typeof v === 'number') settings[s.key] = v
+  else if (v === null) choices[s.key] = s.none
+  else choices[s.key] = v
+  return next
+}
+
+/** The plan with one setting back at its preset's value: one click on a lit label. */
+export function reset(plan: Plan, key: string): Plan {
+  const settings = { ...plan.settings }
+  const choices = { ...plan.choices }
+  delete settings[key]
+  delete choices[key]
+  return { ...plan, settings, choices }
+}
+
+/** A plan on a new preset: what the operator changed is kept, unless it is what the new preset sets anyway. */
+export function choosePreset(plan: Plan, preset: string, table: RouteTable, saved: SavedPreset[]): Plan {
+  let next: Plan = { preset, settings: {}, choices: {} }
+  for (const s of table.settings) if (isChanged(plan, s.key)) next = setValue(next, s, valueOf(s, plan, saved), saved)
+  return next
+}
+
+/** Whether anything differs from a plain Auto order: what lights the header's tool. */
+export const isSet = (plan: Plan) => plan.preset !== AUTO || Object.keys(plan.settings).length > 0 || Object.keys(plan.choices).length > 0
+
+/** How many settings the order changes. */
+export const changes = (plan: Plan) => Object.keys(plan.settings).length + Object.keys(plan.choices).length
+
+const trim = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(3))))
+
+/** "dd/mm/yyyy HH:MM", local, as the scheduler writes times. */
+export function formatTime(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** Back from "dd/mm/yyyy HH:MM", local; null for anything else. */
+export function parseTime(text: string): number | null {
+  const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})\s*$/.exec(text)
+  if (!m) return null
+  const [d, mo, y, h, mi] = m.slice(1).map(Number)
+  const t = new Date(y, mo - 1, d, h, mi)
+  return t.getMonth() === mo - 1 && h < 24 && mi < 60 ? t.getTime() : null
+}
+
+/** A value as the grid shows it, without its unit: "300", "trace", "vehicle", "1500, 3000". */
+export function formatValue(s: RouteSetting, v: Value): string {
+  if (v === null) return s.none
+  if (typeof v === 'number') return s.kind === 'time' ? formatTime(v) : trim(v)
+  if (s.kind === 'list') return v.split(',').map((x) => x.trim()).filter(Boolean).join(', ')
+  return v.replace(/_/g, ' ')
+}
+
+/**
+ * What the operator typed, as a value; or why it can't be. A number within the bounds, the setting's word for none
+ * where it has one, a choice's option, a list of numbers, or a time as the scheduler writes it.
+ */
+export function parseValue(s: RouteSetting, text: string): { value: Value } | { error: string } {
+  const t = text.trim()
+  if (s.none && (t === '' || t.toLowerCase() === s.none)) return { value: null }
+  const bounds = `${trim(s.min)}–${trim(s.max)}${s.unit ? ` ${s.unit}` : ''}`
+  if (s.kind === 'choice') {
+    const option = s.options.find((o) => o === t.toLowerCase().replace(/ /g, '_'))
+    return option ? { value: option } : { error: `One of ${s.options.map((o) => o.replace(/_/g, ' ')).join(', ')}` }
+  }
+  if (s.kind === 'time') {
+    const ms = parseTime(t)
+    return ms === null ? { error: 'dd/mm/yyyy HH:MM' } : { value: ms }
+  }
+  if (s.kind === 'list') {
+    const parts = t.split(',').map((x) => x.trim()).filter(Boolean)
+    const nums = parts.map(Number)
+    if (!parts.length || nums.some((n) => !Number.isFinite(n) || n < s.min || n > s.max)) return { error: `Numbers within ${bounds}, by commas` }
+    return { value: nums.map(trim).join(',') }
+  }
+  const n = Number(t)
+  if (t === '' || !Number.isFinite(n)) return { error: s.none ? `A number, or ${s.none}` : 'A number' }
+  if (n < s.min || n > s.max) return { error: `Within ${bounds}` }
+  return { value: n }
+}
+
+/** What a hover on a label says: its meaning, its bounds, and who may change it. */
+export function settingHint(s: RouteSetting): string {
+  const bounds =
+    s.kind === 'number' ? ` · ${trim(s.min)}–${trim(s.max)}${s.unit ? ` ${s.unit}` : ''}${s.none ? ` or ${s.none}` : ''}` : s.kind === 'choice' ? ` · ${s.options.map((o) => o.replace(/_/g, ' ')).join(', ')}` : ''
+  const agent = s.agent === 'never' ? ' · a person’s alone' : s.agent === 'tighten' ? ' · the agent may only tighten it' : ''
+  return `${s.meaning}${bounds}${agent}`
+}

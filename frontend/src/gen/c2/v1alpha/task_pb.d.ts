@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
-import type { Hlc, LatLon, Provenance } from "./common_pb";
+import type { Hlc, LatLon, Point4, Provenance } from "./common_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 
 /**
@@ -144,6 +144,21 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
    * @generated from field: google.protobuf.Timestamp start_time = 19;
    */
   startTime?: Timestamp | undefined;
+
+  /**
+   * What its route is planned for (ROUTE_PLANNING_PLAN step 1.2): the preset and what differs from it. Set by the
+   * node from the order; an order from an older client gets the Auto preset.
+   *
+   * @generated from field: c2.v1alpha.PlanRequest plan = 20;
+   */
+  plan?: PlanRequest | undefined;
+
+  /**
+   * The route the asset flies, planned by its node. Unset for an order with nowhere to go.
+   *
+   * @generated from field: c2.v1alpha.Route route = 21;
+   */
+  route?: Route | undefined;
 };
 
 /**
@@ -151,6 +166,341 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
  * Use `create(TaskSchema)` to create a new message.
  */
 export declare const TaskSchema: GenMessage<Task>;
+
+/**
+ * What a route is planned for: a preset of the settings (ROUTE_PLANNING_PLAN, "The settings"), and what differs from
+ * it. The node refuses an unknown setting, a value outside its bounds, and an agent's change outside its authority.
+ *
+ * @generated from message c2.v1alpha.PlanRequest
+ */
+export declare type PlanRequest = Message<"c2.v1alpha.PlanRequest"> & {
+  /**
+   * "auto", a built-in preset ("range", "fastest", "contested", "contested_low") or a saved one's id. Empty is auto.
+   *
+   * @generated from field: string preset = 1;
+   */
+  preset: string;
+
+  /**
+   * Numeric settings by name, in the units the table gives; times in milliseconds since the epoch.
+   *
+   * @generated from field: map<string, double> settings = 2;
+   */
+  settings: { [key: string]: number };
+
+  /**
+   * Enumerated settings by name ("icing_tolerance": "trace"); a list as comma-separated numbers ("bands":
+   * "1500,3000"); and a numeric setting set to its word for none ("max_time_to_divert": "off").
+   *
+   * @generated from field: map<string, string> choices = 3;
+   */
+  choices: { [key: string]: string };
+
+  /**
+   * How far the agent may move a setting (Authority bounds). Only a person's order sets them.
+   *
+   * @generated from field: repeated c2.v1alpha.AgentBounds bounds = 4;
+   */
+  bounds: AgentBounds[];
+};
+
+/**
+ * Describes the message c2.v1alpha.PlanRequest.
+ * Use `create(PlanRequestSchema)` to create a new message.
+ */
+export declare const PlanRequestSchema: GenMessage<PlanRequest>;
+
+/**
+ * The range an agent may set one numeric setting in, whether that tightens or loosens it.
+ *
+ * @generated from message c2.v1alpha.AgentBounds
+ */
+export declare type AgentBounds = Message<"c2.v1alpha.AgentBounds"> & {
+  /**
+   * @generated from field: string setting = 1;
+   */
+  setting: string;
+
+  /**
+   * @generated from field: double min = 2;
+   */
+  min: number;
+
+  /**
+   * @generated from field: double max = 3;
+   */
+  max: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.AgentBounds.
+ * Use `create(AgentBoundsSchema)` to create a new message.
+ */
+export declare const AgentBoundsSchema: GenMessage<AgentBounds>;
+
+/**
+ * A planned route: where, how high, how fast and when, and why.
+ *
+ * @generated from message c2.v1alpha.Route
+ */
+export declare type Route = Message<"c2.v1alpha.Route"> & {
+  /**
+   * The preset it was planned with, Auto resolved ("contested").
+   *
+   * @generated from field: string preset = 1;
+   */
+  preset: string;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.RoutePoint points = 2;
+   */
+  points: RoutePoint[];
+
+  /**
+   * @generated from field: c2.v1alpha.RouteCost cost = 3;
+   */
+  cost?: RouteCost | undefined;
+
+  /**
+   * Every limit it presses against.
+   *
+   * @generated from field: repeated c2.v1alpha.Binding binding = 4;
+   */
+  binding: Binding[];
+
+  /**
+   * Routes besides the best, each different enough to be worth a look.
+   *
+   * @generated from field: repeated c2.v1alpha.RouteOption options = 5;
+   */
+  options: RouteOption[];
+
+  /**
+   * Which performance model the figures come from, and whether it is a placeholder.
+   *
+   * @generated from field: string model_source = 6;
+   */
+  modelSource: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp planned_at = 7;
+   */
+  plannedAt?: Timestamp | undefined;
+
+  /**
+   * The forecast run it was planned through, such as "GFS 2026-11-06 06Z".
+   *
+   * @generated from field: string forecast_run = 8;
+   */
+  forecastRun: string;
+
+  /**
+   * The numeric settings it was planned with, after the preset and the order's changes.
+   *
+   * @generated from field: map<string, double> settings_used = 9;
+   */
+  settingsUsed: { [key: string]: number };
+};
+
+/**
+ * Describes the message c2.v1alpha.Route.
+ * Use `create(RouteSchema)` to create a new message.
+ */
+export declare const RouteSchema: GenMessage<Route>;
+
+/**
+ * @generated from message c2.v1alpha.RoutePoint
+ */
+export declare type RoutePoint = Message<"c2.v1alpha.RoutePoint"> & {
+  /**
+   * @generated from field: c2.v1alpha.Point4 at = 1;
+   */
+  at?: Point4 | undefined;
+
+  /**
+   * @generated from field: double airspeed_mps = 2;
+   */
+  airspeedMps: number;
+
+  /**
+   * Fuel (kg) or energy (Wh) left there.
+   *
+   * @generated from field: double fuel_left = 3;
+   */
+  fuelLeft: number;
+
+  /**
+   * The lowest it may fly there, metres above mean sea level.
+   *
+   * @generated from field: double min_safe_alt_m = 4;
+   */
+  minSafeAltM: number;
+
+  /**
+   * Inside a threat's reach.
+   *
+   * @generated from field: bool exposed = 5;
+   */
+  exposed: boolean;
+
+  /**
+   * Seen by a line-of-sight threat, outside its reach.
+   *
+   * @generated from field: bool visible = 6;
+   */
+  visible: boolean;
+
+  /**
+   * Why the route turns or changes level here.
+   *
+   * @generated from field: string why = 7;
+   */
+  why: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.RoutePoint.
+ * Use `create(RoutePointSchema)` to create a new message.
+ */
+export declare const RoutePointSchema: GenMessage<RoutePoint>;
+
+/**
+ * What a route costs, by term, in the units of its fuel (kg for fuel, Wh for a battery).
+ *
+ * @generated from message c2.v1alpha.RouteCost
+ */
+export declare type RouteCost = Message<"c2.v1alpha.RouteCost"> & {
+  /**
+   * @generated from field: double total = 1;
+   */
+  total: number;
+
+  /**
+   * @generated from field: map<string, double> terms = 2;
+   */
+  terms: { [key: string]: number };
+
+  /**
+   * @generated from field: double time_s = 3;
+   */
+  timeS: number;
+
+  /**
+   * @generated from field: double fuel_used = 4;
+   */
+  fuelUsed: number;
+
+  /**
+   * Percent of fuel or energy left at B.
+   *
+   * @generated from field: double reserve_at_b = 5;
+   */
+  reserveAtB: number;
+
+  /**
+   * @generated from field: double exposed_s = 6;
+   */
+  exposedS: number;
+
+  /**
+   * @generated from field: double visible_s = 7;
+   */
+  visibleS: number;
+
+  /**
+   * The share of the route hidden from every line-of-sight threat, 0 to 1.
+   *
+   * @generated from field: double hidden_share = 8;
+   */
+  hiddenShare: number;
+
+  /**
+   * @generated from field: double hazard_s = 9;
+   */
+  hazardS: number;
+
+  /**
+   * How far the two models disagree along it, as cost.
+   *
+   * @generated from field: double model_spread = 10;
+   */
+  modelSpread: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.RouteCost.
+ * Use `create(RouteCostSchema)` to create a new message.
+ */
+export declare const RouteCostSchema: GenMessage<RouteCost>;
+
+/**
+ * A limit the route is at or within 10% of: the setting, its value, how far off it the route stays, and where.
+ *
+ * @generated from message c2.v1alpha.Binding
+ */
+export declare type Binding = Message<"c2.v1alpha.Binding"> & {
+  /**
+   * @generated from field: string setting = 1;
+   */
+  setting: string;
+
+  /**
+   * @generated from field: double value = 2;
+   */
+  value: number;
+
+  /**
+   * @generated from field: double margin = 3;
+   */
+  margin: number;
+
+  /**
+   * @generated from field: string where = 4;
+   */
+  where: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Binding.
+ * Use `create(BindingSchema)` to create a new message.
+ */
+export declare const BindingSchema: GenMessage<Binding>;
+
+/**
+ * @generated from message c2.v1alpha.RouteOption
+ */
+export declare type RouteOption = Message<"c2.v1alpha.RouteOption"> & {
+  /**
+   * @generated from field: string label = 1;
+   */
+  label: string;
+
+  /**
+   * @generated from field: map<string, double> settings = 2;
+   */
+  settings: { [key: string]: number };
+
+  /**
+   * @generated from field: c2.v1alpha.RouteCost cost = 3;
+   */
+  cost?: RouteCost | undefined;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.Binding binding = 4;
+   */
+  binding: Binding[];
+
+  /**
+   * @generated from field: repeated c2.v1alpha.RoutePoint points = 5;
+   */
+  points: RoutePoint[];
+};
+
+/**
+ * Describes the message c2.v1alpha.RouteOption.
+ * Use `create(RouteOptionSchema)` to create a new message.
+ */
+export declare const RouteOptionSchema: GenMessage<RouteOption>;
 
 /**
  * One entry in an order's history.

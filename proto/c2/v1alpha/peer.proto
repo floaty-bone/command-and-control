@@ -37,6 +37,7 @@ message PeerMessage {
     TeamDoc team = 16;
     RuleDoc rule = 17;
     AgentRelay agent = 18;
+    PresetDoc preset = 19;
   }
   // No longer used: a record passed on travels in its owner's own Sealed message, so the sender
   // is always the owner. A message with this set is refused.
@@ -122,6 +123,8 @@ enum RecordKind {
   RECORD_KIND_TEAM = 7;
   // Rules, collaborative like zones.
   RECORD_KIND_RULE = 8;
+  // Saved route presets, collaborative like zones.
+  RECORD_KIND_PRESET = 9;
 }
 
 // What one node holds of one kind: the receiver asks for whatever it lacks or holds older.

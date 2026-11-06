@@ -315,6 +315,7 @@ fn hold() -> Body {
         start_time: None,
         complete_before: None,
         leave_out: Vec::new(),
+        plan: None,
         assignee_id: "alpha-1".into(),
         spec: Some(TaskSpec {
             spec: Some(task_spec::Spec::Hold(Hold {})),

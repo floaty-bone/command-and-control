@@ -69,6 +69,41 @@ export declare type LatLon = Message<"c2.v1alpha.LatLon"> & {
 export declare const LatLonSchema: GenMessage<LatLon>;
 
 /**
+ * A point in four dimensions: where, how high (metres above mean sea level) and when.
+ *
+ * @generated from message c2.v1alpha.Point4
+ */
+export declare type Point4 = Message<"c2.v1alpha.Point4"> & {
+  /**
+   * @generated from field: double lat_deg = 1;
+   */
+  latDeg: number;
+
+  /**
+   * @generated from field: double lon_deg = 2;
+   */
+  lonDeg: number;
+
+  /**
+   * @generated from field: double alt_m = 3;
+   */
+  altM: number;
+
+  /**
+   * Milliseconds since the epoch; 0 for now.
+   *
+   * @generated from field: int64 time_ms = 4;
+   */
+  timeMs: bigint;
+};
+
+/**
+ * Describes the message c2.v1alpha.Point4.
+ * Use `create(Point4Schema)` to create a new message.
+ */
+export declare const Point4Schema: GenMessage<Point4>;
+
+/**
  * A point in space. Heights are above the ellipsoid (HAE), as Lattice's are: convert from mean sea
  * level before publishing.
  *

@@ -14,6 +14,8 @@ import ContextMenu from './ContextMenu'
 import { InspectorHead, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
 import TaskGlyph from './TaskGlyph'
 import WhenTool from './WhenTool'
+import RouteTool from './RouteTool'
+import type { RouteToolProps } from './DetailPanel'
 
 interface Props {
   team: Team
@@ -52,6 +54,8 @@ interface Props {
   onJobOpen: (open: boolean) => void
   onGiveJob: (spec: Extract<TaskSpec, { type: 'job' }>, untilMs: number) => Promise<unknown>
   zones: { id: string; name: string }[]
+  /** What the next order's route is planned for, for every member's share (ROUTE_PLANNING_PLAN step 1.2). */
+  route: RouteToolProps
 }
 
 /**
@@ -61,7 +65,7 @@ interface Props {
  */
 export default function TeamDetail(props: Props) {
   const { team, teams, assets, tasks, time, onSelect, onRename, onSetMembers, onAdd, onDisband, intent } = props
-  const { order, picking, onOrder, onCancel, onStop, when, onWhen, onReschedule, agent, jobOpen, onJobOpen, onGiveJob, zones } = props
+  const { order, picking, onOrder, onCancel, onStop, when, onWhen, onReschedule, agent, jobOpen, onJobOpen, onGiveJob, zones, route } = props
   // The + in Members: the assets it could take, where the + is.
   const [adding, setAdding] = useState<{ x: number; y: number } | null>(null)
 
@@ -119,6 +123,7 @@ export default function TeamDetail(props: Props) {
           title={live ? 'Retask' : 'Orders'}
           tools={
             <>
+              <RouteTool {...route} />
               <WhenTool when={when} now={time} onChange={onWhen} />
               {/* A job for the team, led by one member's agent, which orders the rest (NODE_AGENT_PLAN step 6). */}
               {agent && !jobOpen && (
