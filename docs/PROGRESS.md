@@ -143,7 +143,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1.1 | Zones and threats in three dimensions and time: a zone's floor and ceiling (each AGL or MSL), times in force and hostility, each its own collaborative field; a threat's ceiling and line of sight, each its own override; the pick warning and the alerts judge zones in force on arrival, at the asset's height; zones out of force drawn dim, with a hover card | ✅ | `6a4d0ef` |
-| 1.2 | Settings, presets and routes on the wire: the planner's table of 64 settings (`c2-route`) and four presets, served by the node; an order's plan (preset and changes) checked by the node, the agent held to its authority; saved presets shared by every node; a route on every Move to and Return to base (the direct line for now), flown by the simulator point by point; the Route tool in the Orders header | ✅ | |
+| 1.2 | Settings, presets and routes on the wire: the planner's table of 64 settings (`c2-route`) and four presets, served by the node; an order's plan (preset and changes) checked by the node, the agent held to its authority; saved presets shared by every node; a route on every Move to and Return to base (the direct line for now), flown by the simulator point by point; the Route tool in the Orders header | ✅ | `018158c` |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
