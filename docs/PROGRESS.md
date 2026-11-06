@@ -147,7 +147,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 2.1 | Performance models per vehicle: `node/vehicles/<vehicle>.toml`, every figure with its source; `c2-route`'s `perf` flies a leg, a hover, a transition and a release through them; the delta wing fitted to the simulator's 110 kt and 120 min; the asset inspector's folded Performance section from its node | ✅ | `bfb8149` |
 | 2.2 | The tables: best speed by state, altitude, headwind and cost index; the climb and descent schedule band by band; a fuel or energy lower bound for the search, never above a flown route; kept on disk by the model's hash; range against altitude in the Performance section | ✅ | `8c6a8a1` |
 | 2.3 | Refitted from flights, and the simulator burns by the model: one burn for both sides (`BurnTable`), each flight logged, `perf::fit`, large fits waiting for Accept or Keep | ✅ | `7a88b7d` |
-| 3.1 | The mesh and the compiled volumes: the corridor mesh, refined round A, B and every outline; zones, the briefing, storm cells, the models' hazards, the terrain floor and threats as volumes in 4D, asked at a point or along a leg | ✅ | |
+| 3.1 | The mesh and the compiled volumes: the corridor mesh, refined round A, B and every outline; zones, the briefing, storm cells, the models' hazards, the terrain floor and threats as volumes in 4D, asked at a point or along a leg | ✅ | `b4133a2` |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
