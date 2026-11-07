@@ -1092,6 +1092,14 @@ the direct line, noted, and checked like any route; one the node can't plan (no 
   to 30 s on the mesh (`ORDER_TIMEOUT`) for the asset's node to answer; a corridor stops widening once B itself is
   closed.
 - `Ground`, `Weather` and `Winds` are `Sync`, so a plan's searches share one corridor across threads.
+- **Too slow on the live stack (found the same day).** On the user's loaded dev stack a 125 km order round a keep-out
+  ran out of its 8 s and fell back to the direct line, which the check then warned about. The mesh's 250 m fine
+  spacing round A, B and every outline was the cause: inflation didn't help (the search is wide, not misled). The
+  default `fine_spacing` is now 1,000 m; a leg is still checked every 125 m (`compile::LEG_FINE_M`). The benchmark at
+  the default 2 km spacing: 50 km round the keep-out 0.6 s (was 4.3 s), 200 km 0.8 s, 500 km 4.9 s (2 s of it the
+  compile). The price: on that tight 50 km case the route burns 3.6 kg against 3.1 kg, turning on a coarser grid round
+  the zone; on a calm one 0.2%. `fine_spacing` stays a setting. A search out of time with nothing found now hands its
+  last 40% of the budget to a greedy one (inflation 3), its route marked not proven.
 
 *Checks*: Rust tests for the band the arithmetic picks (both ways through a shear), a stepped cruise-climb (15 → 16 →
 17 km over 2,200 km, then down to B: this jet's best range height rises about 1 km a quarter of its fuel, above its

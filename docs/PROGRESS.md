@@ -368,6 +368,10 @@ re-run, 0.000%; `check:schema`; `sim:route` and `sim:check` (keep-out flown roun
 headless Chrome on a mesh holding real terrain and GFS 12Z, no console errors. `npm run dev` must restart for the
 node part.
 
+*Step 4.2 on the live stack (2026-11-07).* A 125 km order for ALPHA-1 round a keep-out ran out of its 8 s on the
+loaded dev stack and kept the direct line. The mesh's fine spacing round zones is now 1 km (legs still checked every
+125 m): 50 km round a keep-out plans in 0.6 s (was 4.3 s), at about 16% more fuel in that tight case.
+
 *The reach on the live stack (2026-11-07).* The selected asset's reach never reached the map, which drew the browser's
 still-air ellipse (a circle at home) instead. Two causes. The node worked a query out inside the client's connection
 loop, so no heartbeat went out meanwhile; past 12 s the browser took the node for gone, reconnected, asked again and

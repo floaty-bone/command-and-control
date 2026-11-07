@@ -759,7 +759,7 @@ pub static TABLE: &[Setting] = &[
         90.0,
         2000.0,
         "",
-        Num(250.0),
+        Num(1000.0),
         "Mesh near A, B, hazard edges and threats",
     ),
     search(

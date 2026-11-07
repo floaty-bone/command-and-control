@@ -76,6 +76,11 @@ pub fn window(e: &Effective, m: &Model, depart_ms: i64) -> Window {
     Window { from_ms: depart_ms, to_ms: depart_ms + (minutes * 60_000.0) as i64 }
 }
 
+/// The share of a search's budget it has as set, before a greedy search takes the rest.
+pub const FIRST_SHARE: f64 = 0.6;
+/// The greedy search's heuristic inflation: past 3 it finds a route in a few hundred expansions on long corridors.
+pub const GREEDY_INFLATION: f64 = 3.0;
+
 /// A corridor built for a plan: its compile, mesh and air, which every search across it shares.
 pub struct Corridor {
     pub width_m: f64,
@@ -107,9 +112,21 @@ impl Corridor {
         let t = Instant::now();
         let h = Heuristic::build(&self.mesh, &self.c, r.model, r.tables, &self.air, &r.start, settings);
         let heuristic_ms = ms(t);
-        let mut s = settings.clone();
-        s.budget_ms = (s.budget_ms - heuristic_ms).max(0.0);
-        (heuristic_ms, h.fuel_per_m, search(&self.mesh, &self.c, &self.air, &h, &problem(r), &s))
+        let left = (settings.budget_ms - heuristic_ms).max(0.0);
+        // Most of what is left for the search as set; if it finds nothing in that, the rest for a greedy one
+        // (inflation at least 3): a good route fast, marked not proven, rather than none.
+        let s = Settings { budget_ms: left * FIRST_SHARE, ..settings.clone() };
+        let t = Instant::now();
+        let first = search(&self.mesh, &self.c, &self.air, &h, &problem(r), &s);
+        if first.found.is_some() || !first.stats.budget_hit {
+            return (heuristic_ms, h.fuel_per_m, first);
+        }
+        let greedy = Settings { budget_ms: (left - ms(t)).max(0.0), inflation: settings.inflation.max(GREEDY_INFLATION), ..settings.clone() };
+        let mut second = search(&self.mesh, &self.c, &self.air, &h, &problem(r), &greedy);
+        if let Some(f) = &mut second.found {
+            f.proven = false;
+        }
+        (heuristic_ms, h.fuel_per_m, second)
     }
 }
 

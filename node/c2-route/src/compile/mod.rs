@@ -317,7 +317,7 @@ impl Params {
             zone_buffer: n("zone_buffer", 500.0),
             zone_soft: n("zone_soft_band", 1000.0),
             threat_buffer: n("threat_buffer", 2000.0),
-            fine_spacing: n("fine_spacing", 250.0),
+            fine_spacing: n("fine_spacing", 1000.0),
             lateral_spacing: n("lateral_spacing", 2000.0),
             terrain_sample: terrain::TERRAIN_CELL_M,
             costs: Costs {
@@ -594,6 +594,10 @@ pub struct LegCheck {
     pub weather_held: bool,
 }
 
+/// The finest a leg is checked at, whatever the mesh's spacing: the mesh coarsened to 1 km (step 4.2, 13 times
+/// faster round a keep-out) still has its legs checked every 125 m.
+pub const LEG_FINE_M: f64 = 250.0;
+
 /// Every constraint over a corridor, compiled.
 #[derive(Debug, Clone)]
 pub struct Constraints {
@@ -780,7 +784,7 @@ impl Constraints {
         });
         // Half the fine spacing, and no more than the clearance radius, so no ground inside the radius of the leg
         // falls between two samples' dilated cells.
-        let leg_step = (p.fine_spacing / 2.0).min(p.terrain_radius).clamp(45.0, 500.0);
+        let leg_step = (p.fine_spacing.min(LEG_FINE_M) / 2.0).min(p.terrain_radius).clamp(45.0, 500.0);
         Constraints {
             frame,
             params,

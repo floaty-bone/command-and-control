@@ -58,7 +58,7 @@ impl Spec {
     pub fn from_settings(e: &Effective, width_m: f64) -> Spec {
         Spec {
             lateral: num(e, "lateral_spacing").unwrap_or(2000.0),
-            fine: num(e, "fine_spacing").unwrap_or(250.0),
+            fine: num(e, "fine_spacing").unwrap_or(1000.0),
             fine_radius: num(e, "fine_radius").unwrap_or(3_000.0),
             width: width_m,
             max_nodes: MAX_NODES,

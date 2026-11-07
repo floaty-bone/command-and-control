@@ -450,7 +450,7 @@ fn the_mesh_refines_round_what_was_compiled() {
     let spec = Spec::from_settings(&resolve(0, &[]), 40.0 * KM);
     let m = Mesh::build(c.frame.clone(), &spec, &c.outlines()).unwrap();
     let edge = m.nearest(at(45.0, 0.0));
-    assert_eq!(m.nodes[edge as usize].spacing, 250.0);
+    assert_eq!(m.nodes[edge as usize].spacing, 1000.0);
     let far = m.nearest(at(25.0, 15.0));
     assert_eq!(m.nodes[far as usize].spacing, 2000.0);
     // No node inside the keep-out is open.

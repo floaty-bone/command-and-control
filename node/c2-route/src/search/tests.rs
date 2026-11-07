@@ -589,3 +589,39 @@ fn it_arrives_when_asked_by_its_cost_index_then_by_a_hold() {
 
 
 
+
+#[test]
+fn round_a_keep_out_filling_its_corridor_it_plans_within_a_tight_budget() {
+    struct Hills;
+    impl Ground for Hills {
+        fn ground_msl(&self, p: LatLon) -> Option<f64> {
+            Some(500.0 + 400.0 * (p.lat * 40.0).sin() * (p.lon * 37.0).cos())
+        }
+    }
+    let (m, t) = jet();
+    // The bench's slowest case (a 50 km route round a keep-out filling its corridor) with a budget a loaded node
+    // might have: planned round it in time.
+    let a = LatLon::new(31.0, -7.0);
+    let b = destination(a, 60.0, 50.0 * KM);
+    let f = Frame::new(a, b);
+    let zones = [keep_out(f.to_latlon(Sd::new(25.0 * KM, 3.0 * KM)), 8.0 * KM)];
+    let e = resolve(0, &[&changes(&[("budget", 2000.0)], &[])]);
+    let r = Request {
+        a,
+        b,
+        alt_m: 1500.0,
+        depart_ms: T0,
+        start: m.at_share(1.0, 0),
+        model: m,
+        tables: t,
+        winds: &Calm,
+        inputs: Inputs { zones: &zones, ground: Some(&Hills), ..Default::default() },
+        settings: &e,
+    };
+    let o = options(&r);
+    let route = o.route.unwrap_or_else(|| panic!("a route: {:?}", o.why_none));
+    // Round the keep-out all the same.
+    let c = f.to_latlon(Sd::new(25.0 * KM, 3.0 * KM));
+    assert!(route.points.iter().all(|p| distance_m(p.at, c) > 8.0 * KM - 1.0));
+    assert!(route.points.iter().any(|p| p.why.contains("Round")), "{:?}", route.points.iter().map(|p| &p.why).collect::<Vec<_>>());
+}
