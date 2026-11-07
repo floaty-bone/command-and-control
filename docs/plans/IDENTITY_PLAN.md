@@ -47,7 +47,7 @@ default). Every choice below stands as marked **(recommended)**.
    UAV (truly friendly, not in our picture, answering Mode 5 and Mode 3/A) and a civil light aircraft (neutral,
    Mode 3/A 7000, Mode S and an ADS-B flight id, which squawks 7700 for two minutes partway through the demo).
    **(recommended)** — or one of them, or none (IFF then only ever reports "no reply").
-2. **Who interrogates:** the helicopter and the delta wing (the air ISR and strike roles), out to 10 km, every 5 s,
+2. **Who interrogates:** the helicopter and the delta wing (the air ISR and cargo delivery roles), out to 10 km, every 5 s,
    for each air track the picture holds within range. **(recommended)** — or every air asset, quadcopters too.
 3. **A valid Mode 5 reply refuses Engage outright** ("IFF: friend") while the reply is fresh (heard in the last
    30 s), with no override in this item. **(recommended)** — or a warning the operator can confirm past.

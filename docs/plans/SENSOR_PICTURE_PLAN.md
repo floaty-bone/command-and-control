@@ -36,8 +36,8 @@ fields an operator may correct (`store.rs`); TAK in and out (`cot.rs`); the agen
 
 **The assets' roles**, which set their sensors, loads and how they engage:
 
-- **Delta wing** (VTOL, turbojet): strike and delivery. Carries up to 20 kg: one 20 kg guided munition (later also
-  a few quadcopters to drop). It strikes, comes home, refuels and rearms, and goes back on its own.
+- **Delta wing** (VTOL, turbojet): a cargo delivery drone. Carries up to 20 kg: one 20 kg payload (later also
+  a few quadcopters to drop). It delivers, comes home, refuels and reloads, and goes back on its own.
 - **Helicopter**: ISR first, with high-end optics, so the best sensor and an RF receiver. It carries a lot of
   payload: ideally to support ground units; it can carry drops, but that isn't its job; and when its payload isn't
   needed, it carries extra batteries to stay up longer. Worth protecting. In this item it flies the battery fit
@@ -180,8 +180,8 @@ assets their roles (see *Decided with the user* above).
   it fires: one engagement's worth is spent, the order's history says `Dropped 1 Drop (0 left)`, and the order
   completes, `Engaged`. The track stays: there is no damage model, so what happened is for the operator to judge
   (by stills, by video). **The delta wing flies sorties instead:** its Engage goes on until stopped or the track is
-  lost: strike, home, turned round (refuelled and rearmed), back to the track, strike again; each strike and each
-  turnaround in the order's history, its activity `Striking`, `Returning to rearm`, `Rearming`, `Returning to target`.
+  lost: deliver, home, turned round (refuelled and reloaded), back to the target, deliver again; each delivery and each
+  turnaround in the order's history, its activity `Returning to rearm`, `Rearming`, `Returning to target`.
 - **Turnaround at home.** Any asset that completes Return to base (or comes home on a sortie) is refuelled or
   recharged and rearmed after a turnaround (demo-scale: 2 minutes), during which it takes no order but Hold or a
   stop (`Rearming`).
@@ -193,7 +193,7 @@ assets their roles (see *Decided with the user* above).
 
 | Type | Role | Munitions (each: per engagement, reach) | Expendable | Engage |
 | ---- | ---- | --------------------------------------- | ---------- | ------ |
-| Delta wing | strike and delivery: 20 kg payload, out and back on its own | `Guided 20 kg` ×1 (1, 6 km glide) | no | sorties |
+| Delta wing | cargo delivery: 20 kg payload, out and back on its own | `Payload 20 kg` ×1 (1, 6 km) | no | sorties |
 | Helicopter | ISR with high-end optics; payload for ground support, else extra batteries | none in the battery fit it flies here: Engage leaves its catalog, endurance 130 min | no | — |
 | Quadcopter | light tactical ISR; drops; one-way attack | `Drop` ×1 (1, overhead), `One-way` ×1 (the airframe, its own reach) | yes | once |
 | Ground robot | ground presence | `Rounds` ×200 (20, 600 m) | no | once |
@@ -234,7 +234,7 @@ and battle damage; picking a munition by hand (the first in the declared order w
 last and only when confirmed); risk beyond the expendable flag.
 
 **How it is checked.** `sim:picture` adds: an Engage spends `per_engage` once and completes; a delta wing's Engage
-strikes, turns round and strikes again; an unconfirmed one-way is refused and a confirmed one removes the asset; an
+delivers, turns round and delivers again; an unconfirmed one-way is refused and a confirmed one removes the asset; an
 empty asset is refused with `No munitions` and listed last by `who_can`; expendable first. Node tests for `why_not`,
 the ordering, the one-way gate and both problems. In the browser: the asset's lines, ECHO-5's problem, an Engage
 list with munitions, the one-way confirmation.
@@ -249,13 +249,13 @@ one-way gate lives where the node judges an order given to one asset (`refusal` 
 never given to a team. What the asset says along the way travels in the order's note and the node writes each new
 one into the history as a new entry kind, `TASK_LOG_KIND_REPORT` ("Dropped 1 Drop at TRK-005 (0 left)", "Returning
 to rearm", "Rearming", "Returning to target"); a sortie's note is also its activity in the panel. The munitions
-problem stays quiet for a full load of one strike (the delta wing's), while rearming, and while a one-way attack
+problem stays quiet for a full load of one delivery (the delta wing's), while rearming, and while a one-way attack
 remains. A rearming asset draws no power and stands still.
 
 *Verified (2026-11-02):* `check:picture` 29/29: a ground robot fires 20 rounds once and completes; a quadcopter
 drops, is then refused a one-way attack nobody allowed (`HOTEL-8 would not come back`), and allowed, is expended and
-gone from the picture; BRAVO-2 carries no one-way; an empty asset is refused `No munitions`; the delta wing strikes,
-is turned round at home (refusing a Move to with `Rearming`) and strikes again. Node tests (what an Engage fires,
+gone from the picture; BRAVO-2 carries no one-way; an empty asset is refused `No munitions`; the delta wing delivers,
+is turned round at home (refusing a Move to with `Rearming`) and delivers again. Node tests (what an Engage fires,
 expendable first for Engage only, `No munitions`, `Rearming`, the munitions problem in its cases) and agent tests
 pass. `check:schema` round-trips the supplies, the catalog's `expendable` and the Engage's `one_way`. In headless
 Chrome on the demo: ECHO-5's problem `Munitions · 1 engagement left`; GOLF-7 without Engage; a track's Engage list

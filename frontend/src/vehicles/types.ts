@@ -88,8 +88,8 @@ export interface VehicleType {
   /** Cheap enough to send first where there is risk. */
   expendable?: boolean
   /**
-   * How it engages: `once`, one strike and the order is done; `sorties`, strike, home to rearm and back,
-   * until stopped (the delta wing's job).
+   * How it engages: `once`, one shot and the order is done; `sorties`, deliver, home to reload and back,
+   * until stopped (the cargo delta wing's job).
    */
   engage?: 'once' | 'sorties'
   /** What it reports about itself in detail: only the systems it has. */

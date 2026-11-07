@@ -133,7 +133,7 @@ export function refusal(asset: Asset, spec: TaskSpec, time: number): string | nu
 const OVERHEAD_M = 50
 /** How long an asset is turned round at home: refuelled or recharged, and rearmed. Demo-scale. */
 export const TURNAROUND_S = 120
-/** What a delta wing's Engage says it is doing between strikes; the panel reads it as its activity. */
+/** What a delta wing's Engage says it is doing between deliveries; the panel reads it as its activity. */
 const SORTIE = { home: 'Returning to rearm', rearming: 'Rearming', out: 'Returning to target' } as const
 
 /** What an order's state reads as: "Pending" while it waits to reach the asset, "Cancelling" while a stop awaits its answer. */
@@ -207,7 +207,7 @@ export interface Task {
   /** For a member's share of an order to a team: that order's id, and the team. */
   parentId?: string
   teamId?: string
-  /** The simulator's own: where a delta wing's Engage is between strikes. */
+  /** The simulator's own: where a delta wing's Engage is between deliveries. */
   sortie?: 'home' | 'rearming' | 'out'
   /** An order for later: when it starts, in seconds on the node's clock. It waits as Scheduled until then. */
   startAt?: number
@@ -484,7 +484,7 @@ export function activity(asset: Asset, task: Task | null, time: number): string 
   // An order that hasn't reached it yet says nothing about what it is doing.
   if (task?.pending) return 'Order pending'
   if (isRearming(asset, time)) return 'Rearming'
-  // A delta wing between strikes says where it is in its sortie.
+  // A delta wing between deliveries says where it is in its sortie.
   if (task?.spec.type === 'engage' && Object.values(SORTIE).some((s) => s === task.note)) return task.note!
   if (task) return TASK_DEFS[task.spec.type].activity
   return asset.kind === 'air' ? 'Circling' : 'Standing by'
@@ -518,7 +518,7 @@ export function stepWorld(world: World, dt: number): World {
 
   /**
    * An Engage: close on the track and fire what it would fire once in range. Most assets are then done; a
-   * delta wing flies sorties, home to be turned round and back to strike again, until it is stopped.
+   * delta wing flies sorties, home to be turned round and back to deliver again, until it is stopped.
    */
   const engage = (task: Task, asset: Asset, to: LatLon, remainingM: number): Task => {
     if (task.spec.type !== 'engage') return task
@@ -549,15 +549,16 @@ export function stepWorld(world: World, dt: number): World {
         spent.add(asset.id)
         return { ...task, status: 'complete', remainingM: 0, note: `Expended on ${name}` }
       }
-      const verb = m.rangeM > 0 ? 'Fired' : 'Dropped'
-      const said = `${verb} ${Math.max(1, m.perEngage)} ${m.name} at ${name} (${left} left)`
+      const delivers = fliesSorties(asset)
+      const verb = delivers ? 'Delivered' : m.rangeM > 0 ? 'Fired' : 'Dropped'
+      const said = `${verb} ${Math.max(1, m.perEngage)} ${m.name} ${delivers ? 'to' : 'at'} ${name} (${left} left)`
       if (fliesSorties(asset)) return { ...task, sortie: 'home', note: said, remainingM }
       return { ...task, status: 'complete', remainingM: 0, note: said }
     }
     // Aircraft fly at it, vehicles close to inside their range and stop.
     if (asset.kind === 'air') steering.set(asset.id, bearingTo(asset.lat, asset.lon, to.lat, to.lon))
     else steering.set(asset.id, remainingM > Math.max(m.rangeM * 0.8, OVERHEAD_M) ? bearingTo(asset.lat, asset.lon, to.lat, to.lon) : null)
-    // A note from its last strike gives way to where it is now once it is on its way again.
+    // A note from its last delivery gives way to where it is now once it is on its way again.
     return { ...task, remainingM, note: task.sortie === 'out' ? SORTIE.out : task.note }
   }
 
@@ -651,7 +652,7 @@ export function stepWorld(world: World, dt: number): World {
     return { ...task, remainingM }
   })
 
-  /** An asset with this tick's strikes spent, a turnaround begun or finished (refilled), or spent itself. */
+  /** An asset with this tick's payloads spent, a turnaround begun or finished (refilled), or spent itself. */
   const supplied = (a: Asset): Asset => {
     let out = a
     const m = fires.get(a.id)

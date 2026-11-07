@@ -47,5 +47,5 @@ export function munitionsText(a: Asset): string {
     .join(', ')
 }
 
-/** Whether its type engages in sorties: strike, home to rearm, back. */
+/** Whether its type engages in sorties: deliver, home to reload, back. */
 export const fliesSorties = (a: Asset) => vehicleOf(a).engage === 'sorties'

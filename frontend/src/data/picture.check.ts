@@ -157,18 +157,18 @@ if (target) {
   const none = assignTask(empty, 'g6', at)
   check('an asset with nothing to fire is refused', none.tasks[none.tasks.length - 1].error?.message === 'No munitions')
 
-  // The delta wing flies sorties: strike, home, turned round, back, strike again.
-  let strikes = 0
+  // The delta wing flies sorties: deliver, home, turned round, back, deliver again.
+  let deliveries = 0
   let seen = ''
   let w3 = assignTask(w2, 'a1', at)
   const sid = w3.tasks[w3.tasks.length - 1].id
   let rearmed = false
   let refusedWhileRearming = ''
-  for (let s = 0; s < 1200 && strikes < 2; s++) {
+  for (let s = 0; s < 1200 && deliveries < 2; s++) {
     w3 = stepWorld(w3, 1)
     const t = w3.tasks.find((x) => x.id === sid)!
     if (!isActive(t)) break
-    if (t.note !== seen && t.note?.startsWith('Fired')) strikes++
+    if (t.note !== seen && t.note?.startsWith('Delivered')) deliveries++
     seen = t.note ?? ''
     const a1 = asset(w3, 'a1')!
     if (isRearming(a1, w3.time) && !refusedWhileRearming) {
@@ -177,9 +177,9 @@ if (target) {
       refusedWhileRearming = probe.tasks[probe.tasks.length - 1].error?.message ?? 'not refused'
     }
   }
-  check('the delta wing strikes, is turned round at home, and strikes again', strikes >= 2 && rearmed, `${strikes} strikes, rearmed ${rearmed}`)
+  check('the delta wing delivers, is turned round at home, and delivers again', deliveries >= 2 && rearmed, `${deliveries} deliveries, rearmed ${rearmed}`)
   check('being turned round, it takes no other order', refusedWhileRearming === 'Rearming', refusedWhileRearming)
-  console.log(`  strikes: robot ${robot.notes.length} notes; quadcopter dropped then expended; delta wing ${strikes} strikes`)
+  console.log(`  strikes: robot ${robot.notes.length} notes; quadcopter dropped then expended; delta wing ${deliveries} deliveries`)
 }
 
 // --- Step 4: signals -------------------------------------------------------------------------------
