@@ -619,8 +619,24 @@ pub struct HeldWeather {
     run_ms: i64,
     fine: c2_wx::Tiles,
     overview: c2_wx::Tiles,
-    kept: std::cell::RefCell<HashMap<(i64, i64, i64, i64), Option<Vec<(String, f64)>>>>,
+    kept: std::cell::RefCell<HashMap<Key, Option<Held>>>,
 }
+
+/// The fields the planner reads, in `Held`'s order: wind, temperature, the surface gust and the model's ground,
+/// icing, turbulence and rain.
+const HELD: [&str; 8] = ["u", "v", "t", "gust", "orog", "ice", "edr", "prate"];
+/// One sample of `HELD`, NaN where not given.
+type Held = [f64; 8];
+/// Where a sample is kept: 0.05°, 100 m and a quarter hour.
+type Key = (i64, i64, i64, i64);
+const U: usize = 0;
+const V: usize = 1;
+const T: usize = 2;
+const GUST: usize = 3;
+const OROG: usize = 4;
+const ICE: usize = 5;
+const EDR: usize = 6;
+const PRATE: usize = 7;
 
 /// Height over the model's ground within which its surface gust is taken to apply, metres.
 pub const GUST_LAYER_M: f64 = 300.0;
@@ -634,32 +650,29 @@ impl HeldWeather {
         &self.model
     }
 
-    fn sample(&self, lat: f64, lon: f64, alt: f64, t_ms: i64) -> Option<Vec<(String, f64)>> {
+    fn sample(&self, lat: f64, lon: f64, alt: f64, t_ms: i64) -> Option<Held> {
         let key = ((lat * 20.0).round() as i64, (lon * 20.0).round() as i64, (alt / 100.0).round() as i64, t_ms / 900_000);
         if let Some(v) = self.kept.borrow().get(&key) {
-            return v.clone();
+            return *v;
         }
-        let v = [&self.fine, &self.overview]
-            .iter()
-            .find_map(|t| t.sample(&self.model, lat, lon, alt, t_ms))
-            .map(|s| s.values);
-        self.kept.borrow_mut().insert(key, v.clone());
+        let v = [&self.fine, &self.overview].iter().find_map(|t| t.fields(&self.model, &HELD, lat, lon, alt, t_ms));
+        self.kept.borrow_mut().insert(key, v);
         v
     }
 }
 
-fn field(v: &[(String, f64)], name: &str) -> Option<f64> {
-    v.iter().find(|(k, _)| k == name).map(|(_, x)| *x).filter(|x| x.is_finite())
+fn field(v: &Held, k: usize) -> Option<f64> {
+    Some(v[k]).filter(|x| x.is_finite())
 }
 
 impl c2_route::reach::Winds for HeldWeather {
     fn aloft(&self, at: c2_route::geo::LatLon, alt_m: f64, t_ms: i64) -> Option<c2_route::reach::Aloft> {
         let v = self.sample(at.lat, at.lon, alt_m, t_ms)?;
-        let near_ground = field(&v, "orog").is_none_or(|g| alt_m - g <= GUST_LAYER_M);
+        let near_ground = field(&v, OROG).is_none_or(|g| alt_m - g <= GUST_LAYER_M);
         Some(c2_route::reach::Aloft {
-            wind: c2_route::perf::Wind { east_mps: field(&v, "u")?, north_mps: field(&v, "v")? },
-            temp_c: field(&v, "t").map(|k| k - 273.15),
-            gust_mps: field(&v, "gust").filter(|_| near_ground),
+            wind: c2_route::perf::Wind { east_mps: field(&v, U)?, north_mps: field(&v, V)? },
+            temp_c: field(&v, T).map(|k| k - 273.15),
+            gust_mps: field(&v, GUST).filter(|_| near_ground),
         })
     }
 }
@@ -667,13 +680,13 @@ impl c2_route::reach::Winds for HeldWeather {
 impl c2_route::compile::Weather for HeldWeather {
     fn at(&self, at: c2_route::geo::LatLon, alt_msl: f64, t_ms: i64) -> Option<c2_route::compile::Wx> {
         let v = self.sample(at.lat, at.lon, alt_msl, t_ms)?;
-        let near_ground = field(&v, "orog").is_none_or(|g| alt_msl - g <= GUST_LAYER_M);
+        let near_ground = field(&v, OROG).is_none_or(|g| alt_msl - g <= GUST_LAYER_M);
         Some(c2_route::compile::Wx {
-            wind_mps: field(&v, "u")?.hypot(field(&v, "v")?),
-            gust_mps: field(&v, "gust").filter(|_| near_ground),
-            icing: field(&v, "ice").map_or(0, |i| i.round().clamp(0.0, 3.0) as u8),
-            edr: field(&v, "edr").unwrap_or(f64::NAN),
-            precip_mm_h: field(&v, "prate").unwrap_or(0.0),
+            wind_mps: field(&v, U)?.hypot(field(&v, V)?),
+            gust_mps: field(&v, GUST).filter(|_| near_ground),
+            icing: field(&v, ICE).map_or(0, |i| i.round().clamp(0.0, 3.0) as u8),
+            edr: field(&v, EDR).unwrap_or(f64::NAN),
+            precip_mm_h: field(&v, PRATE).unwrap_or(0.0),
         })
     }
 }

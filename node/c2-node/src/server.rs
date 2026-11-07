@@ -412,6 +412,8 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
     let mut rx: Option<broadcast::Receiver<Arc<Event>>> = None;
     let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
     let mut flush = tokio::time::interval(FLUSH);
+    // Queries' answers, as each is worked out.
+    let (answers_tx, mut answers) = tokio::sync::mpsc::unbounded_channel::<server_message::Body>();
 
     loop {
         let out: Out = tokio::select! {
@@ -488,13 +490,22 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                     Body::AgentAsk(_) | Body::AgentReport(_) | Body::AgentDecide(_) | Body::AgentSteer(_) => {
                         vec![reject(&msg.request_id, "not allowed for this role")]
                     }
-                    Body::Query(q) => match node.query(q).await {
-                        Ok(mut reply) => {
-                            reply.request_id = msg.request_id;
-                            vec![server_message::Body::QueryReply(reply)]
-                        }
-                        Err(reason) => vec![reject(&msg.request_id, &reason)],
-                    },
+                    // Worked out beside the connection: a reach can take seconds, and the heartbeat and the picture
+                    // must keep coming meanwhile, or the client takes the node for gone and the answer is lost.
+                    Body::Query(q) => {
+                        let (node, answers) = (node.clone(), answers_tx.clone());
+                        tokio::spawn(async move {
+                            let body = match node.query(q).await {
+                                Ok(mut reply) => {
+                                    reply.request_id = msg.request_id;
+                                    server_message::Body::QueryReply(reply)
+                                }
+                                Err(reason) => reject(&msg.request_id, &reason),
+                            };
+                            let _ = answers.send(body);
+                        });
+                        Vec::new()
+                    }
                     body => match node.apply(role, &owner, body).await {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
@@ -535,6 +546,7 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                 vec![server_message::Body::Heartbeat(Heartbeat { time: Some(time) })]
             }
             _ = flush.tick() => sub.as_mut().map(Sub::flush).unwrap_or_default(),
+            Some(answer) = answers.recv() => vec![answer],
         };
         if !send_all(&mut socket, out).await {
             break;

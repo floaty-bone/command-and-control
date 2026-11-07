@@ -351,6 +351,17 @@ Checked: `c2-route` 96 (90 before), clippy clean in the new code; `c2-node` 293,
 in the millisecond another was cleared overwrote it). `npm run dev` needs no restart: nothing on the node calls the
 search yet.
 
+*The reach on the live stack (2026-11-07).* The selected asset's reach never reached the map, which drew the browser's
+still-air ellipse (a circle at home) instead. Two causes. The node worked a query out inside the client's connection
+loop, so no heartbeat went out meanwhile; past 12 s the browser took the node for gone, reconnected, asked again and
+lost the answer. Queries are now worked out beside the loop (`server.rs`). And with a forecast held, the reach's compile
+read the weather at 689,000 grid points, each decoding all 27 of a GFS tile's fields and scanning every tile held:
+ALPHA-1's reach took 9.6 minutes on the live operator node, 74 s alone. `c2_wx::Tiles` now groups its tiles by
+square and run with their hours sorted as they are added, works out a point's cell and levels once for every field,
+and reads only the fields asked for (`Tiles::fields`); `HeldWeather` keeps the planner's eight as numbers. The same
+reach now takes 1.7 s (`examples/reach_time.rs` times its parts on the archived runs). Checked: `c2-wx` 16 (one new),
+`c2-route` 96, `c2-node` 211; `sim:reach`, `sim:check`, `sim:weather`. `npm run dev` must restart.
+
 *The selected threat's volume (2026-11-06).* At the user's request, a selected threat with a range and a ceiling is
 drawn as the volume it reaches, the way a zone's is: nearly clear walls in its colour from the ground to its ceiling,
 a haze across the top (0.06, fainter than a zone's: its colour is saturated), and the ceiling as a hairline,
