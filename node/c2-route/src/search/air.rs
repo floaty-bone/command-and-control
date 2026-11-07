@@ -1,0 +1,263 @@
+//! The wind and temperature the search prices its joins through (step 4.1): the forecast (`reach::Winds`) sampled
+//! once per corridor on a grid in the planner's frame, every `CELL_M` across, every `band_step` from sea level to
+//! the ceiling, every hour of the window, and read back bilinear in space, linear in height and in time.
+//!
+//! A join is priced thousands of times a second, so the forecast is not asked there. And because every value read is
+//! a weighted mean of the grid's samples, the strongest wind sampled bounds every wind the search can meet: the
+//! heuristic's tailwind (`Heuristic`) is that, and stays admissible.
+
+use crate::compile::Window;
+use crate::geo::{Frame, Sd};
+use crate::perf::{air, Wind};
+use crate::reach::{Aloft, Winds};
+use crate::shape::Bbox;
+
+/// The grid's spacing across the ground, metres. The global models a node holds are 13–25 km apart; the finest
+/// (HRRR, 3 km) is surface only.
+pub const CELL_M: f64 = 10_000.0;
+pub const HOUR_MS: i64 = 3_600_000;
+/// The width of the course bins the tailwind bound is kept in, degrees.
+pub const BIN_DEG: f64 = 5.0;
+const BINS: usize = (360.0 / BIN_DEG) as usize;
+
+#[derive(Debug, Clone)]
+pub struct AirGrid {
+    s0: f64,
+    d0: f64,
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    alt_step: f64,
+    nz: usize,
+    t0: i64,
+    nt: usize,
+    /// `[t][z][y][x]`: east, north (m/s), temperature (°C, NaN where not given). NaN wind where not held.
+    cells: Vec<[f32; 3]>,
+    /// `[y][x][z][bin]`: the most tailwind any hour at that grid point and height gives a course in each `BIN_DEG`
+    /// bin, m/s (never below 0).
+    tails: Vec<f32>,
+    /// The strongest wind sampled, m/s.
+    pub max_wind_mps: f64,
+    /// The coldest and warmest departure from the standard atmosphere sampled, K.
+    pub deviation_k: (f64, f64),
+    /// Whether any sample was held.
+    pub held: bool,
+}
+
+impl AirGrid {
+    /// Samples `winds` over `area` (the compile's corridor box) from sea level to `ceiling`, over `window`.
+    pub fn build(frame: &Frame, area: Bbox, winds: &dyn Winds, ceiling: f64, alt_step: f64, window: Window) -> AirGrid {
+        let cell = CELL_M;
+        let nx = ((area.s1 - area.s0) / cell).ceil().max(1.0) as usize + 1;
+        let ny = ((area.d1 - area.d0) / cell).ceil().max(1.0) as usize + 1;
+        let alt_step = alt_step.max(100.0);
+        let nz = (ceiling.max(0.0) / alt_step).ceil() as usize + 1;
+        let t0 = window.from_ms.div_euclid(HOUR_MS) * HOUR_MS;
+        let nt = ((window.to_ms - t0).max(0) as f64 / HOUR_MS as f64).ceil() as usize + 1;
+        let points: Vec<_> = (0..ny)
+            .flat_map(|y| (0..nx).map(move |x| (x, y)))
+            .map(|(x, y)| frame.to_latlon(Sd::new(area.s0 + x as f64 * cell, area.d0 + y as f64 * cell)))
+            .collect();
+        let mut cells = Vec::with_capacity(nt * nz * points.len());
+        let (mut max_wind, mut lo, mut hi, mut held) = (0.0f64, f64::INFINITY, f64::NEG_INFINITY, false);
+        for t in 0..nt {
+            let when = t0 + t as i64 * HOUR_MS;
+            for z in 0..nz {
+                let alt = z as f64 * alt_step;
+                for &p in &points {
+                    match winds.aloft(p, alt, when) {
+                        Some(a) => {
+                            held = true;
+                            max_wind = max_wind.max(a.wind.speed());
+                            if let Some(c) = a.temp_c {
+                                let dev = c + 273.15 - air::isa_temp_k(alt);
+                                lo = lo.min(dev);
+                                hi = hi.max(dev);
+                            }
+                            cells.push([a.wind.east_mps as f32, a.wind.north_mps as f32, a.temp_c.map_or(f32::NAN, |c| c as f32)]);
+                        }
+                        None => cells.push([f32::NAN; 3]),
+                    }
+                }
+            }
+        }
+        // The tailwind bound: for a course anywhere in a bin, a wind's along-track part is at most its part along the
+        // bin's middle plus its speed times the chord to the bin's edge.
+        let slack = 2.0 * (BIN_DEG / 2.0 / 2.0).to_radians().sin();
+        let mut tails = vec![0.0f32; nx * ny * nz * BINS];
+        for y in 0..ny {
+            for x in 0..nx {
+                for z in 0..nz {
+                    for bin in 0..BINS {
+                        let (s, c) = ((bin as f64 + 0.5) * BIN_DEG).to_radians().sin_cos();
+                        let mut most = 0.0f64;
+                        for t in 0..nt {
+                            let w = cells[((t * nz + z) * ny + y) * nx + x];
+                            if w[0].is_finite() {
+                                let (e, n) = (w[0] as f64, w[1] as f64);
+                                most = most.max(e * s + n * c + e.hypot(n) * slack);
+                            }
+                        }
+                        tails[((y * nx + x) * nz + z) * BINS + bin] = most as f32;
+                    }
+                }
+            }
+        }
+        AirGrid {
+            s0: area.s0,
+            d0: area.d0,
+            cell,
+            nx,
+            ny,
+            alt_step,
+            nz,
+            t0,
+            nt,
+            cells,
+            tails,
+            max_wind_mps: max_wind,
+            deviation_k: if lo.is_finite() { (lo, hi) } else { (0.0, 0.0) },
+            held,
+        }
+    }
+
+    /// Calm air at the standard temperature everywhere: no forecast held.
+    pub fn calm() -> AirGrid {
+        AirGrid {
+            s0: 0.0,
+            d0: 0.0,
+            cell: CELL_M,
+            nx: 1,
+            ny: 1,
+            alt_step: 1000.0,
+            nz: 1,
+            t0: 0,
+            nt: 1,
+            cells: vec![[f32::NAN; 3]],
+            tails: vec![0.0; BINS],
+            max_wind_mps: 0.0,
+            deviation_k: (0.0, 0.0),
+            held: false,
+        }
+    }
+
+    /// The course bin a course falls in, for `tail_near`.
+    pub fn bin(course_deg: f64) -> usize {
+        ((course_deg.rem_euclid(360.0) / BIN_DEG) as usize).min(BINS - 1)
+    }
+
+    /// The grid point at the south-west corner of the cell a point is in (clamped to the grid), as an index.
+    pub fn cell_of(&self, p: Sd) -> u32 {
+        let x = (((p.s - self.s0) / self.cell).floor().max(0.0) as usize).min(self.nx.saturating_sub(2));
+        let y = (((p.d - self.d0) / self.cell).floor().max(0.0) as usize).min(self.ny.saturating_sub(2));
+        (y * self.nx + x) as u32
+    }
+
+    /// The most tailwind any hour gives a course in `bin` at height `z`, round the cells `a` and `b` (`cell_of`)
+    /// together: the bound for a join shorter than half a cell from one to the other.
+    pub fn tail_near(&self, a: u32, b: u32, z: usize, bin: usize) -> f32 {
+        // Every grid point of every cell in the box from one cell to the other: a join between diagonal cells may
+        // cut a third.
+        let (a, b) = (a as usize, b as usize);
+        let (ax, ay, bx, by) = (a % self.nx, a / self.nx, b % self.nx, b / self.nx);
+        let mut most = 0.0f32;
+        for y in ay.min(by)..=(ay.max(by) + 1).min(self.ny - 1) {
+            for x in ax.min(bx)..=(ax.max(bx) + 1).min(self.nx - 1) {
+                most = most.max(self.tails[((y * self.nx + x) * self.nz + z) * BINS + bin]);
+            }
+        }
+        most
+    }
+
+    /// The grid's spacing across the ground, metres.
+    pub fn cell_m(&self) -> f64 {
+        self.cell
+    }
+
+    /// The heights the grid holds, m MSL, lowest first.
+    pub fn heights(&self) -> Vec<f64> {
+        (0..self.nz).map(|z| z as f64 * self.alt_step).collect()
+    }
+
+    /// The most tailwind a straight join from `p0` to `p1` on `course_deg` can meet at each of the grid's heights
+    /// (and so between the two either side of it), at any hour, m/s, into `out`: the most of the grid points round
+    /// every cell it passes through (looked at every quarter cell along it), whose winds every value read along it
+    /// is a weighted mean of.
+    pub fn max_tail(&self, p0: Sd, p1: Sd, course_deg: f64, out: &mut Vec<f64>) {
+        out.clear();
+        out.resize(self.nz, 0.0);
+        let bin = ((course_deg.rem_euclid(360.0) / BIN_DEG) as usize).min(BINS - 1);
+        let n = (p0.dist(p1) / (self.cell / 4.0)).ceil().max(1.0) as usize;
+        let mut last = usize::MAX;
+        for k in 0..=n {
+            let f = k as f64 / n as f64;
+            let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
+            let fx = ((p.s - self.s0) / self.cell).clamp(0.0, (self.nx - 1) as f64);
+            let fy = ((p.d - self.d0) / self.cell).clamp(0.0, (self.ny - 1) as f64);
+            let cell = fy.floor() as usize * self.nx + fx.floor() as usize;
+            if cell == last {
+                continue;
+            }
+            last = cell;
+            for x in [fx.floor() as usize, (fx.ceil() as usize).min(self.nx - 1)] {
+                for y in [fy.floor() as usize, (fy.ceil() as usize).min(self.ny - 1)] {
+                    let at = (y * self.nx + x) * self.nz;
+                    for (z, o) in out.iter_mut().enumerate() {
+                        *o = o.max(self.tails[(at + z) * BINS + bin] as f64);
+                    }
+                }
+            }
+        }
+    }
+
+    fn get(&self, t: usize, z: usize, y: usize, x: usize) -> [f32; 3] {
+        self.cells[((t * self.nz + z) * self.ny + y) * self.nx + x]
+    }
+
+    /// The air at a point, height (m MSL) and time: the wind and the day's temperature, calm and standard where
+    /// nothing round it is held. Outside the grid, its edge.
+    pub fn at(&self, p: Sd, alt: f64, t_ms: i64) -> Aloft {
+        let axis = |v: f64, n: usize| -> (usize, usize, f64) {
+            if n < 2 {
+                return (0, 0, 0.0);
+            }
+            let v = v.clamp(0.0, (n - 1) as f64);
+            let i = (v.floor() as usize).min(n - 2);
+            (i, i + 1, v - i as f64)
+        };
+        let (x0, x1, fx) = axis((p.s - self.s0) / self.cell, self.nx);
+        let (y0, y1, fy) = axis((p.d - self.d0) / self.cell, self.ny);
+        let (z0, z1, fz) = axis(alt / self.alt_step, self.nz);
+        let (t0, t1, ft) = axis((t_ms - self.t0) as f64 / HOUR_MS as f64, self.nt);
+        let (mut w, mut sum, mut tw, mut tsum) = (0.0, [0.0f64; 2], 0.0, 0.0);
+        for (t, a) in [(t0, 1.0 - ft), (t1, ft)] {
+            for (z, b) in [(z0, 1.0 - fz), (z1, fz)] {
+                for (y, c) in [(y0, 1.0 - fy), (y1, fy)] {
+                    for (x, d) in [(x0, 1.0 - fx), (x1, fx)] {
+                        let k = a * b * c * d;
+                        if k == 0.0 {
+                            continue;
+                        }
+                        let v = self.get(t, z, y, x);
+                        if v[0].is_finite() {
+                            w += k;
+                            sum[0] += k * v[0] as f64;
+                            sum[1] += k * v[1] as f64;
+                        }
+                        if v[2].is_finite() {
+                            // The departure from standard is what is interpolated in height.
+                            let dev = v[2] as f64 + 273.15 - air::isa_temp_k(z as f64 * self.alt_step);
+                            tw += k;
+                            tsum += k * dev;
+                        }
+                    }
+                }
+            }
+        }
+        Aloft {
+            wind: if w > 1e-9 { Wind { east_mps: sum[0] / w, north_mps: sum[1] / w } } else { Wind::default() },
+            temp_c: (tw > 1e-9).then(|| air::isa_temp_k(alt) + tsum / tw - 273.15),
+            gust_mps: None,
+        }
+    }
+}

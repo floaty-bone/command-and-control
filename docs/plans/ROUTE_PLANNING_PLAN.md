@@ -986,6 +986,38 @@ model's hash:
 - the Pareto pruning keeps exactly the non-dominated labels on a hand-built graph
 - inflation 1.5 is within 50% of optimal
 
+**Done (2026-11-07).** `c2-route::search`: the graph is each mesh point at each cruise level plus a terrain-following
+floor level; joins at a level, level changes where the label is (priced by the climb and descent schedule, flown as
+one ramp over the way it came). The wind is sampled once per corridor onto a grid (`AirGrid`) so a join never asks
+the forecast. The heuristic is a backward search from B over the same graph with lower-bound costs (the strongest
+tailwind sampled at each height, the lightest the route can be), leaving out points closed at every time
+(`Constraints::closed_always`). `plan` widens an `auto` corridor until a route gets round, on one budget.
+
+*The FIFO test* (`cargo run -p c2-route --release --example fifo -- archive/wx`, tiles archived from a node): 96
+plans, eight routes of 130–520 km across Morocco, three departures through each run, Range and Fastest, GFS and
+ECMWF. The largest difference between time as a label and time in the state was **0.000%**, so first in, first out
+holds over the operating area and `FIFO_BANDS` is empty: `auto` is `off` everywhere until a later test finds a band.
+
+*The benchmark* (`cargo test -p c2-route --release bench_search -- --ignored --nocapture`, this PC, the jet,
+inflation 1.2, a varying westerly over hills and one 8 km keep-out beside the line):
+
+| Route | Spacing | Points | Compile | Heuristic | Search | Expanded | Memory |
+| ----- | ------- | ------ | ------- | --------- | ------ | -------- | ------ |
+| 50 km | 4,000 m | 9,302 | 44 ms | 0.9 s | 3.4 s | 45,301 | 20 MB |
+| 50 km | 1,000 m | 9,496 | 61 ms | 1.2 s | 3.6 s | 46,284 | 20 MB |
+| 200 km | 4,000 m | 11,711 | 0.4 s | 1.3 s | 0.19 s | 2,251 | 2 MB |
+| 200 km | 2,000 m | 13,422 | 0.4 s | 1.5 s | 0.14 s | 1,987 | 2 MB |
+| 200 km | 1,000 m | 21,569 | 0.4 s | 2.4 s | 5.9 s | 59,185 | 40 MB |
+| 500 km | 4,000 m | 15,594 | 2.7 s | 1.9 s | 0.11 s | 906 | 2 MB |
+| 500 km | 2,000 m | 29,252 | 2.7 s | 3.5 s | 0.09 s | 1,007 | 4 MB |
+| 500 km | 1,000 m | 84,189 | 2.6 s | 13.7 s | 5.3 s | 47,813 | 26 MB |
+
+The 50 km case is the slow one because its keep-out nearly fills a 20 km corridor, so most of the heuristic's slack
+is spent getting round it. From these the defaults moved: `fine_radius` 10 km → 3 km (the same routes for a quarter
+of the points) and `heuristic_inflation` 1 → 1.2 (the same routes for a fiftieth of the expansions on long ones).
+`lateral_spacing` stays 2 km: 1 km costs 5–40 times more for no better route. The benchmark is a Rust test rather
+than `sim:route`'s output, since it needs no node.
+
 #### Step 4.2 — Range and Fastest: through the wind at the jet's best altitude
 
 **What the operator sees.**

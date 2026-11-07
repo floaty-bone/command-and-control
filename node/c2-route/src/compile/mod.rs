@@ -336,7 +336,7 @@ impl Params {
 // Volumes
 
 /// Why a point is closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum What {
     Terrain,
     Ceiling,
@@ -353,7 +353,7 @@ pub enum What {
 }
 
 /// A hard limit met.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Block {
     pub what: What,
     /// The volume that closes it (`Constraints::name`); None for the terrain, the ceiling and the models.
@@ -566,12 +566,14 @@ impl Index {
     }
 
     fn near(&self, p: Sd) -> &[u32] {
-        let x = ((p.s - self.area.s0) / self.cell).floor();
-        let y = ((p.d - self.area.d0) / self.cell).floor();
-        if x < 0.0 || y < 0.0 || x >= self.nx as f64 || y >= self.ny as f64 {
+        let a = &self.area;
+        // The area's own edges are in it: the corridor's points on its edge (step 4.1 found a route along one).
+        if p.s < a.s0 - 1e-6 || p.s > a.s1 + 1e-6 || p.d < a.d0 - 1e-6 || p.d > a.d1 + 1e-6 {
             return &[];
         }
-        let k = y as usize * self.nx + x as usize;
+        let x = (((p.s - a.s0) / self.cell).floor().max(0.0) as usize).min(self.nx - 1);
+        let y = (((p.d - a.d0) / self.cell).floor().max(0.0) as usize).min(self.ny - 1);
+        let k = y * self.nx + x;
         &self.ids[self.start[k] as usize..self.start[k + 1] as usize]
     }
 }
@@ -1055,6 +1057,30 @@ impl Constraints {
             prev = Some(here);
         }
         out
+    }
+
+    /// Whether a point is closed at every height and every time: its terrain floor is over the ceiling, it is within
+    /// the buffer of a keep-out that is always active, standing and from the ground up with no ceiling, or it is
+    /// outside every keep-in while one is always active. The search's heuristic leaves such points out (step 4.1).
+    pub fn closed_always(&self, p: Sd) -> Option<Block> {
+        if self.floor(p).is_some_and(|f| f > self.params.ceiling + 1e-6) {
+            return Some(Block { what: What::Terrain, vol: None });
+        }
+        let timeless = |v: &Vol| v.windows.is_empty() && v.vel == Sd::default();
+        let keep_out = self.index.near(p).iter().copied().find(|&k| {
+            let v = &self.vols[k as usize];
+            v.rule == Rule::KeepOut
+                && timeless(v)
+                && v.base.is_none()
+                && v.top.is_none()
+                && v.shape.signed_dist(p) < self.params.zone_buffer
+        });
+        if let Some(k) = keep_out {
+            return Some(Block { what: What::KeepOut, vol: Some(k) });
+        }
+        let ins = || self.keep_ins.iter().map(|&k| &self.vols[k as usize]);
+        (ins().any(timeless) && !ins().any(|v| -v.shape.signed_dist(p) >= self.params.zone_buffer))
+            .then_some(Block { what: What::OutsideKeepIn, vol: None })
     }
 
     /// The terrain floor at a point, m MSL: None where no ground is held there.

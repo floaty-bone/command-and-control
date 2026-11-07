@@ -768,7 +768,8 @@ pub static TABLE: &[Setting] = &[
         0.0,
         50000.0,
         "",
-        Num(10000.0),
+        // 10 km at first; step 4.1's benchmark found 3 km gives the same routes for a quarter of the work.
+        Num(3000.0),
         "How far round them the fine mesh reaches",
     ),
     search(
@@ -804,8 +805,9 @@ pub static TABLE: &[Setting] = &[
         1.0,
         3.0,
         "",
-        Num(1.0),
-        "Weighted A*: 1 is optimal on the mesh; 1.5 is faster and at most 50% worse",
+        // 1 at first; step 4.1's benchmark found 1.2 gives the same routes for a fiftieth of the search on long ones.
+        Num(1.2),
+        "Weighted A*: 1 is optimal on the mesh; 1.2 is faster and at most 20% worse",
     ),
     choice(
         "time_in_state",

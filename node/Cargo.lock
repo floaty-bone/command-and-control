@@ -488,6 +488,7 @@ dependencies = [
 name = "c2-route"
 version = "0.1.0"
 dependencies = [
+ "c2-wx",
  "toml",
 ]
 

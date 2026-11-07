@@ -1,0 +1,461 @@
+use std::collections::BTreeSet;
+use std::sync::OnceLock;
+
+use super::*;
+use crate::check::Waypoint;
+use crate::compile::{Ground, Inputs, Outline, Params, Vehicle, Window, Zone, ZoneKind};
+use crate::geo::{destination, Frame};
+use crate::mesh::Spec;
+use crate::reach::{Aloft, Calm, Winds};
+use crate::settings::{resolve, Changes};
+
+const T0: i64 = 1_800_000_000_000;
+const KM: f64 = 1000.0;
+
+fn jet() -> &'static (Model, Tables) {
+    static JET: OnceLock<(Model, Tables)> = OnceLock::new();
+    JET.get_or_init(|| {
+        let m = Model::builtin("delta-vtol").expect("the delta wing");
+        let t = Tables::build(&m);
+        (m, t)
+    })
+}
+
+fn changes(nums: &[(&str, f64)], choices: &[(&str, &str)]) -> Changes {
+    Changes {
+        settings: nums.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        choices: choices.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+    }
+}
+
+struct Scene {
+    c: Constraints,
+    mesh: Mesh,
+    air: AirGrid,
+    settings: Settings,
+}
+
+fn scene(a: LatLon, b: LatLon, width: f64, ch: &Changes, inputs: Inputs, winds: &dyn Winds) -> Scene {
+    let (m, _) = jet();
+    let e = resolve(0, &[ch]);
+    let v = Vehicle { ceiling_m: m.limits.ceiling_m, wind_limit_mps: m.limits.wind_mps, gust_limit_mps: m.limits.gust_mps };
+    let frame = Frame::new(a, b);
+    let window = Window { from_ms: T0, to_ms: T0 + 3 * 3_600_000 };
+    let c = Constraints::compile(frame.clone(), width, Params::from_settings(&e, &v), window, inputs);
+    let mesh = Mesh::build(frame.clone(), &Spec::from_settings(&e, width), &c.outlines()).expect("a mesh");
+    let air = AirGrid::build(&frame, c.area, winds, c.params.ceiling, c.params.band_step, window);
+    let mut settings = Settings::from_settings(&e, m);
+    settings.budget_ms = 120_000.0;
+    // Optimal on the mesh, so the tests can compare against Dijkstra's.
+    settings.inflation = 1.0;
+    Scene { c, mesh, air, settings }
+}
+
+fn run(sc: &Scene, share: f64, alt: f64, s: &Settings, h: Option<&Heuristic>) -> Outcome {
+    let (m, t) = jet();
+    let start = m.at_share(share, 0);
+    let p = Problem { model: m, tables: t, start, alt_m: alt, depart_ms: T0 };
+    let built;
+    let h = match h {
+        Some(h) => h,
+        None => {
+            built = Heuristic::build(&sc.mesh, &sc.c, m, t, &sc.air, &start, s);
+            &built
+        }
+    };
+    search(&sc.mesh, &sc.c, &sc.air, h, &p, s)
+}
+
+/// Flies waypoints through a forecast a kilometre at a time, at each waypoint's airspeed: time (s) and fuel.
+fn fly(winds: &dyn Winds, share: f64, route: &[Waypoint]) -> (f64, f64) {
+    let (m, _) = jet();
+    let mut s = m.at_share(share, 0);
+    let (mut time, mut used) = (0.0, 0.0);
+    for w in route.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let d = distance_m(a.at, b.at);
+        if d < 1.0 {
+            continue;
+        }
+        let n = (d / 1000.0).ceil() as usize;
+        let course = bearing_deg(a.at, b.at);
+        for k in 0..n {
+            let (f0, f1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+            let mid = destination(a.at, course, d * (f0 + f1) / 2.0);
+            let (h0, h1) = (a.alt_m + (b.alt_m - a.alt_m) * f0, a.alt_m + (b.alt_m - a.alt_m) * f1);
+            let air = winds.aloft(mid, (h0 + h1) / 2.0, T0 + (time * 1000.0) as i64).unwrap_or_default();
+            let leg = Leg { distance_m: d / n as f64, course_deg: bearing_deg(a.at, b.at), alt_from_m: h0, alt_to_m: h1 };
+            let f = perf::leg(m, &s, &leg, &air.wind, air.temp_c, b.airspeed_mps).expect("flyable");
+            time += f.time_s;
+            used += f.used;
+            s = f.end;
+        }
+    }
+    (time, used)
+}
+
+/// A jet stream blowing east left of the frame's line: `mps` at its core `core_m` away, falling evenly to nothing
+/// `half_m` either side. Its corners fall on the air grid's points, so the grid holds it exactly.
+struct Band {
+    frame: Frame,
+    core_m: f64,
+    half_m: f64,
+    mps: f64,
+}
+
+impl Winds for Band {
+    fn aloft(&self, at: LatLon, _: f64, _: i64) -> Option<Aloft> {
+        let d = -self.frame.to_sd(at).d;
+        let east = self.mps * (1.0 - (d - self.core_m).abs() / self.half_m).max(0.0);
+        Some(Aloft { wind: Wind { east_mps: east, north_mps: 0.0 }, temp_c: None, gust_mps: None })
+    }
+}
+
+#[test]
+fn a_jet_stream_to_one_side_bends_the_route_into_it_and_saves_the_time_predicted() {
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 300.0 * KM);
+    let ch = changes(&[], &[("bands", "3000")]);
+    let band = Band { frame: Frame::new(a, b), core_m: 30.0 * KM, half_m: 20.0 * KM, mps: 20.0 };
+    let windy = scene(a, b, 100.0 * KM, &ch, Inputs::default(), &band);
+    let calm = scene(a, b, 100.0 * KM, &ch, Inputs::default(), &Calm);
+    let w = run(&windy, 0.9, 3000.0, &windy.settings, None);
+    let c = run(&calm, 0.9, 3000.0, &calm.settings, None);
+    let (w, c) = (w.found.expect("a windy route"), c.found.expect("a calm route"));
+    assert!(w.proven && c.proven);
+    // Calm, it flies the line; with the band north of it, it goes up into the band.
+    assert!(c.visits.iter().all(|v| v.sd.d.abs() < 1.0), "the calm route is the line");
+    let north = w.visits.iter().map(|v| -v.sd.d).fold(f64::NEG_INFINITY, f64::max);
+    assert!(north > 15.0 * KM, "goes into the stream: {north:.0} m");
+    // Flown through the band itself, it takes what the search said, and saves on the line flown through it.
+    let (t_route, f_route) = fly(&band, 0.9, &waypoints(&w));
+    let (t_line, _) = fly(&band, 0.9, &waypoints(&c));
+    assert!((t_route / w.cost.time_s - 1.0).abs() < 0.02, "flown {t_route:.0} s, priced {:.0} s", w.cost.time_s);
+    assert!((f_route / w.cost.fuel - 1.0).abs() < 0.02, "flown {f_route:.2} kg, priced {:.2} kg", w.cost.fuel);
+    let saved = t_line - t_route;
+    assert!(saved > 120.0, "saves {saved:.0} s");
+    assert!(((c.cost.time_s - w.cost.time_s) / saved - 1.0).abs() < 0.05, "predicted {:.0} s", c.cost.time_s - w.cost.time_s);
+}
+
+fn label(cost: f64, left: f64, exposed: f32, visible: f32, t: i64) -> Label {
+    Label {
+        cost,
+        left,
+        used: 0.0,
+        t,
+        state: State { fuel_kg: left, soc: 0.0, v_rc: 0.0, stores: 0 },
+        alt: 0.0,
+        soft: 0.0,
+        levels: 0.0,
+        turns: 0.0,
+        exposed,
+        visible,
+        heading: 0.0,
+        airspeed: 0.0,
+        change_m: 0.0,
+        change_s: 0.0,
+        changes: 0,
+        kind: JOIN,
+        level: 0,
+        node: 0,
+        prev: NONE,
+        next: NONE,
+        dead: false,
+    }
+}
+
+#[test]
+fn pruning_keeps_exactly_the_non_dominated_labels() {
+    // Hand-built labels at one state, on small grids so that ties and equal labels come up.
+    let mut seed = 12345u64;
+    let mut next = |n: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    for time in [false, true] {
+        let mut all = Vec::new();
+        for _ in 0..400 {
+            // Paying more buys fuel left or less exposure, as the search's labels trade them.
+            let cost = next(20);
+            let left = cost / 2 + next(6);
+            let exposed = 4u64.saturating_sub(cost / 5).saturating_add(next(2));
+            all.push(label(cost as f64, left as f64, exposed as f32, next(3) as f32, next(5) as i64 * 60_000));
+        }
+        let mut labels = Vec::new();
+        let mut head = NONE;
+        for l in &all {
+            file(&mut labels, &mut head, *l, &Tolerance::exact(), time, usize::MAX);
+        }
+        let key = |l: &Label| (l.cost as i64, -(l.left as i64), l.exposed as i64, l.visible as i64, if time { l.t } else { 0 });
+        let kept: BTreeSet<_> = labels.iter().filter(|l| !l.dead).map(key).collect();
+        assert_eq!(kept.len(), labels.iter().filter(|l| !l.dead).count(), "no two kept are the same");
+        let strictly = |a: &Label, b: &Label| dominates(a, b, &Tolerance::exact(), time) && key(a) != key(b);
+        let front: BTreeSet<_> = all.iter().filter(|l| !all.iter().any(|o| strictly(o, l))).map(key).collect();
+        assert_eq!(kept, front, "time in state: {time}");
+        assert!(front.len() > 3, "a front worth the name: {}", front.len());
+    }
+    // Past the cap, the costliest goes.
+    let mut labels = Vec::new();
+    let mut head = NONE;
+    for k in 0..5 {
+        file(&mut labels, &mut head, label(k as f64, k as f64, 0.0, 0.0, 0), &Tolerance::exact(), false, 3);
+    }
+    let kept: Vec<f64> = labels.iter().filter(|l| !l.dead).map(|l| l.cost).collect();
+    assert_eq!(kept, vec![0.0, 1.0, 2.0]);
+}
+
+/// The heuristic where the route is once its start's level change is made, and what the route pays from there.
+fn h_after_start(sc: &Scene, h: &Heuristic, f: &Found) -> (f64, f64) {
+    let (m, _) = jet();
+    let v = f.visits.iter().take_while(|v| v.node == sc.mesh.a).last().unwrap();
+    let level = match v.level {
+        Level::Cruise(k) => k,
+        Level::Floor => sc.c.levels.len() as u16,
+        Level::Start => panic!("no level"),
+    };
+    let state = State { fuel_kg: v.left, soc: 0.0, v_rc: 0.0, stores: 0 };
+    (h.cost(m, sc.mesh.a, level, &state), f.cost.total - v.cost)
+}
+
+fn keep_out(c: LatLon, r: f64) -> Zone {
+    Zone {
+        id: "z".into(),
+        name: "R-1".into(),
+        kind: ZoneKind::KeepOut,
+        outline: Outline::Circle { c, r },
+        floor: None,
+        ceiling: None,
+        windows: Vec::new(),
+        hostile: false,
+    }
+}
+
+#[test]
+fn the_heuristic_changes_only_the_work_and_inflation_stays_within_its_bound() {
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 45.0, 80.0 * KM);
+    let zones = [keep_out(destination(a, 45.0, 40.0 * KM), 8.0 * KM)];
+    let ch = changes(&[("cost_index", 0.3)], &[("bands", "1500,2100,2700")]);
+    let sc = scene(a, b, 40.0 * KM, &ch, Inputs { zones: &zones, ..Default::default() }, &Calm);
+    let with = run(&sc, 0.8, 1500.0, &sc.settings, None);
+    let without = run(&sc, 0.8, 1500.0, &sc.settings, Some(&Heuristic::none(sc.mesh.len(), sc.c.levels.len() + sc.c.floor_level as usize)));
+    let (fw, fo) = (with.found.as_ref().unwrap(), without.found.as_ref().unwrap());
+    assert!((fw.cost.total / fo.cost.total - 1.0).abs() < 1e-3, "{} vs {}", fw.cost.total, fo.cost.total);
+    assert!(with.stats.expanded * 2 < without.stats.expanded, "{} vs {}", with.stats.expanded, without.stats.expanded);
+    // Round the zone, not through it.
+    let centre = sc.c.frame.to_sd(zones[0].outline_centre());
+    assert!(fw.visits.iter().all(|v| v.sd.dist(centre) > 8.0 * KM));
+    // Admissible where it starts.
+    let (m, t) = jet();
+    let h = Heuristic::build(&sc.mesh, &sc.c, m, t, &sc.air, &m.at_share(0.8, 0), &sc.settings);
+    let (h_there, rest) = h_after_start(&sc, &h, fw);
+    assert!(h_there <= rest + 1e-9, "{h_there} > {rest}");
+    assert!(h_there > 0.8 * rest, "and worth having: {h_there} of {rest}");
+    // Weighted: no worse than the inflation allows, for less work.
+    let mut s = sc.settings.clone();
+    s.inflation = 1.5;
+    let w = run(&sc, 0.8, 1500.0, &s, None);
+    let fwi = w.found.as_ref().unwrap();
+    assert!(fwi.cost.total <= 1.5 * fw.cost.total + 1e-9, "{} vs {}", fwi.cost.total, fw.cost.total);
+    assert!(w.stats.expanded <= with.stats.expanded, "{} vs {}", w.stats.expanded, with.stats.expanded);
+}
+
+impl Zone {
+    fn outline_centre(&self) -> LatLon {
+        match &self.outline {
+            Outline::Circle { c, .. } => *c,
+            Outline::Polygon(r) => r[0],
+        }
+    }
+}
+
+/// A ridge across the line, 40 km from A: 2,600 m at its crest, a kilometre each side to the plain at 400 m.
+struct Ridge(Frame);
+
+impl Ground for Ridge {
+    fn ground_msl(&self, p: LatLon) -> Option<f64> {
+        let s = self.0.to_sd(p).s;
+        Some(400.0 + 2200.0 * (1.0 - ((s - 40.0 * KM).abs() / 1000.0)).max(0.0))
+    }
+}
+
+#[test]
+fn over_a_ridge_the_waypoints_clear_everything_the_search_checked() {
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 0.0, 70.0 * KM);
+    let frame = Frame::new(a, b);
+    let ridge = Ridge(frame.clone());
+    // Airspace from 2,000 m up over the first 30 km: it must stay low, then climb between that and the ridge.
+    let shelf = [(-15.0, -15.0), (30.0, -15.0), (30.0, 15.0), (-15.0, 15.0)].map(|(s, d)| frame.to_latlon(Sd::new(s * KM, d * KM)));
+    let zones = [Zone { outline: Outline::Polygon(shelf.to_vec()), floor: Some(crate::compile::Alt::msl(2000.0)), ..keep_out(a, 0.0) }];
+    let ch = changes(&[("cost_index", 0.3)], &[]);
+    let sc = scene(a, b, 20.0 * KM, &ch, Inputs { ground: Some(&ridge), zones: &zones, ..Default::default() }, &Calm);
+    let out = run(&sc, 0.8, 1000.0, &sc.settings, None);
+    let f = out.found.expect("a route over the ridge");
+    assert!(f.cost.changes >= 1, "climbs on the way: {:?}", f.cost);
+    let route = waypoints(&f);
+    // Under the shelf until it ends.
+    for w in &route {
+        if frame.to_sd(w.at).s < 29.0 * KM {
+            assert!(w.alt_m < 2000.0 - 150.0 + 1.0, "under the shelf: {w:?}");
+        }
+    }
+    // Every piece between waypoints, walked through the compile at the times the search gave, meets nothing hard.
+    let mut t = T0;
+    for w in route.windows(2) {
+        let (p, q) = (frame.to_sd(w[0].at), frame.to_sd(w[1].at));
+        let dt = (distance_m(w[0].at, w[1].at) / w[1].airspeed_mps.max(1.0) * 1000.0) as i64;
+        let lc = sc.c.leg(p, w[0].alt_m, t, q, w[1].alt_m, t + dt);
+        assert!(lc.blocked.is_none(), "{:?} from {:?} to {:?}", lc.blocked, w[0], w[1]);
+        t += dt;
+    }
+    let top = route.iter().map(|w| w.alt_m).fold(0.0, f64::max);
+    assert!(top >= 2600.0 + 150.0, "over the crest with its clearance: {top}");
+    // Priced as flown, within a few per cent, but for the change made on the spot at A (the departure: step 4.2's).
+    let at_a = f.visits.iter().take_while(|v| v.node == f.visits[0].node).last().unwrap();
+    let (fuel, time_s) = (f.cost.fuel - (f.visits[0].left - at_a.left), f.cost.time_s - (at_a.t_ms - T0) as f64 / 1000.0);
+    let (time, used) = fly(&Calm, 0.8, &route);
+    assert!((used / fuel - 1.0).abs() < 0.03, "flown {used:.3} kg, priced {fuel:.3} kg");
+    assert!((time / time_s - 1.0).abs() < 0.03, "flown {time:.0} s, priced {time_s:.0} s");
+}
+
+#[test]
+fn past_its_budget_it_says_so() {
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 120.0 * KM);
+    let sc = scene(a, b, 40.0 * KM, &changes(&[], &[]), Inputs::default(), &Calm);
+    let mut s = sc.settings.clone();
+    s.budget_ms = 0.0;
+    let out = run(&sc, 0.8, 1000.0, &s, None);
+    assert!(out.stats.budget_hit);
+    match out.found {
+        Some(f) => assert!(!f.proven),
+        None => assert!(out.why_none.unwrap().contains("budget")),
+    }
+}
+
+#[test]
+fn a_closed_corridor_names_what_closed_it() {
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 40.0 * KM);
+    // A wall across the corridor, wider than it.
+    let f = Frame::new(a, b);
+    let wall = [(15.0, -50.0), (25.0, -50.0), (25.0, 50.0), (15.0, 50.0)].map(|(s, d)| f.to_latlon(Sd::new(s * KM, d * KM)));
+    let zones = [Zone { outline: Outline::Polygon(wall.to_vec()), ..keep_out(a, 0.0) }];
+    let sc = scene(a, b, 20.0 * KM, &changes(&[], &[("bands", "1500")]), Inputs { zones: &zones, ..Default::default() }, &Calm);
+    let out = run(&sc, 0.8, 1500.0, &sc.settings, None);
+    assert!(out.found.is_none());
+    let why = out.why_none.unwrap();
+    assert_eq!(why, "No route: keep-out R-1");
+}
+
+
+#[test]
+fn auto_widens_the_corridor_until_a_route_gets_round() {
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 60.0 * KM);
+    let f = Frame::new(a, b);
+    // A wall 30 km wide across the line: the first corridor (20 km) can't get round it, the second (40 km) can.
+    let wall = [(25.0, -15.0), (35.0, -15.0), (35.0, 15.0), (25.0, 15.0)].map(|(s, d)| f.to_latlon(Sd::new(s * KM, d * KM)));
+    let zones = [Zone { outline: Outline::Polygon(wall.to_vec()), ..keep_out(a, 0.0) }];
+    let (m, t) = jet();
+    let e = resolve(0, &[&changes(&[("budget", 60_000.0)], &[("bands", "1500")])]);
+    let r = Request {
+        a,
+        b,
+        alt_m: 1500.0,
+        depart_ms: T0,
+        start: m.at_share(0.8, 0),
+        model: m,
+        tables: t,
+        winds: &Calm,
+        inputs: Inputs { zones: &zones, ..Default::default() },
+        settings: &e,
+    };
+    let p = plan(&r);
+    let widths: Vec<f64> = p.tries.iter().map(|t| t.width_m / KM).collect();
+    assert_eq!(widths, vec![20.0, 40.0]);
+    assert_eq!(p.tries[0].outcome.why_none.as_deref(), Some("No route: keep-out R-1"));
+    let found = p.outcome().unwrap().found.as_ref().expect("round the wall");
+    let side = found.visits.iter().map(|v| f.to_sd(v.at).d.abs()).fold(0.0, f64::max);
+    assert!(side > 15.0 * KM, "{side}");
+}
+
+/// Planning time and memory for 50, 200 and 500 km routes at three spacings, over hills with a keep-out on the line,
+/// through a wind that turns and strengthens with height and time: `cargo test -p c2-route --release bench_search --
+/// --ignored --nocapture`. The table is kept in ROUTE_PLANNING_PLAN step 4.1.
+#[test]
+#[ignore]
+fn bench_search() {
+    struct Hills;
+    impl Ground for Hills {
+        fn ground_msl(&self, p: LatLon) -> Option<f64> {
+            Some(500.0 + 400.0 * (p.lat * 40.0).sin() * (p.lon * 37.0).cos())
+        }
+    }
+    struct Westerly;
+    impl Winds for Westerly {
+        fn aloft(&self, at: LatLon, alt: f64, t: i64) -> Option<Aloft> {
+            let hours = (t - T0) as f64 / 3_600_000.0;
+            let speed = 5.0 + alt / 400.0 + 2.0 * hours + 3.0 * (at.lat * 3.0).sin();
+            let from = (250.0 + 10.0 * hours + 20.0 * (at.lon * 2.0).cos()).to_radians();
+            Some(Aloft { wind: Wind { east_mps: -speed * from.sin(), north_mps: -speed * from.cos() }, temp_c: None, gust_mps: None })
+        }
+    }
+    let (m, t) = jet();
+    println!("| Route | Spacing | Corridor | Points | States | Compile | Mesh | Air | Heuristic | Search | Expanded | Labels | Memory | Route |");
+    println!("| ----- | ------- | -------- | ------ | ------ | ------- | ---- | --- | --------- | ------ | -------- | ------ | ------ | ----- |");
+    for km in [50.0, 200.0, 500.0] {
+        for spacing in [4000.0, 2000.0, 1000.0] {
+            let a = LatLon::new(31.0, -7.0);
+            let b = destination(a, 60.0, km * KM);
+            let f = Frame::new(a, b);
+            let zones = [keep_out(f.to_latlon(Sd::new(km * KM / 2.0, 3.0 * KM)), 8.0 * KM)];
+            let inflation = std::env::var("INFLATION").ok().and_then(|v| v.parse().ok()).unwrap_or(1.2);
+            let e = resolve(0, &[&changes(&[("budget", 60_000.0), ("lateral_spacing", spacing), ("heuristic_inflation", inflation)], &[])]);
+            let r = Request {
+                a,
+                b,
+                alt_m: 1500.0,
+                depart_ms: T0,
+                start: m.at_share(1.0, 0),
+                model: m,
+                tables: t,
+                winds: &Westerly,
+                inputs: Inputs { zones: &zones, ground: Some(&Hills), ..Default::default() },
+                settings: &e,
+            };
+            let p = plan(&r);
+            let Some(tr) = p.tries.last() else {
+                println!("| {km} km | {spacing} m | refused: {:?} |", p.refused);
+                continue;
+            };
+            let o = &tr.outcome;
+            let route = match &o.found {
+                Some(f) => format!(
+                    "{:.1} kg, {:.0} min{}",
+                    f.cost.fuel,
+                    f.cost.time_s / 60.0,
+                    if f.proven { "" } else { ", not proven" }
+                ),
+                None => o.why_none.clone().unwrap_or_default(),
+            };
+            println!(
+                "| {km} km | {:.0} m | {:.0} km | {} | {} | {:.0} ms | {:.0} ms | {:.0} ms | {:.0} ms | {:.0} ms | {} | {} | {:.0} MB | {route} |",
+                spacing,
+                tr.width_m / KM,
+                tr.nodes,
+                tr.nodes * tr.levels,
+                tr.compile_ms,
+                tr.mesh_ms,
+                tr.air_ms,
+                tr.heuristic_ms,
+                o.stats.ms,
+                o.stats.expanded,
+                o.stats.labels,
+                o.stats.bytes as f64 / 1e6,
+            );
+        }
+    }
+}
+

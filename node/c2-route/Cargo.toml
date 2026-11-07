@@ -8,3 +8,7 @@ publish.workspace = true
 
 [dependencies]
 toml = "0.9"
+
+[dev-dependencies]
+# The first-in-first-out test (examples/fifo.rs) reads weather tiles archived from a node.
+c2-wx = { path = "../c2-wx" }

@@ -15,6 +15,8 @@
 //!
 //! Step 3.4 brings the 4D route `check`: a route walked ahead through the wind, both models and every constraint.
 //!
+//! Step 4.1 brings the `search`: a time-dependent multi-label A* over the mesh and its levels, through the wind.
+//!
 //! Plain data with no wire types, so every rule is a unit test; the node maps its protobuf messages onto these.
 
 pub mod check;
@@ -25,5 +27,6 @@ pub mod mask;
 pub mod mesh;
 pub mod perf;
 pub mod reach;
+pub mod search;
 pub mod settings;
 pub mod shape;

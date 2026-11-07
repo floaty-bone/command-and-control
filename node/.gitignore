@@ -13,3 +13,7 @@ target-test/
 agent/
 # The route planner's performance tables: worked out by each node, kept by the model's hash.
 /tables/
+# Each asset's flights, logged by its home node for the model's refit (`fits.rs`).
+/flights/
+# Weather tiles archived from the nodes for the planner tests (c2-route/examples/fifo.rs).
+/archive/
