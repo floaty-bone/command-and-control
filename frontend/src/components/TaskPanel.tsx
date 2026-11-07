@@ -70,6 +70,8 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
   const status = (t: Task) => {
     const missed = t.spec.type === 'job' ? unseenCutOff(t) : 0
     if (missed) return `Cut off: ${missed}`
+    // Given here, its asset's node still planning its route: how long so far, so it reads as under way.
+    if (t.planning) return `Planning route · ${Math.max(0, Math.round((Date.now() - t.planning.since) / 1000))} s`
     return t.error ? t.error.message : jobStatus(t)
   }
   // An order for later says when it starts, as a time: the countdown is the next column's.

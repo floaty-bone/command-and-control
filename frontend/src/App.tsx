@@ -82,7 +82,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks, tracks: sensed, signals, points, zones, teams, rules, presets, alerts, nodeOffline, peers, link, client, sources, features, held, checks } = useNodePicture()
+  const { time, assets, tasks: nodeTasks, tracks: sensed, signals, points, zones, teams, rules, presets, alerts, nodeOffline, peers, link, client, sources, features, held, checks } = useNodePicture()
   // Every airfield's latest report, for the weather probe's nearest METAR (WEATHER_PLAN.md step 4).
   const stations = useMemo(() => features.filter((f) => f.layer === 'src-metar/metar'), [features])
   // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
@@ -103,6 +103,17 @@ export default function App() {
   const wxNowMs = Math.floor((time * 1000) / 600_000) * 600_000
   const wxSpan = wxRun ? spanOf(wxRun) : null
   const telemetry = useTelemetry(assets)
+  // What the operator just did, shown before the node answers: an order being planned on its asset's node (a row
+  // and a line at once, "Planning route" with its seconds), and a stop asked for ("Cancelling" at once). Each gives
+  // way to the node's own word as soon as it comes.
+  const [sending, setSending] = useState<Task[]>([])
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(() => new Set())
+  const tasks = useMemo(() => {
+    const known = new Set(nodeTasks.map((t) => t.id))
+    const shown = stopping.size ? nodeTasks.map((t) => (stopping.has(t.id) && isActive(t) && !t.cancelRequested ? { ...t, cancelRequested: true } : t)) : nodeTasks
+    const waiting = sending.filter((t) => !(t.planning?.sentAs && known.has(t.planning.sentAs)))
+    return waiting.length ? [...shown, ...waiting] : shown
+  }, [nodeTasks, sending, stopping])
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
   const tracks = useMemo(() => fuse(sensed), [sensed])
@@ -207,6 +218,27 @@ export default function App() {
     },
     [client],
   )
+  // A stop reads "Cancelling" the moment it is asked, not when the asset's answer comes back.
+  const stopTask = useCallback(
+    (id: string) => {
+      if (!client) return
+      setStopping((s) => new Set(s).add(id))
+      const forget = () =>
+        setStopping((s) => {
+          const n = new Set(s)
+          n.delete(id)
+          return n
+        })
+      client
+        .request({ case: 'cancelTask', value: { taskId: id } })
+        .then(() => setTimeout(forget, 60_000))
+        .catch((e: unknown) => {
+          forget()
+          setNotice(e instanceof Error ? e.message : 'The stop failed')
+        })
+    },
+    [client],
+  )
   // When the next order goes: now, or later and for how long. The order given next takes it, and it goes back to now.
   const [when, setWhen] = useState<When>(NOW)
   // Its times on the node's clock: a start (none for now) and an end (none until done).
@@ -265,9 +297,29 @@ export default function App() {
     (assetId: string, spec: TaskSpec, w: When = NOW) => {
       showOrders()
       setPlan(AUTO_PLAN)
-      return act({ case: 'createTask', value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w), plan: planToProto(plan) } })
+      if (!client) return
+      const body = { case: 'createTask' as const, value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w), plan: planToProto(plan) } }
+      // Seen at once, until the node's own order replaces it; an order for later waits on its node, no plan yet.
+      const key = `sending-${Date.now().toString(36)}-${assetId}`
+      const later = !!body.value.startTime
+      if (!later) {
+        const shown: Task = { id: key, name: '—', assetId, spec, status: 'created', remainingM: null, planning: { since: Date.now() } }
+        setSending((s) => [...s.filter((t) => t.assetId !== assetId), shown])
+      }
+      const drop = () => setSending((s) => s.filter((t) => t.id !== key))
+      client
+        .request(body)
+        .then((id) => {
+          setSending((s) => s.map((t) => (t.id === key ? { ...t, planning: { ...t.planning!, sentAs: id } } : t)))
+          // The node's order normally arrives with the answer; never left showing past a few seconds.
+          setTimeout(drop, 5000)
+        })
+        .catch((e: unknown) => {
+          drop()
+          setNotice(e instanceof Error ? e.message : 'The order failed')
+        })
     },
-    [act, timing, showOrders, plan],
+    [client, timing, showOrders, plan],
   )
   // An engage is the one order an operator confirms before it goes: it waits here, reviewed in the
   // asset's panel, until confirmed or abandoned. Every other order goes at once.
@@ -666,7 +718,7 @@ export default function App() {
       // A team's latest order, running or still to start.
       const latest = team ? ordersOfTeams.find((o) => o.teamId === team.id && (o.status === 'scheduled' || isActive({ status: o.status } as Task))) : null
       const shares = team ? (latest?.shares ?? []).filter((t) => isActive(t) || isScheduled(t)) : [taskFor(tasks, id)]
-      for (const t of shares) if (t && !t.cancelRequested) act({ case: 'cancelTask', value: { taskId: t.id } })
+      for (const t of shares) if (t && !t.cancelRequested && !t.planning) stopTask(t.id)
     },
     [teams, ordersOfTeams, tasks, act],
   )
@@ -844,7 +896,7 @@ export default function App() {
     setZoneIntent({ id, type, n: Date.now() })
   }
   const resumeAsset = (id: string) => act({ case: 'resumeMission', value: { entityId: id } })
-  const cancelTask = (id: string) => act({ case: 'cancelTask', value: { taskId: id } })
+  const cancelTask = (id: string) => stopTask(id)
   // Moving an order for later, in place on its node: it keeps its number, and its history says who moved it.
   // Naming a team's order moves every share of it.
   const reschedule = (id: string, w: When) => act({ case: 'rescheduleTask', value: { taskId: id, ...timing(w) } })

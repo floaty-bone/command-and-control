@@ -138,7 +138,7 @@ const SORTIE = { home: 'Returning to rearm', rearming: 'Rearming', out: 'Returni
 
 /** What an order's state reads as: "Pending" while it waits to reach the asset, "Cancelling" while a stop awaits its answer. */
 export const statusLabel = (t: Task) =>
-  t.pending ? 'Pending' : t.cancelRequested && isActive(t) ? 'Cancelling' : TASK_STATUS_LABEL[t.status]
+  t.planning ? 'Planning route' : t.pending ? 'Pending' : t.cancelRequested && isActive(t) ? 'Cancelling' : TASK_STATUS_LABEL[t.status]
 
 /** A job's status is what its agent last said, running or ended ("Stood down: ALPHA-1 leads"); any other order's, its own. */
 export const jobStatus = (t: Task) => (t.spec.type === 'job' && t.note && !t.cancelRequested ? t.note : statusLabel(t))
@@ -219,6 +219,12 @@ export interface Task {
   flight?: FlightRoute
   /** The simulator's own: which of the route's points it is flying to. */
   flightIndex?: number
+  /**
+   * The browser's own: an order given here that its asset's node hasn't answered yet, while it plans its route.
+   * Shown at once, so the operator sees the order the moment it is given; when (ms) it was given, and the id the node
+   * gave it once it answers.
+   */
+  planning?: { since: number; sentAs?: string }
 }
 
 /** One entry in an order's history. */
