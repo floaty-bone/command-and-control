@@ -177,7 +177,7 @@ interface Props {
    * The selected asset's reach through the wind from its node (ROUTE_PLANNING_PLAN step 3.3): drawn in place of the
    * still-air ellipse once it answers.
    */
-  reach?: { assetId: string; returns: boolean; points: { lat: number; lon: number }[] } | null
+  reach?: { assetId: string; returns: boolean; points: { lat: number; lon: number }[]; oneWay: { lat: number; lon: number }[] } | null
   ref?: Ref<MapHandle>
 }
 
@@ -791,10 +791,15 @@ export default function MapView({
         const reach = reachOf(a)
         // Its node's reach through the wind, once it answers: a shape, longer downwind.
         const shaped = live.current.reach
+        const cosLat = Math.cos((a.lat * Math.PI) / 180)
+        const around = (pts: { lat: number; lon: number }[]) =>
+          onScreen(a.lat, a.lon, height, pts.slice(0, -1).map((p) => ({ north: (p.lat - a.lat) * M_PER_DEG, east: (p.lon - a.lon) * M_PER_DEG * cosLat })))
         if (shaped?.assetId === a.id && shaped.points.length > 2) {
-          const cosLat = Math.cos((a.lat * Math.PI) / 180)
-          const offsets = shaped.points.slice(0, -1).map((p) => ({ north: (p.lat - a.lat) * M_PER_DEG, east: (p.lon - a.lon) * M_PER_DEG * cosLat }))
-          add(`reach:${a.id}`, onScreen(a.lat, a.lon, height, offsets), assetColor(a), 0.45 * dim, true, shaped.returns ? 'Reach & return' : 'Reach')
+          add(`reach:${a.id}`, around(shaped.points), assetColor(a), 0.45 * dim, true, shaped.returns ? 'Reach & return' : 'Reach')
+        }
+        // One way, fainter: out and home again is nearly round in a steady wind, this one is carried downwind.
+        if (shaped?.assetId === a.id && shaped.oneWay.length > 2) {
+          add(`oneway:${a.id}`, around(shaped.oneWay), assetColor(a), 0.25 * dim, true, 'One way')
         }
         if (reach) {
           const between = metresBetween(a.lat, a.lon, reach.home.lat, reach.home.lon)

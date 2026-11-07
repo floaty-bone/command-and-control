@@ -283,6 +283,8 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
         let flyer = Flyer::new(&a.model, winds, Speed::BestRange, a.alt);
         let field = reach::field(&mesh, &c, &flyer, &a.start, mesh.a, Way::Out, now, a.model.left(&a.start));
         let ring = reach::ring(&flyer, a.at, a.home, &a.start, now, reserve_b * full, RAYS);
+        // One way, for what the wind does to it: out and home again is nearly round in any steady wind.
+        let one_way = a.home.is_some().then(|| reach::ring(&flyer, a.at, None, &a.start, now, reserve_b * full, RAYS));
         let scene = Scene {
             mesh: &mesh,
             constraints: &c,
@@ -312,6 +314,9 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
         let terrain_held = c.at(c.frame.to_sd(a.at), a.alt, now).terrain_held;
         Ok::<Reach, String>(Reach {
             outline: (ring.far_m.iter().any(|&r| r > 0.0)).then(|| Line { points: ring.points.iter().copied().map(ll).collect() }),
+            one_way: one_way
+                .filter(|o| o.far_m.iter().any(|&r| r > 0.0))
+                .map(|o| Line { points: o.points.iter().copied().map(ll).collect() }),
             returns: ring.returns,
             alt_m: a.alt,
             unit: a.model.unit().id().into(),

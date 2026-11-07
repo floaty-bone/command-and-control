@@ -1926,6 +1926,15 @@ export declare type Reach = Message<"c2.v1alpha.Reach"> & {
    * @generated from field: string note = 11;
    */
   note: string;
+
+  /**
+   * Out only, with `reserve_at_b` left and no way home: how far it could get one way, through the wind. Longer
+   * downwind, where the way out and home again is nearly round, the wind against it one way and with it the other.
+   * Empty where `outline` is.
+   *
+   * @generated from field: c2.v1alpha.Line one_way = 12;
+   */
+  oneWay?: Line | undefined;
 };
 
 /**

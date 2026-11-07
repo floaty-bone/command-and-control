@@ -989,7 +989,11 @@ export default function App() {
   const reachId = reachOn?.id
   const mapReach = useMemo(
     // Answered with no outline (it can't get home from here): nothing is drawn, not the still-air ellipse.
-    () => (reach && reachId ? { assetId: reachId, returns: reach.returns, points: (reach.outline?.points ?? []).map((p) => ({ lat: p.latDeg, lon: p.lonDeg })) } : null),
+    () => {
+      if (!reach || !reachId) return null
+      const line = (l?: { points: { latDeg: number; lonDeg: number }[] }) => (l?.points ?? []).map((p) => ({ lat: p.latDeg, lon: p.lonDeg }))
+      return { assetId: reachId, returns: reach.returns, points: line(reach.outline), oneWay: line(reach.oneWay) }
+    },
     [reach, reachId],
   )
   // An operator's Accept or Keep on a refit that moves a figure by more than 30% (ROUTE_PLANNING_PLAN step 2.3): an

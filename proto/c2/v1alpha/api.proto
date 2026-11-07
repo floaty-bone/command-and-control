@@ -603,6 +603,10 @@ message Reach {
   double radius_m = 10;
   // Why there is no reach, where it isn't fuel: "Planned 5,300 m is above its 2,500 m ceiling". Empty otherwise.
   string note = 11;
+  // Out only, with `reserve_at_b` left and no way home: how far it could get one way, through the wind. Longer
+  // downwind, where the way out and home again is nearly round, the wind against it one way and with it the other.
+  // Empty where `outline` is.
+  Line one_way = 12;
 }
 
 // A landing site as the divert table judges it.

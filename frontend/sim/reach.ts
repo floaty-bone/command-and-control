@@ -63,6 +63,12 @@ async function main() {
     const ring = again.outline?.points ?? []
     if (!again.returns || ring.length !== 73 || ring[0].latDeg !== ring[72].latDeg) throw new Error(`the reach: returns ${again.returns}, ${ring.length} points`)
     pass(`ALPHA-1’s reach and return: a closed shape of 72 rays at ${Math.round(again.altM)} m, wind ${again.windHeld ? 'held' : 'calm'}, ${Math.round(took)} ms`)
+    // One way, with nothing kept for the way home, it goes further on every ray.
+    const one = again.oneWay?.points ?? []
+    const from = { lat: 31.0545, lon: -7.888 }
+    const far = (pts: typeof one) => Math.max(...pts.map((p) => Math.hypot(p.latDeg - from.lat, (p.lonDeg - from.lon) * Math.cos((from.lat * Math.PI) / 180)) * 111_195))
+    if (one.length !== 73 || !(far(one) > far(ring) * 1.5)) throw new Error(`one way: ${one.length} points, ${km(far(one))} against ${km(far(ring))}`)
+    pass(`and one way: furthest ${km(far(one))}, out and back ${km(far(ring))}`)
 
     const best = alpha.diverts[0]
     if (!best || best.why) throw new Error(`no site passes: ${row(alpha).join('; ')}`)
