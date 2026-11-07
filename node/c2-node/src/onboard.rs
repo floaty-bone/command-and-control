@@ -37,8 +37,9 @@ fn every() -> Duration {
 const REPUBLISH_MS: i64 = 5 * 60_000;
 /// The most objects fetched in one pass, so what it holds is said as it fills.
 const PER_PASS: usize = 24;
-/// Decoded tiles kept in memory for queries.
-const CACHE: usize = 48;
+/// Decoded tiles kept in memory for queries, by their size: a 250 km reach reads some 335 terrain tiles (about
+/// 0.4 MB each) and 25 of a model's (about 3 MB), and the route checks read every model's for every asset's reach.
+const CACHE_BYTES: usize = 768 << 20;
 /// The most samples one query answers.
 const MAX_WEATHER: usize = 2_000;
 const MAX_TERRAIN: usize = 10_000;
@@ -364,7 +365,14 @@ async fn publish(node: &Node, held: HeldData) {
 /// Decoded tiles by object id, each with when it was last used.
 type TileCache = Mutex<HashMap<String, (Arc<Tile>, u64)>>;
 
-/// Decoded tiles by object id, the most recently used kept.
+/// What a decoded tile holds in memory, bytes.
+fn tile_bytes(t: &Tile) -> usize {
+    t.fields.iter().map(|f| f.values.len() * 4).sum::<usize>() + 256
+}
+
+/// Tiles read from the database and decoded, rather than found in the cache: for the reach's timing log.
+pub static TILE_MISSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn cache() -> &'static TileCache {
     static CACHE_: std::sync::OnceLock<TileCache> = std::sync::OnceLock::new();
     CACHE_.get_or_init(Default::default)
@@ -378,13 +386,16 @@ async fn tile(node: &Node, id: &str) -> Option<Arc<Tile>> {
         *used = n;
         return Some(t.clone());
     }
+    TILE_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (_, bytes) = node.object(id).await?;
     let t = Arc::new(Tile::decode(&bytes).ok()?);
     let mut c = cache().lock().expect("tile cache");
-    if c.len() >= CACHE
+    // The least recently used go until the new one fits.
+    let mut held: usize = c.values().map(|(t, _)| tile_bytes(t)).sum();
+    while held + tile_bytes(&t) > CACHE_BYTES
         && let Some(oldest) = c.iter().min_by_key(|(_, (_, u))| *u).map(|(k, _)| k.clone())
     {
-        c.remove(&oldest);
+        held -= c.remove(&oldest).map_or(0, |(t, _)| tile_bytes(&t));
     }
     c.insert(id.to_string(), (t.clone(), n));
     Some(t)
@@ -595,9 +606,12 @@ pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
     use std::hash::{Hash, Hasher};
     let mut tiles = Vec::new();
     let mut ids: Vec<String> = Vec::new();
+    // The squares the disc touches, worked out once a square size rather than once a tile held.
+    let mut touched: HashMap<u64, Vec<(f64, f64)>> = HashMap::new();
     for t in terrain_tiles(node).await {
         let same = |(la, lo): &(f64, f64)| (la - t.lat0).abs() < 1e-6 && (lo - c2_wx::wrap_lon(t.lon0)).abs() < 1e-6;
-        if !squares(&[disc], t.size_deg, usize::MAX).iter().any(same) {
+        let sq = touched.entry(t.size_deg.to_bits()).or_insert_with(|| squares(&[disc], t.size_deg, usize::MAX));
+        if !sq.iter().any(same) {
             continue;
         }
         if let Some(tile) = tile(node, &t.object_id).await {
@@ -613,13 +627,12 @@ pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
 
 /// The forecast held over a disk for a span of hours, decoded, for work that reads it point by point without
 /// waiting (the reach, the divert table, the planner's compile): one model, GFS where held, else the first held.
-/// Samples are kept by 0.05°, 100 m and a quarter hour, finer than any model a node holds.
+/// Each sample is read afresh: the planner asks hundreds of thousands, almost none twice.
 pub struct HeldWeather {
     model: String,
     run_ms: i64,
     fine: c2_wx::Tiles,
     overview: c2_wx::Tiles,
-    kept: std::cell::RefCell<HashMap<Key, Option<Held>>>,
 }
 
 /// The fields the planner reads, in `Held`'s order: wind, temperature, the surface gust and the model's ground,
@@ -627,8 +640,6 @@ pub struct HeldWeather {
 const HELD: [&str; 8] = ["u", "v", "t", "gust", "orog", "ice", "edr", "prate"];
 /// One sample of `HELD`, NaN where not given.
 type Held = [f64; 8];
-/// Where a sample is kept: 0.05°, 100 m and a quarter hour.
-type Key = (i64, i64, i64, i64);
 const U: usize = 0;
 const V: usize = 1;
 const T: usize = 2;
@@ -651,13 +662,7 @@ impl HeldWeather {
     }
 
     fn sample(&self, lat: f64, lon: f64, alt: f64, t_ms: i64) -> Option<Held> {
-        let key = ((lat * 20.0).round() as i64, (lon * 20.0).round() as i64, (alt / 100.0).round() as i64, t_ms / 900_000);
-        if let Some(v) = self.kept.borrow().get(&key) {
-            return *v;
-        }
-        let v = [&self.fine, &self.overview].iter().find_map(|t| t.fields(&self.model, &HELD, lat, lon, alt, t_ms));
-        self.kept.borrow_mut().insert(key, v);
-        v
+        [&self.fine, &self.overview].iter().find_map(|t| t.fields(&self.model, &HELD, lat, lon, alt, t_ms))
     }
 }
 
@@ -722,7 +727,7 @@ pub async fn held_models(node: &Node, disc: Disc, from_ms: i64, to_ms: i64) -> V
 
 impl HeldWeather {
     fn empty() -> HeldWeather {
-        HeldWeather { model: String::new(), run_ms: 0, fine: c2_wx::Tiles::new(), overview: c2_wx::Tiles::new(), kept: Default::default() }
+        HeldWeather { model: String::new(), run_ms: 0, fine: c2_wx::Tiles::new(), overview: c2_wx::Tiles::new() }
     }
 
     /// When its run is from, ms since the epoch.
@@ -737,8 +742,13 @@ async fn held_run(node: &Node, run: &crate::pb::WeatherRun, disc: Disc, from_ms:
     let run_ms = run.run_time.as_ref().map_or(0, ms);
     out.run_ms = run_ms;
     let (h0, h1) = ((from_ms - run_ms) as f64 / 3_600_000.0, (to_ms - run_ms) as f64 / 3_600_000.0);
+    // The squares the disc touches, worked out once a square size rather than once a tile held.
+    let mut touched: HashMap<u64, Vec<(f64, f64)>> = HashMap::new();
+    for t in &run.tiles {
+        touched.entry(t.size_deg.to_bits()).or_insert_with(|| squares(&[disc], t.size_deg, usize::MAX));
+    }
     let over = |t: &&WeatherTile| {
-        let sq = squares(&[disc], t.size_deg, usize::MAX);
+        let sq = &touched[&t.size_deg.to_bits()];
         sq.iter().any(|(la, lo)| (la - t.lat0).abs() < 1e-6 && (lo - c2_wx::wrap_lon(t.lon0)).abs() < 1e-6)
             && f64::from(t.first_hour) <= h1.ceil() + 6.0
             && f64::from(t.last_hour) >= h0.floor() - 6.0

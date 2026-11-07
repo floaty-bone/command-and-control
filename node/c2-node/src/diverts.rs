@@ -233,8 +233,14 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
     let radius = (spare * per_unit * 1.2).clamp(LEAST_M, reach::MAX_DISC_M);
     let to_ms = now + ((spare * per_unit / speed).min(12.0 * 3600.0) * 1000.0) as i64 + 1_800_000;
     let disc = Disc { lat: a.at.lat, lon: a.at.lon, r_m: radius };
+    let misses = || crate::onboard::TILE_MISSES.load(std::sync::atomic::Ordering::Relaxed);
+    let m0 = misses();
     let (ground, _) = held_ground(node, disc).await;
+    let ground_ms = began.elapsed().as_millis();
+    let m1 = misses();
     let weather = held_weather(node, disc, now, to_ms).await;
+    let weather_ms = began.elapsed().as_millis() - ground_ms;
+    let m2 = misses();
     let mut sites: Vec<Site> = Vec::new();
     if let Some(h) = a.home {
         sites.push(Site { id: "home".into(), name: "Home".into(), kind: Kind::Home, at: h, elevation_m: None });
@@ -243,6 +249,7 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
     sites.extend(airfields(node, &a.airfield_parts, a.at, radius).await);
     let (zones, hazards, threats) = crate::inputs::all(&a.entities, now);
     let held_ms = began.elapsed().as_millis();
+    tracing::info!(ground_ms, ground_misses = m1 - m0, weather_ms, weather_misses = m2 - m1, rest_ms = held_ms - ground_ms - weather_ms, "reach: held data read");
     tokio::task::spawn_blocking(move || {
         let winds: &dyn Winds = if weather.is_empty() { &Calm } else { &weather };
         let vehicle = Vehicle {
@@ -264,10 +271,15 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
             weather: (!weather.is_empty()).then_some(&weather as &dyn c2_route::compile::Weather),
             masking: None,
         };
+        let lap = std::time::Instant::now();
         let c = Constraints::compile(frame.clone(), spec.width, params, Window { from_ms: now, to_ms }, inputs);
+        let compile_ms = lap.elapsed().as_millis();
         let mut features = c.outlines();
         features.extend(sites.iter().map(|s| Shape::Point(frame.to_sd(s.at))));
+        let lap = std::time::Instant::now();
         let mesh = Mesh::build(frame, &spec, &features)?;
+        let mesh_ms = lap.elapsed().as_millis();
+        let lap = std::time::Instant::now();
         let flyer = Flyer::new(&a.model, winds, Speed::BestRange, a.alt);
         let field = reach::field(&mesh, &c, &flyer, &a.start, mesh.a, Way::Out, now, a.model.left(&a.start));
         let ring = reach::ring(&flyer, a.at, a.home, &a.start, now, reserve_b * full, RAYS);
@@ -282,8 +294,14 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
             reserve: reserve_div,
             landing: a.landing,
         };
+        let field_ring_ms = lap.elapsed().as_millis();
+        let lap = std::time::Instant::now();
         let table = divert::table(&scene, &sites);
         tracing::info!(
+            compile_ms,
+            mesh_ms,
+            field_ring_ms,
+            divert_ms = lap.elapsed().as_millis(),
             radius_km = (radius / 1000.0).round(),
             mesh = mesh.len(),
             sites = sites.len(),

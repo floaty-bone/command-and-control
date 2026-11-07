@@ -361,6 +361,14 @@ square and run with their hours sorted as they are added, works out a point's ce
 and reads only the fields asked for (`Tiles::fields`); `HeldWeather` keeps the planner's eight as numbers. The same
 reach now takes 1.7 s (`examples/reach_time.rs` times its parts on the archived runs). Checked: `c2-wx` 16 (one new),
 `c2-route` 96, `c2-node` 211; `sim:reach`, `sim:check`, `sim:weather`. `npm run dev` must restart.
+On the restarted stack the answers came, but late: 50–94 s an asset. Timed on a copy of ops-1's database (a node of
+its own), ALPHA-1's reach took 12–13 s every time: its 335 terrain tiles were read from the database and decoded on
+every ask, the tile cache holding 48; `held_ground` and `held_run` worked out the disc's squares once for every tile
+held; and the forecast's memo table, almost never hit, cost a hash insert for each of 689,000 reads. The browser asked
+again every kilometre the asset flew without waiting for the answer, so asks queued on a node that works one reach
+out at a time. Now the cache holds 768 MB of tiles, the squares are worked out once a size, the memo is gone, and
+`useReach` keeps one ask out at a time, asking once more for where the asset is when it answers. The same reach takes
+3.6 s with its tiles held, 8.7 s the first time after a node starts; the node logs each part's time.
 
 *The selected threat's volume (2026-11-06).* At the user's request, a selected threat with a range and a ceiling is
 drawn as the volume it reaches, the way a zone's is: nearly clear walls in its colour from the ground to its ceiling,
