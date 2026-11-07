@@ -9,7 +9,7 @@
 //! cargo run -p c2-route --release --example fifo -- archive/wx
 //! ```
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -26,13 +26,13 @@ use c2_wx::{Tile, Tiles};
 struct Held<'a> {
     tiles: &'a Tiles,
     model: String,
-    kept: RefCell<HashMap<Key, Option<Aloft>>>,
+    kept: Mutex<HashMap<Key, Option<Aloft>>>,
 }
 
 impl Winds for Held<'_> {
     fn aloft(&self, at: LatLon, alt: f64, t: i64) -> Option<Aloft> {
         let key = ((at.lat * 1e5) as i64, (at.lon * 1e5) as i64, alt.round() as i64, t);
-        if let Some(v) = self.kept.borrow().get(&key) {
+        if let Some(v) = self.kept.lock().unwrap().get(&key) {
             return *v;
         }
         let v = self.tiles.sample(&self.model, at.lat, at.lon, alt, t).and_then(|s| {
@@ -42,7 +42,7 @@ impl Winds for Held<'_> {
                 gust_mps: None,
             })
         });
-        self.kept.borrow_mut().insert(key, v);
+        self.kept.lock().unwrap().insert(key, v);
         v
     }
 }
@@ -99,7 +99,7 @@ fn main() {
     let mut failing: Vec<f64> = Vec::new();
     let mut count = 0;
     for (name, (run, steps, _)) in &models {
-        let held = Held { tiles: &tiles, model: name.clone(), kept: RefCell::new(HashMap::new()) };
+        let held = Held { tiles: &tiles, model: name.clone(), kept: Mutex::new(HashMap::new()) };
         let last = *steps.last().unwrap_or(&0) as i64;
         // Departures through the run, leaving three hours of it to fly in.
         let departs: Vec<i64> = [0, 6, 12].iter().map(|h| run + h * HOUR).filter(|&t| t + 3 * HOUR <= run + last * HOUR).collect();

@@ -115,7 +115,8 @@ impl Winds for Band {
 fn a_jet_stream_to_one_side_bends_the_route_into_it_and_saves_the_time_predicted() {
     let a = LatLon::new(31.0, -8.0);
     let b = destination(a, 90.0, 300.0 * KM);
-    let ch = changes(&[], &[("bands", "3000")]);
+    // 0.05 kg a minute, as this test was set when the cost index was in kilograms.
+    let ch = changes(&[("cost_index", 0.17)], &[("bands", "3000")]);
     let band = Band { frame: Frame::new(a, b), core_m: 30.0 * KM, half_m: 20.0 * KM, mps: 20.0 };
     let windy = scene(a, b, 100.0 * KM, &ch, Inputs::default(), &band);
     let calm = scene(a, b, 100.0 * KM, &ch, Inputs::default(), &Calm);
@@ -134,7 +135,7 @@ fn a_jet_stream_to_one_side_bends_the_route_into_it_and_saves_the_time_predicted
     assert!((f_route / w.cost.fuel - 1.0).abs() < 0.02, "flown {f_route:.2} kg, priced {:.2} kg", w.cost.fuel);
     let saved = t_line - t_route;
     assert!(saved > 120.0, "saves {saved:.0} s");
-    assert!(((c.cost.time_s - w.cost.time_s) / saved - 1.0).abs() < 0.05, "predicted {:.0} s", c.cost.time_s - w.cost.time_s);
+    assert!(((c.cost.time_s - w.cost.time_s) / saved - 1.0).abs() < 0.05, "predicted {:.0} s, saved {saved:.0} s", c.cost.time_s - w.cost.time_s);
 }
 
 fn label(cost: f64, left: f64, exposed: f32, visible: f32, t: i64) -> Label {
@@ -458,4 +459,133 @@ fn bench_search() {
         }
     }
 }
+
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Step 4.2: the route and its options
+
+/// A wind blowing east at `mps` from `from_m` up, calm below.
+struct Shear {
+    from_m: f64,
+    mps: f64,
+}
+
+impl Winds for Shear {
+    fn aloft(&self, _: LatLon, alt: f64, _: i64) -> Option<Aloft> {
+        let east = if alt >= self.from_m { self.mps } else { 0.0 };
+        Some(Aloft { wind: Wind { east_mps: east, north_mps: 0.0 }, temp_c: None, gust_mps: None })
+    }
+}
+
+fn request<'a>(m: &'a Model, t: &'a Tables, a: LatLon, b: LatLon, alt: f64, share: f64, winds: &'a dyn Winds, e: &'a Effective) -> Request<'a> {
+    Request { a, b, alt_m: alt, depart_ms: T0, start: m.at_share(share, 0), model: m, tables: t, winds, inputs: Inputs::default(), settings: e }
+}
+
+/// The height it cruises at halfway along.
+fn cruise_alt(d: &Described) -> f64 {
+    let half = (d.points[0].t_ms + d.points.last().unwrap().t_ms) / 2;
+    let k = d.points.partition_point(|p| p.t_ms < half).clamp(1, d.points.len() - 1);
+    d.points[k].alt_m
+}
+
+#[test]
+fn with_the_wind_changing_with_height_it_cruises_at_the_band_the_arithmetic_picks() {
+    let (m, t) = jet();
+    let e = resolve(0, &[&changes(&[], &[("bands", "1500,4500")])]);
+    let shear = Shear { from_m: 3000.0, mps: 25.0 };
+    let a = LatLon::new(31.0, -8.0);
+    for course in [90.0, 270.0] {
+        let b = destination(a, course, 200.0 * KM);
+        let r = request(m, t, a, b, 1500.0, 0.9, &shear, &e);
+        let o = options(&r);
+        let route = o.route.as_ref().expect("a route");
+        // The arithmetic: what a metre costs at each band through its wind, at the plan's cost index.
+        let s = m.at_share(0.9, 0);
+        let ci = Settings::from_settings(&e, m).cost_index;
+        let head = |alt: f64| shear.aloft(a, alt, T0).unwrap().wind.east_mps * -(course as f64).to_radians().sin();
+        let per_m = |alt: f64| tables::best_speed(m, &s, &atmos::at(alt, None), head(alt), ci).unwrap().1;
+        let pick = if per_m(4500.0) < per_m(1500.0) { 4500.0 } else { 1500.0 };
+        assert!((cruise_alt(route) - pick).abs() < 1.0, "course {course}: cruises at {}, the arithmetic picks {pick}", cruise_alt(route));
+        // Every point is placed in time and fuel, in order, and says why it is there.
+        assert!(route.points.windows(2).all(|w| w[1].t_ms >= w[0].t_ms && w[1].left <= w[0].left + 1e-6));
+        assert!(route.points.iter().all(|p| !p.why.is_empty()));
+        if pick == 4500.0 {
+            assert!(route.points.iter().any(|p| p.why.starts_with("Climbs to 4,500 m: ") && p.why.contains("kt more tailwind")), "{:?}", route.points.iter().map(|p| &p.why).collect::<Vec<_>>());
+        }
+        // The direct line is always offered.
+        assert!(o.options.iter().any(|d| d.label == "Direct"));
+    }
+}
+
+#[test]
+fn as_fuel_burns_off_it_steps_up() {
+    let (m0, _) = jet();
+    // Its best height for range rises as it lightens: held to its top airspeed, lighter it flies best in thinner air
+    // (15.75 km full, 17.5 km half empty). A step of 1,000 m costs about 0.2 kg over its cruise and saves 2 to 6% a
+    // metre, so it pays only over hundreds of kilometres: here a long flight, high, with the fuel its maximum
+    // take-off mass allows and an engine that runs in the cold up there.
+    let mut m = m0.clone();
+    m.limits.ceiling_m = 20_000.0;
+    m.limits.flight_time_min = 600.0;
+    if let crate::perf::Lift::Jet(j) = &mut m.lift {
+        j.temp_min_c = -80.0;
+        j.fuel_usable_kg = 60.0;
+    }
+    let t = Tables::build(&m);
+    let e = resolve(0, &[&changes(&[("cost_index", 0.0), ("level_change_cost", 0.0)], &[("bands", "15000,16000,17000,18000,19000")])]);
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 2200.0 * KM);
+    let r = request(&m, &t, a, b, 15_000.0, 1.0, &Calm, &e);
+    let (k, _) = Corridor::build(&r, 1.0).expect("a corridor");
+    let mut s = Settings::from_settings(&e, &m);
+    s.budget_ms = 120_000.0;
+    s.inflation = 1.0;
+    let (_, _, o) = k.search(&r, &s);
+    let f = o.found.unwrap_or_else(|| panic!("a route: {:?} {:?}", o.why_none, o.stats));
+    // The levels it cruises at, in order: up a step at a time to its highest, then only down, to B (a descent at
+    // the end gives back what the climbs cost).
+    let mut levels: Vec<i64> = f.visits.iter().filter(|v| v.level != Level::Start).map(|v| v.alt_m.round() as i64).collect();
+    levels.dedup();
+    let top = levels.iter().position(|&l| l == *levels.iter().max().unwrap()).unwrap();
+    assert!(levels[..=top].windows(2).all(|w| w[1] > w[0]) && levels[top..].windows(2).all(|w| w[1] < w[0]), "steps {levels:?}");
+    assert!(top >= 2, "two steps up: {levels:?}");
+    // Each step is made where the arithmetic says it pays: lighter, higher.
+    let d = describe(&f, &k, &r, "Best");
+    assert!(d.points.iter().any(|p| p.why.starts_with("Climbs to 16,000 m")), "{:?}", d.points.iter().map(|p| &p.why).collect::<Vec<_>>());
+}
+
+#[test]
+fn it_arrives_when_asked_by_its_cost_index_then_by_a_hold() {
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 150.0 * KM);
+    let arrive = |ch: &[(&str, f64)]| -> (i64, Options) {
+        let e = resolve(0, &[&changes(ch, &[("bands", "3000")])]);
+        let r = request(m, t, a, b, 3000.0, 0.9, &Calm, &e);
+        let o = options(&r);
+        (o.route.as_ref().expect("a route").points.last().unwrap().t_ms, o)
+    };
+    let (slow, _) = arrive(&[("cost_index", 0.0)]);
+    let (fast, _) = arrive(&[("cost_index", 5.0)]);
+    assert!(slow - fast > 120_000, "the cost index moves the arrival: {} s", (slow - fast) / 1000);
+    // Between the two: met by the cost index, within the tolerance.
+    let due = (slow + fast) / 2;
+    let (t, o) = arrive(&[("arrive_at", due as f64), ("arrival_tolerance", 30.0)]);
+    assert!((t - due).abs() <= 30_000, "{} s off: {}", (t - due) / 1000, o.note);
+    assert!(o.note.is_empty(), "{}", o.note);
+    assert!(o.cost_index > 0.0 && o.cost_index < 5.0);
+    // Ten minutes after its slowest: a hold makes it up.
+    let due = slow + 600_000;
+    let (t, o) = arrive(&[("arrive_at", due as f64)]);
+    assert!((t - due).abs() <= 60_000, "{} s off", (t - due) / 1000);
+    assert!(o.note.starts_with("Holds 10 min"), "{}", o.note);
+    assert!(o.route.unwrap().points.iter().any(|p| p.why.starts_with("Holds")));
+    // Before its fastest: it says how late.
+    let (_, o) = arrive(&[("arrive_at", (fast - 600_000) as f64)]);
+    assert!(o.note.ends_with("late at the top cost index"), "{}", o.note);
+}
+
+
+
 

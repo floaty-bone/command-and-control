@@ -166,7 +166,7 @@ pub struct Threat {
 }
 
 /// The ground under a point, m MSL: None where not held.
-pub trait Ground {
+pub trait Ground: Sync {
     fn ground_msl(&self, at: LatLon) -> Option<f64>;
 }
 
@@ -183,7 +183,7 @@ pub struct Wx {
 }
 
 /// The forecast at a point: None where not held. Asked by the compile at its grid points only.
-pub trait Weather {
+pub trait Weather: Sync {
     fn at(&self, at: LatLon, alt_msl: f64, t_ms: i64) -> Option<Wx>;
 }
 

@@ -117,6 +117,7 @@ async fn main() -> zenoh::Result<()> {
                 complete_before: None,
                 leave_out: Vec::new(),
                 plan: None,
+                route: None,
                 assignee_id: "any".into(),
                 spec: Some(TaskSpec {
                     spec: Some(task_spec::Spec::Hold(Hold {})),

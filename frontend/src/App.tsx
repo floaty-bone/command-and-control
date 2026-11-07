@@ -43,12 +43,12 @@ import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
 import { AUTO_PLAN, baseOf, type Plan, type RouteTable, type SavedPreset } from './data/route'
-import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity } from './proto/convert'
+import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity, epoch } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
 import type { DrawShape } from './map/ZoneDrawer'
 import { isActive, isScheduled, jobFor, lastFailure, orbitRadiusOf, TASK_DEFS, taskFor, type Task, type TaskSpec, type TaskType } from './data/tasks'
-import { endAt, NOW, passed, startAt, whenLabel, type When } from './data/when'
+import { endAt, NOW, passed, startAt, timeText, whenLabel, type When } from './data/when'
 import WhenPopover from './components/WhenPopover'
 import ConfirmPopover from './components/ConfirmPopover'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
@@ -1070,6 +1070,19 @@ export default function App() {
   const hoverAsset = hover ? assets.find((a) => a.id === hover.id) ?? null : null
   const hoverTrack = hover ? tracks.find((t) => t.id === hover.id) ?? null : null
   const hoverZone = hover && !hoverAsset && !hoverTrack ? zones.find((z) => z.id === hover.id) ?? null : null
+  // A planned route's turn or level point (ROUTE_PLANNING_PLAN step 4.2): why it is there, its height, when and what
+  // is left there.
+  const hoverRoute = useMemo(() => {
+    const m = hover?.id.match(/^routept:(.+):(\d+)$/)
+    if (!m) return null
+    const task = tasks.find((t) => t.id === m[1])
+    const p = task?.flight?.points[Number(m[2])]
+    if (!task || !p) return null
+    const unit = assets.find((a) => a.id === task.assetId)?.power === 'fuel' ? 'kg' : 'Wh'
+    const at = (p.timeMs - epoch()) / 1000
+    const left = p.fuelLeft !== undefined ? (unit === 'kg' ? `${p.fuelLeft.toFixed(1)} kg` : `${Math.round(p.fuelLeft)} Wh`) : null
+    return { title: p.why, values: [`${Math.round(p.altM).toLocaleString('en-GB')} m`, timeText(at, time), left].filter(Boolean).join(' · ') }
+  }, [hover?.id, tasks, assets, time])
 
   return (
     <div
@@ -1232,6 +1245,8 @@ export default function App() {
               check={selectedTask ? checks.get(selectedTask.id) : undefined}
               assets={assets}
               teams={teams}
+              zones={zones}
+              client={client}
               ruleZone={(ruleId) => zones.find((z) => z.id === rules.find((r) => r.id === ruleId)?.zoneId)?.name}
               time={time}
               onSelect={select}
@@ -1486,6 +1501,7 @@ export default function App() {
         <HoverCard asset={null} task={null} track={hoverTrack} time={time} x={hover.x} y={hover.y} />
       )}
       {hover && !menu && hoverZone && <HoverCard asset={null} task={null} track={null} zone={hoverZone} time={time} x={hover.x} y={hover.y} />}
+      {hover && !menu && hoverRoute && <HoverCard asset={null} task={null} track={null} routePoint={hoverRoute} time={time} x={hover.x} y={hover.y} />}
     </div>
   )
 }

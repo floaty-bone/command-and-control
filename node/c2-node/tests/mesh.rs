@@ -320,6 +320,7 @@ fn hold() -> Body {
         spec: Some(TaskSpec {
             spec: Some(task_spec::Spec::Hold(Hold {})),
         }),
+        route: None,
     })
 }
 

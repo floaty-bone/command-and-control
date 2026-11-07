@@ -89,6 +89,9 @@ message Route {
   string forecast_run = 8;
   // The numeric settings it was planned with, after the preset and the order's changes.
   map<string, double> settings_used = 9;
+  // What the plan says about itself: "Holds 4 min to arrive on time", "12 min late at the top cost index", or why
+  // it is the direct line.
+  string note = 10;
 }
 
 message RoutePoint {
@@ -137,6 +140,8 @@ message RouteOption {
   RouteCost cost = 3;
   repeated Binding binding = 4;
   repeated RoutePoint points = 5;
+  // Why it has no points: the direct line closed ("enters R-12"), listed all the same.
+  string note = 6;
 }
 
 // One entry in an order's history.

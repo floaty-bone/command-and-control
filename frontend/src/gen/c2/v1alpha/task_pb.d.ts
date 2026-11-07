@@ -300,6 +300,14 @@ export declare type Route = Message<"c2.v1alpha.Route"> & {
    * @generated from field: map<string, double> settings_used = 9;
    */
   settingsUsed: { [key: string]: number };
+
+  /**
+   * What the plan says about itself: "Holds 4 min to arrive on time", "12 min late at the top cost index", or why
+   * it is the direct line.
+   *
+   * @generated from field: string note = 10;
+   */
+  note: string;
 };
 
 /**
@@ -494,6 +502,13 @@ export declare type RouteOption = Message<"c2.v1alpha.RouteOption"> & {
    * @generated from field: repeated c2.v1alpha.RoutePoint points = 5;
    */
   points: RoutePoint[];
+
+  /**
+   * Why it has no points: the direct line closed ("enters R-12"), listed all the same.
+   *
+   * @generated from field: string note = 6;
+   */
+  note: string;
 };
 
 /**

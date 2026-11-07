@@ -1,0 +1,112 @@
+/* An order's planned route (ROUTE_PLANNING_PLAN step 4.2): its options as aligned columns, the chosen one in the
+   value grey and the rest quieter, then the profile strip on the panel's own surface, set off by a hairline. */
+.route {
+  padding: 0 var(--s3);
+}
+
+.route-opts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  column-gap: var(--s3);
+}
+.route-opt {
+  display: contents;
+  color: var(--text-tertiary);
+}
+.route-opt > span {
+  padding: 2px 0;
+  line-height: 14px;
+}
+.route-opt--chosen {
+  color: var(--text-value);
+}
+.route-opt__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.route-opt__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.route-opt__note {
+  grid-column: 2 / -1;
+  text-align: right;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.route__note {
+  padding: 2px 0;
+  color: var(--text-secondary);
+}
+
+.route-profile {
+  display: block;
+  margin-top: var(--s2);
+  border-top: 1px solid var(--separator);
+  border-bottom: 1px solid var(--separator);
+}
+.route-profile__ground {
+  fill: rgba(255, 255, 255, 0.07);
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.route-profile__zone {
+  fill: rgba(255, 69, 58, 0.06);
+  stroke: rgba(255, 69, 58, 0.55);
+  stroke-width: 1;
+}
+.route-profile__zone--watch {
+  fill: none;
+  stroke: rgba(255, 159, 10, 0.5);
+  stroke-dasharray: 3 2;
+}
+.route-profile__zone--keepIn {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.3);
+  stroke-dasharray: 3 2;
+}
+.route-profile__barb {
+  fill: var(--text-tertiary);
+  stroke: var(--text-tertiary);
+  stroke-width: 1;
+}
+.route-profile__calm {
+  fill: none;
+  stroke: var(--text-tertiary);
+}
+.route-profile__fuel {
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+/* The route itself: the order's colour, the one lit line in the strip. */
+.route-profile__route {
+  fill: none;
+  stroke: #8ab4ff;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.route-profile__point {
+  fill: var(--bg-sidebar);
+  stroke: #8ab4ff;
+  stroke-width: 1;
+}
+.route-profile__axis {
+  fill: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.route__source {
+  padding-top: 3px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

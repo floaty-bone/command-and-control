@@ -10,7 +10,8 @@ import { idOf, startMesh, until } from './testMesh'
  * ALPHA-1's node (ports 7210-7212): `npm run sim:route`. The settings table is served; a preset saved on one operator
  * is seen on the other, and an order given there naming it reaches the asset's node with its plan and a route planned
  * from the preset's settings under the order's own; a typo is refused across the mesh; an order with no plan, as from an
- * older client, is Auto. `C2_NODE_BIN` uses another build.
+ * older client, is Auto. ALPHA-1's node plans the route (step 4.2): its points, cost and the direct line beside it.
+ * `C2_NODE_BIN` uses another build.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit(code?: number): never }
@@ -37,7 +38,7 @@ async function main() {
   const mesh = await startMesh([
     { id: 'ops-a', role: 'operator', port: 7210, zenoh: 7660 },
     { id: 'ops-b', role: 'operator', port: 7211, zenoh: 7661 },
-    { id: 'asset-r', role: 'asset', port: 7212, zenoh: 7662, assets: ['ALPHA-1'] },
+    { id: 'asset-r', role: 'asset', port: 7212, zenoh: 7662, assets: ['ALPHA-1'], args: ['--vehicles', '../node/vehicles'] },
   ])
   try {
     const a = await operator(7210, 'route-a')
@@ -74,9 +75,18 @@ async function main() {
     if (task.plan?.preset !== night.id || used.floor !== 45 || used.cost_index !== 0.2 || used.reserve_at_b !== 20 || used.threat_buffer !== 1000) {
       throw new Error(`plan ${JSON.stringify(task.plan)} used ${JSON.stringify(used)}`)
     }
-    const [from, to] = task.route!.points
-    if (to.at?.latDeg !== 31.07 || to.at.altM !== from.at?.altM || !(to.airspeedMps > 50)) throw new Error(`route ${JSON.stringify(task.route!.points)}`)
-    pass(`an order naming it reaches ALPHA-1's node with its plan, routed direct at ${Math.round(to.at.altM)} m and ${to.airspeedMps.toFixed(1)} m/s; floor 45, reserve 20, threat buffer 1000 from Contested`)
+    // Planned on ALPHA-1's node (step 4.2): from where it is to the point, each point placed in time with why it is
+    // there, its cost, and the direct line beside it.
+    const r = task.route!
+    const pts = r.points
+    const last = pts[pts.length - 1]
+    if (pts.length < 2 || Math.abs((last.at?.latDeg ?? 0) - 31.07) > 1e-6 || Math.abs((last.at?.lonDeg ?? 0) + 7.93) > 1e-6) throw new Error(`route ends at ${JSON.stringify(last.at)}`)
+    if (!pts.every((p, i) => p.why && (i === 0 || Number(p.at!.timeMs) >= Number(pts[i - 1].at!.timeMs)))) throw new Error(`points ${JSON.stringify(pts.map((p) => p.why))}`)
+    if (!r.cost || !(r.cost.timeS > 0) || !(r.cost.fuelUsed > 0) || !r.options.some((o) => o.label === 'Direct')) throw new Error(`cost ${JSON.stringify(r.cost)} options ${r.options.map((o) => o.label)}`)
+    if (!r.modelSource.startsWith('delta-vtol') || !r.note.includes('No weather held')) throw new Error(`model "${r.modelSource}", note "${r.note}"`)
+    pass(
+      `an order naming it reaches ALPHA-1's node with its plan, planned there: ${pts.length} points, ${Math.round(r.cost.timeS / 60)} min, ${r.cost.fuelUsed.toFixed(1)} kg, reserve ${r.cost.reserveAtB.toFixed(0)}%, options ${r.options.map((o) => o.label).join(', ')}; floor 45, reserve 20, threat buffer 1000 from Contested`,
+    )
 
     const typo = await order({ preset: 'range', settings: { flor: 100 }, choices: {} }).then(
       () => null,

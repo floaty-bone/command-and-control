@@ -92,7 +92,8 @@ fn the_table_agrees_with_the_search_between_its_points() {
             let s = m.at_share(rng.next(), if m.store.is_some() && rng.next() > 0.5 { 1 } else { 0 });
             let alt = rng.range(0.0, m.limits.ceiling_m);
             let h = rng.range(-m.limits.wind_mps, m.limits.wind_mps) * 0.8;
-            let ci = rng.range(0.0, 1.0);
+            // A cost index of 0 to 1, in the model's unit.
+            let ci = rng.range(0.0, 1.0) * t.ci_unit;
             let (Some(table), Some((exact, _))) = (t.best_speed(&m, &s, alt, h, ci), best_speed(&m, &s, &air::at(alt, None), h, ci)) else {
                 continue;
             };

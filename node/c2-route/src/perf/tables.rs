@@ -27,7 +27,8 @@ pub const ALT_STEP_M: f64 = 250.0;
 pub const SHARES: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 /// Headwind along the track, m/s (negative is a tailwind).
 pub const HEADWINDS: [f64; 13] = [-30.0, -25.0, -20.0, -15.0, -10.0, -5.0, 0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0];
-/// Cost indices, in the model's unit per minute: the settings' range, denser near zero where the presets sit.
+/// Cost indices, in minutes of the model's cruise burn a minute (`ci_unit`): the settings' range, denser near zero
+/// where the presets sit.
 pub const COST_INDICES: [f64; 9] = [0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 2.0, 5.0];
 /// The day's departures from standard the lower bound allows for, K.
 const DEVIATIONS: [f64; 5] = [-30.0, -15.0, 0.0, 15.0, 30.0];
@@ -60,6 +61,19 @@ fn cost_per_m(m: &Model, s: &State, air: &Air, airspeed: f64, headwind: f64, cos
         return None;
     }
     Some((used_per_s(m, s, air, airspeed, 0.0)? + cost_index / 60.0) / gs)
+}
+
+/// What a cost index of 1 is in the model's own unit, fuel (kg) or energy (Wh) a minute: what it burns a minute at its
+/// best range speed, half full, at sea level on a standard day. The cost index is set in these, so 1 means a minute
+/// is worth a minute of cruise to every vehicle, the jet's kilograms and the helicopter's watt-hours alike.
+pub fn ci_unit(m: &Model) -> f64 {
+    let s = m.at_share(0.5, 0);
+    let a = air::at(0.0, None);
+    best_speed(m, &s, &a, 0.0, 0.0)
+        .and_then(|(v, _)| used_per_s(m, &s, &a, v, 0.0))
+        .map(|per_s| per_s * 60.0)
+        .filter(|u| u.is_finite() && *u > 0.0)
+        .unwrap_or(1.0)
 }
 
 /// The airspeed (m/s) that costs least per metre over the ground, level, into `headwind` (m/s, negative a
@@ -235,6 +249,8 @@ pub struct Tables {
     floor_per_m: Vec<f64>,
     /// Metres of free distance for each metre of height it loses, at best.
     pub glide_ratio: f64,
+    /// A cost index of 1 in the model's unit a minute ([`ci_unit`]).
+    pub ci_unit: f64,
 }
 
 /// Where `x` falls along `axis`: the cell's lower index and the share of the way to the next.
@@ -260,6 +276,7 @@ impl Tables {
             alts.push(ceiling);
         }
         let carried = if m.store.is_some() { 1 } else { 0 };
+        let unit = ci_unit(m);
         let mut speed = Vec::new();
         let mut climb = Vec::new();
         let mut descent = Vec::new();
@@ -270,7 +287,7 @@ impl Tables {
                     let a = air::at(alt, None);
                     for &h in &HEADWINDS {
                         for &ci in &COST_INDICES {
-                            speed.push(best_speed(m, &s, &a, h, ci).map_or(f64::NAN, |b| b.0));
+                            speed.push(best_speed(m, &s, &a, h, ci * unit).map_or(f64::NAN, |b| b.0));
                         }
                     }
                 }
@@ -308,6 +325,7 @@ impl Tables {
             descent,
             floor_per_m,
             glide_ratio: glide_ratio(m),
+            ci_unit: unit,
         }
     }
 
@@ -322,14 +340,15 @@ impl Tables {
         self.speed[i]
     }
 
-    /// The best airspeed from the table, interpolated across share, altitude, headwind and cost index; `None`
+    /// The best airspeed from the table, interpolated across share, altitude, headwind and cost index (in the model's
+    /// unit a minute, as [`best_speed`] takes it); `None`
     /// where a corner of its cell can't fly level (then [`best_speed`] answers exactly).
     pub fn best_speed(&self, m: &Model, s: &State, alt_m: f64, headwind: f64, cost_index: f64) -> Option<f64> {
         let stores = (s.stores.min(self.stores)) as usize;
         let (si, sf) = locate(&SHARES, share_of(m, s));
         let (ai, af) = locate(&self.alts, alt_m);
         let (wi, wf) = locate(&HEADWINDS, headwind);
-        let (ci, cf) = locate(&COST_INDICES, cost_index);
+        let (ci, cf) = locate(&COST_INDICES, cost_index / self.ci_unit);
         let mut v = 0.0;
         for corner in 0..16 {
             let pick = |bit: usize, f: f64| if corner & bit != 0 { (1, f) } else { (0, 1.0 - f) };
@@ -446,7 +465,7 @@ impl Tables {
 }
 
 /// The first line of a tables file, before the vehicle and hash.
-const MAGIC: &str = "c2-route tables 1";
+const MAGIC: &str = "c2-route tables 2";
 
 fn hex(xs: impl IntoIterator<Item = f64>) -> String {
     xs.into_iter().map(|x| format!("{:x}", x.to_bits())).collect::<Vec<_>>().join(" ")
@@ -484,7 +503,7 @@ impl Tables {
     pub fn to_text(&self) -> String {
         [
             format!("{MAGIC} {} {:016x} {}", self.vehicle, self.hash, self.stores),
-            hex([self.glide_ratio]),
+            hex([self.glide_ratio, self.ci_unit]),
             hex(self.alts.iter().copied()),
             hex(self.speed.iter().copied()),
             bands_text(&self.climb),
@@ -502,13 +521,16 @@ impl Tables {
         let [vehicle, hash, stores] = head.as_slice() else {
             return None;
         };
-        let glide_ratio = *unhex(lines.next()?)?.first()?;
+        let [glide_ratio, ci_unit] = unhex(lines.next()?)?[..] else {
+            return None;
+        };
         let alts = unhex(lines.next()?)?;
         let t = Tables {
             vehicle: vehicle.to_string(),
             hash: u64::from_str_radix(hash, 16).ok()?,
             stores: stores.parse().ok()?,
             glide_ratio,
+            ci_unit,
             speed: unhex(lines.next()?)?,
             climb: bands_from(lines.next()?)?,
             descent: bands_from(lines.next()?)?,

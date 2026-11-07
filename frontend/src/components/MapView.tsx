@@ -364,6 +364,8 @@ export default function MapView({
   const [pickWarning, setPickWarning] = useState<string | null>(null)
 
   // Latest props for the render loop and event handlers, without re-creating the viewer.
+  /** The selected order's route points on the map, for the hover card (ROUTE_PLANNING_PLAN step 4.2). */
+  const routeTargets = useRef<{ id: string; at: Cartesian3 }[]>([])
   const live = useRef({ assets, tasks, tracks, signals, shownBearing, points, zones, alerts, time, selectedId, selectedGroup, previews, onSelect, onContextMenu, onHover, picking, pickFor, onPickObjective, drawing, onDrawn, weatherOn: !!weather, viewshed, reach })
   const syncAltitude = useRef<(() => void) | null>(null)
   // MapView re-renders for reasons that have nothing to do with the map — a panel being dragged
@@ -1026,6 +1028,25 @@ export default function MapView({
     // Bumped whenever the globe finishes loading tiles, i.e. whenever heights may have changed.
     // A static shape on the terrain (an orbit ring) is rebuilt only then, not on every tick.
     let terrainEpoch = 0
+    // The selected order's turn and level points: small lit rings, each a hover target saying why it is there.
+    const routeMarks = new Map<string, Entity[]>()
+    const setRoutePoints = (taskId: string, points: { id: string; at: Cartesian3 }[]) => {
+      for (const e of routeMarks.get(taskId) ?? []) viewer.entities.remove(e)
+      routeMarks.delete(taskId)
+      routeTargets.current = routeTargets.current.filter((t) => !t.id.startsWith(`routept:${taskId}:`))
+      if (!points.length) return
+      routeMarks.set(
+        taskId,
+        points.map((p) =>
+          viewer.entities.add({
+            id: p.id,
+            position: p.at,
+            point: { pixelSize: 5, color: Color.fromCssColorString('#19191b'), outlineColor: OBJECTIVE_COLOR, outlineWidth: 1.5, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+          }),
+        ),
+      )
+      routeTargets.current.push(...points)
+    }
     /** Returns whether anything was actually drawn differently, so an idle fleet costs no frame. */
     const syncTasks = () => {
       const seen = new Set<string>()
@@ -1141,18 +1162,33 @@ export default function MapView({
         if (!asset || !to) continue
         seen.add(task.id)
         const objectiveGround = groundAt(to.lat, to.lon)
+        // An aircraft's route from its node (ROUTE_PLANNING_PLAN step 4.2): the leg follows what is left of it, at
+        // its heights. Selected (the asset or the order), it is lit, solid, with its turn and level points marked.
+        const flight = asset.kind === 'air' && task.flight && task.flight.points.length >= 2 ? task.flight.points : null
+        const ahead = flight ? flight.slice(Math.max(1, task.flightIndex ?? 1)) : []
+        const lit = !!flight && (live.current.selectedId === asset.id || live.current.selectedId === task.id)
         // Signed so an unchanged task costs nothing: writing positions back rebuilds the
         // polyline's buffers, and the objective itself never moves once placed.
-        const signature = `${asset.lon} ${asset.lat} ${heightOf(asset)} ${task.status} ${objectiveGround} ${to.lat} ${to.lon}`
+        const signature = `${asset.lon} ${asset.lat} ${heightOf(asset)} ${task.status} ${objectiveGround} ${to.lat} ${to.lon} ${ahead.length} ${task.flight?.plannedAt ?? 0} ${lit}`
         const existing = taskEntities.get(task.id)
         if (existing?.signature === signature) continue
         changed = true
 
         const base = objectiveGround ?? grounds.get(asset.id) ?? drawHeight(asset.alt)
         const foot = Cartesian3.fromDegrees(to.lon, to.lat, base)
-        const head = Cartesian3.fromDegrees(to.lon, to.lat, base + drawHeight(STAKE_M))
+        // A planned route arrives at its height: the stake reaches up to meet it.
+        const arrival = ahead.length ? drawHeight(ahead[ahead.length - 1].altM) : 0
+        const head = Cartesian3.fromDegrees(to.lon, to.lat, Math.max(base + drawHeight(STAKE_M), arrival))
         const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
         const text = `${TASK_DEFS[task.spec.type].label} · ${statusLabel(task)}`
+        const path = flight ? [from, ...ahead.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, drawHeight(p.altM)))] : [from, head]
+        const legMaterial = lit
+          ? new ColorMaterialProperty(OBJECTIVE_COLOR)
+          : new PolylineDashMaterialProperty({
+              color: OBJECTIVE_COLOR.withAlpha(0.8),
+              dashLength: 10,
+            })
+        setRoutePoints(task.id, lit ? ahead.slice(0, -1).map((p, i) => ({ id: `routept:${task.id}:${Math.max(1, task.flightIndex ?? 1) + i}`, at: Cartesian3.fromDegrees(p.lon, p.lat, drawHeight(p.altM)) })) : [])
 
         if (!existing) {
           const stake = viewer.entities.add({
@@ -1175,12 +1211,9 @@ export default function MapView({
           const leg = viewer.entities.add({
             id: `objective-leg-${task.id}`,
             polyline: {
-              positions: [from, head],
+              positions: path,
               width: 1.5,
-              material: new PolylineDashMaterialProperty({
-                color: OBJECTIVE_COLOR.withAlpha(0.8),
-                dashLength: 10,
-              }),
+              material: legMaterial,
               arcType: ArcType.NONE,
             },
           })
@@ -1188,13 +1221,17 @@ export default function MapView({
           continue
         }
         if (existing.stake.polyline) existing.stake.polyline.positions = [foot, head] as never
-        if (existing.leg?.polyline) existing.leg.polyline.positions = [from, head] as never
+        if (existing.leg?.polyline) {
+          existing.leg.polyline.positions = path as never
+          existing.leg.polyline.material = legMaterial
+        }
         existing.label.position = head as never
         if (existing.label.label) existing.label.label.text = text as never
         existing.signature = signature
       }
       for (const [id, e] of taskEntities) {
         if (seen.has(id)) continue
+        setRoutePoints(id, [])
         viewer.entities.remove(e.stake)
         viewer.entities.remove(e.label)
         if (e.leg) viewer.entities.remove(e.leg)
@@ -2112,6 +2149,22 @@ export default function MapView({
       }
       return best
     }
+    /** The selected order's route point under the pointer, within a few pixels. */
+    const routePointAt = (position: Cartesian2): string | null => {
+      let best: string | null = null
+      let bestD = 8
+      for (const t of routeTargets.current) {
+        const w = SceneTransforms.worldToWindowCoordinates(scene, t.at, routeScratch)
+        if (!w) continue
+        const d = Math.hypot(w.x - position.x, w.y - position.y)
+        if (d < bestD) {
+          best = t.id
+          bestD = d
+        }
+      }
+      return best
+    }
+    const routeScratch = new Cartesian2()
     const pickAt = (position: Cartesian2): string | null => {
       let best = markerAt(position)
       // Then an outside layer's item: drawn under the marks, picked after them.
@@ -2192,7 +2245,7 @@ export default function MapView({
     scene.canvas.addEventListener('pointerdown', hoverCanvasLeave)
     handler.setInputAction((e: ScreenSpaceEventHandler.MotionEvent) => {
       const now = performance.now()
-      setHovered(moving || live.current.drawing ? null : (markerAt(e.endPosition) ?? zoneHovered), e.endPosition)
+      setHovered(moving || live.current.drawing ? null : (markerAt(e.endPosition) ?? routePointAt(e.endPosition) ?? zoneHovered), e.endPosition)
       const drawing = live.current.drawing !== null
       // Hovering is picked at most every 60 ms. While drawing, the rubber band has to keep up with
       // the cursor, so it picks on every mouse event (the browser delivers one per frame).
@@ -2221,7 +2274,7 @@ export default function MapView({
       // The smallest such zone under the cursor, as a click picks the smallest.
       const under = drawing || live.current.picking ? [] : live.current.zones.filter((z) => limitsText(z, live.current.time) && contains(z, lat, lon))
       zoneHovered = under.sort((a, b) => areaKm2(a) - areaKm2(b))[0]?.id ?? null
-      if (!moving && !markerAt(e.endPosition)) setHovered(zoneHovered, e.endPosition)
+      if (!moving && !markerAt(e.endPosition)) setHovered(routePointAt(e.endPosition) ?? zoneHovered, e.endPosition)
       // React bails out of an unchanged string, so this only re-renders when the verdict changes.
       // Cleared whenever not picking, so the next pick never opens on the last one's warning.
       setPickWarning(live.current.picking ? pickConflict(live.current, lat, lon) : null)

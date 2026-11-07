@@ -28,6 +28,8 @@ interface Props {
   track: Track | null
   /** A zone under the pointer, when it has times in force or levels to tell. */
   zone?: Zone | null
+  /** A planned route's point: why it is there, then its height, when and what is left. */
+  routePoint?: { title: string; values: string } | null
   time: number
   /** Where the pointer was when the card opened, in window pixels. */
   x: number
@@ -37,7 +39,7 @@ interface Props {
 const OFFSET = 12
 
 /** The few facts worth a glance, beside the pointer: no click, no panel. Never takes the pointer. */
-export default function HoverCard({ asset, task, next, track, zone, time, x, y }: Props) {
+export default function HoverCard({ asset, task, next, track, zone, routePoint, time, x, y }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const at = useRef({ x, y })
 
@@ -55,7 +57,7 @@ export default function HoverCard({ asset, task, next, track, zone, time, x, y }
   useLayoutEffect(() => {
     at.current = { x, y }
     place()
-  }, [x, y, asset?.id, track?.id, zone?.id])
+  }, [x, y, asset?.id, track?.id, zone?.id, routePoint?.title])
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -126,6 +128,15 @@ export default function HoverCard({ asset, task, next, track, zone, time, x, y }
         <div className="hover-card__title">{zone.name}</div>
         <div className="hover-card__meta">{[ZONE_KIND_LABEL[zone.kind], zone.hostile && 'Hostile'].filter(Boolean).join(' · ')}</div>
         <div className="mono hover-card__values">{limitsText(zone, time)}</div>
+      </div>
+    )
+  }
+
+  if (routePoint) {
+    return (
+      <div ref={ref} className="hover-card" role="tooltip">
+        <div className="hover-card__title">{routePoint.title}</div>
+        <div className="mono hover-card__values">{routePoint.values}</div>
       </div>
     )
   }

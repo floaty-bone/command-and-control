@@ -45,7 +45,7 @@ pub struct Aloft {
 }
 
 /// The forecast's wind: None where not held (taken as calm, at the standard temperature).
-pub trait Winds {
+pub trait Winds: Sync {
     fn aloft(&self, at: LatLon, alt_m: f64, t_ms: i64) -> Option<Aloft>;
 }
 

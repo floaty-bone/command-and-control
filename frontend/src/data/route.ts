@@ -67,6 +67,35 @@ export interface FlightPoint {
   timeMs: number
   airspeedMps: number
   why: string
+  /** Fuel (kg) or energy (Wh) left there (step 4.2). */
+  fuelLeft?: number
+  /** The lowest it may fly there, m MSL. */
+  minSafeAltM?: number
+  /** Inside a threat's reach. */
+  exposed?: boolean
+}
+
+/** What a route costs, in its vehicle's unit (kg of fuel, or Wh). */
+export interface FlightCost {
+  total: number
+  /** By term: fuel, time, hazards, exposure, level_changes, turns. */
+  terms: Record<string, number>
+  timeS: number
+  fuelUsed: number
+  /** Percent of a full load left at B. */
+  reserveAtB: number
+  exposedS: number
+}
+
+/** A route besides the planned one: another cost index, or the direct line at its best altitude. */
+export interface FlightOption {
+  label: string
+  /** The settings it differs in. */
+  settings: Record<string, number>
+  /** Absent where it has no route: the direct line closed, `note` saying by what. */
+  cost?: FlightCost
+  points: FlightPoint[]
+  note?: string
 }
 
 /** The route an order is flown along, from its node: the preset it was planned with (Auto resolved) and its points. */
@@ -74,6 +103,15 @@ export interface FlightRoute {
   preset: string
   points: FlightPoint[]
   modelSource: string
+  /** Step 4.2: what it costs, the options beside it, and what the plan says about itself. */
+  cost?: FlightCost
+  options?: FlightOption[]
+  note?: string
+  forecastRun?: string
+  /** When it was planned, seconds on the node's clock. */
+  plannedAt?: number
+  /** The numeric settings it was planned with. */
+  settingsUsed?: Record<string, number>
 }
 
 /** One thing an order's route meets ahead (ROUTE_PLANNING_PLAN step 3.4): a hard limit, never flown past, or a caution. */

@@ -5,7 +5,7 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { ContingencyAction, Entity, FitProposal, FittedFigure, SetpointMode, Template } from "./entity_pb";
-import type { PlanRequest, Task, TaskSpec, TaskType } from "./task_pb";
+import type { PlanRequest, Route, Task, TaskSpec, TaskType } from "./task_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { WeatherBox } from "./source_pb";
 import type { Alert } from "./alert_pb";
@@ -557,6 +557,14 @@ export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
    * @generated from field: c2.v1alpha.PlanRequest plan = 10;
    */
   plan?: PlanRequest | undefined;
+
+  /**
+   * The route its asset's node planned for it (step 4.2), filled there before the order is taken. Whatever a client
+   * puts here is replaced.
+   *
+   * @generated from field: c2.v1alpha.Route route = 11;
+   */
+  route?: Route | undefined;
 };
 
 /**

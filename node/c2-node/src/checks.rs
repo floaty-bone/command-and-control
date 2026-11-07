@@ -172,13 +172,13 @@ fn disc_of(route: &[Waypoint]) -> Disc {
 }
 
 /// The planner's viewsheds for the check: rays as the planner spaces them.
-fn masks() -> &'static Masks {
+pub(crate) fn masks() -> &'static Masks {
     static M: OnceLock<Masks> = OnceLock::new();
     M.get_or_init(Masks::default)
 }
 
 /// The forecast in a line: "GFS 06Z · ECMWF 00Z".
-fn forecast_line(models: &[HeldWeather]) -> String {
+pub(crate) fn forecast_line(models: &[HeldWeather]) -> String {
     models
         .iter()
         .map(|m| {
@@ -298,7 +298,7 @@ pub async fn refusal(node: &Node, c: &CreateTask) -> Option<String> {
             return None;
         }
         let plan = crate::route::normalise(c.plan.clone());
-        let route = st.route_for(c, &plan)?;
+        let route = c.route.clone().or_else(|| st.route_for(c, &plan))?;
         ask(&st, &e, now, Some((c, &route)))?
     };
     let o = a.orders.first()?;
@@ -308,7 +308,7 @@ pub async fn refusal(node: &Node, c: &CreateTask) -> Option<String> {
 }
 
 /// Whether this node is the asset's home: it publishes it.
-fn home_here(node: &Node, st: &State, asset_id: &str) -> bool {
+pub(crate) fn home_here(node: &Node, st: &State, asset_id: &str) -> bool {
     st.store
         .all_published()
         .any(|(owner, e)| e.entity_id == asset_id && crate::node::node_of(owner) == node.node_id)

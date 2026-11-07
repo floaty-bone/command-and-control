@@ -299,11 +299,11 @@ pub static TABLE: &[Setting] = &[
     // Objective: what a route costs. Fuel-denominated weights are kg of fuel for the delta wing, Wh for a battery.
     objective(
         "cost_index",
-        "kg/min",
+        "× cruise",
         0.0,
         5.0,
         [Num(0.05), Num(5.0), Num(0.3), Num(0.3)],
-        "Time against fuel: 0 is maximum range, 5 as fast as the airframe goes",
+        "Time against fuel: a minute is worth this many minutes of cruise burn. 0 is maximum range, 5 as fast as the airframe goes",
     ),
     choice(
         "exposure_mode",
@@ -796,7 +796,7 @@ pub static TABLE: &[Setting] = &[
         100.0,
         60000.0,
         "",
-        Num(2000.0),
+        Num(8000.0),
         "Search time; past it, the best found so far, marked as such",
     ),
     search(

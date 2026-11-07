@@ -1,0 +1,470 @@
+//! A planned route and its options (ROUTE_PLANNING_PLAN step 4.2): Range and Fastest through the wind.
+//!
+//! - **The route** is the search's answer for the plan's own settings, described for the wire: each turn and level
+//!   point with when it is reached, what is left, the lowest it may fly there, and why the route turns or changes
+//!   level there.
+//! - **Arrive at.** With `arrive_at` set, the cost index is found by bisection so the route reaches B on time,
+//!   within `arrival_tolerance`. Still early at a cost index of 0, it holds the difference where `hold_allowed`
+//!   lets it (outside every threat's reach, under `outside_reach`). Late even at 5, it says by how much.
+//! - **The options.** The same corridor searched at other cost indices (1 and 0, or whichever of 0, 1 and 5 differ
+//!   from the plan's own), kept when they differ by at least a percent in time or fuel; and always the direct
+//!   line, flown at its best altitude: the same search on a corridor one metre wide.
+//!
+//! The searches after the first run side by side, one thread each.
+
+use super::plan::{plan_with, Corridor, Plan, Request};
+use super::{tailwind, Found, Level, Outcome, Settings};
+use crate::compile::{Block, Constraints, What};
+use crate::geo::{bearing_deg, distance_m, LatLon};
+use crate::perf::tables;
+use crate::settings::{Effective, Value};
+
+/// The cost indices options are drawn from, in the order they are offered.
+const OPTION_CIS: [f64; 3] = [1.0, 0.0, 5.0];
+/// The most options besides the direct line.
+const MAX_OPTIONS: usize = 2;
+/// An option differing from the route by less than this share in both time and fuel isn't worth a line.
+const DIFFERENT: f64 = 0.01;
+/// The bisection's steps on the cost index.
+const BISECTIONS: usize = 6;
+/// A height change smaller than this, metres, is not a level change.
+const LEVEL_M: f64 = 30.0;
+/// A turn smaller than this, degrees, is not a turn.
+const TURN_DEG: f64 = 3.0;
+
+/// One point of a described route.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point {
+    pub at: LatLon,
+    pub alt_m: f64,
+    pub t_ms: i64,
+    pub airspeed_mps: f64,
+    /// Fuel (kg) or energy (Wh) left.
+    pub left: f64,
+    /// The lowest it may fly here, m MSL; 0 where the terrain isn't held.
+    pub min_safe_alt_m: f64,
+    pub exposed: bool,
+    pub why: String,
+}
+
+/// What a route costs, by term (the model's unit).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Costs {
+    pub total: f64,
+    pub terms: Vec<(&'static str, f64)>,
+    pub time_s: f64,
+    pub fuel_used: f64,
+    /// Percent of a full load left at B.
+    pub reserve_at_b: f64,
+    pub exposed_s: f64,
+    pub visible_s: f64,
+}
+
+/// A route found, described.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Described {
+    pub label: String,
+    /// Why it has no points: the direct line closed ("Enters R-12").
+    pub note: String,
+    /// The settings it differs from the plan's in.
+    pub settings: Vec<(&'static str, f64)>,
+    pub points: Vec<Point>,
+    pub cost: Costs,
+    pub proven: bool,
+}
+
+/// A plan's answer: the route, or why there is none; its options; and what it says about the arrival time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    pub route: Option<Described>,
+    /// Why no route was found.
+    pub why_none: Option<String>,
+    /// None was found because the budget ran out, not because none exists.
+    pub out_of_time: bool,
+    pub options: Vec<Described>,
+    /// "Holds 4 min to arrive at 14:20", "12 min late at the top cost index".
+    pub note: String,
+    /// The cost index the route was planned at (the setting's unit).
+    pub cost_index: f64,
+    /// The first search's tries, for the benchmark and the log.
+    pub plan: Plan,
+}
+
+fn num(e: &Effective, key: &str) -> Option<f64> {
+    match e.get(key) {
+        Some(Value::Num(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+fn text<'a>(e: &'a Effective, key: &str) -> Option<&'a str> {
+    match e.get(key) {
+        Some(Value::Text(t)) => Some(t),
+        _ => None,
+    }
+}
+
+fn minutes(s: f64) -> String {
+    let m = (s / 60.0).round() as i64;
+    if m >= 60 { format!("{}:{:02}", m / 60, m % 60) } else { format!("{m} min") }
+}
+
+fn grouped(m: f64) -> String {
+    crate::check::grouped(m)
+}
+
+/// What closes a way, in a few words.
+fn named(c: &Constraints, b: &Block) -> String {
+    if let Some(v) = b.vol {
+        let n = c.name(v);
+        if !n.is_empty() {
+            return n.to_string();
+        }
+    }
+    match b.what {
+        What::Terrain => "high ground",
+        What::Ceiling => "the ceiling",
+        What::KeepOut => "a keep-out",
+        What::OutsideKeepIn => "the keep-in's edge",
+        What::Convective => "storms",
+        What::Icing => "icing",
+        What::Turbulence => "turbulence",
+        What::Hazard => "a hazard",
+        What::Wind => "the wind limit",
+        What::Gust => "the gust limit",
+    }
+    .to_string()
+}
+
+/// The route found, as points with times, what is left and why: `waypoints`' turns and level points, each placed in
+/// time and fuel by how far along the search's own states it lies.
+pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described {
+    let c = &k.c;
+    let wps = super::waypoints(f);
+    // How far along each state is, and its time and what is left.
+    let mut along_v = Vec::with_capacity(f.visits.len());
+    let mut x = 0.0;
+    for (i, v) in f.visits.iter().enumerate() {
+        if i > 0 && v.node != f.visits[i - 1].node {
+            x += distance_m(f.visits[i - 1].at, v.at);
+        }
+        along_v.push(x);
+    }
+    let at_along = |x: f64| -> (i64, f64) {
+        let v = &f.visits;
+        let k = along_v.partition_point(|&a| a < x - 1e-6);
+        if k == 0 {
+            return (v[0].t_ms, v[0].left);
+        }
+        if k >= v.len() {
+            let l = v.last().expect("a visit");
+            return (l.t_ms, l.left);
+        }
+        let (a, b) = (&v[k - 1], &v[k]);
+        let span = along_v[k] - along_v[k - 1];
+        let f = if span > 1e-6 { ((x - along_v[k - 1]) / span).clamp(0.0, 1.0) } else { 1.0 };
+        (a.t_ms + ((b.t_ms - a.t_ms) as f64 * f).round() as i64, a.left + (b.left - a.left) * f)
+    };
+    let floor_level = f.visits.iter().any(|v| v.level == Level::Floor);
+    let n = wps.len();
+    let mut out: Vec<Point> = Vec::with_capacity(n);
+    let mut x = 0.0;
+    for (i, w) in wps.iter().enumerate() {
+        if i > 0 {
+            x += distance_m(wps[i - 1].at, w.at);
+        }
+        let (t, left) = if i + 1 == n {
+            let l = f.visits.last().expect("a visit");
+            (l.t_ms, l.left)
+        } else {
+            at_along(x)
+        };
+        let sd = c.frame.to_sd(w.at);
+        let here = c.at(sd, w.alt_m, t);
+        out.push(Point {
+            at: w.at,
+            alt_m: w.alt_m,
+            t_ms: t,
+            airspeed_mps: w.airspeed_mps,
+            left,
+            min_safe_alt_m: here.floor.unwrap_or(0.0),
+            exposed: here.exposed > 0,
+            why: String::new(),
+        });
+    }
+    // A descent's saving is priced against cruising the same ground, so what is left can read a little higher after
+    // one: shown, it never rises.
+    for i in 1..out.len() {
+        out[i].left = out[i].left.min(out[i - 1].left);
+    }
+    // Why each point is there.
+    for i in 0..out.len() {
+        out[i].why = if i == 0 {
+            "From here".into()
+        } else if i + 1 == out.len() {
+            "Arrives".into()
+        } else {
+            why(&out, i, k, floor_level)
+        };
+    }
+    let full = r.model.left(&r.model.full(0));
+    let left_b = f.visits.last().map_or(0.0, |v| v.left);
+    let fc = &f.cost;
+    let ci = fc.total - fc.fuel - fc.soft - fc.exposure - fc.levels - fc.turns;
+    Described {
+        label: label.to_string(),
+        note: String::new(),
+        settings: Vec::new(),
+        points: out,
+        cost: Costs {
+            total: fc.total,
+            terms: vec![
+                ("fuel", fc.fuel),
+                ("time", ci.max(0.0)),
+                ("hazards", fc.soft),
+                ("exposure", fc.exposure),
+                ("level_changes", fc.levels),
+                ("turns", fc.turns),
+            ],
+            time_s: fc.time_s,
+            fuel_used: fc.fuel,
+            reserve_at_b: if full > 0.0 { 100.0 * left_b / full } else { 0.0 },
+            exposed_s: fc.exposed_s,
+            visible_s: fc.visible_s,
+        },
+        proven: f.proven,
+    }
+}
+
+/// Why the route turns or changes level at point `i`.
+fn why(p: &[Point], i: usize, k: &Corridor, floor_level: bool) -> String {
+    let c = &k.c;
+    let mut parts: Vec<String> = Vec::new();
+    let (prev, here, next) = (&p[i - 1], &p[i], &p[i + 1]);
+    let dh = here.alt_m - prev.alt_m;
+    let course = bearing_deg(here.at, next.at);
+    if dh.abs() >= LEVEL_M {
+        let verb = if dh > 0.0 { "Climbs" } else { "Descends" };
+        let floor = here.min_safe_alt_m > 0.0 && (here.alt_m - here.min_safe_alt_m).abs() < LEVEL_M;
+        if floor && floor_level {
+            parts.push(format!("{verb} with the ground"));
+        } else {
+            // What the new height gains on the way ahead: the tailwind there against at the height it left.
+            let sd = c.frame.to_sd(here.at);
+            let gain = tailwind(&k.air.at(sd, here.alt_m, here.t_ms).wind, course)
+                - tailwind(&k.air.at(sd, prev.alt_m, here.t_ms).wind, course);
+            let kt = gain / 0.514_444;
+            let reason = if kt >= 2.0 {
+                format!(": {kt:.0} kt more tailwind")
+            } else if kt <= -2.0 && dh > 0.0 {
+                ": burns less up there".to_string()
+            } else if kt <= -2.0 {
+                format!(": {:.0} kt less headwind", -kt)
+            } else if dh > 0.0 {
+                ": burns less up there".to_string()
+            } else {
+                String::new()
+            };
+            parts.push(format!("{verb} to {} m{reason}", grouped(here.alt_m)));
+        }
+    }
+    let inbound = bearing_deg(prev.at, here.at);
+    let bend = ((course - inbound + 540.0).rem_euclid(360.0) - 180.0).abs();
+    if bend >= TURN_DEG && distance_m(prev.at, here.at) > 1.0 {
+        // Cutting the corner, or going straight for B from the point before: what would close it.
+        let (s0, s2) = (c.frame.to_sd(prev.at), c.frame.to_sd(next.at));
+        let cut = c.leg(s0, prev.alt_m, prev.t_ms, s2, next.alt_m, next.t_ms);
+        let b = p.last().expect("a point");
+        let straight = c.leg(s0, prev.alt_m, prev.t_ms, c.frame.to_sd(b.at), prev.alt_m, b.t_ms);
+        let reason = if let Some((blk, _)) = cut.blocked.or(straight.blocked) {
+            format!("Round {}", named(c, &blk))
+        } else if cut.exposed_s > 0.5 && !here.exposed {
+            "Out of a threat's reach".to_string()
+        } else if cut.cost > 1e-6 {
+            "Round a hazard".to_string()
+        } else {
+            let sd = c.frame.to_sd(here.at);
+            let w = k.air.at(sd, here.alt_m, here.t_ms).wind;
+            if (w.east_mps.powi(2) + w.north_mps.powi(2)).sqrt() >= 3.0 { "For the wind" } else { "Turns" }.to_string()
+        };
+        parts.push(reason);
+    }
+    if parts.is_empty() { "Changes speed".to_string() } else { parts.join(" · ") }
+}
+
+/// The search's settings at another cost index (the setting's unit).
+fn at_ci(base: &Settings, r: &Request, ci: f64) -> Settings {
+    Settings { cost_index: ci * tables::ci_unit(r.model), ..base.clone() }
+}
+
+fn found(o: &Outcome) -> Option<&Found> {
+    o.found.as_ref()
+}
+
+/// Whether two routes differ enough to show both.
+fn differs(a: &Described, b: &Described) -> bool {
+    let rel = |x: f64, y: f64| if y.abs() > 1e-9 { ((x - y) / y).abs() } else { (x - y).abs() };
+    rel(a.cost.time_s, b.cost.time_s) >= DIFFERENT || rel(a.cost.fuel_used, b.cost.fuel_used) >= DIFFERENT
+}
+
+/// Moves the arrival `early_s` later with a hold at the last point outside every threat's reach before B, where the
+/// plan allows one: the points after it later, and what it burns (its cruise burn, a fair bound for a loiter) taken
+/// from what is left. None where no point may hold.
+fn hold(d: &mut Described, early_s: f64, allowed: &str, burn_per_min: f64, full: f64) -> Option<usize> {
+    if allowed == "no" || d.points.len() < 2 {
+        return None;
+    }
+    let last = d.points.len() - 1;
+    let j = (0..last).rev().find(|&j| allowed == "yes" || !d.points[j].exposed)?;
+    let used = burn_per_min * early_s / 60.0;
+    let mut held = d.points[j].clone();
+    held.t_ms += (early_s * 1000.0).round() as i64;
+    held.left -= used;
+    held.why = format!("Holds {} to arrive on time", minutes(early_s));
+    for p in &mut d.points[j + 1..] {
+        p.t_ms += (early_s * 1000.0).round() as i64;
+        p.left -= used;
+    }
+    d.points.insert(j + 1, held);
+    d.cost.time_s += early_s;
+    d.cost.fuel_used += used;
+    if full > 0.0 {
+        d.cost.reserve_at_b = 100.0 * d.points.last().map_or(0.0, |p| p.left) / full;
+    }
+    Some(j + 1)
+}
+
+/// The route for a plan, and its options.
+pub fn options(r: &Request) -> Options {
+    let base = Settings::from_settings(r.settings, r.model);
+    let unit = tables::ci_unit(r.model);
+    let own_ci = base.cost_index / unit;
+    let (plan, corridor) = plan_with(r, &base);
+    let first = plan.outcome().cloned();
+    let mut out = Options { route: None, why_none: None, out_of_time: false, options: Vec::new(), note: String::new(), cost_index: own_ci, plan };
+    let (Some(k), Some(first)) = (corridor, first) else {
+        out.why_none = Some(out.plan.refused.clone().unwrap_or_else(|| "No corridor".into()));
+        return out;
+    };
+    let Some(f) = found(&first).cloned() else {
+        out.out_of_time = first.stats.budget_hit;
+        out.why_none = Some(first.why_none.clone().unwrap_or_else(|| "No route".into()));
+        return out;
+    };
+    let mut route = describe(&f, &k, r, "Best");
+    let mut ci = own_ci;
+    // Arrive at: the cost index that gets there on time.
+    if let Some(due) = num(r.settings, "arrive_at").filter(|t| *t > 0.0) {
+        let tol_ms = num(r.settings, "arrival_tolerance").unwrap_or(60.0) * 1000.0;
+        let run = |ci: f64| -> Option<Described> {
+            let (_, _, o) = k.search(r, &at_ci(&base, r, ci));
+            found(&o).map(|f| describe(f, &k, r, "On time"))
+        };
+        let arrive = |d: &Described| d.points.last().map_or(0, |p| p.t_ms) as f64;
+        let ends: Vec<(f64, Option<Described>)> =
+            std::thread::scope(|s| [0.0, 5.0].map(|x| s.spawn(move || (x, run(x)))).map(|h| h.join().expect("a search")).into());
+        match (&ends[0].1, &ends[1].1) {
+            (Some(slow), Some(fast)) => {
+                let (t_slow, t_fast) = (arrive(slow), arrive(fast));
+                if t_slow < due - tol_ms {
+                    // Early even at its most economical: a hold, if one is allowed.
+                    let mut d = slow.clone();
+                    let early = (due - t_slow) / 1000.0;
+                    let allowed = text(r.settings, "hold_allowed").unwrap_or("yes");
+                    if hold(&mut d, early, allowed, unit, r.model.left(&r.model.full(0))).is_some() {
+                        out.note = format!("Holds {} to arrive on time", minutes(early));
+                    } else {
+                        out.note = format!("{} early: no hold allowed", minutes(early));
+                    }
+                    route = d;
+                    ci = 0.0;
+                } else if t_fast > due + tol_ms {
+                    out.note = format!("{} late at the top cost index", minutes((t_fast - due) / 1000.0));
+                    route = fast.clone();
+                    ci = 5.0;
+                } else {
+                    let (mut lo, mut hi) = (0.0, 5.0);
+                    let mut best = if (t_slow - due).abs() <= (t_fast - due).abs() { (0.0, slow.clone()) } else { (5.0, fast.clone()) };
+                    for _ in 0..BISECTIONS {
+                        if (arrive(&best.1) - due).abs() <= tol_ms {
+                            break;
+                        }
+                        let mid = 0.5 * (lo + hi);
+                        let Some(d) = run(mid) else { break };
+                        let t = arrive(&d);
+                        if t > due {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                        if (t - due).abs() < (arrive(&best.1) - due).abs() {
+                            best = (mid, d);
+                        }
+                    }
+                    let off = (arrive(&best.1) - due) / 1000.0;
+                    if off.abs() * 1000.0 > tol_ms {
+                        out.note = format!("{} {}", minutes(off.abs()), if off > 0.0 { "late" } else { "early" });
+                    }
+                    ci = best.0;
+                    route = best.1;
+                }
+            }
+            _ => out.note = "Arrival time not planned: no route at one end of the cost index".into(),
+        }
+        route.label = "On time".into();
+        route.settings = vec![("cost_index", ci)];
+    }
+    out.cost_index = ci;
+    // The options: other cost indices on the same corridor, and the direct line, side by side.
+    let cis: Vec<f64> = OPTION_CIS.iter().copied().filter(|x| (x - ci).abs() > 0.05).take(MAX_OPTIONS).collect();
+    let (variants, direct) = std::thread::scope(|s| {
+        let hs: Vec<_> = cis
+            .iter()
+            .map(|&x| {
+                let k = &k;
+                let base = &base;
+                s.spawn(move || {
+                    let (_, _, o) = k.search(r, &at_ci(base, r, x));
+                    found(&o).map(|f| {
+                        let mut d = describe(f, k, r, &format!("ci {}", fmt_ci(x)));
+                        d.settings = vec![("cost_index", x)];
+                        d
+                    })
+                })
+            })
+            .collect();
+        let d = s.spawn(|| {
+            let (k1, _) = Corridor::build(r, 1.0).ok()?;
+            let (_, _, o) = k1.search(r, &at_ci(&base, r, ci));
+            Some(match found(&o) {
+                Some(f) => describe(f, &k1, r, "Direct"),
+                // Listed all the same, with what closes it.
+                None => Described {
+                    label: "Direct".into(),
+                    note: o.why_none.clone().unwrap_or_else(|| "No route".into()).trim_start_matches("No route: ").to_string(),
+                    settings: Vec::new(),
+                    points: Vec::new(),
+                    cost: Costs::default(),
+                    proven: false,
+                },
+            })
+        });
+        let v: Vec<Option<Described>> = hs.into_iter().map(|h| h.join().expect("a search")).collect();
+        (v, d.join().expect("a search"))
+    });
+    for d in variants.into_iter().flatten() {
+        if differs(&d, &route) {
+            out.options.push(d);
+        }
+    }
+    if let Some(d) = direct {
+        out.options.push(d);
+    }
+    out.route = Some(route);
+    out
+}
+
+/// A cost index as the options name it: "1.0", "0", "0.3".
+pub fn fmt_ci(x: f64) -> String {
+    if x == 0.0 { "0".into() } else if (x - x.round()).abs() < 1e-9 { format!("{x:.1}") } else { format!("{x}") }
+}

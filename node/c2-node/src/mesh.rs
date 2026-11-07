@@ -30,6 +30,9 @@ use crate::pki::{self, Identity};
 pub const PRESENCE_EVERY: Duration = Duration::from_secs(2);
 /// How long a command waits for the owning node's answer.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a new order is waited for: its asset's node plans its route before answering (ROUTE_PLANNING_PLAN step
+/// 4.2), within the plan's budget (8 s by default) and its options after.
+pub const ORDER_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often each node offers its peers a digest of what it holds.
 pub const SYNC_EVERY: Duration = Duration::from_secs(30);
 /// How long a record asked for may take to arrive before it stops counting as syncing.
@@ -711,6 +714,7 @@ impl Mesh {
         }
         // There and back. Commands are never dropped, only delayed.
         tokio::time::sleep(Duration::from_millis(2 * u64::from(link.latency_ms))).await;
+        let timeout = if matches!(body, Request::CreateTask(_)) { ORDER_TIMEOUT } else { COMMAND_TIMEOUT };
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).map_err(|_| "no random source".to_string())?;
         let cmd = PeerCommand {
@@ -734,7 +738,7 @@ impl Mesh {
             .session
             .get(self.key(&format!("cmd/{home}")))
             .payload(sealed.encode_to_vec())
-            .timeout(COMMAND_TIMEOUT)
+            .timeout(timeout)
             .await
             .map_err(|_| unreachable())?;
         let Ok(reply) = replies.recv_async().await else {

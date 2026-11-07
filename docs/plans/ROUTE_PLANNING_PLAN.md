@@ -1054,6 +1054,52 @@ than `sim:route`'s output, since it needs no node.
   - `arrive_at` is met within `arrival_tolerance`
 - **Headless Chrome:** the route, the options and the profile strip.
 
+**Done (2026-11-07).** `c2-route::search::options`, and on the node `plans.rs`: before a Move to or Return to base is
+taken, its asset's node plans it from what it holds (performance model and tables, the forecast, terrain, zones, the
+briefing, threats) and puts the route on the order (`CreateTask.route`, filled there; a client's is replaced). An
+order no route reaches is refused with why ("No route: keep-out R-CHK"); one whose search runs out of budget keeps
+the direct line, noted, and checked like any route; one the node can't plan (no model) keeps the direct line.
+
+- **The route** is described point by point (`describe`): each turn and level point with its time, what is left, the
+  lowest it may fly there, whether it is inside a threat's reach, and why: "Climbs to 4,500 m: 9 kt more tailwind",
+  "Round SIGMET TS", "Round R-21", "For the wind", "Climbs with the ground", "Holds 4 min to arrive on time".
+- **The options** are the same corridor searched at other cost indices (1 and 0, or 5 where the plan's own is near
+  0), kept when 1% different in time or fuel, side by side on threads; and always **Direct**, the same search on a
+  corridor one metre wide, so flown at its best altitude, or listed with what closes it.
+- **Arrive at**: both ends of the cost index searched at once, then bisection (at most 6); early even at 0, a hold at
+  the last point it may hold (outside every threat's reach under `outside_reach`), its burn at cruise; late even at 5,
+  "12 min late at the top cost index" on `Route.note`.
+- **On the map** the order's leg follows what is left of its route at its heights; selected (the asset or the
+  order), it is solid and lit with its turn and level points as small rings, each with its why, height, time and
+  what is left in a hover card; the objective's stake reaches up to the arrival height.
+- **The order inspector's Route section**: Best (or On time) and the options, one line each (time, fuel or energy,
+  reserve), the note, then the profile strip: the ground under it (`TerrainAlong`), the route's height in the order's
+  colour with its points, wind barbs at four heights along it (`WeatherAt` at the times it is there), the zones it
+  passes as blocks at their levels while in force, and what is left as a dotted line against a full load; then the
+  forecast and the model it was planned with.
+
+*Found and fixed on the way.*
+- **The cost index is per vehicle** (`perf::tables::ci_unit`): set in minutes of the vehicle's cruise burn, so 1 means
+  a minute is worth a minute of cruise to the jet (0.30 kg/min), the helicopter (27 Wh/min) and the quadcopter
+  (6.5 Wh/min) alike; it did nothing on a battery before. Tables are format 2 (they keep the unit).
+- **Pruning lost cheaper labels.** Dominance allowed a label up to `Tolerance.cost` costlier to drop a cheaper one,
+  and over a thousand points those losses added up: a 2,200 km flight found 44.31 kg where 43.57 kg (with its step
+  climbs) existed. Cost is now compared exactly; the other counts keep their tolerance. Default-spacing searches do
+  about twice the work (200 km: 0.14 → 0.31 s; 500 km: 0.09 → 0.24 s). The FIFO test, re-run: still 0.000%.
+- **A level change reaching back past A** was credited against cruising ground the route doesn't have (a 4 km order
+  from 5,800 m showed −0.8 kg); that part is now flown on the spot at its full cost.
+- **The budget's default is 8 s** (was 2 s, too short for a corridor with a keep-out on this PC), and orders wait up
+  to 30 s on the mesh (`ORDER_TIMEOUT`) for the asset's node to answer; a corridor stops widening once B itself is
+  closed.
+- `Ground`, `Weather` and `Winds` are `Sync`, so a plan's searches share one corridor across threads.
+
+*Checks*: Rust tests for the band the arithmetic picks (both ways through a shear), a stepped cruise-climb (15 → 16 →
+17 km over 2,200 km, then down to B: this jet's best range height rises about 1 km a quarter of its fuel, above its
+own 6 km ceiling, so the test raises it), and arrival by cost index, by hold and late. `sim:route` sees the planned
+route reach the operator; `sim:check` sees a keep-out flown round ("Round R-CHK", 4.5 km off its centre, Direct
+closed by it) and an order into one refused. In headless Chrome: the lit route round R-21 and a storm SIGMET, a
+point's card ("Round SIGMET TS · 5,700 m · 19:16 · 31.6 kg"), and the Route section with its options and strip.
+
 #### Step 4.3 — Contested and Contested low: out of reach, behind terrain, on time
 
 **What the operator sees.**

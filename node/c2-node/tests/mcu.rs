@@ -340,6 +340,7 @@ async fn in_a_contingency_only_resume_gets_through() {
                 Default::default(),
             )),
         }),
+        route: None,
     });
     let why = node
         .apply(ClientRole::Operator, "asset-1/browser", order)

@@ -7,6 +7,10 @@ import { clockTime, timeText, zulu } from '../data/when'
 import { InspectorHead, Prop, Section, Tool } from './Inspector'
 import { seeCutOff } from '../lib/seenReports'
 import TaskGlyph from './TaskGlyph'
+import RouteSection from './RouteSection'
+import type { Zone } from '../data/zones'
+import type { NodeClient } from '../lib/nodeClient'
+import { epoch } from '../proto/convert'
 
 interface Props {
   /** The order: one to an asset, or a team's, read from its shares. Neither: it is no longer kept. */
@@ -16,6 +20,9 @@ interface Props {
   check?: OrderCheck
   assets: Asset[]
   teams: Team[]
+  /** For its route's profile: the zones it passes, and the node to ask for the ground and wind along it. */
+  zones?: Zone[]
+  client?: NodeClient | null
   /** A rule's zone's name, by the rule's id, for an order a rule gave. */
   ruleZone: (ruleId: string) => string | undefined
   /** The node's clock, in seconds. */
@@ -36,7 +43,7 @@ const targetOf = (spec: TaskSpec) =>
  * entry by entry, oldest first, each with its time, what happened and who did it, as the node that owns it
  * recorded it. A team's order lists its shares, each a click from its own.
  */
-export default function OrderDetail({ task, order, check, assets, teams, ruleZone, time, onSelect, onStop, onRetime }: Props) {
+export default function OrderDetail({ task, order, check, assets, teams, zones = [], client = null, ruleZone, time, onSelect, onStop, onRetime }: Props) {
   if (!task && !order) {
     return (
       <aside className="inspector">
@@ -106,6 +113,17 @@ export default function OrderDetail({ task, order, check, assets, teams, ruleZon
         {first.startAt !== undefined && <Prop label="Starts">{timeText(first.startAt, time)}</Prop>}
         {first.endAt !== undefined && <Prop label="Ends">{timeText(first.endAt, time)}</Prop>}
       </Section>
+
+      {task?.flight && task.flight.points.length >= 2 && (task.spec.type === 'moveTo' || task.spec.type === 'returnToBase') && (
+        <RouteSection
+          route={task.flight}
+          unit={assets.find((a) => a.id === task.assetId)?.power === 'fuel' ? 'kg' : 'Wh'}
+          zones={zones}
+          client={client}
+          time={time}
+          epochMs={epoch()}
+        />
+      )}
 
       {check && (later || live) && (
         <Section title="Route ahead">

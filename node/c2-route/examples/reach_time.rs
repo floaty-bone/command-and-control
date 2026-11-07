@@ -6,7 +6,7 @@
 //! cargo run -p c2-route --example reach_time -- archive/wx
 //! ```
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
@@ -24,20 +24,20 @@ type Key = (i64, i64, i64, i64);
 struct Held {
     tiles: Tiles,
     model: String,
-    kept: RefCell<HashMap<Key, Option<[f64; 8]>>>,
-    asked: RefCell<(u64, u64)>,
+    kept: Mutex<HashMap<Key, Option<[f64; 8]>>>,
+    asked: Mutex<(u64, u64)>,
 }
 
 impl Held {
     fn sample(&self, lat: f64, lon: f64, alt: f64, t: i64) -> Option<[f64; 8]> {
         let key = ((lat * 20.0).round() as i64, (lon * 20.0).round() as i64, (alt / 100.0).round() as i64, t / 900_000);
-        self.asked.borrow_mut().0 += 1;
-        if let Some(v) = self.kept.borrow().get(&key) {
+        self.asked.lock().unwrap().0 += 1;
+        if let Some(v) = self.kept.lock().unwrap().get(&key) {
             return *v;
         }
-        self.asked.borrow_mut().1 += 1;
+        self.asked.lock().unwrap().1 += 1;
         let v = self.tiles.fields(&self.model, &HELD, lat, lon, alt, t);
-        self.kept.borrow_mut().insert(key, v);
+        self.kept.lock().unwrap().insert(key, v);
         v
     }
 }
@@ -86,7 +86,7 @@ fn main() {
         }
     }
     println!("{} GFS tiles", tiles.len());
-    let held = Held { tiles, model: "GFS".into(), kept: RefCell::new(HashMap::new()), asked: RefCell::new((0, 0)) };
+    let held = Held { tiles, model: "GFS".into(), kept: Mutex::new(HashMap::new()), asked: Mutex::new((0, 0)) };
     let model = Model::builtin("delta-vtol").expect("the delta wing");
     let start = model.at_share(0.85, 0);
     let at = LatLon::new(31.0536, -7.9018);
@@ -125,7 +125,7 @@ fn main() {
     }
     let began = Instant::now();
     let lap = |what: &str, t: &mut Instant| {
-        let a = held.asked.borrow();
+        let a = held.asked.lock().unwrap();
         println!("{what:>10}: {:>8.0} ms  (samples asked {}, worked out {})", t.elapsed().as_secs_f64() * 1000.0, a.0, a.1);
         *t = Instant::now();
     };

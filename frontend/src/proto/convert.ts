@@ -44,7 +44,7 @@ import {
   type Route as PbRoute,
 } from '../gen/c2/v1alpha/task_pb'
 import type { RouteSettings as PbRouteSettings } from '../gen/c2/v1alpha/api_pb'
-import type { FlightRoute, OrderCheck, Plan, RouteSetting, RouteTable, SavedPreset } from '../data/route'
+import type { FlightCost, FlightOption, FlightPoint, FlightRoute, OrderCheck, Plan, RouteSetting, RouteTable, SavedPreset } from '../data/route'
 import type { Alert, AlertLevel } from '../data/alerts'
 import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
@@ -1157,27 +1157,71 @@ export function planFromProto(p: PbPlanRequest): Plan {
   return { preset: p.preset || 'auto', settings: { ...p.settings }, choices: { ...p.choices } }
 }
 
+const pointToProto = (x: FlightPoint) => ({
+  at: { latDeg: x.lat, lonDeg: x.lon, altM: x.altM, timeMs: BigInt(x.timeMs) },
+  airspeedMps: x.airspeedMps,
+  why: x.why,
+  fuelLeft: x.fuelLeft ?? 0,
+  minSafeAltM: x.minSafeAltM ?? 0,
+  exposed: x.exposed ?? false,
+})
+
+const pointFromProto = (x: PbRoute['points'][number]): FlightPoint => {
+  const p: FlightPoint = {
+    lat: x.at?.latDeg ?? 0,
+    lon: x.at?.lonDeg ?? 0,
+    altM: x.at?.altM ?? 0,
+    timeMs: Number(x.at?.timeMs ?? 0n),
+    airspeedMps: x.airspeedMps,
+    why: x.why,
+  }
+  if (x.fuelLeft) p.fuelLeft = x.fuelLeft
+  if (x.minSafeAltM) p.minSafeAltM = x.minSafeAltM
+  if (x.exposed) p.exposed = true
+  return p
+}
+
+const costToProto = (c: FlightCost) => ({ total: c.total, terms: { ...c.terms }, timeS: c.timeS, fuelUsed: c.fuelUsed, reserveAtB: c.reserveAtB, exposedS: c.exposedS })
+
+const costFromProto = (c: NonNullable<PbRoute['cost']>): FlightCost => ({
+  total: c.total,
+  terms: { ...c.terms },
+  timeS: c.timeS,
+  fuelUsed: c.fuelUsed,
+  reserveAtB: c.reserveAtB,
+  exposedS: c.exposedS,
+})
+
 export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSchema> {
   return {
     preset: f.preset,
     modelSource: f.modelSource,
-    points: f.points.map((x) => ({ at: { latDeg: x.lat, lonDeg: x.lon, altM: x.altM, timeMs: BigInt(x.timeMs) }, airspeedMps: x.airspeedMps, why: x.why })),
+    points: f.points.map(pointToProto),
+    cost: f.cost ? costToProto(f.cost) : undefined,
+    options: (f.options ?? []).map((o) => ({ label: o.label, settings: { ...o.settings }, cost: o.cost ? costToProto(o.cost) : undefined, points: o.points.map(pointToProto), note: o.note ?? '' })),
+    note: f.note ?? '',
+    forecastRun: f.forecastRun ?? '',
+    plannedAt: f.plannedAt !== undefined ? toTime(f.plannedAt) : undefined,
+    settingsUsed: { ...(f.settingsUsed ?? {}) },
   }
 }
 
 export function flightFromProto(r: PbRoute): FlightRoute {
-  return {
-    preset: r.preset,
-    modelSource: r.modelSource,
-    points: r.points.map((x) => ({
-      lat: x.at?.latDeg ?? 0,
-      lon: x.at?.lonDeg ?? 0,
-      altM: x.at?.altM ?? 0,
-      timeMs: Number(x.at?.timeMs ?? 0n),
-      airspeedMps: x.airspeedMps,
-      why: x.why,
-    })),
+  const f: FlightRoute = { preset: r.preset, modelSource: r.modelSource, points: r.points.map(pointFromProto) }
+  if (r.cost) f.cost = costFromProto(r.cost)
+  if (r.options.length) {
+    f.options = r.options.map((o) => {
+      const out: FlightOption = { label: o.label, settings: { ...o.settings }, points: o.points.map(pointFromProto) }
+      if (o.cost) out.cost = costFromProto(o.cost)
+      if (o.note) out.note = o.note
+      return out
+    })
   }
+  if (r.note) f.note = r.note
+  if (r.forecastRun) f.forecastRun = r.forecastRun
+  if (r.plannedAt) f.plannedAt = fromTime(r.plannedAt)
+  if (Object.keys(r.settingsUsed).length) f.settingsUsed = { ...r.settingsUsed }
+  return f
 }
 
 export function routeTableFromProto(t: PbRouteSettings): RouteTable {

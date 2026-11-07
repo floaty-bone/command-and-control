@@ -17,6 +17,10 @@
 //!
 //! Step 4.1 brings the `search`: a time-dependent multi-label A* over the mesh and its levels, through the wind.
 //!
+//! Step 4.2 brings Range and Fastest (`search::options`): the route described point by point with why, the same
+//! corridor at other cost indices, the direct line at its best altitude, and an arrival time met by the cost index
+//! and then a hold.
+//!
 //! Plain data with no wire types, so every rule is a unit test; the node maps its protobuf messages onto these.
 
 pub mod check;

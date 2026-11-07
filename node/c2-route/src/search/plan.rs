@@ -76,61 +76,96 @@ pub fn window(e: &Effective, m: &Model, depart_ms: i64) -> Window {
     Window { from_ms: depart_ms, to_ms: depart_ms + (minutes * 60_000.0) as i64 }
 }
 
+/// A corridor built for a plan: its compile, mesh and air, which every search across it shares.
+pub struct Corridor {
+    pub width_m: f64,
+    pub c: Constraints,
+    pub mesh: Mesh,
+    pub air: AirGrid,
+}
+
+impl Corridor {
+    /// Builds one, `width` metres wide: with the time each part took (compile, mesh, air), or the mesh's refusal.
+    pub fn build(r: &Request, width: f64) -> Result<(Corridor, [f64; 3]), String> {
+        let frame = Frame::new(r.a, r.b);
+        let params = Params::from_settings(r.settings, &vehicle(r.model));
+        let win = window(r.settings, r.model, r.depart_ms);
+        let t = Instant::now();
+        let c = Constraints::compile(frame.clone(), width, params, win, r.inputs);
+        let compile_ms = ms(t);
+        let t = Instant::now();
+        let mesh = Mesh::build(frame.clone(), &Spec::from_settings(r.settings, width), &c.outlines())?;
+        let mesh_ms = ms(t);
+        let t = Instant::now();
+        let air = AirGrid::build(&frame, c.area, r.winds, c.params.ceiling, c.params.band_step, win);
+        Ok((Corridor { width_m: width, c, mesh, air }, [compile_ms, mesh_ms, ms(t)]))
+    }
+
+    /// A search across it with these settings: its heuristic built for them (ms), the heuristic's least fuel a
+    /// metre, and what it found.
+    pub fn search(&self, r: &Request, settings: &Settings) -> (f64, f64, Outcome) {
+        let t = Instant::now();
+        let h = Heuristic::build(&self.mesh, &self.c, r.model, r.tables, &self.air, &r.start, settings);
+        let heuristic_ms = ms(t);
+        let mut s = settings.clone();
+        s.budget_ms = (s.budget_ms - heuristic_ms).max(0.0);
+        (heuristic_ms, h.fuel_per_m, search(&self.mesh, &self.c, &self.air, &h, &problem(r), &s))
+    }
+}
+
+fn problem<'a>(r: &Request<'a>) -> Problem<'a> {
+    Problem { model: r.model, tables: r.tables, start: r.start, alt_m: r.alt_m, depart_ms: r.depart_ms }
+}
+
 pub fn plan(r: &Request) -> Plan {
+    plan_with(r, &Settings::from_settings(r.settings, r.model)).0
+}
+
+/// A plan with these search settings, and the corridor its answer came from.
+pub fn plan_with(r: &Request, settings: &Settings) -> (Plan, Option<Corridor>) {
     let began = Instant::now();
     let frame = Frame::new(r.a, r.b);
-    let params = Params::from_settings(r.settings, &vehicle(r.model));
-    let mut settings = Settings::from_settings(r.settings, r.model);
     let budget = settings.budget_ms;
-    let win = window(r.settings, r.model, r.depart_ms);
     let widths = match mesh::corridor_width(r.settings) {
         Some(w) => vec![w],
         None => mesh::auto_widths(frame.length),
     };
-    let problem = Problem { model: r.model, tables: r.tables, start: r.start, alt_m: r.alt_m, depart_ms: r.depart_ms };
     let mut out = Plan { tries: Vec::new(), refused: None };
+    let mut last = None;
     for width in widths {
-        let t = Instant::now();
-        let c = Constraints::compile(frame.clone(), width, params.clone(), win, r.inputs);
-        let compile_ms = ms(t);
-        let t = Instant::now();
-        let mesh = match Mesh::build(frame.clone(), &Spec::from_settings(r.settings, width), &c.outlines()) {
-            Ok(m) => m,
+        let (k, [compile_ms, mesh_ms, air_ms]) = match Corridor::build(r, width) {
+            Ok(k) => k,
             Err(e) => {
                 out.refused = Some(e);
                 break;
             }
         };
-        let mesh_ms = ms(t);
-        let t = Instant::now();
-        let air = AirGrid::build(&frame, c.area, r.winds, c.params.ceiling, c.params.band_step, win);
-        let air_ms = ms(t);
-        let t = Instant::now();
-        let h = Heuristic::build(&mesh, &c, r.model, r.tables, &air, &r.start, &settings);
-        let heuristic_ms = ms(t);
-        settings.budget_ms = (budget - ms(began)).max(0.0);
-        let outcome = search(&mesh, &c, &air, &h, &problem, &settings);
+        let s = Settings { budget_ms: (budget - ms(began)).max(0.0), ..settings.clone() };
+        let (heuristic_ms, fuel_per_m, outcome) = k.search(r, &s);
         let done = outcome.found.is_some() || outcome.stats.budget_hit;
+        // Wider than the fuel could reach across and back: no wider corridor can hold a route.
+        let reach = if fuel_per_m > 0.0 {
+            (r.model.left(&r.start) - settings.reserve).max(0.0) / fuel_per_m
+        } else {
+            f64::INFINITY
+        };
         out.tries.push(Try {
             width_m: width,
-            nodes: mesh.len(),
-            joins: mesh.edges(),
-            levels: c.levels.len() + c.floor_level as usize,
+            nodes: k.mesh.len(),
+            joins: k.mesh.edges(),
+            levels: k.c.levels.len() + k.c.floor_level as usize,
             compile_ms,
             mesh_ms,
             air_ms,
             heuristic_ms,
             outcome,
         });
-        // Wider than the fuel could reach across and back: no wider corridor can hold a route.
-        let reach = if h.fuel_per_m > 0.0 {
-            (r.model.left(&r.start) - settings.reserve).max(0.0) / h.fuel_per_m
-        } else {
-            f64::INFINITY
-        };
-        if done || width / 2.0 > reach {
+        // B itself closed at every time: no corridor gets there.
+        let b_closed = k.c.closed_always(crate::geo::Sd::new(frame.length, 0.0)).is_some();
+        last = Some(k);
+        if done || width / 2.0 > reach || b_closed {
             break;
         }
     }
-    out
+    (out, last)
 }

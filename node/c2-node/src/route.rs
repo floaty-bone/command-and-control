@@ -1,7 +1,7 @@
 //! An order's plan and route on the wire (ROUTE_PLANNING_PLAN step 1.2): the protobuf side of `c2-route`'s settings.
-//! The node checks every order's plan against the table, holds the agent to its authority, picks Auto's preset, and
-//! until the search exists (Part 4) gives a Move to or Return to base the direct line at the asset's own altitude
-//! and cruise speed.
+//! The node checks every order's plan against the table, holds the agent to its authority and picks Auto's preset.
+//! The route itself is planned by `plans` (step 4.2); the direct line at the asset's own altitude and cruise speed is
+//! what an order keeps where its node can't plan one.
 
 use std::collections::HashMap;
 
@@ -161,8 +161,19 @@ pub fn auto_preset<'a>(
     range
 }
 
-/// The direct line from where the asset is to `to`, at its own altitude and cruise speed: the route until the search
-/// exists (Part 4).
+/// What an order's route is planned from (`State::route_basis`).
+pub struct Basis {
+    pub from: Position,
+    pub to: LatLon,
+    /// The built-in preset its plan stands on.
+    pub base: usize,
+    pub used: Effective,
+    pub start_ms: i64,
+    pub cruise_mps: f64,
+}
+
+/// The direct line from where the asset is to `to`, at its own altitude and cruise speed: the route where its node
+/// can't plan one.
 pub fn direct(
     preset: usize,
     from: &Position,
@@ -194,7 +205,7 @@ pub fn direct(
             point(from.lat_deg, from.lon_deg, now_ms, "From here"),
             point(to.lat_deg, to.lon_deg, arrive, "Direct, at its altitude and cruise"),
         ],
-        model_source: "None yet: the direct line at cruise".into(),
+        model_source: "Not planned: the direct line at cruise".into(),
         planned_at: Some(crate::tasks::timestamp(now_ms)),
         settings_used: table::numbers(used).into_iter().collect(),
         ..Default::default()

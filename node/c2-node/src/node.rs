@@ -1881,12 +1881,19 @@ impl Node {
         owner: &str,
         body: Request,
     ) -> Result<String, String> {
-        // A new order for an asset whose home this is: refused if its route meets a hard limit (ROUTE_PLANNING_PLAN
-        // step 3.4). Worked out before the lock is taken for the order, from what this node holds.
-        if let Request::CreateTask(c) = &body
-            && let Some(why) = crate::checks::refusal(self, c).await
-        {
-            return Err(why);
+        // A new order for an asset whose home this is: its route planned (ROUTE_PLANNING_PLAN step 4.2), and refused
+        // if no route can be found or the route meets a hard limit (step 3.4). Worked out before the lock is taken
+        // for the order, from what this node holds. A route a client sent is never taken.
+        let mut body = body;
+        if let Request::CreateTask(c) = &mut body {
+            c.route = match crate::plans::plan_order(self, c).await {
+                Some(Ok(r)) => Some(r),
+                Some(Err(why)) => return Err(why),
+                None => None,
+            };
+            if let Some(why) = crate::checks::refusal(self, c).await {
+                return Err(why);
+            }
         }
         let mut st = self.state.lock().await;
         let done = st.handle(role, owner, body)?;
@@ -2090,6 +2097,7 @@ impl Node {
                 complete_before: task.complete_before,
                 leave_out: Vec::new(),
                 plan: task.plan.clone(),
+                route: None,
             };
             let owner = owner_key(&self.node_id, &by.integration_name);
             match mesh
@@ -2577,7 +2585,8 @@ impl State {
                 if let Some(why) = route::invalid(&plan, &self.presets) {
                     return Err(why);
                 }
-                let routed = self.route_for(&c, &plan);
+                // Planned by this node before the order got here (`apply_here`), else the direct line.
+                let routed = c.route.clone().or_else(|| self.route_for(&c, &plan));
                 let spec = c.spec.ok_or("no order")?;
                 // Its flight controller has taken over: an order would only wait behind the contingency.
                 if self
@@ -2845,10 +2854,10 @@ impl State {
         done
     }
 
-    /// The route an order is planned along (ROUTE_PLANNING_PLAN step 1.2), with Auto's preset picked: for now the
-    /// direct line, at the asset's altitude and cruise, for an order that goes to one place. None for any other, or
-    /// for an asset that doesn't say where it is.
-    pub(crate) fn route_for(&self, c: &CreateTask, plan: &crate::pb::PlanRequest) -> Option<crate::pb::Route> {
+    /// What an order's route is planned from (ROUTE_PLANNING_PLAN step 1.2): where its asset is, where it goes, the
+    /// built-in preset its plan stands on (Auto's picked) and every setting's value, and when it starts. None for an
+    /// order that doesn't go to one place, or an asset that doesn't say where it is.
+    pub(crate) fn route_basis(&self, c: &CreateTask, plan: &crate::pb::PlanRequest) -> Option<route::Basis> {
         use crate::pb::task_spec::Spec;
         let asset = self.store.get(&c.assignee_id)?;
         let from = asset.location.as_ref()?.position.clone()?;
@@ -2895,8 +2904,15 @@ impl State {
         );
         let used = route::effective(plan, &self.presets, auto);
         let base = c2_route::settings::preset_index(&plan.preset).unwrap_or(auto);
-        let start = c.start_time.as_ref().map_or(0, tasks::ms).max(Node::now_ms());
-        Some(route::direct(base, &from, &to, catalog.cruise_mps, &used, start))
+        let start_ms = c.start_time.as_ref().map_or(0, tasks::ms).max(Node::now_ms());
+        Some(route::Basis { from, to, base, used, start_ms, cruise_mps: catalog.cruise_mps })
+    }
+
+    /// The direct line for an order, at the asset's altitude and cruise: its route where the asset's node can't plan
+    /// one (no performance model, an order from before planning).
+    pub(crate) fn route_for(&self, c: &CreateTask, plan: &crate::pb::PlanRequest) -> Option<crate::pb::Route> {
+        let b = self.route_basis(c, plan)?;
+        Some(route::direct(b.base, &b.from, &b.to, b.cruise_mps, &b.used, b.start_ms))
     }
 
     /// What an order is aimed at, as this node holds it: its track or zone, if it names one.

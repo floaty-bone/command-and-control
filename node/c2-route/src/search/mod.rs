@@ -36,12 +36,14 @@
 
 mod air;
 mod heuristic;
+mod options;
 mod plan;
 mod profile;
 
 pub use air::AirGrid;
 pub use heuristic::Heuristic;
-pub use plan::{plan, vehicle, window, Plan, Request, Try};
+pub use options::{describe, fmt_ci, options, Costs, Described, Options, Point};
+pub use plan::{plan, plan_with, vehicle, window, Corridor, Plan, Request, Try};
 pub use profile::waypoints;
 
 use std::cmp::Ordering;
@@ -111,7 +113,7 @@ impl Tolerance {
 /// The settings the search reads, the vehicle's figures in place of `none`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
-    /// kg (or Wh) a minute.
+    /// kg (or Wh) a minute: the setting times the model's `ci_unit`.
     pub cost_index: f64,
     pub level_change_cost: f64,
     /// A 90° turn.
@@ -154,7 +156,8 @@ impl Settings {
         let n = |k: &str, d: f64| num(e, k).unwrap_or(d);
         let l = &m.limits;
         Settings {
-            cost_index: n("cost_index", 0.05),
+            // Set in minutes of cruise burn, priced in the model's unit.
+            cost_index: n("cost_index", 0.05) * tables::ci_unit(m),
             level_change_cost: n("level_change_cost", 0.2),
             turn_cost: n("turn_cost", 0.02),
             exposure_mode: match text(e, "exposure_mode") {
@@ -170,7 +173,7 @@ impl Settings {
             climb_mps: num(e, "max_climb_rate").map_or(l.climb_mps, |v| v.min(l.climb_mps)),
             descent_mps: num(e, "max_descent_rate").map_or(l.descent_mps, |v| v.min(l.descent_mps)),
             inflation: n("heuristic_inflation", 1.2).max(1.0),
-            budget_ms: n("budget", 2000.0),
+            budget_ms: n("budget", 8000.0),
             time_in_state: match text(e, "time_in_state") {
                 Some("off") => TimeInState::Off,
                 Some("on") => TimeInState::On,
@@ -193,6 +196,10 @@ pub struct Change {
     pub time_s: f64,
     pub distance_m: f64,
     pub flown_s: f64,
+    /// What cruising the ground it covers would take, fuel (or energy) and seconds: what `used` and `time_s` are
+    /// over. Where the ground isn't there (a change at A flown on the spot) it is added back.
+    pub cruise_used: f64,
+    pub cruise_s: f64,
 }
 
 impl Change {
@@ -229,6 +236,8 @@ fn piece(m: &Model, t: &Tables, s: &State, lo: f64, hi: f64, up: bool, ci: f64, 
         time_s: seg.time_s - seg.distance_m / v,
         distance_m: seg.distance_m,
         flown_s: seg.time_s,
+        cruise_used: seg.distance_m / sr,
+        cruise_s: seg.distance_m / v,
     })
 }
 
@@ -260,6 +269,8 @@ pub fn level_change(m: &Model, t: &Tables, s: &State, from: f64, to: f64, set: &
         out.time_s += p.time_s;
         out.distance_m += p.distance_m;
         out.flown_s += p.flown_s;
+        out.cruise_used += p.cruise_used;
+        out.cruise_s += p.cruise_s;
     }
     Some(out)
 }
@@ -425,9 +436,11 @@ impl PartialOrd for Open {
     }
 }
 
-/// Whether `a` is no worse than `b` on every count, within the tolerance.
+/// Whether `a` is no worse than `b` on every count, within the tolerance; in cost, no worse at all. A label within
+/// the tolerance of a cheaper one but costlier must never drop it: label after label, across a thousand points,
+/// those small losses add up (a long flight's step climbs were lost that way).
 fn dominates(a: &Label, b: &Label, tol: &Tolerance, time: bool) -> bool {
-    a.cost <= b.cost + tol.cost
+    a.cost <= b.cost
         && a.left >= b.left - tol.left
         && a.exposed as f64 <= b.exposed as f64 + tol.seconds
         && a.visible as f64 <= b.visible as f64 + tol.seconds
@@ -587,8 +600,9 @@ impl Search<'_> {
 
     /// Whether the ramp of a level change to `alt` made where label `from` is, `d_new` metres long, clears every hard
     /// limit: flown ending there over the way the label came, together with the changes made there just before it.
-    /// Err(None) where it would reach back into an earlier change's ramp.
-    fn ramp_clear(&self, from: u32, alt: f64, d_new: f64) -> Result<(), Option<Block>> {
+    /// Err(None) where it would reach back into an earlier change's ramp. Ok with the metres of it that reach back
+    /// past A, flown there on the spot.
+    fn ramp_clear(&self, from: u32, alt: f64, d_new: f64) -> Result<f64, Option<Block>> {
         let mut i = from;
         let mut total = d_new;
         while self.labels[i as usize].kind == CHANGE {
@@ -597,7 +611,7 @@ impl Search<'_> {
         }
         let alt0 = self.labels[i as usize].alt;
         if total < 1.0 || (alt - alt0).abs() < 1.0 {
-            return Ok(());
+            return Ok(0.0);
         }
         let up = alt > alt0;
         let grade = (alt - alt0) / total;
@@ -612,7 +626,7 @@ impl Search<'_> {
             let lj = &self.labels[j as usize];
             match lj.kind {
                 // It reaches A: the rest is climbed there on the spot.
-                BEGIN => return Ok(()),
+                BEGIN => return Ok(total - back),
                 CHANGE => return Err(None),
                 _ => {}
             }
@@ -643,7 +657,7 @@ impl Search<'_> {
             back += len;
             j = lj.prev;
         }
-        Ok(())
+        Ok(0.0)
     }
 
     /// A level change where the label is, to level `k`.
@@ -654,14 +668,21 @@ impl Search<'_> {
         }
         self.stats.priced += 1;
         let m = self.p.model;
-        let Some(x) = level_change(m, self.p.tables, &l.state, l.alt, alt, self.s) else { return };
+        let Some(mut x) = level_change(m, self.p.tables, &l.state, l.alt, alt, self.s) else { return };
         let at = self.mesh.nodes[l.node as usize].at;
         if let Some(b) = self.c.at(at, alt, l.t).blocked {
             self.block(b);
             return;
         }
         match self.ramp_clear(from, alt, x.distance_m) {
-            Ok(()) => {}
+            Ok(short) => {
+                // What reaches back past A is flown there on the spot: no cruise saved over ground it doesn't have.
+                if short > 0.0 && x.distance_m > 0.0 {
+                    let f = (short / x.distance_m).min(1.0);
+                    x.used += f * x.cruise_used;
+                    x.time_s += f * x.cruise_s;
+                }
+            }
             Err(Some(b)) => {
                 self.block(b);
                 return;
