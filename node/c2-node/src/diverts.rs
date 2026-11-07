@@ -195,6 +195,13 @@ fn worker() -> &'static tokio::sync::Mutex<HashMap<String, (i64, Reach)>> {
 }
 
 pub async fn reach(node: &Node, q: &ReachQuery) -> Result<Reach, String> {
+    if q.outline_only {
+        let a = {
+            let st = node.state.lock().await;
+            ask(&st, q)?
+        };
+        return outlines(node, a, Node::now_ms()).await;
+    }
     let mut kept = worker().lock().await;
     let now = Node::now_ms();
     let a = {
@@ -221,8 +228,17 @@ pub async fn reach(node: &Node, q: &ReachQuery) -> Result<Reach, String> {
     Ok(r)
 }
 
-async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
-    let began = std::time::Instant::now();
+/// What it has to spend: its full load, the reserves kept, how far round it the sites are looked for and how long
+/// the forecast is read for.
+struct Budget {
+    full: f64,
+    reserve_b: f64,
+    reserve_div: f64,
+    radius: f64,
+    to_ms: i64,
+}
+
+fn budget(a: &Ask, now: i64) -> Budget {
     let full = a.model.left(&a.model.full(a.start.stores));
     let reserve_b = num(&a.settings, "reserve_at_b", 15.0) / 100.0;
     let reserve_div = num(&a.settings, "reserve_at_divert", 5.0) / 100.0;
@@ -232,6 +248,56 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
     let per_unit = perf::specific_range(&a.model, &a.start, &air::at(a.alt, None), speed, 0.0).unwrap_or(0.0);
     let radius = (spare * per_unit * 1.2).clamp(LEAST_M, reach::MAX_DISC_M);
     let to_ms = now + ((spare * per_unit / speed).min(12.0 * 3600.0) * 1000.0) as i64 + 1_800_000;
+    Budget { full, reserve_b, reserve_div, radius, to_ms }
+}
+
+fn note(a: &Ask) -> String {
+    if a.alt > a.model.limits.ceiling_m + 0.5 {
+        format!("Planned {} m is above its {} m ceiling", grouped(a.alt), grouped(a.model.limits.ceiling_m))
+    } else {
+        String::new()
+    }
+}
+
+/// The outline out and home again, and one way, flown through the forecast.
+fn rings(flyer: &Flyer, a: &Ask, now: i64, reserve: f64) -> (Option<Line>, Option<Line>, bool) {
+    let line = |r: &reach::Ring| r.far_m.iter().any(|&f| f > 0.0).then(|| Line { points: r.points.iter().copied().map(ll).collect() });
+    let ring = reach::ring(flyer, a.at, a.home, &a.start, now, reserve, RAYS);
+    // One way, for what the wind does to it: out and home again is nearly round in any steady wind.
+    let one_way = a.home.is_some().then(|| reach::ring(flyer, a.at, None, &a.start, now, reserve, RAYS));
+    (line(&ring), one_way.as_ref().and_then(line), ring.returns)
+}
+
+/// The outlines alone: the forecast read and the rays flown, no terrain, sites or mesh. Tens of milliseconds, so not
+/// queued behind the full reach.
+async fn outlines(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
+    let b = budget(&a, now);
+    let weather = held_weather(node, Disc { lat: a.at.lat, lon: a.at.lon, r_m: b.radius }, now, b.to_ms).await;
+    tokio::task::spawn_blocking(move || {
+        let winds: &dyn Winds = if weather.is_empty() { &Calm } else { &weather };
+        let flyer = Flyer::new(&a.model, winds, Speed::BestRange, a.alt);
+        let (outline, one_way, returns) = rings(&flyer, &a, now, b.reserve_b * b.full);
+        Reach {
+            outline,
+            one_way,
+            returns,
+            alt_m: a.alt,
+            unit: a.model.unit().id().into(),
+            wind_held: !weather.is_empty(),
+            reserve_at_b: b.reserve_b * 100.0,
+            reserve_at_divert: b.reserve_div * 100.0,
+            radius_m: b.radius,
+            note: note(&a),
+            ..Default::default()
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
+    let began = std::time::Instant::now();
+    let Budget { full, reserve_b, reserve_div, radius, to_ms } = budget(&a, now);
     let disc = Disc { lat: a.at.lat, lon: a.at.lon, r_m: radius };
     let misses = || crate::onboard::TILE_MISSES.load(std::sync::atomic::Ordering::Relaxed);
     let m0 = misses();
@@ -282,9 +348,7 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
         let lap = std::time::Instant::now();
         let flyer = Flyer::new(&a.model, winds, Speed::BestRange, a.alt);
         let field = reach::field(&mesh, &c, &flyer, &a.start, mesh.a, Way::Out, now, a.model.left(&a.start));
-        let ring = reach::ring(&flyer, a.at, a.home, &a.start, now, reserve_b * full, RAYS);
-        // One way, for what the wind does to it: out and home again is nearly round in any steady wind.
-        let one_way = a.home.is_some().then(|| reach::ring(&flyer, a.at, None, &a.start, now, reserve_b * full, RAYS));
+        let (outline, one_way, returns) = rings(&flyer, &a, now, reserve_b * full);
         let scene = Scene {
             mesh: &mesh,
             constraints: &c,
@@ -313,11 +377,9 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
         );
         let terrain_held = c.at(c.frame.to_sd(a.at), a.alt, now).terrain_held;
         Ok::<Reach, String>(Reach {
-            outline: (ring.far_m.iter().any(|&r| r > 0.0)).then(|| Line { points: ring.points.iter().copied().map(ll).collect() }),
-            one_way: one_way
-                .filter(|o| o.far_m.iter().any(|&r| r > 0.0))
-                .map(|o| Line { points: o.points.iter().copied().map(ll).collect() }),
-            returns: ring.returns,
+            outline,
+            one_way,
+            returns,
             alt_m: a.alt,
             unit: a.model.unit().id().into(),
             diverts: table
@@ -342,11 +404,7 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
             reserve_at_b: reserve_b * 100.0,
             reserve_at_divert: reserve_div * 100.0,
             radius_m: radius,
-            note: if a.alt > a.model.limits.ceiling_m + 0.5 {
-                format!("Planned {} m is above its {} m ceiling", grouped(a.alt), grouped(a.model.limits.ceiling_m))
-            } else {
-                String::new()
-            },
+            note: note(&a),
         })
     })
     .await

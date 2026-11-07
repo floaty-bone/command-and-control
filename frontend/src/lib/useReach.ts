@@ -15,17 +15,22 @@ export interface ReachFor {
   left: number
 }
 
+interface Answer {
+  id: string
+  r: Reach
+  /** When it was asked, for the newer outline of the two kinds of answer. */
+  at: number
+}
+
 /**
- * The selected asset's reach through the wind and its divert table, from its node (ROUTE_PLANNING_PLAN step 3.3).
- * Asked again when it moves about a kilometre, climbs 25 m, uses 1% or every 30 s; the last answer stands while the
- * next is asked for the same asset. Null until the node answers.
+ * One kind of reach for the selected asset, asked again when it moves about a kilometre, climbs 25 m, uses 1% or
+ * every 30 s; the last answer stands while the next is asked for the same asset.
  *
- * One ask at a time: a reach can take the node seconds, and a flying asset moves a kilometre in less, so asks made
- * while one is out wait for it and go as one, for where the asset is then. Otherwise they pile up on the node, which
- * works out one reach at a time, and every answer comes late.
+ * One ask at a time: asks made while one is out wait for it and go as one, for where the asset is then. Otherwise a
+ * flying asset's asks pile up on the node faster than it answers them, and every answer comes late.
  */
-export function useReach(client: NodeClient | null, of: ReachFor | null, offline: boolean): Reach | null {
-  const [reach, setReach] = useState<{ id: string; r: Reach } | null>(null)
+function useAsk(client: NodeClient | null, of: ReachFor | null, offline: boolean, outlineOnly: boolean): Answer | null {
+  const [answer, setAnswer] = useState<Answer | null>(null)
   const [tick, setTick] = useState(0)
   const out = useRef(false)
   const again = useRef(false)
@@ -39,10 +44,11 @@ export function useReach(client: NodeClient | null, of: ReachFor | null, offline
     }
     out.current = true
     const id = of.assetId
+    const at = Date.now()
     client
-      .query({ body: { case: 'reach', value: { assetId: id, altM } } })
-      .then((r) => setReach(r.reach ? { id, r: r.reach } : null))
-      .catch(() => setReach(null))
+      .query({ body: { case: 'reach', value: { assetId: id, altM, outlineOnly } } })
+      .then((r) => setAnswer(r.reach ? { id, r: r.reach, at } : null))
+      .catch(() => setAnswer(null))
       .finally(() => {
         out.current = false
         if (again.current) {
@@ -54,5 +60,18 @@ export function useReach(client: NodeClient | null, of: ReachFor | null, offline
     return () => clearTimeout(timer)
     // `key` holds everything the question depends on.
   }, [client, key, offline, tick])
-  return reach && reach.id === of?.assetId ? reach.r : null
+  return answer && answer.id === of?.assetId ? answer : null
+}
+
+/**
+ * The selected asset's reach through the wind and its divert table, from its node (ROUTE_PLANNING_PLAN step 3.3).
+ * Asked two ways at once: its outlines alone, which the node answers at once, and the full reach with every landing
+ * site judged, which can take it seconds. `shape` is for the map, its outlines the newer of the two; `full` is for
+ * the inspector's Diverts, null until the full reach answers. Each null until the node answers.
+ */
+export function useReach(client: NodeClient | null, of: ReachFor | null, offline: boolean): { shape: Reach | null; full: Reach | null } {
+  const quick = useAsk(client, of, offline, true)
+  const full = useAsk(client, of, offline, false)
+  const shape = !quick || (full && full.at >= quick.at) ? (full?.r ?? null) : quick.r
+  return { shape, full: full?.r ?? null }
 }

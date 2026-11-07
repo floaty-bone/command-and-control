@@ -1844,6 +1844,14 @@ export declare type ReachQuery = Message<"c2.v1alpha.ReachQuery"> & {
    * @generated from field: double alt_m = 2;
    */
   altM: number;
+
+  /**
+   * Only its outlines, through the forecast, with no divert table: answered at once, beside the full reach (which
+   * judges every landing site round anything hard in the way, and can take seconds).
+   *
+   * @generated from field: bool outline_only = 3;
+   */
+  outlineOnly: boolean;
 };
 
 /**

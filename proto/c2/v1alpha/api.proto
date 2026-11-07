@@ -580,6 +580,9 @@ message ReachQuery {
   string asset_id = 1;
   // The height it plans to fly at, metres above mean sea level; 0 for where it is.
   double alt_m = 2;
+  // Only its outlines, through the forecast, with no divert table: answered at once, beside the full reach (which
+  // judges every landing site round anything hard in the way, and can take seconds).
+  bool outline_only = 3;
 }
 
 // An asset's reach through the wind at its planned height, and its divert table: every landing site near enough to

@@ -981,7 +981,7 @@ export default function App() {
   const performance = usePerformance(client, selected?.id ?? null, nodeOffline)
   // Its reach through the wind and its divert table (ROUTE_PLANNING_PLAN step 3.3), at the height it plans to fly.
   const reachOn = selected && selected.kind === 'air' && !selected.source ? selected : null
-  const reach = useReach(
+  const { shape: reachShape, full: reach } = useReach(
     client,
     reachOn ? { assetId: reachOn.id, altM: plannedAltM(reachOn, tasks), lat: reachOn.lat, lon: reachOn.lon, left: reachOn.battery } : null,
     nodeOffline,
@@ -990,11 +990,11 @@ export default function App() {
   const mapReach = useMemo(
     // Answered with no outline (it can't get home from here): nothing is drawn, not the still-air ellipse.
     () => {
-      if (!reach || !reachId) return null
+      if (!reachShape || !reachId) return null
       const line = (l?: { points: { latDeg: number; lonDeg: number }[] }) => (l?.points ?? []).map((p) => ({ lat: p.latDeg, lon: p.lonDeg }))
-      return { assetId: reachId, returns: reach.returns, points: line(reach.outline), oneWay: line(reach.oneWay) }
+      return { assetId: reachId, returns: reachShape.returns, points: line(reachShape.outline), oneWay: line(reachShape.oneWay) }
     },
-    [reach, reachId],
+    [reachShape, reachId],
   )
   // An operator's Accept or Keep on a refit that moves a figure by more than 30% (ROUTE_PLANNING_PLAN step 2.3): an
   // override on the asset's fit, which its home node acts on.

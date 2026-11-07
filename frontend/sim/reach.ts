@@ -69,6 +69,16 @@ async function main() {
     const far = (pts: typeof one) => Math.max(...pts.map((p) => Math.hypot(p.latDeg - from.lat, (p.lonDeg - from.lon) * Math.cos((from.lat * Math.PI) / 180)) * 111_195))
     if (one.length !== 73 || !(far(one) > far(ring) * 1.5)) throw new Error(`one way: ${one.length} points, ${km(far(one))} against ${km(far(ring))}`)
     pass(`and one way: furthest ${km(far(one))}, out and back ${km(far(ring))}`)
+    // Its outlines alone come at once, the same, with no divert table: asked at another height so nothing is kept.
+    const t1 = performance.now()
+    const quick = (await ops.query({ body: { case: 'reach', value: { assetId: idOf('ALPHA-1'), altM: 5000, outlineOnly: true } } })).reach!
+    const quickMs = performance.now() - t1
+    const full = await ask('ALPHA-1').then(() => ops.query({ body: { case: 'reach', value: { assetId: idOf('ALPHA-1'), altM: 5000 } } })).then((r) => r.reach!)
+    const same = (a?: typeof quick.outline, b?: typeof quick.outline) => JSON.stringify(a?.points) === JSON.stringify(b?.points)
+    if (quick.diverts.length || !same(quick.outline, full.outline) || !same(quick.oneWay, full.oneWay) || quickMs > 2000) {
+      throw new Error(`outlines only: ${Math.round(quickMs)} ms, ${quick.diverts.length} diverts, same ${same(quick.outline, full.outline)} ${same(quick.oneWay, full.oneWay)}`)
+    }
+    pass(`its outlines alone: the same as the full reach's, no diverts, ${Math.round(quickMs)} ms`)
 
     const best = alpha.diverts[0]
     if (!best || best.why) throw new Error(`no site passes: ${row(alpha).join('; ')}`)
