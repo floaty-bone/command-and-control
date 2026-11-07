@@ -3139,6 +3139,22 @@ impl State {
         events
     }
 
+    /// A new alert's id: its stem and the millisecond it is raised, moved on past any alert already holding it, so
+    /// one raised in the same millisecond as another was cleared is a new alert, not the old one overwritten.
+    fn fresh_alert_id(&self, stem: &str, now: i64) -> String {
+        let taken: std::collections::HashSet<String> = self
+            .alerts
+            .all()
+            .into_iter()
+            .filter(|a| a.alert_id.starts_with(stem))
+            .map(|a| a.alert_id)
+            .collect();
+        (now..)
+            .map(|t| format!("{stem}{t}"))
+            .find(|id| !taken.contains(id))
+            .expect("a free millisecond")
+    }
+
     /// A friend's reply on a track called hostile or suspicious (IDENTITY_PLAN step 3): one warning for as long as
     /// both stand, cleared when either changes. Judged where the track is published, as its rules are. A new
     /// mismatch after a cleared one is a new alert, so an old acknowledgement doesn't hide it.
@@ -3165,7 +3181,7 @@ impl State {
                     _ => "hostile",
                 };
                 Alert {
-                    alert_id: format!("{IFF_ALERT}{track_id}-{now}"),
+                    alert_id: self.fresh_alert_id(&format!("{IFF_ALERT}{track_id}-"), now),
                     level: crate::pb::AlertLevel::Warning as i32,
                     subject_id: track_id.to_string(),
                     subject_name: name,
@@ -3199,7 +3215,7 @@ impl State {
         });
         let alert = match (emergency, active, entity) {
             (Some(em), None, Some(e)) => Alert {
-                alert_id: format!("{EMERGENCY_ALERT}{id}-{now}"),
+                alert_id: self.fresh_alert_id(&format!("{EMERGENCY_ALERT}{id}-"), now),
                 level: crate::pb::AlertLevel::Warning as i32,
                 subject_id: id.to_string(),
                 subject_name: e
