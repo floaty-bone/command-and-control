@@ -1192,7 +1192,16 @@ uncertainty in the compile.
 *4.3b, the operator:* on the map an exposed stretch is drawn in the warning colour and a visible-only one dimmed; the
 options gain `exp` and `hid` columns when the order is Contested; the profile strip draws each threat's reach as a
 hairline block from the ground to its ceiling over the stretch inside it; a refused *No route avoids* order has
-**Fly exposed** in its inspector, for an operator.
+**Fly exposed** in its inspector, for an operator. **Done 2026-11-08**, with these differences: a refused order
+shows as the notice over the inspector (no order is kept for it), so **Fly exposed** sits on that notice and gives the
+same order, its plan's `exposure_mode` set to minimise. The options' exposure is one number (`179 s`, in the warning
+colour when not 0) and `hid` shows only while a line-of-sight threat is marked; the labels keep their width and the
+gaps narrow. On the map each stretch takes the state of the point it starts from: inside a reach in the warning
+colour (dashed when not selected), seen outside it in the route's colour at 40%. `sim:route` gained three checks
+(round SAM-1, refused with nothing clear, flown through minimised) and `KEEP=1`. Seen in headless Chrome on its mesh:
+the refusal, **Fly exposed**, the order flown through with the same 176 s, the stretch red over the ring, the reach
+in the strip, and the route check's "3 min inside SAM-1's reach". Known: on such an order the **Direct** option reads
+"Closed: No route within its fuel and reserve".
 *4.3c, stored routes:* after the route, the asset's node plans **Back** (B to home) and **Lost link** (B to the best
 divert by merit, left out when that is home) with the same settings, inside the order's time. On the wire
 `Route.stored = 11`, `repeated StoredRoute { string kind; string to; repeated RoutePoint points; RouteCost cost;

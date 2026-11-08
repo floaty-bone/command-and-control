@@ -9,6 +9,15 @@
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   column-gap: var(--s3);
 }
+/* In contested air one or two columns more: the labels keep their width, the gaps narrow. */
+.route-opts--contested {
+  grid-template-columns: minmax(max-content, 1fr) auto auto auto auto;
+  column-gap: var(--s2);
+}
+.route-opts--sight {
+  grid-template-columns: minmax(max-content, 1fr) auto auto auto auto auto;
+  column-gap: var(--s2);
+}
 .route-opt {
   display: contents;
   color: var(--text-tertiary);
@@ -27,7 +36,11 @@
 }
 .route-opt__num {
   text-align: right;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.route-opt__num--warn {
+  color: var(--warning);
 }
 .route-opt__note {
   grid-column: 2 / -1;
@@ -69,6 +82,13 @@
   fill: none;
   stroke: rgba(255, 255, 255, 0.3);
   stroke-dasharray: 3 2;
+}
+/* A threat's reach: a dashed hairline in the warning colour, apart from a keep-out's solid one. */
+.route-profile__threat {
+  fill: none;
+  stroke: rgba(255, 69, 58, 0.55);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
 }
 .route-profile__barb {
   fill: var(--text-tertiary);

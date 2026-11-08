@@ -42,7 +42,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { AUTO_PLAN, baseOf, type Plan, type RouteTable, type SavedPreset } from './data/route'
+import { AUTO_PLAN, baseOf, NO_AVOIDING_ROUTE, type Plan, type RouteTable, type SavedPreset } from './data/route'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity, epoch } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
@@ -117,9 +117,13 @@ export default function App() {
   const activityOf = useActivity(tasks, alerts)
   // Merged tracks shown as one: everything on screen works from this.
   const tracks = useMemo(() => fuse(sensed), [sensed])
+  const threatTracks = useMemo(() => tracks.filter((t) => t.threat && t.threatRangeM), [tracks])
   const suggestions = useMergeSuggestions(tracks, time)
   // The node's own refusal of a request (role, validation), until the next selection.
   const [notice, setNotice] = useState<string | null>(null)
+  // A refusal no route can fly clear of a threat's reach (ROUTE_PLANNING_PLAN step 4.3): the same order again with
+  // exposure minimised, for the operator to give from the notice. Shown only while that notice is.
+  const [exposedRetry, setExposedRetry] = useState<{ why: string; assetId: string; spec: TaskSpec; w: When; plan: Plan } | null>(null)
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
   // The point whose sounding is shown, if one is selected (WEATHER_PLAN.md step 6), and what was selected before it.
   const sounding = soundingAt(selectedId)
@@ -294,11 +298,11 @@ export default function App() {
   )
   const route = useMemo(() => ({ plan, table: routeTable, saved: presets, onChange: setPlan, onSave: savePreset }), [plan, routeTable, presets, savePreset])
   const send = useCallback(
-    (assetId: string, spec: TaskSpec, w: When = NOW) => {
+    (assetId: string, spec: TaskSpec, w: When = NOW, given: Plan = plan) => {
       showOrders()
       setPlan(AUTO_PLAN)
       if (!client) return
-      const body = { case: 'createTask' as const, value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w), plan: planToProto(plan) } }
+      const body = { case: 'createTask' as const, value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w), plan: planToProto(given) } }
       // Seen at once, until the node's own order replaces it; an order for later waits on its node, no plan yet.
       const key = `sending-${Date.now().toString(36)}-${assetId}`
       const later = !!body.value.startTime
@@ -316,7 +320,11 @@ export default function App() {
         })
         .catch((e: unknown) => {
           drop()
-          setNotice(e instanceof Error ? e.message : 'The order failed')
+          const why = e instanceof Error ? e.message : 'The order failed'
+          setNotice(why)
+          // Flying it exposed is a person's setting: the same order, exposure minimised.
+          const exposed: Plan = { ...given, choices: { ...given.choices, exposure_mode: 'minimise' } }
+          setExposedRetry(why.startsWith(NO_AVOIDING_ROUTE) ? { why, assetId, spec, w, plan: exposed } : null)
         })
     },
     [client, timing, showOrders, plan],
@@ -1289,7 +1297,23 @@ export default function App() {
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
-          {notice && <p className="app__notice">{notice}</p>}
+          {notice && (
+            <p className="app__notice">
+              {notice}
+              {exposedRetry?.why === notice && (
+                <button
+                  className="btn btn--quiet app__notice-action"
+                  title="Give the same order with exposure Minimise: the least exposed route"
+                  onClick={() => {
+                    setNotice(null)
+                    send(exposedRetry.assetId, exposedRetry.spec, exposedRetry.w, exposedRetry.plan)
+                  }}
+                >
+                  Fly exposed
+                </button>
+              )}
+            </p>
+          )}
           {selectedTask || selectedTeamOrder || orderGone ? (
             <OrderDetail
               task={selectedTask}
@@ -1298,6 +1322,7 @@ export default function App() {
               assets={assets}
               teams={teams}
               zones={zones}
+              threats={threatTracks}
               client={client}
               ruleZone={(ruleId) => zones.find((z) => z.id === rules.find((r) => r.id === ruleId)?.zoneId)?.name}
               time={time}

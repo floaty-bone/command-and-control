@@ -268,14 +268,14 @@ console.log(`All ${statuses.length} task statuses round-trip`)
     preset: 'contested',
     modelSource: 'None yet: the direct line at cruise',
     points: [
-      { lat: 31.05, lon: -7.9, altM: 5800, timeMs: 1_793_000_000_000, airspeedMps: 56.6, why: 'From here', fuelLeft: 30 },
+      { lat: 31.05, lon: -7.9, altM: 5800, timeMs: 1_793_000_000_000, airspeedMps: 56.6, why: 'From here', fuelLeft: 30, visible: true },
       { lat: 31.055, lon: -7.93, altM: 6000, timeMs: 1_793_000_050_000, airspeedMps: 60.2, why: 'Climbs to 6,000 m: 9 kt more tailwind', fuelLeft: 29.6, minSafeAltM: 2400, exposed: true },
       { lat: 31.06, lon: -7.95, altM: 6000, timeMs: 1_793_000_090_000, airspeedMps: 56.6, why: 'Arrives', fuelLeft: 29.2 },
     ],
     // Step 4.2: its cost, options (one with no route, saying why), note, forecast, when and with what.
-    cost: { total: 0.9, terms: { fuel: 0.8, time: 0.1 }, timeS: 90, fuelUsed: 0.8, reserveAtB: 73, exposedS: 12 },
+    cost: { total: 0.9, terms: { fuel: 0.8, time: 0.1 }, timeS: 90, fuelUsed: 0.8, reserveAtB: 73, exposedS: 12, visibleS: 30, hiddenShare: 0.75 },
     options: [
-      { label: 'ci 1.0', settings: { cost_index: 1 }, cost: { total: 1.2, terms: { fuel: 0.85, time: 0.35 }, timeS: 80, fuelUsed: 0.85, reserveAtB: 72.9, exposedS: 0 }, points: [{ lat: 31.05, lon: -7.9, altM: 5800, timeMs: 1_793_000_000_000, airspeedMps: 70, why: 'From here' }] },
+      { label: 'ci 1.0', settings: { cost_index: 1 }, cost: { total: 1.2, terms: { fuel: 0.85, time: 0.35 }, timeS: 80, fuelUsed: 0.85, reserveAtB: 72.9, exposedS: 0, visibleS: 0, hiddenShare: 1 }, points: [{ lat: 31.05, lon: -7.9, altM: 5800, timeMs: 1_793_000_000_000, airspeedMps: 70, why: 'From here' }] },
       { label: 'Direct', settings: {}, points: [], note: 'keep-out R-12' },
     ],
     note: 'Holds 4 min to arrive on time',

@@ -445,6 +445,15 @@ option shows what exposure would save. A threat known by an ellipse reaches furt
 masked from its place nearest the line. A route gains points where it goes into or out of reach or sight. Checked:
 `c2-route` 108, `c2-node` 212. Next: 4.3b, the operator's view.
 
+*4.3b, the operator's view (2026-11-08).* On the map a route's stretch inside a threat's reach is drawn in the warning
+colour, one seen outside it dimmed. The order's Route options gain the seconds exposed (and `hid`, the share hidden
+from line-of-sight threats, when one is marked); the profile strip draws each reach as a dashed block. An order
+refused because no route avoids a reach shows **Fly exposed** on its notice: the same order with exposure Minimise, a
+person's setting. `sim:route` checks it on its mesh (8 checks); seen in headless Chrome end to end (refused, Fly
+exposed, flown through 176 s as the refusal said). Fixed on the way: Cesium refused the route's runs when redrawn
+(new ones were added under the old ids before those were removed). Known: the Direct option on such orders reads
+"Closed: No route within its fuel and reserve". Next: 4.3c, stored routes.
+
 *The direct line over the ground (2026-11-08).* A plan out of time kept the direct line at the asset's height, into
 the hills. Now it climbs where the asset is to the highest terrain floor on the line
 (`compile::terrain::line_floor`: the check's own floor, the ground within `terrain_clearance_radius` plus

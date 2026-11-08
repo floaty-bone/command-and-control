@@ -1020,10 +1020,12 @@ export default function MapView({
     // stage of its acknowledgement handshake, and a dashed leg from the assignee to it. Together
     // they answer the question the task list can't: where, on this ground, is it being sent.
     const OBJECTIVE_COLOR = Color.fromCssColorString(OBJECTIVE_CSS)
+    /** A route's stretch inside a threat's reach (ROUTE_PLANNING_PLAN step 4.3). */
+    const EXPOSED_COLOR = Color.fromCssColorString(ALERT_COLOR.warning)
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
     const taskEntities = new Map<
       string,
-      { assetId: string; stake: Entity; label: Entity; leg: Entity | null; signature: string; epoch?: number }
+      { assetId: string; stake: Entity; label: Entity; leg: Entity | null; parts?: Entity[]; signature: string; epoch?: number }
     >()
     // Bumped whenever the globe finishes loading tiles, i.e. whenever heights may have changed.
     // A static shape on the terrain (an orbit ring) is rebuilt only then, not on every tick.
@@ -1189,6 +1191,30 @@ export default function MapView({
               dashLength: 10,
             })
         setRoutePoints(task.id, lit ? ahead.slice(0, -1).map((p, i) => ({ id: `routept:${task.id}:${Math.max(1, task.flightIndex ?? 1) + i}`, at: Cartesian3.fromDegrees(p.lon, p.lat, drawHeight(p.altM)) })) : [])
+        // Inside a threat's reach the route is drawn in the warning colour, seen outside it dimmed (step 4.3): each
+        // stretch takes the state of the point it starts from. A route clear of both stays one line.
+        const states = flight ? [flight[Math.max(1, task.flightIndex ?? 1) - 1], ...ahead.slice(0, -1)].map((p) => (p.exposed ? 'exposed' : p.visible ? 'visible' : 'clear')) : []
+        const runs: { state: string; positions: Cartesian3[] }[] = []
+        if (states.some((st) => st !== 'clear')) {
+          states.forEach((st, i) => {
+            const last = runs[runs.length - 1]
+            if (last?.state === st) last.positions.push(path[i + 1])
+            else runs.push({ state: st, positions: [path[i], path[i + 1]] })
+          })
+        }
+        const runMaterial = (state: string) => {
+          if (state === 'clear') return legMaterial
+          const c = state === 'exposed' ? EXPOSED_COLOR : OBJECTIVE_COLOR.withAlpha(0.4)
+          return lit ? new ColorMaterialProperty(c) : new PolylineDashMaterialProperty({ color: state === 'exposed' ? c.withAlpha(0.8) : c, dashLength: 10 })
+        }
+        // The old runs go first: the new take their ids.
+        for (const e of existing?.parts ?? []) viewer.entities.remove(e)
+        const parts = runs.map((r, i) =>
+          viewer.entities.add({
+            id: `objective-leg-${task.id}-${i}`,
+            polyline: { positions: r.positions, width: 1.5, material: runMaterial(r.state), arcType: ArcType.NONE },
+          }),
+        )
 
         if (!existing) {
           const stake = viewer.entities.add({
@@ -1210,6 +1236,7 @@ export default function MapView({
           // Dashed, so the leg reads as intent rather than as a path already flown.
           const leg = viewer.entities.add({
             id: `objective-leg-${task.id}`,
+            show: parts.length === 0,
             polyline: {
               positions: path,
               width: 1.5,
@@ -1217,14 +1244,16 @@ export default function MapView({
               arcType: ArcType.NONE,
             },
           })
-          taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg, signature })
+          taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg, parts, signature })
           continue
         }
         if (existing.stake.polyline) existing.stake.polyline.positions = [foot, head] as never
         if (existing.leg?.polyline) {
           existing.leg.polyline.positions = path as never
           existing.leg.polyline.material = legMaterial
+          existing.leg.show = parts.length === 0
         }
+        existing.parts = parts
         existing.label.position = head as never
         if (existing.label.label) existing.label.label.text = text as never
         existing.signature = signature
@@ -1235,6 +1264,7 @@ export default function MapView({
         viewer.entities.remove(e.stake)
         viewer.entities.remove(e.label)
         if (e.leg) viewer.entities.remove(e.leg)
+        for (const p of e.parts ?? []) viewer.entities.remove(p)
         taskEntities.delete(id)
         changed = true
       }

@@ -106,6 +106,14 @@
 }
 
 /* The node's refusal of a request, over the top of the inspector until the next selection. */
+/* Inline after the notice's text, sized to its line. */
+.app__notice-action {
+  height: 16px;
+  margin-left: 8px;
+  padding: 0 6px;
+  color: var(--text);
+}
+
 .app__notice {
   position: absolute;
   top: 0;

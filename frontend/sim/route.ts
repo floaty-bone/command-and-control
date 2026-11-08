@@ -2,7 +2,11 @@ import { ClientRole } from '../src/gen/c2/v1alpha/api_pb'
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'
 import type { Task as PbTask } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
-import { entityToPreset, planToProto, presetToEntity, routeTableFromProto } from '../src/proto/convert'
+import { create } from '@bufbuild/protobuf'
+import { EntitySchema } from '../src/gen/c2/v1alpha/entity_pb'
+import { entityToPreset, epoch, planToProto, presetToEntity, routeTableFromProto, THREAT_RANGE_PATH, trackToEntity } from '../src/proto/convert'
+import type { Track } from '../src/data/tracks'
+import { NO_AVOIDING_ROUTE } from '../src/data/route'
 import { idOf, startMesh, until } from './testMesh'
 
 /**
@@ -11,7 +15,9 @@ import { idOf, startMesh, until } from './testMesh'
  * is seen on the other, and an order given there naming it reaches the asset's node with its plan and a route planned
  * from the preset's settings under the order's own; a typo is refused across the mesh; an order with no plan, as from an
  * older client, is Auto. ALPHA-1's node plans the route (step 4.2): its points, cost and the direct line beside it.
- * `C2_NODE_BIN` uses another build.
+ * Contested (step 4.3): an order past a marked threat goes round its reach; one whose corridor the reach fills is
+ * refused with what the least exposed route takes, and flown through once given again with exposure Minimise.
+ * `C2_NODE_BIN` uses another build; `KEEP=1` leaves the mesh up afterwards, for a look in the browser.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit(code?: number): never }
@@ -30,7 +36,7 @@ async function operator(port: number, name: string) {
   c.onEntity = (_type, e) => entities.set(e.entityId, e)
   c.onTask = (_type, t) => tasks.set(t.taskId, t)
   await c.connect()
-  await c.subscribe({ templates: [Template.PRESET, Template.ASSET], tasks: true })
+  await c.subscribe({ templates: [Template.PRESET, Template.ASSET, Template.TRACK], tasks: true })
   return { c, entities, tasks }
 }
 
@@ -103,8 +109,80 @@ async function main() {
     if (auto.plan?.preset !== 'auto' || auto.route?.preset !== 'range') throw new Error(`older order: ${JSON.stringify(auto.plan)} ${auto.route?.preset}`)
     pass('an order with no plan, as from an older client, is Auto, and planned as Range with nothing in the way')
 
+    // Contested: a marked threat 30 km east of ALPHA-1 (at home, 31.72 N 7.85 W), across its way to a point 57 km east.
+    const sim = new NodeClient('ws://localhost:7210/api', { role: ClientRole.WORKLOAD, name: 'route-sim' })
+    await sim.connect()
+    const now = (Date.now() - epoch()) / 1000
+    const sam = (id: string, name: string, rangeM: number): Track => ({
+      id,
+      name,
+      contactId: '',
+      platform: 'vehicle',
+      disposition: 'hostile',
+      decisions: {},
+      threat: true,
+      highValue: false,
+      threatRangeM: rangeM,
+      lat: 31.72,
+      lon: -7.53,
+      alt: 0,
+      heading: 0,
+      speed: 0,
+      quality: 10,
+      hits: 5,
+      firstSeen: now,
+      lastSeen: now,
+      trackedBy: [],
+      primaryId: null,
+      decorrelatedFrom: null,
+    })
+    const threats: Track[] = [sam('trk-sam-route', 'SAM-1', 5_000)]
+    const beat = setInterval(() => {
+      for (const t of threats) void sim.request({ case: 'publishEntity', value: { entity: trackToEntity({ ...t, lastSeen: (Date.now() - epoch()) / 1000 }, now) } }).catch(() => {})
+    }, 1000)
+    try {
+      await until('SAM-1 on both operators', 20_000, () => a.entities.get('trk-sam-route') && b.entities.get('trk-sam-route'))
+      const east = (plan: Parameters<typeof planToProto>[0]) =>
+        b.c.request({ case: 'createTask', value: { assigneeId: alpha, spec: { spec: { case: 'moveTo', value: { point: { latDeg: 31.72, lonDeg: -7.25 } } } }, plan: planToProto(plan) } })
+      const planned = (id: string) => until(`order ${id} planned`, 120_000, () => a.tasks.get(id)?.route?.points.length ? a.tasks.get(id)!.route! : undefined)
+      const round = await planned(await east({ preset: 'auto', settings: {}, choices: {} }))
+      if (round.preset !== 'contested' || round.cost!.exposedS !== 0 || round.points.some((p) => p.exposed)) {
+        throw new Error(`round it: ${round.preset}, ${round.cost?.exposedS} s exposed`)
+      }
+      const off = Math.max(...round.points.map((p) => Math.abs((p.at?.latDeg ?? 31.72) - 31.72) * 111_000))
+      if (off < 6_000) throw new Error(`only ${Math.round(off)} m off the line, inside the reach`)
+      pass(`an order past SAM-1 is Auto Contested and goes round its reach, ${(off / 1000).toFixed(1)} km off the line, 0 s exposed; options ${round.options.map((o) => o.label).join(', ')}`)
+
+      // A reach of 9 km (8 km and Contested's 1 km buffer) across a corridor held at 10 km wide: nothing avoids it. The
+      // range is an operator's judgement, set over what its publisher reports.
+      await a.c.request({
+        case: 'overrideEntity',
+        value: { entityId: 'trk-sam-route', fieldPath: THREAT_RANGE_PATH, value: create(EntitySchema, { targetPriority: { threat: true, threatRangeM: 8_000 } }) },
+      })
+      await until('SAM-1 at 8 km on the asset side', 20_000, () => b.entities.get('trk-sam-route')?.targetPriority?.threatRangeM === 8_000)
+      const narrow = { preset: 'contested', settings: { corridor_width: 10 }, choices: {} }
+      const refused = await east(narrow).then(
+        () => null,
+        (e: unknown) => String(e instanceof Error ? e.message : e),
+      )
+      if (!refused?.startsWith(`${NO_AVOIDING_ROUTE} SAM-1's reach: the least exposed is `)) throw new Error(`refused: ${refused ?? 'accepted'}`)
+      pass(`with nothing clear of it, refused: "${refused}"`)
+      const through = await planned(await east({ ...narrow, choices: { exposure_mode: 'minimise' } }))
+      const into = through.points.findIndex((p) => p.why === "Into SAM-1's reach")
+      if (!(through.cost!.exposedS > 0) || into < 1 || !through.points[into].exposed || through.points[into - 1].exposed) {
+        throw new Error(`through: ${through.cost?.exposedS} s, ${JSON.stringify(through.points.map((p) => [p.why, p.exposed]))}`)
+      }
+      if (!refused.includes(`is ${Math.round(through.cost!.exposedS)} s inside it`)) throw new Error(`the refusal said "${refused}", flown ${through.cost!.exposedS} s`)
+      pass(`given again with exposure Minimise it is flown through: ${Math.round(through.cost!.exposedS)} s exposed, as the refusal said, its way in and out marked`)
+    } finally {
+      // Kept beating under KEEP, so the threat stays in the picture for a look.
+      if (!process.env.KEEP) clearInterval(beat)
+    }
+
     console.log(`sim:route: ${step} checks pass`)
   } finally {
+    // Kept up until stopped: its nodes go with this process.
+    if (process.env.KEEP) await new Promise(() => {})
     await mesh.stop()
   }
 }

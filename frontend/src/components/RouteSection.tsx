@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { FlightCost, FlightRoute } from '../data/route'
 import { activeAt, contains, type Zone } from '../data/zones'
+import { metresBetween } from '../data/geo'
+import type { Track } from '../data/tracks'
 import { alongOf, atAlong, useRouteProfile } from '../lib/useRouteProfile'
 import type { NodeClient } from '../lib/nodeClient'
 import { Section } from './Inspector'
@@ -11,6 +13,8 @@ interface Props {
   /** kg of fuel, or Wh. */
   unit: 'kg' | 'Wh'
   zones: Zone[]
+  /** The threats marked with a reach, for the profile strip (step 4.3). */
+  threats: Track[]
   client: NodeClient | null
   /** The node's clock, seconds, and its epoch in ms: a point's time is epoch ms. */
   time: number
@@ -25,8 +29,11 @@ const duration = (s: number) => {
 
 const amount = (x: number, unit: string) => (unit === 'kg' ? `${x.toFixed(x < 10 ? 1 : 0)} kg` : `${Math.round(x)} Wh`)
 
-/** One line of the options: its label, time, what it uses and what it keeps. */
-function Line({ label, cost, unit, note, chosen }: { label: string; cost?: FlightCost; unit: string; note?: string; chosen?: boolean }) {
+/**
+ * One line of the options: its label, time, what it uses and what it keeps; in contested air first its seconds in a
+ * threat's reach and the share of its time hidden from line-of-sight threats (step 4.3).
+ */
+function Line({ label, cost, unit, note, chosen, contested, sight }: { label: string; cost?: FlightCost; unit: string; note?: string; chosen?: boolean; contested: boolean; sight: boolean }) {
   return (
     <div className={`route-opt${chosen ? ' route-opt--chosen' : ''}`} role="row">
       <span className="route-opt__label" role="cell">
@@ -34,6 +41,18 @@ function Line({ label, cost, unit, note, chosen }: { label: string; cost?: Fligh
       </span>
       {cost ? (
         <>
+          {contested && (
+            <>
+              <span className={`route-opt__num${cost.exposedS >= 0.5 ? ' route-opt__num--warn' : ''}`} role="cell" title="Seconds inside a threat's reach">
+                {Math.round(cost.exposedS)} s
+              </span>
+              {sight && (
+                <span className="route-opt__num" role="cell" title="Share of the time within line-of-sight threats' detection ranges the ground hides">
+                  hid {Math.round(cost.hiddenShare * 100)}%
+                </span>
+              )}
+            </>
+          )}
           <span className="route-opt__num" role="cell">
             {duration(cost.timeS)}
           </span>
@@ -62,7 +81,7 @@ const PAD_BOTTOM = 12
  * one dense line each, then its profile: the ground under it, the route's height, the wind at four heights, the
  * zones it passes at their levels while they are in force, and what is left as a thin line.
  */
-export default function RouteSection({ route, unit, zones, client, time, epochMs }: Props) {
+export default function RouteSection({ route, unit, zones, threats, client, time, epochMs }: Props) {
   const profile = useRouteProfile(client, route)
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(260)
@@ -103,6 +122,28 @@ export default function RouteSection({ route, unit, zones, client, time, epochMs
     }
     return out
   })
+  // Each threat's reach (and the planner's buffer) as a hairline block over the stretch inside it, from the ground to
+  // its ceiling.
+  const buffer = route.settingsUsed?.threat_buffer ?? 0
+  const reaches = threats.flatMap((t) => {
+    const n = 120
+    const out: { t: Track; from: number; to: number }[] = []
+    let start: number | null = null
+    for (let k = 0; k <= n; k++) {
+      const m = (k / n) * length
+      const p = atAlong(route, along, m)
+      const inside = metresBetween(p.lat, p.lon, t.lat, t.lon) <= (t.threatRangeM ?? 0) + buffer
+      if (inside && start === null) start = m
+      if ((!inside || k === n) && start !== null) {
+        out.push({ t, from: start, to: inside ? m : m - length / n })
+        start = null
+      }
+    }
+    return out
+  })
+  const contested = route.preset.startsWith('contested') || !!route.cost?.exposedS || reaches.length > 0
+  // Hidden is worth a column only where a threat sees by line of sight.
+  const sight = contested && threats.some((t) => t.lineOfSight)
   const zoneTop = (z: Zone) => (z.ceiling?.ref === 'msl' ? z.ceiling.m : top)
   const zoneFloor = (z: Zone) => (z.floor?.ref === 'msl' ? z.floor.m : 0)
   // The ground where it is held, a run at a time: nothing drawn where it isn't.
@@ -131,10 +172,10 @@ export default function RouteSection({ route, unit, zones, client, time, epochMs
   return (
     <Section title="Route">
       <div className="route">
-        <div className="route-opts" role="table" aria-label="Route options">
-          <Line label={route.settingsUsed?.arrive_at ? 'On time' : 'Best'} cost={route.cost} unit={unit} chosen />
+        <div className={`route-opts${contested ? (sight ? ' route-opts--sight' : ' route-opts--contested') : ''}`} role="table" aria-label="Route options">
+          <Line label={route.settingsUsed?.arrive_at ? 'On time' : 'Best'} cost={route.cost} unit={unit} chosen contested={contested} sight={sight} />
           {(route.options ?? []).map((o) => (
-            <Line key={o.label} label={o.label} cost={o.cost} unit={unit} note={o.note} />
+            <Line key={o.label} label={o.label} cost={o.cost} unit={unit} note={o.note} contested={contested} sight={sight} />
           ))}
         </div>
         {route.note && <div className="route__note">{route.note}</div>}
@@ -153,6 +194,21 @@ export default function RouteSection({ route, unit, zones, client, time, epochMs
               <title>{b.z.name}</title>
             </rect>
           ))}
+          {reaches.map((r, i) => {
+            const ceiling = r.t.threatCeilingM ? (r.t.threatCeilingRef === 'agl' ? r.t.threatCeilingM + (groundAt((r.from + r.to) / 2) ?? 0) : r.t.threatCeilingM) : top
+            return (
+              <rect
+                key={`t${i}`}
+                className="route-profile__threat"
+                x={x(r.from)}
+                y={y(Math.min(ceiling, top))}
+                width={Math.max(1, x(r.to) - x(r.from))}
+                height={Math.max(1, bottom - y(Math.min(ceiling, top)))}
+              >
+                <title>{`${r.t.name}: reach`}</title>
+              </rect>
+            )
+          })}
           {(profile?.wind ?? []).filter((w) => (groundAt(w.alongM) ?? -Infinity) < w.altM).map((w, i) => (
             <Barb key={i} x={x(w.alongM)} y={y(w.altM)} east={w.east} north={w.north} />
           ))}

@@ -51,6 +51,9 @@ export interface Plan {
   choices: Record<string, string>
 }
 
+/** How the node's refusal starts when no route can fly clear of a threat's reach (`options::NO_AVOIDING_ROUTE`). */
+export const NO_AVOIDING_ROUTE = 'No route avoids'
+
 export const AUTO = 'auto'
 export const AUTO_PLAN: Plan = { preset: AUTO, settings: {}, choices: {} }
 
@@ -71,8 +74,10 @@ export interface FlightPoint {
   fuelLeft?: number
   /** The lowest it may fly there, m MSL. */
   minSafeAltM?: number
-  /** Inside a threat's reach. */
+  /** Inside a threat's reach, from here to the next point. */
   exposed?: boolean
+  /** Seen by a line-of-sight threat outside its reach, from here to the next point (step 4.3). */
+  visible?: boolean
 }
 
 /** What a route costs, in its vehicle's unit (kg of fuel, or Wh). */
@@ -85,6 +90,10 @@ export interface FlightCost {
   /** Percent of a full load left at B. */
   reserveAtB: number
   exposedS: number
+  /** Seconds seen by a line-of-sight threat outside its reach. */
+  visibleS: number
+  /** The share of the time within line-of-sight threats' detection ranges the ground hides, 0–1. */
+  hiddenShare: number
 }
 
 /** A route besides the planned one: another cost index, or the direct line at its best altitude. */

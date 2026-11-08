@@ -1165,6 +1165,7 @@ const pointToProto = (x: FlightPoint) => ({
   fuelLeft: x.fuelLeft ?? 0,
   minSafeAltM: x.minSafeAltM ?? 0,
   exposed: x.exposed ?? false,
+  visible: x.visible ?? false,
 })
 
 const pointFromProto = (x: PbRoute['points'][number]): FlightPoint => {
@@ -1179,10 +1180,11 @@ const pointFromProto = (x: PbRoute['points'][number]): FlightPoint => {
   if (x.fuelLeft) p.fuelLeft = x.fuelLeft
   if (x.minSafeAltM) p.minSafeAltM = x.minSafeAltM
   if (x.exposed) p.exposed = true
+  if (x.visible) p.visible = true
   return p
 }
 
-const costToProto = (c: FlightCost) => ({ total: c.total, terms: { ...c.terms }, timeS: c.timeS, fuelUsed: c.fuelUsed, reserveAtB: c.reserveAtB, exposedS: c.exposedS })
+const costToProto = (c: FlightCost) => ({ total: c.total, terms: { ...c.terms }, timeS: c.timeS, fuelUsed: c.fuelUsed, reserveAtB: c.reserveAtB, exposedS: c.exposedS, visibleS: c.visibleS, hiddenShare: c.hiddenShare })
 
 const costFromProto = (c: NonNullable<PbRoute['cost']>): FlightCost => ({
   total: c.total,
@@ -1191,6 +1193,8 @@ const costFromProto = (c: NonNullable<PbRoute['cost']>): FlightCost => ({
   fuelUsed: c.fuelUsed,
   reserveAtB: c.reserveAtB,
   exposedS: c.exposedS,
+  visibleS: c.visibleS,
+  hiddenShare: c.hiddenShare,
 })
 
 export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSchema> {
