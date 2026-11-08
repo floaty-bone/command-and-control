@@ -93,6 +93,7 @@ exists (step 2); the tuning is recorded here as it happens.
 | `exposure_cost` | kg/s | 50 | 50 | 0–1000 | What a second inside reach, past the allowance, is worth |
 | `visibility_cost` | kg/s | 0 | 0.2 | 0–50 | A second seen by a line-of-sight threat outside its reach (being detected, not engaged) |
 | `masking_bonus` | 0–1 | 0 | 0.5 | 0–1 | Prefer legs hidden from every line-of-sight threat even when none can see the alternative |
+| `detection_ratio` | × reach | 2 | 2 | 1–5 | How far past its reach a line-of-sight threat detects a 1 m² target; scaled by RCS^¼ (step 4.3) |
 | `hazard_cost.icing` | kg/min | 1 | 1 | 0–100 | A minute in icing within the airframe's tolerance |
 | `hazard_cost.turbulence` | kg/min | 0.5 | 0.5 | 0–100 | A minute in turbulence within tolerance |
 | `hazard_cost.convection` | kg/min | 2 | 2 | 0–100 | A minute within the convective standoff band, outside the hard standoff |
@@ -1149,6 +1150,47 @@ point's card ("Round SIGMET TS · 5,700 m · 19:16 · 31.6 kg"), and the Route s
   - an allowance of 30 s saves the predicted fuel
 - **`sim:route`:** a Contested order past a marked threat.
 - **Headless Chrome:** exposure drawing and the stored routes.
+
+**Design as built in three parts (fleshed out 2026-11-08).** What exists from earlier steps: threat rings with a
+ceiling, growing at their speed (3.1); line-of-sight threats masked inside their reach (3.2); `exposure_mode = avoid`
+refusing exposed joins unless A is exposed, and `Label.visible` already a dominance count (4.1); holds placed at the
+last point outside every reach (4.2). Settled here:
+
+- **Avoid, and when nothing avoids (choice 2).** A join refused for exposure counts as a block by that threat, so the
+  search's answer names it. When no route avoids, the corridor is searched again with `minimise`, and the order is
+  refused with that route's figures: "No route avoids SAM-1's reach: the least exposed is 24 s inside it (1:47,
+  41 kg)". The refusal starts with *No route avoids*; the browser offers **Fly exposed** on such a refused order,
+  which gives the same order again with `exposure_mode = minimise`, a person's setting (an agent can't, so it must
+  ask). A person giving it is the confirmation.
+- **A or B inside a reach.** Avoiding is impossible, so exposure is minimised, and the note says so: "B is inside
+  SAM-1's reach: 40 s exposed".
+- **Visible (detected, not engaged).** A line-of-sight threat's stated range is its reach. It is taken to detect out
+  to `detection_ratio` (new, 1–5, default 2) × its reach against a 1 m² target, scaled by RCS^¼ for the side it
+  sees: the angle between the leg's course and the bearing to the threat, under 45° the front, over 135° the rear,
+  else the side (the vehicle's `rcs_*_m2`). Visible = inside that, outside the reach, not hidden by the ground. Its
+  viewshed is worked out to the 1 m² detection range. Visible seconds cost `visibility_cost`.
+- **Masking bonus.** Inside any line-of-sight threat's 1 m² detection range, a second the ground doesn't hide costs
+  `masking_bonus` × the leg's own burn per second more (1 doubles it). A surcharge, never a discount, so the A*
+  stays exact. `hidden_share` is the share of the time inside such ranges that is hidden (1 when none is met).
+- **The exposure option.** Under `avoid`, the options add *allow N s*: `minimise` with `exposure_allowance_s` N (its
+  set value, or 30 s), listed when it saves at least 1% in time or fuel. Shown, not flown: flying it is giving the
+  order with those settings, a person's.
+- **Uncertain threats.** A threat with an error ellipse has its reach grown by the ellipse's long 95% semi-axis, and
+  its viewshed worked out from the point of the ellipse nearest the direct line.
+- **Where exposure starts and ends.** The described route gains a point wherever being exposed or visible changes
+  along a leg ("Into SAM-1's reach", "Out of sight of RADAR-1"), so a stretch between two points is all one state.
+
+*4.3a, the search:* everything above in `c2-route` and the node's mapping, with the Rust tests below.
+*4.3b, the operator:* on the map an exposed stretch is drawn in the warning colour and a visible-only one dimmed; the
+options gain `exp` and `hid` columns when the order is Contested; the profile strip draws each threat's reach as a
+hairline block from the ground to its ceiling over the stretch inside it; a refused *No route avoids* order has
+**Fly exposed** in its inspector, for an operator.
+*4.3c, stored routes:* after the route, the asset's node plans **Back** (B to home) and **Lost link** (B to the best
+divert by merit, left out when that is home) with the same settings, inside the order's time. On the wire
+`Route.stored = 11`, `repeated StoredRoute { string kind; string to; repeated RoutePoint points; RouteCost cost;
+string note; }`. The order's Route section lists them under the options; hovering one draws it dashed on the map.
+They are for the flight controller (Part 7) and for the operator to see the way out before launch; a node sending
+its asset home itself plans afresh from where it is.
 
 #### Step 4.4 — Sweeps, cost breakdowns and binding limits
 
