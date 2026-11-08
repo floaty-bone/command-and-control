@@ -642,16 +642,6 @@ pub static TABLE: &[Setting] = &[
         "Beyond the standoff, costed by the convection hazard cost",
     ),
     limit(
-        "sigmet_standoff",
-        "km",
-        0.0,
-        50.0,
-        "",
-        Tighter::Higher,
-        rc(Num(10.0), Num(5.0)),
-        "Buffer round SIGMET and G-AIRMET areas",
-    ),
-    limit(
         "zone_buffer",
         "m",
         0.0,

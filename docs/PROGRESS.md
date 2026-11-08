@@ -454,6 +454,14 @@ exposed, flown through 176 s as the refusal said). Fixed on the way: Cesium refu
 (new ones were added under the old ids before those were removed). Known: the Direct option on such orders reads
 "Closed: No route within its fuel and reserve". Next: 4.3c, stored routes.
 
+*SIGMETs no longer steer the route (2026-11-08).* At the user's request: closing a SIGMET's whole area (with a 10 km
+standoff) froze the planner out of airspace aircraft are flown in every day; far too conservative. SIGMET, AIRMET
+and G-AIRMET areas now neither close nor cost anything in `compile::rule_of`, and `sigmet_standoff` is gone. The
+route decides from the models (icing, turbulence, wind, gust past their limits), storm cells (RDT, closed within
+`convective_standoff`) and pilot reports (costed 10 km round them). The areas stay on the map and as the asset's
+`In SIGMET` problem. `sim:check`'s stub became a storm cell ("Enters RDT TS · 12 km ahead"); `c2-route` 107 pass,
+`sim:check` 6 of 6.
+
 *The direct line over the ground (2026-11-08).* A plan out of time kept the direct line at the asset's height, into
 the hills. Now it climbs where the asset is to the highest terrain floor on the line
 (`compile::terrain::line_floor`: the check's own floor, the ground within `terrain_clearance_radius` plus

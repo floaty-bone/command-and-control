@@ -126,7 +126,6 @@ exists (step 2); the tuning is recorded here as it happens.
 | `turbulence_tolerance` | | light | moderate | none … severe | |
 | `convective_standoff` | km | 37 | 20 | ≥ 10 | Hard distance from convective cells. 37 km is the airline 20 nm rule |
 | `convective_soft_band` | km | 20 | 10 | 0–100 | Beyond the standoff, costed by `hazard_cost.convection` |
-| `sigmet_standoff` | km | 10 | 5 | 0–50 | Buffer round SIGMET and G-AIRMET areas |
 | `zone_buffer` | m | 500 | 200 | ≥ 0 | Buffer round keep-out zones (hard) |
 | `zone_soft_band` | m | 1000 | 300 | ≥ 0 | Beyond the buffer, costed by `zone_soft_cost` |
 | `threat_buffer` | m | 2000 | 1000 | ≥ 0 | Added to every threat ring, for the uncertainty in its range |
@@ -689,7 +688,7 @@ model's hash:
   `band_step` from `floor` to `ceiling` (or the listed `bands`).
 - **`compile`.** Each input becomes a forbidden volume or a cost field on the mesh, with its time windows:
   - **Zones:** floor, ceiling and windows, plus `zone_buffer` (hard) and `zone_soft_band` (costed).
-  - **The briefing:** SIGMET and G-AIRMET areas, with their levels, validity and `sigmet_standoff`.
+  - **The briefing:** pilot reports round where they were made; SIGMET and G-AIRMET areas are left out.
   - **Hazards from the models:** icing, turbulence and gust past their tolerances (hard), and within them (costed).
   - **Convective cells:** a hard standoff, then a costed band.
   - **Terrain:** each cell's floor is its highest terrain within `terrain_clearance_radius`, plus
@@ -725,11 +724,11 @@ model's hash:
   - A keep-out's vertical buffer is its `zone_buffer` up to 150 m: airspace stacks closer vertically than across.
   - Keep-ins bind everywhere while active: outside every active one, or within `zone_buffer` of its edge, is closed.
   - A watch zone is costed by `zone_soft_cost`, as the table says.
-  - The briefing by kind. Thunderstorms, ash, cyclones and any other SIGMET are hard within `sigmet_standoff` at
-    their levels while valid. Icing and turbulence are hard past the tolerance and costed inside the area within it
-    (a SIGMET that gives no severity is severe, anything else moderate). Low-level wind shear and surface wind are
-    costed as gust. IFR, mountain obscuration and the freezing level are left out. A pilot report covers 10 km round
-    it at its levels; one with no level is dropped.
+  - Briefing areas (SIGMET, AIRMET, G-AIRMET) are left out of the route (2026-11-08, the user's call): aircraft are
+    flown inside them, and closing a region-wide area made the planner far too conservative. The route decides from
+    the models' icing, turbulence, wind and gust, storm cells and pilot reports; the areas stay on the map and in the
+    asset's problems. A pilot report is costed 10 km round it at its levels (icing, turbulence, thunderstorms at the
+    convection cost, wind shear as gust); one with no level is dropped.
   - Storm cells (RDT) are hard within `convective_standoff` up to 1,500 m over their top, costed in
     `convective_soft_band`, and move at their speed from their time.
   - The icing scale has trace below light: a report can say it, a model's index can't.

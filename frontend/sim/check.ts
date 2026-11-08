@@ -14,10 +14,10 @@ import { idOf, startMesh, until } from './testMesh'
  * 7250-7251), no internet: `npm run sim:check`. An order whose direct line crosses an active keep-out is planned round
  * it on ALPHA-1's node (step 4.2), the turn saying why and the direct line listed with what closes it; one to a point
  * inside the keep-out is refused, naming the zone; the same zone active only from three hours on lets the order
- * through. With the order live, a stub SIGMET for thunderstorms across the route ahead raises a warning on ALPHA-1's
+ * through. With the order live, a stub storm cell (RDT) across the route ahead raises a warning on ALPHA-1's
  * problem line on the operator's node, from the `check-` entity its node published; the check says it has no
  * weather, and that the terrain isn't held. Taken away, the warning goes. `KEEP=1` leaves the mesh up with the
- * SIGMET back, to look at (`?node=7250`). `C2_NODE_BIN` uses another build.
+ * cell back, to look at (`?node=7250`). `C2_NODE_BIN` uses another build.
  */
 
 declare const process: { env: Record<string, string | undefined>; exit(code?: number): never }
@@ -107,26 +107,27 @@ async function main() {
     }
     pass(`its node checks the live order: "${first.note}", ${live.findings.map((f) => `${f.what} · ${f.detail}`).join('; ')}`)
 
-    // A stub SIGMET for thunderstorms 25 km ahead, valid for two hours, from the ground to 12 km.
+    // A stub storm cell 52 km ahead, valid for two hours, to 12 km: closed within its 37 km standoff, so the route
+    // meets it about 12 km ahead. (A SIGMET wouldn't do: aircraft fly in them, so the route leaves them out.)
     const sigmet = (valid: boolean) => {
-      const c = advance(alpha.lat, alpha.lon, 90, 25_000)
+      const c = advance(alpha.lat, alpha.lon, 90, 52_000)
       const corner = (b: number) => advance(c.lat, c.lon, b, 4000)
       const area = [45, 135, 225, 315].map((b) => {
         const p = corner(b)
         return { latDeg: p.lat, lonDeg: p.lon }
       })
       return create(EntitySchema, {
-        entityId: 'sigmet-chk',
+        entityId: 'cell-chk',
         isLive: true,
         noExpiry: true,
         ontology: { template: Template.FEATURE },
-        aliases: { name: 'SIGMET TS' },
+        aliases: { name: 'RDT TS' },
         location: { position: { latDeg: c.lat, lonDeg: c.lon, altHaeM: 0 } },
         feature: {
-          kind: 'sigmet',
+          kind: 'rdt',
           hazard: {
             kind: 'TS',
-            product: 'SIGMET',
+            product: 'RDT',
             baseM: 0,
             topM: 12_000,
             validFrom: timestampFromMs(Date.now() - 60_000),
@@ -136,19 +137,19 @@ async function main() {
         },
       })
     }
-    const wx = new NodeClient('ws://localhost:7251/api', { role: ClientRole.WORKLOAD, name: 'stub-sigmet' })
+    const wx = new NodeClient('ws://localhost:7251/api', { role: ClientRole.WORKLOAD, name: 'stub-cell' })
     await wx.connect()
     await wx.request({ case: 'publishEntity', value: { entity: sigmet(true) } })
     const warned = await until('the warning on ALPHA-1', 30_000, () => {
-      const p = entities.get(alphaId)?.problems?.problems.find((x) => x.id.startsWith('route-zone-sigmet'))
+      const p = entities.get(alphaId)?.problems?.problems.find((x) => x.id.startsWith('route-zone-cell'))
       return p ? p : undefined
     })
-    if (warned.what !== 'Enters SIGMET TS' || !/in \d+ min · 1\d km ahead/.test(warned.detail)) throw new Error(`the warning: ${warned.what} · ${warned.detail}`)
-    pass(`a stub SIGMET across the route ahead is a warning on ALPHA-1's problem line on the operator's node: ${warned.what} · ${warned.detail}`)
+    if (warned.what !== 'Enters RDT TS' || !/in \d+ min · 1\d km ahead/.test(warned.detail)) throw new Error(`the warning: ${warned.what} · ${warned.detail}`)
+    pass(`a stub storm cell across the route ahead is a warning on ALPHA-1's problem line on the operator's node: ${warned.what} · ${warned.detail}`)
 
     // Expired: the warning goes at the next check.
     await wx.request({ case: 'publishEntity', value: { entity: sigmet(false) } })
-    await until('the warning gone', 30_000, () => !entities.get(alphaId)?.problems?.problems.some((x) => x.id.startsWith('route-zone-sigmet')))
+    await until('the warning gone', 30_000, () => !entities.get(alphaId)?.problems?.problems.some((x) => x.id.startsWith('route-zone-cell')))
     pass('expired, the warning goes')
 
     if (process.env.KEEP) await wx.request({ case: 'publishEntity', value: { entity: sigmet(true) } })

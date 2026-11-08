@@ -135,52 +135,24 @@ fn sigmet(kind: &str, severity: &str, product: &str, base: f64, top: f64) -> Haz
 }
 
 #[test]
-fn a_sigmet_blocks_only_at_its_levels_and_while_valid() {
-    let hazards = [sigmet("TS", "", "SIGMET", 3000.0, 9000.0)];
-    let c = compile(params(0, &[]), Inputs { hazards: &hazards, ..Default::default() });
-    let (inside, t) = (at(50.0, 0.0), T0 + 10 * MIN);
-    assert_eq!(what(&c, inside, 2000.0, t), None, "below its base");
-    assert_eq!(what(&c, inside, 5000.0, t), Some(What::Convective));
-    assert_eq!(what(&c, inside, 5000.0, T0 + 90 * MIN), None, "past its validity");
-    // Its standoff, 10 km in Range.
-    assert_eq!(what(&c, at(68.0, 0.0), 5000.0, t), Some(What::Convective));
-    assert_eq!(what(&c, at(72.0, 0.0), 5000.0, t), None);
-    let b = c.at(inside, 5000.0, t).blocked.unwrap();
-    assert_eq!(c.describe(&b), "Thunderstorms SIGMET TS");
-    // A leg through it at its levels is closed where it meets the standoff.
-    let leg = c.leg(at(10.0, 0.0), 5000.0, t, at(90.0, 0.0), 5000.0, t + 10 * MIN);
-    let (block, f) = leg.blocked.unwrap();
-    assert_eq!(block.what, What::Convective);
-    assert!((f - 0.25).abs() < 0.01, "{f}");
-}
-
-#[test]
-fn icing_and_turbulence_against_their_tolerance() {
+fn briefing_areas_leave_the_route_to_the_models_cells_and_reports() {
+    // Aircraft are flown inside SIGMETs, AIRMETs and G-AIRMETs: none of them closes or costs anything.
     let hazards = [
+        sigmet("TS", "", "SIGMET", 3000.0, 9000.0),
+        sigmet("VA", "", "SIGMET", 0.0, 0.0),
+        sigmet("TURB", "SEV", "AIRMET", 0.0, 0.0),
         sigmet("ICE", "MOD", "G-AIRMET", 0.0, 4000.0),
-        Hazard {
-            area: square(70.0, -20.0, 80.0, 20.0),
-            ..sigmet("TURB", "MOD", "G-AIRMET", 0.0, 0.0)
-        },
+        sigmet("IFR", "", "G-AIRMET", 0.0, 0.0),
     ];
-    let inputs = Inputs { hazards: &hazards, ..Default::default() };
-    let t = T0 + MIN;
-    // Range: no icing, light turbulence.
-    let c = compile(params(0, &[]), inputs);
-    assert_eq!(what(&c, at(50.0, 0.0), 1000.0, t), Some(What::Icing));
-    assert_eq!(what(&c, at(50.0, 0.0), 4500.0, t), None);
-    assert_eq!(what(&c, at(75.0, 0.0), 4500.0, t), Some(What::Turbulence));
-    // Moderate tolerated: costed, not closed.
-    let c = compile(params(0, &[("icing_tolerance", "moderate"), ("turbulence_tolerance", "moderate")]), inputs);
-    let ice = c.at(at(50.0, 0.0), 1000.0, t);
-    assert!(ice.blocked.is_none() && ice.soft.icing && ice.rate == 1.0);
-    let turb = c.at(at(75.0, 0.0), 4500.0, t);
-    assert!(turb.blocked.is_none() && turb.soft.turbulence);
-    // A G-AIRMET has no standoff when it's only costed: just outside is free.
-    assert!(!c.at(at(61.0, 0.0), 1000.0, t).soft.any());
-    // Surface-only kinds are left alone.
-    let ifr = [sigmet("IFR", "", "G-AIRMET", 0.0, 0.0)];
-    let c = compile(params(0, &[]), Inputs { hazards: &ifr, ..Default::default() });
+    let c = compile(params(0, &[]), Inputs { hazards: &hazards, ..Default::default() });
+    let t = T0 + 10 * MIN;
+    for alt in [1000.0, 5000.0] {
+        let here = c.at(at(50.0, 0.0), alt, t);
+        assert!(here.blocked.is_none() && !here.soft.any(), "{alt}");
+    }
+    let leg = c.leg(at(10.0, 0.0), 5000.0, t, at(90.0, 0.0), 5000.0, t + 10 * MIN);
+    assert!(leg.blocked.is_none() && leg.cost == 0.0);
+    // Nothing for the mesh to refine round.
     assert!(c.outlines().is_empty());
 }
 
@@ -229,10 +201,11 @@ fn a_report_at_a_point_needs_its_levels() {
     let hazards = [pirep(0.0, 0.0), pirep(2000.0, 3000.0)];
     let c = compile(params(0, &[]), Inputs { hazards: &hazards, ..Default::default() });
     assert_eq!(c.outlines().len(), 1, "the one with no level is dropped");
-    // 10 km round it plus the 10 km standoff.
-    assert_eq!(what(&c, at(68.0, 0.0), 2500.0, T0), Some(What::Turbulence));
-    assert_eq!(what(&c, at(72.0, 0.0), 2500.0, T0), None);
-    assert_eq!(what(&c, at(50.0, 0.0), 3500.0, T0), None);
+    // 10 km round it, costed.
+    let here = c.at(at(58.0, 0.0), 2500.0, T0);
+    assert!(here.blocked.is_none() && here.soft.turbulence);
+    assert!(!c.at(at(62.0, 0.0), 2500.0, T0).soft.any());
+    assert!(!c.at(at(50.0, 0.0), 3500.0, T0).soft.any());
 }
 
 #[test]
@@ -431,7 +404,7 @@ fn the_models_hazards() {
 fn the_settings_and_the_vehicle() {
     let p = params(0, &[]);
     assert_eq!((p.ceiling, p.wind_limit, p.gust_limit), (6000.0, 20.0, 15.0));
-    assert_eq!((p.convective_standoff, p.sigmet_standoff, p.threat_buffer), (37_000.0, 10_000.0, 2000.0));
+    assert_eq!((p.convective_standoff, p.threat_buffer), (37_000.0, 2000.0));
     assert_eq!((p.icing_tolerance, p.turbulence_tolerance), (ICE_NONE, TURB_LIGHT));
     let looser = Changes {
         settings: [("ceiling".to_string(), 9000.0)].into(),

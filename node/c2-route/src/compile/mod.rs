@@ -7,8 +7,8 @@
 //! | Keep-out zone | inside, or within `zone_buffer` (and `ZONE_VERTICAL_BUFFER_MAX` above and below) | within `zone_soft_band` beyond |
 //! | Keep-in zone | outside every active one, or within `zone_buffer` of its edge | within `zone_soft_band` inside that |
 //! | Watch zone | | inside (`zone_soft_cost`) |
-//! | SIGMET, AIRMET, G-AIRMET | inside its area plus `sigmet_standoff`, at its levels, while valid: thunderstorms, ash, cyclones, and icing or turbulence past the tolerance | icing or turbulence within the tolerance, inside the area; low-level wind shear and surface wind as gust |
-//! | Pilot report | as a SIGMET, `PIREP_RADIUS_M` round it at its levels | |
+//! | SIGMET, AIRMET, G-AIRMET | | left out: aircraft fly in them; the models, cells and reports decide |
+//! | Pilot report | | `PIREP_RADIUS_M` round it at its levels: icing, turbulence, thunderstorms at the convection cost, wind shear as gust |
 //! | Storm cell (RDT) | within `convective_standoff`, to `CONVECTIVE_TOP_MARGIN_M` over its top, moving | within `convective_soft_band` beyond |
 //! | The models | icing and turbulence past the tolerance, wind past `wind_limit`, gust past `gust_limit` | icing and turbulence within it, gust over 70% of the limit, rain or snow |
 //! | Terrain | under the floor: the highest ground within `terrain_clearance_radius` plus `terrain_clearance`, or `floor` above the ground | |
@@ -260,7 +260,6 @@ pub struct Params {
     pub turbulence_tolerance: u8,
     pub convective_standoff: f64,
     pub convective_soft: f64,
-    pub sigmet_standoff: f64,
     pub zone_buffer: f64,
     pub zone_soft: f64,
     pub threat_buffer: f64,
@@ -324,7 +323,6 @@ impl Params {
             },
             convective_standoff: n("convective_standoff", 37.0) * 1000.0,
             convective_soft: n("convective_soft_band", 20.0) * 1000.0,
-            sigmet_standoff: n("sigmet_standoff", 10.0) * 1000.0,
             zone_buffer: n("zone_buffer", 500.0),
             zone_soft: n("zone_soft_band", 1000.0),
             threat_buffer: n("threat_buffer", 2000.0),
@@ -421,8 +419,6 @@ enum Rule {
     KeepOut,
     KeepIn,
     Watch,
-    /// Hard inside the area plus a standoff.
-    Hard(What, f64),
     Soft(Term),
     /// A storm cell: hard within the standoff, costed in the band beyond.
     Cell,
@@ -434,6 +430,7 @@ enum Rule {
 enum Term {
     Icing,
     Turbulence,
+    Convection,
     Gust,
 }
 
@@ -486,56 +483,23 @@ impl Vol {
     }
 }
 
-/// The scale a reported severity is on, by kind; a SIGMET that says none is severe, anything else moderate.
-fn severity(h: &Hazard, ice: bool) -> u8 {
-    let s = h.severity.trim().to_ascii_uppercase();
-    let sigmet = h.product.to_ascii_uppercase().contains("SIGMET");
-    match (s.as_str(), ice) {
-        ("TRC" | "TRACE", true) => ICE_TRACE,
-        ("LGT" | "LIGHT", true) => ICE_LIGHT,
-        ("MOD" | "MODERATE", true) => ICE_MODERATE,
-        ("SEV" | "SEVERE", true) => ICE_SEVERE,
-        ("TRC" | "TRACE" | "LGT" | "LIGHT", false) => TURB_LIGHT,
-        ("MOD" | "MODERATE", false) => TURB_MODERATE,
-        ("SEV" | "SEVERE", false) => TURB_SEVERE,
-        ("EXTM" | "EXTRM" | "EXTREME", false) => TURB_EXTREME,
-        (_, true) if sigmet => ICE_SEVERE,
-        (_, true) => ICE_MODERATE,
-        (_, false) if sigmet => TURB_SEVERE,
-        (_, false) => TURB_MODERATE,
-    }
-}
-
-/// What a hazard closes or costs, if anything.
-fn rule_of(h: &Hazard, p: &Params) -> Option<Rule> {
+/// What a hazard costs, if anything. Briefing areas (SIGMET, AIRMET, G-AIRMET) are left out: aircraft are flown
+/// inside them, and an area drawn for a whole region says too little about any one point. The route decides from
+/// what is measured or worked out there instead: the models' icing, turbulence, wind and gust, storm cells (RDT),
+/// closed within their standoff, and pilot reports, costed round where they were made. The areas stay on the map.
+fn rule_of(h: &Hazard) -> Option<Rule> {
     let kind = h.kind.trim().to_ascii_uppercase();
-    let product = h.product.trim().to_ascii_uppercase();
-    let standoff = p.sigmet_standoff;
-    Some(match kind.as_str() {
-        "ICE" => {
-            let s = severity(h, true);
-            if s > p.icing_tolerance {
-                Rule::Hard(What::Icing, standoff)
-            } else {
-                Rule::Soft(Term::Icing)
-            }
-        }
-        "TURB" | "MTW" => {
-            let s = severity(h, false);
-            if s > p.turbulence_tolerance {
-                Rule::Hard(What::Turbulence, standoff)
-            } else {
-                Rule::Soft(Term::Turbulence)
-            }
-        }
-        "TS" | "CONVECTIVE" if product == "RDT" => Rule::Cell,
-        "TS" | "CONVECTIVE" => Rule::Hard(What::Convective, standoff),
-        "VA" | "TC" => Rule::Hard(What::Hazard, standoff),
-        "LLWS" | "SFC_WND" => Rule::Soft(Term::Gust),
-        "IFR" | "MT_OBSC" | "FZLVL" => return None,
-        _ if product.contains("SIGMET") && !product.starts_with("G-") => Rule::Hard(What::Hazard, standoff),
-        _ => return None,
-    })
+    match h.product.trim().to_ascii_uppercase().as_str() {
+        "RDT" if matches!(kind.as_str(), "TS" | "CONVECTIVE") => Some(Rule::Cell),
+        "PIREP" => Some(match kind.as_str() {
+            "ICE" => Rule::Soft(Term::Icing),
+            "TURB" | "MTW" => Rule::Soft(Term::Turbulence),
+            "TS" | "CONVECTIVE" | "VA" | "TC" => Rule::Soft(Term::Convection),
+            "LLWS" | "SFC_WND" => Rule::Soft(Term::Gust),
+            _ => return None,
+        }),
+        _ => None,
+    }
 }
 
 /// The grid that finds the volumes near a point.
@@ -688,7 +652,7 @@ impl Constraints {
             });
         }
         for h in inputs.hazards {
-            let Some(rule) = rule_of(h, p) else { continue };
+            let Some(rule) = rule_of(h) else { continue };
             let point = h.area.is_empty();
             if point && h.base_m == 0.0 && h.top_m == 0.0 {
                 // A report with no level can't be placed.
@@ -700,7 +664,6 @@ impl Constraints {
                 Shape::Polygon(h.area.iter().map(|&q| frame.to_sd(q)).collect())
             };
             let reach = match rule {
-                Rule::Hard(_, standoff) => standoff,
                 Rule::Cell => p.convective_standoff + p.convective_soft,
                 _ => 0.0,
             };
@@ -1006,17 +969,12 @@ impl Constraints {
                         h.soft.zone = true;
                     }
                 }
-                Rule::Hard(what, standoff) => {
-                    if v.dist(p, t) <= *standoff && v.within(alt, h.ground, 0.0) {
-                        h.blocked = block(*what, Some(k));
-                        return h;
-                    }
-                }
                 Rule::Soft(term) => {
                     if v.dist(p, t) <= 0.0 && v.within(alt, h.ground, 0.0) {
                         match term {
                             Term::Icing => h.soft.icing = true,
                             Term::Turbulence => h.soft.turbulence = true,
+                            Term::Convection => h.soft.convection = true,
                             Term::Gust => h.soft.gust = true,
                         }
                     }
