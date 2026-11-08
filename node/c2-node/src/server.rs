@@ -463,18 +463,43 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],
                     },
-                    Body::CreateTask(c) => match node.order(role, &owner, c).await {
-                        Ok((id, left_out)) => vec![server_message::Body::Accepted(Accepted {
-                            request_id: msg.request_id,
-                            id,
-                            left_out,
-                        })],
-                        Err(reason) => vec![reject(&msg.request_id, &reason)],
-                    },
-                    Body::RescheduleTask(r) => match node.reschedule(role, &owner, r).await {
-                        Ok(id) => vec![accept(msg.request_id, id)],
-                        Err(reason) => vec![reject(&msg.request_id, &reason)],
-                    },
+                    // An order is planned on its asset's node before it is taken (ROUTE_PLANNING_PLAN step 4.2), seconds
+                    // away: worked out beside the connection like a query, so the heartbeat and the picture keep coming
+                    // and the client doesn't take the node for gone. So are a stop and a new time, which wait on the
+                    // asset's node too.
+                    Body::CreateTask(c) => {
+                        let (node, answers, owner) = (node.clone(), answers_tx.clone(), owner.clone());
+                        tokio::spawn(async move {
+                            let body = match node.order(role, &owner, c).await {
+                                Ok((id, left_out)) => server_message::Body::Accepted(Accepted { request_id: msg.request_id, id, left_out }),
+                                Err(reason) => reject(&msg.request_id, &reason),
+                            };
+                            let _ = answers.send(body);
+                        });
+                        Vec::new()
+                    }
+                    Body::RescheduleTask(r) => {
+                        let (node, answers, owner) = (node.clone(), answers_tx.clone(), owner.clone());
+                        tokio::spawn(async move {
+                            let body = match node.reschedule(role, &owner, r).await {
+                                Ok(id) => accept(msg.request_id, id),
+                                Err(reason) => reject(&msg.request_id, &reason),
+                            };
+                            let _ = answers.send(body);
+                        });
+                        Vec::new()
+                    }
+                    Body::CancelTask(c) => {
+                        let (node, answers, owner) = (node.clone(), answers_tx.clone(), owner.clone());
+                        tokio::spawn(async move {
+                            let body = match node.apply(role, &owner, Body::CancelTask(c)).await {
+                                Ok(id) => accept(msg.request_id, id),
+                                Err(reason) => reject(&msg.request_id, &reason),
+                            };
+                            let _ = answers.send(body);
+                        });
+                        Vec::new()
+                    }
                     Body::AgentSteer(s) if role == ClientRole::Operator => match node.steer_agent_at(&owner, s).await {
                         Ok(id) => vec![accept(msg.request_id, id)],
                         Err(reason) => vec![reject(&msg.request_id, &reason)],

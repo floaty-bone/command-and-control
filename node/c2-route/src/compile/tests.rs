@@ -356,8 +356,8 @@ fn the_terrain_floor_over_a_ridge() {
     assert_eq!(what(&c, at(50.0, 5.0), 1350.0, T0), None);
     assert_eq!(what(&c, at(51.0, 5.0), 1100.0, T0), Some(What::Terrain));
     assert_eq!(what(&c, at(51.0, 5.0), 1200.0, T0), None);
-    // Bands start at the lowest floor's band (400 m → 600 m) and run to the vehicle's ceiling.
-    assert_eq!(c.levels.first(), Some(&600.0));
+    // Bands start at the lowest floor's band (400 m → 500 m) and run to the vehicle's ceiling.
+    assert_eq!(c.levels.first(), Some(&500.0));
     assert_eq!(c.levels.last(), Some(&6000.0));
     assert!(c.floor_level);
     // A leg across it below the floor is closed short of the ridge, by the radius.
@@ -450,7 +450,7 @@ fn the_mesh_refines_round_what_was_compiled() {
     let spec = Spec::from_settings(&resolve(0, &[]), 40.0 * KM);
     let m = Mesh::build(c.frame.clone(), &spec, &c.outlines()).unwrap();
     let edge = m.nearest(at(45.0, 0.0));
-    assert_eq!(m.nodes[edge as usize].spacing, 1000.0);
+    assert_eq!(m.nodes[edge as usize].spacing, 500.0);
     let far = m.nearest(at(25.0, 15.0));
     assert_eq!(m.nodes[far as usize].spacing, 2000.0);
     // No node inside the keep-out is open.

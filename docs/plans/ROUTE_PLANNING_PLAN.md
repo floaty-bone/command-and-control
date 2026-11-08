@@ -138,15 +138,18 @@ exists (step 2); the tuning is recorded here as it happens.
 
 ### Search: how hard it looks
 
+Defaults as of 2026-11-08 (the finer mesh and the exact search, PROGRESS.md item 15); the values first planned were
+250 m, 10 km, 300 m, 2 s and 1.0.
+
 | Setting | Unit | Default | Bounds | Trade |
 | ------- | ---- | ------- | ------ | ----- |
 | `lateral_spacing` | m | 2000 | 500–10,000 | Finer is closer to optimal and slower |
-| `fine_spacing` | m | 250 | 90–2000 | Mesh near A, B, hazard edges and threats |
-| `fine_radius` | m | 10,000 | 0–50,000 | How far round them the fine mesh reaches |
-| `band_step` | m | 300 | 100–1000 | Altitude band spacing |
+| `fine_spacing` | m | 500 | 90–2000 | Mesh near A, B, hazard edges and threats |
+| `fine_radius` | m | 4,000 | 0–50,000 | How far round them the fine mesh reaches |
+| `band_step` | m | 250 | 100–1000 | Altitude band spacing |
 | `corridor_width` | km | auto | 10–500 | Auto widens until a route exists or the reach is spent |
-| `budget` | ms | 2000 | 100–60,000 | Search time. Past it, the best found so far, marked as such |
-| `heuristic_inflation` | ≥ 1 | 1.0 | 1–3 | Weighted A*: 1 is optimal on the mesh; 1.5 is faster and at most 50% worse |
+| `budget` | ms | 120,000 | 100–600,000 | Search time. Past it, the best found so far, marked as such |
+| `heuristic_inflation` | ≥ 1 | 1.0 | 1–3 | Weighted A*: 1 is optimal on the mesh; 1.2 is at most 20% worse, faster in the open, slower over terrain |
 | `time_in_state` | | auto | off, auto, on | Carry time as a state, not just a label, where FIFO fails (step 4.1) |
 | `models` | | both | GFS, ECMWF, both | |
 | `options` | | 3 | 1–10 | Routes returned besides the best |

@@ -25,6 +25,44 @@ use crate::pb::{CreateTask, Point4, Route, RouteCost, RouteOption, RoutePoint};
 /// Held data is read this far round the corridor's widest first try, metres.
 const MARGIN_M: f64 = 20_000.0;
 
+/// Where each plan's corridor is written for the development mesh viewer (`frontend/dev/mesh.html`): the folder
+/// `C2_MESH_DUMP` names, unset in production. `last-<asset>.json` is the latest plan for an asset, refused or not;
+/// `<order id>.json` the plan of an order taken.
+fn dump_dir() -> Option<&'static std::path::Path> {
+    static D: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    D.get_or_init(|| std::env::var_os("C2_MESH_DUMP").filter(|v| !v.is_empty()).map(Into::into)).as_deref()
+}
+
+/// A file name made of an id: letters, digits, `-` and `_` kept, anything else `_`.
+fn file_safe(id: &str) -> String {
+    id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+/// The plans kept beside the latest of each asset.
+const DUMPS_KEPT: usize = 60;
+
+/// An order taken: its asset's latest plan kept under the order's id, and the oldest past `DUMPS_KEPT` dropped.
+pub fn keep_dump(asset: &str, order_id: &str) {
+    let Some(dir) = dump_dir() else { return };
+    let last = dir.join(format!("last-{}.json", file_safe(asset)));
+    if std::fs::copy(&last, dir.join(format!("{}.json", file_safe(order_id)))).is_err() {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut kept: Vec<(std::time::SystemTime, std::path::PathBuf)> = rd
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.ends_with(".json") && !n.starts_with("last-")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    kept.sort();
+    for (_, p) in kept.iter().take(kept.len().saturating_sub(DUMPS_KEPT)) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 fn worker() -> &'static tokio::sync::Mutex<()> {
     static W: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     W.get_or_init(Default::default)
@@ -148,9 +186,11 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
     let mut fallback = crate::route::direct(a.base, &a.from, &a.to, a.cruise_mps, &a.used, a.depart_ms);
     let budget = match a.used.get("budget") {
         Some(Value::Num(n)) => *n / 1000.0,
-        _ => 8.0,
+        _ => 120.0,
     };
     fallback.note = format!("Not planned within its {budget:.0} s budget: the direct line");
+    let asset = c.assignee_id.clone();
+    let forecast_said = forecast.clone();
     let out = tokio::task::spawn_blocking(move || {
         let tables = a.tables.clone().unwrap_or_else(|| Arc::new(Tables::build(&a.model)));
         let ground: SharedGround = Arc::new(ground);
@@ -174,7 +214,35 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             },
             settings: &a.used,
         };
-        let o = search::options(&r);
+        let o = match dump_dir() {
+            Some(dir) => {
+                let (o, kept) = search::options_kept(&r);
+                if let Some(k) = &kept {
+                    let meta = format!(
+                        "{{\"asset\":{},\"from\":[{},{},{:.0}],\"to\":[{},{}],\"depart_ms\":{},\"planned_ms\":{},\"preset\":{},\"forecast\":{},\"model\":{}}}",
+                        c2_route::view::json_str(&asset),
+                        a.a.lat,
+                        a.a.lon,
+                        a.alt,
+                        a.b.lat,
+                        a.b.lon,
+                        a.depart_ms,
+                        Node::now_ms(),
+                        c2_route::view::json_str(PRESETS[a.base].id),
+                        c2_route::view::json_str(&forecast_said),
+                        c2_route::view::json_str(&model_source(&a.model)),
+                    );
+                    let json = c2_route::view::mesh_json(k, &o, a.depart_ms, &meta);
+                    let _ = std::fs::create_dir_all(dir);
+                    let path = dir.join(format!("last-{}.json", file_safe(&asset)));
+                    if let Err(e) = std::fs::write(&path, json) {
+                        tracing::warn!(error = %e, path = %path.display(), "couldn't write the mesh");
+                    }
+                }
+                o
+            }
+            None => search::options(&r),
+        };
         let Some(best) = o.route else {
             // Out of time is the planner's limit, not the route's: the direct line, checked like any route.
             if o.out_of_time {

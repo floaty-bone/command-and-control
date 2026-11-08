@@ -14,6 +14,15 @@ zenoh-link-tls = { path = "vendor/zenoh-link-tls" }
 
 # The planner's and the weather's arithmetic runs in the demo's debug builds too: unoptimised, the reach and divert
 # table over a 250 km disc took 20-30 s (ROUTE_PLANNING_PLAN step 3.3). Optimised, the node stays debuggable.
+# Every dependency optimised in dev builds too (zstd decoding tiles, SQLite, zenoh, prost): at opt-level 0 the demo's
+# six nodes spent most of a core each idling and a reach's tile reads took seconds. Built once, then cached.
+[profile.dev.package."*"]
+opt-level = 3
+
+# The node itself a little, so its loops keep up in the demo; debugging still works.
+[profile.dev.package.c2-node]
+opt-level = 1
+
 [profile.dev.package.c2-route]
 opt-level = 3
 

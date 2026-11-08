@@ -79,7 +79,9 @@ function start(n) {
     args.push('--mcu', n.mcu[0], '--mcu-asset', n.mcu[1], '--mcu-home', n.mcu[2])
     args.push('--mcu-vehicle', n.mcu[3], '--mcu-log', `../node/logs/mcu-${n.mcu[1]}.csv`)
   }
-  const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit' })
+  // Each plan's corridor for the development mesh viewer (dev/mesh.html); unset outside `npm run dev`.
+  const env = { ...process.env, C2_MESH_DUMP: process.env.C2_MESH_DUMP ?? 'dev/meshes' }
+  const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit', env })
   // It reloads from its database and rejoins the mesh, as after any crash (`npm run sim:contingency` relies on it).
   child.on('exit', (code) => {
     console.warn(`${n.id} stopped (${code}); starting it again in ${RESTART_MS / 1000} s`)

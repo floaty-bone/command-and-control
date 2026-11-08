@@ -913,6 +913,14 @@ export declare type TaskProgress = Message<"c2.v1alpha.TaskProgress"> & {
    * @generated from field: optional double fraction = 2;
    */
   fraction?: number | undefined;
+
+  /**
+   * The point of its route it is flying to now, counted from the first (where it was when planned). Unset with
+   * no route.
+   *
+   * @generated from field: optional uint32 point = 3;
+   */
+  point?: number | undefined;
 };
 
 /**

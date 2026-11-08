@@ -1895,10 +1895,18 @@ impl Node {
                 return Err(why);
             }
         }
+        let asset = match &body {
+            Request::CreateTask(c) if c.route.is_some() => Some(c.assignee_id.clone()),
+            _ => None,
+        };
         let mut st = self.state.lock().await;
         let done = st.handle(role, owner, body)?;
         let id = done.id.clone();
         self.announce(&mut st, done);
+        drop(st);
+        if let Some(asset) = asset {
+            crate::plans::keep_dump(&asset, &id);
+        }
         Ok(id)
     }
 

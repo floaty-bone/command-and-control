@@ -65,7 +65,7 @@ async function main() {
     pass(`ALPHA-1’s reach and return: a closed shape of 72 rays at ${Math.round(again.altM)} m, wind ${again.windHeld ? 'held' : 'calm'}, ${Math.round(took)} ms`)
     // One way, with nothing kept for the way home, it goes further on every ray.
     const one = again.oneWay?.points ?? []
-    const from = { lat: 31.0545, lon: -7.888 }
+    const from = { lat: 31.72, lon: -7.85 }
     const far = (pts: typeof one) => Math.max(...pts.map((p) => Math.hypot(p.latDeg - from.lat, (p.lonDeg - from.lon) * Math.cos((from.lat * Math.PI) / 180)) * 111_195))
     if (one.length !== 73 || !(far(one) > far(ring) * 1.5)) throw new Error(`one way: ${one.length} points, ${km(far(one))} against ${km(far(ring))}`)
     pass(`and one way: furthest ${km(far(one))}, out and back ${km(far(ring))}`)
@@ -97,7 +97,7 @@ async function main() {
     pass(`BRAVO-2: "${bravo.note}"; ${bravo.diverts[0]?.why ?? 'no sites'}`)
 
     // A landing site marked 3 km north of ALPHA-1.
-    const b = { lat: 31.0545, lon: -7.888 }
+    const b = { lat: 31.72, lon: -7.85 }
     const at = advance(b.lat, b.lon, 0, 3000)
     const now = (Date.now() - epoch()) / 1000
     const site = markedPoint([], 'poi-ls-reach', at.lat, at.lon, 'Operator', now, true)

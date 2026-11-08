@@ -34,3 +34,4 @@ pub mod reach;
 pub mod search;
 pub mod settings;
 pub mod shape;
+pub mod view;

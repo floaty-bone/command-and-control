@@ -42,7 +42,7 @@ mod profile;
 
 pub use air::AirGrid;
 pub use heuristic::Heuristic;
-pub use options::{describe, fmt_ci, options, Costs, Described, Options, Point};
+pub use options::{describe, fmt_ci, options, options_kept, Costs, Described, Options, Point};
 pub use plan::{plan, plan_with, vehicle, window, Corridor, Plan, Request, Try};
 pub use profile::waypoints;
 

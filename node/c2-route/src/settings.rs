@@ -759,7 +759,9 @@ pub static TABLE: &[Setting] = &[
         90.0,
         2000.0,
         "",
-        Num(1000.0),
+        // 250 m at first; 1 km after step 4.2 on the live stack; 500 m on 2026-11-08 (the user allowed 1.5–2× the
+        // time for a finer mesh: `bench_spacing`).
+        Num(500.0),
         "Mesh near A, B, hazard edges and threats",
     ),
     search(
@@ -768,8 +770,9 @@ pub static TABLE: &[Setting] = &[
         0.0,
         50000.0,
         "",
-        // 10 km at first; step 4.1's benchmark found 3 km gives the same routes for a quarter of the work.
-        Num(3000.0),
+        // 10 km at first; step 4.1's benchmark found 3 km gives the same routes for a quarter of the work; 4 km with
+        // the finer mesh of 2026-11-08.
+        Num(4000.0),
         "How far round them the fine mesh reaches",
     ),
     search(
@@ -778,7 +781,8 @@ pub static TABLE: &[Setting] = &[
         100.0,
         1000.0,
         "",
-        Num(300.0),
+        // 300 m at first; 250 m on 2026-11-08, the performance tables' own step.
+        Num(250.0),
         "Altitude band spacing",
     ),
     search(
@@ -794,9 +798,11 @@ pub static TABLE: &[Setting] = &[
         "budget",
         "ms",
         100.0,
-        60000.0,
+        600000.0,
         "",
-        Num(8000.0),
+        // 2 s, then 8 s (step 4.2); 12 s with the finer mesh of 2026-11-08; then 120 s the same day, the user asking
+        // to see every search run to the end rather than fall back (the Atlas orders take 1-15 s exact).
+        Num(120000.0),
         "Search time; past it, the best found so far, marked as such",
     ),
     search(
@@ -806,7 +812,9 @@ pub static TABLE: &[Setting] = &[
         3.0,
         "",
         // 1 at first; step 4.1's benchmark found 1.2 gives the same routes for a fiftieth of the search on long ones.
-        Num(1.2),
+        // Back to 1 on 2026-11-08: over the High Atlas 1.2 took 32-48 s where 1 took 7 s, for a costlier route, and
+        // the user wants the exact search seen working.
+        Num(1.0),
         "Weighted A*: 1 is optimal on the mesh; 1.2 is faster and at most 20% worse",
     ),
     choice(

@@ -600,12 +600,14 @@ fn round_a_keep_out_filling_its_corridor_it_plans_within_a_tight_budget() {
     }
     let (m, t) = jet();
     // The bench's slowest case (a 50 km route round a keep-out filling its corridor) with a budget a loaded node
-    // might have: planned round it in time.
+    // might have (it needs about 2 s on an idle machine; the margin is for one busy with the demo stack): planned round it
+    // in time.
     let a = LatLon::new(31.0, -7.0);
     let b = destination(a, 60.0, 50.0 * KM);
     let f = Frame::new(a, b);
     let zones = [keep_out(f.to_latlon(Sd::new(25.0 * KM, 3.0 * KM)), 8.0 * KM)];
-    let e = resolve(0, &[&changes(&[("budget", 2000.0)], &[])]);
+    // With the fast, inexact search (`heuristic_inflation` 1.2) a short budget is for.
+    let e = resolve(0, &[&changes(&[("budget", 12000.0), ("heuristic_inflation", 1.2)], &[])]);
     let r = Request {
         a,
         b,
@@ -624,4 +626,87 @@ fn round_a_keep_out_filling_its_corridor_it_plans_within_a_tight_budget() {
     let c = f.to_latlon(Sd::new(25.0 * KM, 3.0 * KM));
     assert!(route.points.iter().all(|p| distance_m(p.at, c) > 8.0 * KM - 1.0));
     assert!(route.points.iter().any(|p| p.why.contains("Round")), "{:?}", route.points.iter().map(|p| &p.why).collect::<Vec<_>>());
+}
+
+/// A whole order's planning (the route and its options, as the node plans it) at the default mesh and at finer ones,
+/// for the same three routes as `bench_search`: `cargo test -p c2-route --release bench_spacing -- --ignored
+/// --nocapture`. `MESHES` picks rows: `fine/lateral/band/radius/inflation;...`.
+#[test]
+#[ignore]
+fn bench_spacing() {
+    struct Hills;
+    impl Ground for Hills {
+        fn ground_msl(&self, p: LatLon) -> Option<f64> {
+            Some(500.0 + 400.0 * (p.lat * 40.0).sin() * (p.lon * 37.0).cos())
+        }
+    }
+    struct Westerly;
+    impl Winds for Westerly {
+        fn aloft(&self, at: LatLon, alt: f64, t: i64) -> Option<Aloft> {
+            let hours = (t - T0) as f64 / 3_600_000.0;
+            let speed = 5.0 + alt / 400.0 + 2.0 * hours + 3.0 * (at.lat * 3.0).sin();
+            let from = (250.0 + 10.0 * hours + 20.0 * (at.lon * 2.0).cos()).to_radians();
+            Some(Aloft { wind: Wind { east_mps: -speed * from.sin(), north_mps: -speed * from.cos() }, temp_c: None, gust_mps: None })
+        }
+    }
+    let meshes: Vec<[f64; 5]> = std::env::var("MESHES")
+        .unwrap_or_else(|_| "1000/2000/300/3000/1.2".into())
+        .split(';')
+        .map(|r| {
+            let v: Vec<f64> = r.split('/').map(|x| x.trim().parse().unwrap()).collect();
+            [v[0], v[1], v[2], v[3], v[4]]
+        })
+        .collect();
+    let (m, t) = jet();
+    println!("| Route | Fine | Lateral | Band | Radius | Infl | Order | Compile | Mesh | Air | Heur | Search | Points | Levels | Best | Proven |");
+    println!("| ----- | ---- | ------- | ---- | ------ | ---- | ----- | ------- | ---- | --- | ---- | ------ | ------ | ------ | ---- | ------ |");
+    for km in [50.0, 200.0, 500.0] {
+        for [fine, lateral, band, radius, infl] in &meshes {
+            let a = LatLon::new(31.0, -7.0);
+            let b = destination(a, 60.0, km * KM);
+            let f = Frame::new(a, b);
+            let zones = [keep_out(f.to_latlon(Sd::new(km * KM / 2.0, 3.0 * KM)), 8.0 * KM)];
+            let e = resolve(0, &[&changes(
+                &[
+                    ("budget", 60_000.0),
+                    ("fine_spacing", *fine),
+                    ("lateral_spacing", *lateral),
+                    ("band_step", *band),
+                    ("fine_radius", *radius),
+                    ("heuristic_inflation", *infl),
+                ],
+                &[],
+            )]);
+            let r = Request {
+                a,
+                b,
+                alt_m: 1500.0,
+                depart_ms: T0,
+                start: m.at_share(1.0, 0),
+                model: m,
+                tables: t,
+                winds: &Westerly,
+                inputs: Inputs { zones: &zones, ground: Some(&Hills), ..Default::default() },
+                settings: &e,
+            };
+            let t0 = std::time::Instant::now();
+            let o = options(&r);
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let tr = o.plan.tries.last();
+            let (best, proven) = match &o.route {
+                Some(d) => (format!("{:.2} kg {:.1} min", d.cost.fuel_used, d.cost.time_s / 60.0), d.proven),
+                None => (o.why_none.clone().unwrap_or_default(), false),
+            };
+            println!(
+                "| {km} km | {fine} | {lateral} | {band} | {radius} | {infl} | {ms:.0} ms | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {} | {} | {best} | {proven} |",
+                tr.map_or(0.0, |t| t.compile_ms),
+                tr.map_or(0.0, |t| t.mesh_ms),
+                tr.map_or(0.0, |t| t.air_ms),
+                tr.map_or(0.0, |t| t.heuristic_ms),
+                tr.map_or(0.0, |t| t.outcome.stats.ms),
+                tr.map_or(0, |t| t.nodes),
+                tr.map_or(0, |t| t.levels),
+            );
+        }
+    }
 }

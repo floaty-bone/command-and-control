@@ -31,8 +31,8 @@ pub const PRESENCE_EVERY: Duration = Duration::from_secs(2);
 /// How long a command waits for the owning node's answer.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a new order is waited for: its asset's node plans its route before answering (ROUTE_PLANNING_PLAN step
-/// 4.2), within the plan's budget (8 s by default) and its options after.
-pub const ORDER_TIMEOUT: Duration = Duration::from_secs(30);
+/// 4.2), within the plan's budget (120 s by default) and its options after, each with that budget too.
+pub const ORDER_TIMEOUT: Duration = Duration::from_secs(300);
 /// How often each node offers its peers a digest of what it holds.
 pub const SYNC_EVERY: Duration = Duration::from_secs(30);
 /// How long a record asked for may take to arrive before it stops counting as syncing.

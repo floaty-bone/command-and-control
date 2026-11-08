@@ -336,6 +336,11 @@ fn hold(d: &mut Described, early_s: f64, allowed: &str, burn_per_min: f64, full:
 
 /// The route for a plan, and its options.
 pub fn options(r: &Request) -> Options {
+    options_kept(r).0
+}
+
+/// `options`, and the corridor the route was searched in (for the development mesh viewer, `crate::view`).
+pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
     let base = Settings::from_settings(r.settings, r.model);
     let unit = tables::ci_unit(r.model);
     let own_ci = base.cost_index / unit;
@@ -344,12 +349,12 @@ pub fn options(r: &Request) -> Options {
     let mut out = Options { route: None, why_none: None, out_of_time: false, options: Vec::new(), note: String::new(), cost_index: own_ci, plan };
     let (Some(k), Some(first)) = (corridor, first) else {
         out.why_none = Some(out.plan.refused.clone().unwrap_or_else(|| "No corridor".into()));
-        return out;
+        return (out, None);
     };
     let Some(f) = found(&first).cloned() else {
         out.out_of_time = first.stats.budget_hit;
         out.why_none = Some(first.why_none.clone().unwrap_or_else(|| "No route".into()));
-        return out;
+        return (out, Some(k));
     };
     let mut route = describe(&f, &k, r, "Best");
     let mut ci = own_ci;
@@ -461,7 +466,7 @@ pub fn options(r: &Request) -> Options {
         out.options.push(d);
     }
     out.route = Some(route);
-    out
+    (out, Some(k))
 }
 
 /// A cost index as the options name it: "1.0", "0", "0.3".

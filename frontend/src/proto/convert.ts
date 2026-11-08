@@ -935,7 +935,7 @@ export function taskToProto(t: Task): PbTask {
     error: t.error ? { code: ERROR_CODE.to(t.error.code), message: t.error.message } : undefined,
     cancelRequested: t.cancelRequested ?? false,
     note: t.note ?? '',
-    progress: { remainingM: t.remainingM ?? undefined, fraction: t.progress },
+    progress: { remainingM: t.remainingM ?? undefined, fraction: t.progress, point: t.flightIndex },
     parentTaskId: t.parentId ?? '',
     teamId: t.teamId ?? '',
     plan: t.plan ? planToProto(t.plan) : undefined,
@@ -959,6 +959,7 @@ export function protoToTask(p: PbTask): Task {
   if (p.cancelRequested) task.cancelRequested = true
   if (p.note) task.note = p.note
   if (p.progress?.fraction !== undefined) task.progress = p.progress.fraction
+  if (p.progress?.point !== undefined) task.flightIndex = p.progress.point
   if (p.deliveryState === DeliveryState.PENDING && p.status === PbTaskStatus.CREATED) task.pending = true
   if (p.parentTaskId) task.parentId = p.parentTaskId
   if (p.teamId) task.teamId = p.teamId

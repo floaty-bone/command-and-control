@@ -46,8 +46,8 @@ const FIRST_SQUAWK = 4501
 // re-samples them from the elevation data as the vehicles move, so these are a starting point rather
 // than the source of truth.
 export const INITIAL_ASSETS: Asset[] = identify([
-  // Starts at AO's eastern edge and flies west across it, clipping NO-GO on the way (a keep-out Warning).
-  vehicle('delta-vtol', { id: 'a1', callsign: 'ALPHA-1', status: 'active', lat: 31.0545, lon: -7.888, alt: 5800, heading: 280, speed: 90, battery: 82 }),
+  // Starts over the flat Haouz plain north-east of Marrakech, ground about 470 m, flying west.
+  vehicle('delta-vtol', { id: 'a1', callsign: 'ALPHA-1', status: 'active', lat: 31.72, lon: -7.85, alt: 1000, heading: 280, speed: 90, battery: 82 }),
   // Flown through its flight controller (`npm run dev` starts quadcopter's firmware for it).
   // Its airframe is the firmware's, not the simulator's to spend: no one-way attack.
   vehicle('quadcopter', {

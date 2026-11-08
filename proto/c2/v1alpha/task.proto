@@ -310,6 +310,9 @@ message TaskProgress {
   optional double remaining_m = 1;
   // How far through, 0 to 1, for orders that have an end: a search.
   optional double fraction = 2;
+  // The point of its route it is flying to now, counted from the first (where it was when planned). Unset with
+  // no route.
+  optional uint32 point = 3;
 }
 
 enum DeliveryState {

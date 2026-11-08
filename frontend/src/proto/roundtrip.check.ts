@@ -25,7 +25,7 @@ import { acknowledge } from '../data/alerts'
 const SIM_ONLY: Record<string, string[]> = {
   asset: ['status', 'anchor', 'expended'],
   track: ['contactId', 'picture', 'cov', 'wander'],
-  task: ['route', 'routeIndex', 'routeLengthM', 'sortie', 'flightIndex'],
+  task: ['route', 'routeIndex', 'routeLengthM', 'sortie'],
   zone: [],
   alert: [],
 }

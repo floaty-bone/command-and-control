@@ -294,7 +294,7 @@ impl Params {
             floor_agl: n("floor", 300.0),
             ceiling: capped("ceiling", v.ceiling_m),
             bands,
-            band_step: n("band_step", 300.0),
+            band_step: n("band_step", 250.0),
             terrain_clearance: n("terrain_clearance", 150.0),
             terrain_radius: n("terrain_clearance_radius", 1000.0),
             wind_limit: capped("wind_limit", v.wind_limit_mps),
@@ -317,7 +317,7 @@ impl Params {
             zone_buffer: n("zone_buffer", 500.0),
             zone_soft: n("zone_soft_band", 1000.0),
             threat_buffer: n("threat_buffer", 2000.0),
-            fine_spacing: n("fine_spacing", 1000.0),
+            fine_spacing: n("fine_spacing", 500.0),
             lateral_spacing: n("lateral_spacing", 2000.0),
             terrain_sample: terrain::TERRAIN_CELL_M,
             costs: Costs {

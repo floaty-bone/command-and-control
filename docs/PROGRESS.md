@@ -397,6 +397,41 @@ a haze across the top (0.06, fainter than a zone's: its colour is saturated), an
 following the ground for an AGL ceiling. Unselected threats and unlimited ones keep only their ring. Checked in
 headless Chrome on a test mesh: RADAR-1 at 3,000 m AGL drawn round its ring. No console errors.
 
+*After item 15 (2026-11-08).* A review of the solver as built through step 4.2, with the improvements past the plan
+ranked by effect: [ROUTE_PLANNING_NEXT.md](./plans/ROUTE_PLANNING_NEXT.md). Calibrating each vehicle from its flights
+is a given; the user prefers measured wind correcting the forecast as the first of the rest, then in-flight
+re-planning (step 6.1) and a continuous refinement pass after the A*. Nothing planned in full yet.
+
+*A finer mesh, and a viewer for it (2026-11-08).* The user allowed 1.5–2× the planning time for a finer mesh. A new
+benchmark, `bench_spacing` (`cargo test -p c2-route --release bench_spacing -- --ignored --nocapture`, rows set by
+`MESHES`), times a whole order (the route and its options, as the node plans it) and showed where the time goes: the
+heuristic (rebuilt for each option's cost index) and the compile, not the search. Halving `lateral_spacing` to 1 km
+made the search 20–60 s and lost the 500 km route; `heuristic_inflation` 1.0 did the same. The finer mesh spends it
+round outlines and in height: `fine_spacing` 1 km → 500 m, `fine_radius` 3 → 4 km, `band_step` 300 → 250 m (the
+tables' own step), `budget` 8 → 12 s. A whole order on this PC, before → after: 50 km round a keep-out 1.1–1.3 s →
+3.0–3.7 s, 200 km 2.9 s → 3.9–4.5 s, 500 km 8.4–10.4 s → 11–13 s (one heuristic and the compile take most of it).
+The routes on these synthetic scenes moved by at most 0.5% (200 km: 9.75 → 9.70 kg): they were near converged; the
+gain is in tight places like the live stack's 125 km order round a keep-out. The tight-budget test now has 6 s (it
+needs about 2 s, three times what it had at 1 km). Checked: `c2-route` 100, `c2-node` 211.
+The **mesh viewer** is for development only: `cargo run -p c2-route --release --example mesh_view -- [km] [keep-out
+km] [hills|flat] [westerly|calm] [out] [setting=value…]` writes `frontend/dev/mesh.json` (ignored by git), and
+`http://localhost:5173/dev/mesh.html` (`?f=` another file, or drop one on it) draws every state of the corridor in
+3D: open by spacing, closed by terrain or a zone, the terrain floor, zones, and the route with each point's why on
+hover; sliced by a range of levels, one level with its joins, and across- and along-track slabs; top, side and end
+views. Not in the app's build. Checked in headless Chrome on the 50 and 200 km scenes, no console errors.
+
+*The exact search, unhurried (2026-11-08).* On the live stack an order of ALPHA-1's into the High Atlas showed
+"Below the terrain floor · 1,000 m · in 6 min · 19 km ahead": its plan ran out of time, and the node kept the direct
+line at the asset's height (`route::direct`), which the check walked into the hills. `examples/plan_terrain.rs` plans
+such orders on terrain taken from a node's object store: into the Atlas (75 km, ground 3,300 m) took 20 s at the 1 km
+mesh and 48 s at 500 m with `heuristic_inflation` 1.2, but 7 s exact (1.0), for a cheaper route (5.86 kg against
+5.93); the inflated search wanders over terrain. The user asked to see the full search work rather than its limits:
+`heuristic_inflation` is 1.0 again, `budget` 120 s (bounds to 600 s) and an order waits 300 s on the mesh
+(`ORDER_TIMEOUT`). Exact, the five Atlas orders plan in 0.9-13 s, every one proven; long open routes can take longer
+(the synthetic 500 km one, 75 s). Still to do: the search fast over terrain (each join's highest floor once per
+corridor; a heuristic that knows the climb), then a tighter budget; and a direct-line fallback that never goes through
+the ground.
+
 ---
 
 ## Item 14 — Weather ✅

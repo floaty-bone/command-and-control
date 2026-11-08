@@ -23,3 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 public/cesium
+
+# The planner mesh viewer's data (cargo run -p c2-route --example mesh_view)
+dev/*.json
+dev/meshes/

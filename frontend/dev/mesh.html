@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Planner mesh</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --bg: #19191b;
+        --bg-sidebar: #212123;
+        --bg-control: rgba(255, 255, 255, 0.07);
+        --separator: #38383a;
+        --text: #f5f5f7;
+        --text-value: #d6d6da;
+        --text-secondary: #9b9ba1;
+        --text-tertiary: #68686e;
+        --accent: #0a84ff;
+        --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Inter Variable', system-ui, sans-serif;
+        --font-mono: ui-monospace, 'JetBrains Mono Variable', Menlo, monospace;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text-value); font: 11px/1.4 var(--font-sans); overflow: hidden; }
+      #app { display: grid; grid-template-columns: 1fr 232px; height: 100%; }
+      #view { position: relative; min-width: 0; }
+      #view canvas { display: block; }
+      #hint { position: absolute; left: 8px; bottom: 6px; color: var(--text-tertiary); pointer-events: none; }
+      #hover { position: absolute; pointer-events: none; padding: 2px 5px; background: var(--bg-sidebar); border: 1px solid var(--separator); color: var(--text-value); font-family: var(--font-mono); display: none; white-space: pre; }
+      aside { background: var(--bg-sidebar); border-left: 1px solid var(--separator); overflow-y: auto; }
+      h2 { margin: 0; padding: 6px 8px 3px; font-size: 11px; font-weight: 600; color: var(--text-secondary); border-top: 1px solid var(--separator); }
+      h2:first-child { border-top: 0; }
+      .row { display: grid; grid-template-columns: 74px 1fr 52px; align-items: center; gap: 6px; padding: 1px 8px; min-height: 20px; }
+      .row label { color: var(--text-secondary); white-space: nowrap; }
+      .row output, .row .v { font-family: var(--font-mono); color: var(--text-value); text-align: right; white-space: nowrap; }
+      .kv { display: grid; grid-template-columns: 74px 1fr; padding: 1px 8px; }
+      .kv span:first-child { color: var(--text-secondary); }
+      .kv span:last-child { font-family: var(--font-mono); color: var(--text-value); text-align: right; }
+      input[type='range'] { width: 100%; height: 14px; margin: 0; accent-color: var(--text-secondary); }
+      input[type='checkbox'] { margin: 0; accent-color: var(--accent); }
+      .check { display: flex; align-items: center; gap: 6px; padding: 1px 8px; min-height: 20px; color: var(--text-secondary); }
+      .check input { justify-self: start; }
+      .seg { display: flex; gap: 1px; padding: 3px 8px 5px; }
+      .seg button { flex: 1; height: 18px; border: 0; background: var(--bg-control); color: var(--text-secondary); font: 11px var(--font-sans); cursor: pointer; }
+      .seg button:hover { color: var(--text); }
+      .key { display: inline-block; width: 7px; height: 7px; margin-right: 5px; vertical-align: 0; }
+      .legend { padding: 2px 8px 6px; color: var(--text-secondary); line-height: 18px; }
+      #status { color: var(--text-tertiary); padding: 4px 8px; }
+      #orders { padding-bottom: 4px; }
+      .order { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 0 8px; height: 20px; align-items: center; cursor: pointer; white-space: nowrap; }
+      .order:hover { background: rgba(255, 255, 255, 0.04); }
+      .order.sel { background: rgba(255, 255, 255, 0.1); }
+      .order .who { color: var(--text-value); overflow: hidden; text-overflow: ellipsis; }
+      .order .who span { color: var(--text-secondary); }
+      .order .what { color: var(--text-secondary); font-family: var(--font-mono); }
+      .order.none { cursor: default; }
+      .order.none .who, .order.none .who span, .order.none .what { color: var(--text-tertiary); }
+      .empty { color: var(--text-tertiary); padding: 2px 8px; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="view"><div id="hover"></div><div id="hint">Drag to orbit · right-drag to pan · wheel to zoom · 1 top · 2 side · 3 end · drop a mesh JSON here</div></div>
+      <aside>
+        <h2>Orders</h2>
+        <div id="orders"><div class="empty">Connecting to the node…</div></div>
+        <h2>Mesh</h2>
+        <div id="facts"></div>
+        <h2>Slice</h2>
+        <div class="row"><label for="lo">Lowest level</label><input id="lo" type="range" min="0" value="0" /><output id="loV"></output></div>
+        <div class="row"><label for="hi">Highest level</label><input id="hi" type="range" min="0" value="0" /><output id="hiV"></output></div>
+        <label class="check"><input id="one" type="checkbox" /> One level (with joins)</label>
+        <label class="check"><input id="cutD" type="checkbox" /> Across-track slice</label>
+        <div class="row"><label for="d">At d</label><input id="d" type="range" min="-1" max="1" step="0.001" value="0" /><output id="dV"></output></div>
+        <label class="check"><input id="cutS" type="checkbox" /> Along-track slice</label>
+        <div class="row"><label for="s">At s</label><input id="s" type="range" min="0" max="1" step="0.001" value="0.5" /><output id="sV"></output></div>
+        <div class="row"><label for="thick">Thickness</label><input id="thick" type="range" min="100" max="5000" step="100" value="600" /><output id="thickV"></output></div>
+        <h2>Show</h2>
+        <label class="check"><input id="showOpen" type="checkbox" checked /> Open states</label>
+        <label class="check"><input id="showClosed" type="checkbox" checked /> Closed states</label>
+        <label class="check"><input id="showFloor" type="checkbox" checked /> Terrain floor</label>
+        <label class="check"><input id="showZones" type="checkbox" checked /> Zones</label>
+        <label class="check"><input id="showRoute" type="checkbox" checked /> Route</label>
+        <div class="row"><label for="ex">Vertical ×</label><input id="ex" type="range" min="1" max="12" step="0.5" value="4" /><output id="exV"></output></div>
+        <div class="legend">
+          <div><span class="key" style="background:#d6d6da"></span>Open, fine spacing</div>
+          <div><span class="key" style="background:#68686e"></span>Open, coarser</div>
+          <div><span class="key" style="background:#7a5a3a"></span>Closed by terrain</div>
+          <div><span class="key" style="background:#a8433b"></span>Closed by a zone or hazard</div>
+          <div><span class="key" style="background:#0a84ff"></span>Route</div>
+        </div>
+        <h2>View</h2>
+        <div class="seg"><button data-v="top">Top</button><button data-v="side">Side</button><button data-v="end">End</button></div>
+        <div id="status"></div>
+      </aside>
+    </div>
+    <script type="module" src="./mesh.ts"></script>
+  </body>
+</html>
