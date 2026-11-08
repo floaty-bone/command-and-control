@@ -428,8 +428,11 @@ mesh and 48 s at 500 m with `heuristic_inflation` 1.2, but 7 s exact (1.0), for 
 5.93); the inflated search wanders over terrain. The user asked to see the full search work rather than its limits:
 `heuristic_inflation` is 1.0 again, `budget` 120 s (bounds to 600 s) and an order waits 300 s on the mesh
 (`ORDER_TIMEOUT`). Exact, the five Atlas orders plan in 0.9-13 s, every one proven; long open routes can take longer
-(the synthetic 500 km one, 75 s). Still to do: the search fast over terrain (each join's highest floor once per
-corridor; a heuristic that knows the climb), then a tighter budget.
+(the synthetic 500 km one, 75 s). The search over terrain was then measured again (`plan_terrain`, release, defaults):
+whole orders into the Atlas plan in 0.2–3.7 s, every one proven, the search itself 6 ms–2.8 s over 266–83,085
+labels. Caching each join's highest floor so a join into the ground is refused unpriced changed nothing (the same
+routes in the same time): levels under a point's floor are already left out, and the time goes on the joins that can
+be flown. A heuristic that knows the climb is left until a search is too slow.
 
 *The direct line over the ground (2026-11-08).* A plan out of time kept the direct line at the asset's height, into
 the hills. Now it climbs where the asset is to the highest terrain floor on the line
