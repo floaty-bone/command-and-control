@@ -172,8 +172,12 @@ pub struct Basis {
     pub cruise_mps: f64,
 }
 
+/// How fast the direct line is taken to climb over the terrain, m/s: a cautious figure, for its times only.
+const DIRECT_CLIMB_MPS: f64 = 5.0;
+
 /// The direct line from where the asset is to `to`, at its own altitude and cruise speed: the route where its node
-/// can't plan one.
+/// can't plan one. With `floor` (the highest terrain floor along the line, `compile::terrain::line_floor`) above
+/// that altitude, it climbs over the floor where it is before it sets off, so it never goes through the ground.
 pub fn direct(
     preset: usize,
     from: &Position,
@@ -181,30 +185,34 @@ pub fn direct(
     cruise_mps: f64,
     used: &Effective,
     now_ms: i64,
+    floor: Option<f64>,
 ) -> Route {
-    let alt = from.alt_hae_m;
+    let alt = floor.map_or(from.alt_hae_m, |f| from.alt_hae_m.max(f));
+    let climbed = now_ms + ((alt - from.alt_hae_m) / DIRECT_CLIMB_MPS * 1000.0) as i64;
     let length = crate::capable::distance_m(from.lat_deg, from.lon_deg, to.lat_deg, to.lon_deg);
     let arrive = match cruise_mps > 0.0 {
-        true => now_ms + (length / cruise_mps * 1000.0) as i64,
+        true => climbed + (length / cruise_mps * 1000.0) as i64,
         false => 0,
     };
-    let point = |lat_deg: f64, lon_deg: f64, time_ms: i64, why: &str| RoutePoint {
+    let point = |lat_deg: f64, lon_deg: f64, alt_m: f64, time_ms: i64, why: &str| RoutePoint {
         at: Some(Point4 {
             lat_deg,
             lon_deg,
-            alt_m: alt,
+            alt_m,
             time_ms,
         }),
         airspeed_mps: cruise_mps,
         why: why.to_string(),
         ..Default::default()
     };
+    let mut points = vec![point(from.lat_deg, from.lon_deg, from.alt_hae_m, now_ms, "From here")];
+    if alt > from.alt_hae_m {
+        points.push(point(from.lat_deg, from.lon_deg, alt, climbed, "Climbs over the terrain on the direct line"));
+    }
+    points.push(point(to.lat_deg, to.lon_deg, alt, arrive, "Direct, at its altitude and cruise"));
     Route {
         preset: PRESETS[preset].id.to_string(),
-        points: vec![
-            point(from.lat_deg, from.lon_deg, now_ms, "From here"),
-            point(to.lat_deg, to.lon_deg, arrive, "Direct, at its altitude and cruise"),
-        ],
+        points,
         model_source: "Not planned: the direct line at cruise".into(),
         planned_at: Some(crate::tasks::timestamp(now_ms)),
         settings_used: table::numbers(used).into_iter().collect(),
@@ -390,7 +398,7 @@ mod tests {
             lat_deg: 31.0,
             lon_deg: -7.9,
         };
-        let r = direct(0, &from, &to, 50.0, &table::resolve(0, &[]), 1_000_000);
+        let r = direct(0, &from, &to, 50.0, &table::resolve(0, &[]), 1_000_000, Some(3000.0));
         assert_eq!(r.preset, "range");
         assert_eq!(r.points.len(), 2);
         let b = r.points[1].at.as_ref().unwrap();
@@ -399,5 +407,10 @@ mod tests {
         // ~9.5 km at 50 m/s: about 190 s.
         assert!((b.time_ms - 1_000_000 - 190_000).abs() < 5_000, "{}", b.time_ms);
         assert_eq!(r.settings_used["floor"], 300.0);
+        // A floor over its altitude: it climbs where it is, then holds the floor; 800 m at 5 m/s is 160 s.
+        let r = direct(0, &from, &to, 50.0, &table::resolve(0, &[]), 1_000_000, Some(5000.0));
+        let alts: Vec<f64> = r.points.iter().map(|p| p.at.as_ref().unwrap().alt_m).collect();
+        assert_eq!(alts, [4200.0, 5000.0, 5000.0]);
+        assert_eq!(r.points[1].at.as_ref().unwrap().time_ms, 1_160_000);
     }
 }

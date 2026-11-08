@@ -182,13 +182,10 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
     let forecast = crate::checks::forecast_line(&models[..models.len().min(1)]);
     let now = Node::now_ms();
     let (zones, hazards, threats) = crate::inputs::all(&a.entities, now);
-    // Where the budget runs out before any route is found.
-    let mut fallback = crate::route::direct(a.base, &a.from, &a.to, a.cruise_mps, &a.used, a.depart_ms);
     let budget = match a.used.get("budget") {
         Some(Value::Num(n)) => *n / 1000.0,
         _ => 120.0,
     };
-    fallback.note = format!("Not planned within its {budget:.0} s budget: the direct line");
     let asset = c.assignee_id.clone();
     let forecast_said = forecast.clone();
     let out = tokio::task::spawn_blocking(move || {
@@ -244,9 +241,25 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             None => search::options(&r),
         };
         let Some(best) = o.route else {
-            // Out of time is the planner's limit, not the route's: the direct line, checked like any route.
+            // Out of time is the planner's limit, not the route's: the direct line over the terrain floor, checked
+            // like any route.
             if o.out_of_time {
-                return Ok(None);
+                let n = |k: &str, d: f64| match a.used.get(k) {
+                    Some(Value::Num(n)) => *n,
+                    _ => d,
+                };
+                let floor = c2_route::compile::terrain::line_floor(
+                    a.a,
+                    a.b,
+                    &*ground,
+                    n("floor", 300.0),
+                    n("terrain_clearance", 150.0),
+                    n("terrain_clearance_radius", 1000.0),
+                );
+                let mut fallback =
+                    crate::route::direct(a.base, &a.from, &a.to, a.cruise_mps, &a.used, a.depart_ms, floor);
+                fallback.note = format!("Not planned within its {budget:.0} s budget: the direct line");
+                return Ok(fallback);
             }
             return Err(o.why_none.unwrap_or_else(|| "No route".into()));
         };
@@ -256,7 +269,7 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
         if models.is_empty() {
             note = if note.is_empty() { "No weather held: planned in still air".into() } else { format!("{note} · no weather held") };
         }
-        Ok(Some(Route {
+        Ok(Route {
             preset: PRESETS[a.base].id.to_string(),
             points: best.points.iter().map(point_pb).collect(),
             cost: Some(cost_pb(&best.cost)),
@@ -267,11 +280,10 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             forecast_run: forecast,
             settings_used: used,
             note,
-        }))
+        })
     })
     .await
     .ok()?;
-    let out = out.map(|r| r.unwrap_or(fallback));
     tracing::info!(
         asset = %c.assignee_id,
         ms = began.elapsed().as_millis() as u64,

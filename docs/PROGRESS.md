@@ -429,8 +429,15 @@ mesh and 48 s at 500 m with `heuristic_inflation` 1.2, but 7 s exact (1.0), for 
 `heuristic_inflation` is 1.0 again, `budget` 120 s (bounds to 600 s) and an order waits 300 s on the mesh
 (`ORDER_TIMEOUT`). Exact, the five Atlas orders plan in 0.9-13 s, every one proven; long open routes can take longer
 (the synthetic 500 km one, 75 s). Still to do: the search fast over terrain (each join's highest floor once per
-corridor; a heuristic that knows the climb), then a tighter budget; and a direct-line fallback that never goes through
-the ground.
+corridor; a heuristic that knows the climb), then a tighter budget.
+
+*The direct line over the ground (2026-11-08).* A plan out of time kept the direct line at the asset's height, into
+the hills. Now it climbs where the asset is to the highest terrain floor on the line
+(`compile::terrain::line_floor`: the check's own floor, the ground within `terrain_clearance_radius` plus
+`terrain_clearance`, or the ground plus `floor`), then holds it to B. On the Atlas terrain with a 200 ms budget
+(`plan_terrain`, which now prints each line's floor against its highest ground): the line to Ouarzazate ran out of
+time and would hold 2,993 m over ground reaching 2,677 m; the Atlas line 4,277 m over 3,977 m. The direct line given
+where a node has no performance model (`route_for`) still holds the asset's height: no ground is read there.
 
 ---
 

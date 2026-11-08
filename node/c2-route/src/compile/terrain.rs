@@ -177,9 +177,49 @@ impl Raster {
     }
 }
 
+/// The highest terrain floor along the great circle from `a` to `b`, m MSL: the height a direct line must hold to
+/// clear the ground everywhere on it (the check's own floor: the highest ground within `radius` plus `clearance`, or
+/// the ground plus `floor_agl` where that is higher). None where no ground is held along it; ground not held on part
+/// of it is left out.
+pub fn line_floor(
+    a: crate::geo::LatLon,
+    b: crate::geo::LatLon,
+    ground: &dyn Ground,
+    floor_agl: f64,
+    clearance: f64,
+    radius: f64,
+) -> Option<f64> {
+    let frame = Frame::new(a, b);
+    let line = Bbox { s0: 0.0, d0: 0.0, s1: frame.length, d1: 0.0 };
+    let r = Raster::build(&frame, line, ground, floor_agl, clearance, radius, TERRAIN_CELL_M);
+    let n = (frame.length / (r.cell / 2.0)).ceil().max(1.0) as usize;
+    (0..=n)
+        .filter_map(|k| r.floor(Sd::new(frame.length * k as f64 / n as f64, 0.0)))
+        .fold(None, |m: Option<f64>, f| Some(m.map_or(f, |m| m.max(f))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Ridge;
+    impl Ground for Ridge {
+        fn ground_msl(&self, at: crate::geo::LatLon) -> Option<f64> {
+            // A ridge 2,000 m high across the line, between 0.20° and 0.22° east.
+            Some(if (0.20..0.22).contains(&at.lon) { 2000.0 } else { 100.0 })
+        }
+    }
+
+    #[test]
+    fn a_direct_line_clears_the_ridge_it_crosses() {
+        use crate::geo::LatLon;
+        let f = line_floor(LatLon::new(0.0, 0.0), LatLon::new(0.0, 0.5), &Ridge, 300.0, 150.0, 1000.0);
+        // Over the ridge the floor (the ground plus 300 m) is higher than the clearance (its top plus 150 m).
+        assert_eq!(f, Some(2300.0));
+        // Stopping 5 km short of it, only the low ground counts.
+        let f = line_floor(LatLon::new(0.0, 0.0), LatLon::new(0.0, 0.15), &Ridge, 300.0, 150.0, 1000.0);
+        assert_eq!(f, Some(400.0));
+    }
 
     #[test]
     fn the_max_filter_spreads_peaks_and_unknowns() {

@@ -2920,7 +2920,7 @@ impl State {
     /// one (no performance model, an order from before planning).
     pub(crate) fn route_for(&self, c: &CreateTask, plan: &crate::pb::PlanRequest) -> Option<crate::pb::Route> {
         let b = self.route_basis(c, plan)?;
-        Some(route::direct(b.base, &b.from, &b.to, b.cruise_mps, &b.used, b.start_ms))
+        Some(route::direct(b.base, &b.from, &b.to, b.cruise_mps, &b.used, b.start_ms, None))
     }
 
     /// What an order is aimed at, as this node holds it: its track or zone, if it names one.

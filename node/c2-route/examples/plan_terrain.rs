@@ -1,5 +1,6 @@
 //! Orders planned over real terrain taken from a node's object store, timed the way the node plans them
-//! (`search::options`): to see whether they plan within the budget or fall back to the direct line.
+//! (`search::options`): to see whether they plan within the budget or fall back to the direct line. Then, for each,
+//! the height that direct line would hold (`compile::terrain::line_floor`) against the highest ground on it.
 //!
 //! ```text
 //! cargo run -p c2-route --release --example plan_terrain -- <dir of terrain tiles> [setting=value…]
@@ -114,5 +115,17 @@ fn main() {
             ground.ground_msl(b).map_or("—".into(), |g| format!("{g:.0} m")),
             if o.out_of_time { " · OUT OF TIME: the node keeps the direct line" } else { "" }
         );
+    }
+    println!();
+    println!("| To | Highest ground on the line | Direct line's floor |");
+    println!("| -- | -------------------------- | ------------------- |");
+    for (name, b) in to {
+        let n = (distance_m(a, b) / 45.0).ceil() as usize;
+        let frame = c2_route::geo::Frame::new(a, b);
+        let top = (0..=n)
+            .filter_map(|k| ground.ground_msl(frame.to_latlon(c2_route::geo::Sd::new(frame.length * k as f64 / n as f64, 0.0))))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let floor = c2_route::compile::terrain::line_floor(a, b, &ground, 300.0, 150.0, 1000.0);
+        println!("| {name} | {top:.0} m | {} |", floor.map_or("—".into(), |f| format!("{f:.0} m")));
     }
 }
