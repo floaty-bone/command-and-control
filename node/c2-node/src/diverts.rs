@@ -322,6 +322,7 @@ async fn work(node: &Node, a: Ask, now: i64) -> Result<Reach, String> {
             ceiling_m: a.model.limits.ceiling_m,
             wind_limit_mps: a.landing.wind_mps,
             gust_limit_mps: a.landing.gust_mps,
+            rcs_m2: a.model.nav.rcs_m2,
         };
         let spec = reach::disc_spec(radius);
         let mut params = Params::from_settings(&a.settings, &vehicle);

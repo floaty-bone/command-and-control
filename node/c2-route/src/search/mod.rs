@@ -122,6 +122,10 @@ pub struct Settings {
     pub exposure_allowance_s: f64,
     /// A second past the allowance.
     pub exposure_cost: f64,
+    /// A second seen outside every reach (`compile::Here::visible`).
+    pub visibility_cost: f64,
+    /// A second within a line-of-sight threat's detection range the ground doesn't hide, × the leg's own burn.
+    pub masking_bonus: f64,
     /// Fuel (kg) or energy (Wh) to have left at B.
     pub reserve: f64,
     pub airspeed_min: f64,
@@ -167,6 +171,8 @@ impl Settings {
             },
             exposure_allowance_s: n("exposure_allowance_s", 0.0),
             exposure_cost: n("exposure_cost", 50.0),
+            visibility_cost: n("visibility_cost", 0.0),
+            masking_bonus: n("masking_bonus", 0.0),
             reserve: n("reserve_at_b", 15.0) / 100.0 * m.left(&m.full(0)),
             airspeed_min: num(e, "airspeed_min").map_or(l.airspeed_min_mps, |v| v.max(l.airspeed_min_mps)),
             airspeed_max: num(e, "airspeed_max").map_or(l.airspeed_max_mps, |v| v.min(l.airspeed_max_mps)),
@@ -346,6 +352,8 @@ pub struct Cost {
     /// The compiled cost terms (zones, hazards).
     pub soft: f64,
     pub exposure: f64,
+    /// Seen by line-of-sight threats: `visibility_cost` and `masking_bonus`.
+    pub seen: f64,
     pub levels: f64,
     pub turns: f64,
     pub changes: u32,
@@ -385,6 +393,9 @@ pub struct Outcome {
     pub stats: Stats,
     /// Why no route was found: the hard limit that closed most joins, or the budget.
     pub why_none: Option<String>,
+    /// Under `avoid`, the threat whose reach refused the most joins; the search's `why_none` names it when that is
+    /// what left no route.
+    pub avoided: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -400,6 +411,8 @@ struct Label {
     turns: f64,
     exposed: f32,
     visible: f32,
+    /// The cost of being seen so far (`Cost::seen`).
+    seen: f32,
     heading: f32,
     airspeed: f32,
     change_m: f32,
@@ -532,8 +545,11 @@ struct Search<'a> {
     stats: Stats,
     blocked: HashMap<(What, Option<u32>), u32>,
     best_goal: Option<u32>,
-    /// A starts inside a threat's reach: avoiding it is impossible, so it is minimised (step 4.3 offers more).
+    /// A starts inside a threat's reach, or B is inside one at every height it has: avoiding is impossible, so
+    /// exposure is minimised.
     start_exposed: bool,
+    /// Joins `avoid` refused, by the threat met first.
+    avoided: HashMap<u32, u32>,
 }
 
 impl Search<'_> {
@@ -759,15 +775,20 @@ impl Search<'_> {
             return;
         }
         if self.s.exposure_mode == ExposureMode::Avoid && lc.exposed_s > 0.0 && !self.start_exposed {
+            if let Some(k) = lc.first_exposed {
+                *self.avoided.entry(k).or_default() += 1;
+            }
             return;
         }
         let exposed = l.exposed as f64 + lc.exposed_s;
+        let seen = self.s.visibility_cost * lc.visible_s + self.s.masking_bonus * used / time.max(1e-6) * lc.unhidden_s;
         let turns = if l.heading.is_finite() { self.s.turn_cost * turn(l.heading as f64, course) / 90.0 } else { 0.0 };
         let cost = l.cost
             + used
             + self.s.cost_index * time / 60.0
             + lc.cost
             + (self.exposure_cost(exposed) - self.exposure_cost(l.exposed as f64))
+            + seen
             + turns;
         self.push(Label {
             cost,
@@ -779,6 +800,8 @@ impl Search<'_> {
             soft: l.soft + lc.cost,
             turns: l.turns + turns,
             exposed: exposed as f32,
+            visible: l.visible + lc.visible_s as f32,
+            seen: l.seen + seen as f32,
             heading: course as f32,
             airspeed: v_air as f32,
             change_m: 0.0,
@@ -875,6 +898,7 @@ impl Search<'_> {
                 time_s: (g.t - self.p.depart_ms) as f64 / 1000.0,
                 soft: g.soft,
                 exposure: self.exposure_cost(g.exposed as f64),
+                seen: g.seen as f64,
                 levels: g.levels,
                 turns: g.turns,
                 changes: g.changes as u32,
@@ -922,8 +946,15 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         stats: Stats::default(),
         blocked: HashMap::new(),
         best_goal: None,
-        start_exposed: c.at(mesh.nodes[mesh.a as usize].at, p.alt_m, p.depart_ms).exposed > 0,
+        start_exposed: false,
+        avoided: HashMap::new(),
     };
+    let b = mesh.nodes[mesh.b as usize].at;
+    let b_exposed = {
+        let mut alts = (0..nl as u16).filter_map(|k| sr.level_alt(mesh.b, k)).peekable();
+        alts.peek().is_some() && alts.all(|a| c.at(b, a, p.depart_ms).exposed > 0)
+    };
+    sr.start_exposed = c.at(mesh.nodes[mesh.a as usize].at, p.alt_m, p.depart_ms).exposed > 0 || b_exposed;
     sr.time_on = (0..nl)
         .map(|k| match c.levels.get(k) {
             Some(&a) => sr.time_in_state(a),
@@ -942,6 +973,7 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         turns: 0.0,
         exposed: 0.0,
         visible: 0.0,
+        seen: 0.0,
         heading: f32::NAN,
         airspeed: 0.0,
         change_m: 0.0,
@@ -987,7 +1019,8 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         (None, true) => Some(format!("No route found within the budget, {:.0} ms", s.budget_ms)),
         (None, false) => Some(sr.why_none()),
     };
-    Outcome { found, stats: sr.stats, why_none }
+    let avoided = sr.avoided.iter().max_by_key(|(k, n)| (**n, **k)).map(|(&k, _)| k);
+    Outcome { found, stats: sr.stats, why_none, avoided }
 }
 
 #[cfg(test)]

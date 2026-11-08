@@ -163,6 +163,9 @@ pub struct Threat {
     /// How fast it can move, m/s: its ring grows by this since it was seen.
     pub speed_mps: f64,
     pub seen_ms: i64,
+    /// How far off its marked place it may be, m: its error ellipse's long 95% semi-axis, 0 when it is known.
+    /// Its reach grows by this, and its viewshed is worked out from the place this far toward the direct line.
+    pub uncertainty_m: f64,
 }
 
 /// The ground under a point, m MSL: None where not held.
@@ -193,7 +196,12 @@ pub struct Vehicle {
     pub ceiling_m: f64,
     pub wind_limit_mps: f64,
     pub gust_limit_mps: f64,
+    /// Radar cross-section seen from the front, the side and the rear, m² (`perf::Nav`).
+    pub rcs_m2: [f64; 3],
 }
+
+/// A 1 m² target from every side: the cross-section a vehicle without figures is taken to have.
+pub const RCS_UNIT: [f64; 3] = [1.0; 3];
 
 /// What line-of-sight threats are masked with: the viewsheds kept, and the ground they are worked out on, with
 /// its generation (a change of what is held makes new ones).
@@ -256,6 +264,9 @@ pub struct Params {
     pub zone_buffer: f64,
     pub zone_soft: f64,
     pub threat_buffer: f64,
+    /// How far past its reach a line-of-sight threat detects a 1 m² target, × the reach.
+    pub detection_ratio: f64,
+    pub rcs_m2: [f64; 3],
     pub fine_spacing: f64,
     pub lateral_spacing: f64,
     /// How far apart the ground is read for the terrain floor, metres: the terrain's own 90 m for a route; a quick
@@ -317,6 +328,8 @@ impl Params {
             zone_buffer: n("zone_buffer", 500.0),
             zone_soft: n("zone_soft_band", 1000.0),
             threat_buffer: n("threat_buffer", 2000.0),
+            detection_ratio: n("detection_ratio", 2.0).max(1.0),
+            rcs_m2: v.rcs_m2,
             fine_spacing: n("fine_spacing", 500.0),
             lateral_spacing: n("lateral_spacing", 2000.0),
             terrain_sample: terrain::TERRAIN_CELL_M,
@@ -389,6 +402,13 @@ pub struct Here {
     pub first_exposed: Option<u32>,
     /// Line-of-sight threats whose reach covers it but which the ground hides it from.
     pub masked: u16,
+    /// Seen by a line-of-sight threat outside its reach: within its detection range for the side of the vehicle it
+    /// sees, and not hidden by the ground. Detected, not engaged.
+    pub visible: bool,
+    pub first_visible: Option<u32>,
+    /// Within some line-of-sight threat's 1 m² detection range, and of those, not hidden from one of them.
+    pub in_view: bool,
+    pub unhidden: bool,
     /// The highest ground in its terrain cell, and the floor there, m MSL.
     pub ground: Option<f64>,
     pub floor: Option<f64>,
@@ -406,7 +426,8 @@ enum Rule {
     Soft(Term),
     /// A storm cell: hard within the standoff, costed in the band beyond.
     Cell,
-    Threat { radius: f64, speed: f64, seen_ms: i64, line_of_sight: bool },
+    /// `detect`: how far a line-of-sight threat detects a 1 m² target, m from its place; 0 for any other.
+    Threat { radius: f64, speed: f64, seen_ms: i64, line_of_sight: bool, detect: f64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -587,12 +608,21 @@ pub struct LegCheck {
     pub cost: f64,
     /// Seconds in any costed term.
     pub soft_s: f64,
-    /// Seconds inside a threat's reach.
+    /// Seconds inside a threat's reach, and the first threat met.
     pub exposed_s: f64,
+    pub first_exposed: Option<u32>,
+    /// Seconds seen outside every reach (`Here::visible`); within a line-of-sight threat's 1 m² detection range; and
+    /// of those, not hidden by the ground (`Here::unhidden`).
+    pub visible_s: f64,
+    pub in_view_s: f64,
+    pub unhidden_s: f64,
     /// Whether every sample had terrain and weather held.
     pub terrain_held: bool,
     pub weather_held: bool,
 }
+
+/// A threat sees the vehicle's front while it is within 45° of the way the vehicle flies, its rear past 135°.
+const FRONT_COS: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// The finest a leg is checked at, whatever the mesh's spacing: the mesh coarsened to 1 km (step 4.2, 13 times
 /// faster round a keep-out) still has its legs checked every 125 m.
@@ -713,25 +743,35 @@ impl Constraints {
         for t in inputs.threats {
             let grown = t.speed_mps * ((window.to_ms - t.seen_ms).max(0) as f64 / 1000.0);
             let antenna = if t.antenna_m > 0.0 { t.antenna_m } else { DEFAULT_ANTENNA_M };
+            let u = t.uncertainty_m.max(0.0);
+            let radius = t.range_m + p.threat_buffer + u;
+            let detect = if t.line_of_sight { p.detection_ratio * t.range_m + u } else { 0.0 };
+            let centre = frame.to_sd(t.at);
+            // Not sure where it is: seen from the place it may be nearest the direct line.
+            let seen_from = {
+                let q = Sd::new(centre.s.clamp(0.0, frame.length), 0.0);
+                let gap = centre.dist(q);
+                if u > 0.0 && gap > 1e-6 {
+                    let k = u.min(gap) / gap;
+                    frame.to_latlon(Sd::new(centre.s + (q.s - centre.s) * k, centre.d + (q.d - centre.d) * k))
+                } else {
+                    t.at
+                }
+            };
             let mask = inputs.masking.filter(|_| t.line_of_sight).map(|m| {
-                m.masks.get(&t.id, t.at, antenna, t.range_m + p.threat_buffer + MOVE_M, m.ground, m.generation)
+                m.masks.get(&t.id, seen_from, antenna, radius.max(detect) + MOVE_M, m.ground, m.generation)
             });
             vols.push(Vol {
                 id: t.id.clone(),
                 name: if t.name.is_empty() { t.id.clone() } else { t.name.clone() },
-                rule: Rule::Threat {
-                    radius: t.range_m + p.threat_buffer,
-                    speed: t.speed_mps,
-                    seen_ms: t.seen_ms,
-                    line_of_sight: t.line_of_sight,
-                },
-                shape: Shape::Point(frame.to_sd(t.at)),
+                rule: Rule::Threat { radius, speed: t.speed_mps, seen_ms: t.seen_ms, line_of_sight: t.line_of_sight, detect },
+                shape: Shape::Point(centre),
                 vel: Sd::default(),
                 t0: 0,
                 windows: Vec::new(),
                 base: None,
                 top: (t.ceiling_m > 0.0).then_some(Alt { m: t.ceiling_m, agl: t.ceiling_agl }),
-                reach: t.range_m + p.threat_buffer + grown,
+                reach: radius.max(detect) + grown,
                 mask,
             });
         }
@@ -827,6 +867,11 @@ impl Constraints {
         &self.vols[vol as usize].name
     }
 
+    /// Whether any threat is in the corridor.
+    pub fn has_threats(&self) -> bool {
+        self.vols.iter().any(|v| matches!(v.rule, Rule::Threat { .. }))
+    }
+
     /// A volume's own id: its zone's, hazard's or threat's.
     pub fn vol_id(&self, vol: u32) -> &str {
         &self.vols[vol as usize].id
@@ -887,8 +932,14 @@ impl Constraints {
             + on(s.gust, c.gust)
     }
 
-    /// Everything at a point (in the frame), height (m MSL) and time.
+    /// Everything at a point (in the frame), height (m MSL) and time, the vehicle taken to show a threat its largest
+    /// side.
     pub fn at(&self, p: Sd, alt: f64, t: i64) -> Here {
+        self.at_course(p, alt, t, None)
+    }
+
+    /// `at`, flying along `course` (a direction in the frame): which side a threat sees, for whether it is visible.
+    pub fn at_course(&self, p: Sd, alt: f64, t: i64, course: Option<Sd>) -> Here {
         let mut h = Here::default();
         let block = |what, vol| Some(Block { what, vol });
         if let Some(r) = &self.terrain {
@@ -983,12 +1034,22 @@ impl Constraints {
                         h.soft.convection = true;
                     }
                 }
-                Rule::Threat { radius, speed, seen_ms, .. } => {
+                Rule::Threat { radius, speed, seen_ms, detect, .. } => {
                     let moved = speed * ((t - seen_ms).max(0) as f64 / 1000.0);
-                    if v.shape.signed_dist(p) <= radius + moved && v.within(alt, h.ground, 0.0) {
-                        // Masked only while it can't have left the place its viewshed was worked out from.
-                        let hidden = moved <= MOVE_M
-                            && v.mask.as_ref().is_some_and(|m| m.hidden(self.frame.to_latlon(p), alt));
+                    let d = v.shape.signed_dist(p);
+                    let inside = d <= radius + moved;
+                    let in_view = *detect > 0.0 && d <= detect + moved;
+                    if !(inside || in_view) || !v.within(alt, h.ground, 0.0) {
+                        continue;
+                    }
+                    // Masked only while it can't have left the place its viewshed was worked out from.
+                    let hidden =
+                        moved <= MOVE_M && v.mask.as_ref().is_some_and(|m| m.hidden(self.frame.to_latlon(p), alt));
+                    if in_view {
+                        h.in_view = true;
+                        h.unhidden |= !hidden;
+                    }
+                    if inside {
                         if hidden {
                             h.masked += 1;
                             continue;
@@ -997,6 +1058,28 @@ impl Constraints {
                             h.first_exposed = Some(k);
                         }
                         h.exposed += 1;
+                    } else if !hidden && !h.visible {
+                        // Its 1 m² range shrunk by the fourth root of the side it sees.
+                        let rcs = &prm.rcs_m2;
+                        let shown = match course {
+                            Some(c) if c.s.hypot(c.d) > 1e-9 && d > 1e-6 => {
+                                let centre = v.shape.centre();
+                                let to = Sd::new(centre.s - p.s, centre.d - p.d);
+                                let cos = (c.s * to.s + c.d * to.d) / (c.s.hypot(c.d) * to.s.hypot(to.d));
+                                if cos > FRONT_COS {
+                                    rcs[0]
+                                } else if cos < -FRONT_COS {
+                                    rcs[2]
+                                } else {
+                                    rcs[1]
+                                }
+                            }
+                            _ => rcs.iter().copied().fold(0.0, f64::max),
+                        };
+                        h.visible = d <= (detect + moved) * shown.max(0.0).powf(0.25);
+                        if h.visible {
+                            h.first_visible = Some(k);
+                        }
                     }
                 }
             }
@@ -1043,10 +1126,15 @@ impl Constraints {
             ..Default::default()
         };
         let mut prev: Option<Here> = None;
+        let course = Sd::new(p1.s - p0.s, p1.d - p0.d);
+        let course = (course.s.hypot(course.d) > 1e-6).then_some(course);
         for k in 0..=n {
             let f = k as f64 / n as f64;
             let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
-            let here = self.at(p, alt0 + (alt1 - alt0) * f, t0 + ((t1 - t0) as f64 * f).round() as i64);
+            let here = self.at_course(p, alt0 + (alt1 - alt0) * f, t0 + ((t1 - t0) as f64 * f).round() as i64, course);
+            if out.first_exposed.is_none() {
+                out.first_exposed = here.first_exposed;
+            }
             out.terrain_held &= here.terrain_held;
             out.weather_held &= here.weather_held;
             if let Some(b) = here.blocked {
@@ -1057,6 +1145,9 @@ impl Constraints {
                 out.cost += (q.rate + here.rate) / 2.0 * dt_s / 60.0;
                 out.soft_s += (q.soft.any() as u8 + here.soft.any() as u8) as f64 / 2.0 * dt_s;
                 out.exposed_s += ((q.exposed > 0) as u8 + (here.exposed > 0) as u8) as f64 / 2.0 * dt_s;
+                out.visible_s += (q.visible as u8 + here.visible as u8) as f64 / 2.0 * dt_s;
+                out.in_view_s += (q.in_view as u8 + here.in_view as u8) as f64 / 2.0 * dt_s;
+                out.unhidden_s += (q.unhidden as u8 + here.unhidden as u8) as f64 / 2.0 * dt_s;
             }
             prev = Some(here);
         }

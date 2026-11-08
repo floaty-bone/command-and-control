@@ -114,7 +114,7 @@ fn main() {
         );
         let t0 = Instant::now();
         let e = resolve(0, &[]);
-        let vehicle = Vehicle { ceiling_m: model.limits.ceiling_m, wind_limit_mps: 15.0, gust_limit_mps: 20.0 };
+        let vehicle = Vehicle { ceiling_m: model.limits.ceiling_m, wind_limit_mps: 15.0, gust_limit_mps: 20.0, rcs_m2: model.nav.rcs_m2 };
         let spec = reach::disc_spec(250_000.0);
         let mut params = Params::from_settings(&e, &vehicle);
         params.lateral_spacing = spec.lateral;
@@ -137,7 +137,7 @@ fn main() {
     let radius = (spare * per_unit * 1.2).clamp(5_000.0, reach::MAX_DISC_M);
     let to_ms = now + ((spare * per_unit / speed).min(12.0 * 3600.0) * 1000.0) as i64 + 1_800_000;
     println!("radius {:.0} km, window {:.1} h", radius / 1000.0, (to_ms - now) as f64 / 3.6e6);
-    let vehicle = Vehicle { ceiling_m: model.limits.ceiling_m, wind_limit_mps: 15.0, gust_limit_mps: 20.0 };
+    let vehicle = Vehicle { ceiling_m: model.limits.ceiling_m, wind_limit_mps: 15.0, gust_limit_mps: 20.0, rcs_m2: model.nav.rcs_m2 };
     let spec = reach::disc_spec(radius);
     let mut params = Params::from_settings(&e, &vehicle);
     params.lateral_spacing = spec.lateral;

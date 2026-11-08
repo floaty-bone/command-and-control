@@ -434,6 +434,17 @@ labels. Caching each join's highest floor so a join into the ground is refused u
 routes in the same time): levels under a point's floor are already left out, and the time goes on the joins that can
 be flown. A heuristic that knows the climb is left until a search is too slow.
 
+*Step 4.3 designed, and 4.3a, the search in contested air (2026-11-08).* The plan's step 4.3 is fleshed out in three
+parts (the search; the operator's view; stored routes). 4.3a: under `avoid`, when no route avoids a reach the order is
+refused with what the least exposed route would take ("No route avoids SAM-1's reach: the least exposed is 24 s inside
+it (1:47, 41 kg)"), for a person to give again with exposure Minimise; A or B inside a reach is minimised and said
+("B is inside SAM-1's reach: 40 s exposed"). A line-of-sight threat now sees past its reach (`detection_ratio`, 2 ×
+for a 1 m² target, by the fourth root of the side of the vehicle it sees), costed by `visibility_cost`; `masking_bonus`
+surcharges flight it isn't hidden from; `hidden_share` and `visible` are on the wire. Under avoid an *allow N s*
+option shows what exposure would save. A threat known by an ellipse reaches further by its 95% semi-axis and is
+masked from its place nearest the line. A route gains points where it goes into or out of reach or sight. Checked:
+`c2-route` 108, `c2-node` 212. Next: 4.3b, the operator's view.
+
 *The direct line over the ground (2026-11-08).* A plan out of time kept the direct line at the asset's height, into
 the hills. Now it climbs where the asset is to the highest terrain floor on the line
 (`compile::terrain::line_floor`: the check's own floor, the ground within `terrain_clearance_radius` plus

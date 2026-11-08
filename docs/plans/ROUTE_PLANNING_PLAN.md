@@ -1180,7 +1180,15 @@ last point outside every reach (4.2). Settled here:
 - **Where exposure starts and ends.** The described route gains a point wherever being exposed or visible changes
   along a leg ("Into SAM-1's reach", "Out of sight of RADAR-1"), so a stretch between two points is all one state.
 
-*4.3a, the search:* everything above in `c2-route` and the node's mapping, with the Rust tests below.
+*4.3a, the search:* everything above in `c2-route` and the node's mapping, with the Rust tests below. **Done
+2026-11-08:** `Constraints::at_course` (visibility by aspect; `Here.visible`, `in_view`, `unhidden`), `LegCheck`'s
+seconds of each, `Threat.uncertainty_m` (the node reads an ellipse at 95%), `detection_ratio`, the `visibility` cost
+term, `Outcome.avoided`, `options::NO_AVOIDING_ROUTE`, the *allow N s* option (searched only when the corridor holds a
+threat), and points where exposure or sight changes. The detection ranges are not refined in the mesh (only the
+reaches): visibility is costed but not sought at the mesh's finest. Tests: behind a wall the route stays in its shade
+(without masking it goes 6 km round); through a 2 km gap between reaches; *allow 120 s* saves 1% or more across a
+small reach; the refusal's figures equal the minimised route's; B inside a reach is reached and said; aspect and
+uncertainty in the compile.
 *4.3b, the operator:* on the map an exposed stretch is drawn in the warning colour and a visible-only one dimmed; the
 options gain `exp` and `hid` columns when the order is Contested; the profile strip draws each threat's reach as a
 hairline block from the ground to its ceiling over the stretch inside it; a refused *No route avoids* order has

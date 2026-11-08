@@ -89,7 +89,7 @@ fn the_best_range_speed_rises_into_the_wind() {
 }
 
 fn constraints(frame: Frame, width: f64, inputs: Inputs) -> Constraints {
-    let v = Vehicle { ceiling_m: 6000.0, wind_limit_mps: 20.0, gust_limit_mps: 15.0 };
+    let v = Vehicle { ceiling_m: 6000.0, wind_limit_mps: 20.0, gust_limit_mps: 15.0, rcs_m2: crate::compile::RCS_UNIT };
     let p = Params::from_settings(&resolve(0, &[]), &v);
     Constraints::compile(frame, width, p, Window { from_ms: T0, to_ms: T0 + 3_600_000 }, inputs)
 }

@@ -96,7 +96,16 @@ pub fn threat(e: &Entity, now_ms: i64) -> Option<Threat> {
         antenna_m: tp.threat_antenna_m,
         speed_mps: if moving { speed } else { 0.0 },
         seen_ms: if moving { heard.filter(|&h| h > 0 && h <= now_ms).unwrap_or(now_ms) } else { now_ms },
+        uncertainty_m: crate::uncertainty::at(e, now_ms).map_or(0.0, |x| semi_major_95(&x)),
     })
+}
+
+/// An error ellipse's long semi-axis at 95%: a two-dimensional normal's radius goes as √(−2 ln(1 − p)), so one
+/// published at another probability is scaled to 95% (unset is taken as 95%).
+fn semi_major_95(e: &crate::pb::ErrorEllipse) -> f64 {
+    let k = |p: f64| (-2.0 * (1.0 - p).ln()).sqrt();
+    let p = if e.probability > 0.0 && e.probability < 1.0 { e.probability } else { 0.95 };
+    e.semi_major_m * k(0.95) / k(p)
 }
 
 /// Everything of these three kinds among `entities`.
@@ -110,6 +119,16 @@ pub fn all(entities: &[Entity], now_ms: i64) -> (Vec<Zone>, Vec<Hazard>, Vec<Thr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ellipse_is_read_at_95_percent() {
+        use crate::pb::ErrorEllipse;
+        let e = |probability: f64| ErrorEllipse { probability, semi_major_m: 100.0, semi_minor_m: 50.0, orientation_deg: 0.0 };
+        assert!((semi_major_95(&e(0.95)) - 100.0).abs() < 1e-9);
+        assert!((semi_major_95(&e(0.0)) - 100.0).abs() < 1e-9, "unset is 95%");
+        // At 50% the radius is √(2 ln 2) σ, at 95% √(2 ln 20) σ.
+        assert!((semi_major_95(&e(0.5)) - 207.9).abs() < 0.1, "{}", semi_major_95(&e(0.5)));
+    }
     use crate::pb::{Aliases, Circle, GeoDetails, LatLon, Location, Position, TargetPriority, TimeWindow, ZoneVertical};
 
     #[test]

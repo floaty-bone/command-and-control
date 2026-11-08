@@ -98,7 +98,7 @@ fn point_pb(p: &search::Point) -> RoutePoint {
         fuel_left: p.left,
         min_safe_alt_m: p.min_safe_alt_m,
         exposed: p.exposed,
-        visible: false,
+        visible: p.visible,
         why: p.why.clone(),
     }
 }
@@ -112,6 +112,7 @@ fn cost_pb(c: &Costs) -> RouteCost {
         reserve_at_b: c.reserve_at_b,
         exposed_s: c.exposed_s,
         visible_s: c.visible_s,
+        hidden_share: c.hidden_share,
         ..Default::default()
     }
 }

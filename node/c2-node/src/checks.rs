@@ -226,7 +226,7 @@ async fn walk_order(node: &Node, a: &Ask, o: &Order, now: i64) -> Result<Walked,
     let o = o.clone();
     tokio::task::spawn_blocking(move || {
         let ground: SharedGround = Arc::new(ground);
-        let vehicle = Vehicle { ceiling_m: a.model.limits.ceiling_m, wind_limit_mps: a.model.limits.wind_mps, gust_limit_mps: a.model.limits.gust_mps };
+        let vehicle = Vehicle { ceiling_m: a.model.limits.ceiling_m, wind_limit_mps: a.model.limits.wind_mps, gust_limit_mps: a.model.limits.gust_mps, rcs_m2: a.model.nav.rcs_m2 };
         let params = Params::from_settings(&o.settings, &vehicle);
         let first = o.route[0].at;
         let last = o.route.last().expect("two points").at;

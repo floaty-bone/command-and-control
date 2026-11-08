@@ -50,7 +50,7 @@ impl Fixed {
         let f = Flyer::new(&self.m, &w, Speed::BestRange, self.alt);
         let spec = disc_spec(20.0 * KM);
         let frame = Frame::new(self.from, self.from);
-        let v = Vehicle { ceiling_m: 3000.0, wind_limit_mps: 12.0, gust_limit_mps: 15.0 };
+        let v = Vehicle { ceiling_m: 3000.0, wind_limit_mps: 12.0, gust_limit_mps: 15.0, rcs_m2: crate::compile::RCS_UNIT };
         let p = Params::from_settings(&resolve(0, &[]), &v);
         let window = Window { from_ms: T0, to_ms: T0 + 3_600_000 };
         let c = Constraints::compile(frame.clone(), spec.width, p, window, Inputs { zones: &self.zones, ..Default::default() });

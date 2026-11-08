@@ -13,9 +13,9 @@
 //! The searches after the first run side by side, one thread each.
 
 use super::plan::{plan_with, Corridor, Plan, Request};
-use super::{tailwind, Found, Level, Outcome, Settings};
+use super::{tailwind, ExposureMode, Found, Level, Outcome, Settings};
 use crate::compile::{Block, Constraints, What};
-use crate::geo::{bearing_deg, distance_m, LatLon};
+use crate::geo::{bearing_deg, distance_m, LatLon, Sd};
 use crate::perf::tables;
 use crate::settings::{Effective, Value};
 
@@ -31,6 +31,10 @@ const BISECTIONS: usize = 6;
 const LEVEL_M: f64 = 30.0;
 /// A turn smaller than this, degrees, is not a turn.
 const TURN_DEG: f64 = 3.0;
+/// The exposure option's allowance where `exposure_allowance_s` is 0, seconds.
+const ALLOW_S: f64 = 30.0;
+/// How a refusal for exposure starts: the browser offers to fly the least exposed route on it.
+pub const NO_AVOIDING_ROUTE: &str = "No route avoids";
 
 /// One point of a described route.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +47,9 @@ pub struct Point {
     pub left: f64,
     /// The lowest it may fly here, m MSL; 0 where the terrain isn't held.
     pub min_safe_alt_m: f64,
+    /// Inside a threat's reach, or seen by a line-of-sight threat outside it, from here to the next point.
     pub exposed: bool,
+    pub visible: bool,
     pub why: String,
 }
 
@@ -58,6 +64,9 @@ pub struct Costs {
     pub reserve_at_b: f64,
     pub exposed_s: f64,
     pub visible_s: f64,
+    /// The share of the time within line-of-sight threats' detection ranges the ground hides, 0–1; 1 where none
+    /// is met.
+    pub hidden_share: f64,
 }
 
 /// A route found, described.
@@ -107,6 +116,15 @@ fn text<'a>(e: &'a Effective, key: &str) -> Option<&'a str> {
 fn minutes(s: f64) -> String {
     let m = (s / 60.0).round() as i64;
     if m >= 60 { format!("{}:{:02}", m / 60, m % 60) } else { format!("{m} min") }
+}
+
+/// "41 kg", "6.2 kg", "380 Wh".
+fn amount(x: f64, unit: crate::perf::Unit) -> String {
+    match unit {
+        crate::perf::Unit::Kg if x < 10.0 => format!("{x:.1} kg"),
+        crate::perf::Unit::Kg => format!("{x:.0} kg"),
+        crate::perf::Unit::Wh => format!("{x:.0} Wh"),
+    }
 }
 
 fn grouped(m: f64) -> String {
@@ -189,6 +207,7 @@ pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described 
             left,
             min_safe_alt_m: here.floor.unwrap_or(0.0),
             exposed: here.exposed > 0,
+            visible: here.visible,
             why: String::new(),
         });
     }
@@ -207,10 +226,11 @@ pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described 
             why(&out, i, k, floor_level)
         };
     }
+    let hidden_share = threat_states(&mut out, c);
     let full = r.model.left(&r.model.full(0));
     let left_b = f.visits.last().map_or(0.0, |v| v.left);
     let fc = &f.cost;
-    let ci = fc.total - fc.fuel - fc.soft - fc.exposure - fc.levels - fc.turns;
+    let ci = fc.total - fc.fuel - fc.soft - fc.exposure - fc.seen - fc.levels - fc.turns;
     Described {
         label: label.to_string(),
         note: String::new(),
@@ -223,6 +243,7 @@ pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described 
                 ("time", ci.max(0.0)),
                 ("hazards", fc.soft),
                 ("exposure", fc.exposure),
+                ("visibility", fc.seen),
                 ("level_changes", fc.levels),
                 ("turns", fc.turns),
             ],
@@ -231,9 +252,80 @@ pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described 
             reserve_at_b: if full > 0.0 { 100.0 * left_b / full } else { 0.0 },
             exposed_s: fc.exposed_s,
             visible_s: fc.visible_s,
+            hidden_share,
         },
         proven: f.proven,
     }
+}
+
+/// Walks the route at the compile's step: each point's state is that of the stretch after it, a point is added
+/// wherever being inside a threat's reach or seen outside it changes along a leg ("Into SAM-1's reach"), and the
+/// share of the time within line-of-sight threats' detection ranges the ground hides is returned (1 where none is
+/// met).
+fn threat_states(p: &mut Vec<Point>, c: &Constraints) -> f64 {
+    let (mut in_view, mut hidden) = (0.0, 0.0);
+    let mut out: Vec<Point> = Vec::with_capacity(p.len());
+    for i in 0..p.len() {
+        let Some(next) = p.get(i + 1).cloned() else {
+            out.push(p[i].clone());
+            break;
+        };
+        let a = p[i].clone();
+        let (s0, s1) = (c.frame.to_sd(a.at), c.frame.to_sd(next.at));
+        let course = Sd::new(s1.s - s0.s, s1.d - s0.d);
+        let course = (course.s.hypot(course.d) > 1e-6).then_some(course);
+        let n = ((s0.dist(s1) / c.step).ceil() as usize).max(1);
+        let dt_s = (next.t_ms - a.t_ms) as f64 / 1000.0 / n as f64;
+        let state = |f: f64| {
+            let sd = Sd::new(s0.s + (s1.s - s0.s) * f, s0.d + (s1.d - s0.d) * f);
+            let alt = a.alt_m + (next.alt_m - a.alt_m) * f;
+            let t = a.t_ms + ((next.t_ms - a.t_ms) as f64 * f).round() as i64;
+            (sd, alt, t, c.at_course(sd, alt, t, course))
+        };
+        let (_, _, _, h0) = state(0.0);
+        let mut first = a.clone();
+        first.exposed = h0.exposed > 0;
+        first.visible = h0.visible && h0.exposed == 0;
+        let mut now = (first.exposed, first.visible);
+        out.push(first);
+        let mut prev = h0;
+        for k in 1..n {
+            let f = k as f64 / n as f64;
+            let (sd, alt, t, h) = state(f);
+            in_view += (prev.in_view as u8 + h.in_view as u8) as f64 / 2.0 * dt_s;
+            hidden += ((prev.in_view && !prev.unhidden) as u8 + (h.in_view && !h.unhidden) as u8) as f64 / 2.0 * dt_s;
+            prev = h;
+            let st = (h.exposed > 0, h.visible && h.exposed == 0);
+            if st == now {
+                continue;
+            }
+            let name = |v: Option<u32>| v.map(|v| c.name(v).to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "a threat".into());
+            let why = match (now, st) {
+                (_, (true, _)) => format!("Into {}'s reach", name(h.first_exposed)),
+                ((true, _), (false, true)) => format!("Out of reach, in sight of {}", name(h.first_visible)),
+                ((true, _), _) => "Out of reach".to_string(),
+                (_, (false, true)) => format!("In sight of {}", name(h.first_visible)),
+                _ => "Out of sight".to_string(),
+            };
+            now = st;
+            out.push(Point {
+                at: c.frame.to_latlon(sd),
+                alt_m: alt,
+                t_ms: t,
+                airspeed_mps: next.airspeed_mps,
+                left: a.left + (next.left - a.left) * f,
+                min_safe_alt_m: h.floor.unwrap_or(0.0),
+                exposed: st.0,
+                visible: st.1,
+                why,
+            });
+        }
+        let (_, _, _, h1) = state(1.0);
+        in_view += (prev.in_view as u8 + h1.in_view as u8) as f64 / 2.0 * dt_s;
+        hidden += ((prev.in_view && !prev.unhidden) as u8 + (h1.in_view && !h1.unhidden) as u8) as f64 / 2.0 * dt_s;
+    }
+    *p = out;
+    if in_view > 0.0 { (hidden / in_view).clamp(0.0, 1.0) } else { 1.0 }
 }
 
 /// Why the route turns or changes level at point `i`.
@@ -354,6 +446,21 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
     let Some(f) = found(&first).cloned() else {
         out.out_of_time = first.stats.budget_hit;
         out.why_none = Some(first.why_none.clone().unwrap_or_else(|| "No route".into()));
+        // Nothing avoids every reach: the least exposed route, said in the refusal, for a person to fly or not.
+        if !first.stats.budget_hit && base.exposure_mode == ExposureMode::Avoid && first.avoided.is_some() {
+            let least = Settings { exposure_mode: ExposureMode::Minimise, ..base.clone() };
+            let (_, _, o) = k.search(r, &least);
+            if let Some(g) = found(&o) {
+                let name = first.avoided.map(|v| k.c.name(v).to_string()).filter(|n| !n.is_empty());
+                out.why_none = Some(format!(
+                    "{NO_AVOIDING_ROUTE} {}: the least exposed is {:.0} s inside it ({}, {})",
+                    name.map_or("every threat's reach".to_string(), |n| format!("{n}'s reach")),
+                    g.cost.exposed_s,
+                    minutes(g.cost.time_s),
+                    amount(g.cost.fuel, r.model.unit()),
+                ));
+            }
+        }
         return (out, Some(k));
     };
     let mut route = describe(&f, &k, r, "Best");
@@ -420,6 +527,18 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
         route.settings = vec![("cost_index", ci)];
     }
     out.cost_index = ci;
+    // Exposed though avoiding: A or B is inside a reach.
+    if base.exposure_mode == ExposureMode::Avoid && route.cost.exposed_s >= 0.5 {
+        let end = |p: &Point| if p.exposed { k.c.at(k.c.frame.to_sd(p.at), p.alt_m, p.t_ms).first_exposed } else { None };
+        let (a, b) = (route.points.first().and_then(end), route.points.last().and_then(end));
+        let said = match (a, b) {
+            (_, Some(v)) => format!("B is inside {}'s reach", k.c.name(v)),
+            (Some(v), None) => format!("Starts inside {}'s reach", k.c.name(v)),
+            _ => "Inside a threat's reach".to_string(),
+        };
+        let line = format!("{said}: {:.0} s exposed", route.cost.exposed_s);
+        out.note = if out.note.is_empty() { line } else { format!("{} · {line}", out.note) };
+    }
     // The options: other cost indices on the same corridor, and the direct line, side by side.
     let cis: Vec<f64> = OPTION_CIS.iter().copied().filter(|x| (x - ci).abs() > 0.05).take(MAX_OPTIONS).collect();
     let (variants, direct) = std::thread::scope(|s| {
@@ -454,7 +573,25 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
                 },
             })
         });
-        let v: Vec<Option<Described>> = hs.into_iter().map(|h| h.join().expect("a search")).collect();
+        // Under avoid: what allowing some exposure would save. Shown, not flown: flying it is a person's order.
+        let allow = (base.exposure_mode == ExposureMode::Avoid && k.c.has_threats()).then(|| {
+            let secs = if base.exposure_allowance_s > 0.0 { base.exposure_allowance_s } else { ALLOW_S };
+            let k = &k;
+            let st = Settings { exposure_mode: ExposureMode::Minimise, exposure_allowance_s: secs, ..at_ci(&base, r, ci) };
+            s.spawn(move || {
+                let (_, _, o) = k.search(r, &st);
+                found(&o).map(|f| {
+                    let mut d = describe(f, k, r, &format!("allow {secs:.0} s"));
+                    d.settings = vec![("exposure_allowance_s", secs)];
+                    d
+                })
+            })
+        });
+        let mut v: Vec<Option<Described>> = hs.into_iter().map(|h| h.join().expect("a search")).collect();
+        if let Some(h) = allow {
+            // Listed only where it is exposed and saves something.
+            v.push(h.join().expect("a search").filter(|d| d.cost.exposed_s >= 0.5));
+        }
         (v, d.join().expect("a search"))
     });
     for d in variants.into_iter().flatten() {

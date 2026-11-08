@@ -350,6 +350,14 @@ pub static TABLE: &[Setting] = &[
         "Prefer legs hidden from every line-of-sight threat, even where none can see the alternative",
     ),
     objective(
+        "detection_ratio",
+        "× reach",
+        1.0,
+        5.0,
+        same(Num(2.0)),
+        "How far past its reach a line-of-sight threat detects a 1 m² target; a smaller one by the fourth root of its cross-section",
+    ),
+    objective(
         "hazard_cost.icing",
         "kg/min",
         0.0,

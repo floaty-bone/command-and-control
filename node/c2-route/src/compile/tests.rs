@@ -11,6 +11,7 @@ const VEHICLE: Vehicle = Vehicle {
     ceiling_m: 6000.0,
     wind_limit_mps: 20.0,
     gust_limit_mps: 15.0,
+    rcs_m2: crate::compile::RCS_UNIT,
 };
 
 fn frame() -> Frame {
@@ -248,6 +249,7 @@ fn threats_expose_to_their_ceiling_and_grow_at_their_speed() {
             antenna_m: 0.0,
             speed_mps: 0.0,
             seen_ms: T0,
+            uncertainty_m: 0.0,
         },
         Threat {
             id: "t-2".into(),
@@ -260,6 +262,7 @@ fn threats_expose_to_their_ceiling_and_grow_at_their_speed() {
             antenna_m: 0.0,
             speed_mps: 10.0,
             seen_ms: T0,
+            uncertainty_m: 0.0,
         },
     ];
     let c = compile(params(0, &[]), Inputs { threats: &threats, ..Default::default() });
@@ -312,6 +315,7 @@ fn a_line_of_sight_threat_does_not_see_behind_the_ridge() {
         antenna_m: 0.0,
         speed_mps: speed,
         seen_ms: T0,
+        uncertainty_m: 0.0,
     };
     let exposure = |t: Threat, s: f64, alt: f64, time: i64| {
         let threats = [t];
@@ -489,6 +493,7 @@ fn bench_mesh_and_compile() {
             antenna_m: 0.0,
             speed_mps: 0.0,
             seen_ms: T0,
+            uncertainty_m: 0.0,
         }];
         let t = std::time::Instant::now();
         let c = Constraints::compile(
@@ -512,4 +517,70 @@ fn bench_mesh_and_compile() {
             c.levels.len()
         );
     }
+}
+
+#[test]
+fn a_line_of_sight_threat_sees_past_its_reach_by_the_side_it_is_shown() {
+    // Reach 10 km plus the 2 km buffer; a 1 m² target detected to 20 km (`detection_ratio` 2).
+    let threats = [Threat {
+        id: "r".into(),
+        name: "RADAR-1".into(),
+        at: ll(50.0, 0.0),
+        range_m: 10.0 * KM,
+        ceiling_m: 0.0,
+        ceiling_agl: false,
+        line_of_sight: true,
+        antenna_m: 0.0,
+        speed_mps: 0.0,
+        seen_ms: T0,
+        uncertainty_m: 0.0,
+    }];
+    let mut p = params(0, &[]);
+    // The delta wing's: front 0.05 m² (seen to 9.5 km), side 0.5 (16.8 km), rear 0.1 (11.2 km).
+    p.rcs_m2 = [0.05, 0.5, 0.1];
+    let c = compile(p, Inputs { threats: &threats, ..Default::default() });
+    let here = at(65.0, 0.0);
+    let seen = |course: Option<Sd>| {
+        let h = c.at_course(here, 1000.0, T0, course);
+        (h.exposed, h.visible, h.in_view, h.unhidden)
+    };
+    assert_eq!(seen(Some(Sd::new(-1.0, 0.0))), (0, false, true, true), "nose on: too small to see at 15 km");
+    assert_eq!(seen(Some(Sd::new(0.0, 1.0))), (0, true, true, true), "side on");
+    assert_eq!(seen(Some(Sd::new(1.0, 0.0))), (0, false, true, true), "tail on");
+    assert_eq!(seen(None), (0, true, true, true), "no course: its largest side");
+    let h = c.at(at(65.0, 0.0), 1000.0, T0);
+    assert_eq!(h.first_visible.map(|v| c.name(v)), Some("RADAR-1"));
+    // Past 20 km nothing sees it; inside the reach it is exposed, not visible.
+    let far = c.at(at(71.0, 0.0), 1000.0, T0);
+    assert!(!far.in_view && !far.visible);
+    let near = c.at(at(60.0, 0.0), 1000.0, T0);
+    assert_eq!((near.exposed, near.visible), (1, false));
+    // A leg flown side on past it counts its seconds.
+    let lc = c.leg(at(65.0, -5.0), 1000.0, T0, at(65.0, 5.0), 1000.0, T0 + 100_000);
+    assert!(lc.visible_s > 90.0 && lc.exposed_s == 0.0, "{lc:?}");
+    assert!((lc.in_view_s - lc.unhidden_s).abs() < 1e-9 && lc.in_view_s > 99.0);
+}
+
+#[test]
+fn a_threat_not_sure_where_it_is_reaches_the_further_for_it() {
+    let threat = |u: f64| Threat {
+        id: "t".into(),
+        name: "T".into(),
+        at: ll(50.0, 0.0),
+        range_m: 10.0 * KM,
+        ceiling_m: 0.0,
+        ceiling_agl: false,
+        line_of_sight: false,
+        antenna_m: 0.0,
+        speed_mps: 0.0,
+        seen_ms: T0,
+        uncertainty_m: u,
+    };
+    let exposed = |u: f64| {
+        let threats = [threat(u)];
+        compile(params(0, &[]), Inputs { threats: &threats, ..Default::default() }).at(at(63.5, 0.0), 1000.0, T0).exposed
+    };
+    // 13.5 km off: past its 12 km, inside 12 km and its ±3 km.
+    assert_eq!(exposed(0.0), 0);
+    assert_eq!(exposed(3.0 * KM), 1);
 }

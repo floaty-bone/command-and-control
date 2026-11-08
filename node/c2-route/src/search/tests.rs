@@ -38,7 +38,7 @@ struct Scene {
 fn scene(a: LatLon, b: LatLon, width: f64, ch: &Changes, inputs: Inputs, winds: &dyn Winds) -> Scene {
     let (m, _) = jet();
     let e = resolve(0, &[ch]);
-    let v = Vehicle { ceiling_m: m.limits.ceiling_m, wind_limit_mps: m.limits.wind_mps, gust_limit_mps: m.limits.gust_mps };
+    let v = Vehicle { ceiling_m: m.limits.ceiling_m, wind_limit_mps: m.limits.wind_mps, gust_limit_mps: m.limits.gust_mps, rcs_m2: m.nav.rcs_m2 };
     let frame = Frame::new(a, b);
     let window = Window { from_ms: T0, to_ms: T0 + 3 * 3_600_000 };
     let c = Constraints::compile(frame.clone(), width, Params::from_settings(&e, &v), window, inputs);
@@ -151,6 +151,7 @@ fn label(cost: f64, left: f64, exposed: f32, visible: f32, t: i64) -> Label {
         turns: 0.0,
         exposed,
         visible,
+        seen: 0.0,
         heading: 0.0,
         airspeed: 0.0,
         change_m: 0.0,
@@ -709,4 +710,161 @@ fn bench_spacing() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Contested (step 4.3)
+
+fn threat(id: &str, at: LatLon, range_m: f64, line_of_sight: bool) -> crate::compile::Threat {
+    crate::compile::Threat {
+        id: id.into(),
+        name: id.into(),
+        at,
+        range_m,
+        ceiling_m: 0.0,
+        ceiling_agl: false,
+        line_of_sight,
+        antenna_m: 0.0,
+        speed_mps: 0.0,
+        seen_ms: T0,
+        uncertainty_m: 0.0,
+    }
+}
+
+/// Where a described route crosses `s` metres along the frame, across it (m).
+fn across_at(f: &Frame, d: &Described, s: f64) -> f64 {
+    let sd: Vec<Sd> = d.points.iter().map(|p| f.to_sd(p.at)).collect();
+    let k = sd.windows(2).position(|w| (w[0].s - s) * (w[1].s - s) <= 0.0).expect("crosses it");
+    let (p, q) = (sd[k], sd[k + 1]);
+    let x = if (q.s - p.s).abs() > 1e-9 { (s - p.s) / (q.s - p.s) } else { 0.0 };
+    p.d + (q.d - p.d) * x
+}
+
+/// A plain at 200 m with a wall 2,000 m high along the line, 4 km to its north, from 10 to 70 km.
+struct Wall(Frame);
+
+impl Ground for Wall {
+    fn ground_msl(&self, p: LatLon) -> Option<f64> {
+        let q = self.0.to_sd(p);
+        let on = (q.d - 4.0 * KM).abs() <= 150.0 && q.s >= 10.0 * KM && q.s <= 70.0 * KM;
+        Some(if on { 2000.0 } else { 200.0 })
+    }
+}
+
+#[test]
+fn a_line_of_sight_threat_behind_a_ridge_lets_the_route_through_on_the_masked_side() {
+    use crate::compile::Masking;
+    use crate::mask::{Masks, SharedGround};
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 80.0 * KM);
+    let f = Frame::new(a, b);
+    let g: SharedGround = std::sync::Arc::new(Wall(f.clone()));
+    let masks = Masks::default();
+    // 8 km north of the line, its reach (12 km and the 2 km buffer) over the line, the wall between them.
+    let threats = [threat("RADAR-1", f.to_latlon(Sd::new(40.0 * KM, 8.0 * KM)), 12.0 * KM, true)];
+    let e = resolve(0, &[&changes(&[("corridor_width", 60.0)], &[])]);
+    let plan = |masking: Option<Masking>| {
+        let r = Request {
+            inputs: Inputs { threats: &threats, ground: Some(g.as_ref()), masking, ..Default::default() },
+            ..request(m, t, a, b, 1000.0, 0.8, &Calm, &e)
+        };
+        options(&r).route.expect("a route")
+    };
+    let hidden = plan(Some(Masking { masks: &masks, ground: &g, generation: 0 }));
+    assert_eq!(hidden.cost.exposed_s, 0.0);
+    let off = hidden.points.iter().map(|p| f.to_sd(p.at).d.abs()).fold(0.0, f64::max);
+    assert!(off < 2.0 * KM, "along the line, in the wall's shade: {off:.0} m off it");
+    // Without the ground's shade it must go round the reach, south of it.
+    let round = plan(None);
+    assert_eq!(round.cost.exposed_s, 0.0);
+    assert!(across_at(&f, &round, 40.0 * KM) < -6.0 * KM, "{:.0} m", across_at(&f, &round, 40.0 * KM));
+    assert!(hidden.cost.fuel_used < round.cost.fuel_used);
+}
+
+#[test]
+fn between_two_reaches_the_route_takes_the_gap() {
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 80.0 * KM);
+    let f = Frame::new(a, b);
+    // Rings of 9 km (7 km and the buffer) at 15 and -5 km across: the line runs through the southern one, and a
+    // 2 km gap between them is centred 5 km north of it.
+    let threats = [
+        threat("N", f.to_latlon(Sd::new(40.0 * KM, 15.0 * KM)), 7.0 * KM, false),
+        threat("S", f.to_latlon(Sd::new(40.0 * KM, -5.0 * KM)), 7.0 * KM, false),
+    ];
+    let e = resolve(0, &[&changes(&[("corridor_width", 80.0)], &[])]);
+    let r = Request { inputs: Inputs { threats: &threats, ..Default::default() }, ..request(m, t, a, b, 1500.0, 0.8, &Calm, &e) };
+    let o = options(&r);
+    let d = o.route.expect("a route");
+    assert_eq!(d.cost.exposed_s, 0.0);
+    let x = across_at(&f, &d, 40.0 * KM);
+    // Between the rings' edges at 4 and 6 km, within what the leg's samples (1 km apart) can graze.
+    assert!((3.9 * KM..6.1 * KM).contains(&x), "through the gap: {x:.0} m across");
+}
+
+#[test]
+fn an_exposure_allowance_saves_what_its_option_says() {
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    // A 4 km reach (2 km and the buffer) across the middle of a 20 km route: round it is some 8% further, and two
+    // minutes inside it take the route nearly straight through.
+    let b = destination(a, 90.0, 20.0 * KM);
+    let f = Frame::new(a, b);
+    let threats = [threat("SAM-1", f.to_latlon(Sd::new(10.0 * KM, 0.0)), 2.0 * KM, false)];
+    let e = resolve(0, &[&changes(&[("corridor_width", 20.0), ("exposure_allowance_s", 120.0)], &[])]);
+    let r = Request { inputs: Inputs { threats: &threats, ..Default::default() }, ..request(m, t, a, b, 1500.0, 0.8, &Calm, &e) };
+    let o = options(&r);
+    let best = o.route.expect("a route round it");
+    assert_eq!(best.cost.exposed_s, 0.0, "avoided");
+    let allow = o.options.iter().find(|x| x.label == "allow 120 s").unwrap_or_else(|| {
+        panic!("the option: {:?}", o.options.iter().map(|x| &x.label).collect::<Vec<_>>())
+    });
+    assert_eq!(allow.settings, vec![("exposure_allowance_s", 120.0)]);
+    assert!(allow.cost.exposed_s > 0.0 && allow.cost.exposed_s <= 125.0, "{}", allow.cost.exposed_s);
+    assert!(allow.cost.fuel_used < best.cost.fuel_used * 0.99, "{} vs {}", allow.cost.fuel_used, best.cost.fuel_used);
+    // Where it goes in and comes out is said.
+    let whys: Vec<&str> = allow.points.iter().map(|p| p.why.as_str()).collect();
+    assert!(whys.contains(&"Into SAM-1's reach") && whys.iter().any(|w| w.starts_with("Out of reach")), "{whys:?}");
+    let into = allow.points.iter().position(|p| p.why == "Into SAM-1's reach").unwrap();
+    assert!(allow.points[into].exposed && !allow.points[into - 1].exposed);
+}
+
+#[test]
+fn where_nothing_avoids_a_reach_the_refusal_says_what_the_least_exposed_route_takes() {
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 60.0 * KM);
+    let f = Frame::new(a, b);
+    // 14 km across a corridor held at 20 km wide.
+    let threats = [threat("SAM-1", f.to_latlon(Sd::new(30.0 * KM, 0.0)), 12.0 * KM, false)];
+    let e = resolve(0, &[&changes(&[("corridor_width", 20.0)], &[])]);
+    let r = Request { inputs: Inputs { threats: &threats, ..Default::default() }, ..request(m, t, a, b, 1500.0, 0.8, &Calm, &e) };
+    let o = options(&r);
+    assert!(o.route.is_none() && !o.out_of_time);
+    let why = o.why_none.unwrap();
+    assert!(why.starts_with("No route avoids SAM-1's reach: the least exposed is "), "{why}");
+    // Minimised, it is flown through: the same corridor with exposure a cost.
+    let e = resolve(0, &[&changes(&[("corridor_width", 20.0)], &[("exposure_mode", "minimise")])]);
+    let r = Request { settings: &e, ..r };
+    let d = options(&r).route.expect("the least exposed");
+    assert!(d.cost.exposed_s > 0.0);
+    assert!(why.contains(&format!("is {:.0} s inside it", d.cost.exposed_s)), "{why} vs {}", d.cost.exposed_s);
+}
+
+#[test]
+fn an_objective_inside_a_reach_is_reached_with_the_least_exposure_and_said() {
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 60.0 * KM);
+    let f = Frame::new(a, b);
+    let threats = [threat("SAM-1", f.to_latlon(Sd::new(57.0 * KM, 0.0)), 6.0 * KM, false)];
+    let e = resolve(0, &[]);
+    let r = Request { inputs: Inputs { threats: &threats, ..Default::default() }, ..request(m, t, a, b, 1500.0, 0.8, &Calm, &e) };
+    let o = options(&r);
+    let d = o.route.unwrap_or_else(|| panic!("{:?}", o.why_none));
+    // In through the nearest edge: the reach (8 km) from 49 km, about 11 km at the jet's speed.
+    assert!(d.cost.exposed_s > 0.0 && d.cost.exposed_s < 11.0 * KM / 100.0, "{}", d.cost.exposed_s);
+    assert!(o.note.starts_with("B is inside SAM-1's reach: "), "{}", o.note);
 }

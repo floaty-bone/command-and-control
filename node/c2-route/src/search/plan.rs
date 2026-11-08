@@ -64,7 +64,7 @@ fn ms(t: Instant) -> f64 {
 
 /// The vehicle's figures the compile takes in place of `none`.
 pub fn vehicle(m: &Model) -> Vehicle {
-    Vehicle { ceiling_m: m.limits.ceiling_m, wind_limit_mps: m.limits.wind_mps, gust_limit_mps: m.limits.gust_mps }
+    Vehicle { ceiling_m: m.limits.ceiling_m, wind_limit_mps: m.limits.wind_mps, gust_limit_mps: m.limits.gust_mps, rcs_m2: m.nav.rcs_m2 }
 }
 
 /// The times a flight from `depart_ms` may take: its longest flight (`max_flight_time`, or the vehicle's).

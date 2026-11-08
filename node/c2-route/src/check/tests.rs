@@ -42,7 +42,7 @@ fn constraints(km: f64, ceiling: f64, zones: &[Zone], threats: &[Threat]) -> Con
 }
 
 fn compile_with(km: f64, ceiling: f64, zones: &[Zone], threats: &[Threat], ground: Option<&dyn crate::compile::Ground>) -> Constraints {
-    let vehicle = Vehicle { ceiling_m: ceiling, wind_limit_mps: 25.0, gust_limit_mps: 32.0 };
+    let vehicle = Vehicle { ceiling_m: ceiling, wind_limit_mps: 25.0, gust_limit_mps: 32.0, rcs_m2: crate::compile::RCS_UNIT };
     let params = Params::from_settings(&resolve(0, &[]), &vehicle);
     let inputs = Inputs { zones, threats, ground, ..Default::default() };
     Constraints::compile(Frame::new(a(), east_of_a(km)), 20.0 * KM, params, Window { from_ms: T0, to_ms: T0 + 240 * MIN }, inputs)
@@ -194,6 +194,7 @@ fn reserve_exposure_and_the_ceiling() {
         antenna_m: 0.0,
         speed_mps: 0.0,
         seen_ms: T0,
+        uncertainty_m: 0.0,
     };
     let m = model("delta-vtol");
     let c = constraints(40.0, 6000.0, &[], std::slice::from_ref(&t));
