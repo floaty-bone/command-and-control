@@ -37,6 +37,8 @@ pub struct Try {
     pub nodes: usize,
     pub joins: usize,
     pub levels: usize,
+    /// Each level's height, m MSL: the cruise levels, then the floor's as NaN.
+    pub alts: Vec<f64>,
     pub compile_ms: f64,
     pub mesh_ms: f64,
     pub air_ms: f64,
@@ -126,6 +128,7 @@ impl Corridor {
         if let Some(f) = &mut second.found {
             f.proven = false;
         }
+        second.first = Some(Box::new(first));
         (heuristic_ms, h.fuel_per_m, second)
     }
 }
@@ -171,6 +174,7 @@ pub fn plan_with(r: &Request, settings: &Settings) -> (Plan, Option<Corridor>) {
             nodes: k.mesh.len(),
             joins: k.mesh.edges(),
             levels: k.c.levels.len() + k.c.floor_level as usize,
+            alts: k.c.levels.iter().copied().chain(k.c.floor_level.then_some(f64::NAN)).collect(),
             compile_ms,
             mesh_ms,
             air_ms,

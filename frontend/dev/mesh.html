@@ -55,11 +55,14 @@
       .order.none { cursor: default; }
       .order.none .who, .order.none .who span, .order.none .what { color: var(--text-tertiary); }
       .empty { color: var(--text-tertiary); padding: 2px 8px; }
+      #report { position: absolute; left: 0; top: 0; max-width: min(760px, 70%); max-height: 50%; overflow: auto; margin: 0; padding: 4px 8px; background: var(--bg-sidebar); border-right: 1px solid var(--separator); border-bottom: 1px solid var(--separator); color: var(--text-value); font: 11px/1.45 var(--font-mono); white-space: pre-wrap; display: none; }
+      #report .h { color: var(--text); }
+      #report .r { color: #d9a441; }
     </style>
   </head>
   <body>
     <div id="app">
-      <div id="view"><div id="hover"></div><div id="hint">Drag to orbit · right-drag to pan · wheel to zoom · 1 top · 2 side · 3 end · drop a mesh JSON here</div></div>
+      <div id="view"><pre id="report"></pre><div id="hover"></div><div id="hint">Drag to orbit · right-drag to pan · wheel to zoom · 1 top · 2 side · 3 end · drop a mesh JSON here</div></div>
       <aside>
         <h2>Orders</h2>
         <div id="orders"><div class="empty">Connecting to the node…</div></div>
@@ -79,14 +82,21 @@
         <label class="check"><input id="showClosed" type="checkbox" checked /> Closed states</label>
         <label class="check"><input id="showFloor" type="checkbox" checked /> Terrain floor</label>
         <label class="check"><input id="showZones" type="checkbox" checked /> Zones</label>
-        <label class="check"><input id="showRoute" type="checkbox" checked /> Route</label>
+        <label class="check"><input id="showRoute" type="checkbox" checked /> Waypoints</label>
+        <label class="check"><input id="showRaw" type="checkbox" /> Search path (raw A*)</label>
+        <label class="check"><input id="showEffort" type="checkbox" /> Search effort</label>
+        <label class="check"><input id="showClosest" type="checkbox" /> Closest reached</label>
+        <label class="check"><input id="showReport" type="checkbox" /> Search report</label>
         <div class="row"><label for="ex">Vertical ×</label><input id="ex" type="range" min="1" max="12" step="0.5" value="4" /><output id="exV"></output></div>
         <div class="legend">
           <div><span class="key" style="background:#d6d6da"></span>Open, fine spacing</div>
           <div><span class="key" style="background:#68686e"></span>Open, coarser</div>
           <div><span class="key" style="background:#7a5a3a"></span>Closed by terrain</div>
           <div><span class="key" style="background:#a8433b"></span>Closed by a zone or hazard</div>
-          <div><span class="key" style="background:#0a84ff"></span>Route</div>
+          <div><span class="key" style="background:#0a84ff"></span>Route, at its waypoints</div>
+          <div><span class="key" style="background:#d9a441"></span>Search path, every state</div>
+          <div><span class="key" style="background:#4ec9b0"></span>Searched: dim once, bright often</div>
+          <div><span class="key" style="background:#e05ad0"></span>Closest the search got to B</div>
         </div>
         <h2>View</h2>
         <div class="seg"><button data-v="top">Top</button><button data-v="side">Side</button><button data-v="end">End</button></div>

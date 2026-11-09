@@ -39,8 +39,10 @@ mod heuristic;
 mod options;
 mod plan;
 mod profile;
+mod report;
 
 pub use air::AirGrid;
+pub use report::report;
 pub use heuristic::Heuristic;
 pub use options::{describe, fmt_ci, options, options_kept, Costs, Described, Options, Point};
 pub use plan::{plan, plan_with, vehicle, window, Corridor, Plan, Request, Try};
@@ -396,6 +398,51 @@ pub struct Outcome {
     /// Under `avoid`, the threat whose reach refused the most joins; the search's `why_none` names it when that is
     /// what left no route.
     pub avoided: Option<u32>,
+    /// How far it got, found or not: for reading why it didn't (`report`).
+    pub progress: Progress,
+    /// Where this was the greedy retry (`Corridor::search`), the search as set before it.
+    pub first: Option<Box<Outcome>>,
+}
+
+/// Expansions between two `Sample`s.
+pub const SAMPLE_EVERY: usize = 8192;
+
+/// The search at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Sample {
+    pub ms: f64,
+    pub expanded: usize,
+    pub labels: usize,
+    /// Labels waiting on the queue.
+    pub open: usize,
+    /// The least cost-plus-estimate on the queue: what the cheapest route can still cost at least, inflated.
+    pub f: f64,
+    /// The least distance left to B along the mesh of any label expanded so far, metres.
+    pub closest_m: f64,
+}
+
+/// How far a search got, kept whether it found a route or not.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Progress {
+    pub inflation: f64,
+    pub budget_ms: f64,
+    /// A's distance to B along the mesh (round what closes it), metres; infinite where B can't be reached.
+    pub start_m: f64,
+    /// The way to the label expanded that got closest to B along the mesh, and the metres it had left.
+    pub closest: Option<Found>,
+    pub closest_m: f64,
+    /// Labels expanded at each mesh point, every level together.
+    pub at_point: Vec<u32>,
+    /// Labels expanded at each level: the cruise levels, then the floor.
+    pub at_level: Vec<u32>,
+    /// The mesh's states: points × levels.
+    pub states: usize,
+    /// What refused joins and level changes (`Constraints::describe`), and how many, most first.
+    pub refused: Vec<(String, u32)>,
+    /// Under `avoid`, the joins each threat's reach refused, most first.
+    pub avoided: Vec<(String, u32)>,
+    /// Every `SAMPLE_EVERY` expansions, and the last.
+    pub samples: Vec<Sample>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -550,6 +597,11 @@ struct Search<'a> {
     start_exposed: bool,
     /// Joins `avoid` refused, by the threat met first.
     avoided: HashMap<u32, u32>,
+    /// The label expanded closest to B along the mesh, and its distance left.
+    closest: Option<(u32, f64)>,
+    at_point: Vec<u32>,
+    at_level: Vec<u32>,
+    samples: Vec<Sample>,
 }
 
 impl Search<'_> {
@@ -818,6 +870,14 @@ impl Search<'_> {
     fn expand(&mut self, id: u32) {
         let l = self.labels[id as usize];
         self.stats.expanded += 1;
+        let left_m = self.h.dist[l.node as usize];
+        if self.closest.is_none_or(|(_, m)| left_m < m) {
+            self.closest = Some((id, left_m));
+        }
+        self.at_point[l.node as usize] += 1;
+        if let Some(n) = self.at_level.get_mut(l.level as usize) {
+            *n += 1;
+        }
         if l.level == START {
             for k in 0..self.nl as u16 {
                 self.change(id, &l, k);
@@ -948,6 +1008,18 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         best_goal: None,
         start_exposed: false,
         avoided: HashMap::new(),
+        closest: None,
+        at_point: vec![0; mesh.len()],
+        at_level: vec![0; nl],
+        samples: Vec::new(),
+    };
+    let sample = |sr: &Search, f: f64| Sample {
+        ms: began.elapsed().as_secs_f64() * 1000.0,
+        expanded: sr.stats.expanded,
+        labels: sr.stats.labels,
+        open: sr.open.len(),
+        f,
+        closest_m: sr.closest.map_or(f64::INFINITY, |c| c.1),
     };
     let b = mesh.nodes[mesh.b as usize].at;
     let b_exposed = {
@@ -987,6 +1059,7 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         dead: false,
     };
     let mut outcome_goal = None;
+    let mut last_f = 0.0;
     if nl > 0 {
         sr.labels.push(start);
         sr.open.push(Open { f: 0.0, h: 0.0, id: 0 });
@@ -995,6 +1068,7 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
             if l.dead {
                 continue;
             }
+            last_f = o.f;
             if l.node == mesh.b && l.level != START {
                 outcome_goal = Some((o.id, true));
                 break;
@@ -1003,9 +1077,15 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
                 sr.stats.budget_hit = true;
                 break;
             }
+            if sr.stats.expanded > 0 && sr.stats.expanded.is_multiple_of(SAMPLE_EVERY) {
+                let x = sample(&sr, o.f);
+                sr.samples.push(x);
+            }
             sr.expand(o.id);
         }
     }
+    let x = sample(&sr, last_f);
+    sr.samples.push(x);
     if outcome_goal.is_none() && sr.stats.budget_hit {
         outcome_goal = sr.best_goal.map(|g| (g, false));
     }
@@ -1020,7 +1100,28 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         (None, false) => Some(sr.why_none()),
     };
     let avoided = sr.avoided.iter().max_by_key(|(k, n)| (**n, **k)).map(|(&k, _)| k);
-    Outcome { found, stats: sr.stats, why_none, avoided }
+    let mut refused: Vec<(String, u32)> = sr.blocked.iter().map(|(&(what, vol), &n)| (c.describe(&Block { what, vol }), n)).collect();
+    refused.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut avoided_by: Vec<(String, u32)> = sr
+        .avoided
+        .iter()
+        .map(|(&k, &n)| (Some(c.name(k)).filter(|n| !n.is_empty()).unwrap_or("a threat").to_string(), n))
+        .collect();
+    avoided_by.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let progress = Progress {
+        inflation: s.inflation,
+        budget_ms: s.budget_ms,
+        start_m: h.dist[mesh.a as usize],
+        closest: sr.closest.map(|(id, _)| sr.found(id, false)),
+        closest_m: sr.closest.map_or(f64::INFINITY, |c| c.1),
+        at_point: std::mem::take(&mut sr.at_point),
+        at_level: std::mem::take(&mut sr.at_level),
+        states: mesh.len() * nl,
+        refused,
+        avoided: avoided_by,
+        samples: std::mem::take(&mut sr.samples),
+    };
+    Outcome { found, stats: sr.stats, why_none, avoided, progress, first: None }
 }
 
 #[cfg(test)]

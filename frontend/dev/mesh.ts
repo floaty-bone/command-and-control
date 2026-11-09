@@ -32,8 +32,12 @@ interface MeshFile {
   /** pairs of node indices, flat */
   joins: number[]
   outlines: { name: string; pts: [number, number][] }[]
-  /** the search's states in order: s, d, alt */
-  route: [number, number, number][]
+  /** the search's states in order: s, d, alt, then (newer files) mesh point, level (-1 the floor), seconds since
+   * departure, airspeed of the join to it (0 a level change), fuel or charge left, cost so far, seconds exposed */
+  route: RawState[]
+  /** How far the search got, found or not (newer files): labels expanded at each point, the way to the label that
+   * got closest to B (s, d, alt), its distance left along the mesh, and the plan's report in lines. */
+  progress?: { expanded_at: number[]; closest: [number, number, number][]; closest_m: number | null; report: string[] }
   /** described points: s, d, alt, why */
   points: [number, number, number, string][]
   result: {
@@ -51,6 +55,8 @@ interface MeshFile {
   }
 }
 
+type RawState = [number, number, number, number?, number?, number?, number?, number?, number?, number?]
+
 const C = {
   fine: new THREE.Color('#d6d6da'),
   mid: new THREE.Color('#9b9ba1'),
@@ -60,6 +66,9 @@ const C = {
   floor: new THREE.Color('#5a4a3a'),
   join: new THREE.Color('#4a4a4e'),
   route: new THREE.Color('#0a84ff'),
+  raw: new THREE.Color('#d9a441'),
+  effort: new THREE.Color('#4ec9b0'),
+  closest: new THREE.Color('#e05ad0'),
   axis: new THREE.Color('#38383a'),
 }
 
@@ -98,6 +107,7 @@ let data: MeshFile | null = null
 let shown: { node: number; level: number }[] = []
 let statesObj: THREE.Points | null = null
 let routeObj: THREE.Points | null = null
+let rawObj: THREE.Points | null = null
 
 function clear() {
   for (const o of [...group.children]) {
@@ -209,13 +219,71 @@ function build() {
   for (const side of [-1, 1]) ap.push(0, 0, km(side * halfW), km(d.length), 0, km(side * halfW))
   group.add(linesOf(ap, C.axis))
 
-  // Route
-  routeObj = null
-  if (input('showRoute').checked && d.route.length > 1) {
+  // Search path: every state the A* took, mesh point by mesh point, level changes as steps where they were made
+  rawObj = null
+  if (input('showRaw').checked && d.route.length > 1) {
     const rp: number[] = []
-    for (let i = 0; i + 1 < d.route.length; i++) {
-      const [s0, d0, a0] = d.route[i]
-      const [s1, d1, a1] = d.route[i + 1]
+    const pp: number[] = []
+    const pc: number[] = []
+    for (let i = 0; i < d.route.length; i++) {
+      const [s, dd, a] = d.route[i]
+      pp.push(km(s), y(a), km(dd))
+      pc.push(C.raw.r, C.raw.g, C.raw.b)
+      if (i + 1 < d.route.length) {
+        const [s1, d1, a1] = d.route[i + 1]
+        rp.push(km(s), y(a), km(dd), km(s1), y(a1), km(d1))
+      }
+    }
+    group.add(linesOf(rp, C.raw, 0.8))
+    rawObj = pointsOf(pp, pc, 4)
+    group.add(rawObj)
+  }
+
+  // Search effort: each point the search expanded, on the ground, brighter the more labels it expanded there
+  const pr = d.progress
+  if (pr && input('showEffort').checked) {
+    const most = Math.max(1, ...pr.expanded_at)
+    const ep: number[] = []
+    const ec: number[] = []
+    pr.expanded_at.forEach((n, i) => {
+      if (!n) return
+      const [s, dd] = d.nodes[i]
+      if (!inSlice(s, dd)) return
+      const k = 0.25 + 0.75 * (Math.log(1 + n) / Math.log(1 + most))
+      ep.push(km(s), 0, km(dd))
+      ec.push(C.effort.r * k, C.effort.g * k, C.effort.b * k)
+    })
+    group.add(pointsOf(ep, ec, 3))
+  }
+
+  // The way to the label that got closest to B
+  if (pr && input('showClosest').checked && pr.closest.length > 1) {
+    const cp: number[] = []
+    for (let i = 0; i + 1 < pr.closest.length; i++) {
+      const [s0, d0, a0] = pr.closest[i]
+      const [s1, d1, a1] = pr.closest[i + 1]
+      cp.push(km(s0), y(a0), km(d0), km(s1), y(a1), km(d1))
+    }
+    group.add(linesOf(cp, C.closest))
+  }
+
+  // The report over the view
+  const rep = $('report')
+  if (pr && input('showReport').checked) {
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    rep.innerHTML = pr.report
+      .map((l) => (l.startsWith('Plan') ? `<span class="h">${esc(l)}</span>` : /^\s*Reading:/.test(l) ? `<span class="r">${esc(l)}</span>` : esc(l)))
+      .join('\n')
+    rep.style.display = 'block'
+  } else rep.style.display = 'none'
+
+  // Route as flown: straight between its waypoints (turns, level points, ends of ramps)
+  routeObj = null
+  if (input('showRoute').checked && d.points.length > 1) {
+    const rp: number[] = []
+    for (let i = 0; i + 1 < d.points.length; i++) {
+      const [s0, d0, a0] = d.points[i]
+      const [s1, d1, a1] = d.points[i + 1]
       rp.push(km(s0), y(a0), km(d0), km(s1), y(a1), km(d1))
     }
     group.add(linesOf(rp, C.route))
@@ -276,7 +344,16 @@ function facts(d: MeshFile) {
     ['States', (d.nodes.length * d.levels.length).toLocaleString('en-GB')],
     ['Joins', (d.joins.length / 2).toLocaleString('en-GB')],
     ['Route', r.fuel === null ? r.why_none : `${r.fuel.toFixed(2)} kg · ${Math.round((r.time_s ?? 0) / 60)} min${r.proven ? '' : ' · not proven'}`],
+    ...(d.route.length
+      ? ([
+          ['Search path', `${d.route.length} states · ${new Set(d.route.map((p) => p[3] ?? `${p[0]},${p[1]}`)).size} pts`],
+          ['Waypoints', String(d.points.length)],
+        ] as [string, string][])
+      : []),
     ['Expanded', r.expanded.toLocaleString('en-GB')],
+    ...(d.progress && r.fuel === null
+      ? ([['Closest', d.progress.closest_m === null ? 'no way to B' : `${(d.progress.closest_m / 1000).toFixed(1)} km from B`]] as [string, string][])
+      : []),
     ['Compile', `${r.compile_ms} ms`],
     ['Heuristic', `${r.heuristic_ms} ms`],
     ['Search', `${r.search_ms} ms`],
@@ -321,7 +398,24 @@ renderer.domElement.addEventListener('pointerleave', () => {
   hover.style.display = 'none'
 })
 
-const STATE_NAME: Record<string, string> = { o: 'open', t: 'closed: terrain', z: 'closed: zone or hazard', c: 'closed: ceiling' }
+/** A raw search state for the hover card: where, how it was reached, and what the label carried there. */
+function rawText(d: MeshFile, i: number): string {
+  const [s, dd, a, node, level, t, airspeed, left, cost, exposed] = d.route[i]
+  const where = `s ${(s / 1000).toFixed(2)} km · d ${(dd / 1000).toFixed(2)} km`
+  const head = `Search state ${i + 1} / ${d.route.length}`
+  if (node === undefined) return `${head}\n${fmtM(a)} · ${where}`
+  const prev = d.route[i - 1]
+  const how = i === 0 ? 'first state' : prev[3] === node ? 'level change here' : `join at ${airspeed!.toFixed(1)} m/s`
+  const lvl = level === -1 ? 'floor' : `level ${level! + 1}`
+  const mm = Math.floor(t! / 60)
+  const ss = Math.round(t! - mm * 60)
+  return (
+    `${head} · mesh point ${node}\n${fmtM(a)} (${lvl}) · ${how}\n${where}\n` +
+    `+${mm}:${String(ss).padStart(2, '0')} · left ${left!.toFixed(2)} · cost ${cost!.toFixed(2)}${exposed ? ` · exposed ${Math.round(exposed)} s` : ''}`
+  )
+}
+
+const STATE_NAME: Record<string, string> ={ o: 'open', t: 'closed: terrain', z: 'closed: zone or hazard', c: 'closed: ceiling' }
 
 function pick() {
   if (!mouse || !data) return
@@ -331,9 +425,12 @@ function pick() {
   ray.params.Points = { threshold: camera.position.distanceTo(controls.target) * 0.006 }
   let text = ''
   const r = routeObj ? ray.intersectObject(routeObj)[0] : undefined
+  const w = !r && rawObj ? ray.intersectObject(rawObj)[0] : undefined
   if (r && r.index !== undefined) {
     const [s, dd, a, why] = d.points[r.index]
-    text = `${why}\n${fmtM(a)} · s ${(s / 1000).toFixed(1)} km · d ${(dd / 1000).toFixed(1)} km`
+    text = `Waypoint ${r.index + 1} / ${d.points.length} · ${why}\n${fmtM(a)} · s ${(s / 1000).toFixed(1)} km · d ${(dd / 1000).toFixed(1)} km`
+  } else if (w && w.index !== undefined) {
+    text = rawText(d, w.index)
   } else if (statesObj) {
     const h = ray.intersectObject(statesObj)[0]
     if (h && h.index !== undefined) {
@@ -359,12 +456,16 @@ function load(d: MeshFile) {
   for (const id of ['lo', 'hi']) input(id).max = String(top)
   input('lo').value = '0'
   input('hi').value = String(top)
+  // A plan that found nothing opens on how far its search got.
+  const failed = d.result.fuel === null && !!d.progress
+  for (const id of ['showEffort', 'showClosest', 'showReport']) input(id).checked = failed
+  input('showOpen').checked = !failed
   facts(d)
   build()
   look('iso')
 }
 
-for (const id of ['lo', 'hi', 'one', 'cutD', 'd', 'cutS', 's', 'thick', 'showOpen', 'showClosed', 'showFloor', 'showZones', 'showRoute', 'ex'])
+for (const id of ['lo', 'hi', 'one', 'cutD', 'd', 'cutS', 's', 'thick', 'showOpen', 'showClosed', 'showFloor', 'showZones', 'showRoute', 'showRaw', 'showEffort', 'showClosest', 'showReport', 'ex'])
   input(id).addEventListener('input', build)
 
 view.addEventListener('dragover', (e) => e.preventDefault())

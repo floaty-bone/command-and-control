@@ -470,6 +470,30 @@ the hills. Now it climbs where the asset is to the highest terrain floor on the 
 time and would hold 2,993 m over ground reaching 2,677 m; the Atlas line 4,277 m over 3,977 m. The direct line given
 where a node has no performance model (`route_for`) still holds the asset's height: no ground is read there.
 
+*The search in words, found or not (2026-11-09).* The user saw "Enters ZONE-13 · in 12 min · 41 km ahead" on about
+half of ALPHA-1's orders with no route drawn, though the keep-outs leave room. The dump of one
+(`frontend/dev/meshes/last-a1.json`, 91 km) said "No route found within the budget, 47419 ms": the first corridor
+(23 km) had no way through, the second (46 km) used its whole budget, 262,784 labels over 12,378 points × 23 levels,
+and the greedy retry found nothing either. So the planner ran out of time, not room; the node then flew the direct
+line over the ground, and the finding was the check's on that line. A 74 km order of the same evening found its route
+but took 62 s on the node for 225,179 labels; replayed offline (calm air, no hazards, nothing else running) 200,254
+labels took 10 s. Every search now keeps its `Progress` (`search::Outcome::progress`, and the search as set beside
+its greedy retry in `first`): the label that got closest to B along the mesh and the way to it, the labels expanded
+at each point and each level, what refused joins and level changes by reason and volume, the joins each threat's
+reach refused, and a sample every 8,192 expansions. `search::report` puts a plan in lines (each corridor, each search,
+how far it got, where its effort went, what refused it, its course, and a *Reading* of why it stopped). The node logs
+it with every plan (at info where no route was found, else only its first line), writes it to
+`dev/meshes/last-<asset>.txt` and keeps it with the order's dump. The mesh viewer shows it over the view and draws
+the points searched (teal, brighter the more) and the way that got closest to B (magenta); a failed plan opens on
+them. `examples/replay.rs` plans a dumped order again offline (its zones as keep-outs, its terrain floor, calm air)
+with any setting changed, for finding out why.
+
+*The weather's constraints switched off, for now (2026-11-09).* A storm over Morocco was getting in the way of the
+user's path-planning tests. A new limit, `weather_constraints` (on, off; `settings::weather_on`), **off by default
+for now** in every preset: the planner and the route check leave out storm cells and pilot reports, and the check
+reads no forecast icing, turbulence, wind or gust. The wind still times and fuels the route. To be set back to on
+when weather work resumes. `c2-route` 107, `c2-node` 213 pass.
+
 ---
 
 ## Item 14 — Weather ✅

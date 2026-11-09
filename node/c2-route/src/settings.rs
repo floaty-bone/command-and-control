@@ -604,6 +604,16 @@ pub static TABLE: &[Setting] = &[
         "Most gust it flies in; only ever tightened",
     ),
     choice(
+        "weather_constraints",
+        Group::Limits,
+        &["on", "off"],
+        Tighter::Options,
+        Agent::Tighten,
+        // Off for now (2026-11-09), the user testing path planning past a storm over Morocco; on again later.
+        same(Text("off")),
+        "Whether storm cells, pilot reports and the forecast's icing, turbulence, wind and gust close or cost the route",
+    ),
+    choice(
         "icing_tolerance",
         Group::Limits,
         &["none", "trace", "light", "moderate"],
@@ -1069,6 +1079,12 @@ pub fn check_bounds(bounds: &[Bounds]) -> Result<(), String> {
 
 /// Every setting's value: the built-in preset's, then each layer's changes over it (a saved preset's, then the
 /// order's). Assumes the changes passed `check`.
+/// Whether the weather closes or costs the route (`weather_constraints`): storm cells, pilot reports and the
+/// forecast's icing, turbulence, wind and gust. The wind still times and fuels it either way.
+pub fn weather_on(e: &Effective) -> bool {
+    !matches!(e.get("weather_constraints"), Some(Value::Text(t)) if t == "off")
+}
+
 pub fn resolve(preset: usize, layers: &[&Changes]) -> Effective {
     let mut out: Effective = TABLE
         .iter()

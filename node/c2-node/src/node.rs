@@ -1932,7 +1932,7 @@ impl Node {
         let now = Node::now_ms();
         let prev = self
             .last_order_ms
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |last| {
                 Some(now.max(last + 1))
             })
             .unwrap_or(now);

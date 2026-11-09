@@ -12,3 +12,5 @@ toml = "0.9"
 [dev-dependencies]
 # The first-in-first-out test (examples/fifo.rs) reads weather tiles archived from a node.
 c2-wx = { path = "../c2-wx" }
+# The replay (examples/replay.rs) reads a plan the node dumped for the mesh viewer.
+serde_json = "1.0.154"

@@ -220,7 +220,11 @@ async fn walk_order(node: &Node, a: &Ask, o: &Order, now: i64) -> Result<Walked,
     let (ground, generation) = held_ground(node, disc).await;
     let models = held_models(node, disc, window.from_ms, window.to_ms).await;
     let entities = node.state.lock().await.store.snapshot();
-    let (zones, hazards, threats) = crate::inputs::all(&entities, now);
+    let (zones, mut hazards, threats) = crate::inputs::all(&entities, now);
+    let weather_on = c2_route::settings::weather_on(&o.settings);
+    if !weather_on {
+        hazards.clear();
+    }
     let forecast = forecast_line(&models);
     let a = a.clone();
     let o = o.clone();
@@ -245,8 +249,10 @@ async fn walk_order(node: &Node, a: &Ask, o: &Order, now: i64) -> Result<Walked,
         };
         let c = Constraints::compile(frame, width, params, window, inputs);
         let held = models;
+        // With the weather's constraints off, the forecasts only time the walk through their wind.
         let forecasts: Vec<Forecast> = held
             .iter()
+            .filter(|_| weather_on)
             .map(|h| {
                 let age_h = (now - h.run_ms()) as f64 / 3_600_000.0;
                 Forecast { name: h.model().to_string(), wx: h, age_h, stale: age_h > STALE_AFTER_H }
@@ -314,24 +320,35 @@ pub(crate) fn home_here(node: &Node, st: &State, asset_id: &str) -> bool {
         .any(|(owner, e)| e.entity_id == asset_id && crate::node::node_of(owner) == node.node_id)
 }
 
-/// What a check reads, as one number: a new one means a new check.
-fn fingerprint(st: &State, a: &Ask) -> u64 {
+/// What a check reads, as one number: a new one means a new check. `world` is `world_print`, the same for every asset.
+fn fingerprint(st: &State, a: &Ask, world: u64) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    world.hash(&mut h);
     for o in &a.orders {
         o.task_id.hash(&mut h);
         st.tasks.get(&o.task_id).and_then(|t| t.route.as_ref()).and_then(|r| r.planned_at).map(|t| t.seconds).hash(&mut h);
     }
-    for e in st.store.snapshot() {
-        let relevant = e.geo_details.is_some()
-            || e.feature.as_ref().is_some_and(|f| f.hazard.is_some())
-            || e.target_priority.as_ref().is_some_and(|t| t.threat_range_m > 0.0)
-            || e.source.as_ref().is_some_and(|s| s.weather.is_some() || s.terrain.is_some());
-        if relevant {
-            // All of it, as sent: a zone's new window or a hazard's new validity is a new check.
-            prost::Message::encode_to_vec(&e).hash(&mut h);
-        }
-    }
     h.finish()
+}
+
+/// The zones, hazards, threats and weather and terrain sources held, as one number. Worked out once a pass, from
+/// those entities only: a snapshot of the whole store for every asset, under the state lock, held the node up for
+/// half a second every pass, long enough for the flight controller to miss its heartbeat.
+fn world_print(st: &State) -> u64 {
+    let mut sum = 0u64;
+    for (_, raw) in st.store.all_published() {
+        let relevant = raw.geo_details.is_some()
+            || raw.feature.as_ref().is_some_and(|f| f.hazard.is_some())
+            || raw.target_priority.as_ref().is_some_and(|t| t.threat_range_m > 0.0)
+            || raw.source.as_ref().is_some_and(|s| s.weather.is_some() || s.terrain.is_some());
+        let Some(e) = relevant.then(|| st.store.get(&raw.entity_id)).flatten() else { continue };
+        // All of it, as sent: a zone's new window or a hazard's new validity is a new check. Summed, so the store's
+        // order doesn't matter.
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write(&prost::Message::encode_to_vec(&e));
+        sum = sum.wrapping_add(h.finish());
+    }
+    sum
 }
 
 /// When each asset was last checked, and what it read then.
@@ -353,6 +370,7 @@ async fn pass(node: &Arc<Node>, kept: &mut Kept) {
     let now = Node::now_ms();
     let work: Vec<(Ask, u64)> = {
         let st = node.state.lock().await;
+        let world = world_print(&st);
         st.store
             .all_published()
             .filter(|(owner, e)| {
@@ -361,7 +379,7 @@ async fn pass(node: &Arc<Node>, kept: &mut Kept) {
             .filter_map(|(_, e)| st.store.get(&e.entity_id))
             .filter_map(|e| ask(&st, &e, now, None))
             .filter_map(|a| {
-                let fp = fingerprint(&st, &a);
+                let fp = fingerprint(&st, &a, world);
                 let every_s = a.orders.iter().filter_map(|o| num(&o.settings, "check_every")).fold(60.0, f64::min).max(10.0);
                 let published = st.store.get(&entity_id(&a.asset_id)).and_then(|e| e.route_check);
                 let empty = a.orders.is_empty();

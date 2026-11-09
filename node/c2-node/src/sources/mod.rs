@@ -11,6 +11,7 @@ pub mod http;
 pub mod lease;
 pub mod lightning;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -196,32 +197,36 @@ async fn withdraw_removed(node: &Node, paths: &[std::path::PathBuf]) {
 /// the source is fetched, every few minutes, and positioned data that expires goes out once, with no catching up
 /// for a node that wasn't there (ARCHITECTURE.md §4.2: on reconnect, the current value only).
 async fn reannounce(node: Arc<Node>) {
-    use tokio::sync::broadcast::error::RecvError;
+    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
     let mut events = node.events.subscribe();
+    // Peers up as last seen, by id, with their role. Only a peer going from down to up is sent the items again:
+    // a peer event that changes something else (its route, a count) isn't a node coming up, and neither is falling
+    // behind on the events. That was a loop: sending the items is more events than the channel holds, so the next
+    // read lagged, and a lag sent everything again, a whole mesh's worth of updates every few seconds.
+    let mut up = up_peers(&node).await;
     loop {
-        let to_asset = match events.recv().await {
-            Ok(event) => {
-                let crate::node::Event::Peer { info, .. } = &*event else {
-                    continue;
-                };
-                if !info.up || info.revoked {
-                    continue;
-                }
-                info.role == "asset"
-            }
-            Err(RecvError::Lagged(_)) => false,
+        let mut came: Vec<String> = Vec::new();
+        match events.recv().await {
+            Ok(event) => came.extend(came_up(&mut up, &event)),
+            Err(RecvError::Lagged(_)) => came.extend(resync(&mut up, up_peers(&node).await)),
             Err(RecvError::Closed) => return,
-        };
+        }
+        if came.is_empty() {
+            continue;
+        }
         // A node that has just come up may not have heard this one yet, and drops what it can't check: wait for
         // both to have heard each other, then send once for every peer that came up meanwhile.
         tokio::time::sleep(SETTLE).await;
         loop {
             match events.try_recv() {
-                Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
-                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+                Ok(event) => came.extend(came_up(&mut up, &event)),
+                Err(TryRecvError::Lagged(_)) => came.extend(resync(&mut up, up_peers(&node).await)),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Closed) => return,
             }
         }
+        // Only asset nodes came up: they are sent only what assets hold on board.
+        let to_asset = came.iter().all(|role| role == "asset");
         let mine = owner(&node);
         let held: Vec<Entity> = {
             let st = node.state.lock().await;
@@ -257,6 +262,35 @@ async fn reannounce(node: Arc<Node>) {
             publish(&node, e).await;
         }
     }
+}
+
+/// The peers up now, not revoked, by id, with their role.
+async fn up_peers(node: &Node) -> HashMap<String, String> {
+    let st = node.state.lock().await;
+    st.peers
+        .iter()
+        .filter(|(_, p)| p.up && !p.revoked)
+        .map(|(id, p)| (id.clone(), p.role.clone()))
+        .collect()
+}
+
+/// The role of the peer this event says came up, if it is one that was down; keeps `up` current.
+fn came_up(up: &mut HashMap<String, String>, event: &crate::node::Event) -> Option<String> {
+    let crate::node::Event::Peer { node_id, info } = event else {
+        return None;
+    };
+    if !info.up || info.revoked {
+        up.remove(node_id);
+        return None;
+    }
+    up.insert(node_id.clone(), info.role.clone()).is_none().then(|| info.role.clone())
+}
+
+/// After missing events: the roles of the peers up now that weren't before, and `up` made the peers now.
+fn resync(up: &mut HashMap<String, String>, now: HashMap<String, String>) -> Vec<String> {
+    let came = now.iter().filter(|(id, _)| !up.contains_key(*id)).map(|(_, role)| role.clone()).collect();
+    *up = now;
+    came
 }
 
 /// How a source stands between fetches.
@@ -695,6 +729,28 @@ pub(crate) fn timestamp(ms: i64) -> Timestamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn peer(id: &str, role: &str, up: bool) -> crate::node::Event {
+        crate::node::Event::Peer {
+            node_id: id.into(),
+            info: crate::node::PeerInfo { role: role.into(), up, via: String::new(), revoked: false, bridge_rejected: 0 },
+        }
+    }
+
+    #[test]
+    fn items_go_again_only_when_a_peer_goes_from_down_to_up() {
+        let mut up = HashMap::new();
+        assert_eq!(came_up(&mut up, &peer("ops-2", "operator", true)), Some("operator".into()));
+        // Up again (its route or a count changed): not a node coming up.
+        assert_eq!(came_up(&mut up, &peer("ops-2", "operator", true)), None);
+        assert_eq!(came_up(&mut up, &peer("ops-2", "operator", false)), None);
+        assert_eq!(came_up(&mut up, &peer("ops-2", "operator", true)), Some("operator".into()));
+        // Events missed: only the peers up now that weren't count, and a lag with nothing new sends nothing.
+        let now: HashMap<String, String> =
+            [("ops-2".into(), "operator".into()), ("asset-1".into(), "asset".into())].into();
+        assert_eq!(resync(&mut up, now.clone()), vec!["asset".to_string()]);
+        assert!(resync(&mut up, now).is_empty());
+    }
 
     #[test]
     fn every_shipped_source_file_is_read() {

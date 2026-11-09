@@ -38,8 +38,8 @@ fn file_safe(id: &str) -> String {
     id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
-/// The plans kept beside the latest of each asset.
-const DUMPS_KEPT: usize = 60;
+/// The plans kept beside the latest of each asset: files, each plan's mesh and its report.
+const DUMPS_KEPT: usize = 120;
 
 /// An order taken: its asset's latest plan kept under the order's id, and the oldest past `DUMPS_KEPT` dropped.
 pub fn keep_dump(asset: &str, order_id: &str) {
@@ -48,12 +48,13 @@ pub fn keep_dump(asset: &str, order_id: &str) {
     if std::fs::copy(&last, dir.join(format!("{}.json", file_safe(order_id)))).is_err() {
         return;
     }
+    let _ = std::fs::copy(last.with_extension("txt"), dir.join(format!("{}.txt", file_safe(order_id))));
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut kept: Vec<(std::time::SystemTime, std::path::PathBuf)> = rd
         .flatten()
         .filter(|e| {
             let n = e.file_name().to_string_lossy().to_string();
-            n.ends_with(".json") && !n.starts_with("last-")
+            (n.ends_with(".json") || n.ends_with(".txt")) && !n.starts_with("last-")
         })
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
@@ -182,7 +183,10 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
     }
     let forecast = crate::checks::forecast_line(&models[..models.len().min(1)]);
     let now = Node::now_ms();
-    let (zones, hazards, threats) = crate::inputs::all(&a.entities, now);
+    let (zones, mut hazards, threats) = crate::inputs::all(&a.entities, now);
+    if !table::weather_on(&a.used) {
+        hazards.clear();
+    }
     let budget = match a.used.get("budget") {
         Some(Value::Num(n)) => *n / 1000.0,
         _ => 120.0,
@@ -241,6 +245,12 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             }
             None => search::options(&r),
         };
+        let report = search::report(&o.plan, length);
+        if let Some(dir) = dump_dir() {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(format!("last-{}.txt", file_safe(&asset))), report.join("\n") + "\n");
+        }
+        let routed = (|| {
         let Some(best) = o.route else {
             // Out of time is the planner's limit, not the route's: the direct line over the terrain floor, checked
             // like any route.
@@ -282,9 +292,21 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             settings_used: used,
             note,
         })
+        })();
+        (routed, report)
     })
     .await
     .ok()?;
+    let (out, report) = out;
+    // The search in words, found or not: how far it got, where its effort went, what refused it.
+    let found = report.first().is_some_and(|l| l.ends_with("route found"));
+    for line in &report {
+        if found && !line.starts_with("Plan") {
+            tracing::debug!(asset = %c.assignee_id, "{line}");
+        } else {
+            tracing::info!(asset = %c.assignee_id, "{line}");
+        }
+    }
     tracing::info!(
         asset = %c.assignee_id,
         ms = began.elapsed().as_millis() as u64,

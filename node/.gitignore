@@ -17,3 +17,4 @@ agent/
 /flights/
 # Weather tiles archived from the nodes for the planner tests (c2-route/examples/fifo.rs).
 /archive/
+target-side/

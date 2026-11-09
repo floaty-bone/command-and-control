@@ -99,12 +99,33 @@ pub fn mesh_json(k: &Corridor, o: &Options, depart_ms: i64, meta: &str) -> Strin
     let tr = o.plan.tries.last();
     let found = tr.and_then(|t| t.outcome.found.as_ref());
     j.push_str("],\"route\":[");
+    // Each state the search took, in order: s, d, alt, then for the viewer's raw path the mesh point, the level
+    // (index into `levels`, -1 the floor), seconds since departure, the airspeed of the join to it (0 a level
+    // change), fuel or charge left, the cost so far and the seconds exposed so far.
     if let Some(f) = found {
         let v: Vec<String> = f
             .visits
             .iter()
             .filter(|v| v.level != Level::Start)
-            .map(|v| format!("[{:.1},{:.1},{:.1}]", v.sd.s, v.sd.d, v.alt_m))
+            .map(|v| {
+                let level = match v.level {
+                    Level::Cruise(l) => l as i32,
+                    _ => -1,
+                };
+                format!(
+                    "[{:.1},{:.1},{:.1},{},{},{:.1},{:.1},{:.3},{:.3},{:.1}]",
+                    v.sd.s,
+                    v.sd.d,
+                    v.alt_m,
+                    v.node,
+                    level,
+                    (v.t_ms - depart_ms) as f64 / 1000.0,
+                    v.airspeed_mps,
+                    v.left,
+                    v.cost,
+                    v.exposed_s
+                )
+            })
             .collect();
         j.push_str(&v.join(","));
     }
@@ -121,6 +142,39 @@ pub fn mesh_json(k: &Corridor, o: &Options, depart_ms: i64, meta: &str) -> Strin
         j.push_str(&v.join(","));
     }
     j.push_str("],");
+    // How far the search got, found or not: each point's labels expanded (every search on this corridor together),
+    // the way to the label that got closest to B (s, d, alt), and the plan's report in lines.
+    if let Some(t) = tr {
+        let searches: Vec<&crate::search::Outcome> = t.outcome.first.as_deref().into_iter().chain([&t.outcome]).collect();
+        let heat: Vec<String> = (0..mesh.len())
+            .map(|i| searches.iter().map(|o| o.progress.at_point.get(i).copied().unwrap_or(0)).sum::<u32>().to_string())
+            .collect();
+        let closest = searches
+            .iter()
+            .map(|o| &o.progress)
+            .filter(|p| p.closest.is_some())
+            .min_by(|a, b| a.closest_m.total_cmp(&b.closest_m));
+        let way: Vec<String> = closest
+            .and_then(|p| p.closest.as_ref())
+            .map(|f| {
+                f.visits
+                    .iter()
+                    .filter(|v| v.level != Level::Start)
+                    .map(|v| format!("[{:.1},{:.1},{:.1}]", v.sd.s, v.sd.d, v.alt_m))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let lines: Vec<String> = crate::search::report(&o.plan, c.frame.length).iter().map(|l| json_str(l)).collect();
+        write!(
+            j,
+            "\"progress\":{{\"expanded_at\":[{}],\"closest\":[{}],\"closest_m\":{},\"report\":[{}]}},",
+            heat.join(","),
+            way.join(","),
+            closest.map_or("null".into(), |p| if p.closest_m.is_finite() { format!("{:.0}", p.closest_m) } else { "null".into() }),
+            lines.join(",")
+        )
+        .unwrap();
+    }
     let stats = tr.map(|t| t.outcome.stats).unwrap_or_default();
     write!(
         j,

@@ -1,0 +1,121 @@
+//! A plan the node dumped for the mesh viewer (`C2_MESH_DUMP`, `frontend/dev/meshes/*.json`) planned again here, for
+//! working out why a search failed: its A, B, height and preset, its zones as keep-outs from the surface up, the ground
+//! taken from the dump's terrain floor, and calm air (the dump holds no wind). Prints the search report and writes
+//! the new mesh for the viewer.
+//!
+//! ```text
+//! cargo run -p c2-route --release --example replay -- ../frontend/dev/meshes/last-a1.json [out.json] [KEY=VALUE ...]
+//! ```
+
+use c2_route::compile::{Ground, Inputs, Outline, Zone, ZoneKind};
+use c2_route::geo::{Frame, LatLon, Sd};
+use c2_route::perf::tables::Tables;
+use c2_route::perf::Model;
+use c2_route::reach::Calm;
+use c2_route::search::{options_kept, report, Request};
+use c2_route::settings::{resolve, Changes, PRESETS};
+use c2_route::view;
+use serde_json::Value;
+
+/// The terrain under the dump's floor: the nearest point's floor less the clearance, on a grid of cells.
+struct Floor {
+    frame: Frame,
+    cell: f64,
+    cells: std::collections::HashMap<(i64, i64), Vec<(f64, f64, f64)>>,
+    clearance: f64,
+}
+
+impl Ground for Floor {
+    fn ground_msl(&self, p: LatLon) -> Option<f64> {
+        let sd = self.frame.to_sd(p);
+        let (i, j) = ((sd.s / self.cell).floor() as i64, (sd.d / self.cell).floor() as i64);
+        let mut best: Option<(f64, f64)> = None;
+        for di in -1..=1 {
+            for dj in -1..=1 {
+                for &(s, d, f) in self.cells.get(&(i + di, j + dj)).into_iter().flatten() {
+                    let r = (s - sd.s).powi(2) + (d - sd.d).powi(2);
+                    if best.is_none_or(|b| r < b.0) {
+                        best = Some((r, f));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1 - self.clearance)
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (sets, pos): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.contains('='));
+    let path = pos.first().expect("a dumped plan's .json");
+    let out = pos.get(1).map(|s| s.to_string());
+    let d: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json");
+    let meta = &d["meta"];
+    let f = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let a = LatLon::new(f(&meta["from"][0]), f(&meta["from"][1]));
+    let b = LatLon::new(f(&meta["to"][0]), f(&meta["to"][1]));
+    let alt = f(&meta["from"][2]);
+    let frame = Frame::new(a, b);
+    let zones: Vec<Zone> = d["outlines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["name"].as_str().is_some_and(|n| n.starts_with("ZONE")))
+        .map(|o| Zone {
+            id: o["name"].as_str().unwrap().into(),
+            name: o["name"].as_str().unwrap().into(),
+            kind: ZoneKind::KeepOut,
+            outline: Outline::Polygon(
+                o["pts"].as_array().unwrap().iter().map(|p| frame.to_latlon(Sd::new(f(&p[0]), f(&p[1])))).collect(),
+            ),
+            floor: None,
+            ceiling: None,
+            windows: Vec::new(),
+            hostile: false,
+        })
+        .collect();
+    let cell = 2000.0;
+    let mut cells: std::collections::HashMap<(i64, i64), Vec<(f64, f64, f64)>> = Default::default();
+    for n in d["nodes"].as_array().unwrap() {
+        if let Some(fl) = n[3].as_f64() {
+            let (s, dd) = (f(&n[0]), f(&n[1]));
+            cells.entry(((s / cell).floor() as i64, (dd / cell).floor() as i64)).or_default().push((s, dd, fl));
+        }
+    }
+    let ground = Floor { frame: frame.clone(), cell, cells, clearance: 150.0 };
+    let preset = meta["preset"].as_str().unwrap_or("range");
+    let base = PRESETS.iter().position(|p| p.id == preset).unwrap_or(0);
+    let mut ch = Changes::default();
+    for s in &sets {
+        let (k, v) = s.split_once('=').unwrap();
+        match v.parse::<f64>() {
+            Ok(n) => ch.settings.insert(k.to_string(), n),
+            Err(_) => ch.choices.insert(k.to_string(), v.to_string()).map(|_| 0.0),
+        };
+    }
+    let e = resolve(base, &[&ch]);
+    let vehicle = meta["model"].as_str().and_then(|m| m.split(' ').next()).unwrap_or("delta-vtol");
+    let m = Model::builtin(vehicle).expect("a built-in vehicle");
+    let t = Tables::build(&m);
+    let depart = meta["depart_ms"].as_i64().unwrap_or(0);
+    let r = Request {
+        a,
+        b,
+        alt_m: alt,
+        depart_ms: depart,
+        start: m.at_share(1.0, 0),
+        model: &m,
+        tables: &t,
+        winds: &Calm,
+        inputs: Inputs { zones: &zones, ground: Some(&ground), ..Default::default() },
+        settings: &e,
+    };
+    let (o, corridor) = options_kept(&r);
+    for line in report(&o.plan, frame.length) {
+        println!("{line}");
+    }
+    if let (Some(out), Some(k)) = (out, corridor) {
+        std::fs::write(&out, view::mesh_json(&k, &o, depart, "{\"title\":\"replay\",\"scene\":true}")).expect("written");
+        eprintln!("{out} written");
+    }
+}

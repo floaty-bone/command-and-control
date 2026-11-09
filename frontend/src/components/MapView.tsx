@@ -74,7 +74,7 @@ import { isAirborne } from '../data/contacts'
 import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
 import { outlineOf } from '../data/uncertainty'
 import { activeAt, areaKm2, contains, limitsText, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { advance, bearingTo, KNOT_MS, metresBetween, M_PER_DEG } from '../data/geo'
+import { advance, KNOT_MS, metresBetween, M_PER_DEG } from '../data/geo'
 import { vehicleOf } from '../vehicles'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
 import type { Preview } from '../data/preview'
@@ -790,30 +790,9 @@ export default function MapView({
         const dim = time - a.lastHeard >= QUIET_S ? 0.5 : 1
         const weapon = (a.munitions ?? []).filter((m) => canFire(m) && !m.oneWay && m.rangeM > 0).sort((x, y) => y.rangeM - x.rangeM)[0]
         if (weapon) add(`weapon:${a.id}`, onScreen(a.lat, a.lon, height, circle(weapon.rangeM)), assetColor(a), 0.5 * dim, false, `${weapon.name} ${distanceText(weapon.rangeM)}`)
+        // The reach rings (reach & return, one way) are not drawn on the map: the panel gives the figures.
         const reach = reachOf(a)
-        // Its node's reach through the wind, once it answers: a shape, longer downwind.
-        const shaped = live.current.reach
-        const cosLat = Math.cos((a.lat * Math.PI) / 180)
-        const around = (pts: { lat: number; lon: number }[]) =>
-          onScreen(a.lat, a.lon, height, pts.slice(0, -1).map((p) => ({ north: (p.lat - a.lat) * M_PER_DEG, east: (p.lon - a.lon) * M_PER_DEG * cosLat })))
-        if (shaped?.assetId === a.id && shaped.points.length > 2) {
-          add(`reach:${a.id}`, around(shaped.points), assetColor(a), 0.45 * dim, true, shaped.returns ? 'Reach & return' : 'Reach')
-        }
-        // One way, fainter: out and home again is nearly round in a steady wind, this one is carried downwind.
-        if (shaped?.assetId === a.id && shaped.oneWay.length > 2) {
-          add(`oneway:${a.id}`, around(shaped.oneWay), assetColor(a), 0.25 * dim, true, 'One way')
-        }
         if (reach) {
-          const between = metresBetween(a.lat, a.lon, reach.home.lat, reach.home.lon)
-          const half = reach.metres / 2
-          if (half > between / 2 && shaped?.assetId !== a.id) {
-            const mid = { lat: (a.lat + reach.home.lat) / 2, lon: (a.lon + reach.home.lon) / 2 }
-            const shape = outlineOf(
-              { probability: 1, semiMajorM: half, semiMinorM: Math.sqrt(half * half - (between / 2) ** 2), orientationDeg: bearingTo(a.lat, a.lon, reach.home.lat, reach.home.lon) },
-              128,
-            )
-            add(`reach:${a.id}`, onScreen(mid.lat, mid.lon, height, shape), assetColor(a), 0.45 * dim, true, 'Reach & return')
-          }
           add(`home:${a.id}`, onScreen(reach.home.lat, reach.home.lon, groundAt(reach.home.lat, reach.home.lon) ?? height, circle(60)), assetColor(a), 0.35 * dim, false)
         }
       }
