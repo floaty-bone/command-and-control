@@ -631,6 +631,15 @@ Found on the way, for later: a refusal for where the asset already is (a keep-in
 this morning) should be its own, not the order's; and "No route within its fuel and reserve" is said when B itself is
 closed (inside a keep-in's buffer), which should say so.
 
+*The planner's edit loop (2026-11-09).* Prototyping the planners in Python first was weighed and dropped: the
+planner stays one Rust implementation. Measured: a one-line change in `search/` rebuilds the replay in ~3.5 s as a dev
+build (c2-route is optimised there and incremental) against ~14.5 s in release, and plans the same routes ~10% slower.
+`npm run bench:route` (`frontend/scripts/bench-route.mjs`) rebuilds, plans the benchmark dumps four at once (15 in
+~15–20 s) and says against `dev/meshes/bench/<name>.ref` which routes changed (by hash, with the cost moved) and how
+the time moved; `--watch` again on every save, `KEY=VALUE` settings without a rebuild, `--accept` stores the
+reference (the references are now this loop's own: dev build, four at once), `--all` adds the long dumps. The two
+Atlantic-scale dumps (ops-1_1794231967118, _1794234024925) take ~220 s each in release: the long-route time still to do.
+
 ---
 
 ## Item 14 — Weather ✅
