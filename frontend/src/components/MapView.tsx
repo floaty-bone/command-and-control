@@ -74,7 +74,7 @@ import { isAirborne } from '../data/contacts'
 import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
 import { outlineOf } from '../data/uncertainty'
 import { activeAt, areaKm2, contains, limitsText, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { advance, KNOT_MS, metresBetween, M_PER_DEG } from '../data/geo'
+import { advance, alongGreatCircle, KNOT_MS, metresBetween, M_PER_DEG } from '../data/geo'
 import { vehicleOf } from '../vehicles'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
 import type { Preview } from '../data/preview'
@@ -1002,6 +1002,8 @@ export default function MapView({
     /** A route's stretch inside a threat's reach (ROUTE_PLANNING_PLAN step 4.3). */
     const EXPOSED_COLOR = Color.fromCssColorString(ALERT_COLOR.warning)
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
+    // The most a drawn leg goes between points on its great circle: its chord sags 8 m under it.
+    const LEG_STEP_M = 20_000
     const taskEntities = new Map<
       string,
       { assetId: string; stake: Entity; label: Entity; leg: Entity | null; parts?: Entity[]; signature: string; epoch?: number }
@@ -1159,10 +1161,18 @@ export default function MapView({
         const foot = Cartesian3.fromDegrees(to.lon, to.lat, base)
         // A planned route arrives at its height: the stake reaches up to meet it.
         const arrival = ahead.length ? drawHeight(ahead[ahead.length - 1].altM) : 0
-        const head = Cartesian3.fromDegrees(to.lon, to.lat, Math.max(base + drawHeight(STAKE_M), arrival))
-        const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
+        const headM = Math.max(base + drawHeight(STAKE_M), arrival)
+        const head = Cartesian3.fromDegrees(to.lon, to.lat, headM)
         const text = `${TASK_DEFS[task.spec.type].label} · ${statusLabel(task)}`
-        const path = flight ? [from, ...ahead.map((p) => Cartesian3.fromDegrees(p.lon, p.lat, drawHeight(p.altM)))] : [from, head]
+        // Each leg along the great circle, its height eased from one end to the other: a straight chord between far
+        // points runs under the globe.
+        const ends = [{ lat: asset.lat, lon: asset.lon, h: heightOf(asset) }, ...(flight ? ahead.map((p) => ({ lat: p.lat, lon: p.lon, h: drawHeight(p.altM) })) : [{ lat: to.lat, lon: to.lon, h: headM }])]
+        const legs = ends.slice(1).map((b, i) => {
+          const a = ends[i]
+          return alongGreatCircle(a, b, LEG_STEP_M).map((q) => Cartesian3.fromDegrees(q.lon, q.lat, a.h + (b.h - a.h) * q.f))
+        })
+        const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
+        const path = [from, ...legs.flat()]
         const legMaterial = lit
           ? new ColorMaterialProperty(OBJECTIVE_COLOR)
           : new PolylineDashMaterialProperty({
@@ -1177,8 +1187,8 @@ export default function MapView({
         if (states.some((st) => st !== 'clear')) {
           states.forEach((st, i) => {
             const last = runs[runs.length - 1]
-            if (last?.state === st) last.positions.push(path[i + 1])
-            else runs.push({ state: st, positions: [path[i], path[i + 1]] })
+            if (last?.state === st) last.positions.push(...legs[i])
+            else runs.push({ state: st, positions: [i === 0 ? from : legs[i - 1][legs[i - 1].length - 1], ...legs[i]] })
           })
         }
         const runMaterial = (state: string) => {
