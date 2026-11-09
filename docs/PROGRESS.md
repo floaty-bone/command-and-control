@@ -568,6 +568,16 @@ ends, `frame`, older ones fall back to the order's), lines cut every 20 km to fo
 2 side, 3 end) and the hover card as in the flat view; past 3 M states every nth is drawn. Next: the long route's
 planning time (the corridor's compile, air and estimate, not the search).
 
+*Geodesy, planned (2026-11-09).* The user asked for navigation-grade geodesy: [GEODESY_PLAN.md](./plans/GEODESY_PLAN.md),
+six steps. Found on the way: `Position` is HAE on the wire and `Point4` sea level, but nothing converts; the simulator
+publishes sea level as HAE and the node reads HAE as sea level in eight places, which cancel in simulation and would
+put a real GPS's terrain clearance off by the geoid (51 m at ALPHA-1's start). **Step 1, the geoid, is done:** EGM96 at
+15′ (GeographicLib's `egm96-15.pgm`, in `geodesy/` with its source and checksum), embedded by the node
+(`c2_route::geoid`: `undulation`, `msl`, `hae`) and fetched by the app before it renders (`data/geoid.ts`; Vite serves
+`geodesy/` only), read from disk by the simulator and checks (`sim/geoid.ts`). The grid's extremes are EGM96's
+(−106.99 m, +85.39 m), Timbuktu 28.701 m against GeographicLib's 28.7068; the browser's and the node's readings are
+identical on 1,000 seeded points (`npm run check:geoid`, and `--points` against `cargo run --example geoid_at`).
+
 ---
 
 ## Item 14 — Weather ✅

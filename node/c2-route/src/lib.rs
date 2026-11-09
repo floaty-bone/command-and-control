@@ -27,6 +27,7 @@ pub mod check;
 pub mod compile;
 pub mod divert;
 pub mod geo;
+pub mod geoid;
 pub mod mask;
 pub mod mesh;
 pub mod perf;
