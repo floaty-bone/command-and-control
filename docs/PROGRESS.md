@@ -584,6 +584,30 @@ history pass HAE through. The flight controller's home is HAE (`--mcu-home`; the
 above sea level there). The browser and the simulator keep sea level inside and convert in `proto/convert.ts` and the
 history's trails; the simulator's setpoints are HAE. In Node the grid is read from disk the first time it is needed.
 `common.proto` names both datums. `check:schema` checks the wire carries HAE; the demo's assets stay where they were.
+`c2-node` 215 + 82 integration, `c2-agent` 20, `sim:route` 8 of 8.
+**Step 4, the node on WGS-84, is done.** `geo::distance_m`, `bearing_deg`, `leg` and `destination` solve the
+geodesic problems by Karney's algorithm (`geographiclib-rs`): GeographicLib's documented JFK–Changi, 15,347,512.941 m
+leaving on 3.3058°, the equator's quarter, pole to pole and the antimeridian, tested. The search's joins and ramps and
+the heuristic's backward lengths measure by `short_leg` (the local radii at the middle latitude, its course the one
+halfway along): within 0.5 mm of Karney to 2.5 km and 4 mm to its 5 km limit, past which or past 80° it is Karney's;
+symmetric, so the bound stays a bound. The frame stays a spherical parameterisation with its own length, so B is
+still at (length, 0). The node's own flat or spherical distances went too: zone circles (`rules::contains`), the
+database's circle box (now erring wide: a degree of latitude is 110,574 m at the equator, not 111,320), `auto_preset`
+sampling the geodesic rather than interpolating latitude and longitude, the agent's bearing, the held-data and weather
+distances. The thirteen bench orders (`replay`): costs −0.20% to +0.05%, expansions within 4%, 31.6 s → 31.7 s in all.
+A viewshed's ray is one geodesic solved once and sampled along (`geo::GeodesicPath`): a 200 km threat's 4,096 rays
+in 0.96 s against 2.34 s by `destination` per sample. Measured per call (`examples/time_geo`): `short_leg` 0.039 µs,
+the haversine it replaced 0.041; Karney's inverse 0.46 µs. The cost that remains is a line-of-sight threat's mask
+lookup, 0.51 µs (one inverse; about 12× the sphere's), kept exact because its rays are on the ellipsoid: a lookup on
+the sphere would land up to 0.5% along the ray, 11 samples at 200 km.
+`c2-route` 116, `c2-node` 215 + 82, `c2-agent` 20, `sim:route` 8 of 8; the tests that held a flat or spherical figure
+hold the ellipsoid's (0.01° of latitude at the equator is 1,105.7 m, so 55 s at 20 m/s, not 56). The integration
+tests now need `cargo test -j 4` on this PC: unbounded, linking them all at once ran out of page file (os error 1455).
+**Step 5, the browser and the simulator on WGS-84, is done.** `data/geo.ts` the same way (`geographiclib-geodesic`):
+`metresBetween` and `bearingTo` Karney's past 5 km and the local radii under it; `advance` by the direct problem, so a
+tick is right at the poles and across 180°; drawn legs along the geodesic (`alongGeodesic`). `npm run check:geo`:
+GeographicLib's solution, the node's figures, and an asset steered tick by tick across the antimeridian, over the
+north pole and across the Atlantic, arriving along the geodesic (the Atlantic to 0.01% of its length).
 
 ---
 

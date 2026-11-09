@@ -33,8 +33,9 @@ between this and the geodesy of a flight management system, in order of how much
   stay sea level, as `Point4` says.
 - **Distances and courses on WGS-84 by Karney's algorithm** (`geographiclib-rs`, `geographiclib-geodesic`): exact to
   nanometres anywhere, antipodes and poles included. Joins and ticks, a few kilometres at most, use the local radii of
-  curvature (meridian and prime vertical at the middle latitude), within a millimetre of Karney at 10 km and as cheap
-  as the haversine, so the search costs what it did.
+  curvature (meridian and prime vertical at the middle latitude), as cheap as the haversine, so the search costs what
+  it did. *As built: within 0.5 mm of Karney to 2.5 km and 4 mm to 5 km, the limit past which (or past 80°) Karney's
+  is used; the course is the one halfway along, the leg's own for the wind.*
 - **The frame stays a spherical parameterisation.** (s, d) only name points; every metre that matters (a join, a
   leg, fuel, wind) is measured between their true latitudes and longitudes on the ellipsoid. Shapes measured in the
   sheet are corrected by its local scale (step 6).
@@ -79,8 +80,7 @@ between this and the geodesy of a flight management system, in order of how much
 ### Step 4 — The node on WGS-84
 
 - `geo.rs` keeps its API: `distance_m`, `bearing_deg` and `destination` become Karney's (inverse, direct);
-  `short_leg(a, b) -> (metres, course)` by the local radii, for legs under 20 km, tested against Karney (under 1 mm at
-  10 km, everywhere from the equator to 89°).
+  `short_leg(a, b) -> (metres, course)` by the local radii, for legs under 5 km and 80°, tested against Karney.
 - The frame keeps its own spherical length and maths (`Frame::length` the sphere's), so B is still at (length, 0).
 - The search's joins and ramps (`search/mod.rs:730, 840`), the heuristic's backward lengths and bins, the route
   check's legs and samples, reach, diverts, options and profile all measure on the ellipsoid; joins by `short_leg`.

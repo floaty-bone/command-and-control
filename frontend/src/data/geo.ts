@@ -1,57 +1,67 @@
 /**
- * Geometry on the sphere for the map and the simulation. Distances and bearings are great-circle ones, so an asset
- * steered by `bearingTo` every tick flies the great circle the node planned, across an ocean as across a valley.
- * `advance` moves a single tick's few metres on the flat, where that is accurate to well under a metre.
+ * Geometry on the WGS-84 ellipsoid for the map and the simulation (GEODESY_PLAN step 5), as the node has it
+ * (`c2_route::geo`): distances and courses are geodesic, by Karney's algorithm (`geographiclib-geodesic`), exact
+ * anywhere, poles and antimeridian included. Short distances, the simulator's every-tick checks, are measured by the
+ * local radii of curvature, within 4 mm of Karney's up to 5 km and far cheaper (the node's `short_leg`).
  */
+import { Geodesic } from 'geographiclib-geodesic'
 
 export const KNOT_MS = 0.514444
+/** Metres in a degree, for nudging a point a few metres on the map: not for measuring. */
 export const M_PER_DEG = 111_320
 /** The mean Earth radius, metres: the node's (`c2_route::geo::EARTH_R`). */
 export const EARTH_R = 6_371_008.8
 
+const WGS84 = Geodesic.WGS84
+const A = 6_378_137
+const F = 1 / 298.257223563
+const E2 = F * (2 - F)
 const RAD = Math.PI / 180
-const cosLat = (lat: number) => Math.cos(lat * RAD)
 
-/** Great-circle distance, metres. */
-export const metresBetween = (lat1: number, lon1: number, lat2: number, lon2: number) => {
-  const dp = (lat2 - lat1) * RAD
-  const dl = (lon2 - lon1) * RAD
-  const h = Math.sin(dp / 2) ** 2 + Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin(dl / 2) ** 2
-  return 2 * EARTH_R * Math.asin(Math.min(1, Math.sqrt(h)))
+const wrapLon = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180
+
+/** Past this, or nearer a pole than `SHORT_MAX_LAT`, distances are Karney's (the node's thresholds). */
+const SHORT_MAX_M = 5_000
+const SHORT_MAX_LAT = 80
+
+/** By the local radii at the middle latitude: [metres, course halfway along], or null where Karney's is needed. */
+function short(lat1: number, lon1: number, lat2: number, lon2: number): [number, number] | null {
+  if (Math.max(Math.abs(lat1), Math.abs(lat2)) > SHORT_MAX_LAT) return null
+  const mid = ((lat1 + lat2) / 2) * RAD
+  const w = Math.sqrt(1 - E2 * Math.sin(mid) ** 2)
+  const north = (lat2 - lat1) * RAD * ((A * (1 - E2)) / (w * w * w))
+  const east = wrapLon(lon2 - lon1) * RAD * (A / w) * Math.cos(mid)
+  const d = Math.hypot(north, east)
+  return d > SHORT_MAX_M ? null : [d, ((Math.atan2(east, north) / RAD) + 360) % 360]
 }
 
-/** The initial great-circle course, degrees clockwise from north: the `heading` convention used throughout. */
+/** Geodesic distance on WGS-84, metres. */
+export const metresBetween = (lat1: number, lon1: number, lat2: number, lon2: number) =>
+  short(lat1, lon1, lat2, lon2)?.[0] ?? WGS84.Inverse(lat1, lon1, lat2, lon2, Geodesic.DISTANCE).s12!
+
+/** The course to steer, degrees clockwise from north (the `heading` convention used throughout): the geodesic's
+ * initial course, or a short one's halfway along. */
 export const bearingTo = (lat1: number, lon1: number, lat2: number, lon2: number) => {
-  const p1 = lat1 * RAD
-  const p2 = lat2 * RAD
-  const dl = (lon2 - lon1) * RAD
-  const y = Math.sin(dl) * Math.cos(p2)
-  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)
-  return ((Math.atan2(y, x) / RAD) + 360) % 360
+  const s = short(lat1, lon1, lat2, lon2)
+  if (s) return s[1]
+  return (WGS84.Inverse(lat1, lon1, lat2, lon2, Geodesic.AZIMUTH).azi1! + 360) % 360
 }
 
 /**
- * Points along the great circle from `a` to `b`, `a` left out and `b` last, no more than `stepM` apart: for drawing a
+ * Points along the geodesic from `a` to `b`, `a` left out and `b` last, no more than `stepM` apart: for drawing a
  * long leg on the globe, where the straight chord between its ends runs under the ground (630 km under at 5,700 km).
  * `f` is each point's share of the way, for interpolating a height.
  */
-export function alongGreatCircle(a: { lat: number; lon: number }, b: { lat: number; lon: number }, stepM: number) {
-  const d = metresBetween(a.lat, a.lon, b.lat, b.lon)
+export function alongGeodesic(a: { lat: number; lon: number }, b: { lat: number; lon: number }, stepM: number) {
+  const line = WGS84.InverseLine(a.lat, a.lon, b.lat, b.lon, Geodesic.LATITUDE | Geodesic.LONGITUDE | Geodesic.DISTANCE_IN)
+  const d = line.s13
   const n = Math.max(1, Math.ceil(d / stepM))
   const out: { lat: number; lon: number; f: number }[] = []
-  const sigma = d / EARTH_R
-  if (n === 1 || sigma < 1e-9) return [{ lat: b.lat, lon: b.lon, f: 1 }]
-  const v = (p: { lat: number; lon: number }) => [Math.cos(p.lat * RAD) * Math.cos(p.lon * RAD), Math.cos(p.lat * RAD) * Math.sin(p.lon * RAD), Math.sin(p.lat * RAD)]
-  const [va, vb] = [v(a), v(b)]
-  for (let i = 1; i <= n; i++) {
-    const f = i / n
-    const ka = Math.sin((1 - f) * sigma) / Math.sin(sigma)
-    const kb = Math.sin(f * sigma) / Math.sin(sigma)
-    const x = ka * va[0] + kb * vb[0]
-    const y = ka * va[1] + kb * vb[1]
-    const z = ka * va[2] + kb * vb[2]
-    out.push({ lat: Math.atan2(z, Math.hypot(x, y)) / RAD, lon: Math.atan2(y, x) / RAD, f })
+  for (let i = 1; i < n; i++) {
+    const p = line.Position((d * i) / n, Geodesic.LATITUDE | Geodesic.LONGITUDE)
+    out.push({ lat: p.lat2!, lon: wrapLon(p.lon2!), f: i / n })
   }
+  out.push({ lat: b.lat, lon: b.lon, f: 1 })
   return out
 }
 
@@ -65,11 +75,10 @@ export const orbitHeading = (lat: number, lon: number, center: { lat: number; lo
   return (bearingTo(lat, lon, center.lat, center.lon) - 90 + correction + 360) % 360
 }
 
-/** The point `metres` along `heading` from lat/lon: one tick's move, on the flat. */
+/** The point `metres` along the geodesic leaving lat/lon on `heading`: one tick's move, right at the poles and across
+ * the antimeridian (longitude wrapped). */
 export const advance = (lat: number, lon: number, heading: number, metres: number) => {
-  const h = (heading * Math.PI) / 180
-  return {
-    lat: lat + (metres * Math.cos(h)) / M_PER_DEG,
-    lon: lon + (metres * Math.sin(h)) / (M_PER_DEG * cosLat(lat)),
-  }
+  if (metres === 0) return { lat, lon }
+  const p = WGS84.Direct(lat, lon, heading, metres, Geodesic.LATITUDE | Geodesic.LONGITUDE)
+  return { lat: p.lat2!, lon: wrapLon(p.lon2!) }
 }

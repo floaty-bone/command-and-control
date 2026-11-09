@@ -39,6 +39,7 @@
     "check:identity": "rolldown src/data/identity.check.ts --format esm --platform node --file node_modules/.cache/identity.mjs --log-level warn && node node_modules/.cache/identity.mjs",
     "check:when": "rolldown src/data/when.check.ts --format esm --platform node --file node_modules/.cache/when.mjs --log-level warn && node node_modules/.cache/when.mjs",
     "check:zones": "rolldown src/data/zones.check.ts --format esm --platform node --file node_modules/.cache/zones.mjs --log-level warn && node node_modules/.cache/zones.mjs",
+    "check:geo": "rolldown src/data/geo.check.ts --format esm --platform node --file node_modules/.cache/geo-check.mjs --log-level warn && node node_modules/.cache/geo-check.mjs",
     "check:geoid": "rolldown src/data/geoid.check.ts --format esm --platform node --file node_modules/.cache/geoid-check.mjs --log-level warn && node node_modules/.cache/geoid-check.mjs",
     "check:route": "rolldown src/data/route.check.ts --format esm --platform node --file node_modules/.cache/route.mjs --log-level warn && node node_modules/.cache/route.mjs"
   },
@@ -48,6 +49,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@mapbox/vector-tile": "^3.0.0",
     "cesium": "^1.146.0",
+    "geographiclib-geodesic": "^2.2.0",
     "milsymbol": "^3.0.5",
     "pbf": "^5.1.2",
     "pmtiles": "^4.5.0",

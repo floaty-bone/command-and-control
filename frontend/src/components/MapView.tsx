@@ -74,7 +74,7 @@ import { isAirborne } from '../data/contacts'
 import { distanceText, isStale, uncertaintyAt, type Track } from '../data/tracks'
 import { outlineOf } from '../data/uncertainty'
 import { activeAt, areaKm2, contains, limitsText, objectiveConflict, outline, type LatLon, type Zone, type ZoneKind, type ZoneShape } from '../data/zones'
-import { advance, alongGreatCircle, KNOT_MS, metresBetween, M_PER_DEG } from '../data/geo'
+import { advance, alongGeodesic, KNOT_MS, metresBetween, M_PER_DEG } from '../data/geo'
 import { vehicleOf } from '../vehicles'
 import { destination, isActive, statusLabel, TASK_DEFS, type Task } from '../data/tasks'
 import type { Preview } from '../data/preview'
@@ -1002,7 +1002,7 @@ export default function MapView({
     /** A route's stretch inside a threat's reach (ROUTE_PLANNING_PLAN step 4.3). */
     const EXPOSED_COLOR = Color.fromCssColorString(ALERT_COLOR.warning)
     const STAKE_M = 400 // true metres of stake above the objective, enough to clear local relief
-    // The most a drawn leg goes between points on its great circle: its chord sags 8 m under it.
+    // The most a drawn leg goes between points on its geodesic: its chord sags 8 m under it.
     const LEG_STEP_M = 20_000
     const taskEntities = new Map<
       string,
@@ -1164,12 +1164,12 @@ export default function MapView({
         const headM = Math.max(base + drawHeight(STAKE_M), arrival)
         const head = Cartesian3.fromDegrees(to.lon, to.lat, headM)
         const text = `${TASK_DEFS[task.spec.type].label} · ${statusLabel(task)}`
-        // Each leg along the great circle, its height eased from one end to the other: a straight chord between far
+        // Each leg along its geodesic, its height eased from one end to the other: a straight chord between far
         // points runs under the globe.
         const ends = [{ lat: asset.lat, lon: asset.lon, h: heightOf(asset) }, ...(flight ? ahead.map((p) => ({ lat: p.lat, lon: p.lon, h: drawHeight(p.altM) })) : [{ lat: to.lat, lon: to.lon, h: headM }])]
         const legs = ends.slice(1).map((b, i) => {
           const a = ends[i]
-          return alongGreatCircle(a, b, LEG_STEP_M).map((q) => Cartesian3.fromDegrees(q.lon, q.lat, a.h + (b.h - a.h) * q.f))
+          return alongGeodesic(a, b, LEG_STEP_M).map((q) => Cartesian3.fromDegrees(q.lon, q.lat, a.h + (b.h - a.h) * q.f))
         })
         const from = Cartesian3.fromDegrees(asset.lon, asset.lat, heightOf(asset))
         const path = [from, ...legs.flat()]
