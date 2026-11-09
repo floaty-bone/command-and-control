@@ -155,7 +155,7 @@ fn ask(st: &crate::node::State, q: &ReachQuery) -> Result<Ask, String> {
         .map(|s| s.layers.iter().flat_map(|l| l.snapshot_parts.iter().cloned()).collect())
         .unwrap_or_default();
     Ok(Ask {
-        alt: if q.alt_m > 0.0 { q.alt_m } else { pos.alt_hae_m },
+        alt: if q.alt_m > 0.0 { q.alt_m } else { crate::heights::msl(pos) },
         at: Ll::new(pos.lat_deg, pos.lon_deg),
         settings: settings_of(st, &q.asset_id),
         model,

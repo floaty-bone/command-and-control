@@ -152,7 +152,8 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             model,
             a: Ll::new(b.from.lat_deg, b.from.lon_deg),
             b: Ll::new(b.to.lat_deg, b.to.lon_deg),
-            alt: b.from.alt_hae_m,
+            // Above sea level, as the planner works: the position is HAE.
+            alt: crate::heights::msl(&b.from),
             depart_ms: b.start_ms,
             base: b.base,
             used: b.used.clone(),

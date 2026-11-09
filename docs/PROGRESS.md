@@ -34,7 +34,7 @@ Each separately, in its own terminal; start order doesn't matter, each reconnect
 | `frontend/` | `npm run sim` | The simulation, as a workload |
 | `frontend/` | `npm run dev:web` | The web app |
 | `frontend/` | `npm run sim:contingency` | The contingency drill, with `npm run dev` running: kills asset-1 mid-mission and checks BRAVO-2 went home by itself |
-| `firmware/` | `build.cmd`, then `build\host\mcu-sitl-quadcopter.exe --start-alt 300` | The flight controller's firmware on this PC, flying BRAVO-2 for asset-1, which dials it with `--mcu tcp:127.0.0.1:5760 --mcu-asset a2 --mcu-home 31.0536,-7.9018,5000 --mcu-vehicle quadcopter --mcu-log logs/mcu-a2.csv`. With no node, `python tools/fly.py drill` drives it. See [firmware/README.md](../firmware/README.md) |
+| `firmware/` | `build.cmd`, then `build\host\mcu-sitl-quadcopter.exe --start-alt 300` | The flight controller's firmware on this PC, flying BRAVO-2 for asset-1, which dials it with `--mcu tcp:127.0.0.1:5760 --mcu-asset a2 --mcu-home 31.0536,-7.9018,5053.4 --mcu-vehicle quadcopter --mcu-log logs/mcu-a2.csv`. With no node, `python tools/fly.py drill` drives it. See [firmware/README.md](../firmware/README.md) |
 | `firmware/` | `build\host\budget-quadcopter.exe` | What a vehicle's controller costs: RAM, operations a step, time on this PC, an estimate on candidate STM32s |
 | `firmware/` | `python tools/plot.py ../node/logs/mcu-a2.csv` | BRAVO-2's controller log as charts |
 
@@ -577,6 +577,13 @@ put a real GPS's terrain clearance off by the geoid (51 m at ALPHA-1's start). *
 `geodesy/` only), read from disk by the simulator and checks (`sim/geoid.ts`). The grid's extremes are EGM96's
 (−106.99 m, +85.39 m), Timbuktu 28.701 m against GeographicLib's 28.7068; the browser's and the node's readings are
 identical on 1,000 seeded points (`npm run check:geoid`, and `--points` against `cargo run --example geoid_at`).
+**Steps 2 and 3, heights where they cross, are done** (together: either alone would break the simulation). The node
+reads every position for flight through `heights::msl` (the planner's and the route check's start, the direct line,
+diverts, the performance model and its fit, the problem line, the agent's weather); CoT, the Lattice bridge and
+history pass HAE through. The flight controller's home is HAE (`--mcu-home`; the demo's is 5,053.4, which is 5,000 m
+above sea level there). The browser and the simulator keep sea level inside and convert in `proto/convert.ts` and the
+history's trails; the simulator's setpoints are HAE. In Node the grid is read from disk the first time it is needed.
+`common.proto` names both datums. `check:schema` checks the wire carries HAE; the demo's assets stay where they were.
 
 ---
 

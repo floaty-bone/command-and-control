@@ -12,6 +12,7 @@ pub mod crash;
 pub mod db;
 pub mod diverts;
 pub mod fits;
+pub mod heights;
 pub mod history;
 pub mod hlc;
 pub mod identity;

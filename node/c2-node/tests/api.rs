@@ -891,9 +891,10 @@ async fn an_order_carries_its_plan_and_route_and_names_only_what_exists() {
     assert_eq!((floor.unit.as_str(), floor.number_defaults["contested"]), ("m AGL", 60.0));
     assert_eq!(table.presets.len(), 4);
 
+    // 5,800 m above sea level, published above the ellipsoid as a position is; the route comes back at sea level.
     let mut a1 = entity("a1", Template::Asset, "ALPHA-1");
     a1.location = Some(Location {
-        position: Some(Position { lat_deg: 31.05, lon_deg: -7.9, alt_hae_m: 5800.0 }),
+        position: Some(Position { lat_deg: 31.05, lon_deg: -7.9, alt_hae_m: c2_node::heights::hae(31.05, -7.9, 5800.0) }),
         ..Default::default()
     });
     a1.task_catalog = Some(TaskCatalog {
@@ -940,7 +941,8 @@ async fn an_order_carries_its_plan_and_route_and_names_only_what_exists() {
     assert_eq!(route.preset, "range");
     assert_eq!(route.points.len(), 2);
     let b = route.points[1].at.as_ref().unwrap();
-    assert_eq!((b.lat_deg, b.lon_deg, b.alt_m), (31.06, -7.95, 5800.0));
+    assert_eq!((b.lat_deg, b.lon_deg), (31.06, -7.95));
+    assert!((b.alt_m - 5800.0).abs() < 1e-6, "{}", b.alt_m);
     assert_eq!(route.points[1].airspeed_mps, 56.0);
     assert_eq!(route.settings_used["floor"], 300.0);
 

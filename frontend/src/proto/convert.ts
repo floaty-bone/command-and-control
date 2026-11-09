@@ -66,6 +66,7 @@ import { isVehicleTypeId } from '../vehicles'
 import type { AltRef, Level, Zone, ZoneKind } from '../data/zones'
 import { LayerStyle as PbLayerStyle, SourceShape, SourceState as PbSourceState, type FeatureSet } from '../gen/c2/v1alpha/source_pb'
 import { decodeCoords, type LayerItem, type LayerStyle, type Source, type SourceState } from '../data/sources'
+import { hae, msl } from '../data/geoid'
 
 /**
  * The app's types to schema messages and back: the edge where the simulation meets the wire.
@@ -329,7 +330,8 @@ export function assetToEntity(a: Asset): Entity {
     overrides: a.decisions && Object.keys(a.decisions).length ? { overrides: decisionsToPb(a.decisions, FLAG_PATH) } : undefined,
     milView: { disposition: DISPOSITION.to(a.disposition), environment: ENVIRONMENT.to(a.kind) },
     location: {
-      position: { latDeg: a.lat, lonDeg: a.lon, altHaeM: a.alt },
+      // Above sea level here, above the ellipsoid on the wire (GEODESY_PLAN).
+      position: { latDeg: a.lat, lonDeg: a.lon, altHaeM: hae(a.lat, a.lon, a.alt) },
       headingDeg: a.heading,
       speedMps: a.speed * KNOT_MS,
     },
@@ -439,7 +441,7 @@ export function entityToAsset(e: Entity): Asset {
     status: speed === 0 ? 'idle' : 'active',
     lat: p?.latDeg ?? 0,
     lon: p?.lonDeg ?? 0,
-    alt: p?.altHaeM ?? 0,
+    alt: p ? msl(p.latDeg, p.lonDeg, p.altHaeM) : 0,
     heading: e.location?.headingDeg ?? 0,
     speed,
     battery: e.powerState?.percentRemaining ?? 0,
@@ -530,7 +532,7 @@ export function trackToEntity(t: Track, now: number): Entity {
     symbology: t.sidc ? { milStd2525c: t.sidc } : undefined,
     milView: { disposition: DISPOSITION.to(t.disposition) },
     location: {
-      position: { latDeg: t.lat, lonDeg: t.lon, altHaeM: t.alt },
+      position: { latDeg: t.lat, lonDeg: t.lon, altHaeM: hae(t.lat, t.lon, t.alt) },
       headingDeg: t.heading,
       speedMps: t.speed * KNOT_MS,
     },
@@ -597,7 +599,7 @@ export function entityToTrack(e: Entity): Track {
     ...(e.targetPriority?.threatAntennaM ? { threatAntennaM: e.targetPriority.threatAntennaM } : {}),
     lat: p?.latDeg ?? 0,
     lon: p?.lonDeg ?? 0,
-    alt: p?.altHaeM ?? 0,
+    alt: p ? msl(p.latDeg, p.lonDeg, p.altHaeM) : 0,
     heading: e.location?.headingDeg ?? 0,
     speed: (e.location?.speedMps ?? 0) / KNOT_MS,
     firstSeen: fromTime(e.tracked?.firstSeenTime),

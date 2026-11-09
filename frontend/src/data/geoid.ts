@@ -5,7 +5,7 @@
  *
  * Inside the app and the simulator every height is above sea level, as the map's terrain is; a `Position` on the wire
  * is HAE. `proto/convert.ts` converts where one crosses. The grid is loaded once before anything converts: the app
- * fetches it (`main.tsx`), the simulator and the checks read it from disk (`sim/geoid.ts`).
+ * fetches it (`main.tsx`); in the simulator and the checks it is read from disk the first time it is needed.
  */
 
 interface Grid {
@@ -54,8 +54,25 @@ export function loadGeoid(bytes: ArrayBuffer | Uint8Array) {
 export const geoidLoaded = () => grid !== null
 
 function g(): Grid {
+  if (!grid) loadFromDisk()
   if (!grid) throw new Error('The geoid is not loaded: load it before converting heights (loadGeoid)')
   return grid
+}
+
+/**
+ * In Node (the simulator, the checks), the grid is read from disk the first time it is needed: `geodesy/egm96-15.pgm`,
+ * looked for upward from where the script runs. In the browser this does nothing; `main.tsx` loads it.
+ */
+function loadFromDisk() {
+  const proc = (globalThis as { process?: { cwd(): string; getBuiltinModule?(id: string): unknown } }).process
+  const fs = proc?.getBuiltinModule?.('node:fs') as { existsSync(p: string): boolean; readFileSync(p: string): Uint8Array } | undefined
+  const path = proc?.getBuiltinModule?.('node:path') as { join(...p: string[]): string; dirname(p: string): string } | undefined
+  if (!proc || !fs || !path) return
+  for (let dir = proc.cwd(); ; dir = path.dirname(dir)) {
+    const p = path.join(dir, 'geodesy', 'egm96-15.pgm')
+    if (fs.existsSync(p)) return loadGeoid(fs.readFileSync(p))
+    if (path.dirname(dir) === dir) return
+  }
 }
 
 const at = (gr: Grid, row: number, col: number) => gr.offset + gr.scale * gr.data.getUint16(2 * (row * gr.width + col), false)

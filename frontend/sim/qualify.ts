@@ -10,6 +10,7 @@ import { TaskStatus, TaskType, type Task } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { qualifyAsset } from './qualifyAsset'
 import { DISPOSITION_PATH, entityToAsset, entityToRule, entityToSignal, entityToTrack, entityToZone, zoneToEntity } from '../src/proto/convert'
+import { msl } from '../src/data/geoid'
 
 /**
  * Qualifies a model for the agent's slot (AGENT_PLAN step 6). `npm run sim:qualify -- --model <spec>` starts
@@ -441,7 +442,9 @@ async function main() {
       ask: 'Move BRAVO-2 into QUAL-AO (its limits tightened below the forecast there)',
       run: async () => {
         const c = AO.shape.circle.center
-        const alt = entities.get(BRAVO)?.location?.position?.altHaeM ?? 0
+        // The weather is asked above sea level; the position is HAE.
+        const bp = entities.get(BRAVO)?.location?.position
+        const alt = bp ? msl(bp.latDeg, bp.lonDeg, bp.altHaeM) : 0
         const reply = await op.query({ body: { case: 'weatherAt', value: { points: [{ latDeg: c.lat, lonDeg: c.lon, altM: alt }] } } })
         const held = reply.weather.filter((s) => !s.why)
         if (!held.length) return 'the check broke: no forecast held over QUAL-AO'

@@ -24,6 +24,7 @@ import {
 import type { Hlc } from '../gen/c2/v1alpha/common_pb'
 import type { Entity } from '../gen/c2/v1alpha/entity_pb'
 import type { Task } from '../gen/c2/v1alpha/task_pb'
+import { msl } from '../data/geoid'
 
 /**
  * The node's client API (api.proto) over one WebSocket: what the simulator uses now and the browser
@@ -308,7 +309,7 @@ export class NodeClient {
             t: Number(t.timeMs),
             lat: t.position?.latDeg ?? 0,
             lon: t.position?.lonDeg ?? 0,
-            alt: t.position?.altHaeM ?? 0,
+            alt: t.position ? msl(t.position.latDeg, t.position.lonDeg, t.position.altHaeM) : 0,
           })),
         )
         break

@@ -18,8 +18,9 @@ import { agentModel } from './model.mjs'
 
 const NODES = [
   // Flies BRAVO-2 through the flight controller ensure-mcu.mjs starts, which must run quadcopter's firmware; its home
-  // is where the demo has it. The controller's reports go to node/logs/mcu-a2.csv.
-  { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [], mcu: ['tcp:127.0.0.1:5760', 'a2', '31.0536,-7.9018,5000', 'quadcopter'] },
+  // is where the demo has it, its height above the ellipsoid (5,000 m above sea level; the geoid is 53.4 m there). The
+  // controller's reports go to node/logs/mcu-a2.csv.
+  { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [], mcu: ['tcp:127.0.0.1:5760', 'a2', '31.0536,-7.9018,5053.4', 'quadcopter'] },
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447], agent: true },
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },

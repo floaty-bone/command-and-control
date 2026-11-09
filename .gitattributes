@@ -1,0 +1,2 @@
+# The geoid grid is read byte for byte by the node and the browser: never touch its line endings.
+*.pgm binary

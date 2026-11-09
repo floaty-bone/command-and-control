@@ -18,7 +18,8 @@ use crate::pb::{
     Position, PowerState, PowerType, SendSetpoint, SetpointMode,
 };
 
-/// The origin of the flight controller's east-north-up frame.
+/// The origin of the flight controller's east-north-up frame; `alt` above the WGS-84 ellipsoid (HAE), so a position
+/// it reports (home plus its offset) is HAE as the wire has it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Home {
     pub lat: f64,

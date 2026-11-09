@@ -134,7 +134,7 @@ fn ask(st: &State, e: &Entity, now: i64, extra: Option<(&CreateTask, &Route)>) -
             return;
         }
         let (route, t0) = match live {
-            true => (ahead_of(&points, here, pos.alt_hae_m), now),
+            true => (ahead_of(&points, here, crate::heights::msl(pos)), now),
             false => (points, start_ms.unwrap_or(now).max(now)),
         };
         orders.push(Order { task_id: task_id.to_string(), live, route, t0, settings });

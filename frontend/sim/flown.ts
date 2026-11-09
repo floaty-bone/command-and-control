@@ -5,6 +5,7 @@ import type { Asset } from '../src/data/assets'
 import { advance, KNOT_MS, metresBetween } from '../src/data/geo'
 import { destination, isActive, type World } from '../src/data/tasks'
 import { entityToAsset } from '../src/proto/convert'
+import { hae } from '../src/data/geoid'
 
 /**
  * Planning for an asset its node flies through a flight controller (HARDWARE_PLAN.md step 5). The simulation
@@ -70,7 +71,8 @@ export function setpointFor(
 ): MessageInitShape<typeof SendSetpointSchema> | null {
   const asset = world.assets.find((a) => a.id === id)
   if (!asset || at.contingency || !at.connected) return null
-  const position = (lat: number, lon: number) => ({ latDeg: lat, lonDeg: lon, altHaeM: cruiseAlt })
+  // The setpoint's height above the ellipsoid, as a position's is; the cruise is above sea level.
+  const position = (lat: number, lon: number) => ({ latDeg: lat, lonDeg: lon, altHaeM: hae(lat, lon, cruiseAlt) })
   if (asset.speed === 0) {
     return { entityId: id, mode: SetpointMode.HOLD, speedLimitMps: MAX_SPEED_MS, validForMs: VALID_MS }
   }

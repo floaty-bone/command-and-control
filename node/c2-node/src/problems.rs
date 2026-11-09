@@ -157,7 +157,8 @@ pub fn weather<'a>(e: &Entity, items: impl Iterator<Item = &'a Entity>, now_ms: 
     let Some(p) = e.location.as_ref().and_then(|l| l.position.as_ref()) else {
         return Vec::new();
     };
-    let (lat, lon, alt) = (p.lat_deg, p.lon_deg, p.alt_hae_m);
+    // Hazards are given above sea level: the position is HAE.
+    let (lat, lon, alt) = (p.lat_deg, p.lon_deg, crate::heights::msl(p));
     let mut out = Vec::new();
     let mut nearest_flash: Option<(f64, i64)> = None;
     for item in items {

@@ -24,7 +24,7 @@ pub fn model_of<'a>(lib: &'a Library, e: &Entity) -> Option<&'a Model> {
 pub fn performance(lib: &Library, fit: Option<&PerformanceFit>, e: &Entity) -> Result<Performance, String> {
     let m = crate::fits::model_for(lib, fit, e).ok_or("No performance model for its vehicle")?;
     let share = e.power_state.as_ref().map_or(1.0, |p| p.percent_remaining / 100.0);
-    let alt = e.location.as_ref().and_then(|l| l.position.as_ref()).map_or(0.0, |p| p.alt_hae_m);
+    let alt = e.location.as_ref().and_then(|l| l.position.as_ref()).map_or(0.0, crate::heights::msl);
     let cruise = e.task_catalog.as_ref().map_or(0.0, |c| c.cruise_mps);
     let stores = if m.store.is_some() { stores(e) } else { 0 };
     let s = summary(&m, share, stores, alt, cruise);

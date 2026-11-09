@@ -1,7 +1,6 @@
-// The browser's geoid against the node's: `npm run check:geoid`. Reads the grid from disk as the simulator does,
-// checks values the node's `geoid_at` printed and published ones, and the round trip; with `--points`, prints N at
+// The browser's geoid against the node's: `npm run check:geoid`. Read from disk, as in the simulator, it checks values
+// the node's `geoid_at` printed and published ones, and the round trip; with `--points`, prints N at
 // 1,000 seeded points as lat,lon,N for comparing against `cargo run -p c2-route --example geoid_at` line by line.
-import '../../sim/geoid'
 import { hae, msl, undulation } from './geoid'
 
 if (process.argv.includes('--points')) {

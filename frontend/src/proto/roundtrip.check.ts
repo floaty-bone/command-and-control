@@ -20,6 +20,7 @@ import { vehicleOf } from '../vehicles'
 import { INITIAL_ZONES } from '../data/zones'
 import { classify } from '../data/tracks'
 import { acknowledge } from '../data/alerts'
+import { hae, undulation } from '../data/geoid'
 
 /** Fields only the simulator has, which the wire deliberately doesn't carry. */
 const SIM_ONLY: Record<string, string[]> = {
@@ -82,6 +83,12 @@ function check(w: World) {
     ...(a.source ? {} : { weatherLimits: { windMs: vehicleOf(a).weather.windMs, gustMs: vehicleOf(a).weather.gustMs } }),
   }))
   round('asset', said, C.assetToEntity, EntitySchema as never, C.entityToAsset, (a) => a.callsign)
+  // On the wire a position is above the ellipsoid: sea level plus the geoid there (GEODESY_PLAN step 3).
+  for (const a of said) {
+    const wire = C.assetToEntity(a).location!.position!
+    if (Math.abs(wire.altHaeM - hae(a.lat, a.lon, a.alt)) > 1e-9 || Math.abs(wire.altHaeM - a.alt - undulation(a.lat, a.lon)) > 1e-9)
+      diffs.push(`${a.callsign}: published at ${wire.altHaeM} HAE for ${a.alt} m above sea level`)
+  }
   round('track', w.tracks, (t) => C.trackToEntity(t, w.time), EntitySchema as never, C.entityToTrack, (t) => t.name)
   round('zone', w.zones, C.zoneToEntity, EntitySchema as never, C.entityToZone, (z) => z.name)
   round('task', w.tasks, C.taskToProto, TaskSchema as never, C.protoToTask, (t) => t.name)

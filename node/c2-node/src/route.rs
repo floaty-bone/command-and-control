@@ -187,8 +187,10 @@ pub fn direct(
     now_ms: i64,
     floor: Option<f64>,
 ) -> Route {
-    let alt = floor.map_or(from.alt_hae_m, |f| from.alt_hae_m.max(f));
-    let climbed = now_ms + ((alt - from.alt_hae_m) / DIRECT_CLIMB_MPS * 1000.0) as i64;
+    // Route points are above sea level (`Point4`); the position is HAE.
+    let here = crate::heights::msl(from);
+    let alt = floor.map_or(here, |f| here.max(f));
+    let climbed = now_ms + ((alt - here) / DIRECT_CLIMB_MPS * 1000.0) as i64;
     let length = crate::capable::distance_m(from.lat_deg, from.lon_deg, to.lat_deg, to.lon_deg);
     let arrive = match cruise_mps > 0.0 {
         true => climbed + (length / cruise_mps * 1000.0) as i64,
@@ -205,8 +207,8 @@ pub fn direct(
         why: why.to_string(),
         ..Default::default()
     };
-    let mut points = vec![point(from.lat_deg, from.lon_deg, from.alt_hae_m, now_ms, "From here")];
-    if alt > from.alt_hae_m {
+    let mut points = vec![point(from.lat_deg, from.lon_deg, here, now_ms, "From here")];
+    if alt > here {
         points.push(point(from.lat_deg, from.lon_deg, alt, climbed, "Climbs over the terrain on the direct line"));
     }
     points.push(point(to.lat_deg, to.lon_deg, alt, arrive, "Direct, at its altitude and cruise"));
@@ -389,11 +391,14 @@ mod tests {
 
     #[test]
     fn the_direct_line_keeps_its_altitude_and_cruise() {
+        // 4,200 m above sea level, published as HAE (the sea is about 50 m over the ellipsoid here); the route's
+        // points are above sea level.
         let from = Position {
             lat_deg: 31.0,
             lon_deg: -8.0,
-            alt_hae_m: 4200.0,
+            alt_hae_m: crate::heights::hae(31.0, -8.0, 4200.0),
         };
+        assert!(from.alt_hae_m > 4240.0, "{}", from.alt_hae_m);
         let to = LatLon {
             lat_deg: 31.0,
             lon_deg: -7.9,
@@ -402,14 +407,15 @@ mod tests {
         assert_eq!(r.preset, "range");
         assert_eq!(r.points.len(), 2);
         let b = r.points[1].at.as_ref().unwrap();
-        assert_eq!(b.alt_m, 4200.0);
+        assert!((b.alt_m - 4200.0).abs() < 1e-6, "{}", b.alt_m);
+        assert!((r.points[0].at.as_ref().unwrap().alt_m - 4200.0).abs() < 1e-6);
         assert_eq!(r.points[1].airspeed_mps, 50.0);
         // ~9.5 km at 50 m/s: about 190 s.
         assert!((b.time_ms - 1_000_000 - 190_000).abs() < 5_000, "{}", b.time_ms);
         assert_eq!(r.settings_used["floor"], 300.0);
         // A floor over its altitude: it climbs where it is, then holds the floor; 800 m at 5 m/s is 160 s.
         let r = direct(0, &from, &to, 50.0, &table::resolve(0, &[]), 1_000_000, Some(5000.0));
-        let alts: Vec<f64> = r.points.iter().map(|p| p.at.as_ref().unwrap().alt_m).collect();
+        let alts: Vec<f64> = r.points.iter().map(|p| p.at.as_ref().unwrap().alt_m.round()).collect();
         assert_eq!(alts, [4200.0, 5000.0, 5000.0]);
         assert_eq!(r.points[1].at.as_ref().unwrap().time_ms, 1_160_000);
     }

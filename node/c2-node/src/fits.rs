@@ -110,7 +110,8 @@ fn reported(lib: &Library, e: &Entity, last: Option<&Reported>) -> Option<Report
         return None;
     }
     let loc = e.location.as_ref()?;
-    let alt_m = loc.position.as_ref()?.alt_hae_m;
+    // The atmosphere is read above sea level: the position is HAE.
+    let alt_m = crate::heights::msl(loc.position.as_ref()?);
     let share = e.power_state.as_ref()?.percent_remaining / 100.0;
     let tel = e.telemetry.as_ref();
     let vs_mps = match tel.and_then(|t| t.attitude.as_ref()) {

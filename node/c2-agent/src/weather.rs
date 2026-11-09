@@ -31,7 +31,7 @@ fn place(p: &picture::Picture, key: &str, input: &Value) -> Result<Place, String
         };
         let (lat, lon) = picture::position(e).ok_or(format!("{key} has no position"))?;
         let alt = (template(e) != Template::Geo)
-            .then(|| e.location.as_ref()?.position.as_ref().map(|p| p.alt_hae_m))
+            .then(|| e.location.as_ref()?.position.as_ref().map(c2_node::heights::msl))
             .flatten();
         return Ok(Place {
             label: name(e),
@@ -238,7 +238,7 @@ pub async fn weather_at(link: &Link, input: &Value) -> Result<String, String> {
         let at = place(&p, &key, input)?;
         let alt = input["alt_m"]
             .as_f64()
-            .or_else(|| a.and_then(|a| a.location.as_ref()?.position.as_ref().map(|p| p.alt_hae_m)))
+            .or_else(|| a.and_then(|a| a.location.as_ref()?.position.as_ref().map(c2_node::heights::msl)))
             .or(at.alt)
             .unwrap_or(0.0);
         (at, a.map(limits), alt.max(0.0))
@@ -301,7 +301,7 @@ pub async fn weather_along(link: &Link, input: &Value) -> Result<String, String>
             .location
             .as_ref()
             .and_then(|l| l.position.as_ref())
-            .map_or(0.0, |p| p.alt_hae_m);
+            .map_or(0.0, c2_node::heights::msl);
         let to = place(&p, &text("to"), input)?;
         let alt = input["alt_m"].as_f64().unwrap_or(own).max(0.0);
         (

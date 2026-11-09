@@ -94,7 +94,8 @@ struct Args {
     #[arg(long)]
     mcu_asset: Option<String>,
 
-    /// The flight controller's home, the origin of its frame, as "lat,lon,alt".
+    /// The flight controller's home, the origin of its frame, as "lat,lon,alt", alt above the WGS-84 ellipsoid (HAE),
+    /// as a position's is: its setpoints and reports are measured from it.
     #[arg(long, value_parser = parse_home)]
     mcu_home: Option<c2_node::mcu::Home>,
 
