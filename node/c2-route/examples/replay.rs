@@ -110,10 +110,30 @@ fn main() {
         inputs: Inputs { zones: &zones, ground: Some(&ground), ..Default::default() },
         settings: &e,
     };
+    let began = std::time::Instant::now();
     let (o, corridor) = options_kept(&r);
+    let wall_ms = began.elapsed().as_secs_f64() * 1000.0;
     for line in report(&o.plan, frame.length) {
         println!("{line}");
     }
+    // One line to compare runs by: the time taken, and each route's cost and shape, for checking a change to the
+    // search left its answers as they were.
+    let said = |d: &c2_route::search::Described| {
+        let h = d.points.iter().fold(0u64, |h, p| {
+            let x = (p.at.lat * 1e6).round() as i64 ^ ((p.at.lon * 1e6).round() as i64) << 20 ^ (p.alt_m.round() as i64) << 40;
+            h.wrapping_mul(1_000_003).wrapping_add(x as u64)
+        });
+        format!("{} {:.4} {} pts #{:016x}", d.label, d.cost.total, d.points.len(), h)
+    };
+    let main = o.plan.outcome().map(|x| x.stats);
+    println!(
+        "BENCH wall {:.0} ms · search {:.0} ms, {} expanded · {} · options: {}",
+        wall_ms,
+        main.map_or(0.0, |s| s.ms),
+        main.map_or(0, |s| s.expanded),
+        o.route.as_ref().map_or_else(|| o.why_none.clone().unwrap_or_default(), said),
+        o.options.iter().map(said).collect::<Vec<_>>().join(" | "),
+    );
     if let (Some(out), Some(k)) = (out, corridor) {
         std::fs::write(&out, view::mesh_json(&k, &o, depart, "{\"title\":\"replay\",\"scene\":true}")).expect("written");
         eprintln!("{out} written");

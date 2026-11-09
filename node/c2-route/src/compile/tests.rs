@@ -557,3 +557,74 @@ fn a_threat_not_sure_where_it_is_reaches_the_further_for_it() {
     assert_eq!(exposed(0.0), 0);
     assert_eq!(exposed(3.0 * KM), 1);
 }
+
+#[test]
+fn a_join_profile_checks_as_the_full_check_would() {
+    use crate::mask::{Masks, SharedGround};
+    let g: SharedGround = std::sync::Arc::new(Ridge(frame()));
+    let masks = Masks::default();
+    let zones = [
+        zone(ZoneKind::KeepOut, Outline::Circle { c: ll(30.0, 5.0), r: 4.0 * KM }),
+        Zone { id: "w".into(), ..zone(ZoneKind::Watch, Outline::Polygon(square(60.0, -12.0, 70.0, -2.0))) },
+    ];
+    let threat = |id: &str, at: LatLon, los: bool, speed: f64| Threat {
+        id: id.into(),
+        name: id.into(),
+        at,
+        range_m: 6.0 * KM,
+        ceiling_m: 0.0,
+        ceiling_agl: false,
+        line_of_sight: los,
+        antenna_m: 0.0,
+        speed_mps: speed,
+        seen_ms: T0,
+        uncertainty_m: 0.0,
+    };
+    let threats = [threat("s", ll(45.0, 0.0), true, 0.0), threat("m", ll(80.0, 10.0), false, 2.0)];
+    let c = compile(
+        params(0, &[]),
+        Inputs {
+            zones: &zones,
+            threats: &threats,
+            ground: Some(g.as_ref()),
+            masking: Some(Masking { masks: &masks, ground: &g, generation: 0 }),
+            ..Default::default()
+        },
+    );
+    // A deterministic spread of joins over the corridor, some flown past the window.
+    let mut x: u64 = 12345;
+    let mut rnd = || {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut quiet, mut near) = (0, 0);
+    for _ in 0..6000 {
+        let p0 = at(rnd() * 100.0, rnd() * 40.0 - 20.0);
+        let (len, dir) = (300.0 + rnd() * 1500.0, rnd() * std::f64::consts::TAU);
+        let p1 = Sd::new(p0.s + len * dir.cos(), p0.d + len * dir.sin());
+        let (a0, a1) = (100.0 + rnd() * 2500.0, 100.0 + rnd() * 2500.0);
+        let t0 = T0 + (rnd() * 130.0 * MIN as f64) as i64;
+        let t1 = t0 + 60_000;
+        let pr = c.profile(p0, p1);
+        if pr.quiet {
+            quiet += 1;
+        } else {
+            near += 1;
+        }
+        assert_eq!(c.leg_profile(&pr, a0, t0, a1, t1), c.leg(p0, a0, t0, p1, a1, t1));
+        // Part of it, backwards, as a ramp is checked.
+        let (f0, f1) = (rnd(), rnd());
+        let q = |f: f64| Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
+        assert_eq!(c.leg_near(&pr.vols, q(f1), a1, t1, q(f0), a0, t0), c.leg(q(f1), a1, t1, q(f0), a0, t0));
+        // The floor along it errs high: no point of it has a higher floor.
+        let top = c.floor_max_along(p0, p1).unwrap_or(f64::NEG_INFINITY);
+        for k in 0..=100 {
+            let fl = c.floor(q(k as f64 / 100.0));
+            assert!(fl.is_none_or(|fl| fl <= top), "{fl:?} over {top}");
+        }
+    }
+    assert!(quiet > 500 && near > 500, "{quiet} quiet, {near} not");
+    // Through the keep-out or into the watch zone, never quiet.
+    assert!(c.profile(at(20.0, 5.0), at(40.0, 5.0)).vols.contains(&0));
+    assert!(c.profile(at(65.0, -20.0), at(65.0, -10.0)).vols.contains(&1));
+}

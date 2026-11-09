@@ -494,6 +494,23 @@ for now** in every preset: the planner and the route check leave out storm cells
 reads no forecast icing, turbulence, wind or gust. The wind still times and fuels the route. To be set back to on
 when weather work resumes. `c2-route` 107, `c2-node` 213 pass.
 
+*The search, faster with the same answer (2026-11-09).* The user asked for plans in 0.5–5 s with no loss of route.
+Timed inside (`replay` on ALPHA-1's 76 km order, release): 38 s for 301k expansions, ~125 µs each; 39% went on the
+compile's check along each join and 33% on the check of each level change's ramp, both redoing the same geometry
+(the 73-point outlines of round zones, the terrain, the viewsheds) at every sample on every visit; a join is read about
+55 times, once for each level and label. The node's dev build was measured as fast as release (`c2-route` is at
+opt-level 3 there). Now each join keeps a `compile::Profile`, worked out the first time the search flies it: the
+volumes that can touch it (by the true distance from the segment to each outline, against how far its rule looks,
+`Vol::reach`; one that moves or grows by its box over the window), and at each sample the terrain and its distance to
+each that stands still and each threat's viewshed. `leg_profile` reads it; a ramp over a join reads only the join's
+volumes (`leg_near`), and over a join no volume reaches, staying over its highest floor anywhere
+(`Raster::floor_max_along`, erring high) and under the ceiling, it isn't sampled at all. All three go through one
+`at_core`, so they can't drift from `at`. Thirteen orders dumped from the live stack (`replay`, now with a `BENCH`
+line of each route's cost and a hash of its points): the same routes, costs and expansions on every one, 474 s → 159 s
+in all (the 76 km order 40 → 12 s, the 98 km one 75 → 25 s). A test checks 6,000 joins and part-joins against the full
+check, zones and threats (one moving, one masked) included. `c2-route` 108, `c2-node` 213 pass. Next: fewer
+expansions, which the timing says is now most of what is left.
+
 ---
 
 ## Item 14 — Weather ✅

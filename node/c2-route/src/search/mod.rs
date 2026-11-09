@@ -52,7 +52,7 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::time::Instant;
 
-use crate::compile::{Block, Constraints, What};
+use crate::compile::{Block, Constraints, Profile, What};
 use crate::geo::{bearing_deg, distance_m, LatLon, Sd};
 use crate::mesh::Mesh;
 use crate::perf::tables::{self, Tables};
@@ -602,9 +602,34 @@ struct Search<'a> {
     at_point: Vec<u32>,
     at_level: Vec<u32>,
     samples: Vec<Sample>,
+    /// Each join's `Profile` (`Mesh::first_join`) in `profiles`, once worked out; `NONE` not yet.
+    profile_of: Vec<u32>,
+    profiles: Vec<Profile>,
+    /// Each join's highest terrain floor anywhere along it (`Constraints::floor_max_along`), once worked out: NaN not
+    /// yet, -∞ where none is held.
+    floor_along: Vec<f64>,
 }
 
 impl Search<'_> {
+    /// Join `j`'s `Profile`, from `u` to `v`: its place in `profiles`, worked out the first time.
+    fn profile(&mut self, j: usize, u: u32, v: u32) -> usize {
+        if self.profile_of[j] == NONE {
+            self.profile_of[j] = self.profiles.len() as u32;
+            let pr = self.c.profile(self.mesh.nodes[u as usize].at, self.mesh.nodes[v as usize].at);
+            self.profiles.push(pr);
+        }
+        self.profile_of[j] as usize
+    }
+
+    /// Join `j`'s highest terrain floor anywhere along it, erring high; -∞ where none is held.
+    fn floor_along(&mut self, j: usize, u: u32, v: u32) -> f64 {
+        if self.floor_along[j].is_nan() {
+            let (a, b) = (self.mesh.nodes[u as usize].at, self.mesh.nodes[v as usize].at);
+            self.floor_along[j] = self.c.floor_max_along(a, b).unwrap_or(f64::NEG_INFINITY);
+        }
+        self.floor_along[j]
+    }
+
     fn floor_index(&self) -> Option<u16> {
         self.c.floor_level.then_some(self.c.levels.len() as u16)
     }
@@ -670,7 +695,7 @@ impl Search<'_> {
     /// limit: flown ending there over the way the label came, together with the changes made there just before it.
     /// Err(None) where it would reach back into an earlier change's ramp. Ok with the metres of it that reach back
     /// past A, flown there on the spot.
-    fn ramp_clear(&self, from: u32, alt: f64, d_new: f64) -> Result<f64, Option<Block>> {
+    fn ramp_clear(&mut self, from: u32, alt: f64, d_new: f64) -> Result<f64, Option<Block>> {
         let mut i = from;
         let mut total = d_new;
         while self.labels[i as usize].kind == CHANGE {
@@ -691,17 +716,36 @@ impl Search<'_> {
         let mut back = 0.0;
         let mut j = i;
         while back < total - 1e-6 {
-            let lj = &self.labels[j as usize];
+            let lj = self.labels[j as usize];
             match lj.kind {
                 // It reaches A: the rest is climbed there on the spot.
                 BEGIN => return Ok(total - back),
                 CHANGE => return Err(None),
                 _ => {}
             }
-            let p = &self.labels[lj.prev as usize];
-            let (np, nj) = (&self.mesh.nodes[p.node as usize], &self.mesh.nodes[lj.node as usize]);
+            let p = self.labels[lj.prev as usize];
+            let mesh = self.mesh;
+            let (np, nj) = (&mesh.nodes[p.node as usize], &mesh.nodes[lj.node as usize]);
             let len = distance_m(np.ll, nj.ll).max(1e-6);
             let cover = (total - back).min(len);
+            // A join that meets only the terrain and the ceiling, flown within the window: where the ramp over it
+            // stays over its highest floor anywhere and under the ceiling, no piece of it can be refused.
+            let jn = mesh.join_of(p.node, lj.node);
+            let pr = jn.map(|k| self.profile(k, p.node, lj.node));
+            let quiet = pr.is_some_and(|i| self.profiles[i].quiet);
+            if quiet && self.c.in_window(p.t) && self.c.in_window(lj.t) {
+                let (ra, rb) = (alt - grade * back, alt - grade * (back + cover));
+                let (old_lo, old_hi) = (p.alt.min(lj.alt), p.alt.max(lj.alt));
+                // Climbing, it flies the higher of the way and the ramp; descending, the lower.
+                let lo = if up { old_lo } else { old_lo.min(ra).min(rb) };
+                let hi = old_hi.max(ra).max(rb);
+                let floor = jn.map_or(f64::INFINITY, |k| self.floor_along(k, p.node, lj.node));
+                if lo >= floor && hi <= self.c.params.ceiling {
+                    back += len;
+                    j = lj.prev;
+                    continue;
+                }
+            }
             let pieces = (cover / RAMP_PIECE_M).ceil().max(1.0) as usize;
             // A point `x` metres back from the change, on this join (from `lj` back toward `p`).
             let at = |x: f64| {
@@ -718,7 +762,11 @@ impl Search<'_> {
                 if (a0 - o0).abs() < 0.5 && (a1 - o1).abs() < 0.5 {
                     continue;
                 }
-                if let Some((b, _)) = self.c.leg(s1, a1, t1, s0, a0, t0).blocked {
+                let lc = match pr {
+                    Some(i) => self.c.leg_near(&self.profiles[i].vols, s1, a1, t1, s0, a0, t0),
+                    None => self.c.leg(s1, a1, t1, s0, a0, t0),
+                };
+                if let Some((b, _)) = lc.blocked {
                     return Err(Some(b));
                 }
             }
@@ -782,7 +830,7 @@ impl Search<'_> {
     }
 
     /// A join from where the label is to point `v` at the same level.
-    fn join(&mut self, from: u32, l: &Label, v: u32) {
+    fn join(&mut self, from: u32, l: &Label, v: u32, jn: usize) {
         let Some(alt_v) = self.level_alt(v, l.level) else { return };
         self.stats.priced += 1;
         let m = self.p.model;
@@ -821,7 +869,8 @@ impl Search<'_> {
             state = burn(m, &state, x.used);
         }
         let t1 = l.t + (time * 1000.0).round() as i64;
-        let lc = self.c.leg(pu_at, l.alt, l.t, pv_at, alt_v, t1);
+        let pr = self.profile(jn, l.node, v);
+        let lc = self.c.leg_profile(&self.profiles[pr], l.alt, l.t, alt_v, t1);
         if let Some((b, _)) = lc.blocked {
             self.block(b);
             return;
@@ -908,11 +957,12 @@ impl Search<'_> {
                 self.change(id, &l, fl);
             }
         }
-        for &v in self.mesh.neighbours(l.node) {
+        let first = self.mesh.first_join(l.node);
+        for (i, &v) in self.mesh.neighbours(l.node).iter().enumerate() {
             if v == l.node {
                 continue;
             }
-            self.join(id, &l, v);
+            self.join(id, &l, v, first + i);
         }
     }
 
@@ -1012,6 +1062,9 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         at_point: vec![0; mesh.len()],
         at_level: vec![0; nl],
         samples: Vec::new(),
+        profile_of: vec![NONE; mesh.joins()],
+        profiles: Vec::new(),
+        floor_along: vec![f64::NAN; mesh.joins()],
     };
     let sample = |sr: &Search, f: f64| Sample {
         ms: began.elapsed().as_secs_f64() * 1000.0,

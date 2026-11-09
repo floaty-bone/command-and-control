@@ -454,6 +454,11 @@ struct Vol {
 }
 
 impl Vol {
+    /// It moves, or its reach grows with time: what can touch a place depends on when.
+    fn timed(&self) -> bool {
+        self.vel != Sd::default() || matches!(self.rule, Rule::Threat { speed, .. } if speed > 0.0)
+    }
+
     fn active(&self, t: i64) -> bool {
         self.windows.is_empty() || self.windows.iter().any(|&(a, b)| (a == 0 || t >= a) && (b == 0 || t < b))
     }
@@ -550,12 +555,18 @@ impl Index {
         }
     }
 
-    fn near(&self, p: Sd) -> &[u32] {
+    /// Whether a point is in the area, its own edges in it: where `near` lists anything.
+    fn contains(&self, p: Sd) -> bool {
         let a = &self.area;
         // The area's own edges are in it: the corridor's points on its edge (step 4.1 found a route along one).
-        if p.s < a.s0 - 1e-6 || p.s > a.s1 + 1e-6 || p.d < a.d0 - 1e-6 || p.d > a.d1 + 1e-6 {
+        !(p.s < a.s0 - 1e-6 || p.s > a.s1 + 1e-6 || p.d < a.d0 - 1e-6 || p.d > a.d1 + 1e-6)
+    }
+
+    fn near(&self, p: Sd) -> &[u32] {
+        if !self.contains(p) {
             return &[];
         }
+        let a = &self.area;
         let x = (((p.s - a.s0) / self.cell).floor().max(0.0) as usize).min(self.nx - 1);
         let y = (((p.d - a.d0) / self.cell).floor().max(0.0) as usize).min(self.ny - 1);
         let k = y * self.nx + x;
@@ -610,8 +621,32 @@ pub struct Constraints {
     vols: Vec<Vol>,
     keep_ins: Vec<u32>,
     index: Index,
+    /// Each volume's reach over the window, the index's boxes: nothing outside a volume's box can be touched by it.
+    boxes: Vec<Option<Bbox>>,
+    /// Some volume moves or grows (`Vol::timed`): a profile's volumes hold only within the window.
+    timed: bool,
     terrain: Option<terrain::Raster>,
     weather: Option<weather::Grid>,
+}
+
+/// A join's check worked out once (`Constraints::profile`): the volumes that can touch it, and at each of its samples
+/// the terrain, where it sits against each of them that stands still, and each threat's viewshed. The search keeps
+/// one a join, and every label flown along it reads it again.
+#[derive(Debug, Clone)]
+pub struct Profile {
+    p0: Sd,
+    p1: Sd,
+    /// The volumes that can touch some point of it, ascending.
+    pub vols: Vec<u32>,
+    /// Nothing but the terrain and the ceiling can: no volume reaches it, and there are no keep-ins and no weather.
+    pub quiet: bool,
+    /// `[sample × (keep-ins, then vols)]` signed distances; NaN for one that moves, worked out at the time.
+    dist: Vec<f64>,
+    /// `[sample × vols]` the height each one's viewshed starts at, NaN where none.
+    mask: Vec<f64>,
+    terrain: Vec<(Option<f64>, Option<f64>)>,
+    /// The sample is in the corridor's area, where the volumes are read at all.
+    inside: Vec<bool>,
 }
 
 impl Constraints {
@@ -796,7 +831,9 @@ impl Constraints {
             levels,
             floor_level,
             step: leg_step,
+            timed: vols.iter().any(Vol::timed),
             vols,
+            boxes,
             keep_ins,
             index,
             terrain,
@@ -903,13 +940,54 @@ impl Constraints {
 
     /// `at`, flying along `course` (a direction in the frame): which side a threat sees, for whether it is visible.
     pub fn at_course(&self, p: Sd, alt: f64, t: i64, course: Option<Sd>) -> Here {
+        let ll = std::cell::OnceCell::new();
+        self.at_core(
+            p,
+            alt,
+            t,
+            course,
+            self.terrain_at(p),
+            self.index.near(p),
+            |i| self.vols[self.keep_ins[i] as usize].dist(p, t),
+            |_, k| self.vols[k as usize].dist(p, t),
+            |_, k| self.mask_at(k, *ll.get_or_init(|| self.frame.to_latlon(p))),
+        )
+    }
+
+    /// The highest ground in the point's terrain cell and the floor there, m MSL.
+    fn terrain_at(&self, p: Sd) -> (Option<f64>, Option<f64>) {
+        match &self.terrain {
+            Some(r) => (r.ground(p), r.floor(p)),
+            None => (None, None),
+        }
+    }
+
+    /// The lowest height a line-of-sight threat sees at a point, m MSL; NaN where it has no viewshed there.
+    fn mask_at(&self, k: u32, p: LatLon) -> f64 {
+        self.vols[k as usize].mask.as_ref().and_then(|m| m.mask_msl(p)).unwrap_or(f64::NAN)
+    }
+
+    /// `at_course` from what it reads at the point, worked out there or kept (`Profile`): the ground and floor, the
+    /// volumes near (ascending, as the index lists them), and through `keep_dist` (each keep-in), `dist` and `mask`
+    /// (each of `near`, by place and id) where it sits against them and the height each threat's viewshed starts at.
+    #[allow(clippy::too_many_arguments)]
+    fn at_core(
+        &self,
+        p: Sd,
+        alt: f64,
+        t: i64,
+        course: Option<Sd>,
+        (ground, floor): (Option<f64>, Option<f64>),
+        near: &[u32],
+        keep_dist: impl Fn(usize) -> f64,
+        dist: impl Fn(usize, u32) -> f64,
+        mask: impl Fn(usize, u32) -> f64,
+    ) -> Here {
         let mut h = Here::default();
         let block = |what, vol| Some(Block { what, vol });
-        if let Some(r) = &self.terrain {
-            h.ground = r.ground(p);
-            h.floor = r.floor(p);
-            h.terrain_held = h.floor.is_some();
-        }
+        h.ground = ground;
+        h.floor = floor;
+        h.terrain_held = h.floor.is_some();
         if let Some(f) = h.floor
             && alt < f - 1e-6
         {
@@ -926,13 +1004,13 @@ impl Constraints {
         let mut any_in = false;
         let mut clear = false;
         let mut near_edge = true;
-        for &k in &self.keep_ins {
+        for (i, &k) in self.keep_ins.iter().enumerate() {
             let v = &self.vols[k as usize];
             if !v.active(t) {
                 continue;
             }
             any_in = true;
-            let inside = -v.dist(p, t);
+            let inside = -keep_dist(i);
             if inside >= prm.zone_buffer && v.within(alt, h.ground, -vb) {
                 clear = true;
                 if inside >= prm.zone_buffer + prm.zone_soft {
@@ -947,7 +1025,7 @@ impl Constraints {
         if any_in && near_edge {
             h.soft.zone = true;
         }
-        for &k in self.index.near(p) {
+        for (j, &k) in near.iter().enumerate() {
             let v = &self.vols[k as usize];
             if !v.active(t) {
                 continue;
@@ -955,7 +1033,7 @@ impl Constraints {
             match &v.rule {
                 Rule::KeepIn => {}
                 Rule::KeepOut => {
-                    let d = v.dist(p, t);
+                    let d = dist(j, k);
                     if d < prm.zone_buffer && v.within(alt, h.ground, vb) {
                         h.blocked = block(What::KeepOut, Some(k));
                         return h;
@@ -965,12 +1043,12 @@ impl Constraints {
                     }
                 }
                 Rule::Watch => {
-                    if v.dist(p, t) <= 0.0 && v.within(alt, h.ground, 0.0) {
+                    if dist(j, k) <= 0.0 && v.within(alt, h.ground, 0.0) {
                         h.soft.zone = true;
                     }
                 }
                 Rule::Soft(term) => {
-                    if v.dist(p, t) <= 0.0 && v.within(alt, h.ground, 0.0) {
+                    if dist(j, k) <= 0.0 && v.within(alt, h.ground, 0.0) {
                         match term {
                             Term::Icing => h.soft.icing = true,
                             Term::Turbulence => h.soft.turbulence = true,
@@ -983,7 +1061,7 @@ impl Constraints {
                     if !v.within(alt, h.ground, 0.0) {
                         continue;
                     }
-                    let d = v.dist(p, t);
+                    let d = dist(j, k);
                     if d < prm.convective_standoff {
                         h.blocked = block(What::Convective, Some(k));
                         return h;
@@ -994,15 +1072,14 @@ impl Constraints {
                 }
                 Rule::Threat { radius, speed, seen_ms, detect, .. } => {
                     let moved = speed * ((t - seen_ms).max(0) as f64 / 1000.0);
-                    let d = v.shape.signed_dist(p);
+                    let d = dist(j, k);
                     let inside = d <= radius + moved;
                     let in_view = *detect > 0.0 && d <= detect + moved;
                     if !(inside || in_view) || !v.within(alt, h.ground, 0.0) {
                         continue;
                     }
                     // Masked only while it can't have left the place its viewshed was worked out from.
-                    let hidden =
-                        moved <= MOVE_M && v.mask.as_ref().is_some_and(|m| m.hidden(self.frame.to_latlon(p), alt));
+                    let hidden = moved <= MOVE_M && alt < mask(j, k);
                     if in_view {
                         h.in_view = true;
                         h.unhidden |= !hidden;
@@ -1076,6 +1153,125 @@ impl Constraints {
     /// Along a leg from `p0` at `alt0` and `t0` to `p1` at `alt1` and `t1`, sampled every `step` metres, height and
     /// time linear between its ends. Costs and exposure by the trapezoid rule over the samples.
     pub fn leg(&self, p0: Sd, alt0: f64, t0: i64, p1: Sd, alt1: f64, t1: i64) -> LegCheck {
+        self.leg_by(p0, alt0, t0, p1, alt1, t1, |_, p, a, t, c| self.at_course(p, a, t, c))
+    }
+
+    /// Whether a time is within the window the volumes' reach was worked out for.
+    pub fn in_window(&self, t: i64) -> bool {
+        t >= self.window.from_ms && t <= self.window.to_ms
+    }
+
+    /// Whether volume `k` can touch any point of the segment `p0`–`p1`: within its reach of its outline (`Vol::reach`,
+    /// how far its rule looks past it), or for one that moves or grows, its box over the window meeting it. Never a
+    /// keep-in (`keep_ins`, read everywhere).
+    fn reaches(&self, k: u32, p0: Sd, p1: Sd) -> bool {
+        let v = &self.vols[k as usize];
+        let Some(b) = self.boxes[k as usize] else { return false };
+        if v.timed() {
+            return b.grow(1.0).meets_segment(p0, p1);
+        }
+        v.shape.segment_dist_below(p0, p1) <= v.reach + 1.0
+    }
+
+    /// A join's check worked out once, for `leg_profile` and `leg_near` to read with the same answer as `leg`.
+    pub fn profile(&self, p0: Sd, p1: Sd) -> Profile {
+        let n = ((p0.dist(p1) / self.step).ceil() as usize).max(1);
+        let vols: Vec<u32> = (0..self.vols.len() as u32).filter(|&k| self.reaches(k, p0, p1)).collect();
+        let cols = self.keep_ins.len() + vols.len();
+        let mut pr = Profile {
+            p0,
+            p1,
+            quiet: vols.is_empty() && self.keep_ins.is_empty() && self.weather.is_none(),
+            dist: Vec::with_capacity((n + 1) * cols),
+            mask: Vec::with_capacity((n + 1) * vols.len()),
+            terrain: Vec::with_capacity(n + 1),
+            inside: Vec::with_capacity(n + 1),
+            vols,
+        };
+        let fixed = |k: u32, p: Sd| {
+            let v = &self.vols[k as usize];
+            if v.vel == Sd::default() { v.shape.signed_dist(p) } else { f64::NAN }
+        };
+        let masked = pr.vols.iter().any(|&k| self.vols[k as usize].mask.is_some());
+        for i in 0..=n {
+            let f = i as f64 / n as f64;
+            let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
+            pr.terrain.push(self.terrain_at(p));
+            pr.inside.push(self.index.contains(p));
+            pr.dist.extend(self.keep_ins.iter().chain(&pr.vols).map(|&k| fixed(k, p)));
+            if masked {
+                let ll = self.frame.to_latlon(p);
+                pr.mask.extend(pr.vols.iter().map(|&k| self.mask_at(k, ll)));
+            } else {
+                pr.mask.extend(pr.vols.iter().map(|_| f64::NAN));
+            }
+        }
+        pr
+    }
+
+    /// `leg` along a join's `Profile`, from its first point at `alt0` and `t0` to its last at `alt1` and `t1`.
+    pub fn leg_profile(&self, pr: &Profile, alt0: f64, t0: i64, alt1: f64, t1: i64) -> LegCheck {
+        if self.timed && !(self.in_window(t0) && self.in_window(t1)) {
+            return self.leg(pr.p0, alt0, t0, pr.p1, alt1, t1);
+        }
+        let (nk, nv) = (self.keep_ins.len(), pr.vols.len());
+        let cols = nk + nv;
+        self.leg_by(pr.p0, alt0, t0, pr.p1, alt1, t1, |i, p, a, t, c| {
+            let row = &pr.dist[i * cols..(i + 1) * cols];
+            let live = |d: f64, k: u32| if d.is_nan() { self.vols[k as usize].dist(p, t) } else { d };
+            self.at_core(
+                p,
+                a,
+                t,
+                c,
+                pr.terrain[i],
+                if pr.inside[i] { &pr.vols } else { &[] },
+                |j| live(row[j], self.keep_ins[j]),
+                |j, k| live(row[nk + j], k),
+                |j, _| pr.mask[i * nv + j],
+            )
+        })
+    }
+
+    /// `leg` along part of a join, `near` its `Profile`'s volumes: only those are read.
+    #[allow(clippy::too_many_arguments)]
+    pub fn leg_near(&self, near: &[u32], p0: Sd, alt0: f64, t0: i64, p1: Sd, alt1: f64, t1: i64) -> LegCheck {
+        if self.timed && !(self.in_window(t0) && self.in_window(t1)) {
+            return self.leg(p0, alt0, t0, p1, alt1, t1);
+        }
+        self.leg_by(p0, alt0, t0, p1, alt1, t1, |_, p, a, t, c| {
+            let ll = std::cell::OnceCell::new();
+            self.at_core(
+                p,
+                a,
+                t,
+                c,
+                self.terrain_at(p),
+                if self.index.contains(p) { near } else { &[] },
+                |i| self.vols[self.keep_ins[i] as usize].dist(p, t),
+                |_, k| self.vols[k as usize].dist(p, t),
+                |_, k| self.mask_at(k, *ll.get_or_init(|| self.frame.to_latlon(p))),
+            )
+        })
+    }
+
+    /// The highest terrain floor anywhere on the segment, m MSL, erring high; None where none of it is held.
+    pub fn floor_max_along(&self, p0: Sd, p1: Sd) -> Option<f64> {
+        self.terrain.as_ref().and_then(|r| r.floor_max_along(p0, p1))
+    }
+
+    /// A leg's samples, `here` saying what is at each (its index, place, height, time and course).
+    #[allow(clippy::too_many_arguments)]
+    fn leg_by(
+        &self,
+        p0: Sd,
+        alt0: f64,
+        t0: i64,
+        p1: Sd,
+        alt1: f64,
+        t1: i64,
+        here: impl Fn(usize, Sd, f64, i64, Option<Sd>) -> Here,
+    ) -> LegCheck {
         let n = ((p0.dist(p1) / self.step).ceil() as usize).max(1);
         let dt_s = (t1 - t0) as f64 / 1000.0 / n as f64;
         let mut out = LegCheck {
@@ -1089,7 +1285,7 @@ impl Constraints {
         for k in 0..=n {
             let f = k as f64 / n as f64;
             let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
-            let here = self.at_course(p, alt0 + (alt1 - alt0) * f, t0 + ((t1 - t0) as f64 * f).round() as i64, course);
+            let here = here(k, p, alt0 + (alt1 - alt0) * f, t0 + ((t1 - t0) as f64 * f).round() as i64, course);
             if out.first_exposed.is_none() {
                 out.first_exposed = here.first_exposed;
             }

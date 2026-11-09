@@ -45,6 +45,33 @@ impl Bbox {
         self.s0 <= o.s1 && o.s0 <= self.s1 && self.d0 <= o.d1 && o.d0 <= self.d1
     }
 
+    /// Whether the segment `a`–`b` meets the box (Liang–Barsky).
+    pub fn meets_segment(&self, a: Sd, b: Sd) -> bool {
+        let (ds, dd) = (b.s - a.s, b.d - a.d);
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for (p, q) in [(-ds, a.s - self.s0), (ds, self.s1 - a.s), (-dd, a.d - self.d0), (dd, self.d1 - a.d)] {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return false;
+                }
+                continue;
+            }
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return false;
+                }
+                t0 = t0.max(r);
+            } else {
+                if r < t0 {
+                    return false;
+                }
+                t1 = t1.min(r);
+            }
+        }
+        true
+    }
+
     /// Distance from a point to the box; 0 inside.
     pub fn dist(&self, p: Sd) -> f64 {
         let ds = (self.s0 - p.s).max(p.s - self.s1).max(0.0);
@@ -63,6 +90,16 @@ pub fn segment_dist(p: Sd, a: Sd, b: Sd) -> f64 {
         (((p.s - a.s) * vs + (p.d - a.d) * vd) / len2).clamp(0.0, 1.0)
     };
     p.dist(Sd::new(a.s + t * vs, a.d + t * vd))
+}
+
+/// Distance between the segments `a`–`b` and `c`–`d`: 0 where they cross or touch.
+pub fn segments_dist(a: Sd, b: Sd, c: Sd, d: Sd) -> f64 {
+    let cross = |o: Sd, p: Sd, q: Sd| (p.s - o.s) * (q.d - o.d) - (p.d - o.d) * (q.s - o.s);
+    let (d1, d2, d3, d4) = (cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d));
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) {
+        return 0.0;
+    }
+    segment_dist(a, c, d).min(segment_dist(b, c, d)).min(segment_dist(c, a, b)).min(segment_dist(d, a, b))
 }
 
 impl Shape {
@@ -93,6 +130,28 @@ impl Shape {
                     }
                 }
                 if inside && n >= 3 { -best } else { best }
+            }
+        }
+    }
+
+    /// At most the least `signed_dist` of any point of the segment `a`–`b`: what it comes nearest at, or minus
+    /// infinity where it starts inside.
+    pub fn segment_dist_below(&self, a: Sd, b: Sd) -> f64 {
+        match self {
+            Shape::Circle { c, r } => segment_dist(*c, a, b) - r,
+            Shape::Point(c) => segment_dist(*c, a, b),
+            Shape::Polygon(ring) => {
+                let n = ring.len();
+                if n == 0 {
+                    return f64::INFINITY;
+                }
+                if n == 1 {
+                    return segment_dist(ring[0], a, b);
+                }
+                if self.signed_dist(a) <= 0.0 {
+                    return f64::NEG_INFINITY;
+                }
+                (0..n).map(|i| segments_dist(a, b, ring[i], ring[(i + 1) % n])).fold(f64::INFINITY, f64::min)
             }
         }
     }

@@ -341,6 +341,22 @@ impl Mesh {
         &self.adj[s..e]
     }
 
+    /// Where a node's joins start among every node's (`neighbours(n)[i]` is join `first_join(n) + i`): an index for
+    /// keeping something about each join, one way.
+    pub fn first_join(&self, n: u32) -> usize {
+        self.adj_start[n as usize] as usize
+    }
+
+    /// Joins, one way each: the index `first_join` counts in.
+    pub fn joins(&self) -> usize {
+        self.adj.len()
+    }
+
+    /// The join from `u` to `v`, where they are neighbours.
+    pub fn join_of(&self, u: u32, v: u32) -> Option<usize> {
+        self.neighbours(u).iter().position(|&w| w == v).map(|i| self.first_join(u) + i)
+    }
+
     /// Joins, counted one way.
     pub fn edges(&self) -> usize {
         self.adj.len() / 2

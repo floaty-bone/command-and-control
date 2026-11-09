@@ -167,6 +167,33 @@ impl Raster {
         self.index(p).and_then(|k| Self::val(self.floor[k]))
     }
 
+    /// The highest floor anywhere on the segment from `p0` to `p1`, m MSL, erring high: the most over the cells
+    /// round points a quarter of a cell apart along it, so every point of it is in a cell counted. None where none
+    /// of it is held.
+    pub fn floor_max_along(&self, p0: Sd, p1: Sd) -> Option<f64> {
+        let n = ((p0.dist(p1) / (self.cell / 4.0)).ceil() as usize).max(1);
+        let mut best = f32::NEG_INFINITY;
+        let (mut last_x, mut last_y) = (i64::MIN, i64::MIN);
+        for k in 0..=n {
+            let f = k as f64 / n as f64;
+            let x = ((p0.s + (p1.s - p0.s) * f - self.s0) / self.cell).floor() as i64;
+            let y = ((p0.d + (p1.d - p0.d) * f - self.d0) / self.cell).floor() as i64;
+            if (x, y) == (last_x, last_y) {
+                continue;
+            }
+            (last_x, last_y) = (x, y);
+            for yy in (y - 1).max(0)..=(y + 1).min(self.ny as i64 - 1) {
+                for xx in (x - 1).max(0)..=(x + 1).min(self.nx as i64 - 1) {
+                    let v = self.floor[yy as usize * self.nx + xx as usize];
+                    if v > best {
+                        best = v;
+                    }
+                }
+            }
+        }
+        best.is_finite().then_some(best as f64)
+    }
+
     /// The lowest floor anywhere held: where the altitude bands start.
     pub fn min_floor(&self) -> Option<f64> {
         self.floor
