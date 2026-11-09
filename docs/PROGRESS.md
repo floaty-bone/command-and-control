@@ -545,6 +545,15 @@ said, and the climb out is the route's to fly; anything under the floor past tha
 the climb over the next 28 km leg. `replay` now checks the route it plans as the node would: the dumped order is
 refused before the change, taken after. `c2-route` 109, `c2-node` 214 pass.
 
+*Fuel limits switched off, for now (2026-11-09).* For testing long routes, beside `weather_constraints`: a new limit,
+`fuel_limits` (on, off; `settings::fuel_on`), **off by default for now** in every preset. Off, the model never runs
+down (`perf::Model::endless`: what each leg uses is counted and priced, what is left and the weight stay as they
+started), the search keeps no reserve, the flight window is 48 h (`ENDLESS_FLIGHT_MIN`), the check says no reserve
+or out of fuel, and who can take an order no longer refuses "Can't get there and back" (`fuel_on_by_default`). The
+sim stops draining batteries (`FUEL_LIMITS` in `frontend/src/data/assets.ts`). `replay` honours it: ALPHA-1's order
+moved 892 km out has no route with fuel limits on and plans with them off (the exact search spends its budget at that
+length; the greedy retry finds it, about 2 min in all). To be set back to on with the weather's.
+
 ---
 
 ## Item 14 — Weather ✅

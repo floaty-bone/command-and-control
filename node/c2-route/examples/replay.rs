@@ -96,7 +96,8 @@ fn main() {
     }
     let e = resolve(base, &[&ch]);
     let vehicle = meta["model"].as_str().and_then(|m| m.split(' ').next()).unwrap_or("delta-vtol");
-    let m = Model::builtin(vehicle).expect("a built-in vehicle");
+    let mut m = Model::builtin(vehicle).expect("a built-in vehicle");
+    m.endless = !c2_route::settings::fuel_on(&e);
     let t = Tables::build(&m);
     let depart = meta["depart_ms"].as_i64().unwrap_or(0);
     let r = Request {
@@ -154,7 +155,7 @@ fn main() {
             winds: &Calm,
             forecasts: &[],
             model_risk: 1.0,
-            reserve_at_b: 0.15,
+            reserve_at_b: if m.endless { 0.0 } else { 0.15 },
             limits: Limits { wind: lim(m.limits.wind_mps), gust: lim(m.limits.gust_mps), ceiling: lim(m.limits.ceiling_m), icing: lim(4.0), turbulence: lim(4.0) },
             fuel_trusted: true,
         };

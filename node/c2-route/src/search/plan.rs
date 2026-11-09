@@ -72,6 +72,7 @@ pub fn vehicle(m: &Model) -> Vehicle {
 /// The times a flight from `depart_ms` may take: its longest flight (`max_flight_time`, or the vehicle's).
 pub fn window(e: &Effective, m: &Model, depart_ms: i64) -> Window {
     let minutes = match e.get("max_flight_time") {
+        _ if !crate::settings::fuel_on(e) => crate::settings::ENDLESS_FLIGHT_MIN,
         Some(Value::Num(n)) => n.min(m.limits.flight_time_min),
         _ => m.limits.flight_time_min,
     };

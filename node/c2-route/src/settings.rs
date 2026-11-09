@@ -614,6 +614,16 @@ pub static TABLE: &[Setting] = &[
         "Whether storm cells, pilot reports and the forecast's icing, turbulence, wind and gust close or cost the route",
     ),
     choice(
+        "fuel_limits",
+        Group::Limits,
+        &["on", "off"],
+        Tighter::Options,
+        Agent::Tighten,
+        // Off for now (2026-11-09), the user testing long routes; on again later, with `weather_constraints`.
+        same(Text("off")),
+        "Whether fuel or charge limits the route: off, it never runs down and keeps no reserve",
+    ),
+    choice(
         "icing_tolerance",
         Group::Limits,
         &["none", "trace", "light", "moderate"],
@@ -1077,14 +1087,29 @@ pub fn check_bounds(bounds: &[Bounds]) -> Result<(), String> {
     Ok(())
 }
 
-/// Every setting's value: the built-in preset's, then each layer's changes over it (a saved preset's, then the
-/// order's). Assumes the changes passed `check`.
 /// Whether the weather closes or costs the route (`weather_constraints`): storm cells, pilot reports and the
 /// forecast's icing, turbulence, wind and gust. The wind still times and fuels it either way.
 pub fn weather_on(e: &Effective) -> bool {
     !matches!(e.get("weather_constraints"), Some(Value::Text(t)) if t == "off")
 }
 
+/// Whether fuel or charge limits the route (`fuel_limits`): off, the vehicle never runs down (`Model::endless`),
+/// keeps no reserve, and may fly for `ENDLESS_FLIGHT_MIN`.
+pub fn fuel_on(e: &Effective) -> bool {
+    !matches!(e.get("fuel_limits"), Some(Value::Text(t)) if t == "off")
+}
+
+/// Whether fuel limits range where no order's settings are at hand (who can take an order, the sim): the built-in
+/// presets' own value.
+pub fn fuel_on_by_default() -> bool {
+    fuel_on(&resolve(0, &[]))
+}
+
+/// The longest flight with `fuel_limits` off, minutes.
+pub const ENDLESS_FLIGHT_MIN: f64 = 48.0 * 60.0;
+
+/// Every setting's value: the built-in preset's, then each layer's changes over it (a saved preset's, then the
+/// order's). Assumes the changes passed `check`.
 pub fn resolve(preset: usize, layers: &[&Changes]) -> Effective {
     let mut out: Effective = TABLE
         .iter()

@@ -234,8 +234,11 @@ async fn walk_order(node: &Node, a: &Ask, o: &Order, now: i64) -> Result<Walked,
         hazards.clear();
     }
     let forecast = forecast_line(&models);
-    let a = a.clone();
+    let mut a = a.clone();
     let o = o.clone();
+    // Fuel limits off: it never runs down, and keeps no reserve.
+    let fuel_on = c2_route::settings::fuel_on(&o.settings);
+    a.model.endless = !fuel_on;
     tokio::task::spawn_blocking(move || {
         let ground: SharedGround = Arc::new(ground);
         let vehicle = Vehicle { ceiling_m: a.model.limits.ceiling_m, wind_limit_mps: a.model.limits.wind_mps, gust_limit_mps: a.model.limits.gust_mps, rcs_m2: a.model.nav.rcs_m2 };
@@ -274,7 +277,7 @@ async fn walk_order(node: &Node, a: &Ask, o: &Order, now: i64) -> Result<Walked,
             winds,
             forecasts: &forecasts,
             model_risk: num(&o.settings, "model_risk").unwrap_or(1.0),
-            reserve_at_b: num(&o.settings, "reserve_at_b").unwrap_or(15.0) / 100.0,
+            reserve_at_b: if fuel_on { num(&o.settings, "reserve_at_b").unwrap_or(15.0) / 100.0 } else { 0.0 },
             limits: lims,
             fuel_trusted: a.model.all_trusted(),
         };

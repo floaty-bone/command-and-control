@@ -134,7 +134,7 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
     if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
         return None;
     }
-    let a = {
+    let mut a = {
         let st = node.state.lock().await;
         if !crate::checks::home_here(node, &st, &c.assignee_id) {
             return None;
@@ -162,6 +162,8 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             entities: st.store.snapshot(),
         }
     };
+    // Fuel limits off: it never runs down.
+    a.model.endless = !table::fuel_on(&a.used);
     // Already there: nothing to plan.
     if distance_m(a.a, a.b) < 50.0 {
         return None;

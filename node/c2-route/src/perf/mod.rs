@@ -110,6 +110,9 @@ pub struct Model {
     pub lift: Lift,
     pub limits: Limits,
     pub nav: Nav,
+    /// Never runs down (`fuel_limits` off, `settings::fuel_on`): what each leg uses is counted, but what it has
+    /// left, and so its weight, stays as it started. For development only.
+    pub endless: bool,
 }
 
 /// Where a vehicle stands: what it has left, and what it still carries.
@@ -245,6 +248,7 @@ impl Model {
             limits,
             nav,
             figures: f,
+            endless: false,
         })
     }
 
@@ -358,6 +362,14 @@ impl Model {
 
     /// Spend `rate` (kg/h or W) for `dt` seconds in this air: the state after it, and what was used.
     fn spend(&self, s: &mut State, rate: f64, dt: f64, air: &Air) -> Result<f64, Refused> {
+        if self.endless {
+            let mut t = *s;
+            return self.spend_from(&mut t, rate, dt, air);
+        }
+        self.spend_from(s, rate, dt, air)
+    }
+
+    fn spend_from(&self, s: &mut State, rate: f64, dt: f64, air: &Air) -> Result<f64, Refused> {
         match &self.lift {
             Lift::Jet(_) => {
                 let used = rate * dt / 3600.0;

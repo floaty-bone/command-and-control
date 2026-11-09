@@ -119,7 +119,8 @@ pub fn why_not(asset: &Entity, t: TaskType, target: Target) -> Option<String> {
     if rearming(asset, now_ms()) && !matches!(t, TaskType::Hold | TaskType::ReturnToBase) {
         return Some("Rearming".into());
     }
-    if let (Some(there), Some(r)) = (target_position(target), reach(asset)) {
+    // Fuel limits off (`settings::fuel_on_by_default`, for development): reach is no limit.
+    if let (Some(there), Some(r), true) = (target_position(target), reach(asset), c2_route::settings::fuel_on_by_default()) {
         let (lat, lon) = position(asset).unwrap_or(there);
         let need = distance_m(lat, lon, there.0, there.1)
             + distance_m(there.0, there.1, r.home.0, r.home.1);
@@ -450,10 +451,9 @@ mod tests {
         let near = at(0.04);
         assert_eq!(why_not(&a, TaskType::MoveTo, Target::Point(&near)), None);
         let far = at(0.05);
-        assert_eq!(
-            why_not(&a, TaskType::MoveTo, Target::Point(&far)).as_deref(),
-            Some("Can't get there and back (11.1 of 10.0 km)")
-        );
+        // With fuel limits off (for now, for development) reach is no limit.
+        let refused = c2_route::settings::fuel_on_by_default().then_some("Can't get there and back (11.1 of 10.0 km)");
+        assert_eq!(why_not(&a, TaskType::MoveTo, Target::Point(&far)).as_deref(), refused);
         // Going home is never refused for it.
         assert_eq!(why_not(&a, TaskType::ReturnToBase, Target::None), None);
         let r = reach(&a).unwrap();

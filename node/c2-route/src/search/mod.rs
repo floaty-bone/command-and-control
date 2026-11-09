@@ -175,7 +175,8 @@ impl Settings {
             exposure_cost: n("exposure_cost", 50.0),
             visibility_cost: n("visibility_cost", 0.0),
             masking_bonus: n("masking_bonus", 0.0),
-            reserve: n("reserve_at_b", 15.0) / 100.0 * m.left(&m.full(0)),
+            // With fuel limits off none is kept.
+            reserve: if crate::settings::fuel_on(e) { n("reserve_at_b", 15.0) / 100.0 * m.left(&m.full(0)) } else { f64::NEG_INFINITY },
             airspeed_min: num(e, "airspeed_min").map_or(l.airspeed_min_mps, |v| v.max(l.airspeed_min_mps)),
             airspeed_max: num(e, "airspeed_max").map_or(l.airspeed_max_mps, |v| v.min(l.airspeed_max_mps)),
             climb_mps: num(e, "max_climb_rate").map_or(l.climb_mps, |v| v.min(l.climb_mps)),

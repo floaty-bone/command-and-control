@@ -130,6 +130,12 @@ export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idl
  */
 export const LOW_BATTERY = 25
 
+/**
+ * Whether flying draws the battery or tank down. Off for now (2026-11-09), for testing long routes, with the node's
+ * `fuel_limits` setting off: on again with it.
+ */
+export const FUEL_LIMITS = false
+
 /** Stores it still carries, as the node counts them: its payload, one at most, a one-way attack not. */
 const storesOf = (a: Asset) => Math.min(1, (a.munitions ?? []).filter((m) => !m.oneWay).reduce((n, m) => n + m.quantity, 0))
 
@@ -223,7 +229,7 @@ export function stepAssets(assets: Asset[], dt: number, time: number, altBefore?
     const heard = { lastHeard: time, link: 'online' as const }
     const before = altBefore?.get(a.id)
     const vs = before !== undefined && dt > 0 ? (a.alt - before) / dt : 0
-    const battery = Math.max(0, a.battery - drainRate(a, vs, time) * dt)
+    const battery = FUEL_LIMITS ? Math.max(0, a.battery - drainRate(a, vs, time) * dt) : a.battery
     return a.speed === 0
       ? { ...a, ...heard, battery }
       : { ...a, ...heard, battery, ...advance(a.lat, a.lon, a.heading, a.speed * KNOT_MS * dt) }
