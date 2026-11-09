@@ -230,6 +230,35 @@ fn unheld_terrain_is_said_once_for_the_stretch() {
 }
 
 #[test]
+fn under_the_floor_where_it_is_it_climbs_out() {
+    // Flat ground at sea level: the floor is the clearance over it. Low where it is, then up on the spot at A.
+    let m = model("delta-vtol");
+    let c = constraints(40.0, 6000.0, &[], &[]);
+    let w = walker(&c, &m, &Calm, &[]);
+    let mut climb = route(40.0, 3000.0, 60.0);
+    climb.insert(0, Waypoint { alt_m: 50.0, ..climb[0] });
+    assert!(walk(&w, &climb, T0, T0).is_empty(), "{:?}", walk(&w, &climb, T0, T0));
+    // Staying low past where it is: under the floor along the way.
+    let f = walk(&w, &route(40.0, 50.0, 60.0), T0, T0);
+    assert_eq!((f[0].id.as_str(), f[0].hard), ("terrain", true));
+    assert!(f[0].along_m > 0.0, "{f:?}");
+    // In a zone where it is, it is still said.
+    let z = Zone {
+        id: "z-1".into(),
+        name: "R-1".into(),
+        kind: ZoneKind::KeepOut,
+        outline: Outline::Circle { c: a(), r: 3.0 * KM },
+        floor: None,
+        ceiling: None,
+        windows: vec![],
+        hostile: false,
+    };
+    let c = constraints(40.0, 6000.0, std::slice::from_ref(&z), &[]);
+    let f = walk(&walker(&c, &m, &Calm, &[]), &climb, T0, T0);
+    assert_eq!(f[0].what, "Inside R-1");
+}
+
+#[test]
 fn words() {
     assert_eq!(in_time(40 * MIN), "in 40 min");
     assert_eq!(in_time(65 * MIN), "in 1 h 05 min");

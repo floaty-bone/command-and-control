@@ -7,7 +7,8 @@
 //! cargo run -p c2-route --release --example replay -- ../frontend/dev/meshes/last-a1.json [out.json] [KEY=VALUE ...]
 //! ```
 
-use c2_route::compile::{Ground, Inputs, Outline, Zone, ZoneKind};
+use c2_route::check::{walk, Limit, Limits, Walk, Waypoint};
+use c2_route::compile::{Constraints, Ground, Inputs, Outline, Params, Vehicle, Window, Zone, ZoneKind};
 use c2_route::geo::{Frame, LatLon, Sd};
 use c2_route::perf::tables::Tables;
 use c2_route::perf::Model;
@@ -134,6 +135,35 @@ fn main() {
         o.route.as_ref().map_or_else(|| o.why_none.clone().unwrap_or_default(), said),
         o.options.iter().map(said).collect::<Vec<_>>().join(" | "),
     );
+    // The route checked as the node checks a new order before taking it: a hard finding refuses it.
+    if let Some(route) = &o.route {
+        let wps: Vec<Waypoint> =
+            route.points.iter().map(|p| Waypoint { at: p.at, alt_m: p.alt_m, airspeed_mps: p.airspeed_mps }).collect();
+        let off = route.points.iter().map(|p| frame.to_sd(p.at).d.abs()).fold(0.0, f64::max);
+        let vehicle = Vehicle { ceiling_m: m.limits.ceiling_m, wind_limit_mps: m.limits.wind_mps, gust_limit_mps: m.limits.gust_mps, rcs_m2: m.nav.rcs_m2 };
+        let params = Params::from_settings(&e, &vehicle);
+        let width = 2.0 * (off + params.terrain_radius) + 4_000.0;
+        let window = Window { from_ms: depart, to_ms: depart + 24 * 3_600_000 };
+        let inputs = Inputs { zones: &zones, ground: Some(&ground), ..Default::default() };
+        let c = Constraints::compile(frame.clone(), width, params, window, inputs);
+        let lim = |v: f64| Limit { value: v, hard: true };
+        let w = Walk {
+            constraints: &c,
+            model: &m,
+            start: m.at_share(1.0, 0),
+            winds: &Calm,
+            forecasts: &[],
+            model_risk: 1.0,
+            reserve_at_b: 0.15,
+            limits: Limits { wind: lim(m.limits.wind_mps), gust: lim(m.limits.gust_mps), ceiling: lim(m.limits.ceiling_m), icing: lim(4.0), turbulence: lim(4.0) },
+            fuel_trusted: true,
+        };
+        let found = walk(&w, &wps, depart, depart);
+        match found.iter().find(|f| f.hard) {
+            Some(f) => println!("CHECK refused: {} · {}", f.what, f.detail),
+            None => println!("CHECK taken ({} cautions)", found.len()),
+        }
+    }
     if let (Some(out), Some(k)) = (out, corridor) {
         std::fs::write(&out, view::mesh_json(&k, &o, depart, "{\"title\":\"replay\",\"scene\":true}")).expect("written");
         eprintln!("{out} written");

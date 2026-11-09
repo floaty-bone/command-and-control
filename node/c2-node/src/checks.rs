@@ -90,6 +90,9 @@ fn waypoints(points: &[crate::pb::RoutePoint]) -> Vec<Waypoint> {
         .collect()
 }
 
+/// How near a route's point the asset is to be at it, metres.
+const ON_THE_SPOT_M: f64 = 100.0;
+
 /// What is left of a route from where the asset is: here, at its own height, then every point after the leg it is
 /// nearest.
 fn ahead_of(route: &[Waypoint], here: Ll, alt: f64) -> Vec<Waypoint> {
@@ -105,6 +108,11 @@ fn ahead_of(route: &[Waypoint], here: Ll, alt: f64) -> Vec<Waypoint> {
     };
     let next = (1..route.len()).fold(1, |best, k| if off(k) <= off(best) + 1.0 { k } else { best });
     let mut out = vec![Waypoint { at: here, alt_m: alt, airspeed_mps: route[next].airspeed_mps }];
+    // Where it is the leg's own start (a climb on the spot, as the planner flies one at A), that point is kept: the
+    // climb is flown there, not stretched over the leg after.
+    if next >= 2 && distance_m(here, route[next - 1].at) < ON_THE_SPOT_M {
+        out.push(route[next - 1]);
+    }
     out.extend_from_slice(&route[next..]);
     out
 }
@@ -471,6 +479,16 @@ mod tests {
         let b = ahead_of(&route, Ll::new(31.1, -7.8), 1500.0);
         assert_eq!(b.len(), 2);
         assert_eq!(b[1].at, route[2].at);
+    }
+
+    #[test]
+    fn a_climb_on_the_spot_is_kept_where_the_asset_is() {
+        // As the planner gives one: from here at its height, up at A, then on.
+        let up = Waypoint { alt_m: 3750.0, ..wp(31.0, -8.0) };
+        let route = [wp(31.0, -8.0), up, Waypoint { alt_m: 3750.0, ..wp(31.2, -8.0) }];
+        let a = ahead_of(&route, Ll::new(31.0, -8.0), 1000.0);
+        assert_eq!(a.iter().map(|w| w.alt_m).collect::<Vec<_>>(), [1000.0, 3750.0, 3750.0]);
+        assert_eq!(a[1].at, up.at);
     }
 
     #[test]

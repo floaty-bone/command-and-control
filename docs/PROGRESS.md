@@ -535,6 +535,16 @@ pass. `sim:check` stops at its 5th check (the storm cell's warning): weather con
 `b70877a`, so that check fails before this change too. Left: the ci 1 option (up to 60k expansions, the cost nearly
 flat across heights once minutes count) and the compile.
 
+*An order refused for where the asset already is (2026-11-09).* ALPHA-1 at 1,000 m, 14 m under the terrain floor
+where it stood (ground within 1 km plus 150 m), was given a 77 km order: the planner found the route in 6 s, climbing
+on the spot at A to 3,750 m, but the check before the order is taken walked it from the asset's own height and
+refused it at its first sample: "Below the terrain floor · 1,000 m · now · here". No order, so no route drawn. Now the
+check reads the asset's own spot (along < 1 m) at the floor when it is under it, so a zone or threat it is in is still
+said, and the climb out is the route's to fly; anything under the floor past that spot is a finding as before. And
+`ahead_of` keeps a climb on the spot where the asset is (a point within 100 m, `ON_THE_SPOT_M`), where it stretched
+the climb over the next 28 km leg. `replay` now checks the route it plans as the node would: the dumped order is
+refused before the change, taken after. `c2-route` 109, `c2-node` 214 pass.
+
 ---
 
 ## Item 14 — Weather ✅

@@ -298,7 +298,15 @@ pub fn walk(w: &Walk, route: &[Waypoint], t0_ms: i64, now_ms: i64) -> Vec<Findin
     let mut last_wx = f64::NEG_INFINITY;
     let mut prev: Option<(Sample, Here)> = None;
     for s in &flown {
-        let here = c.at(c.frame.to_sd(s.at), s.alt, s.t);
+        let mut here = c.at(c.frame.to_sd(s.at), s.alt, s.t);
+        // Where it is now, under the floor, is where it climbs out from (the planner climbs on the spot at A): not
+        // a finding of the route. The rest is read there at the floor, so a zone or a threat it is in is still said.
+        if s.along < 1.0
+            && here.blocked.as_ref().is_some_and(|b| b.what == What::Terrain)
+            && let Some(f) = here.floor
+        {
+            here = c.at(c.frame.to_sd(s.at), f, s.t);
+        }
         if let Some(b) = here.blocked {
             let key = (b.what, b.vol);
             if !met.contains(&key) {
