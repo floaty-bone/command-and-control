@@ -619,6 +619,17 @@ gap). The terrain clearance's square takes each row's radius at the least true s
 reaches on the ground: the sheet's shortfall had been under a cell (1.2% of a 1–2 km radius), covered before by where
 a peak fell in its cell, now by construction (tested in every direction, overshoot under four cells). Bench: costs
 within 0.23% of step 4's, 31.7 s → 30.2 s. `c2-route` 118, `c2-node` 215 + 82, `sim:route` 8 of 8.
+**End to end** (`npm run sim:geodesy`): (A) on a mesh of its own, ALPHA-1 published by the simulator's converter at
+1,050.3 m HAE plans from 1,000.0 m above sea level (the geoid 50.3 m there), and its order to Québec comes back as
+the 5,720 km geodesic, whose middle lies 684 km north of a flat map's straight line (not searched: out of its 120 s
+budget, the long-route planning time still to do). (B) On the demo, an order across the AO starts at ALPHA-1's 1,053.3
+m HAE less the 53.3 m geoid; watching the simulator fly it could not be finished on the demo as it stands, its
+ALPHA-1 orbiting at 1,015 m inside the Toubkal massif (floor 4,278 m) at the AO's edge, so orders are refused for
+where it already is (outside the keep-in's 500 m buffer; under the floor more than 100 m from where the plan began).
+The flight along the geodesic is `check:geo`'s, tick by tick with the simulator's own functions. **Geodesy is done.**
+Found on the way, for later: a refusal for where the asset already is (a keep-in's buffer, as the terrain floor was
+this morning) should be its own, not the order's; and "No route within its fuel and reserve" is said when B itself is
+closed (inside a keep-in's buffer), which should say so.
 
 ---
 
