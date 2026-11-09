@@ -632,6 +632,19 @@ pub struct Constraints {
 /// A join's check worked out once (`Constraints::profile`): the volumes that can touch it, and at each of its samples
 /// the terrain, where it sits against each of them that stands still, and each threat's viewshed. The search keeps
 /// one a join, and every label flown along it reads it again.
+/// A join at every height and time (`Constraints::always_along`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Always {
+    /// The highest terrain floor at its samples, m MSL; -∞ where none is held. A level under it is refused there.
+    pub floor: f64,
+    /// Closed at every height: a keep-out from the ground up, always there, within its buffer, or the floor over
+    /// the ceiling.
+    pub closed: Option<Block>,
+    /// The share of it (as `leg` weighs its samples) in a zone's soft band at every height: costed by `zone_soft_cost`
+    /// wherever it is flown.
+    pub zone_share: f64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Profile {
     p0: Sd,
@@ -1170,7 +1183,8 @@ impl Constraints {
         if v.timed() {
             return b.grow(1.0).meets_segment(p0, p1);
         }
-        v.shape.segment_dist_below(p0, p1) <= v.reach + 1.0
+        // The box holds every point within its reach: a join clear of it is clear, without the outline's walk.
+        b.grow(1.0).meets_segment(p0, p1) && v.shape.segment_dist_below(p0, p1) <= v.reach + 1.0
     }
 
     /// A join's check worked out once, for `leg_profile` and `leg_near` to read with the same answer as `leg`.
@@ -1253,6 +1267,51 @@ impl Constraints {
                 |_, k| self.mask_at(k, *ll.get_or_init(|| self.frame.to_latlon(p))),
             )
         })
+    }
+
+    /// What closes or costs a join at every height and time, read at the samples `leg` reads it at, from `p0` to
+    /// `p1` as flown: for the heuristic, which must refuse no join the search would fly and price none higher.
+    pub fn always_along(&self, p0: Sd, p1: Sd) -> Always {
+        let n = ((p0.dist(p1) / self.step).ceil() as usize).max(1);
+        let ground_up = |v: &Vol| v.windows.is_empty() && v.vel == Sd::default() && v.base.is_none() && v.top.is_none();
+        let vols: Vec<u32> = (0..self.vols.len() as u32)
+            .filter(|&k| {
+                let v = &self.vols[k as usize];
+                matches!(v.rule, Rule::KeepOut | Rule::Watch) && ground_up(v) && self.reaches(k, p0, p1)
+            })
+            .collect();
+        let mut out = Always { floor: f64::NEG_INFINITY, closed: None, zone_share: 0.0 };
+        let mut prev = false;
+        for i in 0..=n {
+            let f = i as f64 / n as f64;
+            let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
+            if let Some(fl) = self.terrain_at(p).1 {
+                out.floor = out.floor.max(fl);
+            }
+            let mut zone = false;
+            if self.index.contains(p) {
+                for &k in &vols {
+                    let v = &self.vols[k as usize];
+                    let d = v.shape.signed_dist(p);
+                    match v.rule {
+                        Rule::KeepOut if d < self.params.zone_buffer => {
+                            out.closed = Some(Block { what: What::KeepOut, vol: Some(k) });
+                            return out;
+                        }
+                        Rule::KeepOut => zone |= d < self.params.zone_buffer + self.params.zone_soft,
+                        _ => zone |= d <= 0.0,
+                    }
+                }
+            }
+            if i > 0 {
+                out.zone_share += (prev as u8 + zone as u8) as f64 / 2.0 / n as f64;
+            }
+            prev = zone;
+        }
+        if out.floor > self.params.ceiling + 1e-6 {
+            out.closed = Some(Block { what: What::Terrain, vol: None });
+        }
+        out
     }
 
     /// The highest terrain floor anywhere on the segment, m MSL, erring high; None where none of it is held.

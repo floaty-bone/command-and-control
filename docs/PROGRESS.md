@@ -511,6 +511,30 @@ in all (the 76 km order 40 → 12 s, the 98 km one 75 → 25 s). A test checks 6
 check, zones and threats (one moving, one masked) included. `c2-route` 108, `c2-node` 213 pass. Next: fewer
 expansions, which the timing says is now most of what is left.
 
+*Fewer expansions, the same routes (2026-11-09).* The heuristic was measured against each route it led to (its bound
+at every label against what was really left): 90% of the cost in plain cruise, and from A only about 60%, so A*
+spread over 40% of the corridor at all 23 levels, 46% of it at 1,000–2,500 m on routes that cruise at 6,000 m. Four
+causes, each fixed with the bound still a bound:
+- **Climbs and descents on 250 m pieces.** A join following the floor rises or falls tens of metres; a dip across a
+  piece's edge was given back two whole pieces of descent while the climb back counted none, so floor-following over
+  rough ground looked nearly free. They are now summed every 25 m (`FINE_M`). This was most of it.
+- **Joins closed at every time.** The bound flew over ridges and across keep-outs' corners the search refuses
+  (500,000 refusals on one order). `Constraints::always_along` reads each join at the check's own samples: a keep-out
+  from the ground up closes it, a cruise level under the terrain floor anywhere along it is left out, and the share of
+  it in a zone's soft band is costed for the least time it can take. Worked out once per corridor on every core.
+- **The weight.** Past the start label every label fell back to the bound at the reserve's weight (a 10% lighter jet).
+  The backward search now also runs at each share from the lightest the route could plausibly end at to the start's,
+  side by side, and climbs and descents are taken from the shares a run's states lie between.
+- **Unreachable corridors** no longer build the bound: the search ends at once saying why.
+Same thirteen orders, release, calm air (`replay`): the same route, cost and options on every one (the `BENCH`
+hashes), expansions 2.8M → 0.2M, search 92 s → 6 s, whole plans with their options 159 s → 38 s (0.9–5.8 s each;
+the worst search 1.2 s). The volume test is now cut by its box before the outline's walk, which halved the search's
+own check too. The report's course gains `f`. A test checks 6,000 joins at four heights: what `always_along` closes
+the check refuses, and its soft cost is never over the check's. `c2-route` 108, `c2-node` 213, `sim:route` 8 of 8
+pass. `sim:check` stops at its 5th check (the storm cell's warning): weather constraints are off by default since
+`b70877a`, so that check fails before this change too. Left: the ci 1 option (up to 60k expansions, the cost nearly
+flat across heights once minutes count) and the compile.
+
 ---
 
 ## Item 14 — Weather ✅

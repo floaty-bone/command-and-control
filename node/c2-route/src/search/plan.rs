@@ -5,8 +5,8 @@
 
 use std::time::Instant;
 
-use super::{search, AirGrid, Heuristic, Outcome, Problem, Settings};
-use crate::compile::{Constraints, Inputs, Params, Vehicle, Window};
+use super::{heuristic, search, AirGrid, Heuristic, Outcome, Problem, Settings};
+use crate::compile::{Always, Constraints, Inputs, Params, Vehicle, Window};
 use crate::geo::{Frame, LatLon};
 use crate::mesh::{self, Mesh, Spec};
 use crate::perf::tables::Tables;
@@ -89,6 +89,8 @@ pub struct Corridor {
     pub c: Constraints,
     pub mesh: Mesh,
     pub air: AirGrid,
+    /// Every join at every height and time, for the heuristic (`heuristic::always`): worked out by the first search.
+    always: std::sync::OnceLock<Vec<Always>>,
 }
 
 impl Corridor {
@@ -105,14 +107,15 @@ impl Corridor {
         let mesh_ms = ms(t);
         let t = Instant::now();
         let air = AirGrid::build(&frame, c.area, r.winds, c.params.ceiling, c.params.band_step, win);
-        Ok((Corridor { width_m: width, c, mesh, air }, [compile_ms, mesh_ms, ms(t)]))
+        Ok((Corridor { width_m: width, c, mesh, air, always: Default::default() }, [compile_ms, mesh_ms, ms(t)]))
     }
 
     /// A search across it with these settings: its heuristic built for them (ms), the heuristic's least fuel a
     /// metre, and what it found.
     pub fn search(&self, r: &Request, settings: &Settings) -> (f64, f64, Outcome) {
         let t = Instant::now();
-        let h = Heuristic::build(&self.mesh, &self.c, r.model, r.tables, &self.air, &r.start, settings);
+        let always = self.always.get_or_init(|| heuristic::always(&self.mesh, &self.c));
+        let h = Heuristic::build_with(&self.mesh, &self.c, r.model, r.tables, &self.air, &r.start, settings, always);
         let heuristic_ms = ms(t);
         let left = (settings.budget_ms - heuristic_ms).max(0.0);
         // Most of what is left for the search as set; if it finds nothing in that, the rest for a greedy one

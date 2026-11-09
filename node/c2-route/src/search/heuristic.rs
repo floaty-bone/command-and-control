@@ -7,18 +7,27 @@
 //!   every level, joins and level changes as the search has them, with lower bounds for costs that need neither the
 //!   performance model nor the compile's walk, and the states closed at every time left out (points closed at every
 //!   height, `Constraints::closed_always`, and levels under the terrain floor).
+//! - **Joins closed at every time** (`always`, `Constraints::always_along`): read at the samples the search's check
+//!   reads, a join through a keep-out from the ground up is left out, and a cruise level under the terrain floor
+//!   anywhere along it. Without them the bound flew over ridges and across keep-outs' corners the search can't.
 //! - **A join's bound** is its length times the least a still-air metre costs at its height (or any lower one) at
-//!   the reserve's share of fuel or charge, times the most the tailwind it can meet at that height (along its own
+//!   the run's share of fuel or charge, times the most the tailwind it can meet at that height (along its own
 //!   course, at any hour: `AirGrid::tail_near`) takes off a metre there (`ratio`). Pairing each height's wind with
 //!   its own airspeeds matters: the strongest wind is high up, where the airspeed is high too. Following the floor,
-//!   its climb is added and what its descent could give back is taken off, never below nothing.
+//!   its climb is added and what its descent could give back is taken off, never below nothing. The share of it in
+//!   a zone's soft band at every height adds `zone_soft_cost` for the least time it can take, at the most airspeed.
 //! - **A level change's bound** is its climb's least cost over its cruise with `level_change_cost`, or for a descent
-//!   `level_change_cost` less what it could give back, never below nothing.
+//!   `level_change_cost` less what it could give back, never below nothing. Climbs and descents are summed every
+//!   `FINE_M` and taken at the same shares, so a climb and the descent back nearly cancel, as in the search.
 //! - **The state.** A lighter jet costs less a metre, and a route burns as it goes. The backward search is run at
-//!   two shares of fuel or charge: the reserve's (the lightest a route that keeps it can be) and the start's, each
-//!   pricing every metre and climb at that share, so each bounds a route that never gets lighter than it.
-//!   Whatever a route uses, `U`, its cost is at least `U` and at least the bound of the heaviest of those shares it
-//!   stays above; the bound is the least of the larger of the two, found by bisection on `U`.
+//!   the reserve's share (the lightest a route that keeps it can be) and, side by side, at each share from the
+//!   lightest the route could plausibly end at up to the start's, each pricing every metre and climb at the shares
+//!   between it and the start, so each bounds a route that never gets lighter than it. Whatever a route uses, `U`,
+//!   its cost is at least `U` and at least the bound of the heaviest of those shares it stays above; the bound is the
+//!   least of the larger of the two, found by bisection on `U`.
+//!
+//! Over thirteen orders dumped from the live stack (2026-11-09) the search expands 2–30 times fewer labels with the
+//! same routes: the climbs on the tables' 250 m pieces had let floor-following over rough ground look nearly free.
 //!
 //! The 1% taken off a metre's cost covers what falls between the samples of height and temperature.
 
@@ -26,7 +35,7 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
 use super::{level_change, AirGrid, Settings};
-use crate::compile::{Block, Constraints};
+use crate::compile::{Always, Block, Constraints};
 use crate::geo::{bearing_deg, distance_m};
 use crate::mesh::Mesh;
 use crate::perf::tables::{self, Tables};
@@ -38,6 +47,8 @@ pub const MARGIN: f64 = 0.99;
 const SHARES: usize = 11;
 /// The steps of tailwind the wind's weight is tabulated at, m/s.
 const TAIL_STEP: f64 = 2.0;
+/// The finest piece of climb or descent the bound sums, m.
+const FINE_M: f64 = 25.0;
 
 #[derive(Debug, Clone)]
 pub struct Heuristic {
@@ -120,8 +131,51 @@ impl Axis<'_> {
     }
 }
 
+/// Every join into each mesh point (in `Mesh::neighbours` order, point by point) as the search flies it, at every
+/// height and time: what closes it (a keep-out from the ground up, the terrain floor at the levels under it) and the
+/// least its soft bands cost, read where the search's check reads it, so the bound refuses no join the search would
+/// fly. On every core: it reads every join.
+pub fn always(mesh: &Mesh, c: &Constraints) -> Vec<Always> {
+    let n = mesh.len();
+    let threads = std::thread::available_parallelism().map_or(1, |x| x.get()).clamp(1, 16);
+    let chunk = n.div_ceil(threads).max(1);
+    std::thread::scope(|sc| {
+        let parts: Vec<_> = (0..n)
+            .step_by(chunk)
+            .map(|u0| {
+                sc.spawn(move || {
+                    let mut out = Vec::new();
+                    for u in u0..(u0 + chunk).min(n) {
+                        let pu = mesh.nodes[u].at;
+                        for &v in mesh.neighbours(u as u32) {
+                            out.push(c.always_along(mesh.nodes[v as usize].at, pu));
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        parts.into_iter().flat_map(|h| h.join().expect("a heuristic thread")).collect()
+    })
+}
+
 impl Heuristic {
     pub fn build(mesh: &Mesh, c: &Constraints, m: &Model, t: &Tables, grid: &AirGrid, start: &State, s: &Settings) -> Heuristic {
+        Heuristic::build_with(mesh, c, m, t, grid, start, s, &always(mesh, c))
+    }
+
+    /// `build`, with every join's `always` (the same for every search across a corridor) already worked out.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with(
+        mesh: &Mesh,
+        c: &Constraints,
+        m: &Model,
+        t: &Tables,
+        grid: &AirGrid,
+        start: &State,
+        s: &Settings,
+        always: &[Always],
+    ) -> Heuristic {
         let ci = s.cost_index;
         let (lo, hi) = grid.deviation_k;
         let devs = [lo - 5.0, (lo + hi) / 2.0, hi + 5.0];
@@ -195,36 +249,57 @@ impl Heuristic {
             }
         }
         let least_ratio = ratio.iter().copied().fold(1.0, f64::min);
-        // The climbs and descents, piece by piece on the axis: the least a climb costs over its cruise at the
-        // reserve's share (lighter climbs cheaper), and the most a descent gives back at any share.
-        // The shares the backward search is run at: the reserve's and the start's. (A third half way bought 1% of
-        // the bound for half again the time.)
-        let k_start = share_index(tables::share_of(m, start)).max(k0);
-        let mut shares = vec![k0, k_start];
-        shares.dedup();
-        let (mut give, mut give_fuel) = (vec![0.0; n], vec![0.0; n]);
-        let mut climbs: Vec<Vec<f64>> = vec![vec![0.0; n]; shares.len()];
-        for i in 1..n {
-            let (a, b) = (alts[i - 1], alts[i]);
-            for (q, &k) in shares.iter().enumerate() {
-                let mut up = f64::INFINITY;
-                for st in (k..SHARES).flat_map(|kk| states(m, share_at(kk), start)) {
-                    if let Some(x) = level_change(m, t, &st, a, b, s) {
-                        up = up.min(x.cost(ci));
-                    }
-                }
-                climbs[q][i] = climbs[q][i - 1] + if up.is_finite() { up.max(0.0) } else { 0.0 };
-            }
-            let (mut down, mut down_fuel) = (0.0f64, 0.0f64);
-            for k in 0..SHARES {
+        // The shares the backward search may be run at: the reserve's, then every one from the lightest a route
+        // could plausibly end at up to the start's (chosen below, once the reserve's has said how far B is). A run
+        // at a share bounds routes that never get lighter than it, and no route gets heavier than its start: its
+        // states lie between that share and the next one over the start's.
+        let start_share = tables::share_of(m, start);
+        let k_start = share_index(start_share).max(k0);
+        let k_max = (k_start + 1).min(SHARES - 1);
+        let shares: Vec<usize> = (k0..=k_start).collect();
+        // The climbs and descents, piece by piece on the axis, for each run: the least a climb costs over its cruise
+        // and the most a descent gives back, at the shares its states lie between. Taken from the same shares, a
+        // climb and the descent back nearly cancel, as they do in the search (a descent never gives back more than
+        // climbing the same piece costs there). Taken a descent at the heaviest share and a climb at the lightest,
+        // up and down over rough ground looked nearly free, and the bound under it fell to 60% of the route's cost.
+        //
+        // They are summed on a finer axis than the tables' (every `FINE_M`, and each of the tables' heights): a join
+        // following the floor rises or falls a few tens of metres, and on the tables' 250 m pieces a dip of 20 m
+        // across a piece's edge was given back two whole pieces while the climb back cost none.
+        let mut fine: Vec<f64> = Vec::new();
+        for w in alts.windows(2) {
+            let steps = ((w[1] - w[0]) / FINE_M).ceil().max(1.0) as usize;
+            fine.extend((0..steps).map(|j| w[0] + (w[1] - w[0]) * j as f64 / steps as f64));
+        }
+        fine.push(*alts.last().unwrap_or(&0.0));
+        let nf = fine.len();
+        let fine_axis = Axis { alts: &fine };
+        let mut give_fuel = vec![0.0; nf];
+        let mut climbs: Vec<Vec<f64>> = vec![vec![0.0; nf]; shares.len()];
+        let mut gives: Vec<Vec<f64>> = vec![vec![0.0; nf]; shares.len()];
+        for i in 1..nf {
+            let (a, b) = (fine[i - 1], fine[i]);
+            // By share: the climb's cost, and what the descent gives back in cost and in fuel.
+            let mut up = [f64::INFINITY; SHARES];
+            let mut down = [0.0f64; SHARES];
+            let mut down_fuel = 0.0f64;
+            for k in 0..=k_max {
                 for st in states(m, share_at(k), start) {
+                    if let Some(x) = level_change(m, t, &st, a, b, s) {
+                        up[k] = up[k].min(x.cost(ci));
+                    }
                     if let Some(x) = level_change(m, t, &st, b, a, s) {
-                        down = down.max(-x.cost(ci));
+                        down[k] = down[k].max(-x.cost(ci));
                         down_fuel = down_fuel.max(-x.used);
                     }
                 }
             }
-            give[i] = give[i - 1] + down / MARGIN;
+            for (q, &k) in shares.iter().enumerate() {
+                let up = up[k..=k_max].iter().copied().fold(f64::INFINITY, f64::min);
+                let down = down[k..=k_max].iter().copied().fold(0.0, f64::max);
+                climbs[q][i] = climbs[q][i - 1] + if up.is_finite() { up.max(0.0) } else { 0.0 };
+                gives[q][i] = gives[q][i - 1] + down / MARGIN;
+            }
             give_fuel[i] = give_fuel[i - 1] + down_fuel / MARGIN;
         }
         // The points closed at every time.
@@ -254,6 +329,13 @@ impl Heuristic {
             }
         }
         first.push(back_len.len() as u32);
+        for a in always {
+            if let Some(b) = a.closed {
+                *closers.entry(b).or_default() += 1;
+            }
+        }
+        // A second of soft band costs this, kg or Wh, flown at the most airspeed (its tailwind added per join).
+        let zone_per_s = c.params.costs.zone / 60.0 * MARGIN;
         // The distance on the ground, from B: for the heavier label's share and the reserve.
         let mut dist = vec![f64::INFINITY; mesh.len()];
         let mut heap = BinaryHeap::new();
@@ -264,7 +346,7 @@ impl Heuristic {
                 continue;
             }
             for (e, &v) in mesh.neighbours(u).iter().enumerate() {
-                if !open[v as usize] {
+                if !open[v as usize] || always[first[u as usize] as usize + e].closed.is_some() {
                     continue;
                 }
                 let nd = d + back_len[first[u as usize] as usize + e] as f64;
@@ -274,9 +356,23 @@ impl Heuristic {
                 }
             }
         }
-        // The backward search over points and levels.
         let nc = c.levels.len();
         let nl = nc + c.floor_level as usize;
+        // B out of reach of A on the ground: no bound to work out, and the search ends at once saying why.
+        if !dist[mesh.a as usize].is_finite() {
+            return Heuristic {
+                dist,
+                closed_by: closers.into_iter().max_by_key(|(b, k)| (*k, b.vol)).map(|(b, _)| b),
+                fuel_per_m,
+                least_ratio,
+                nl,
+                to_b: vec![vec![f32::INFINITY; mesh.len() * nl.max(1)]],
+                shares: vec![k0],
+                saving_fuel: give_fuel.last().copied().unwrap_or(0.0),
+                full,
+            };
+        }
+        // The backward search over points and levels.
         let floors: Vec<Option<f64>> = mesh.nodes.iter().map(|p| c.floor(p.at)).collect();
         let cells: Vec<u32> = mesh.nodes.iter().map(|p| grid.cell_of(p.at)).collect();
         let level_alt = |u: usize, k: usize| -> Option<f64> {
@@ -320,7 +416,7 @@ impl Heuristic {
                 }
             }
         }
-        let backward = |k_share: usize, climb: &[f64]| -> Vec<f32> {
+        let backward = |k_share: usize, climb: &[f64], give: &[f64]| -> Vec<f32> {
         let mut to_b = vec![f32::INFINITY; mesh.len() * nl.max(1)];
         let mut heap = BinaryHeap::new();
         for k in 0..nl {
@@ -351,6 +447,11 @@ impl Heuristic {
                 let v = v as usize;
                 let Some(alt_v) = level_alt(v, k) else { continue };
                 let e = first[u] as usize + e;
+                let al = &always[e];
+                // Closed at every height, or a cruise level under the floor somewhere along it.
+                if al.closed.is_some() || (k < nc && alt_u < al.floor - 1e-3) {
+                    continue;
+                }
                 let len = back_len[e] as f64;
                 let (lo_alt, hi_alt) = (alt_u.min(alt_v), alt_u.max(alt_v));
                 let (z0, z1) = (z_of(lo_alt), (z_of(hi_alt) + 1).min(nz - 1));
@@ -358,10 +459,13 @@ impl Heuristic {
                 let w = row[z0..=z1].iter().copied().max().unwrap_or(0) as f32 / 4.0;
                 let r = (z0..=z1).map(|z| ratio_at(z, w)).fold(1.0, f64::min);
                 let mut cost = len * cost[axis.up(hi_alt) * SHARES + k_share] * r;
+                if al.zone_share > 0.0 {
+                    cost += zone_per_s * al.zone_share * len / (s.airspeed_max + w as f64).max(1.0);
+                }
                 if alt_u > alt_v + 1.0 {
-                    cost += axis.at_least(climb, alt_v, alt_u);
+                    cost += fine_axis.at_least(climb, alt_v, alt_u);
                 } else if alt_v > alt_u + 1.0 {
-                    cost -= axis.at_most(&give, alt_u, alt_v);
+                    cost -= fine_axis.at_most(give, alt_u, alt_v);
                 }
                 relax(v * nl + k, cost, &mut heap);
             }
@@ -389,16 +493,39 @@ impl Heuristic {
             for j in from_levels.into_iter().flatten() {
                 let Some(alt_j) = level_alt(u, j) else { continue };
                 let cost = if alt_u > alt_j {
-                    axis.at_least(climb, alt_j, alt_u) + s.level_change_cost
+                    fine_axis.at_least(climb, alt_j, alt_u) + s.level_change_cost
                 } else {
-                    s.level_change_cost - axis.at_most(&give, alt_u, alt_j)
+                    s.level_change_cost - fine_axis.at_most(give, alt_u, alt_j)
                 };
                 relax(u * nl + j, cost, &mut heap);
             }
         }
         to_b
         };
-        let to_b: Vec<Vec<f32>> = shares.iter().zip(&climbs).map(|(&k, cl)| backward(k, cl)).collect();
+        // The reserve's first: a bound for every label, and the least B costs from A. A label is priced at the
+        // heaviest share it can't get lighter than before B, so the shares that tighten it lie between the start's
+        // and what is left at B; a route seldom uses more than half again its bound. Those are run side by side.
+        let reserve = backward(k0, &climbs[0], &gives[0]);
+        let a = mesh.a as usize;
+        let h_a = (0..nl).map(|k| reserve[a * nl + k] as f64).fold(f64::INFINITY, f64::min);
+        // What the route may use: half again its bound, which with a cost index counts its minutes too, so no more
+        // than twice the least fuel the distance takes.
+        let fuel_a = fuel_per_m * least_ratio * dist[a];
+        let uses = (1.5 * h_a).min(2.0 * fuel_a);
+        let k_lo = if uses.is_finite() && full > 0.0 {
+            share_index(start_share - uses / full).saturating_sub(1).max(k0 + 1)
+        } else {
+            k_start + 1
+        };
+        let heavier: Vec<usize> = (k_lo..=k_start).collect();
+        let backward = &backward;
+        let (climbs, gives) = (&climbs, &gives);
+        let more: Vec<Vec<f32>> = std::thread::scope(|sc| {
+            let runs: Vec<_> = heavier.iter().map(|&k| sc.spawn(move || backward(k, &climbs[k - k0], &gives[k - k0]))).collect();
+            runs.into_iter().map(|h| h.join().expect("a backward search")).collect()
+        });
+        let shares: Vec<usize> = std::iter::once(k0).chain(heavier.iter().copied()).collect();
+        let to_b: Vec<Vec<f32>> = std::iter::once(reserve).chain(more).collect();
         Heuristic {
             dist,
             closed_by: closers.into_iter().max_by_key(|(b, k)| (*k, b.vol)).map(|(b, _)| b),

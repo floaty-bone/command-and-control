@@ -119,7 +119,7 @@ fn search_lines(out: &mut Vec<String>, o: &Outcome, t: &Try, name: &str, pad: &s
             .iter()
             .map(|&i| {
                 let s = &p.samples[i];
-                format!("{} {} left ({} expanded, {} queued)", secs(s.ms), km(s.closest_m), n(s.expanded), n(s.open))
+                format!("{} {} left ({} expanded, {} queued, f {:.2})", secs(s.ms), km(s.closest_m), n(s.expanded), n(s.open), s.f)
             })
             .collect();
         out.push(format!("{pad2}Course: {}", c.join(" → ")));

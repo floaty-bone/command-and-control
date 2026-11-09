@@ -624,6 +624,33 @@ fn a_join_profile_checks_as_the_full_check_would() {
         }
     }
     assert!(quiet > 500 && near > 500, "{quiet} quiet, {near} not");
+    // What closes a join at every time, for the heuristic, never closes or prices one the check would fly.
+    let (mut by_zone, mut by_floor, mut soft) = (0, 0, 0);
+    for _ in 0..6000 {
+        let p0 = at(rnd() * 100.0, rnd() * 40.0 - 20.0);
+        let (len, dir) = (300.0 + rnd() * 1500.0, rnd() * std::f64::consts::TAU);
+        let p1 = Sd::new(p0.s + len * dir.cos(), p0.d + len * dir.sin());
+        let al = c.always_along(p0, p1);
+        for _ in 0..4 {
+            let a = 100.0 + rnd() * 2500.0;
+            let t0 = T0 + (rnd() * 130.0 * MIN as f64) as i64;
+            let t1 = t0 + 60_000;
+            let lc = c.leg(p0, a, t0, p1, a, t1);
+            if al.closed.is_some() {
+                by_zone += 1;
+                assert!(lc.blocked.is_some(), "closed at every height, flown at {a}");
+            } else if a < al.floor - 1e-3 {
+                by_floor += 1;
+                assert!(lc.blocked.is_some(), "under the floor {} at {a}", al.floor);
+            } else if lc.blocked.is_none() && al.zone_share > 0.0 {
+                soft += 1;
+                // A minute flown: the soft band costs its share of a minute at the least.
+                let least = c.params.costs.zone * al.zone_share;
+                assert!(lc.cost >= least - 1e-9, "{} under {least}", lc.cost);
+            }
+        }
+    }
+    assert!(by_zone > 50 && by_floor > 50 && soft > 50, "{by_zone} closed, {by_floor} under the floor, {soft} soft");
     // Through the keep-out or into the watch zone, never quiet.
     assert!(c.profile(at(20.0, 5.0), at(40.0, 5.0)).vols.contains(&0));
     assert!(c.profile(at(65.0, -20.0), at(65.0, -10.0)).vols.contains(&1));
