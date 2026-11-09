@@ -554,6 +554,20 @@ sim stops draining batteries (`FUEL_LIMITS` in `frontend/src/data/assets.ts`). `
 moved 892 km out has no route with fuel limits on and plans with them off (the exact search spends its budget at that
 length; the greedy retry finds it, about 2 min in all). To be set back to on with the weather's.
 
+*The sphere, drawn and flown (2026-11-09).* The user ordered ALPHA-1 across the Atlantic (5,719 km) and saw a straight
+line drawn through the Earth. The planner was already spherical (`geo::Frame`: s along A→B's great circle, d across
+it, heights above the sphere), but the plan never searched: the 500 km corridor's compile (59 s), air (126 s) and
+estimate (119 s) spent the 120 s budget first, so the node flew the direct line. The map drew every leg as a straight
+chord (`ArcType.NONE`), 630 km under the globe at that length: each leg is now drawn along its great circle every
+20 km, its height eased between its ends. The sim's `metresBetween` and `bearingTo` were flat-earth, so an asset on a
+long leg flew a rhumb-like line off the plan: now the haversine and the initial great-circle course (5,719.0 km, as
+the node has it). The mesh viewer's floor stopping 600 km out was the end of the terrain held, not the shape of the
+Earth. **The mesh viewer on the globe:** *On the globe* (View, or `?globe=1`) draws the same points and lines on a
+Cesium globe over dimmed imagery, placed by the frame's own maths (`dev/globe.ts`; mesh files now carry the frame's
+ends, `frame`, older ones fall back to the order's), lines cut every 20 km to follow the curve, the views (1 top,
+2 side, 3 end) and the hover card as in the flat view; past 3 M states every nth is drawn. Next: the long route's
+planning time (the corridor's compile, air and estimate, not the search).
+
 ---
 
 ## Item 14 — Weather ✅

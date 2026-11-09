@@ -8,9 +8,12 @@ import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import { Template } from '../src/gen/c2/v1alpha/entity_pb'
 import { TaskStatus, type Task } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
+import type { Globe } from './globe'
 
 interface MeshFile {
   /** A synthetic scene's title, or the order the node planned: its asset, ends, departure and forecast. */
+  /** The frame's ends, lat and lon (newer files): s and d are along and across their great circle. */
+  frame?: { a: [number, number]; b: [number, number] }
   meta: {
     title?: string
     asset?: string
@@ -109,7 +112,13 @@ let statesObj: THREE.Points | null = null
 let routeObj: THREE.Points | null = null
 let rawObj: THREE.Points | null = null
 
+/** Adds what was made to the flat scene; on the globe it is drawn already. */
+function put(o: THREE.Object3D | null) {
+  if (o) group.add(o)
+}
+
 function clear() {
+  globe?.clear()
   for (const o of [...group.children]) {
     group.remove(o)
     const g = (o as THREE.Mesh).geometry
@@ -117,7 +126,22 @@ function clear() {
   }
 }
 
-function pointsOf(pos: number[], col: number[], size: number) {
+/** Drawn on the globe instead of in the flat scene (`globe.ts`); the same points and lines either way. */
+let globe: Globe | null = null
+let onGlobe = false
+/** The world positions of the last points drawn on the globe, for picking. */
+let lastWorld: Float64Array | null = null
+let statesWorld: Float64Array | null = null
+let routeWorld: Float64Array | null = null
+let rawWorld: Float64Array | null = null
+/** The most states drawn on the globe at once: past it, every nth. */
+const GLOBE_STATES_MAX = 3_000_000
+
+function pointsOf(pos: number[], col: number[], size: number): THREE.Points | null {
+  if (onGlobe) {
+    lastWorld = globe!.points(pos, col, size)
+    return null
+  }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
@@ -125,7 +149,11 @@ function pointsOf(pos: number[], col: number[], size: number) {
   return new THREE.Points(g, m)
 }
 
-function linesOf(pos: number[], color: THREE.Color, opacity = 1) {
+function linesOf(pos: number[], color: THREE.Color, opacity = 1): THREE.LineSegments | null {
+  if (onGlobe) {
+    globe!.lines(pos, [color.r, color.g, color.b], opacity)
+    return null
+  }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }))
@@ -169,8 +197,22 @@ function build() {
       shown.push({ node: i, level: l })
     }
   })
-  statesObj = pointsOf(pos, col, shown.length > 20_000 ? 2 : 3)
-  group.add(statesObj)
+  // On the globe, every nth past the most it draws at once.
+  const every = onGlobe ? Math.ceil(shown.length / GLOBE_STATES_MAX) : 1
+  if (every > 1) {
+    const p2: number[] = []
+    const c2: number[] = []
+    const kept: typeof shown = []
+    for (let i = 0; i < shown.length; i += every) {
+      p2.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
+      c2.push(col[i * 3], col[i * 3 + 1], col[i * 3 + 2])
+      kept.push(shown[i])
+    }
+    shown = kept
+    statesObj = pointsOf(p2, c2, 2)
+  } else statesObj = pointsOf(pos, col, shown.length > 20_000 ? 2 : 3)
+  statesWorld = onGlobe ? lastWorld : null
+  put(statesObj)
 
   // Joins, on one level
   if (input('one').checked) {
@@ -183,7 +225,7 @@ function build() {
       if (!inSlice(a[0], a[1]) && !inSlice(b[0], b[1])) continue
       jp.push(km(a[0]), alt, km(a[1]), km(b[0]), alt, km(b[1]))
     }
-    group.add(linesOf(jp, C.join, 0.7))
+    put(linesOf(jp, C.join, 0.7))
   }
 
   // Terrain floor
@@ -195,7 +237,7 @@ function build() {
       fp.push(km(s), y(floor), km(dd))
       fc.push(C.floor.r, C.floor.g, C.floor.b)
     }
-    group.add(pointsOf(fp, fc, 2))
+    put(pointsOf(fp, fc, 2))
   }
 
   // Zones: the outline at the ground and the ceiling, joined every 30°
@@ -211,16 +253,17 @@ function build() {
         if (i % 6 === 0) zp.push(km(s0), 0, km(d0), km(s0), top, km(d0))
       }
     }
-    group.add(linesOf(zp, C.zone, 0.8))
+    put(linesOf(zp, C.zone, 0.8))
   }
 
   // The line A→B at the ground, and the corridor's edges
   const ap: number[] = [0, 0, 0, km(d.length), 0, 0]
   for (const side of [-1, 1]) ap.push(0, 0, km(side * halfW), km(d.length), 0, km(side * halfW))
-  group.add(linesOf(ap, C.axis))
+  put(linesOf(ap, C.axis))
 
   // Search path: every state the A* took, mesh point by mesh point, level changes as steps where they were made
   rawObj = null
+  rawWorld = null
   if (input('showRaw').checked && d.route.length > 1) {
     const rp: number[] = []
     const pp: number[] = []
@@ -234,9 +277,10 @@ function build() {
         rp.push(km(s), y(a), km(dd), km(s1), y(a1), km(d1))
       }
     }
-    group.add(linesOf(rp, C.raw, 0.8))
+    put(linesOf(rp, C.raw, 0.8))
     rawObj = pointsOf(pp, pc, 4)
-    group.add(rawObj)
+    rawWorld = onGlobe ? lastWorld : null
+    put(rawObj)
   }
 
   // Search effort: each point the search expanded, on the ground, brighter the more labels it expanded there
@@ -253,7 +297,7 @@ function build() {
       ep.push(km(s), 0, km(dd))
       ec.push(C.effort.r * k, C.effort.g * k, C.effort.b * k)
     })
-    group.add(pointsOf(ep, ec, 3))
+    put(pointsOf(ep, ec, 3))
   }
 
   // The way to the label that got closest to B
@@ -264,7 +308,7 @@ function build() {
       const [s1, d1, a1] = pr.closest[i + 1]
       cp.push(km(s0), y(a0), km(d0), km(s1), y(a1), km(d1))
     }
-    group.add(linesOf(cp, C.closest))
+    put(linesOf(cp, C.closest))
   }
 
   // The report over the view
@@ -279,6 +323,7 @@ function build() {
 
   // Route as flown: straight between its waypoints (turns, level points, ends of ramps)
   routeObj = null
+  routeWorld = null
   if (input('showRoute').checked && d.points.length > 1) {
     const rp: number[] = []
     for (let i = 0; i + 1 < d.points.length; i++) {
@@ -286,7 +331,7 @@ function build() {
       const [s1, d1, a1] = d.points[i + 1]
       rp.push(km(s0), y(a0), km(d0), km(s1), y(a1), km(d1))
     }
-    group.add(linesOf(rp, C.route))
+    put(linesOf(rp, C.route))
     const pp: number[] = []
     const pc: number[] = []
     for (const [s, dd, a] of d.points) {
@@ -294,7 +339,8 @@ function build() {
       pc.push(C.route.r, C.route.g, C.route.b)
     }
     routeObj = pointsOf(pp, pc, 6)
-    group.add(routeObj)
+    routeWorld = onGlobe ? lastWorld : null
+    put(routeObj)
   }
 
   // Slice planes, faint
@@ -306,7 +352,7 @@ function build() {
   if (cutS !== null)
     for (const s of [cutS - half, cutS + half])
       sp.push(km(s), 0, -km(halfW), km(s), 0, km(halfW), km(s), topY, -km(halfW), km(s), topY, km(halfW))
-  if (sp.length) group.add(linesOf(sp, C.mid, 0.35))
+  if (sp.length) put(linesOf(sp, C.mid, 0.35))
 
   // Readouts
   $('loV').textContent = fmtM(d.levels[lo])
@@ -315,7 +361,7 @@ function build() {
   $('sV').textContent = cutS === null ? '—' : `${(cutS / 1000).toFixed(1)} km`
   $('thickV').textContent = fmtM(half * 2)
   $('exV').textContent = `${ex}×`
-  $('status').textContent = `${shown.length.toLocaleString('en-GB')} states shown`
+  $('status').textContent = `${shown.length.toLocaleString('en-GB')} states shown${every > 1 ? ` (every ${every}th on the globe)` : ''}`
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -364,6 +410,10 @@ function facts(d: MeshFile) {
 
 function look(v: string) {
   if (!data) return
+  if (onGlobe) {
+    globe?.look(v)
+    return
+  }
   const L = km(data.length)
   const W = km(data.spec.width)
   const cy = (km(data.ceiling) * Number(input('ex').value)) / 2
@@ -389,11 +439,13 @@ const ray = new THREE.Raycaster()
 ray.params.Points = { threshold: 0.15 }
 const hover = $('hover')
 let mouse: { x: number; y: number; px: number; py: number } | null = null
-renderer.domElement.addEventListener('pointermove', (e) => {
-  const r = renderer.domElement.getBoundingClientRect()
+let moved = false
+view.addEventListener('pointermove', (e) => {
+  const r = view.getBoundingClientRect()
   mouse = { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1, px: e.clientX - r.left, py: e.clientY - r.top }
+  moved = true
 })
-renderer.domElement.addEventListener('pointerleave', () => {
+view.addEventListener('pointerleave', () => {
   mouse = null
   hover.style.display = 'none'
 })
@@ -424,16 +476,30 @@ function pick() {
   // Scale the pick radius to the distance, so it is a few pixels at any zoom.
   ray.params.Points = { threshold: camera.position.distanceTo(controls.target) * 0.006 }
   let text = ''
-  const r = routeObj ? ray.intersectObject(routeObj)[0] : undefined
-  const w = !r && rawObj ? ray.intersectObject(rawObj)[0] : undefined
+  let r: { index?: number } | undefined
+  let w: { index?: number } | undefined
+  let st: { index?: number } | undefined
+  if (onGlobe) {
+    // Only where the mouse moved: the globe's picking walks every point drawn.
+    if (!moved) return
+    const n = globe!.nearest([routeWorld, rawWorld, statesWorld], mouse.px, mouse.py)
+    if (n?.set === 0) r = n
+    else if (n?.set === 1) w = n
+    else if (n?.set === 2) st = n
+  } else {
+    r = routeObj ? ray.intersectObject(routeObj)[0] : undefined
+    w = !r && rawObj ? ray.intersectObject(rawObj)[0] : undefined
+    st = !r && !w && statesObj ? ray.intersectObject(statesObj)[0] : undefined
+  }
+  moved = false
   if (r && r.index !== undefined) {
     const [s, dd, a, why] = d.points[r.index]
     text = `Waypoint ${r.index + 1} / ${d.points.length} · ${why}\n${fmtM(a)} · s ${(s / 1000).toFixed(1)} km · d ${(dd / 1000).toFixed(1)} km`
   } else if (w && w.index !== undefined) {
     text = rawText(d, w.index)
-  } else if (statesObj) {
-    const h = ray.intersectObject(statesObj)[0]
-    if (h && h.index !== undefined) {
+  } else if (st) {
+    const h = st
+    if (h.index !== undefined) {
       const { node, level } = shown[h.index]
       const [s, dd, spacing, floor, states] = d.nodes[node]
       text = `${fmtM(d.levels[level])} · ${STATE_NAME[states[level]]}\ns ${(s / 1000).toFixed(2)} km · d ${(dd / 1000).toFixed(2)} km\nspacing ${spacing} m${floor === null ? '' : ` · floor ${fmtM(floor)}`}`
@@ -452,6 +518,11 @@ function pick() {
 
 function load(d: MeshFile) {
   data = d
+  const ends = frameOf(d)
+  input('globe').disabled = !ends
+  input('globe').title = ends ? '' : 'This file has no frame: written before the globe view'
+  if (!ends && onGlobe) void setGlobe(false)
+  if (ends) globe?.setFrame(ends[0], ends[1])
   const top = d.levels.length - 1
   for (const id of ['lo', 'hi']) input(id).max = String(top)
   input('lo').value = '0'
@@ -606,11 +677,45 @@ void loadUrl(file ?? 'mesh.json').then((ok) => {
   if (!ok) $('status').textContent = file ? `${file}: not found` : 'Pick an order above'
 })
 
+/** Where the frame's ends are: the file's own, else the order's ends. */
+function frameOf(d: MeshFile): [[number, number], [number, number]] | null {
+  if (d.frame) return [d.frame.a, d.frame.b]
+  if (d.meta.from && d.meta.to) return [[d.meta.from[0], d.meta.from[1]], d.meta.to]
+  return null
+}
+
+const HINT_FLAT = 'Drag to orbit · right-drag to pan · wheel to zoom · 1 top · 2 side · 3 end · drop a mesh JSON here'
+const HINT_GLOBE = 'Drag to pan · wheel to zoom · ctrl-drag to tilt · 1 top · 2 side · 3 end · drop a mesh JSON here'
+
+/** Moves the drawing onto the globe or back to the flat scene. */
+async function setGlobe(on: boolean) {
+  input('globe').checked = on
+  if (on && !globe) {
+    const { Globe } = await import('./globe')
+    globe = new Globe($('globeView'))
+  }
+  if (!on) globe?.clear()
+  onGlobe = on
+  $('globeView').style.display = on ? 'block' : 'none'
+  view.classList.toggle('globe', on)
+  renderer.domElement.style.display = on ? 'none' : 'block'
+  $('hint').textContent = on ? HINT_GLOBE : HINT_FLAT
+  if (!data) return
+  const ends = frameOf(data)
+  if (on && ends) globe!.setFrame(ends[0], ends[1])
+  build()
+  look('iso')
+}
+input('globe').addEventListener('change', () => void setGlobe(input('globe').checked))
+
 function frame() {
-  controls.update()
+  if (!onGlobe) {
+    controls.update()
+    renderer.render(scene, camera)
+  }
   pick()
-  renderer.render(scene, camera)
   requestAnimationFrame(frame)
 }
+if (new URLSearchParams(location.search).get('globe') === '1') void setGlobe(true)
 resize()
 frame()

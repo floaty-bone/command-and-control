@@ -24,7 +24,11 @@
       #app { display: grid; grid-template-columns: 1fr 232px; height: 100%; }
       #view { position: relative; min-width: 0; }
       #view canvas { display: block; }
-      #hint { position: absolute; left: 8px; bottom: 6px; color: var(--text-tertiary); pointer-events: none; }
+      #hint { position: absolute; left: 8px; bottom: 6px; color: var(--text-tertiary); pointer-events: none; z-index: 2; }
+      #globeView { position: absolute; inset: 0; display: none; }
+      #globeView .cesium-viewer-bottom { opacity: 0.5; }
+      #view.globe #hint { bottom: 30px; }
+      #hover, #report { z-index: 2; }
       #hover { position: absolute; pointer-events: none; padding: 2px 5px; background: var(--bg-sidebar); border: 1px solid var(--separator); color: var(--text-value); font-family: var(--font-mono); display: none; white-space: pre; }
       aside { background: var(--bg-sidebar); border-left: 1px solid var(--separator); overflow-y: auto; }
       h2 { margin: 0; padding: 6px 8px 3px; font-size: 11px; font-weight: 600; color: var(--text-secondary); border-top: 1px solid var(--separator); }
@@ -62,7 +66,7 @@
   </head>
   <body>
     <div id="app">
-      <div id="view"><pre id="report"></pre><div id="hover"></div><div id="hint">Drag to orbit · right-drag to pan · wheel to zoom · 1 top · 2 side · 3 end · drop a mesh JSON here</div></div>
+      <div id="view"><div id="globeView"></div><pre id="report"></pre><div id="hover"></div><div id="hint">Drag to orbit · right-drag to pan · wheel to zoom · 1 top · 2 side · 3 end · drop a mesh JSON here</div></div>
       <aside>
         <h2>Orders</h2>
         <div id="orders"><div class="empty">Connecting to the node…</div></div>
@@ -99,6 +103,7 @@
           <div><span class="key" style="background:#e05ad0"></span>Closest the search got to B</div>
         </div>
         <h2>View</h2>
+        <label class="check"><input id="globe" type="checkbox" /> On the globe</label>
         <div class="seg"><button data-v="top">Top</button><button data-v="side">Side</button><button data-v="end">End</button></div>
         <div id="status"></div>
       </aside>

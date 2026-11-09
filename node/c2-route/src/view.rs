@@ -37,6 +37,9 @@ pub fn mesh_json(k: &Corridor, o: &Options, depart_ms: i64, meta: &str) -> Strin
     let (c, mesh) = (&k.c, &k.mesh);
     let mut j = String::with_capacity(16 << 20);
     write!(j, "{{\"meta\":{meta},").unwrap();
+    // The frame's ends, for placing it on the globe: s and d are along and across their great circle.
+    let f = &c.frame;
+    write!(j, "\"frame\":{{\"a\":[{},{}],\"b\":[{},{}]}},", f.a.lat, f.a.lon, f.b.lat, f.b.lon).unwrap();
     write!(
         j,
         "\"spec\":{{\"lateral\":{},\"fine\":{},\"fine_radius\":{},\"width\":{},\"band_step\":{}}},",
