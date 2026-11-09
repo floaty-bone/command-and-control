@@ -53,7 +53,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::time::Instant;
 
 use crate::compile::{Block, Constraints, Profile, What};
-use crate::geo::{bearing_deg, distance_m, LatLon, Sd};
+use crate::geo::{short_leg, LatLon, Sd};
 use crate::mesh::Mesh;
 use crate::perf::tables::{self, Tables};
 use crate::perf::{self, air as atmos, Leg, Model, State, Wind};
@@ -727,7 +727,7 @@ impl Search<'_> {
             let p = self.labels[lj.prev as usize];
             let mesh = self.mesh;
             let (np, nj) = (&mesh.nodes[p.node as usize], &mesh.nodes[lj.node as usize]);
-            let len = distance_m(np.ll, nj.ll).max(1e-6);
+            let len = short_leg(np.ll, nj.ll).0.max(1e-6);
             let cover = (total - back).min(len);
             // A join that meets only the terrain and the ceiling, flown within the window: where the ramp over it
             // stays over its highest floor anywhere and under the ceiling, no piece of it can be refused.
@@ -837,8 +837,8 @@ impl Search<'_> {
         let m = self.p.model;
         let (pu, pv) = (&self.mesh.nodes[l.node as usize], &self.mesh.nodes[v as usize]);
         let (pu_at, pv_at) = (pu.at, pv.at);
-        let d = distance_m(pu.ll, pv.ll);
-        let course = bearing_deg(pu.ll, pv.ll);
+        // On the ellipsoid, by the local radii: a join is a few kilometres at most (GEODESY_PLAN step 4).
+        let (d, course) = short_leg(pu.ll, pv.ll);
         let mid = Sd::new((pu_at.s + pv_at.s) / 2.0, (pu_at.d + pv_at.d) / 2.0);
         let mid_alt = (l.alt + alt_v) / 2.0;
         let a = self.air.at(mid, mid_alt, l.t);

@@ -36,7 +36,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use super::{level_change, AirGrid, Settings};
 use crate::compile::{Always, Block, Constraints};
-use crate::geo::{bearing_deg, distance_m};
+use crate::geo::short_leg;
 use crate::mesh::Mesh;
 use crate::perf::tables::{self, Tables};
 use crate::perf::{air, Model, State};
@@ -324,8 +324,10 @@ impl Heuristic {
             let pu = &mesh.nodes[u as usize];
             for &v in mesh.neighbours(u) {
                 let pv = &mesh.nodes[v as usize];
-                back_len.push(distance_m(pv.ll, pu.ll) as f32);
-                back_bin.push(AirGrid::bin(bearing_deg(pv.ll, pu.ll)) as u8);
+                // As the search measures the join (`short_leg`, symmetric), so the bound stays under it.
+                let (len, course) = short_leg(pv.ll, pu.ll);
+                back_len.push(len as f32);
+                back_bin.push(AirGrid::bin(course) as u8);
             }
         }
         first.push(back_len.len() as u32);
@@ -409,7 +411,7 @@ impl Heuristic {
                     }
                 } else {
                     let (pv, pu) = (&mesh.nodes[v], &mesh.nodes[u]);
-                    grid.max_tail(pv.at, pu.at, bearing_deg(pv.ll, pu.ll), &mut tails);
+                    grid.max_tail(pv.at, pu.at, short_leg(pv.ll, pu.ll).1, &mut tails);
                     for (z, x) in row.iter_mut().enumerate() {
                         *x = (tails[z.min(tails.len() - 1)] * 4.0).ceil().clamp(0.0, 255.0) as u8;
                     }

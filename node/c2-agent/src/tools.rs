@@ -603,9 +603,7 @@ fn distance(p: &Picture, from: &str, to: &str) -> Result<String, String> {
     };
     let ((a, pa), (_, pb)) = (at(from)?, at(to)?);
     let m = c2_node::capable::distance_m(pa.0, pa.1, pb.0, pb.1);
-    let north = (pb.0 - pa.0) * 111_320.0;
-    let east = (pb.1 - pa.1) * 111_320.0 * pa.0.to_radians().cos();
-    let bearing = (east.atan2(north).to_degrees() + 360.0) % 360.0;
+    let bearing = c2_node::capable::bearing_deg(pa.0, pa.1, pb.0, pb.1);
     let mut out = format!(
         "{from} to {to}: {:.1} km, bearing {bearing:.0}°",
         m / 1000.0

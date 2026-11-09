@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use super::*;
+use crate::geo::{bearing_deg, distance_m};
 use crate::check::Waypoint;
 use crate::compile::{Ground, Inputs, Outline, Params, Vehicle, Window, Zone, ZoneKind};
 use crate::geo::{destination, Frame};

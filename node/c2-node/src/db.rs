@@ -545,9 +545,10 @@ fn bounds(e: &Entity) -> Option<(f64, f64, f64, f64)> {
         Some(geo_shape::Shape::Circle(c)) => {
             if let Some(center) = &c.center {
                 points.push((center.lat_deg, center.lon_deg));
-                // Metres to degrees; a degree of latitude is about 111.32 km.
-                let dlat = c.radius_m / 111_320.0;
-                let dlon = dlat / center.lat_deg.to_radians().cos().abs().max(0.01);
+                // Metres to degrees, erring wide so the box holds the circle: a degree of latitude is 110,574 m at
+                // the shortest (the equator), and of longitude never under 111,319 m × cos(lat) on WGS-84.
+                let dlat = c.radius_m / 110_574.0;
+                let dlon = c.radius_m / (111_319.0 * center.lat_deg.to_radians().cos().abs().max(0.01));
                 pad = (dlat, dlon);
             }
         }
@@ -712,8 +713,13 @@ mod tests {
             }),
         );
         let (min_lat, max_lat, min_lon, max_lon) = bounds(&circle).unwrap();
-        assert!((min_lat + 1.0).abs() < 1e-9 && (max_lat - 1.0).abs() < 1e-9);
-        assert!((min_lon + 1.0).abs() < 1e-9 && (max_lon - 1.0).abs() < 1e-9);
+        // The box holds the circle as it lies on WGS-84 (its northmost and eastmost points by the geodesic), and is
+        // no more than 1% wider than it.
+        use c2_route::geo::{destination, LatLon as Ll};
+        let n = destination(Ll::new(0.0, 0.0), 0.0, 111_320.0);
+        let e = destination(Ll::new(0.0, 0.0), 90.0, 111_320.0);
+        assert!(max_lat >= n.lat && -min_lat >= n.lat && max_lat < n.lat * 1.01, "{max_lat} {}", n.lat);
+        assert!(max_lon >= e.lon && -min_lon >= e.lon && max_lon < e.lon * 1.01, "{max_lon} {}", e.lon);
     }
 
     #[test]

@@ -664,7 +664,7 @@ async fn wanted(node: &Node, f: &WeatherFile) -> BTreeSet<Origin> {
                     Some(crate::pb::geo_shape::Shape::Polygon(p)) => p
                         .points
                         .iter()
-                        .map(|q| haversine_m(lat, lon, q.lat_deg, q.lon_deg))
+                        .map(|q| geodesic_m(lat, lon, q.lat_deg, q.lon_deg))
                         .fold(0.0, f64::max),
                     _ => 0.0,
                 };
@@ -694,7 +694,7 @@ fn tiles_in(boxes: &[crate::pb::WeatherBox], max: usize, keep: &dyn Fn(&Origin) 
             while lo < b.west + width && steps < 72 {
                 let origin = (la.round() as i32, c2_wx::wrap_lon(lo).round() as i32);
                 // Nearest point of the square to the box's centre: the centre's own square first.
-                let d = haversine_m(clat, clon, clat.clamp(la, la + SIZE), clon.clamp(lo, lo + SIZE));
+                let d = geodesic_m(clat, clon, clat.clamp(la, la + SIZE), clon.clamp(lo, lo + SIZE));
                 let e = found.entry(origin).or_insert(f64::MAX);
                 *e = e.min(d);
                 lo += SIZE;
@@ -728,7 +728,7 @@ fn tiles_for(discs: &[(f64, f64, f64)], max: usize, keep: &dyn Fn(&Origin) -> bo
                 // Nearest point of the square to the centre.
                 let plat = lat.clamp(la, la + SIZE);
                 let plon = lon.clamp(lo, lo + SIZE);
-                let d = haversine_m(lat, lon, plat, plon);
+                let d = geodesic_m(lat, lon, plat, plon);
                 if d <= r {
                     let e = found.entry(origin).or_insert(f64::MAX);
                     *e = e.min(d);
@@ -772,12 +772,9 @@ fn clusters(origins: &BTreeSet<Origin>, spacing: f64) -> Vec<Grid> {
     out
 }
 
-fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
-    let dp = p2 - p1;
-    let dl = (lon2 - lon1).to_radians();
-    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    2.0 * 6_371_000.0 * a.sqrt().asin()
+/// The geodesic distance on WGS-84, metres.
+fn geodesic_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    crate::capable::distance_m(lat1, lon1, lat2, lon2)
 }
 
 /// What the gateway published last time, so a restart carries on with the run it had.

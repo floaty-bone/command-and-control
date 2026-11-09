@@ -207,7 +207,8 @@ async fn the_node_says_who_can_go_nearest_first() {
         ]
     );
     assert_eq!(reply.candidates[0].callsign, "NEAR");
-    assert_eq!(reply.candidates[0].eta_s, 56);
+    // 0.01° of latitude at the equator, 1,105.7 m on WGS-84, at 20 m/s.
+    assert_eq!(reply.candidates[0].eta_s, 55);
 
     // Ordered anyway, it is refused by the node with the same reason, and no order is made.
     let order = CreateTask {

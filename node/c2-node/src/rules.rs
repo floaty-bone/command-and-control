@@ -268,14 +268,13 @@ pub fn airborne(track: &Entity) -> bool {
     )
 }
 
-/// Whether a point is inside a zone's shape, on the flat-earth approximation the map uses.
+/// Whether a point is inside a zone's shape: a circle by the geodesic distance to its centre, as the map has it.
 pub fn contains(shape: &GeoShape, lat: f64, lon: f64) -> bool {
     match &shape.shape {
-        Some(geo_shape::Shape::Circle(c)) => c.center.as_ref().is_some_and(|o| {
-            let north = (lat - o.lat_deg) * 111_320.0;
-            let east = (lon - o.lon_deg) * 111_320.0 * o.lat_deg.to_radians().cos();
-            north.hypot(east) <= c.radius_m
-        }),
+        Some(geo_shape::Shape::Circle(c)) => c
+            .center
+            .as_ref()
+            .is_some_and(|o| crate::capable::distance_m(lat, lon, o.lat_deg, o.lon_deg) <= c.radius_m),
         Some(geo_shape::Shape::Polygon(poly)) => {
             let pts = &poly.points;
             let mut inside = false;

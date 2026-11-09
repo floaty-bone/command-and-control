@@ -74,9 +74,14 @@ fn target_position(t: Target) -> Option<(f64, f64)> {
     }
 }
 
-/// Metres between two points along the great circle, as the map and the planner have it.
+/// Metres between two points along the geodesic on WGS-84, as the map and the planner have it.
 pub fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     c2_route::geo::distance_m(c2_route::geo::LatLon::new(lat1, lon1), c2_route::geo::LatLon::new(lat2, lon2))
+}
+
+/// The initial course of the geodesic from one point to another, degrees true.
+pub fn bearing_deg(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    c2_route::geo::bearing_deg(c2_route::geo::LatLon::new(lat1, lon1), c2_route::geo::LatLon::new(lat2, lon2))
 }
 
 /// Why this asset can't take this order, or `None` if it can. Out of contact and busy aren't
@@ -348,8 +353,8 @@ mod tests {
         assert!(list[1].busy);
         assert_eq!(list[2].why, "Can't reach it");
         assert_eq!(list[3].why, "Battery 20%: returning to base only");
-        // 0.01° of latitude at 20 m/s.
-        assert_eq!(list[0].eta_s, 56);
+        // 0.01° of latitude at the equator, 1,105.7 m on WGS-84, at 20 m/s.
+        assert_eq!(list[0].eta_s, 55);
     }
 
     fn armed(mut e: Entity, load: &[(&str, u32, bool)], expendable: bool) -> Entity {

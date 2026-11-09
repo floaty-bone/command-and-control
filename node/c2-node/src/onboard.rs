@@ -134,7 +134,7 @@ pub fn squares(discs: &[Disc], size: f64, max: usize) -> Vec<(f64, f64)> {
             let mut lo = w;
             let mut steps = 0;
             while lo <= d.lon + dlon && steps < 4_000 {
-                let near = haversine_m(d.lat, d.lon, d.lat.clamp(la, la + size), d.lon.clamp(lo, lo + size));
+                let near = geodesic_m(d.lat, d.lon, d.lat.clamp(la, la + size), d.lon.clamp(lo, lo + size));
                 if near <= d.r_m {
                     let e = found.entry(key(la, lo)).or_insert(f64::MAX);
                     *e = e.min(near);
@@ -151,12 +151,9 @@ pub fn squares(discs: &[Disc], size: f64, max: usize) -> Vec<(f64, f64)> {
     list.into_iter().map(|((a, b), _)| (a as f64 / 1e4, b as f64 / 1e4)).collect()
 }
 
-pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
-    let dp = p2 - p1;
-    let dl = (lon2 - lon1).to_radians();
-    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    2.0 * 6_371_000.0 * a.sqrt().min(1.0).asin()
+/// The geodesic distance on WGS-84, metres.
+pub fn geodesic_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    crate::capable::distance_m(lat1, lon1, lat2, lon2)
 }
 
 /// The role a source names for this node: asset nodes hold what assets do; operators and gateways what operators do.
@@ -500,7 +497,7 @@ pub fn along(path: &[Point4], spacing_m: f64, max: usize) -> Vec<(Point4, f64)> 
             continue;
         }
         let a = &path[k - 1];
-        let len = haversine_m(a.lat_deg, a.lon_deg, p.lat_deg, p.lon_deg);
+        let len = geodesic_m(a.lat_deg, a.lon_deg, p.lat_deg, p.lon_deg);
         let n = if spacing_m > 0.0 { (len / spacing_m).ceil().max(1.0) as usize } else { 1 };
         for i in 1..=n {
             let f = i as f64 / n as f64;
@@ -784,11 +781,12 @@ mod tests {
         let a = Point4 { lat_deg: 31.0, lon_deg: -8.0, alt_m: 100.0, time_ms: 0 };
         let b = Point4 { lat_deg: 31.0, lon_deg: -7.9, alt_m: 300.0, time_ms: 1_000_000 };
         let pts = along(&[a, b], 1_000.0, 999);
-        // 0.1° of longitude at 31° N is 9.53 km: ten legs of 953 m.
+        // 0.1° of longitude at 31° N is 9.55 km on WGS-84: ten legs of 955 m, the middle point halfway.
         assert_eq!(pts.len(), 11);
         let (mid, d) = pts[5];
         assert!((mid.alt_m - 200.0).abs() < 1e-9 && mid.time_ms == 500_000);
-        assert!((d - 4_765.0).abs() < 10.0, "{d}");
+        let half = geodesic_m(a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg) / 2.0;
+        assert!((half - 4_775.0).abs() < 5.0 && (d - half).abs() < 1.0, "{d} {half}");
         assert_eq!(along(&[a, b], 0.0, 999).len(), 2, "the points only");
         assert_eq!(along(&[a, b], 1.0, 50).len(), 50, "capped");
     }

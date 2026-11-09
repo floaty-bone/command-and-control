@@ -136,12 +136,14 @@ pub fn auto_preset<'a>(
         .get("threat_buffer")
         .copied()
         .unwrap_or(2000.0);
-    // Sampled every ~200 m along the line, at most 2,000 samples.
-    let length = crate::capable::distance_m(from.0, from.1, to.0, to.1);
+    // Sampled every ~200 m along the geodesic, at most 2,000 samples.
+    use c2_route::geo::{destination, leg, LatLon as Ll};
+    let start = Ll::new(from.0, from.1);
+    let (length, course) = leg(start, Ll::new(to.0, to.1));
     let n = ((length / 200.0).ceil() as usize).clamp(1, 2000);
     let along = |i: usize| {
-        let f = i as f64 / n as f64;
-        (from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f)
+        let p = destination(start, course, length * i as f64 / n as f64);
+        (p.lat, p.lon)
     };
     for d in dangers {
         let hit = match d {

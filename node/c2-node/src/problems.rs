@@ -495,7 +495,8 @@ mod tests {
         let p = of(&a, 100_500).problems;
         assert_eq!(
             (p[0].what.as_str(), p[0].detail.as_str()),
-            ("Endurance", "Home 5.6 km, reach 5.0 km")
+            // 0.05° of latitude at the equator: 5,529 m on WGS-84.
+            ("Endurance", "Home 5.5 km, reach 5.0 km")
         );
         assert_eq!(p[0].level(), ProblemLevel::Warning);
     }

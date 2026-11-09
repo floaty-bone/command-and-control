@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::compile::Ground;
-use crate::geo::{bearing_deg, destination, distance_m, LatLon, EARTH_R};
+use crate::geo::{bearing_deg, destination, distance_m, leg, GeodesicPath, LatLon, EARTH_R};
 
 /// Standard refraction: a radar's horizon is that of an Earth 4/3 as big.
 pub const K_FACTOR: f64 = 4.0 / 3.0;
@@ -161,13 +161,15 @@ impl Viewshed {
         // The steepest slope yet from the antenna to the ground, on the 4/3 sphere.
         let mut best = f64::NEG_INFINITY;
         let mut crest = u32::MAX;
+        // The ray is a geodesic, solved once and sampled along (GEODESY_PLAN step 4).
+        let path = GeodesicPath::new(self.at, az);
         for k in 0..self.n {
             let x = (k + 1) as f64 * self.step;
             if best.is_finite() {
                 r.mask[k] = (h0 + best * x + drop_m(x)) as f32;
                 r.crest[k] = crest;
             }
-            if let Some(g) = self.ground.ground_msl(destination(self.at, az, x)) {
+            if let Some(g) = self.ground.ground_msl(path.at(x)) {
                 r.ground[k] = g as f32;
                 let slope = (g - drop_m(x) - h0) / x;
                 if slope > best {
@@ -183,7 +185,8 @@ impl Viewshed {
     /// reach, or where its antenna's ground isn't held.
     pub fn mask_msl(&self, p: LatLon) -> Option<f64> {
         self.antenna_msl?;
-        let x = distance_m(self.at, p);
+        // Distance and azimuth from the antenna in one geodesic solution.
+        let (x, az) = leg(self.at, p);
         if x > self.range_m {
             return None;
         }
@@ -191,7 +194,7 @@ impl Viewshed {
         if fk < 0.0 {
             return Some(f64::NEG_INFINITY);
         }
-        let fi = bearing_deg(self.at, p) / 360.0 * self.rays as f64;
+        let fi = az / 360.0 * self.rays as f64;
         let (i0, k0) = (fi.floor() as usize, fk.floor() as usize);
         let mut low = f64::INFINITY;
         for i in [i0, i0 + 1] {
