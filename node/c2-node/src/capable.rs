@@ -74,11 +74,9 @@ fn target_position(t: Target) -> Option<(f64, f64)> {
     }
 }
 
-/// Metres between two points, on the flat-earth approximation the map uses.
+/// Metres between two points along the great circle, as the map and the planner have it.
 pub fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let north = (lat2 - lat1) * 111_320.0;
-    let east = (lon2 - lon1) * 111_320.0 * ((lat1 + lat2) / 2.0).to_radians().cos();
-    north.hypot(east)
+    c2_route::geo::distance_m(c2_route::geo::LatLon::new(lat1, lon1), c2_route::geo::LatLon::new(lat2, lon2))
 }
 
 /// Why this asset can't take this order, or `None` if it can. Out of contact and busy aren't
