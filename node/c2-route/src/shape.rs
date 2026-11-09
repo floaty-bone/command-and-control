@@ -1,7 +1,69 @@
 //! Outlines in the planner's frame (`geo::Sd`): a zone's polygon or circle, a hazard's area, a threat's ring, a
 //! report at a point. What the mesh refines round and what the compiled volumes test against.
+//!
+//! The frame's sheet is not the ground: along-track metres shrink by the cosine of the cross-track angle, and its
+//! metres are the mean sphere's, not WGS-84's (−0.56% north–south at the equator). A volume is measured through its
+//! own `Metric` (GEODESY_PLAN step 6): the sheet near its centre mapped to true east and north metres there, so a
+//! zone's distance is right to second order across it, however far off the line it lies.
 
-use crate::geo::Sd;
+use crate::geo::{Frame, LatLon, Sd, WGS84_A, WGS84_F};
+
+/// The sheet near a point, mapped to true metres on WGS-84: east and north of it, by the derivative of the frame
+/// there (central differences over a kilometre, so right to (1 km / R)²).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metric {
+    c: Sd,
+    /// Row-major: (east, north) = m · (Δs, Δd).
+    m: [f64; 4],
+}
+
+impl Metric {
+    /// The sheet as it is: for tests and shapes with no frame.
+    pub const FLAT: Metric = Metric { c: Sd { s: 0.0, d: 0.0 }, m: [1.0, 0.0, 0.0, 1.0] };
+
+    pub fn at(frame: &Frame, c: Sd) -> Metric {
+        const H: f64 = 1000.0;
+        let o = frame.to_latlon(c);
+        let e2 = WGS84_F * (2.0 - WGS84_F);
+        let phi = o.lat.to_radians();
+        let w = (1.0 - e2 * phi.sin().powi(2)).sqrt();
+        let (mr, nr) = (WGS84_A * (1.0 - e2) / (w * w * w), WGS84_A / w);
+        let en = |p: LatLon| {
+            let dl = (p.lon - o.lon + 540.0).rem_euclid(360.0) - 180.0;
+            (dl.to_radians() * nr * phi.cos(), (p.lat - o.lat).to_radians() * mr)
+        };
+        let diff = |ds: f64, dd: f64| {
+            let (a, b) = (en(frame.to_latlon(Sd::new(c.s + ds, c.d + dd))), en(frame.to_latlon(Sd::new(c.s - ds, c.d - dd))));
+            ((a.0 - b.0) / (2.0 * H), (a.1 - b.1) / (2.0 * H))
+        };
+        let (es, ns) = diff(H, 0.0);
+        let (ed, nd) = diff(0.0, H);
+        Metric { c, m: [es, ed, ns, nd] }
+    }
+
+    /// A point of the sheet in true metres east and north of the centre (as an `Sd`, east in `s`).
+    pub fn apply(&self, p: Sd) -> Sd {
+        let (x, y) = (p.s - self.c.s, p.d - self.c.d);
+        Sd::new(self.m[0] * x + self.m[1] * y, self.m[2] * x + self.m[3] * y)
+    }
+
+    /// The least a sheet metre is on the ground here: a distance in the sheet is at least the true one divided by it.
+    pub fn min_scale(&self) -> f64 {
+        let [a, b, c, d] = self.m;
+        let t = a * a + b * b + c * c + d * d;
+        let det = (a * d - b * c).abs();
+        ((t - (t * t - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt()
+    }
+
+    /// The shape in true metres round the centre: a circle stays a circle of its radius, a polygon's corners move.
+    pub fn shape(&self, s: &Shape) -> Shape {
+        match s {
+            Shape::Polygon(ring) => Shape::Polygon(ring.iter().map(|&p| self.apply(p)).collect()),
+            Shape::Circle { c, r } => Shape::Circle { c: self.apply(*c), r: *r },
+            Shape::Point(c) => Shape::Point(self.apply(*c)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {

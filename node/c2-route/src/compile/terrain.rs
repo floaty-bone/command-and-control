@@ -3,7 +3,7 @@
 //! errs high), plus `terrain_clearance`, or the ground plus `floor` where that is higher.
 
 use crate::geo::{Frame, Sd};
-use crate::shape::Bbox;
+use crate::shape::{Bbox, Metric};
 
 use super::Ground;
 
@@ -105,12 +105,25 @@ impl Raster {
             }
             highest[y * nx..(y + 1) * nx].copy_from_slice(&best);
         }
-        let r = (radius / cell).ceil() as usize;
+        // The radius in cells, as far as it reaches on the ground (GEODESY_PLAN step 6): a sheet metre is less than a
+        // true one off the line (the cross-track cosine) and where the sphere's metres are longer than WGS-84's, so
+        // each row's along-track radius is taken at the least scale along it (its start, middle and end), and the
+        // columns' at the least of all. The square only grows: the floor errs high.
+        let scale_at = |d: f64| {
+            [area.s0, (area.s0 + area.s1) / 2.0, area.s1]
+                .iter()
+                .map(|&s| Metric::at(frame, Sd::new(s, d)).min_scale())
+                .fold(f64::INFINITY, f64::min)
+                .max(1e-3)
+        };
+        let row_scale: Vec<f64> = (0..ny).map(|y| scale_at(area.d0 + (y as f64 + 0.5) * cell)).collect();
+        let cells = |k: f64| (radius / (cell * k)).ceil() as usize;
         let mut dilated = highest.clone();
         let mut scratch = Vec::new();
         for y in 0..ny {
-            max_filter(&mut dilated[y * nx..(y + 1) * nx], r, &mut scratch);
+            max_filter(&mut dilated[y * nx..(y + 1) * nx], cells(row_scale[y]), &mut scratch);
         }
+        let r = cells(row_scale.iter().copied().fold(f64::INFINITY, f64::min));
         let mut col = vec![0f32; ny];
         for x in 0..nx {
             for y in 0..ny {

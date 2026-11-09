@@ -27,7 +27,7 @@ use std::sync::Arc;
 use crate::geo::{Frame, LatLon, Sd};
 use crate::mask::{Masks, SharedGround, Viewshed, DEFAULT_ANTENNA_M, MOVE_M};
 use crate::settings::{Effective, Value};
-use crate::shape::{segment_dist, Bbox, Shape};
+use crate::shape::{segment_dist, Bbox, Metric, Shape};
 
 /// A keep-out's buffer above and below is its `zone_buffer`, up to this: airspace is stacked closer vertically
 /// than across (about 500 ft).
@@ -451,6 +451,13 @@ struct Vol {
     reach: f64,
     /// A line-of-sight threat's viewshed.
     mask: Option<Arc<Viewshed>>,
+    /// The sheet near its centre in true metres (GEODESY_PLAN step 6), and its shape in them: where a point sits
+    /// against it is measured there. `shape` stays in the sheet for the mesh, the index and the prefilters.
+    metric: Metric,
+    local: Shape,
+    /// `reach` as far as it can be in the sheet: the true reach over the metric's least scale, so a prefilter in the
+    /// sheet never leaves out what the true distance would keep.
+    sheet_reach: f64,
 }
 
 impl Vol {
@@ -463,13 +470,19 @@ impl Vol {
         self.windows.is_empty() || self.windows.iter().any(|&(a, b)| (a == 0 || t >= a) && (b == 0 || t < b))
     }
 
-    /// Where the point sits against the outline at time `t`: the point moved back by the outline's motion.
+    /// Where the point sits against the outline at time `t`, in true metres: the point moved back by the outline's
+    /// motion.
     fn dist(&self, p: Sd, t: i64) -> f64 {
         if self.vel == Sd::default() {
-            return self.shape.signed_dist(p);
+            return self.signed(p);
         }
         let dt = (t - self.t0) as f64;
-        self.shape.signed_dist(Sd::new(p.s - self.vel.s * dt, p.d - self.vel.d * dt))
+        self.signed(Sd::new(p.s - self.vel.s * dt, p.d - self.vel.d * dt))
+    }
+
+    /// Where a point of the sheet sits against the outline as it stands, in true metres on the ground.
+    fn signed(&self, p: Sd) -> f64 {
+        self.local.signed_dist(self.metric.apply(p))
     }
 
     /// The volume's floor and ceiling at a point, m MSL, grown by `margin` (shrunk if negative). A height above the
@@ -697,6 +710,9 @@ impl Constraints {
                 top: z.ceiling,
                 reach,
                 mask: None,
+                metric: Metric::FLAT,
+                local: Shape::Point(Sd::default()),
+                sheet_reach: 0.0,
             });
         }
         for h in inputs.hazards {
@@ -749,6 +765,9 @@ impl Constraints {
                 top,
                 reach,
                 mask: None,
+                metric: Metric::FLAT,
+                local: Shape::Point(Sd::default()),
+                sheet_reach: 0.0,
             });
         }
         for t in inputs.threats {
@@ -784,7 +803,21 @@ impl Constraints {
                 top: (t.ceiling_m > 0.0).then_some(Alt { m: t.ceiling_m, agl: t.ceiling_agl }),
                 reach: radius.max(detect) + grown,
                 mask,
+                metric: Metric::FLAT,
+                local: Shape::Point(Sd::default()),
+                sheet_reach: 0.0,
             });
+        }
+        // Each volume's own metric, its shape in true metres, and how far it can reach in the sheet. A circle's sheet
+        // radius grows the same way, so its box and the mesh's refinement hold the ellipse it is on the sheet.
+        for v in &mut vols {
+            v.metric = Metric::at(&frame, v.shape.centre());
+            v.local = v.metric.shape(&v.shape);
+            let k = 1.002 / v.metric.min_scale().max(1e-3);
+            v.sheet_reach = v.reach * k + 1.0;
+            if let Shape::Circle { r, .. } = &mut v.shape {
+                *r *= k;
+            }
         }
         let boxes: Vec<Option<Bbox>> = vols
             .iter()
@@ -796,7 +829,7 @@ impl Constraints {
                 Some(
                     v.shape
                         .bbox()
-                        .grow(v.reach + 1.0)
+                        .grow(v.sheet_reach)
                         .swept(moved(window.from_ms))
                         .swept(moved(window.from_ms + span)),
                 )
@@ -1184,7 +1217,7 @@ impl Constraints {
             return b.grow(1.0).meets_segment(p0, p1);
         }
         // The box holds every point within its reach: a join clear of it is clear, without the outline's walk.
-        b.grow(1.0).meets_segment(p0, p1) && v.shape.segment_dist_below(p0, p1) <= v.reach + 1.0
+        b.grow(1.0).meets_segment(p0, p1) && v.shape.segment_dist_below(p0, p1) <= v.sheet_reach
     }
 
     /// A join's check worked out once, for `leg_profile` and `leg_near` to read with the same answer as `leg`.
@@ -1204,7 +1237,7 @@ impl Constraints {
         };
         let fixed = |k: u32, p: Sd| {
             let v = &self.vols[k as usize];
-            if v.vel == Sd::default() { v.shape.signed_dist(p) } else { f64::NAN }
+            if v.vel == Sd::default() { v.signed(p) } else { f64::NAN }
         };
         let masked = pr.vols.iter().any(|&k| self.vols[k as usize].mask.is_some());
         for i in 0..=n {
@@ -1292,7 +1325,7 @@ impl Constraints {
             if self.index.contains(p) {
                 for &k in &vols {
                     let v = &self.vols[k as usize];
-                    let d = v.shape.signed_dist(p);
+                    let d = v.signed(p);
                     match v.rule {
                         Rule::KeepOut if d < self.params.zone_buffer => {
                             out.closed = Some(Block { what: What::KeepOut, vol: Some(k) });
@@ -1381,13 +1414,13 @@ impl Constraints {
                 && timeless(v)
                 && v.base.is_none()
                 && v.top.is_none()
-                && v.shape.signed_dist(p) < self.params.zone_buffer
+                && v.signed(p) < self.params.zone_buffer
         });
         if let Some(k) = keep_out {
             return Some(Block { what: What::KeepOut, vol: Some(k) });
         }
         let ins = || self.keep_ins.iter().map(|&k| &self.vols[k as usize]);
-        (ins().any(timeless) && !ins().any(|v| -v.shape.signed_dist(p) >= self.params.zone_buffer))
+        (ins().any(timeless) && !ins().any(|v| -v.signed(p) >= self.params.zone_buffer))
             .then_some(Block { what: What::OutsideKeepIn, vol: None })
     }
 

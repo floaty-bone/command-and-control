@@ -655,3 +655,88 @@ fn a_join_profile_checks_as_the_full_check_would() {
     assert!(c.profile(at(20.0, 5.0), at(40.0, 5.0)).vols.contains(&0));
     assert!(c.profile(at(65.0, -20.0), at(65.0, -10.0)).vols.contains(&1));
 }
+
+/// Zones measured on the Earth, not the sheet (GEODESY_PLAN step 6): circles on a 5,000 km line, on it and 250 and
+/// 1,000 km off it, read by the compile against Karney's geodesic distance from points round each, from 3 to 80 km
+/// past the edge. The sheet alone is off by the cross-track cosine and the sphere's metres (1.2% and more at 1,000 km).
+#[test]
+fn a_zone_far_off_the_line_is_measured_on_the_ground() {
+    use crate::geo::{distance_m, Sd};
+    let a = LatLon::new(31.5, -7.9);
+    let b = destination(a, 300.0, 5_000.0 * KM);
+    let f = Frame::new(a, b);
+    let r = 30.0 * KM;
+    let mut worst_new = 0.0f64;
+    let mut worst_sheet = 0.0f64;
+    let (mut metres_new, mut metres_sheet) = (0.0f64, 0.0f64);
+    let mut by_gap = [0.0f64; 3];
+    for off in [0.0, 250.0, 1000.0] {
+        let centre = f.to_latlon(Sd::new(2_500.0 * KM, off * KM));
+        let zones = [Zone {
+            id: "far".into(),
+            name: "FAR".into(),
+            kind: ZoneKind::KeepOut,
+            outline: Outline::Circle { c: centre, r },
+            floor: None,
+            ceiling: None,
+            windows: Vec::new(),
+            hostile: false,
+        }];
+        let c = Constraints::compile(f.clone(), 2_400.0 * KM, params(0, &[]), window(), Inputs { zones: &zones, ..Default::default() });
+        let v = &c.vols[0];
+        for course in (0..360).step_by(20) {
+            for (g, past) in [3.0, 20.0, 80.0].into_iter().enumerate() {
+                let p = destination(centre, course as f64, r + past * KM);
+                let truth = distance_m(centre, p) - r;
+                let sd = f.to_sd(p);
+                let (e_new, e_sheet) = ((v.dist(sd, T0) - truth).abs(), (Shape::Circle { c: f.to_sd(centre), r }.signed_dist(sd) - truth).abs());
+                worst_new = worst_new.max(e_new / truth);
+                worst_sheet = worst_sheet.max(e_sheet / truth);
+                metres_new = metres_new.max(e_new);
+                by_gap[g] = by_gap[g].max(e_new);
+                metres_sheet = metres_sheet.max(e_sheet);
+            }
+        }
+    }
+    assert!(worst_sheet > 0.01, "the sheet alone should be off by over 1%: {worst_sheet}");
+    // Near the edge, where the buffers and soft bands are read, a few metres.
+    assert!(by_gap[0] < 10.0, "3 km past the edge: {} m", by_gap[0]);
+    println!("by the gap: 3 km {:.1} m, 20 km {:.1} m, 80 km {:.1} m", by_gap[0], by_gap[1], by_gap[2]);
+    assert!(worst_new < 0.002, "on the ground: {:.4}% at worst (the sheet: {:.2}%)", worst_new * 100.0, worst_sheet * 100.0);
+    println!("zone distances: {:.4}% of the gap, {metres_new:.1} m at worst; the sheet alone {:.2}%, {metres_sheet:.0} m", worst_new * 100.0, worst_sheet * 100.0);
+}
+
+/// The clearance radius on the ground, not the sheet (GEODESY_PLAN step 6): a lone peak 1,000 km off a 5,000 km
+/// line raises the floor everywhere within `terrain_clearance_radius` of it by Karney's distance, and not much past.
+/// The sheet's shortfall there is 1.2% of the radius, under a cell at these radii: the raster before this usually
+/// covered it by where a peak fell in its cell; now the radius is taken at the true scale, so it always does.
+#[test]
+fn the_clearance_radius_is_measured_on_the_ground_far_off_the_line() {
+    use crate::geo::{distance_m, Sd};
+    struct Peak(LatLon);
+    impl Ground for Peak {
+        fn ground_msl(&self, p: LatLon) -> Option<f64> {
+            Some(if distance_m(self.0, p) < 60.0 { 2000.0 } else { 0.0 })
+        }
+    }
+    let a = LatLon::new(31.5, -7.9);
+    let f = Frame::new(a, destination(a, 300.0, 5_000.0 * KM));
+    let at = Sd::new(2_500.0 * KM, 1_000.0 * KM);
+    let peak = f.to_latlon(at);
+    let area = Bbox { s0: at.s - 5.0 * KM, d0: at.d - 5.0 * KM, s1: at.s + 5.0 * KM, d1: at.d + 5.0 * KM };
+    // Exactly twelve cells: no rounding up to hide a sheet radius short of the true one.
+    let (radius, clearance) = (12.0 * terrain::TERRAIN_CELL_M, 150.0);
+    let r = terrain::Raster::build(&f, area, &Peak(peak), 300.0, clearance, radius, terrain::TERRAIN_CELL_M);
+    let raised = |p: LatLon| r.floor(f.to_sd(p)).is_some_and(|fl| fl >= 2000.0 + clearance - 1.0);
+    for course in (0..360).step_by(10) {
+        // Inside the radius on the ground, every way: raised.
+        let inside = destination(peak, course as f64, radius - 1.0);
+        assert!(raised(inside), "{course}°: {} m from the peak, not raised", distance_m(peak, inside));
+        // Four cells past it, along the axes: not (a corner of the square reaches √2 out, and a cell's quantisation
+        // and the rounding up at the true scale add up to three cells).
+        if course % 90 == 0 {
+            let out = destination(peak, course as f64, radius + 4.0 * r.cell);
+            assert!(!raised(out), "{course}°: {} m out, raised", distance_m(peak, out));
+        }
+    }
+}

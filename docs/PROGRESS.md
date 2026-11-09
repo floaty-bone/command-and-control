@@ -608,6 +608,17 @@ tests now need `cargo test -j 4` on this PC: unbounded, linking them all at once
 tick is right at the poles and across 180°; drawn legs along the geodesic (`alongGeodesic`). `npm run check:geo`:
 GeographicLib's solution, the node's figures, and an asset steered tick by tick across the antimeridian, over the
 north pole and across the Atlantic, arriving along the geodesic (the Atlantic to 0.01% of its length).
+**Step 6, shapes measured on the Earth, is done.** The frame's sheet is not the ground: along-track metres shrink by
+the cross-track cosine, and its metres are the mean sphere's (−0.56% north–south at the equator). Each volume now
+carries its `shape::Metric`, the sheet near its centre mapped to true east and north metres on WGS-84 (central
+differences over a kilometre), and is measured through it (`Vol::signed`: the compile's `at`, the joins' profiles,
+`always_along`, `closed_always`); its shape stays in the sheet for the mesh, the index and the prefilters, whose reach
+is divided by the metric's least scale so they never leave out what the true distance keeps. Circles 1,000 km off a
+5,000 km line, against Karney: 4.8 m at 3 km past the edge, 54 m at 80 km (the sheet alone: 1,075 m, 10.6% of the
+gap). The terrain clearance's square takes each row's radius at the least true scale along it, so the radius always
+reaches on the ground: the sheet's shortfall had been under a cell (1.2% of a 1–2 km radius), covered before by where
+a peak fell in its cell, now by construction (tested in every direction, overshoot under four cells). Bench: costs
+within 0.23% of step 4's, 31.7 s → 30.2 s. `c2-route` 118, `c2-node` 215 + 82, `sim:route` 8 of 8.
 
 ---
 
