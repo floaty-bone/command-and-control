@@ -97,6 +97,13 @@ class Parser {
     }
     return s;
   }
+  // A one-byte enum whose values run from lo to hi.
+  template <typename E>
+  E one_of(std::uint8_t lo, std::uint8_t hi) {
+    const std::uint8_t v = u8();
+    if (v < lo || v > hi) bad_ = true;
+    return static_cast<E>(v);
+  }
   void reject() { bad_ = true; }
   bool bad() const { return bad_; }
 
@@ -116,6 +123,13 @@ constexpr std::optional<std::size_t> body_size(std::uint8_t type) {
     case Type::Health: return 16;
     case Type::ControllerReport: return 29;
     case Type::Identity: return 32;
+    case Type::GuardBegin: return 22;
+    case Type::GuardLeg: return 26;
+    case Type::GuardFence: return 37;
+    case Type::GuardVertices: return 46;
+    case Type::GuardSite: return 30;
+    case Type::GuardEnd: return 4;
+    case Type::GuardStatus: return 13;
   }
   return std::nullopt;
 }
@@ -176,6 +190,78 @@ struct BodyWriter {
     w.name(m.board);
     return Type::Identity;
   }
+  Type operator()(const GuardBegin& m) const {
+    w.u32(m.id);
+    w.u32(m.unix_s);
+    w.u32(m.node_ms);
+    w.u8(m.legs);
+    w.u8(m.lost_legs);
+    w.u8(m.fences);
+    w.u8(m.vertices);
+    w.u8(m.sites);
+    w.u8(static_cast<std::uint8_t>(m.lost_kind));
+    w.f32(m.reserve_pct);
+    return Type::GuardBegin;
+  }
+  Type operator()(const GuardLeg& m) const {
+    w.u32(m.id);
+    w.u8(static_cast<std::uint8_t>(m.route));
+    w.u8(m.index);
+    w.vec3(m.end);
+    w.f32(m.airspeed);
+    w.f32(m.min_safe);
+    return Type::GuardLeg;
+  }
+  Type operator()(const GuardFence& m) const {
+    w.u32(m.id);
+    w.u8(m.index);
+    w.u8(static_cast<std::uint8_t>(m.kind));
+    w.u8(m.flags);
+    w.u8(m.first);
+    w.u8(m.vertices);
+    w.f32(m.floor);
+    w.f32(m.ceiling);
+    w.u32(m.start);
+    w.u32(m.end);
+    w.f32(m.center_e);
+    w.f32(m.center_n);
+    w.f32(m.radius);
+    return Type::GuardFence;
+  }
+  Type operator()(const GuardVertices& m) const {
+    w.u32(m.id);
+    w.u8(m.first);
+    w.u8(m.count);
+    for (const auto& p : m.points) {
+      w.f32(p[0]);
+      w.f32(p[1]);
+    }
+    return Type::GuardVertices;
+  }
+  Type operator()(const GuardSite& m) const {
+    w.u32(m.id);
+    w.u8(m.index);
+    w.u8(static_cast<std::uint8_t>(m.kind));
+    w.vec3(m.position);
+    w.f32(m.fuel_pct);
+    w.f32(m.distance_m);
+    w.f32(m.pct_per_km);
+    return Type::GuardSite;
+  }
+  Type operator()(const GuardEnd& m) const {
+    w.u32(m.id);
+    return Type::GuardEnd;
+  }
+  Type operator()(const GuardStatus& m) const {
+    w.u32(m.held);
+    w.u8(m.legs);
+    w.u8(m.lost_legs);
+    w.u8(m.fences);
+    w.u8(m.sites);
+    w.u32(m.refused);
+    w.u8(static_cast<std::uint8_t>(m.why));
+    return Type::GuardStatus;
+  }
 };
 
 Message parse_body(Type type, Parser& p) {
@@ -233,6 +319,84 @@ Message parse_body(Type type, Parser& p) {
       return m;
     }
     case Type::Identity: return Identity{p.name(), p.name()};
+    case Type::GuardBegin: {
+      GuardBegin m{};
+      m.id = p.u32();
+      m.unix_s = p.u32();
+      m.node_ms = p.u32();
+      m.legs = p.u8();
+      m.lost_legs = p.u8();
+      m.fences = p.u8();
+      m.vertices = p.u8();
+      m.sites = p.u8();
+      m.lost_kind = p.one_of<LostKind>(0, 2);
+      m.reserve_pct = p.f32();
+      if (m.id == 0) p.reject();
+      return m;
+    }
+    case Type::GuardLeg: {
+      GuardLeg m{};
+      m.id = p.u32();
+      m.route = p.one_of<LegRoute>(0, 1);
+      m.index = p.u8();
+      m.end = p.vec3();
+      m.airspeed = p.f32();
+      m.min_safe = p.f32();
+      return m;
+    }
+    case Type::GuardFence: {
+      GuardFence m{};
+      m.id = p.u32();
+      m.index = p.u8();
+      m.kind = p.one_of<FenceKind>(1, 2);
+      m.flags = p.u8();
+      m.first = p.u8();
+      m.vertices = p.u8();
+      m.floor = p.f32();
+      m.ceiling = p.f32();
+      m.start = p.u32();
+      m.end = p.u32();
+      m.center_e = p.f32();
+      m.center_n = p.f32();
+      m.radius = p.f32();
+      if (m.flags > (fence::kFloor | fence::kCeiling | fence::kWindow)) p.reject();
+      return m;
+    }
+    case Type::GuardVertices: {
+      GuardVertices m{};
+      m.id = p.u32();
+      m.first = p.u8();
+      m.count = p.u8();
+      for (auto& v : m.points) {
+        v[0] = p.f32();
+        v[1] = p.f32();
+      }
+      if (m.count == 0 || m.count > guard::kVerticesPerFrame) p.reject();
+      return m;
+    }
+    case Type::GuardSite: {
+      GuardSite m{};
+      m.id = p.u32();
+      m.index = p.u8();
+      m.kind = p.one_of<SiteKind>(0, 2);
+      m.position = p.vec3();
+      m.fuel_pct = p.f32();
+      m.distance_m = p.f32();
+      m.pct_per_km = p.f32();
+      return m;
+    }
+    case Type::GuardEnd: return GuardEnd{p.u32()};
+    case Type::GuardStatus: {
+      GuardStatus m{};
+      m.held = p.u32();
+      m.legs = p.u8();
+      m.lost_legs = p.u8();
+      m.fences = p.u8();
+      m.sites = p.u8();
+      m.refused = p.u32();
+      m.why = p.one_of<GuardWhy>(0, 3);
+      return m;
+    }
   }
   return Resume{};  // Unreachable: the type was checked against body_size.
 }

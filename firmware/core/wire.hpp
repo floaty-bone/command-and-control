@@ -1,4 +1,4 @@
-// The link between the node and the MCU: a dozen fixed messages, framed with COBS and a CRC-32.
+// The link between the node and the MCU: fifteen fixed messages, framed with COBS and a CRC-32.
 // docs/reference/MCU_CONTRACT.md is the specification; node/c2-node/src/mcu/wire.rs is the other side.
 #pragma once
 
@@ -12,7 +12,7 @@
 namespace c2::wire {
 
 inline constexpr std::uint8_t kVersion = 1;
-// Header (8) + the largest body (State, 40) + CRC (4), COBS-encoded, plus the delimiter, fits with room to spare.
+// Header (8) + the largest body (GuardVertices, 46) + CRC (4), COBS-encoded, plus the delimiter: 60.
 inline constexpr std::size_t kMaxFrame = 64;
 
 enum class Type : std::uint8_t {
@@ -20,10 +20,17 @@ enum class Type : std::uint8_t {
   Setpoint = 0x02,
   ArmContingency = 0x03,
   Resume = 0x04,
+  GuardBegin = 0x05,
+  GuardLeg = 0x06,
+  GuardFence = 0x07,
+  GuardVertices = 0x08,
+  GuardSite = 0x09,
+  GuardEnd = 0x0A,
   State = 0x81,
   Health = 0x82,
   ControllerReport = 0x83,
   Identity = 0x84,
+  GuardStatus = 0x85,
 };
 
 enum class Mode : std::uint8_t { Hold = 0, Position = 1, Velocity = 2 };
@@ -55,6 +62,94 @@ struct ArmContingency {
 };
 struct Resume {
   bool operator==(const Resume&) const = default;
+};
+
+// The route and its guard data (ROUTE_PLANNING_PLAN step 7.1): one upload is a GuardBegin, its legs, fences, the
+// fences' vertices and its landing sites in any order, then a GuardEnd. The MCU takes it whole or not at all.
+namespace guard {
+// The most one upload holds; the node fits its upload to them.
+inline constexpr std::size_t kMaxLegs = 48;
+inline constexpr std::size_t kMaxLostLegs = 24;
+inline constexpr std::size_t kMaxFences = 16;
+inline constexpr std::size_t kMaxVertices = 128;
+inline constexpr std::size_t kMaxSites = 3;
+inline constexpr std::size_t kVerticesPerFrame = 5;
+}  // namespace guard
+
+enum class LegRoute : std::uint8_t { Main = 0, Lost = 1 };
+enum class FenceKind : std::uint8_t { KeepIn = 1, KeepOut = 2 };
+enum class SiteKind : std::uint8_t { Home = 0, Airfield = 1, Marked = 2 };
+// Which stored route the lost-link legs are: none, Lost link (to the best divert), or Back (home, when that is best).
+enum class LostKind : std::uint8_t { None = 0, LostLink = 1, Back = 2 };
+
+namespace fence {
+inline constexpr std::uint8_t kFloor = 1u << 0;    // floor holds; else it reaches the ground.
+inline constexpr std::uint8_t kCeiling = 1u << 1;  // ceiling holds; else it is unlimited.
+inline constexpr std::uint8_t kWindow = 1u << 2;   // In force from start to end; else always.
+}  // namespace fence
+
+struct GuardBegin {
+  std::uint32_t id;       // The upload's, new for every change; never 0.
+  std::uint32_t unix_s;   // The node's wall clock (Unix seconds) at node_ms, for the fences' windows.
+  std::uint32_t node_ms;  // The node's monotonic clock, as in its heartbeat.
+  std::uint8_t legs;      // The route's points, its start first.
+  std::uint8_t lost_legs;  // The lost-link route's points, from the route's end.
+  std::uint8_t fences;
+  std::uint8_t vertices;  // Over every fence.
+  std::uint8_t sites;
+  LostKind lost_kind;
+  float reserve_pct;  // The fuel to keep at a landing site, percent of full.
+  bool operator==(const GuardBegin&) const = default;
+};
+// A point of the route: where it goes, how high, how fast, and the lowest it may be on the way there.
+struct GuardLeg {
+  std::uint32_t id;
+  LegRoute route;
+  std::uint8_t index;
+  Vec3 end;               // Metres from home; up is the altitude to fly.
+  float airspeed;         // m/s.
+  float min_safe;         // The minimum safe altitude on the way there, metres above home.
+  bool operator==(const GuardLeg&) const = default;
+};
+// A volume to stay inside (keep-in) or out of (keep-out): a polygon of vertices[first, first + vertices), or a
+// circle when it has none; center and radius bound either.
+struct GuardFence {
+  std::uint32_t id;
+  std::uint8_t index;
+  FenceKind kind;
+  std::uint8_t flags;  // fence:: bits.
+  std::uint8_t first;
+  std::uint8_t vertices;
+  float floor;    // Metres above home.
+  float ceiling;  // Metres above home.
+  std::uint32_t start;  // Unix seconds.
+  std::uint32_t end;
+  float center_e, center_n, radius;
+  bool operator==(const GuardFence&) const = default;
+};
+// Up to five of the fences' vertices (east, north), from first; the rest zero.
+struct GuardVertices {
+  std::uint32_t id;
+  std::uint8_t first;
+  std::uint8_t count;  // 1 to 5.
+  std::array<std::array<float, 2>, guard::kVerticesPerFrame> points;
+  bool operator==(const GuardVertices&) const = default;
+};
+// A landing site, best first. From where the vehicle was at the upload it needs fuel_pct to get there at its mass
+// then, through the wind; elsewhere, fuel_pct + pct_per_km x (its distance in km - distance_m / 1000).
+struct GuardSite {
+  std::uint32_t id;
+  std::uint8_t index;
+  SiteKind kind;
+  Vec3 position;  // Metres from home, on its ground.
+  float fuel_pct;
+  float distance_m;
+  float pct_per_km;
+  bool operator==(const GuardSite&) const = default;
+};
+struct GuardEnd {
+  std::uint32_t id;
+  bool operator==(const GuardEnd&) const = default;
 };
 
 // MCU to node.
@@ -123,7 +218,28 @@ struct Identity {
   bool operator==(const Identity&) const = default;
 };
 
-using Message = std::variant<Heartbeat, Setpoint, ArmContingency, Resume, State, Health, ControllerReport, Identity>;
+// Why an upload was refused.
+enum class GuardWhy : std::uint8_t {
+  None = 0,
+  Incomplete = 1,    // A leg, fence, vertex or site missing at its end.
+  TooLarge = 2,      // More than guard:: allows.
+  Inconsistent = 3,  // An index past its count, or a fence's vertices outside them or fewer than three.
+};
+
+// The guard data the MCU holds, at 1 Hz with Health and as soon as an upload ends.
+struct GuardStatus {
+  std::uint32_t held;  // The upload guarded, 0 for none.
+  std::uint8_t legs;
+  std::uint8_t lost_legs;
+  std::uint8_t fences;
+  std::uint8_t sites;
+  std::uint32_t refused;  // The last upload refused, 0 for none.
+  GuardWhy why;
+  bool operator==(const GuardStatus&) const = default;
+};
+
+using Message = std::variant<Heartbeat, Setpoint, ArmContingency, Resume, State, Health, ControllerReport, Identity,
+                             GuardBegin, GuardLeg, GuardFence, GuardVertices, GuardSite, GuardEnd, GuardStatus>;
 
 struct Frame {
   std::uint16_t session;  // The sender's, new each time it starts.

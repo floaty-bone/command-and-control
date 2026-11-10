@@ -241,6 +241,80 @@ void the_links_own_rules() {
   CHECK(b.health().solve_us_max == 50);
 }
 
+// One upload, frame by frame, as the node sends it: two legs, one lost-link leg, a square keep-out, a site.
+std::vector<Message> upload(std::uint32_t id) {
+  return {
+      GuardBegin{id, 1794268800u, 2000, 2, 1, 1, 4, 1, LostKind::LostLink, 5.0f},
+      GuardLeg{id, LegRoute::Main, 0, {0.0f, 0.0f, 30.0f}, 15.0f, 20.0f},
+      GuardLeg{id, LegRoute::Main, 1, {1200.0f, 0.0f, 120.0f}, 15.0f, 80.0f},
+      GuardLeg{id, LegRoute::Lost, 0, {1200.0f, 900.0f, 120.0f}, 15.0f, 90.0f},
+      GuardFence{id, 0, FenceKind::KeepOut, fence::kFloor, 0, 4, 100.0f, 0.0f, 0, 0, 500.0f, 250.0f, 300.0f},
+      GuardVertices{id, 0, 4, {{{300.0f, 100.0f}, {700.0f, 100.0f}, {700.0f, 400.0f}, {300.0f, 400.0f}, {}}}},
+      GuardSite{id, 0, SiteKind::Home, {0.0f, 0.0f, 0.0f}, 12.0f, 1500.0f, 4.0f},
+      GuardEnd{id},
+  };
+}
+
+void the_guard_data_is_taken_whole_or_not_at_all() {
+  Bench b;
+  b.run(200);
+  CHECK(b.autopilot.guard().held().id == 0);
+
+  // Complete: held, and said so at once.
+  for (const auto& m : upload(7)) b.send(m);
+  const GuardData& held = b.autopilot.guard().held();
+  CHECK(held.id == 7 && held.legs == 2 && held.lost_legs == 1 && held.fences == 1 && held.sites == 1);
+  CHECK(held.leg[1].end == (Vec3{1200.0f, 0.0f, 120.0f}) && held.leg[1].min_safe == 80.0f);
+  CHECK(held.lost[0].end.n == 900.0f && held.lost_kind == LostKind::LostLink);
+  CHECK(held.vertex[2][0] == 700.0f && held.vertex[2][1] == 400.0f && held.fence[0].vertices == 4);
+  CHECK(held.site[0].pct_per_km == 4.0f && held.reserve_pct == 5.0f);
+  CHECK(b.last<GuardStatus>().value_or(GuardStatus{}) == (GuardStatus{7, 2, 1, 1, 1, 0, GuardWhy::None}));
+  b.run(100);
+  CHECK(b.state().last_seq == b.seq);  // Every guard frame accepted.
+
+  // A frame lost on the way: refused, and the one held stays.
+  auto missing = upload(8);
+  missing.erase(missing.begin() + 5);  // The vertices.
+  for (const auto& m : missing) b.send(m);
+  CHECK(b.autopilot.guard().held().id == 7);
+  CHECK(b.last<GuardStatus>().value_or(GuardStatus{}) == (GuardStatus{7, 2, 1, 1, 1, 8, GuardWhy::Incomplete}));
+
+  // More than it can hold, or parts that don't fit their counts.
+  auto big = upload(9);
+  std::get<GuardBegin>(big[0]).legs = guard::kMaxLegs + 1;
+  for (const auto& m : big) b.send(m);
+  CHECK(b.last<GuardStatus>().value_or(GuardStatus{}).why == GuardWhy::TooLarge);
+  auto odd = upload(10);
+  std::get<GuardFence>(odd[4]).vertices = 2;  // A polygon of two points.
+  for (const auto& m : odd) b.send(m);
+  CHECK(b.last<GuardStatus>().value_or(GuardStatus{}).why == GuardWhy::Inconsistent);
+  CHECK(b.autopilot.guard().held().id == 7);
+
+  // A new upload started before the last one ended replaces it; frames of the old one are ignored.
+  auto first = upload(11);
+  for (std::size_t i = 0; i < 3; ++i) b.send(first[i]);
+  for (const auto& m : upload(12)) b.send(m);
+  b.send(first.back());
+  CHECK(b.autopilot.guard().held().id == 12);
+
+  // In a contingency the upload held is kept, and it is reported once a second with Health.
+  b.heartbeat = false;
+  b.run(1000);
+  CHECK(b.autopilot.contingency() != Contingency::None && b.autopilot.guard().held().id == 12);
+  const std::size_t before = b.link.frames.size();
+  b.run(2000);
+  std::size_t statuses = 0;
+  for (std::size_t i = before; i < b.link.frames.size(); ++i) {
+    statuses += std::holds_alternative<GuardStatus>(b.link.frames[i].message);
+  }
+  CHECK(statuses == 2 && b.last<GuardStatus>().value_or(GuardStatus{}).held == 12);
+
+  // GuardStatus is the MCU's to send.
+  const std::uint16_t bad = b.autopilot.health().bad_frame;
+  b.send(GuardStatus{});
+  CHECK(b.autopilot.health().bad_frame == bad + 1);
+}
+
 }  // namespace
 
 int main() {
@@ -253,5 +327,6 @@ int main() {
   silence_before_the_node_is_heard_is_not_a_loss();
   an_expired_setpoint_holds_where_it_is();
   the_links_own_rules();
+  the_guard_data_is_taken_whole_or_not_at_all();
   return c2::test::finish("autopilot");
 }

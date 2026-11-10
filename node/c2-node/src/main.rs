@@ -332,6 +332,7 @@ async fn main() -> std::io::Result<()> {
         node.state.lock().await.mcu = Some(mcu);
         tracing::info!(%endpoint, asset, "flying through a flight controller");
         c2_node::mcu::link::spawn(node.clone(), endpoint, commands);
+        c2_node::mcu::guard::spawn(node.clone());
     }
     node::spawn_expiry(node.clone());
     node::spawn_delivery(node.clone());

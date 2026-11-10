@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use c2_node::mcu::log::ControllerLog;
 use c2_node::mcu::wire::{self, Contingency, Frame, Message, Mode, Reader, Vec3};
-use c2_node::mcu::{Home, Mcu, link};
+use c2_node::mcu::{Home, Mcu, guard, link};
 use c2_node::node::Node;
 use c2_node::pb::client_message::Body as Request;
 use c2_node::pb::{
-    Aliases, ClientRole, ContingencyAction, Entity, HealthStatus, Ontology, Position,
-    PublishEntity, ResumeMission, SendSetpoint, SetContingency, SetpointMode, Template,
+    Aliases, ClientRole, ContingencyAction, Entity, HealthStatus, Ontology, Point4, Position,
+    PublishEntity, ResumeMission, Route, RoutePoint, SendSetpoint, SetContingency, SetpointMode,
+    StoredRoute, Task, TaskStatus, Template,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -469,4 +470,112 @@ async fn nothing_but_the_heartbeat_until_the_firmware_says_what_it_is() {
         why,
         "The flight controller hasn't said which firmware it runs yet"
     );
+}
+
+/// The guard frames of the next upload heard, `GuardBegin` to `GuardEnd`.
+async fn next_upload(heard: &mut Heard, within: Duration) -> Vec<Message> {
+    let deadline = tokio::time::Instant::now() + within;
+    let mut out: Vec<Message> = Vec::new();
+    loop {
+        let m = tokio::time::timeout_at(deadline, heard.recv())
+            .await
+            .expect("an upload in time")
+            .unwrap();
+        match m {
+            Message::GuardBegin(_) => out = vec![m],
+            Message::GuardEnd { .. } if !out.is_empty() => {
+                out.push(m);
+                return out;
+            }
+            Message::Heartbeat { .. } => {}
+            _ if !out.is_empty() => out.push(m),
+            _ => {}
+        }
+    }
+}
+
+fn order(version: u64, points: &[(f64, f64)]) -> Task {
+    let at = |&(lat, lon): &(f64, f64)| RoutePoint {
+        at: Some(Point4 {
+            lat_deg: lat,
+            lon_deg: lon,
+            alt_m: 5200.0,
+            time_ms: 0,
+        }),
+        airspeed_mps: 12.0,
+        min_safe_alt_m: 5100.0,
+        ..Default::default()
+    };
+    Task {
+        task_id: "t-1".into(),
+        assignee_id: "a2".into(),
+        status: TaskStatus::Executing as i32,
+        status_version: version,
+        route: Some(Route {
+            points: points.iter().map(at).collect(),
+            stored: vec![StoredRoute {
+                kind: "back".into(),
+                points: vec![at(points.last().unwrap()), at(&(HOME.lat, HOME.lon))],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn the_route_and_its_guard_data_go_down_and_again_on_every_change() {
+    let (node, mut heard, _l) = node_flying(Contingency::None).await;
+    until(&node, |e| e.autopilot.as_ref().is_some_and(|a| a.connected)).await;
+    guard::spawn(node.clone());
+    node.state
+        .lock()
+        .await
+        .tasks
+        .mirror(order(1, &[(31.0536, -7.9018), (31.06, -7.90), (31.07, -7.89)]));
+
+    let up = next_upload(&mut heard, Duration::from_secs(5)).await;
+    let Message::GuardBegin(b) = up[0] else { panic!("{:?}", up[0]) };
+    assert_eq!((b.legs, b.lost_legs, b.fences, b.sites), (3, 2, 0, 0));
+    assert_eq!(b.lost_kind, wire::LostKind::Back);
+    assert_eq!(up.len(), 1 + 3 + 2 + 1, "begin, the legs, end: {up:?}");
+    let legs: Vec<wire::GuardLeg> = up
+        .iter()
+        .filter_map(|m| match m {
+            Message::GuardLeg(l) => Some(*l),
+            _ => None,
+        })
+        .collect();
+    assert!(legs.iter().all(|l| l.id == b.id));
+    let main: Vec<_> = legs.iter().filter(|l| l.route == wire::LegRoute::Main).collect();
+    assert!(main[0].end.e.abs() < 0.5 && main[0].end.n.abs() < 0.5, "from home: {:?}", main[0]);
+    assert!((main[2].end.n - 1822.6).abs() < 5.0, "{:?}", main[2]);
+    assert!(main.iter().all(|l| l.airspeed == 12.0));
+
+    // Not held: sent again.
+    let again = next_upload(&mut heard, Duration::from_secs(5)).await;
+    let Message::GuardBegin(b2) = again[0] else { panic!() };
+    assert_eq!(b2.legs, 3);
+
+    // Held: nothing more until the route changes.
+    node.state.lock().await.mcu.as_mut().unwrap().guard = Some(wire::GuardStatus {
+        held: b2.id,
+        legs: 3,
+        lost_legs: 2,
+        fences: 0,
+        sites: 0,
+        refused: 0,
+        why: wire::GuardWhy::None,
+    });
+    let quiet = tokio::time::timeout(Duration::from_secs(4), next_upload(&mut heard, Duration::from_secs(10))).await;
+    assert!(quiet.is_err(), "sent again though held");
+    node.state.lock().await.tasks.mirror(order(
+        2,
+        &[(31.0536, -7.9018), (31.06, -7.90), (31.07, -7.89), (31.075, -7.88)],
+    ));
+    let changed = next_upload(&mut heard, Duration::from_secs(5)).await;
+    let Message::GuardBegin(b3) = changed[0] else { panic!() };
+    assert_eq!(b3.legs, 4);
+    assert_ne!(b3.id, b2.id);
 }

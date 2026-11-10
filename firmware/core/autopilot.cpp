@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <variant>
 
 #include "pid.hpp"
 #include "vec.hpp"
@@ -101,7 +102,18 @@ bool Autopilot::accept(const wire::Message& message, std::uint32_t now_ms) {
     hold_at(last_.position);
     return true;
   }
-  bump(health_.bad_frame);  // State or Health: the MCU's own messages, never the node's.
+  const bool guard_frame = std::holds_alternative<wire::GuardBegin>(message) ||
+                           std::holds_alternative<wire::GuardLeg>(message) ||
+                           std::holds_alternative<wire::GuardFence>(message) ||
+                           std::holds_alternative<wire::GuardVertices>(message) ||
+                           std::holds_alternative<wire::GuardSite>(message) ||
+                           std::holds_alternative<wire::GuardEnd>(message);
+  if (guard_frame) {
+    // Taken in a contingency too: the node may still be heard, and what it uploads is only data until step 7.2.
+    if (const auto status = guard_.take(message)) send(*status);
+    return true;
+  }
+  bump(health_.bad_frame);  // State, Health and the rest: the MCU's own messages, never the node's.
   return false;
 }
 
@@ -167,6 +179,7 @@ Vec3 Autopilot::step(std::uint32_t now_ms, const Measured& m) {
     next_health_ms_ += kHealthPeriodMs;
     send(identity_);
     send(health_);
+    send(guard_.status());
     reported_solve_us_ = health_.solve_us_max;
     health_.solve_us_max = 0;
     set_fault(wire::fault::kLoopOverrun, false);  // It reports a deadline missed in the last second.

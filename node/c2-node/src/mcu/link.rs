@@ -103,8 +103,9 @@ async fn lost(node: &Node) {
     let was = {
         let mut st = node.state.lock().await;
         let Some(mcu) = st.mcu.as_mut() else { return };
-        // Whatever is on the other end next time has to say again which firmware it runs.
+        // Whatever is on the other end next time has to say again which firmware it runs, and what it holds.
         mcu.identity = None;
+        mcu.guard = None;
         std::mem::replace(&mut mcu.connected, false)
     };
     if was {
@@ -134,17 +135,23 @@ async fn serve(
     let mut last: Option<wire::State> = None;
 
     loop {
-        let message = tokio::select! {
+        let messages = tokio::select! {
             _ = beat.tick() => {
                 if heard.elapsed() > SILENCE {
                     return "the flight controller went quiet";
                 }
-                Message::Heartbeat { node_ms: start.elapsed().as_millis() as u32 }
+                vec![Message::Heartbeat { node_ms: start.elapsed().as_millis() as u32 }]
             }
             command = commands.recv() => match command {
-                Some(Command::Setpoint(sp)) => Message::Setpoint(sp),
-                Some(Command::Arm(c)) => Message::ArmContingency(c),
-                Some(Command::Resume) => Message::Resume,
+                Some(Command::Setpoint(sp)) => vec![Message::Setpoint(sp)],
+                Some(Command::Arm(c)) => vec![Message::ArmContingency(c)],
+                Some(Command::Resume) => vec![Message::Resume],
+                // The fences' windows are in wall-clock time; the MCU tells the time by the heartbeat's clock.
+                Some(Command::Guard { id, upload }) => upload.frames(
+                    id,
+                    (Node::now_ms() / 1000).clamp(0, i64::from(u32::MAX)) as u32,
+                    start.elapsed().as_millis() as u32,
+                ),
                 None => return "the node is stopping",
             },
             n = rd.read(&mut buf) => {
@@ -179,12 +186,15 @@ async fn serve(
                 continue;
             }
         };
-        seq += 1;
-        let bytes = wire::encode(&Frame {
-            session,
-            seq,
-            message,
-        });
+        let mut bytes = Vec::new();
+        for message in messages {
+            seq += 1;
+            bytes.extend(wire::encode(&Frame {
+                session,
+                seq,
+                message,
+            }));
+        }
         if wr.write_all(&bytes).await.is_err() {
             return "the connection closed";
         }
@@ -215,6 +225,13 @@ async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool) {
         }
         Message::Health(h) => {
             mcu.health = Some(h);
+            None
+        }
+        Message::GuardStatus(g) => {
+            if g.why != wire::GuardWhy::None && mcu.guard.is_none_or(|old| old.refused != g.refused) {
+                tracing::warn!(asset = %mcu.asset_id, upload = g.refused, why = ?g.why, "the flight controller refused the guard data");
+            }
+            mcu.guard = Some(g);
             None
         }
         Message::ControllerReport(r) => {

@@ -1472,7 +1472,7 @@ its rule is in `replan::action`.
 
 ### Part 7 — The flight controller
 
-#### Step 7.1 — The route and its guard data in the wire contract
+#### Step 7.1 — The route and its guard data in the wire contract ✅
 
 **Details.** The node uploads, with the route and on every change:
 - compact legs: end point, altitude, airspeed, minimum safe altitude
@@ -1483,6 +1483,41 @@ It is a few hundred bytes, and no terrain grid goes on the H743. The contract's 
 gain each new message.
 
 **How it is checked.** The contract's round-trip vectors on both sides.
+
+*7.1 designed in full (2026-11-10), decided on the user's behalf:*
+- **Small frames, one upload.** The link's frames stay at most 64 bytes, so the guard data is seven new messages
+  ([MCU_CONTRACT.md](../reference/MCU_CONTRACT.md), "The route and its guard data"): GuardBegin (the upload's id,
+  the clock, the counts, which lost-link route, the reserve), GuardLeg (route or lost-link, index, end vec3, airspeed,
+  minimum safe altitude), GuardFence (keep-in or keep-out, floor, ceiling, one window, its vertices' place, a bounding
+  circle), GuardVertices (five at a time), GuardSite, GuardEnd; and GuardStatus back, at 1 Hz and at once on an end.
+- **Whole or not at all.** The MCU stages an upload and holds it only when GuardEnd finds every part; the one held
+  stays until then, so a lost frame never leaves it guarding half a route. A refusal says why (incomplete, too large,
+  inconsistent). Fixed limits, static memory: 48 legs, 24 lost-link legs, 16 fences, 128 vertices, 3 sites.
+- **The flight controller's frame.** Everything in metres from home as setpoints are; heights above home from the
+  route's MSL through the geoid. A fence's window in Unix seconds, with the node's wall clock sent against its
+  heartbeat clock, so the MCU tells the time with no clock of its own. One fence per window.
+- **The lost-link route** is the order's stored *Lost link* (step 4.3c), or *Back* when home is the best divert.
+- **Fitting it.** A route over the limit is thinned (Douglas-Peucker in 3D) and each kept leg takes the highest
+  minimum safe altitude it stands for. Fences: keep-ins and keep-outs in force now or later within 5 km of either
+  route, nearest first. A limit above ground is left out (no terrain on board: the safe side for a keep-out); a
+  keep-out too big for the vertices left goes as its hull, then its circle; a keep-in that doesn't fit is left to the
+  node rather than shrunk.
+- **Fuel to a site** as a percentage of full, the MCU's own unit: needed from where it was at the upload (the divert
+  table's figure, through the wind at the current mass), the distance then, and the slope, the need over the
+  distance, for anywhere else. The three best passing sites, worked out again each minute.
+- **When.** The node builds it once a second and sends it when it differs from the last, or when the MCU hasn't said
+  it holds it within 3 s (a restart, a refusal). No order: no legs and no fences, the sites still. The firmware keeps
+  its dummy controller and only holds and reports the data; step 7.2 flies by it.
+
+**Done 2026-11-10.** As designed. The Python reference (`wire.py`) made the seven new golden frames; the firmware
+(`wire.{hpp,cpp}`, `guard.{hpp,cpp}`, the autopilot) and the node (`mcu/wire.rs`, `mcu/guard.rs`, the link) encode and
+decode them byte for byte, and refuse each bad field. Checks: firmware `wire` and `autopilot` (an upload held, one
+missing a frame refused with the last kept, too large, inconsistent, one begun over another, kept in a contingency,
+reported once a second), all seven host suites and the four under QEMU for the Cortex-M4F; the H743 build's RAM
+20.5 KB of 128 (the two copies 7.7 KB). `c2-node`: the wire's 15 vectors and refusals, the upload built (legs in the
+home frame, thinned without lowering a floor, fences with levels and windows, hull and circle, sites and their
+fuel), every frame round-tripped; and end to end against a stand-in flight controller, sent, sent again until held,
+quiet while held, sent again when the route changes. A typical upload is about 400 bytes.
 
 #### Step 7.2 — Monitors and recoveries on the STM32H743
 

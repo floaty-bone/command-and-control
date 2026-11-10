@@ -23,6 +23,7 @@ endif()
 add_library(c2_firmware
   core/wire.cpp
   core/autopilot.cpp
+  core/guard.cpp
   controllers/mpc/mpc.cpp
   controllers/pid/pid.cpp
   sim/plant.cpp)

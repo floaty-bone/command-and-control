@@ -47,6 +47,19 @@ const std::map<std::string, Frame> kGolden = {
      {0x00AB, 9,
       ControllerReport{123456, 850, 12, 0.03125f, report::kConverged | report::kSaturated, {12.5f, 8.0f, 3.75f, 0.0f}}}},
     {"identity", {0x00AB, 10, Identity{name("quadcopter"), name("nucleo-g474re")}}},
+    {"guard_begin", {0x1234, 5, GuardBegin{7, 1794268800u, 2000, 2, 1, 1, 4, 1, LostKind::LostLink, 5.0f}}},
+    {"guard_leg", {0x1234, 6, GuardLeg{7, LegRoute::Main, 1, {1200.5f, -350.25f, 450.0f}, 32.5f, 380.0f}}},
+    {"guard_fence",
+     {0x1234, 7,
+      GuardFence{7, 0, FenceKind::KeepOut, fence::kFloor | fence::kCeiling | fence::kWindow, 0, 4, 100.0f, 900.0f,
+                 1794270600u, 1794277800u, 500.0f, 250.0f, 300.0f}}},
+    {"guard_vertices",
+     {0x1234, 8,
+      GuardVertices{7, 0, 4, {{{300.0f, 100.0f}, {700.0f, 100.0f}, {700.0f, 400.0f}, {300.0f, 400.0f}, {0.0f, 0.0f}}}}}},
+    {"guard_site",
+     {0x1234, 9, GuardSite{7, 0, SiteKind::Airfield, {-2500.0f, 4000.0f, -120.5f}, 18.5f, 4717.0f, 3.875f}}},
+    {"guard_end", {0x1234, 10, GuardEnd{7}}},
+    {"guard_status", {0x00AB, 11, GuardStatus{7, 2, 1, 1, 1, 6, GuardWhy::Incomplete}}},
 };
 
 std::vector<std::uint8_t> encoded(const Frame& f) {
@@ -174,6 +187,35 @@ int main() {
   CHECK(error_of(raw_frame(1, 0x84, identity)) == Error::Field);
   identity[1] = 'c';
   CHECK(!error_of(raw_frame(1, 0x84, identity)).has_value());
+
+  // The guard data's own fields.
+  std::vector<std::uint8_t> begin(22, 0);
+  CHECK(error_of(raw_frame(1, 0x05, begin)) == Error::Field);  // Upload 0.
+  begin[0] = 7;
+  CHECK(!error_of(raw_frame(1, 0x05, begin)).has_value());
+  begin[17] = 3;  // No such lost-link route.
+  CHECK(error_of(raw_frame(1, 0x05, begin)) == Error::Field);
+  std::vector<std::uint8_t> leg(26, 0);
+  leg[4] = 2;  // No such route.
+  CHECK(error_of(raw_frame(1, 0x06, leg)) == Error::Field);
+  std::vector<std::uint8_t> fence_body(37, 0);
+  CHECK(error_of(raw_frame(1, 0x07, fence_body)) == Error::Field);  // Kind 0.
+  fence_body[5] = 2;
+  CHECK(!error_of(raw_frame(1, 0x07, fence_body)).has_value());
+  fence_body[6] = 8;  // No such flag.
+  CHECK(error_of(raw_frame(1, 0x07, fence_body)) == Error::Field);
+  std::vector<std::uint8_t> vertices(46, 0);
+  CHECK(error_of(raw_frame(1, 0x08, vertices)) == Error::Field);  // None in the frame.
+  vertices[5] = 6;
+  CHECK(error_of(raw_frame(1, 0x08, vertices)) == Error::Field);  // More than five.
+  vertices[5] = 5;
+  CHECK(!error_of(raw_frame(1, 0x08, vertices)).has_value());
+  std::vector<std::uint8_t> site(30, 0);
+  site[5] = 3;  // No such kind.
+  CHECK(error_of(raw_frame(1, 0x09, site)) == Error::Field);
+  std::vector<std::uint8_t> status(13, 0);
+  status[12] = 4;  // No such reason.
+  CHECK(error_of(raw_frame(1, 0x85, status)) == Error::Field);
 
   return c2::test::finish("wire");
 }
