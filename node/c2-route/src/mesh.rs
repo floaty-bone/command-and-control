@@ -31,6 +31,9 @@ pub struct Spec {
     pub fine: f64,
     /// How far round them the fine spacing reaches, metres (`fine_radius`).
     pub fine_radius: f64,
+    /// Metres between points in the open (`Mesh::build_open`): far from every outline, over flat ground, where no
+    /// volume reaches; `OPEN_SPACING_M`, and no finer than `lateral`.
+    pub open: f64,
     /// The corridor's full width, metres.
     pub width: f64,
     /// Past this many points the mesh is refused: settings that ask for it are named in the error.
@@ -39,6 +42,16 @@ pub struct Spec {
 
 /// The most points a mesh may have: about 40 MB with its joins.
 pub const MAX_NODES: usize = 1_500_000;
+
+/// The spacing in the open (`Spec::open`), metres: a long route's corridor is mostly sea or plain far from anything,
+/// where 2 km between points only multiplied the work (the 5,700 km Atlantic order: 767,000 points at 2 km).
+pub const OPEN_SPACING_M: f64 = 16_000.0;
+
+/// Where the mesh may be coarser than `lateral_spacing` (`Mesh::build_open`): whether nothing in a box (in the frame,
+/// metres) would be missed by points `open_spacing` apart.
+pub trait Open: Sync {
+    fn open(&self, b: Bbox) -> bool;
+}
 
 /// The narrowest corridor `auto` starts with, metres.
 pub const AUTO_MIN_WIDTH: f64 = 20_000.0;
@@ -60,6 +73,7 @@ impl Spec {
             lateral: num(e, "lateral_spacing").unwrap_or(2000.0),
             fine: num(e, "fine_spacing").unwrap_or(500.0),
             fine_radius: num(e, "fine_radius").unwrap_or(4_000.0),
+            open: OPEN_SPACING_M,
             width: width_m,
             max_nodes: MAX_NODES,
         }
@@ -128,7 +142,11 @@ const DIRS: [(i64, i64); 16] = [
 struct Builder<'a> {
     fine: f64,
     radius: f64,
+    /// The largest cell, in fine steps: `open_spacing`'s where an `Open` is given, else `lateral_spacing`'s.
     top: i64,
+    /// The largest cell outside the open, in fine steps.
+    lateral_top: i64,
+    open: Option<&'a dyn Open>,
     length: f64,
     half_width: f64,
     max_nodes: usize,
@@ -173,7 +191,15 @@ impl Builder<'_> {
                 .map(|&k| self.features[k].edge_dist(centre))
                 .fold(f64::INFINITY, f64::min);
             let d = (nearest - half_diag).max(0.0);
-            if self.needs(d) < size {
+            let closed = || {
+                size > self.lateral_top
+                    && !self.open.is_some_and(|o| {
+                        let grow = size as f64 * self.fine;
+                        let (s0, d0) = (i0 as f64 * self.fine, j0 as f64 * self.fine);
+                        o.open(Bbox { s0: s0 - grow, d0: d0 - grow, s1: s0 + 2.0 * grow, d1: d0 + 2.0 * grow })
+                    })
+            };
+            if self.needs(d) < size || closed() {
                 let h = size / 2;
                 for (di, dj) in [(0, 0), (h, 0), (0, h), (h, h)] {
                     self.cell(i0 + di, j0 + dj, h, near)?;
@@ -201,14 +227,29 @@ impl Builder<'_> {
 impl Mesh {
     /// The mesh round A–B, refined round A, B and every outline in `features` (in `frame`'s coordinates).
     pub fn build(frame: Frame, spec: &Spec, features: &[Shape]) -> Result<Mesh, String> {
+        Mesh::build_open(frame, spec, features, None)
+    }
+
+    /// `build`, and in the open past `lateral_spacing` up to `open_spacing`: a cell may be coarser than
+    /// `lateral_spacing` only where `open` says the cell, grown by its own size, is open (`Open`), and it is as far
+    /// from every outline as the doubling rule asks.
+    pub fn build_open(frame: Frame, spec: &Spec, features: &[Shape], open: Option<&dyn Open>) -> Result<Mesh, String> {
         if !(spec.fine > 0.0 && spec.lateral >= spec.fine && spec.width > 0.0) {
             return Err("The mesh needs 0 < fine_spacing ≤ lateral_spacing and a corridor".into());
         }
         let fine = spec.fine;
-        let mut top = 1i64;
-        while (top * 2) as f64 * fine <= spec.lateral + 1e-9 {
-            top *= 2;
-        }
+        let steps = |m: f64| {
+            let mut top = 1i64;
+            while (top * 2) as f64 * fine <= m + 1e-9 {
+                top *= 2;
+            }
+            top
+        };
+        let lateral_top = steps(spec.lateral);
+        let top = match open {
+            Some(_) => steps(spec.open.max(spec.lateral)),
+            None => lateral_top,
+        };
         let length = frame.length;
         let half_width = spec.width / 2.0;
         let mut all: Vec<Shape> = vec![Shape::Point(Sd::new(0.0, 0.0)), Shape::Point(Sd::new(length, 0.0))];
@@ -229,6 +270,8 @@ impl Mesh {
             fine,
             radius: spec.fine_radius,
             top,
+            lateral_top,
+            open,
             length,
             half_width,
             max_nodes: spec.max_nodes,

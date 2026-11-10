@@ -9,6 +9,7 @@ fn spec(width: f64) -> Spec {
         lateral: 2000.0,
         fine: 250.0,
         fine_radius: 10_000.0,
+        open: 2000.0,
         width,
         max_nodes: MAX_NODES,
     }
@@ -154,4 +155,46 @@ fn from_the_settings() {
     assert_eq!(corridor_width(&e), None);
     assert_eq!(auto_widths(40_000.0), vec![20_000.0, 40_000.0, 80_000.0, 160_000.0, 320_000.0, 500_000.0]);
     assert_eq!(auto_widths(1_000_000.0)[0], 250_000.0);
+}
+
+/// Open everywhere but a band across the corridor (sheet s from 300 to 340 km), as rough ground would be.
+struct OpenBut;
+
+impl Open for OpenBut {
+    fn open(&self, b: Bbox) -> bool {
+        b.s1 < 300_000.0 || b.s0 > 340_000.0
+    }
+}
+
+struct Never;
+
+impl Open for Never {
+    fn open(&self, _: Bbox) -> bool {
+        false
+    }
+}
+
+#[test]
+fn coarse_in_the_open_fine_where_it_is_not() {
+    let f = line(600.0);
+    let s = Spec { open: 16_000.0, ..spec(200_000.0) };
+    // With nothing open, the same mesh as `build`.
+    let plain = Mesh::build(f.clone(), &s, &[]).unwrap();
+    let never = Mesh::build_open(f.clone(), &s, &[], Some(&Never)).unwrap();
+    assert_eq!(plain.nodes, never.nodes);
+    let joins = |m: &Mesh| (0..m.len() as u32).map(|n| m.neighbours(n).to_vec()).collect::<Vec<_>>();
+    assert_eq!(joins(&plain), joins(&never));
+    let m = Mesh::build_open(f.clone(), &s, &[], Some(&OpenBut)).unwrap();
+    assert_eq!(m.coarse, 16_000.0);
+    assert!(m.len() * 2 < plain.len(), "{} against {}", m.len(), plain.len());
+    // 16 km in the open middle, no coarser than lateral_spacing in the band, fine at the ends, every point joined.
+    assert_eq!(m.nodes[m.nearest(Sd::new(150_000.0, 0.0)) as usize].spacing, 16_000.0);
+    for n in &m.nodes {
+        if (300_000.0..=340_000.0).contains(&n.at.s) {
+            assert!(n.spacing <= 2000.0, "{n:?}");
+        }
+        let d = n.at.dist(Sd::new(0.0, 0.0)).min(n.at.dist(Sd::new(m.frame.length, 0.0)));
+        assert!(n.spacing <= allowed(&s, m.coarse, d) + 1e-9, "{n:?}");
+    }
+    assert!(connected(&m));
 }

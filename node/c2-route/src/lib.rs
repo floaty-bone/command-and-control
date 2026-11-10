@@ -30,6 +30,7 @@ pub mod geo;
 pub mod geoid;
 pub mod mask;
 pub mod mesh;
+pub mod par;
 pub mod perf;
 pub mod reach;
 pub mod search;

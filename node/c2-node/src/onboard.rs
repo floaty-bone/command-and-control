@@ -596,6 +596,27 @@ impl c2_route::compile::Ground for HeldGround {
             .filter(|(t, _)| in_square(t, at.lat, at.lon))
             .find_map(|(_, tile)| c2_wx::ground(tile, at.lat, at.lon))
     }
+
+    /// Whether any tile held meets the box of latitude and longitude round the disc (a degree of latitude at least
+    /// 110,574 m, of longitude its cosine at the disc's farthest latitude from the equator); near a pole, always.
+    fn may_hold(&self, at: c2_route::geo::LatLon, radius_m: f64) -> bool {
+        let dlat = radius_m / 110_574.0 + 1e-6;
+        let far = at.lat.abs() + dlat;
+        if far >= 89.0 {
+            return !self.tiles.is_empty();
+        }
+        let dlon = radius_m / (111_319.0 * far.to_radians().cos()) + 1e-6;
+        if dlon >= 180.0 {
+            return !self.tiles.is_empty();
+        }
+        let west = c2_wx::wrap_lon(at.lon - dlon);
+        self.tiles.iter().any(|(t, _)| {
+            let lat = t.lat0 <= at.lat + dlat && t.lat0 + t.size_deg >= at.lat - dlat;
+            let lon0 = c2_wx::wrap_lon(t.lon0);
+            let lon = (lon0 - west).rem_euclid(360.0) <= 2.0 * dlon || (west - lon0).rem_euclid(360.0) <= t.size_deg;
+            lat && lon
+        })
+    }
 }
 
 /// The ground held over `disc`, and a generation that changes when what is held there does.
@@ -675,6 +696,17 @@ impl c2_route::reach::Winds for HeldWeather {
             wind: c2_route::perf::Wind { east_mps: field(&v, U)?, north_mps: field(&v, V)? },
             temp_c: field(&v, T).map(|k| k - 273.15),
             gust_mps: field(&v, GUST).filter(|_| near_ground),
+        })
+    }
+
+    /// The wind and temperature alone: three fields read, not eight.
+    fn wind_and_temp(&self, at: c2_route::geo::LatLon, alt_m: f64, t_ms: i64) -> Option<c2_route::reach::Aloft> {
+        let v = [&self.fine, &self.overview].iter().find_map(|t| t.fields(&self.model, &["u", "v", "t"], at.lat, at.lon, alt_m, t_ms))?;
+        let f = |k: usize| Some(v[k]).filter(|x| x.is_finite());
+        Some(c2_route::reach::Aloft {
+            wind: c2_route::perf::Wind { east_mps: f(0)?, north_mps: f(1)? },
+            temp_c: f(2).map(|k| k - 273.15),
+            gust_mps: None,
         })
     }
 }

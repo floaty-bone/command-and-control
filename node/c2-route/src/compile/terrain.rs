@@ -10,6 +10,18 @@ use super::Ground;
 /// The terrain's own spacing (3″ ≈ 90 m): the raster is no coarser unless it would pass `MAX_CELLS`.
 pub const TERRAIN_CELL_M: f64 = 90.0;
 pub const MAX_CELLS: usize = 16_000_000;
+/// The side of the blocks of cells the raster asks `Ground::may_hold` about, in cells.
+const BLOCK: usize = 32;
+
+/// How much of a box's terrain floor is held (`Raster::floor_range`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Held {
+    /// Every cell, its lowest and highest floor, m MSL.
+    All(f64, f64),
+    /// Some cells and not others.
+    Part,
+    None,
+}
 
 #[derive(Debug, Clone)]
 pub struct Raster {
@@ -75,36 +87,54 @@ impl Raster {
         // Samples every `cell / sub`, no more than `sample` apart.
         let sub = (cell / sample).ceil().max(1.0) as usize;
         let step = cell / sub as f64;
+        // Blocks of `BLOCK` × `BLOCK` cells where no ground is held (`Ground::may_hold`, asked over a disc holding the
+        // block and two cells round it, sheet metres taken 5% long), not read: every sample in them is not held.
+        let (bx, by) = (nx.div_ceil(BLOCK), ny.div_ceil(BLOCK));
+        let reach = (BLOCK as f64 * cell * std::f64::consts::FRAC_1_SQRT_2 + 2.0 * cell) * 1.05;
+        let held = crate::par::map(bx * by, |b| {
+            let (i, j) = (b % bx, b / bx);
+            let centre = Sd::new(area.s0 + (i as f64 + 0.5) * BLOCK as f64 * cell, area.d0 + (j as f64 + 0.5) * BLOCK as f64 * cell);
+            ground.may_hold(frame.to_latlon(centre), reach)
+        });
         let row = |k: usize| -> Vec<f32> {
             let d = area.d0 + k as f64 * step;
+            let held_row = &held[((k / sub).min(ny - 1) / BLOCK) * bx..][..bx];
             (0..=nx * sub)
                 .map(|m| {
+                    if !held_row[(m / sub).min(nx - 1) / BLOCK] {
+                        return f32::NAN;
+                    }
                     let p = Sd::new(area.s0 + m as f64 * step, d);
                     ground.ground_msl(frame.to_latlon(p)).map_or(f32::NAN, |g| g as f32)
                 })
                 .collect()
         };
-        let mut highest = vec![f32::NAN; nx * ny];
-        let mut below = row(0);
-        for y in 0..ny {
-            let mut best = vec![f32::NEG_INFINITY; nx];
-            let mut fold = |r: &[f32]| {
-                for (x, b) in best.iter_mut().enumerate() {
-                    for v in &r[x * sub..=(x + 1) * sub] {
-                        *b = if v.is_nan() || b.is_nan() { f32::NAN } else { b.max(*v) };
+        // Row by row on every core (a 5,700 km corridor reads ~400 M samples): each run of rows reads the sample row
+        // under its first again, which its neighbour below also read.
+        let highest: Vec<f32> = crate::par::chunks(ny, |ys| {
+            let mut out = Vec::with_capacity(ys.len() * nx);
+            let mut below = row(ys.start * sub);
+            for y in ys {
+                let mut best = vec![f32::NEG_INFINITY; nx];
+                let mut fold = |r: &[f32]| {
+                    for (x, b) in best.iter_mut().enumerate() {
+                        for v in &r[x * sub..=(x + 1) * sub] {
+                            *b = if v.is_nan() || b.is_nan() { f32::NAN } else { b.max(*v) };
+                        }
+                    }
+                };
+                fold(&below);
+                for k in 1..=sub {
+                    let r = row(y * sub + k);
+                    fold(&r);
+                    if k == sub {
+                        below = r;
                     }
                 }
-            };
-            fold(&below);
-            for k in 1..=sub {
-                let r = row(y * sub + k);
-                fold(&r);
-                if k == sub {
-                    below = r;
-                }
+                out.extend_from_slice(&best);
             }
-            highest[y * nx..(y + 1) * nx].copy_from_slice(&best);
-        }
+            out
+        });
         // The radius in cells, as far as it reaches on the ground (GEODESY_PLAN step 6): a sheet metre is less than a
         // true one off the line (the cross-track cosine) and where the sphere's metres are longer than WGS-84's, so
         // each row's along-track radius is taken at the least scale along it (its start, middle and end), and the
@@ -118,22 +148,29 @@ impl Raster {
         };
         let row_scale: Vec<f64> = (0..ny).map(|y| scale_at(area.d0 + (y as f64 + 0.5) * cell)).collect();
         let cells = |k: f64| (radius / (cell * k)).ceil() as usize;
-        let mut dilated = highest.clone();
-        let mut scratch = Vec::new();
-        for y in 0..ny {
-            max_filter(&mut dilated[y * nx..(y + 1) * nx], cells(row_scale[y]), &mut scratch);
-        }
+        let rows: Vec<f32> = crate::par::chunks(ny, |ys| {
+            let mut scratch = Vec::new();
+            let mut out = Vec::with_capacity(ys.len() * nx);
+            for y in ys {
+                let mut line = highest[y * nx..(y + 1) * nx].to_vec();
+                max_filter(&mut line, cells(row_scale[y]), &mut scratch);
+                out.extend_from_slice(&line);
+            }
+            out
+        });
         let r = cells(row_scale.iter().copied().fold(f64::INFINITY, f64::min));
-        let mut col = vec![0f32; ny];
-        for x in 0..nx {
-            for y in 0..ny {
-                col[y] = dilated[y * nx + x];
+        // The columns, each filtered on its own, then put back row by row.
+        let cols: Vec<f32> = crate::par::chunks(nx, |xs| {
+            let mut scratch = Vec::new();
+            let mut out = Vec::with_capacity(xs.len() * ny);
+            for x in xs {
+                let mut col: Vec<f32> = (0..ny).map(|y| rows[y * nx + x]).collect();
+                max_filter(&mut col, r, &mut scratch);
+                out.extend_from_slice(&col);
             }
-            max_filter(&mut col, r, &mut scratch);
-            for y in 0..ny {
-                dilated[y * nx + x] = col[y];
-            }
-        }
+            out
+        });
+        let dilated: Vec<f32> = (0..nx * ny).map(|k| cols[(k % nx) * ny + k / nx]).collect();
         let floor = highest
             .iter()
             .zip(&dilated)
@@ -205,6 +242,34 @@ impl Raster {
             }
         }
         best.is_finite().then_some(best as f64)
+    }
+
+    /// The lowest and highest floor over a box (the cells it touches, within the raster), m MSL: `Held::None` where
+    /// none of it is held, `Held::Part` where only some is.
+    pub fn floor_range(&self, b: Bbox) -> Held {
+        let span = |lo: f64, hi: f64, o: f64, n: usize| {
+            let i0 = ((lo - o) / self.cell).floor().clamp(0.0, (n - 1) as f64) as usize;
+            let i1 = ((hi - o) / self.cell).floor().clamp(0.0, (n - 1) as f64) as usize;
+            (i0, i1)
+        };
+        let (x0, x1) = span(b.s0, b.s1, self.s0, self.nx);
+        let (y0, y1) = span(b.d0, b.d1, self.d0, self.ny);
+        let (mut lo, mut hi, mut gaps, mut n) = (f32::INFINITY, f32::NEG_INFINITY, 0usize, 0usize);
+        for y in y0..=y1 {
+            for &v in &self.floor[y * self.nx + x0..=y * self.nx + x1] {
+                n += 1;
+                if v.is_nan() {
+                    gaps += 1;
+                } else {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                if gaps > 0 && gaps < n {
+                    return Held::Part;
+                }
+            }
+        }
+        if gaps == n { Held::None } else { Held::All(lo as f64, hi as f64) }
     }
 
     /// The lowest floor anywhere held: where the altitude bands start.

@@ -43,6 +43,13 @@ impl Ground for Floor {
         }
         best.map(|b| b.1 - self.clearance)
     }
+
+    fn may_hold(&self, at: LatLon, radius_m: f64) -> bool {
+        let sd = self.frame.to_sd(at);
+        let r = (radius_m / self.cell).ceil() as i64 + 2;
+        let (i, j) = ((sd.s / self.cell).floor() as i64, (sd.d / self.cell).floor() as i64);
+        (i - r..=i + r).any(|a| (j - r..=j + r).any(|b| self.cells.contains_key(&(a, b))))
+    }
 }
 
 fn main() {

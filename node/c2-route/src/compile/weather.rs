@@ -78,6 +78,32 @@ impl Grid {
         }
     }
 
+    /// Whether every sample in a box (with the samples round it), at every level and hour, passes `ok`; not held
+    /// counts as passing (the leg's own check says where the forecast isn't held).
+    pub fn all_in(&self, b: Bbox, ok: impl Fn(&Cell) -> bool) -> bool {
+        let span = |lo: f64, hi: f64, o: f64, n: usize| {
+            let i0 = ((lo - o) / self.cell).floor().max(0.0) as usize;
+            let i1 = (((hi - o) / self.cell).ceil().max(0.0) as usize).min(n.saturating_sub(1));
+            (i0, i1)
+        };
+        let (x0, x1) = span(b.s0, b.s1, self.s0, self.nx);
+        let (y0, y1) = span(b.d0, b.d1, self.d0, self.ny);
+        for t in 0..self.nt {
+            for l in 0..self.levels.len() {
+                for y in y0..=y1.max(y0).min(self.ny - 1) {
+                    for x in x0..=x1.max(x0).min(self.nx - 1) {
+                        if let Some(c) = self.get(t, l, x, y)
+                            && !ok(&c)
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
     fn get(&self, t: usize, l: usize, x: usize, y: usize) -> Option<Cell> {
         self.cells[((t * self.levels.len() + l) * self.ny + y) * self.nx + x]
     }
