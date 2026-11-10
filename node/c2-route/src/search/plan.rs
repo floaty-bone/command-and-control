@@ -140,7 +140,7 @@ impl Corridor {
         let c = Constraints::compile(frame.clone(), width, params, win, r.inputs);
         let compile_ms = ms(t);
         let t = Instant::now();
-        let mesh = Mesh::build(frame.clone(), &Spec::from_settings(r.settings, width), &c.outlines())?;
+        let mesh = Mesh::build_open(frame.clone(), &Spec::from_settings(r.settings, width), &c.outlines(), Some(&c))?;
         let mesh_ms = ms(t);
         let t = Instant::now();
         let air = AirGrid::build(&frame, c.area, r.winds, c.params.ceiling, c.params.band_step, win);

@@ -47,6 +47,12 @@ pub struct Aloft {
 /// The forecast's wind: None where not held (taken as calm, at the standard temperature).
 pub trait Winds: Sync {
     fn aloft(&self, at: LatLon, alt_m: f64, t_ms: i64) -> Option<Aloft>;
+
+    /// `aloft` for the planner's air grid (`search::AirGrid`), which reads only the wind and the temperature: the
+    /// gust may be left out (None), where reading it costs. The grid of a long corridor asks ~40 M times.
+    fn wind_and_temp(&self, at: LatLon, alt_m: f64, t_ms: i64) -> Option<Aloft> {
+        self.aloft(at, alt_m, t_ms)
+    }
 }
 
 /// The same air everywhere: for tests, and for an asset whose node holds no forecast (calm).
@@ -388,6 +394,7 @@ pub fn disc_spec(radius_m: f64) -> Spec {
         lateral,
         fine: lateral / 4.0,
         fine_radius: lateral * 2.0,
+        open: lateral,
         width: 2.0 * radius_m.min(MAX_DISC_M),
         max_nodes: MAX_NODES,
     }

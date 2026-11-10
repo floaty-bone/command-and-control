@@ -58,51 +58,65 @@ impl AirGrid {
             .flat_map(|y| (0..nx).map(move |x| (x, y)))
             .map(|(x, y)| frame.to_latlon(Sd::new(area.s0 + x as f64 * cell, area.d0 + y as f64 * cell)))
             .collect();
-        let mut cells = Vec::with_capacity(nt * nz * points.len());
-        let (mut max_wind, mut lo, mut hi, mut held) = (0.0f64, f64::INFINITY, f64::NEG_INFINITY, false);
-        for t in 0..nt {
+        // Every hour and height on its own core (a 5,700 km corridor over 48 hours asks the forecast ~40 M times).
+        let slices = crate::par::map(nt * nz, |tz| {
+            let (t, z) = (tz / nz, tz % nz);
             let when = t0 + t as i64 * HOUR_MS;
-            for z in 0..nz {
-                let alt = z as f64 * alt_step;
-                for &p in &points {
-                    match winds.aloft(p, alt, when) {
-                        Some(a) => {
-                            held = true;
-                            max_wind = max_wind.max(a.wind.speed());
-                            if let Some(c) = a.temp_c {
-                                let dev = c + 273.15 - air::isa_temp_k(alt);
-                                lo = lo.min(dev);
-                                hi = hi.max(dev);
-                            }
-                            cells.push([a.wind.east_mps as f32, a.wind.north_mps as f32, a.temp_c.map_or(f32::NAN, |c| c as f32)]);
+            let alt = z as f64 * alt_step;
+            let (mut max_wind, mut lo, mut hi, mut held) = (0.0f64, f64::INFINITY, f64::NEG_INFINITY, false);
+            let mut cells = Vec::with_capacity(points.len());
+            for &p in &points {
+                match winds.wind_and_temp(p, alt, when) {
+                    Some(a) => {
+                        held = true;
+                        max_wind = max_wind.max(a.wind.speed());
+                        if let Some(c) = a.temp_c {
+                            let dev = c + 273.15 - air::isa_temp_k(alt);
+                            lo = lo.min(dev);
+                            hi = hi.max(dev);
                         }
-                        None => cells.push([f32::NAN; 3]),
+                        cells.push([a.wind.east_mps as f32, a.wind.north_mps as f32, a.temp_c.map_or(f32::NAN, |c| c as f32)]);
                     }
+                    None => cells.push([f32::NAN; 3]),
                 }
             }
+            (cells, max_wind, lo, hi, held)
+        });
+        let (mut max_wind, mut lo, mut hi, mut held) = (0.0f64, f64::INFINITY, f64::NEG_INFINITY, false);
+        let mut cells = Vec::with_capacity(nt * nz * points.len());
+        for (c, w, l, h, any) in slices {
+            cells.extend(c);
+            max_wind = max_wind.max(w);
+            lo = lo.min(l);
+            hi = hi.max(h);
+            held |= any;
         }
         // The tailwind bound: for a course anywhere in a bin, a wind's along-track part is at most its part along the
         // bin's middle plus its speed times the chord to the bin's edge.
         let slack = 2.0 * (BIN_DEG / 2.0 / 2.0).to_radians().sin();
-        let mut tails = vec![0.0f32; nx * ny * nz * BINS];
-        for y in 0..ny {
-            for x in 0..nx {
+        let cells_ref = &cells;
+        let bins: Vec<(f64, f64)> = (0..BINS).map(|bin| ((bin as f64 + 0.5) * BIN_DEG).to_radians().sin_cos()).collect();
+        let bins = &bins;
+        let tails: Vec<f32> = crate::par::chunks(ny * nx, |yxs| {
+            let mut out = Vec::with_capacity(yxs.len() * nz * BINS);
+            // Each point and height's winds over the hours gathered once (they lie a slice apart), then every bin.
+            let mut winds: Vec<(f64, f64, f64)> = Vec::with_capacity(nt);
+            for yx in yxs {
+                let (y, x) = (yx / nx, yx % nx);
                 for z in 0..nz {
-                    for bin in 0..BINS {
-                        let (s, c) = ((bin as f64 + 0.5) * BIN_DEG).to_radians().sin_cos();
-                        let mut most = 0.0f64;
-                        for t in 0..nt {
-                            let w = cells[((t * nz + z) * ny + y) * nx + x];
-                            if w[0].is_finite() {
-                                let (e, n) = (w[0] as f64, w[1] as f64);
-                                most = most.max(e * s + n * c + e.hypot(n) * slack);
-                            }
-                        }
-                        tails[((y * nx + x) * nz + z) * BINS + bin] = most as f32;
+                    winds.clear();
+                    winds.extend((0..nt).map(|t| cells_ref[((t * nz + z) * ny + y) * nx + x]).filter(|w| w[0].is_finite()).map(|w| {
+                        let (e, n) = (w[0] as f64, w[1] as f64);
+                        (e, n, e.hypot(n) * slack)
+                    }));
+                    for &(s, c) in bins.iter() {
+                        let most = winds.iter().fold(0.0f64, |m, &(e, n, k)| m.max(e * s + n * c + k));
+                        out.push(most as f32);
                     }
                 }
             }
-        }
+            out
+        });
         AirGrid {
             s0: area.s0,
             d0: area.d0,

@@ -125,6 +125,27 @@ actual corridor wind rather than its strongest), dominance on fewer counts where
 contraction for repeated plans in the same area, more parallelism across levels. Measured by the benchmark already
 in step 4.1; the goal is the 250 m fine spacing back within budget and fewer falls to the greedy search.
 
+### Long routes, as built (2026-11-10)
+
+The 5,711 km Atlantic order (dump `ops-1_1794231967118`) took 254 s in the replay to build its corridor and was out
+of its 120 s budget before the search began; given 600 s, the search ran its 500 s out without proving a route.
+Measured phase by phase, then fixed where the time went, in this order of effect:
+
+| Where | Before | Why | Now |
+| ----- | ------ | --- | --- |
+| The mesh | 767,167 points × 24 levels | 2 km everywhere, over open sea far from anything | 55,094 points: past `lateral_spacing`, up to `OPEN_SPACING_M` (16 km) where the cell, grown by its own size, is open (`Constraints::open`: no volume's box, terrain floor flat within 100 m or held nowhere, no weather cost); graded 16→8→4→2 km by the same doubling rule |
+| The heuristic's state | 11 backward searches, bound 21% under the route | with fuel limits off the vehicle never lightens, yet the bound priced it empty | one, at the start's share (`Model::endless`) |
+| The heuristic's 1% | 400,000 expansions, 100 s, to prove the route | the whole 1% `MARGIN` sat between the bound and the route over 5,700 km | cruise levels priced at their own height, every 1 K of the air's temperature range, less 0.1% (`LEVEL_MARGIN`, the measured shortfall between samples at most 0.016%, tested): 4,563 expansions, 0.2 s |
+| A join's check | 22 s of the search | 64 samples along a 16 km join with nothing near | a quiet join clear of floor and ceiling answers from its profile's highest floor |
+| The terrain raster | 145 s | 400 M samples, one core, mostly where no ground is held | blocks of 32 cells where `Ground::may_hold` says none is held are skipped; the rest on every core: 5 s |
+| The air grid | 5.4 s in calm air (122 s on the node through GFS) | 40 M forecast reads and the tailwind bins, one core, the bins re-reading the hours 72 times | every core; the hours gathered once a point; the node reads 3 fields, not 8 (`Winds::wind_and_temp`) |
+
+The Atlantic order now: corridor 5.0 s compile, 0.4 s mesh, 0.7 s air, 1.6 s estimate; the same route as the
+exact search's at 600 s (275.0528, proven) in 0.2 s; 11.9 s with its options. The second dump
+(`ops-1_1794234024925`) likewise. The benchmark's routes are all the same, with 2–7 times fewer expansions.
+Still to do: the terrain raster over held ground (5 s here, 3″ samples over the held disc) and a long route inside a
+keep-in (a keep-in makes no join quiet); the 48-hour window fuel limits off give the air grid.
+
 ## 9. The battery model calibrated
 
 `perf/battery.rs` has capacity against temperature and an RC pair for sag. Fit it from flight logs like the

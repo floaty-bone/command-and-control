@@ -538,7 +538,11 @@ fn with_the_wind_changing_with_height_it_cruises_at_the_band_the_arithmetic_pick
         assert!(route.points.windows(2).all(|w| w[1].t_ms >= w[0].t_ms && w[1].left <= w[0].left + 1e-6));
         assert!(route.points.iter().all(|p| !p.why.is_empty()));
         if pick == 4500.0 {
-            assert!(route.points.iter().any(|p| p.why.starts_with("Climbs to 4,500 m: ") && p.why.contains("kt more tailwind")), "{:?}", route.points.iter().map(|p| &p.why).collect::<Vec<_>>());
+            // Said where the climb starts: with no ground held the corridor is open and its points 16 km apart, so the
+            // climb's ramp passes one and is said in two pieces ("Climbs to 3,056 m: 49 kt more tailwind", then
+            // "Climbs to 4,500 m: burns less up there").
+            assert!(route.points.iter().any(|p| p.why.starts_with("Climbs to ") && p.why.contains("kt more tailwind")), "{:?}", route.points.iter().map(|p| &p.why).collect::<Vec<_>>());
+            assert!(route.points.iter().any(|p| p.why.starts_with("Climbs to 4,500 m")));
         }
         // The direct line is always offered.
         assert!(o.options.iter().any(|d| d.label == "Direct"));
@@ -893,4 +897,46 @@ fn an_objective_inside_a_reach_is_reached_with_the_least_exposure_and_said() {
     // In through the nearest edge: the reach (8 km) from 49 km, about 11 km at the jet's speed.
     assert!(d.cost.exposed_s > 0.0 && d.cost.exposed_s < 11.0 * KM / 100.0, "{}", d.cost.exposed_s);
     assert!(o.note.starts_with("B is inside SAM-1's reach: "), "{}", o.note);
+}
+
+/// What `heuristic::LEVEL_MARGIN` covers: a level metre's least cost between temperatures 1 K apart, and a tailwind's
+/// share of it between the lightest and the heaviest, for every vehicle.
+#[test]
+fn a_level_metre_is_bounded_between_its_samples() {
+    for v in ["delta-vtol", "helicopter", "quadcopter"] {
+        let m = Model::builtin(v).unwrap();
+        let unit = tables::ci_unit(&m);
+        let mut worst = 1.0f64;
+        for ci in [0.0, 1.0, 5.0] {
+            for share in [0.1, 0.55, 1.0] {
+                let st = m.at_share(share, 0);
+                let mut alt = 0.0;
+                while alt <= m.limits.ceiling_m {
+                    for head in [0.0, -20.0, 10.0] {
+                        let at = |d: f64| tables::best_speed(&m, &st, &atmos::isa_dev(alt, d), head, ci * unit).map(|b| b.1);
+                        for k in -10..10 {
+                            let (Some(p), Some(q)) = (at(k as f64), at(k as f64 + 1.0)) else { continue };
+                            for j in 1..4 {
+                                if let Some(x) = at(k as f64 + j as f64 / 4.0) {
+                                    worst = worst.min(x / p.min(q));
+                                }
+                            }
+                        }
+                    }
+                    let a0 = atmos::isa_dev(alt, 0.0);
+                    let ratio = |share: f64, w: f64| {
+                        let st = m.at_share(share, 0);
+                        Some(tables::best_speed(&m, &st, &a0, -w, ci * unit)?.1 / tables::best_speed(&m, &st, &a0, 0.0, ci * unit)?.1)
+                    };
+                    for w in [4.0, 20.0] {
+                        if let (Some(lo), Some(hi), Some(mid)) = (ratio(0.1, w), ratio(1.0, w), ratio(share, w)) {
+                            worst = worst.min(mid / lo.min(hi));
+                        }
+                    }
+                    alt += 1000.0;
+                }
+            }
+        }
+        assert!(worst >= heuristic::LEVEL_MARGIN, "{v}: {worst}");
+    }
 }

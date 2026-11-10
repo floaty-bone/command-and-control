@@ -171,6 +171,13 @@ pub struct Threat {
 /// The ground under a point, m MSL: None where not held.
 pub trait Ground: Sync {
     fn ground_msl(&self, at: LatLon) -> Option<f64>;
+
+    /// Whether any ground could be held within `radius_m` of `at`: false only where `ground_msl` is None everywhere
+    /// in that disc, so the terrain raster skips reading it (a 5,700 km corridor is mostly ground not held, each
+    /// sample asked for nothing). True, by default: always read.
+    fn may_hold(&self, _at: LatLon, _radius_m: f64) -> bool {
+        true
+    }
 }
 
 /// What the forecast says at a point, height and time.
@@ -615,6 +622,8 @@ const FRONT_COS: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// The finest a leg is checked at, whatever the mesh's spacing: the mesh coarsened to 1 km (step 4.2, 13 times
 /// faster round a keep-out) still has its legs checked every 125 m.
 pub const LEG_FINE_M: f64 = 250.0;
+/// How much the terrain floor may vary across a box for the mesh to be coarse over it (`Constraints::open`), metres.
+pub const OPEN_FLAT_M: f64 = 100.0;
 
 /// Every constraint over a corridor, compiled.
 #[derive(Debug, Clone)]
@@ -673,6 +682,10 @@ pub struct Profile {
     terrain: Vec<(Option<f64>, Option<f64>)>,
     /// The sample is in the corridor's area, where the volumes are read at all.
     inside: Vec<bool>,
+    /// The highest floor at any sample, m MSL (-∞ where none is held), and whether every sample's is held: for a
+    /// quiet join, all `leg_profile` needs.
+    floor_hi: f64,
+    floor_all: bool,
 }
 
 impl Constraints {
@@ -885,6 +898,41 @@ impl Constraints {
             terrain,
             weather,
         }
+    }
+
+    /// Whether the mesh may be coarse over a box (`mesh::Open`): no volume can reach into it at any time of the
+    /// window (its box, swept and grown by its reach, misses it), the terrain floor across it is held and varies by
+    /// no more than `OPEN_FLAT_M` (sea, plains: the floor-following level is nearly level there, and every cruise
+    /// level clears it or doesn't the same way at every point) or is held nowhere in it (nothing to follow or clear;
+    /// a box half held is not open, so the mesh stays fine where the held ground ends), and where weather is compiled, nothing at any level or
+    /// hour in it costs or closes (no icing, turbulence or rain past the soft rate, no wind past its limit, no gust
+    /// past its soft share). Keep-ins aren't boxed: their edges are outlines, which the mesh is fine round anyway.
+    pub fn open(&self, b: Bbox) -> bool {
+        if self.boxes.iter().flatten().any(|v| v.overlaps(&b)) {
+            return false;
+        }
+        if let Some(r) = &self.terrain {
+            match r.floor_range(b) {
+                terrain::Held::All(lo, hi) if hi - lo <= OPEN_FLAT_M => {}
+                // Nothing held across it: no floor anywhere in it to follow or clear (the route's check says so).
+                terrain::Held::None => {}
+                _ => return false,
+            }
+        }
+        if let Some(w) = &self.weather {
+            let p = &self.params;
+            let quiet = |c: &weather::Cell| {
+                c.ice <= ICE_NONE
+                    && c.turb <= TURB_NONE
+                    && c.precip as f64 <= PRECIP_SOFT_MM_H
+                    && (c.wind as f64) <= p.wind_limit
+                    && (c.gust.is_nan() || c.gust as f64 <= GUST_SOFT_SHARE * p.gust_limit)
+            };
+            if !w.all_in(b, quiet) {
+                return false;
+            }
+        }
+        true
     }
 
     /// The outlines the mesh refines round: zones, briefing areas, storm cells at the window's start, threat
@@ -1234,6 +1282,8 @@ impl Constraints {
             terrain: Vec::with_capacity(n + 1),
             inside: Vec::with_capacity(n + 1),
             vols,
+            floor_hi: f64::NEG_INFINITY,
+            floor_all: true,
         };
         let fixed = |k: u32, p: Sd| {
             let v = &self.vols[k as usize];
@@ -1243,7 +1293,12 @@ impl Constraints {
         for i in 0..=n {
             let f = i as f64 / n as f64;
             let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
-            pr.terrain.push(self.terrain_at(p));
+            let here = self.terrain_at(p);
+            match here.1 {
+                Some(f) => pr.floor_hi = pr.floor_hi.max(f),
+                None => pr.floor_all = false,
+            }
+            pr.terrain.push(here);
             pr.inside.push(self.index.contains(p));
             pr.dist.extend(self.keep_ins.iter().chain(&pr.vols).map(|&k| fixed(k, p)));
             if masked {
@@ -1260,6 +1315,14 @@ impl Constraints {
     pub fn leg_profile(&self, pr: &Profile, alt0: f64, t0: i64, alt1: f64, t1: i64) -> LegCheck {
         if self.timed && !(self.in_window(t0) && self.in_window(t1)) {
             return self.leg(pr.p0, alt0, t0, pr.p1, alt1, t1);
+        }
+        // Quiet (nothing but the terrain and the ceiling can touch it) and clear of both all along: what sampling it
+        // would say, without the samples. Most of a long route's joins, out in the open.
+        if pr.quiet
+            && alt0.min(alt1) >= pr.floor_hi
+            && alt0.max(alt1) <= self.params.ceiling
+        {
+            return LegCheck { terrain_held: pr.floor_all, weather_held: false, ..Default::default() };
         }
         let (nk, nv) = (self.keep_ins.len(), pr.vols.len());
         let cols = nk + nv;
@@ -1455,6 +1518,12 @@ impl Constraints {
     /// Whether a point is in the corridor.
     pub fn in_corridor(&self, p: Sd) -> bool {
         segment_dist(p, Sd::new(0.0, 0.0), Sd::new(self.frame.length, 0.0)) <= (self.area.d1 - self.area.d0) / 2.0
+    }
+}
+
+impl crate::mesh::Open for Constraints {
+    fn open(&self, b: Bbox) -> bool {
+        Constraints::open(self, b)
     }
 }
 

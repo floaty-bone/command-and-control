@@ -690,6 +690,27 @@ it, planned on ALPHA-1's node with floor 45 and reserve 20 from the preset; dele
 checking: an order on a saved preset had its `Route.preset` named after Auto's pick ("range"), not the preset's base;
 it now names the base ("contested"). `c2-node` 215 pass.
 
+*Long routes in seconds (2026-11-10).* Measured phase by phase on the Atlantic dump in the replay (`ops-1_1794231967118`,
+5,711 km, 500 km corridor): compile 145 s, mesh 2.6 s, air 5.4 s, estimate 101 s, then out of its budget; given
+600 s, the search ran 500 s without proving a route. Where the time went, and what was done (design and table in
+[ROUTE_PLANNING_NEXT.md §8](./plans/ROUTE_PLANNING_NEXT.md#long-routes-as-built-2026-11-10)): (1) the mesh was 2 km
+over open sea: it now coarsens past `lateral_spacing` to 16 km where nothing reaches, the floor is flat within 100 m
+or held nowhere and the weather costs nothing (`Constraints::open`, `Mesh::build_open`), graded by the same doubling
+rule: 767,167 points → 55,094. (2) With fuel limits off the vehicle never lightens, yet the heuristic priced it empty,
+21% under the route, in eleven backward searches: now one, at the start's share. (3) The heuristic's flat 1% was the
+whole gap left over 5,700 km (400,000 expansions, 100 s): cruise levels are now priced at their own height through
+every 1 K of the air's temperatures, less 0.1% (`LEVEL_MARGIN`; the shortfall between samples measured at 0.016% at
+most and tested): 4,563 expansions, 0.2 s, the same proven route (275.0528). (4) A quiet join clear of floor and
+ceiling is answered from its profile without its 64 samples. (5) The terrain raster skips blocks where no ground is
+held (`Ground::may_hold`, the node's by its tiles' squares) and samples the rest on every core; the air grid builds
+on every core with the hours gathered once a point, and the node reads three forecast fields for it, not eight.
+Now: compile 5.0 s, mesh 0.4 s, air 0.7 s, estimate 1.6 s, search 0.2 s; 11.9 s with its options (was 254 s and no
+route); 6.5 s, 0.6 s, 0.9 s, 2.1 s and 20 s in all on a later run with other builds sharing the PC. The second
+Atlantic dump: its route (267.7672) in 0.3 s, 18–29 s with its options. `bench:route`: every route the same, 2–7 times
+fewer expansions, plan time −27% to −51% (the PC shared). Left: the raster over held ground (5 s here), a long route inside a keep-in (no join is quiet there), and the
+48-hour window fuel limits off give the air grid (the node's ~40 M reads through GFS, now on every core).
+`c2-route` 121, `c2-node` 215 + 82 pass.
+
 ---
 
 ## Item 14 — Weather ✅
