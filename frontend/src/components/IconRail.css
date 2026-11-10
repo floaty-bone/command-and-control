@@ -9,6 +9,9 @@
   z-index: 5;
 }
 
+.rail__fill {
+  flex: 1;
+}
 .rail__btn {
   position: relative;
   width: 100%;

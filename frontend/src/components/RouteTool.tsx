@@ -1,27 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  AUTO,
-  AUTO_PLAN,
-  changes,
-  choosePreset,
-  formatValue,
-  GROUP_LABEL,
-  isChanged,
-  isSet,
-  parseValue,
-  presetName,
-  presetValue,
-  reset,
-  setValue,
-  settingHint,
-  valueOf,
-  type Plan,
-  type RouteSetting,
-  type RouteTable,
-  type SavedPreset,
-} from '../data/route'
+import { AUTO, AUTO_PLAN, changes, choosePreset, isSet, presetName, type Plan, type RouteTable, type SavedPreset, type VehicleFill } from '../data/route'
 import Select from './Select'
+import SettingsGrid from './SettingsGrid'
 import './RouteTool.css'
 
 interface Props {
@@ -31,6 +12,9 @@ interface Props {
   onChange: (p: Plan) => void
   /** Saves the plan's settings as a preset under this name, which every node then sees. */
   onSave: (name: string) => void
+  /** What the asset's model fills for the settings left to the vehicle (step 5.1), and its name; none for a team. */
+  vehicle?: VehicleFill | null
+  vehicleName?: string
 }
 
 /**
@@ -38,7 +22,7 @@ interface Props {
  * beside When, reading the preset ("Auto", "Contested · 2"), lit once anything differs from Auto. It opens the
  * preset and its settings; the order given next takes them, and it goes back to Auto.
  */
-export default function RouteTool({ plan, table, saved, onChange, onSave }: Props) {
+export default function RouteTool({ plan, table, saved, onChange, onSave, vehicle, vehicleName }: Props) {
   const button = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const n = changes(plan)
@@ -63,12 +47,12 @@ export default function RouteTool({ plan, table, saved, onChange, onSave }: Prop
         {presetName(plan.preset, table, saved)}
         {n > 0 && <span className="route-tool__count">· {n}</span>}
       </button>
-      {at && <RoutePopover x={at.x} y={at.y} plan={plan} table={table} saved={saved} onChange={onChange} onSave={onSave} onClose={() => setAt(null)} />}
+      {at && <RoutePopover x={at.x} y={at.y} plan={plan} table={table} saved={saved} onChange={onChange} onSave={onSave} vehicle={vehicle} vehicleName={vehicleName} onClose={() => setAt(null)} />}
     </>
   )
 }
 
-function RoutePopover({ x, y, plan, table, saved, onChange, onSave, onClose }: Props & { x: number; y: number; onClose: () => void }) {
+function RoutePopover({ x, y, plan, table, saved, onChange, onSave, vehicle, vehicleName, onClose }: Props & { x: number; y: number; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(changes(plan) > 0)
   const [name, setName] = useState('')
@@ -148,82 +132,10 @@ function RoutePopover({ x, y, plan, table, saved, onChange, onSave, onClose }: P
               Save
             </button>
           </div>
-          <div className="route-pop__grid">
-            {(['objective', 'limits', 'search', 'replan'] as const).map((g) => (
-              <div key={g} className="route-pop__group">
-                <div className="route-pop__group-label">{GROUP_LABEL[g]}</div>
-                {table.settings
-                  .filter((s) => s.group === g)
-                  .map((s) => (
-                    <SettingRow key={s.key} s={s} plan={plan} saved={saved} onChange={onChange} />
-                  ))}
-              </div>
-            ))}
-          </div>
+          <SettingsGrid plan={plan} table={table} saved={saved} onChange={onChange} vehicle={vehicle} vehicleName={vehicleName} popover />
         </>
       )}
     </div>,
     document.body,
-  )
-}
-
-/** One setting on one line: its label (lit when changed; a click puts it back), its value, its unit. */
-function SettingRow({ s, plan, saved, onChange }: { s: RouteSetting; plan: Plan; saved: SavedPreset[]; onChange: (p: Plan) => void }) {
-  const lit = isChanged(plan, s.key)
-  const shown = formatValue(s, valueOf(s, plan, saved))
-  // What is being typed, until it is read; otherwise the value as it stands.
-  const [draft, setDraft] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const text = draft ?? shown
-  const commit = () => {
-    if (draft === null || draft === shown) {
-      setDraft(null)
-      return setError(null)
-    }
-    const read = parseValue(s, draft)
-    if ('error' in read) return setError(read.error)
-    setDraft(null)
-    setError(null)
-    onChange(setValue(plan, s, read.value, saved))
-  }
-  const was = formatValue(s, presetValue(s, plan, saved))
-  return (
-    <div className={`route-pop__setting${lit ? ' route-pop__setting--lit' : ''}`}>
-      <button
-        type="button"
-        className="route-pop__key"
-        title={lit ? `${settingHint(s)}\nClick to put it back to ${was}` : settingHint(s)}
-        onClick={() => lit && onChange(reset(plan, s.key))}
-      >
-        {s.key.replace(/_/g, ' ')}
-      </button>
-      {s.kind === 'choice' ? (
-        <Select
-          className="route-pop__choice"
-          value={String(valueOf(s, plan, saved))}
-          options={s.options.map((o) => ({ value: o, label: o.replace(/_/g, ' ') }))}
-          onChange={(v) => onChange(setValue(plan, s, v, saved))}
-        />
-      ) : (
-        <input
-          className={`field route-pop__value${error ? ' route-pop__value--bad' : ''}`}
-          value={text}
-          title={error ?? undefined}
-          aria-label={s.key}
-          aria-invalid={error !== null}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commit()
-            if (e.key === 'Escape' && draft !== null) {
-              e.stopPropagation()
-              setDraft(null)
-              setError(null)
-            }
-          }}
-        />
-      )}
-      <span className="route-pop__unit">{s.kind === 'choice' ? '' : s.unit}</span>
-    </div>
   )
 }

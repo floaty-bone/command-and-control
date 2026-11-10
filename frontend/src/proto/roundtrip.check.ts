@@ -306,7 +306,7 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   if (t.settings[0].numbers.contested !== 60 || t.settings[0].unit !== 'm AGL' || t.presets[0].name !== 'Range') throw new Error(`route table: ${JSON.stringify(t)}`)
   // The Performance section (step 2.1), as the node answers it.
   // Refitted (step 2.3): its flights, the note, this flight against the model.
-  const perf = { vehicle: 'delta-vtol', name: 'Delta wing', source: 'Fitted · 14 flights', figures: 97, placeholders: 80, missing: ['aero.k'], massKg: 85.5, maxTakeoffKg: 106, left: 20, unit: 'kg', hoverPerMin: 1.4, hoverRefused: '', cruiseMps: 56.6, turnRadiusM: 188.5, maxBankDeg: 60, bestRangeMps: 63.8, rangePerUnitM: 9860, altM: 5800, ceilingM: 6000, bestAltM: 6000, flights: 14, fitNote: 'Factor 1.050 from 14 flights', flightUsed: 0.12, flightPredicted: 0.115, flightSeconds: 1800 }
+  const perf = { vehicle: 'delta-vtol', name: 'Delta wing', source: 'Fitted · 14 flights', figures: 97, placeholders: 80, missing: ['aero.k'], massKg: 85.5, maxTakeoffKg: 106, left: 20, unit: 'kg', hoverPerMin: 1.4, hoverRefused: '', cruiseMps: 56.6, turnRadiusM: 188.5, maxBankDeg: 60, bestRangeMps: 63.8, rangePerUnitM: 9860, altM: 5800, ceilingM: 6000, bestAltM: 6000, flights: 14, fitNote: 'Factor 1.050 from 14 flights', flightUsed: 0.12, flightPredicted: 0.115, flightSeconds: 1800, limits: { ceiling: 6000, wind_limit: 18 }, limitTexts: { icing_tolerance: 'trace' } }
   const reply = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { performance: perf })))
   const { $typeName: _, rangeByAltitude: noRows, fitted: noFigures, pendingFit: noProposal, ...p } = reply.performance!
   same(perf, p, 'performance')

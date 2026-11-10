@@ -1237,7 +1237,7 @@ its asset home itself plans afresh from where it is.
 
 ### Part 5 — The operator and the agent
 
-#### Step 5.1 — Presets and the settings grid finished
+#### Step 5.1 — Presets and the settings grid finished ✅
 
 **What the operator sees.**
 - **A Presets view** in the left rail's settings: the built-in presets and saved ones, each as a settings grid,
@@ -1246,6 +1246,46 @@ its asset home itself plans afresh from where it is.
   fills (`vehicle`).
 
 **How it is checked.** Headless Chrome: create, edit and delete a preset on one operator, used on another.
+
+**Design as built (2026-11-10).**
+- **Where.** The rail gains a Settings item (sliders), apart at its foot as an editor's settings are; no text tabs.
+  Its panel lists the presets as a table (Preset · Base · Set, the number of settings a saved one changes), in two
+  groups: *Built-in* (Auto, Range, Fastest, Contested, Contested low) and *Saved*. Selecting one opens it in the
+  inspector, as any selected thing does (Cubase's inspector): built-in rows have ids `route-preset:<id>`, apart from
+  every entity's.
+- **A built-in preset** reads: its meaning, then its settings grid as text (no fields), and one header tool,
+  *Duplicate*, which publishes a saved copy ("Contested copy", then "copy 2") standing on it and selects it. The copy
+  is shown at once, before the node sends it back.
+- **Auto** has no values: its inspector says what it picks (Range in the clear, Contested when a marked threat's
+  reach plus `threat_buffer`, or a hostile keep-out, lies on the direct line) and that every new order gets it. That
+  is the order default, choice 1: not a setting of its own (one sensible default, nothing to dial), and the order's
+  Route section already says which it picked.
+- **A saved preset** is edited where it is read: the name in the header (rename in place), its base (a dropdown: a
+  new base keeps its changes unless the new base sets them anyway), and the grid, the same component as the order's
+  (`SettingsGrid`, split out of `RouteTool`). The grid edits the preset as a plan on its base, so a setting it changes
+  is lit and one click on the label puts the base's value back. Each committed field publishes the preset at once
+  (`PresetDoc`, step 1.2: name and spec each their own field, so a rename and an edit on two screens both stand).
+  *Duplicate* and *Delete* (the trash, or the Delete key, behind the usual confirmation: "Every operator loses it;
+  orders already given keep their routes") in its header.
+- **A deleted preset** that the next order's plan names (on any screen) falls back to Auto, keeping that order's
+  changes.
+- **What the vehicle fills.** `Performance` gains `limits` (29) and `limit_texts` (30): the asset's model's own value
+  for every setting it limits (`perf::vehicle_limits`, the values the planner clamps to). In the order's grid a setting
+  left at `vehicle` shows that figure dim ("4,500" under ceiling, in the tertiary grey), and its hover says "Filled by
+  the delta wing: 4500 m MSL; a value set here can only tighten it". Without a model (a team's order, the Presets
+  view) it reads the word `vehicle`, dim. Typing a number sets it; clearing it or typing `vehicle` leaves it to the
+  model. A preset's own value tighter or looser than the model's is shown as the preset's (the node holds a looser one
+  to the model; showing that is left for later, as the browser doesn't know which way each limit tightens).
+- **Checks.** `check:route` (a saved preset as a plan on its base: lit, reset, set back to the base's value, a new
+  base; Duplicate's copy and its names; a deleted preset falls back to Auto; the vehicle's fill); `c2-node` (the
+  section carries the model's limits); headless Chrome on two operators (below).
+
+**Done (2026-11-10)** as designed. Differences: the grid in the inspector sits on the property rows' edges; a saved
+preset's `Route.preset` now names its base (it named Auto's pick: found while checking). `check:route`, `check:schema`
+and `c2-node` 215 pass; headless Chrome on a mesh of its own (7260-7262): built-ins read-only, Duplicate, rename, two
+settings lit, a bad value held; on the second operator the preset's values, ALPHA-1's ceiling filled dim from its
+model, an order given on it and planned on the asset's node with the preset's floor and reserve; deleted on one, gone
+on both.
 
 #### Step 5.2 — The agent chooses compromises
 

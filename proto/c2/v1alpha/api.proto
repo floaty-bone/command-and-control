@@ -719,6 +719,10 @@ message Performance {
   double flight_seconds = 27;
   // The fitted figures in use, against the vehicle's own.
   repeated FittedFigure fitted = 28;
+  // What its model fills in a route's settings (ROUTE_PLANNING_PLAN step 5.1): its own value for every setting it
+  // limits, by setting key; a number, or for a choice its option. A setting at "vehicle" is planned with this.
+  map<string, double> limits = 29;
+  map<string, string> limit_texts = 30;
 }
 
 message RangeAtAltitude {

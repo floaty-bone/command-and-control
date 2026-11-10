@@ -18,6 +18,13 @@ import {
   type RouteSetting,
   type RouteTable,
   type SavedPreset,
+  copyName,
+  duplicate,
+  filledBy,
+  planStanding,
+  presetPlan,
+  withPlan,
+  changes,
 } from './route'
 import { assignTask, initialWorld, stepWorld } from './tasks'
 import { metresBetween, KNOT_MS } from './geo'
@@ -140,6 +147,34 @@ expect('bad time', parseTime('31/02/2026 14:30') === null && parseTime('06/11/20
   expect('through the corner', nearCorner < 250, nearCorner)
   expect('at its altitude', Math.abs(a.alt - (a1.alt + 300)) < 1, a.alt)
   expect('at its airspeed', speeds.size === 1 && speeds.has(50), [...speeds])
+}
+
+// Step 5.1: a saved preset edited as a plan on its base; Duplicate; a deleted preset; the vehicle's fill.
+{
+  const night = saved[0]
+  const p = presetPlan(night)
+  expect('saved preset lit where it differs from its base', isChanged(p, 'floor') && !isChanged(p, 'icing_tolerance') && changes(p) === 2, p)
+  expect('its value is its own', valueOf(floor, p, []) === 45 && presetValue(floor, p, []) === 60, valueOf(floor, p, []))
+  const back = withPlan(night, reset(p, 'floor'))
+  expect('reset on a saved preset drops the change', !('floor' in back.settings) && back.base === 'contested' && back.name === 'Night low', back)
+  const same = withPlan(night, setValue(p, floor, 60, []))
+  expect("set to its base's value is no change", !('floor' in same.settings), same.settings)
+  const rebased = withPlan(night, choosePreset(p, 'range', table, []))
+  expect('a new base keeps its changes', rebased.base === 'range' && rebased.settings.floor === 45, rebased)
+  const copy = duplicate(night, 'preset-2', ['Night low'])
+  expect('duplicate copies base and changes', copy.id === 'preset-2' && copy.name === 'Night low copy' && copy.base === 'contested' && copy.settings.floor === 45 && copy.settings !== night.settings, copy)
+  expect('copy names not taken', copyName('Range', ['Range copy', 'Range copy 2']) === 'Range copy 3', copyName('Range', ['Range copy', 'Range copy 2']))
+  const builtinCopy = duplicate({ name: 'Contested', base: 'contested', settings: {}, choices: {} }, 'preset-3', [])
+  expect('a built-in copied stands on it', builtinCopy.base === 'contested' && changes(presetPlan(builtinCopy)) === 0, builtinCopy)
+  const onNight = { ...AUTO_PLAN, preset: 'preset-1', settings: { floor: 50 } }
+  expect('a plan on a standing preset stays', planStanding(onNight, table, saved) === onNight)
+  const gone = planStanding(onNight, table, [])
+  expect('a deleted preset goes back to Auto, keeping the changes', gone.preset === 'auto' && gone.settings.floor === 50, gone)
+  expect('built-in plan stays', planStanding({ ...AUTO_PLAN, preset: 'contested' }, table, []).preset === 'contested')
+  const ceiling = setting({ key: 'ceiling', unit: 'm MSL', max: 20000, none: 'vehicle' })
+  expect("the vehicle's ceiling fills a none", filledBy(ceiling, null, { ceiling: 6000 }) === 6000)
+  expect('a set ceiling is its own', filledBy(ceiling, 3000, { ceiling: 6000 }) === undefined)
+  expect('no model, no fill', filledBy(ceiling, null, null) === undefined && filledBy(divert, null, { max_time_to_divert: 9 }) === undefined)
 }
 
 if (failed) throw new Error(`${failed} route grid checks failed`)

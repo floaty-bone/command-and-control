@@ -2352,6 +2352,19 @@ export declare type Performance = Message<"c2.v1alpha.Performance"> & {
    * @generated from field: repeated c2.v1alpha.FittedFigure fitted = 28;
    */
   fitted: FittedFigure[];
+
+  /**
+   * What its model fills in a route's settings (ROUTE_PLANNING_PLAN step 5.1): its own value for every setting it
+   * limits, by setting key; a number, or for a choice its option. A setting at "vehicle" is planned with this.
+   *
+   * @generated from field: map<string, double> limits = 29;
+   */
+  limits: { [key: string]: number };
+
+  /**
+   * @generated from field: map<string, string> limit_texts = 30;
+   */
+  limitTexts: { [key: string]: string };
 };
 
 /**

@@ -55,6 +55,8 @@ export interface Plan {
 export const NO_AVOIDING_ROUTE = 'No route avoids'
 
 export const AUTO = 'auto'
+/** A built-in preset's id in the rail's Settings (step 5.1): kept apart from every entity's, so selecting one never selects anything else. */
+export const BUILTIN = 'route-preset:'
 export const AUTO_PLAN: Plan = { preset: AUTO, settings: {}, choices: {} }
 
 /** A setting's value: a number, a choice's option or a list's text, or null for its `none`. */
@@ -285,4 +287,45 @@ export function settingHint(s: RouteSetting): string {
     s.kind === 'number' ? ` · ${trim(s.min)}–${trim(s.max)}${s.unit ? ` ${s.unit}` : ''}${s.none ? ` or ${s.none}` : ''}` : s.kind === 'choice' ? ` · ${s.options.map((o) => o.replace(/_/g, ' ')).join(', ')}` : ''
   const agent = s.agent === 'never' ? ' · a person’s alone' : s.agent === 'tighten' ? ' · the agent may only tighten it' : ''
   return `${s.meaning}${bounds}${agent}`
+}
+
+/**
+ * What an asset's model fills in the settings it limits (ROUTE_PLANNING_PLAN step 5.1), from its node's Performance:
+ * its own value by key, a number or a choice's option. A setting left at `vehicle` is planned with it.
+ */
+export type VehicleFill = Record<string, number | string>
+
+/** The model's own value for a setting left to the vehicle, where it is known; undefined otherwise. */
+export function filledBy(s: RouteSetting, v: Value, vehicle: VehicleFill | null | undefined): number | string | undefined {
+  if (v !== null || s.none !== 'vehicle' || !vehicle) return undefined
+  return vehicle[s.key]
+}
+
+/**
+ * A saved preset as a plan on its built-in base (step 5.1): what it sets is what the plan changes, so the grid's lit
+ * labels, their reset and `setValue` work on it as they do on an order's.
+ */
+export const presetPlan = (p: SavedPreset): Plan => ({ preset: p.base, settings: { ...p.settings }, choices: { ...p.choices } })
+
+/** The saved preset with what the grid made of its plan: its base and its changes. */
+export const withPlan = (p: SavedPreset, plan: Plan): SavedPreset => ({ ...p, base: plan.preset, settings: { ...plan.settings }, choices: { ...plan.choices } })
+
+/** A name not yet taken: "Range copy", then "Range copy 2". */
+export function copyName(name: string, taken: string[]): string {
+  const stem = `${name} copy`
+  if (!taken.includes(stem)) return stem
+  let n = 2
+  while (taken.includes(`${stem} ${n}`)) n++
+  return `${stem} ${n}`
+}
+
+/** An editable copy of a preset, built-in or saved: the same base and changes under a new id and name. */
+export function duplicate(of: { name: string; base: string; settings: Record<string, number>; choices: Record<string, string> }, id: string, taken: string[]): SavedPreset {
+  return { id, name: copyName(of.name, taken), base: of.base, settings: { ...of.settings }, choices: { ...of.choices } }
+}
+
+/** The plan an order starts with once its preset is gone: a saved preset deleted elsewhere falls back to Auto. */
+export function planStanding(plan: Plan, table: RouteTable | null, saved: SavedPreset[]): Plan {
+  if (plan.preset === AUTO || !table || table.presets.some((p) => p.id === plan.preset) || saved.some((p) => p.id === plan.preset)) return plan
+  return { ...plan, preset: AUTO }
 }

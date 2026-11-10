@@ -42,7 +42,8 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { AUTO_PLAN, baseOf, NO_AVOIDING_ROUTE, type Plan, type RouteTable, type SavedPreset } from './data/route'
+import { AUTO_PLAN, baseOf, BUILTIN, duplicate, NO_AVOIDING_ROUTE, planStanding, type Plan, type RouteTable, type SavedPreset } from './data/route'
+import PresetDetail from './components/PresetDetail'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity, epoch } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
@@ -264,8 +265,10 @@ export default function App() {
   const showOrders = useCallback(() => setRailTab((tab) => (tab === 'agent' ? tab : 'tasks')), [])
   // What the next order's route is planned for (ROUTE_PLANNING_PLAN step 1.2): a preset and what differs from it, set
   // in the Orders header like When; the order given next takes it, and it goes back to Auto. The table is the node's.
-  const [plan, setPlan] = useState<Plan>(AUTO_PLAN)
+  const [planSet, setPlan] = useState<Plan>(AUTO_PLAN)
   const [routeTable, setRouteTable] = useState<RouteTable | null>(null)
+  // A saved preset deleted on any screen: the next order's plan naming it goes back to Auto.
+  const plan = useMemo(() => planStanding(planSet, routeTable, presets), [planSet, routeTable, presets])
   // Asked again every 2 s until it comes: the first ask can go before the socket is up.
   const [routeAsk, setRouteAsk] = useState(0)
   useEffect(() => {
@@ -297,6 +300,27 @@ export default function App() {
     [act, plan, presets],
   )
   const route = useMemo(() => ({ plan, table: routeTable, saved: presets, onChange: setPlan, onSave: savePreset }), [plan, routeTable, presets, savePreset])
+  // The rail's Settings (step 5.1): presets edited in the inspector. A copy just made is shown until the node sends
+  // it back, so its grid opens at once.
+  const [justMade, setJustMade] = useState<SavedPreset | null>(null)
+  // Once it is back from the node it is the node's: deleted anywhere after, it goes.
+  if (justMade && presets.some((p) => p.id === justMade.id)) setJustMade(null)
+  const savedShown = useMemo(() => (justMade && !presets.some((p) => p.id === justMade.id) ? [...presets, justMade] : presets), [justMade, presets])
+  const publishPreset = useCallback((p: SavedPreset) => act({ case: 'publishEntity', value: { entity: presetToEntity(p) } }), [act])
+  const duplicatePreset = useCallback(
+    (id: string) => {
+      const builtin = id.startsWith(BUILTIN) ? id.slice(BUILTIN.length) : null
+      const info = routeTable?.presets.find((p) => p.id === builtin)
+      const of = info ? { name: info.name, base: info.id, settings: {}, choices: {} } : savedShown.find((p) => p.id === id)
+      if (!of) return
+      const copy = duplicate(of, `preset-${Date.now().toString(36)}`, savedShown.map((p) => p.name))
+      publishPreset(copy)
+      setJustMade(copy)
+      setSelectedIdRaw(copy.id)
+    },
+    [routeTable, savedShown, publishPreset],
+  )
+  const presetSelected = !!selectedId && !!routeTable && (selectedId.startsWith(BUILTIN) || savedShown.some((p) => p.id === selectedId))
   const send = useCallback(
     (assetId: string, spec: TaskSpec, w: When = NOW, given: Plan = plan) => {
       showOrders()
@@ -829,6 +853,23 @@ export default function App() {
         )
         return setConfirm({ ...(at ?? where()), text, verb: 'Disband', onConfirm: remove })
       }
+      const preset = presets.find((p) => p.id === id)
+      if (preset) {
+        const text = (
+          <>
+            Delete <strong>{preset.name}</strong>? Every operator loses it; orders already given keep their routes.
+          </>
+        )
+        return setConfirm({
+          ...(at ?? where()),
+          text,
+          verb: 'Delete',
+          onConfirm: () => {
+            act({ case: 'deleteEntity', value: { entityId: id } })
+            if (selectedId === id) setSelectedId(null)
+          },
+        })
+      }
       const zone = zones.find((z) => z.id === id)
       if (zone) {
         const n = rules.filter((r) => r.zoneId === id).length
@@ -840,7 +881,7 @@ export default function App() {
         setConfirm({ ...(at ?? where()), text, verb: 'Delete', onConfirm: () => removeZone(id) })
       }
     },
-    [teams, zones, assets, rules, ordersOfTeams, act, selectedId, setSelectedId, removeZone],
+    [teams, zones, presets, assets, rules, ordersOfTeams, act, selectedId, setSelectedId, removeZone],
   )
   // Renaming a team or a zone happens where its name is read: in its row, when the left list shows it,
   // or else in the right panel's header.
@@ -887,14 +928,16 @@ export default function App() {
       const t = e.target
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable)) return
       if (drawing || confirm || menu || !selectedId) return
-      if (!teams.some((x) => x.id === selectedId) && !zones.some((x) => x.id === selectedId)) return
+      const preset = presets.some((x) => x.id === selectedId)
+      if (!teams.some((x) => x.id === selectedId) && !zones.some((x) => x.id === selectedId) && !preset) return
+      if (preset && e.key === 'F2') return
       e.preventDefault()
       if (e.key === 'F2') renameRef.current(selectedId)
       else askRemove(selectedId)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drawing, confirm, menu, selectedId, teams, zones, askRemove])
+  }, [drawing, confirm, menu, selectedId, teams, zones, presets, askRemove])
 
   // Right-click menus. Each names the same calls the panels use, aimed at an id rather than at
   // whatever happens to be selected. A zone's or a team's rename opens its panel with the name to type.
@@ -1294,6 +1337,8 @@ export default function App() {
             agentFocus={agentFocus}
             onPointProposal={setPointedProposal}
             onFrameProposal={frameProposal}
+            routeTable={routeTable}
+            presets={presets}
           />
         </div>
         <div className={`overlay overlay--right${right.width === 0 ? ' overlay--collapsed' : ''}`}>
@@ -1314,7 +1359,17 @@ export default function App() {
               )}
             </p>
           )}
-          {selectedTask || selectedTeamOrder || orderGone ? (
+          {presetSelected && routeTable && selectedId ? (
+            <PresetDetail
+              key={selectedId}
+              id={selectedId}
+              table={routeTable}
+              saved={savedShown}
+              onPublish={publishPreset}
+              onDuplicate={() => duplicatePreset(selectedId)}
+              onDelete={(x, y) => askRemove(selectedId, { x, y })}
+            />
+          ) : selectedTask || selectedTeamOrder || orderGone ? (
             <OrderDetail
               task={selectedTask}
               order={selectedTeamOrder}

@@ -68,7 +68,7 @@ pub fn invalid(plan: &PlanRequest, presets: &Presets) -> Option<String> {
 }
 
 /// The built-in preset a plan stands on: its own, a saved preset's base, or for Auto the one `auto` picked.
-fn base_index(plan: &PlanRequest, presets: &Presets, auto: usize) -> usize {
+pub(crate) fn base_index(plan: &PlanRequest, presets: &Presets, auto: usize) -> usize {
     if plan.preset == table::AUTO {
         return auto;
     }
