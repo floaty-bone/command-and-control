@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use super::{heuristic, search, AirGrid, Heuristic, Outcome, Problem, Settings};
-use crate::compile::{Always, Constraints, Inputs, Params, Vehicle, Window};
+use crate::compile::{Always, Constraints, Inputs, Params, Vehicle, Window, Zone, ZoneKind};
 use crate::geo::{Frame, LatLon};
 use crate::mesh::{self, Mesh, Spec};
 use crate::perf::tables::Tables;
@@ -58,6 +58,42 @@ impl Plan {
     pub fn outcome(&self) -> Option<&Outcome> {
         self.tries.last().map(|t| &t.outcome)
     }
+}
+
+/// The width of the strip the ends are checked against the keep-ins in: only A and B are read.
+const ENDS_STRIP_M: f64 = 2_000.0;
+
+/// Why an order can't be planned for where its ends are, said at once: A or B outside every keep-in, or within a
+/// keep-in's buffer of its edge, where everything is closed (`compile` §keep-ins). Worked out from the keep-ins alone,
+/// with no terrain or weather, in milliseconds, rather than found after the corridor is built (minutes on a long
+/// route). B is checked only against keep-ins that are always active: when it is reached isn't known yet.
+pub fn ends_refused(r: &Request) -> Option<String> {
+    ends_outside(r.a, r.b, r.depart_ms, r.inputs.zones, r.settings, r.model)
+}
+
+/// `ends_refused` from the order alone, before anything is fetched for its plan.
+pub fn ends_outside(a: LatLon, b: LatLon, depart_ms: i64, zones: &[Zone], settings: &Effective, model: &Model) -> Option<String> {
+    let keep_ins: Vec<Zone> = zones.iter().filter(|z| z.kind == ZoneKind::KeepIn).cloned().collect();
+    if keep_ins.is_empty() {
+        return None;
+    }
+    let frame = Frame::new(a, b);
+    let params = Params::from_settings(settings, &vehicle(model));
+    let buffer = params.zone_buffer;
+    let win = window(settings, model, depart_ms);
+    let c = Constraints::compile(frame.clone(), ENDS_STRIP_M, params, win, Inputs { zones: &keep_ins, ..Default::default() });
+    let dist = |m: f64| if m >= 1000.0 { format!("{:.1} km", m / 1000.0) } else { format!("{m:.0} m") };
+    let say = |end: &str, p: LatLon, t: Option<i64>| -> Option<String> {
+        let (inside, name) = c.keep_in_margin(frame.to_sd(p), t)?;
+        if inside < 0.0 {
+            Some(format!("{end} outside every keep-in: {name} is {} away", dist(-inside)))
+        } else if inside < buffer {
+            Some(format!("{end} {} inside {name}'s edge, within its {} buffer", dist(inside), dist(buffer)))
+        } else {
+            None
+        }
+    };
+    say("Starts", a, Some(depart_ms)).or_else(|| say("Ends", b, None))
 }
 
 fn ms(t: Instant) -> f64 {
@@ -155,6 +191,10 @@ pub fn plan_with(r: &Request, settings: &Settings) -> (Plan, Option<Corridor>) {
         None => mesh::auto_widths(frame.length),
     };
     let mut out = Plan { tries: Vec::new(), refused: None };
+    if let Some(why) = ends_refused(r) {
+        out.refused = Some(why);
+        return (out, None);
+    }
     let mut last = None;
     for width in widths {
         let (k, [compile_ms, mesh_ms, air_ms]) = match Corridor::build(r, width) {

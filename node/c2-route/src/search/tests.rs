@@ -338,6 +338,31 @@ fn past_its_budget_it_says_so() {
 }
 
 #[test]
+fn ends_outside_every_keep_in_are_refused_at_once_with_the_nearest() {
+    let (m, t) = jet();
+    let ao = LatLon::new(31.05, -7.91);
+    let zones = [Zone { name: "AO".into(), kind: ZoneKind::KeepIn, ..keep_out(ao, 4.0 * KM) }];
+    let e = resolve(0, &[]);
+    let plan = |a: LatLon, b: LatLon| {
+        let r = Request { inputs: Inputs { zones: &zones, ..Default::default() }, ..request(m, t, a, b, 1000.0, 0.8, &Calm, &e) };
+        let began = std::time::Instant::now();
+        let o = options(&r);
+        (o.why_none, began.elapsed())
+    };
+    // From 55 km north of the AO across the Atlantic, as the demo's order was: said at once, not after minutes.
+    let (why, took) = plan(destination(ao, 0.0, 55.0 * KM), LatLon::new(50.3, -73.1));
+    let why = why.expect("refused");
+    assert!(why.starts_with("Starts outside every keep-in: AO is 51.0 km away"), "{why}");
+    assert!(took.as_secs_f64() < 1.0, "{took:?}");
+    // From inside it to outside: the end.
+    let (why, _) = plan(ao, destination(ao, 90.0, 30.0 * KM));
+    assert!(why.unwrap().starts_with("Ends outside every keep-in: AO is 26.0 km away"));
+    // Just inside its edge, within its buffer.
+    let (why, _) = plan(destination(ao, 180.0, 3.9 * KM), ao);
+    assert!(why.unwrap().contains("inside AO's edge, within its"));
+}
+
+#[test]
 fn a_closed_corridor_names_what_closed_it() {
     let a = LatLon::new(31.0, -8.0);
     let b = destination(a, 90.0, 40.0 * KM);

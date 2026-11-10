@@ -652,6 +652,14 @@ only once the mouse rests. Measured in headless Chrome on the Atlantic plan: loa
 states over the whole route), dragging at 60–120 fps, 2.4 M states at full detail 377 ms after flying in close; the
 71 km plans as before. That plan shows why it found nothing: nearly every state is closed by a zone or hazard.
 
+*Ends outside every keep-in, refused at once (2026-11-10).* That plan's corridor was closed by the demo's AO keep-in
+(`frontend/src/data/zones.ts`): ALPHA-1 started 55 km outside it, and outside every keep-in everything is closed;
+226 of 17.9 M states were open, all in the AO. The planner found that out only after building the corridor (4 min).
+Now the node checks the order's ends against the keep-ins before it waits for the planner or fetches anything
+(`search::ends_outside`, and `plan_with` first thing): A outside every active keep-in, or within one's buffer of its
+edge, or B so against keep-ins that are always active, is refused in milliseconds, naming the nearest ("Starts outside
+every keep-in: AO is 51.0 km away"). `c2-route` 120 and `c2-node` 215 pass.
+
 ---
 
 ## Item 14 — Weather ✅

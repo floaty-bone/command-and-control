@@ -1424,6 +1424,29 @@ impl Constraints {
             .then_some(Block { what: What::OutsideKeepIn, vol: None })
     }
 
+    /// How far inside the keep-ins a point is, flat (heights aside): the most it is inside any one active at `t`
+    /// (true metres, negative outside every one) and that one's name; None when none is active. With `t` None, only
+    /// where every keep-in is always active (else None): for a time not known, such as the arrival's.
+    pub fn keep_in_margin(&self, p: Sd, t: Option<i64>) -> Option<(f64, &str)> {
+        let mut best: Option<(f64, &str)> = None;
+        for &k in &self.keep_ins {
+            let v = &self.vols[k as usize];
+            let on = match t {
+                Some(t) => v.active(t),
+                None if v.windows.is_empty() => true,
+                None => return None,
+            };
+            if !on {
+                continue;
+            }
+            let inside = -v.dist(p, t.unwrap_or(0));
+            if best.is_none_or(|(b, _)| inside > b) {
+                best = Some((inside, v.name.as_str()));
+            }
+        }
+        best
+    }
+
     /// The terrain floor at a point, m MSL: None where no ground is held there.
     pub fn floor(&self, p: Sd) -> Option<f64> {
         self.terrain.as_ref().and_then(|r| r.floor(p))

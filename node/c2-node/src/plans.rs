@@ -169,6 +169,13 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
     if distance_m(a.a, a.b) < 50.0 {
         return None;
     }
+    // Ends outside every keep-in, or within one's buffer: said at once, before waiting for the planner or fetching
+    // terrain and forecasts for a corridor where everything would be closed.
+    let (zones, _, _) = crate::inputs::all(&a.entities, Node::now_ms());
+    if let Some(why) = search::ends_outside(a.a, a.b, a.depart_ms, &zones, &a.used, &a.model) {
+        tracing::info!(asset = %c.assignee_id, km = (distance_m(a.a, a.b) / 1000.0).round(), "route refused: {why}");
+        return Some(Err(why));
+    }
     let _one = worker().lock().await;
     let began = std::time::Instant::now();
     let length = distance_m(a.a, a.b);
