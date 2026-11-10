@@ -174,7 +174,7 @@ export default function DetailPanel(props: Props) {
                 !ap?.contingency && (
                   <>
                     {/* An aircraft's route is planned by its node, from the preset and settings set here. */}
-                    {asset.kind === 'air' && <RouteTool {...route} />}
+                    {asset.kind === 'air' && <RouteTool {...route} vehicle={props.performance && { ...props.performance.limitTexts, ...props.performance.limits }} vehicleName={props.performance ? `the ${props.performance.name.toLowerCase()}` : undefined} />}
                     <WhenTool when={when} now={time} onChange={onWhen} />
                   </>
                 )

@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import type { AlertLevel } from '../data/alerts'
 import './IconRail.css'
 
-export const RAIL_TABS = ['assets', 'tracks', 'zones', 'alerts', 'tasks', 'agent'] as const
+export const RAIL_TABS = ['assets', 'tracks', 'zones', 'alerts', 'tasks', 'agent', 'settings'] as const
 export type RailTab = (typeof RAIL_TABS)[number]
 
 interface Props {
@@ -59,6 +59,13 @@ const ICON: Record<RailTab, ReactElement> = {
       <path d="M2 3.5 6 7.5 2 11.5M7.5 11.5h5.5" />
     </svg>
   ),
+  // Sliders: the settings the work is done with (route presets, ROUTE_PLANNING_PLAN step 5.1).
+  settings: (
+    <svg viewBox="0 0 15 15" aria-hidden="true">
+      <path d="M1 3.5h13M1 7.5h13M1 11.5h13" />
+      <path d="M4.5 2v3M10.5 6v3M6.5 10v3" />
+    </svg>
+  ),
 }
 
 /** Left nav dock: icon buttons pick what the track-list panel shows. */
@@ -85,6 +92,9 @@ export default function IconRail({ tab, collapsed, trackCount, alertCount, alert
       {item('alerts', 'Alerts', alertCount || undefined, alertLevel)}
       {item('tasks', 'Tasks', taskCount || undefined)}
       {item('agent', agentWorking ? 'Agent (working)' : 'Agent')}
+      {/* Settings sit apart at the rail's foot, as an editor's do: used seldom, always in the same place. */}
+      <span className="rail__fill" />
+      {item('settings', 'Settings')}
     </nav>
   )
 }

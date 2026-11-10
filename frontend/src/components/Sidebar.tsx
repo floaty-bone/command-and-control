@@ -18,6 +18,8 @@ import AssetPanel from './AssetPanel'
 import TaskPanel from './TaskPanel'
 import TrackPanel from './TrackPanel'
 import ZonePanel from './ZonePanel'
+import PresetPanel from './PresetPanel'
+import type { RouteTable, SavedPreset } from '../data/route'
 import './Sidebar.css'
 
 interface Props {
@@ -68,6 +70,9 @@ interface Props {
   /** A proposal pointed at in the agent's panel, and one to bring into view on the map. */
   onPointProposal: (proposalId: string | null) => void
   onFrameProposal: (proposalId: string) => void
+  /** The rail's Settings: the planner's table and the saved route presets (ROUTE_PLANNING_PLAN step 5.1). */
+  routeTable: RouteTable | null
+  presets: SavedPreset[]
 }
 
 /** The tabs whose lists are things in the world, and so can be searched. */
@@ -80,7 +85,7 @@ const Magnifier = () => (
   </svg>
 )
 
-const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks', agent: 'Agent' }
+const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks', agent: 'Agent', settings: 'Settings' }
 
 /** The left panel: a track list, driven by the icon rail rather than its own tabs. */
 export default function Sidebar({
@@ -118,6 +123,8 @@ export default function Sidebar({
   agentFocus,
   onPointProposal,
   onFrameProposal,
+  routeTable,
+  presets,
 }: Props) {
   const terms = words(query)
   const shown = {
@@ -140,6 +147,7 @@ export default function Sidebar({
     alerts: alerts.filter(isActive).length,
     tasks: tasks.filter(isTaskActive).length,
     agent: 0,
+    settings: 0,
   }[tab]
   const unacknowledged = alerts.some(needsAttention)
   // Every name the agent might say, for the links in what it says.
@@ -182,7 +190,7 @@ export default function Sidebar({
               <span className="sidebar__count" title={agent.presence?.up ? agent.presence.qualification : undefined}>
                 {agent.presence?.up ? agent.presence.model : 'None'}
               </span>
-            ) : (
+            ) : tab === 'settings' ? null : (
               <span className="sidebar__count">{filtering ? `${found} of ${total}` : count}</span>
             )}
             {/* What its model is qualified for bounds the modes: one that only looks has none, one that
@@ -314,6 +322,7 @@ export default function Sidebar({
               options={limitOptions}
             />
           )}
+          {tab === 'settings' && <PresetPanel table={routeTable} saved={presets} selectedId={selectedId} onSelect={onSelect} />}
           {tab === 'tasks' && <TaskPanel tasks={shown.tasks} teamOrders={teamOrders} teams={teams} assets={assets} time={time} onCancelTask={onCancelTask} selectedId={selectedId} onSelect={onSelect} onStop={onStop} onMenu={onMenu} />}
         </>
       )}

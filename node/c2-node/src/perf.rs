@@ -62,6 +62,20 @@ pub fn performance(lib: &Library, fit: Option<&PerformanceFit>, e: &Entity) -> R
         flight_predicted: fit.flight_predicted,
         flight_seconds: fit.flight_seconds,
         fitted: fit.figures,
+        limits: c2_route::perf::vehicle_limits(&m)
+            .into_iter()
+            .filter_map(|(k, v)| match v {
+                c2_route::settings::Value::Num(n) => Some((k.to_string(), n)),
+                _ => None,
+            })
+            .collect(),
+        limit_texts: c2_route::perf::vehicle_limits(&m)
+            .into_iter()
+            .filter_map(|(k, v)| match v {
+                c2_route::settings::Value::Text(t) => Some((k.to_string(), t)),
+                _ => None,
+            })
+            .collect(),
     })
 }
 
@@ -117,6 +131,9 @@ mod tests {
         assert!((p.left - 20.0).abs() < 1e-9 && (p.mass_kg - 85.5).abs() < 1e-9, "{p:?}");
         assert!(p.hover_per_min > 1.0 && p.hover_refused.is_empty());
         assert_eq!(p.placeholders, p.figures);
+        // What it fills in a route's settings: its ceiling, and its icing tolerance as a word.
+        assert_eq!(p.limits.get("ceiling"), Some(&p.ceiling_m));
+        assert!(p.limits.contains_key("wind_limit") && p.limit_texts.contains_key("icing_tolerance"), "{p:?}");
         // Its chart: sea level to its ceiling, the jet going furthest high.
         assert_eq!(p.range_by_altitude.len(), 25);
         assert!(p.best_alt_m >= 5000.0, "{}", p.best_alt_m);

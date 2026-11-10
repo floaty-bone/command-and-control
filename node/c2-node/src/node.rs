@@ -2911,7 +2911,8 @@ impl State {
             dangers,
         );
         let used = route::effective(plan, &self.presets, auto);
-        let base = c2_route::settings::preset_index(&plan.preset).unwrap_or(auto);
+        // A saved preset stands on its base (step 5.1: Route.preset named Auto's pick for one).
+        let base = route::base_index(plan, &self.presets, auto);
         let start_ms = c.start_time.as_ref().map_or(0, tasks::ms).max(Node::now_ms());
         Some(route::Basis { from, to, base, used, start_ms, cruise_mps: catalog.cruise_mps })
     }

@@ -97,7 +97,7 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 12/17 (step 4.4 next) |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 13/17 (step 4.4 next) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
@@ -154,6 +154,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 4.1 | The time-dependent A* core: a multi-label search over the mesh's points at every cruise level and the terrain floor, joins flown by the performance model through the wind at the label's time, level changes by the climb and descent schedule, Pareto pruning on cost, fuel, exposure and visibility; a backward search from B as the heuristic; the corridor widened until a route gets round; the FIFO test and the benchmark | ✅ | `255a962` |
 | 4.2 | Range and Fastest: each order planned on its asset's node before it is taken, through the wind at the best altitude; its options (other cost indices, Direct) and arrive-at; the lit route with its points and the profile strip in the order's inspector | ✅ | `f74d145` |
 | 4.3 | Contested and Contested low: reach avoided or costed, visibility and masking, *No route avoids* and Fly exposed; exposure on the map, in the options and the strip; stored routes (Back, Lost link) planned from B, listed in the order and drawn dashed on the map while pointed at | ✅ | `c642a13` `ef9cbfc` `e86f1c8` |
+| 5.1 | Presets and the settings grid finished: a Settings item at the rail's foot lists the route presets (built-in and saved); each opens in the inspector as a settings grid, built-ins read-only with Duplicate, saved ones edited in place and shared at once, deleted behind a confirmation; Auto says what a new order gets; the order's grid shows what the asset's model fills (`vehicle`), dim | ✅ | |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -670,6 +671,24 @@ listed with why. The order's Route section lists them under the options after a 
 LS-001*); pointing at one draws it dashed on the map at its heights. Checked: `c2-route` (the state at B, Back round a
 keep-out, home closed; 121 in all), `c2-node` (which divert; 218), `check:schema`, `sim:route` 10 of 10, headless Chrome. **Step 4.3 is
 done.** Next: 4.4, sweeps, cost breakdowns and binding limits.
+
+**Step 5.1, presets and the settings grid finished (2026-11-10).** A Settings item (sliders) at the rail's foot lists
+the route presets, Built-in (Auto and the four) and Saved, as a table (Preset · Base · Set); selecting one opens it in
+the inspector. A built-in one reads its grid as text with one tool, Duplicate, which publishes an editable copy
+("Contested copy") and selects it; a saved one is renamed in its header, rebased by a dropdown and edited in its grid
+(lit where it differs from its base, a click on the label puts the base's value back), each change shared at once as
+its `PresetDoc`; Delete (trash or the Delete key) asks first. Auto says what every new order gets (choice 1; no
+default of its own to dial). The grid is one component (`SettingsGrid`) for the order and the preset. `Performance`
+gains `limits`/`limit_texts` (29, 30), the model's own value for each setting it limits, so in the order's grid a
+setting left at `vehicle` shows the model's figure, dim, its hover naming the airframe ("Filled by the delta wing");
+without a model it reads `vehicle`, dim. A next order naming a preset deleted anywhere falls back to Auto. Checked:
+`check:route` (presets as plans on their base, Duplicate, deletion, the fill), `check:schema`, `c2-node` perf tests;
+headless Chrome on a mesh of its own (7260-7262, one browser per operator): on A the list, Auto, Contested read-only,
+Duplicate, rename to Night low, floor 45 and reserve 20 lit, an out-of-bounds value held with its reason; on B Night
+low with floor 45, picked for ALPHA-1's next order, ceiling filled dim from the delta wing's model, an order given with
+it, planned on ALPHA-1's node with floor 45 and reserve 20 from the preset; deleted on A, gone on both. Found while
+checking: an order on a saved preset had its `Route.preset` named after Auto's pick ("range"), not the preset's base;
+it now names the base ("contested"). `c2-node` 215 pass.
 
 ---
 
