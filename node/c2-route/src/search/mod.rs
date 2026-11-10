@@ -1026,8 +1026,17 @@ impl Search<'_> {
     fn why_none(&self) -> String {
         // B out of reach of A on the mesh at all: what closes the way. Else what closed the most joins.
         let cut = if self.h.dist[self.mesh.a as usize].is_finite() { None } else { self.h.closed_by };
-        let most = self.blocked.iter().max_by_key(|(k, n)| (**n, k.1)).map(|(&(what, vol), _)| Block { what, vol });
-        match cut.or(most) {
+        let most = self.blocked.iter().max_by_key(|(k, n)| (**n, k.1)).map(|(&(what, vol), n)| (Block { what, vol }, *n));
+        // Ways turned away as inside a threat's reach close it as surely as a refusal does: said where they're the most.
+        let avoided = self.avoided.iter().max_by_key(|(k, n)| (**n, **k)).map(|(&k, &n)| (k, n));
+        if cut.is_none()
+            && let Some((k, n)) = avoided
+            && most.is_none_or(|(_, m)| n > m)
+        {
+            let name = Some(self.c.name(k)).filter(|s| !s.is_empty()).unwrap_or("a threat");
+            return format!("No route: every way on is inside {name}'s reach");
+        }
+        match cut.or(most.map(|m| m.0)) {
             Some(b) => {
                 let d = self.c.describe(&b);
                 let mut said = d.chars();
@@ -1078,12 +1087,18 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         f,
         closest_m: sr.closest.map_or(f64::INFINITY, |c| c.1),
     };
-    let b = mesh.nodes[mesh.b as usize].at;
-    let b_exposed = {
-        let mut alts = (0..nl as u16).filter_map(|k| sr.level_alt(mesh.b, k)).peekable();
-        alts.peek().is_some() && alts.all(|a| c.at(b, a, p.depart_ms).exposed > 0)
+    // Inside a threat's reach at every height a point has: nowhere there to be out of it.
+    let exposed_at_all = |sr: &Search, node: u32| {
+        let at = mesh.nodes[node as usize].at;
+        let mut alts = (0..nl as u16).filter_map(|k| sr.level_alt(node, k)).peekable();
+        alts.peek().is_some() && alts.all(|a| c.at(at, a, p.depart_ms).exposed > 0)
     };
-    sr.start_exposed = c.at(mesh.nodes[mesh.a as usize].at, p.alt_m, p.depart_ms).exposed > 0 || b_exposed;
+    // A is judged at its own height and at every level it can leave on: a start under the ground there is masked by
+    // it, yet every way out is in view.
+    let a_at = mesh.nodes[mesh.a as usize].at;
+    sr.start_exposed = c.at(a_at, p.alt_m, p.depart_ms).exposed > 0
+        || exposed_at_all(&sr, mesh.a)
+        || exposed_at_all(&sr, mesh.b);
     sr.time_on = (0..nl)
         .map(|k| match c.levels.get(k) {
             Some(&a) => sr.time_in_state(a),

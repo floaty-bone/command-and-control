@@ -1525,3 +1525,14 @@ scorecard update (`603e265`).
   one's, and Diverts and Performance are there at the click, folded, with a fading *Working out…* until the node
   answers (Diverts had appeared 2–7.5 s later, from nowhere). Checked in headless Chrome with the user's layout
   (`sim/probe-select.ts` times the node's answers). The node side takes effect when the nodes restart.
+- **Aircraft kept over the ground; a start inside a threat's reach leaves it (2026-11-10).** ALPHA-1, sent on an
+  order flown by heading alone, held its 1,000 m from the Haouz plain into Toubkal (ground about 3,950 m there). The
+  next plan from that point found nothing: judged at 1,000 m, A was masked by the mountain from MAN-02 (2 km off,
+  52 km reach), so avoiding held, and every way out at 4,500–6,000 m was in view; the refusal blamed the terrain
+  floor. The planner now judges A at every level it can leave on as well as its own height (as B already was), so
+  the least exposed way out is flown and said ("Starts inside MAN-02's reach"); a search closed mostly by a reach
+  says so. The simulator (`sim/terrain.ts`) asks its node for the ground under each aircraft and two minutes along its
+  heading, and climbs at 15 m/s to hold 150 m over the highest of it, never under 50 m over the ground beneath.
+  Every start in the fleet was already over its ground. Checked by a test (`a_start_under_the_ground_inside_a_reach_
+  still_leaves_it`) and by flying ALPHA-1 south into the massif against the running node (never under 159 m AGL).
+  The simulator side takes effect when `npm run dev` restarts.

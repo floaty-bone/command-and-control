@@ -21,6 +21,7 @@ import {
 import type { Zone } from '../src/data/zones'
 import { NodeClient } from '../src/lib/nodeClient'
 import { flownOf, setpointFor, withFlown, type Flown } from './flown'
+import { overGround, readGround } from './terrain'
 import { canCapture, capture } from './stills'
 import type { Still, Track } from '../src/data/tracks'
 import {
@@ -430,6 +431,9 @@ function tick() {
   // as stale. After a stall it catches up a few seconds a tick rather than jumping.
   const dt = Math.max(0.25, Math.min(5, (Date.now() - epoch()) / 1000 - world.time))
   world = withFlown(stepWorld(withFlown(world, flown), dt), flown)
+  // Aircraft over the ground: a heading flown without a route holds its height, whatever rises ahead.
+  world = { ...world, assets: overGround(world.assets, dt) }
+  readGround(client, world.assets, (id) => flown.has(id))
   if (!client.connected) return
   const sends: Promise<unknown>[] = []
   const publish = (what: string, body: Parameters<NodeClient['request']>[0], via = client) => {

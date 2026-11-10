@@ -542,7 +542,12 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
     // Exposed though avoiding: A or B is inside a reach.
     if base.exposure_mode == ExposureMode::Avoid && route.cost.exposed_s >= 0.5 {
         let end = |p: &Point| if p.exposed { k.c.at(k.c.frame.to_sd(p.at), p.alt_m, p.t_ms).first_exposed } else { None };
-        let (a, b) = (route.points.first().and_then(end), route.points.last().and_then(end));
+        let at = |p: &Point, alt: f64| k.c.at(k.c.frame.to_sd(p.at), alt, p.t_ms).first_exposed;
+        // A at its own height, and at the height it leaves on: a start under the ground is masked by it.
+        let a = route.points.first().and_then(|p| {
+            end(p).or_else(|| route.points.get(1).and_then(|q| q.exposed.then(|| at(p, q.alt_m)).flatten()))
+        });
+        let b = route.points.last().and_then(end);
         let said = match (a, b) {
             (_, Some(v)) => format!("B is inside {}'s reach", k.c.name(v)),
             (Some(v), None) => format!("Starts inside {}'s reach", k.c.name(v)),

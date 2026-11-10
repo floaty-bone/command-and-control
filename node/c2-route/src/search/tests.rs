@@ -940,3 +940,31 @@ fn a_level_metre_is_bounded_between_its_samples() {
         assert!(worst >= heuristic::LEVEL_MARGIN, "{v}: {worst}");
     }
 }
+/// A plateau at 2,000 m.
+struct Plateau;
+
+impl Ground for Plateau {
+    fn ground_msl(&self, _: LatLon) -> Option<f64> {
+        Some(2000.0)
+    }
+}
+
+#[test]
+fn a_start_under_the_ground_inside_a_reach_still_leaves_it() {
+    // A given under the ground (a height the ground masks), inside a reach every level over the ground is in: it is
+    // judged at the levels it can leave on, so the least exposed way out is flown, not every way refused.
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 40.0 * KM);
+    let f = Frame::new(a, b);
+    let threats = [threat("MAN-02", f.to_latlon(Sd::new(2.0 * KM, 0.0)), 12.0 * KM, false)];
+    let e = resolve(0, &[&changes(&[("corridor_width", 20.0)], &[])]);
+    let r = Request {
+        inputs: Inputs { threats: &threats, ground: Some(&Plateau), ..Default::default() },
+        ..request(m, t, a, b, 1000.0, 0.8, &Calm, &e)
+    };
+    let o = options(&r);
+    let d = o.route.unwrap_or_else(|| panic!("{:?}", o.why_none));
+    assert!(d.cost.exposed_s > 0.0);
+    assert!(o.note.starts_with("Starts inside MAN-02's reach: "), "{}", o.note);
+}
