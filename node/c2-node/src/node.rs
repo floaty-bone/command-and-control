@@ -613,6 +613,9 @@ impl Node {
             Some(Body::Reach(r)) => {
                 return Ok(QueryReply { reach: Some(crate::diverts::reach(self, &r).await?), ..Default::default() });
             }
+            Some(Body::PlanSweep(q)) => {
+                return Ok(QueryReply { sweep: Some(crate::plans::sweep(self, q).await?), ..Default::default() });
+            }
             None => return Err("empty query".into()),
         };
         let st = self.state.lock().await;

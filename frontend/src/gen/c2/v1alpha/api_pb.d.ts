@@ -5,7 +5,7 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { ContingencyAction, Entity, FitProposal, FittedFigure, SetpointMode, Template } from "./entity_pb";
-import type { PlanRequest, Route, Task, TaskSpec, TaskType } from "./task_pb";
+import type { PlanRequest, Route, RouteOption, Task, TaskSpec, TaskType } from "./task_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { WeatherBox } from "./source_pb";
 import type { Alert } from "./alert_pb";
@@ -1719,6 +1719,15 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: ReachQuery;
     case: "reach";
+  } | {
+    /**
+     * An order's plan swept over one or two numeric settings (ROUTE_PLANNING_PLAN step 4.4), from what this node
+     * holds; answered with QueryReply's `sweep`.
+     *
+     * @generated from field: c2.v1alpha.PlanSweep plan_sweep = 11;
+     */
+    value: PlanSweep;
+    case: "planSweep";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1727,6 +1736,123 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
  * Use `create(QuerySchema)` to create a new message.
  */
 export declare const QuerySchema: GenMessage<Query>;
+
+/**
+ * The plan for an asset from where it is now to `to`, at every point of up to two settings' ranges (25 points at
+ * most).
+ *
+ * @generated from message c2.v1alpha.PlanSweep
+ */
+export declare type PlanSweep = Message<"c2.v1alpha.PlanSweep"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * @generated from field: c2.v1alpha.LatLon to = 2;
+   */
+  to?: LatLon | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.PlanRequest plan = 3;
+   */
+  plan?: PlanRequest | undefined;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.SweepAxis axes = 4;
+   */
+  axes: SweepAxis[];
+};
+
+/**
+ * Describes the message c2.v1alpha.PlanSweep.
+ * Use `create(PlanSweepSchema)` to create a new message.
+ */
+export declare const PlanSweepSchema: GenMessage<PlanSweep>;
+
+/**
+ * One setting swept: from, to, in `steps` values (1 for `from` alone).
+ *
+ * @generated from message c2.v1alpha.SweepAxis
+ */
+export declare type SweepAxis = Message<"c2.v1alpha.SweepAxis"> & {
+  /**
+   * @generated from field: string setting = 1;
+   */
+  setting: string;
+
+  /**
+   * @generated from field: double from = 2;
+   */
+  from: number;
+
+  /**
+   * @generated from field: double to = 3;
+   */
+  to: number;
+
+  /**
+   * @generated from field: uint32 steps = 4;
+   */
+  steps: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.SweepAxis.
+ * Use `create(SweepAxisSchema)` to create a new message.
+ */
+export declare const SweepAxisSchema: GenMessage<SweepAxis>;
+
+/**
+ * What a sweep found: the routes no other beats on time, fuel, exposure and visibility, each with its swept values as
+ * its settings, its cost by term, binding limits and points.
+ *
+ * @generated from message c2.v1alpha.Sweep
+ */
+export declare type Sweep = Message<"c2.v1alpha.Sweep"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.RouteOption routes = 1;
+   */
+  routes: RouteOption[];
+
+  /**
+   * The points another route beat or matched: settings and cost only, for the scatter.
+   *
+   * @generated from field: repeated c2.v1alpha.RouteOption dominated = 2;
+   */
+  dominated: RouteOption[];
+
+  /**
+   * Points planned, and those with no route (the first one's reason in `note`).
+   *
+   * @generated from field: uint32 points = 3;
+   */
+  points: number;
+
+  /**
+   * @generated from field: uint32 failed = 4;
+   */
+  failed: number;
+
+  /**
+   * @generated from field: string note = 5;
+   */
+  note: string;
+
+  /**
+   * The time it took, ms.
+   *
+   * @generated from field: double ms = 6;
+   */
+  ms: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.Sweep.
+ * Use `create(SweepSchema)` to create a new message.
+ */
+export declare const SweepSchema: GenMessage<Sweep>;
 
 /**
  * @generated from message c2.v1alpha.ViewshedQuery
@@ -2807,6 +2933,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: c2.v1alpha.Reach reach = 9;
    */
   reach?: Reach | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Sweep sweep = 10;
+   */
+  sweep?: Sweep | undefined;
 };
 
 /**

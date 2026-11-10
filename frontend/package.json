@@ -32,6 +32,7 @@
     "sim:reach": "rolldown sim/reach.ts --format esm --platform node --file node_modules/.cache/reach-sim.mjs --log-level warn && node node_modules/.cache/reach-sim.mjs",
     "sim:check": "rolldown sim/check.ts --format esm --platform node --file node_modules/.cache/check-sim.mjs --log-level warn && node node_modules/.cache/check-sim.mjs",
     "sim:route": "rolldown sim/route.ts --format esm --platform node --file node_modules/.cache/route-sim.mjs --log-level warn && node node_modules/.cache/route-sim.mjs",
+    "sim:sweep": "rolldown sim/sweep.ts --format esm --platform node --file node_modules/.cache/sweep-sim.mjs --log-level warn && node node_modules/.cache/sweep-sim.mjs",
     "sim:geodesy": "rolldown sim/geodesy.ts --format esm --platform node --file node_modules/.cache/geodesy-sim.mjs --log-level warn && node node_modules/.cache/geodesy-sim.mjs",
     "sim:fit": "rolldown sim/fit.ts --format esm --platform node --file node_modules/.cache/fit-sim.mjs --log-level warn && node node_modules/.cache/fit-sim.mjs",
     "revoke": "rolldown sim/revoke.ts --format esm --platform node --file node_modules/.cache/revoke.mjs --log-level warn && node node_modules/.cache/revoke.mjs",

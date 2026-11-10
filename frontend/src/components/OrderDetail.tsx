@@ -1,5 +1,5 @@
 import type { Asset } from '../data/assets'
-import type { OrderCheck, StoredRoute } from '../data/route'
+import { AUTO_PLAN, type FlightPoint, type OrderCheck, type RouteTable, type SavedPreset, type StoredRoute } from '../data/route'
 import { isActive, isScheduled, jobStatus, logDetail, logWhat, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoFull, type Task, type TaskSpec } from '../data/tasks'
 import { leadOf, type TeamOrder } from '../data/teamOrders'
 import type { Team } from '../data/teams'
@@ -37,6 +37,17 @@ interface Props {
   onRetime: (x: number, y: number) => void
   /** A stored route pointed at in the Route section, to draw on the map; null when none (step 4.3c). */
   onShowStored?: (r: StoredRoute | null) => void
+  /** Step 4.4: the settings table and saved presets for its grid; a swept route selected, to draw; and the order given again with a swept route's settings. */
+  routeTable?: RouteTable | null
+  saved?: SavedPreset[]
+  onShowSwept?: (points: FlightPoint[] | null) => void
+  onFly?: (settings: Record<string, number>) => void
+}
+
+/** What a sweep of an order plans (step 4.4): its asset to its B with its plan, while it is still to be flown. */
+function sweepable(task: Task, assets: Asset[]) {
+  const to = task.spec.type === 'moveTo' ? task.spec.point : task.spec.type === 'returnToBase' ? assets.find((a) => a.id === task.assetId)?.home : undefined
+  return to ? { assetId: task.assetId, to: { lat: to.lat, lon: to.lon }, plan: task.plan ?? AUTO_PLAN } : undefined
 }
 
 /** Where an order is aimed, as a link when it is something in the picture. */
@@ -48,7 +59,7 @@ const targetOf = (spec: TaskSpec) =>
  * entry by entry, oldest first, each with its time, what happened and who did it, as the node that owns it
  * recorded it. A team's order lists its shares, each a click from its own.
  */
-export default function OrderDetail({ task, order, check, assets, teams, zones = [], threats = [], client = null, ruleZone, time, onSelect, onStop, onRetime, onShowStored }: Props) {
+export default function OrderDetail({ task, order, check, assets, teams, zones = [], threats = [], client = null, ruleZone, time, onSelect, onStop, onRetime, onShowStored, routeTable = null, saved = [], onShowSwept, onFly }: Props) {
   if (!task && !order) {
     return (
       <aside className="inspector">
@@ -129,6 +140,11 @@ export default function OrderDetail({ task, order, check, assets, teams, zones =
           time={time}
           epochMs={epoch()}
           onShowStored={onShowStored}
+          table={routeTable}
+          saved={saved}
+          order={sweepable(task, assets)}
+          onShowSwept={onShowSwept}
+          onFly={onFly}
         />
       )}
 

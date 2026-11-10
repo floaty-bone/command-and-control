@@ -546,7 +546,41 @@ message Query {
     // How far an asset can go through the wind and where it can land (ROUTE_PLANNING_PLAN step 3.3), from what this
     // node holds; answered with QueryReply's `reach`.
     ReachQuery reach = 10;
+    // An order's plan swept over one or two numeric settings (ROUTE_PLANNING_PLAN step 4.4), from what this node
+    // holds; answered with QueryReply's `sweep`.
+    PlanSweep plan_sweep = 11;
   }
+}
+
+// The plan for an asset from where it is now to `to`, at every point of up to two settings' ranges (25 points at
+// most).
+message PlanSweep {
+  string asset_id = 1;
+  LatLon to = 2;
+  PlanRequest plan = 3;
+  repeated SweepAxis axes = 4;
+}
+
+// One setting swept: from, to, in `steps` values (1 for `from` alone).
+message SweepAxis {
+  string setting = 1;
+  double from = 2;
+  double to = 3;
+  uint32 steps = 4;
+}
+
+// What a sweep found: the routes no other beats on time, fuel, exposure and visibility, each with its swept values as
+// its settings, its cost by term, binding limits and points.
+message Sweep {
+  repeated RouteOption routes = 1;
+  // The points another route beat or matched: settings and cost only, for the scatter.
+  repeated RouteOption dominated = 2;
+  // Points planned, and those with no route (the first one's reason in `note`).
+  uint32 points = 3;
+  uint32 failed = 4;
+  string note = 5;
+  // The time it took, ms.
+  double ms = 6;
 }
 
 message ViewshedQuery {
@@ -838,6 +872,7 @@ message QueryReply {
   BurnTable burn_table = 7;
   Viewshed viewshed = 8;
   Reach reach = 9;
+  Sweep sweep = 10;
 }
 
 message Candidate {

@@ -1232,7 +1232,7 @@ the best divert, none when that is home or nothing passes); `c2-route` 121 and `
 link to it and Back home, both clear of SAM-1); headless Chrome on its mesh: the Route section's stored lines and
 each drawn dashed on the map while pointed at. **Step 4.3 is done.**
 
-#### Step 4.4 — Sweeps, cost breakdowns and binding limits
+#### Step 4.4 — Sweeps, cost breakdowns and binding limits ✅
 
 **What the operator sees.**
 - **Sweeps.** In the order's Settings grid, any numeric setting can be swept: right-click its label, then *Sweep*,
@@ -1258,6 +1258,56 @@ each drawn dashed on the map while pointed at. **Step 4.3 is done.**
   - sweeping `cost_index` gives a monotone time–fuel frontier
   - a binding reserve is reported when the route is at it
 - **Headless Chrome:** a sweep, the scatter and its selection.
+
+**Design as built (2026-11-10), decided on the user's behalf:**
+- **Which grid.** The next order's grid (the Route tool's popover) has no B yet, so the sweep belongs to an order
+  given: its Route section gains a folded *Settings* line, the order's own grid read-only (`SettingsGrid`, its
+  `task.plan`). Right-click a numeric label (in any grid with an order to sweep) → *Sweep*: an axis line appears
+  under the options, `cost index  0 – 5  ×6  ⨯`, its from and to the setting's bounds clipped round the value used
+  (half to double; the bounds for `cost_index`), 5 steps; a second makes two axes, the product held to 25 (the
+  second's steps shrink). A play tool in the axes' header runs it; the note says what it is doing.
+- **On the wire.** `Query.plan_sweep = 11`: `PlanSweep { asset_id; LatLon to; PlanRequest plan; repeated SweepAxis
+  axes }`, `SweepAxis { setting; from; to; steps }`; answered with `QueryReply.sweep = 10`: `Sweep { repeated
+  RouteOption routes (the non-dominated, in the sweep's order, `settings` its swept values); repeated RouteOption
+  dominated (cost and settings, no points: for the scatter); uint32 points; uint32 failed; string note; }`. `Binding`
+  is now filled on `Route.binding` and every `RouteOption.binding`.
+- **Where it runs.** On the node it is asked of, from what it holds (as the reach is): the asset's model, the order's
+  plan resolved as for an order (`route_basis`), from where the asset is now to the order's B; one plan at a time with
+  orders (the planner's lock).
+- **`search::sweep`.** Every grid point's settings resolved; points whose compile, mesh and window read the same
+  (`Params`, `Spec`, `window`, `corridor_width` equal) share one corridor: each group's first point is planned with
+  `plan_with` (its corridor widened as an order's), the rest searched on that corridor (`Corridor::search`, its own
+  heuristic for its settings), all on a pool of the cores. Each point's budget at most 30 s. `arrive_at` is not
+  swept (a time; a sweep's point is a plain search). Kept: a route no other is as good as on every count of time,
+  fuel, exposed and visible seconds; equal ones (1 s, 0.1% fuel, 0.5 s) kept once, the first in the sweep's order.
+- **`search::explain`.** `Described.binding`, by walking the route at the compile's step: `reserve_at_b` and
+  `max_flight_time` (with fuel limits on; "at B"), `ceiling` (the compile's, the vehicle's where unset), `floor` or
+  `terrain_clearance` (whichever makes the floor there), `airspeed_max` / `airspeed_min`, by legs ("legs 3–5"),
+  `zone_buffer` for each keep-out and `threat_buffer` for each threat's reach the route passes outside (by name and
+  leg), and `exposure_allowance_s` under minimise ("en route"). Binding: margin within 10% of the value, in the
+  setting's unit. `RouteCost.terms` and each point's `why` were already filled (step 4.2).
+- **The table.** With a sweep the options list becomes its routes: one column per swept setting, then time, fuel,
+  reserve, exposure (contested) and the total cost. Cost by term is left to each row's unfolding and the scatter's
+  axes (a column for each of seven terms doesn't fit an inspector). Any row (the order's options too) unfolds on a
+  click to its terms and binding limits; a sweep row clicked is also selected, drawn on the map dashed as a stored
+  route is, and offers *Fly this*: the same order again with those settings, a person's.
+- **The scatter**, over the table, 100 px high: two small axis pickers (any column; time × fuel first), each
+  non-dominated route a dot, its brightness its exposure where contested, dominated points as dim hollow rings, the
+  selected one ringed in the accent; a click selects. Only the axes' end values are labelled.
+
+**Done 2026-11-10** as designed (`search::sweep`, `search::explain`, `Constraints::clearances`; the node's
+`plans::sweep`; `RouteSweep.tsx`). Differences: the order's grid is a folded *Settings* line in the Route section, and
+the right-click works in any grid given an order to sweep (the Route tool's popover has none); a new axis is clipped
+round the value used (half to double), its fields typed in place. Which settings split a sweep into corridors is
+found by comparing what the corridor reads, not listed (a test holds the list it comes to: the compile's, the mesh's,
+the window's and the hazard costs). Checks: `c2-route` 129 (6 new: the cost-index frontier on one corridor, monotone
+in time and fuel; a floor sweep building a corridor per value; the grid's limits; what splits corridors; a reserve
+binding at B with its margin, and not when far; legs as runs); `check:schema` (a sweep asked and answered, binding on
+a route and an option); `npm run sim:sweep` (its own mesh, 7290-7291): an order with its options' binding, the cost
+index 0–5 in 6 points kept as six routes, 7:11 at 5.73 kg to 12:23 at 4.26 kg, floor × cost index in 9 points, 26
+points refused; headless Chrome on that mesh: the right-click, the axis typed in, the run, the scatter and table, a
+dot clicked selecting its row, unfolded with *Fly this*. A sweep plans on the node it is asked of (the operator's
+here), under the planner's lock with orders.
 
 ### Part 5 — The operator and the agent
 

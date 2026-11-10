@@ -42,7 +42,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { AUTO_PLAN, baseOf, BUILTIN, duplicate, NO_AVOIDING_ROUTE, planStanding, type Plan, type RouteTable, type SavedPreset, type StoredRoute } from './data/route'
+import { AUTO_PLAN, baseOf, BUILTIN, duplicate, NO_AVOIDING_ROUTE, planStanding, type FlightPoint, type Plan, type RouteTable, type SavedPreset, type StoredRoute } from './data/route'
 import PresetDetail from './components/PresetDetail'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity, epoch } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
@@ -1139,7 +1139,10 @@ export default function App() {
   // The stored route pointed at in the selected order's Route section, drawn dashed on the map (step 4.3c); only while
   // that order is selected.
   const [storedPointed, setStoredPointed] = useState<{ taskId: string; route: StoredRoute } | null>(null)
-  const shownStored = storedPointed && storedPointed.taskId === selectedId ? storedPointed.route : null
+  // A swept route selected in an order's Route section (step 4.4), drawn as a stored one is while nothing is pointed at.
+  const [sweptShown, setSweptShown] = useState<{ taskId: string; points: FlightPoint[] } | null>(null)
+  const shownStored =
+    storedPointed && storedPointed.taskId === selectedId ? storedPointed.route : sweptShown && sweptShown.taskId === selectedId ? { points: sweptShown.points } : null
   // The bearing pointed at in a signal's panel, by its asset; only while that signal is selected.
   const [bearingPointed, setBearingPointed] = useState<{ signalId: string; assetId: string } | null>(null)
   const shownBearing = bearingPointed && bearingPointed.signalId === selectedId ? bearingPointed.assetId : null
@@ -1393,6 +1396,15 @@ export default function App() {
                 if (t) setRetiming({ id: selectedTask?.id ?? selectedTeamOrder!.id, startAt: t.startAt, endAt: t.endAt, x, y })
               }}
               onShowStored={(r) => setStoredPointed(r && selectedTask ? { taskId: selectedTask.id, route: r } : null)}
+              routeTable={routeTable}
+              saved={savedShown}
+              onShowSwept={(points) => setSweptShown(points && selectedTask ? { taskId: selectedTask.id, points } : null)}
+              onFly={(settings) => {
+                if (!selectedTask) return
+                const given = selectedTask.plan ?? AUTO_PLAN
+                const choices = Object.fromEntries(Object.entries(given.choices).filter(([k]) => !(k in settings)))
+                send(selectedTask.assetId, selectedTask.spec, NOW, { ...given, settings: { ...given.settings, ...settings }, choices })
+              }}
             />
           ) : selectedTeam ? (
             <TeamDetail

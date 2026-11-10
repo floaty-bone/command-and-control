@@ -41,6 +41,8 @@ mod plan;
 mod profile;
 mod report;
 pub mod stored;
+pub mod explain;
+pub mod sweep;
 
 pub use air::AirGrid;
 pub use report::report;

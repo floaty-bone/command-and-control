@@ -141,3 +141,254 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Step 4.4: a row with a breakdown folds open on a click, under it across every column. */
+.route-opt--folds > span {
+  cursor: default;
+}
+.route-opt--folds:hover > span,
+.route-opt--open > span {
+  color: var(--text-value);
+}
+.route-opts__unfold {
+  grid-column: 1 / -1;
+}
+.route__note--warn {
+  color: var(--warning);
+}
+
+/* Its cost by term on one wrapping line, then the binding limits as aligned columns. */
+.route-why {
+  margin: 1px 0 3px;
+  padding: 2px 0 4px 8px;
+  border-left: 1px solid var(--separator);
+  color: var(--text-value);
+}
+.route-why__terms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--s2);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.route-why__dim {
+  color: var(--text-tertiary);
+}
+.route-why__none {
+  color: var(--text-tertiary);
+  line-height: 16px;
+}
+.route-why__binding {
+  display: grid;
+  grid-template-columns: auto auto auto auto minmax(0, 1fr);
+  column-gap: var(--s2);
+}
+.route-why__row {
+  display: contents;
+}
+.route-why__row > span {
+  line-height: 16px;
+  white-space: nowrap;
+}
+.route-why__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.route-why__where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+.route-why__fly {
+  margin-left: auto;
+  height: 16px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+/* The order's own settings, folded: right-click a number's name to sweep it. */
+.route-settings > summary {
+  height: 18px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  cursor: default;
+  list-style: none;
+}
+.route-settings > summary::-webkit-details-marker {
+  display: none;
+}
+.route-settings > summary::before {
+  content: '';
+  display: inline-block;
+  margin-right: 5px;
+  border: 3.5px solid transparent;
+  border-left-color: currentColor;
+  vertical-align: 0;
+}
+.route-settings[open] > summary::before {
+  border-left-color: transparent;
+  border-top-color: currentColor;
+  vertical-align: -2px;
+}
+
+/* The axes swept, one line each, under a header with the point count and the run and clear tools. */
+.route-sweep {
+  margin: 2px 0 4px;
+}
+.route-sweep__head,
+.route-sweep__axis {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 20px;
+}
+.route-sweep__title {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.route-sweep__count {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.route-sweep__count--bad {
+  color: var(--warning);
+}
+.route-sweep__tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-secondary);
+}
+.route-sweep__tool:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+.route-sweep__tool:disabled {
+  color: var(--text-tertiary);
+}
+.route-sweep__key {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-value);
+}
+.route-sweep__dim {
+  color: var(--text-tertiary);
+}
+.route-sweep__field {
+  width: 46px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.route-sweep__field--bad {
+  color: var(--warning);
+}
+
+/* A sweep's routes: the scatter over the table. */
+.route-sw__axes {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 20px;
+}
+.route-sw__pick {
+  max-width: 96px;
+}
+.route-sw__dim {
+  color: var(--text-tertiary);
+}
+.route-sw__key {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.route-sw__plot {
+  display: block;
+}
+.route-sw__axis {
+  stroke: var(--separator);
+  stroke-width: 1;
+}
+.route-sw__tick {
+  fill: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.route-sw__dot {
+  fill: #8ab4ff;
+}
+.route-sw__dominated {
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1;
+}
+.route-sw__ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.route-sw__ring--hover {
+  stroke: var(--text-secondary);
+  stroke-width: 1;
+}
+.route-sw__table {
+  display: grid;
+  column-gap: 0;
+  margin-top: 2px;
+  border-top: 1px solid var(--separator);
+}
+.route-sw__group,
+.route-sw__row {
+  display: contents;
+}
+.route-sw__row > span {
+  padding: 2px 0 2px var(--s2);
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  cursor: default;
+}
+.route-sw__row--head > span {
+  color: var(--text-secondary);
+}
+.route-sw__row--hover > span {
+  color: var(--text-value);
+}
+.route-sw__row--selected > span {
+  color: var(--text);
+  background: var(--bg-selected);
+}
+.route-sw__row > span:first-child {
+  padding-left: 2px;
+}
+.route-sw__row > span:last-child {
+  padding-right: 2px;
+}
+.route-sw__swept {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.route-sw__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.route-sw__unfold {
+  grid-column: 1 / -1;
+}
+.route-sw__note {
+  padding: 2px 0;
+  color: var(--text-tertiary);
+}

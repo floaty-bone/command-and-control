@@ -129,12 +129,16 @@ fn cost_pb(c: &Costs) -> RouteCost {
     }
 }
 
+fn binding_pb(b: &[c2_route::search::explain::Binding]) -> Vec<crate::pb::Binding> {
+    b.iter().map(|b| crate::pb::Binding { setting: b.setting.into(), value: b.value, margin: b.margin, r#where: b.at.clone() }).collect()
+}
+
 fn option_pb(d: &Described) -> RouteOption {
     RouteOption {
         label: d.label.clone(),
         settings: d.settings.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
         cost: (!d.points.is_empty()).then(|| cost_pb(&d.cost)),
-        binding: Vec::new(),
+        binding: binding_pb(&d.binding),
         points: d.points.iter().map(point_pb).collect(),
         note: d.note.clone(),
     }
@@ -313,7 +317,7 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             preset: PRESETS[a.base].id.to_string(),
             points: best.points.iter().map(point_pb).collect(),
             cost: Some(cost_pb(&best.cost)),
-            binding: Vec::new(),
+            binding: binding_pb(&best.binding),
             options: o.options.iter().map(option_pb).collect(),
             model_source: model_source(&a.model),
             planned_at: Some(crate::tasks::timestamp(now)),
@@ -458,6 +462,119 @@ async fn stored(node: &Node, asset: &str, k: Keep, tables: Arc<Tables>, route: &
         .collect();
     tracing::info!(asset, ms = lap.elapsed().as_millis() as u64, routes = %said.join("; "), "stored routes planned");
     out
+}
+
+/// An order's plan swept over one or two numeric settings (ROUTE_PLANNING_PLAN step 4.4), from what this node holds:
+/// the asset's model, its plan resolved as an order's, from where it is now to `to`. The routes no other beats, then
+/// the rest for the scatter. One plan at a time with orders.
+pub async fn sweep(node: &Node, q: crate::pb::PlanSweep) -> Result<crate::pb::Sweep, String> {
+    use c2_route::search::sweep::{self as sw, Axis};
+    use crate::pb::{task_spec::Spec, MoveTo, TaskSpec};
+    let to = q.to.clone().ok_or("No B to sweep to")?;
+    let plan = crate::route::normalise(q.plan.clone());
+    if let Some(why) = crate::route::invalid(&plan, &node.state.lock().await.presets) {
+        return Err(why);
+    }
+    let c = CreateTask {
+        assignee_id: q.asset_id.clone(),
+        spec: Some(TaskSpec { spec: Some(Spec::MoveTo(MoveTo { point: Some(to) })) }),
+        plan: Some(plan.clone()),
+        ..Default::default()
+    };
+    let axes: Vec<Axis> = q.axes.iter().map(|a| Axis { key: a.setting.clone(), from: a.from, to: a.to, steps: a.steps as usize }).collect();
+    sw::check(&axes)?;
+    let mut a = {
+        let st = node.state.lock().await;
+        let e = st.store.get(&c.assignee_id).ok_or("No such asset")?;
+        let fit = crate::fits::of(&st.store, &c.assignee_id);
+        let model = crate::fits::model_for(&st.vehicles, fit.as_ref(), &e).ok_or("No performance model for this asset")?;
+        let b = st.route_basis(&c, &plan).ok_or("Its position isn't known")?;
+        let share = e.power_state.as_ref().map_or(1.0, |p| p.percent_remaining / 100.0);
+        let stores = if model.store.is_some() { crate::perf::stores(&e) } else { 0 };
+        Ask {
+            tables: st.tables.get(model.vehicle()).cloned(),
+            start: model.at_share(share, stores),
+            model,
+            a: Ll::new(b.from.lat_deg, b.from.lon_deg),
+            b: Ll::new(b.to.lat_deg, b.to.lon_deg),
+            alt: crate::heights::msl(&b.from),
+            depart_ms: b.start_ms,
+            base: b.base,
+            used: b.used.clone(),
+            from: b.from.clone(),
+            to: b.to.clone(),
+            cruise_mps: b.cruise_mps,
+            entities: st.store.snapshot(),
+            home: None,
+            stores,
+        }
+    };
+    a.model.endless = !table::fuel_on(&a.used);
+    if distance_m(a.a, a.b) < 50.0 {
+        return Err("Already there".into());
+    }
+    let (zones, _, _) = crate::inputs::all(&a.entities, Node::now_ms());
+    if let Some(why) = search::ends_outside(a.a, a.b, a.depart_ms, &zones, &a.used, &a.model) {
+        return Err(why);
+    }
+    let _one = worker().lock().await;
+    let length = distance_m(a.a, a.b);
+    let centre = Ll::new((a.a.lat + a.b.lat) / 2.0, (a.a.lon + a.b.lon) / 2.0);
+    let disc = Disc { lat: centre.lat, lon: centre.lon, r_m: length / 2.0 + (length / 4.0).max(20_000.0) + MARGIN_M };
+    let window = search::window(&a.used, &a.model, a.depart_ms);
+    let (ground, generation) = held_ground(node, disc).await;
+    let mut models = held_models(node, disc, window.from_ms, window.to_ms).await;
+    if let Some(Value::Text(t)) = a.used.get("models")
+        && t == "ecmwf"
+    {
+        models.sort_by_key(|m| m.model() != "ECMWF");
+    }
+    let (zones, mut hazards, threats) = crate::inputs::all(&a.entities, Node::now_ms());
+    if !table::weather_on(&a.used) {
+        hazards.clear();
+    }
+    let asset = q.asset_id.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        let tables = a.tables.clone().unwrap_or_else(|| Arc::new(Tables::build(&a.model)));
+        let ground: SharedGround = Arc::new(ground);
+        let winds: &dyn Winds = models.first().map_or(&Calm as &dyn Winds, |h| h as &dyn Winds);
+        let r = Request {
+            a: a.a,
+            b: a.b,
+            alt_m: a.alt,
+            depart_ms: a.depart_ms,
+            start: a.start,
+            model: &a.model,
+            tables: &tables,
+            winds,
+            inputs: Inputs {
+                zones: &zones,
+                hazards: &hazards,
+                threats: &threats,
+                ground: Some(&*ground as &dyn c2_route::compile::Ground),
+                weather: None,
+                masking: Some(Masking { masks: crate::checks::masks(), ground: &ground, generation }),
+            },
+            settings: &a.used,
+        };
+        sw::sweep(&r, &axes)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let failed: Vec<&sw::Swept> = out.points.iter().filter(|p| p.route.is_none()).collect();
+    let note = failed.first().and_then(|p| p.why_none.clone()).map(|w| format!("{} of {} with no route: {w}", failed.len(), out.points.len())).unwrap_or_default();
+    tracing::info!(asset, points = out.points.len(), kept = out.front.len(), corridors = out.corridors, ms = out.ms as u64, "route swept");
+    let mut routes = Vec::new();
+    let mut dominated = Vec::new();
+    for (i, p) in out.points.iter().enumerate() {
+        let Some(d) = &p.route else { continue };
+        if out.front.contains(&i) {
+            routes.push(option_pb(d));
+        } else {
+            dominated.push(RouteOption { points: Vec::new(), binding: Vec::new(), ..option_pb(d) });
+        }
+    }
+    Ok(crate::pb::Sweep { routes, dominated, points: out.points.len() as u32, failed: failed.len() as u32, note, ms: out.ms })
 }
 
 #[cfg(test)]
