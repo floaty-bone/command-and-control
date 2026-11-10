@@ -640,6 +640,18 @@ the time moved; `--watch` again on every save, `KEY=VALUE` settings without a re
 reference (the references are now this loop's own: dev build, four at once), `--all` adds the long dumps. The two
 Atlantic-scale dumps (ops-1_1794231967118, _1794234024925) take ~220 s each in release: the long-route time still to do.
 
+*The mesh viewer, on the app's globe and quick at any length (2026-11-10).* The cross-Atlantic plan (779,661 points ×
+23 levels, 17.9 M states, a 131 MB file) never finished loading in 10 minutes, and the camera froze. The viewer now
+draws only on the globe, set up as the app's is (`dev/globe.ts`: Terrarium terrain under the terrain style's ground
+shader, exaggerated with the mesh, dark space, the light over the shoulder); the flat three.js view is gone. The
+corridor is cut into about 120 stretches along s, and each is drawn at the detail its distance from the eye allows:
+every state close up, else a coarser lattice of the mesh's own points (2, 4, 8… km) at no less than 3 px apart.
+Stretches are built when first wanted and kept (12 M points at most), the building spread over frames; each is one
+float buffer about its own centre, drawn by a bare draw command, without Cesium's geometry pipeline. Hovering picks
+only once the mouse rests. Measured in headless Chrome on the Atlantic plan: loaded and drawn in 4.4 s (66,000
+states over the whole route), dragging at 60–120 fps, 2.4 M states at full detail 377 ms after flying in close; the
+71 km plans as before. That plan shows why it found nothing: nearly every state is closed by a zone or hazard.
+
 ---
 
 ## Item 14 — Weather ✅

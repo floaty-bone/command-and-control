@@ -1,101 +1,284 @@
-// The mesh on a Cesium globe, for development only: the same points and lines the flat view draws, placed by the
-// planner's own frame (`c2_route::geo::Frame`): s along the great circle from A to B, d across it to the right,
-// heights above the sphere (exaggerated as the flat view's are).
+// The globe the mesh viewer draws on, for development only: the app's own globe (its terrain, ground shader, dark
+// space and light, as `MapView` sets them up), and a light point and line renderer for the mesh. A drawn set is a
+// `Batch`: float positions about its own centre, uploaded once and drawn as one command, so millions of states cost
+// a few draw calls and no geometry pipeline. The planner's frame (`c2_route::geo::Frame`) places them: s along the
+// great circle from A to B, d across it to the right, heights above the ground's reference (exaggerated as the
+// terrain is).
 
 import '../src/cesium-setup'
+import * as Cesium from 'cesium'
 import {
-  Appearance,
-  BlendingState,
   BoundingSphere,
   Cartesian3,
   Color,
-  ComponentDatatype,
-  Geometry,
-  GeometryAttribute,
-  GeometryInstance,
+  DirectionalLight,
+  Ellipsoid,
   HeadingPitchRange,
+  Intersect,
   Ion,
   Math as CesiumMath,
   Matrix4,
-  Primitive,
+  Occluder,
   PrimitiveType,
-  UrlTemplateImageryProvider,
   Viewer,
-  WebMercatorTilingScheme,
+  type Material,
+  type TerrainProvider,
 } from 'cesium'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 import { getBasemap } from '../src/map/basemap'
+import { groundMaterial } from '../src/map/ground'
+import { TerrariumTerrainProvider } from '../src/map/TerrariumTerrainProvider'
 
 Ion.defaultAccessToken = ''
 
-const EARTH_R = 6_371_008.8
-/** The longest piece a line is drawn in on the globe, km: its chord sags 8 m under the curve. */
-const LINE_STEP_KM = 20
-const RAD = Math.PI / 180
-type V3 = [number, number, number]
-
-const vecOf = (lat: number, lon: number): V3 => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)]
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const unit = (a: V3): V3 => {
-  const n = Math.hypot(a[0], a[1], a[2])
-  return n === 0 ? a : [a[0] / n, a[1] / n, a[2] / n]
+/** Cesium's renderer, which its public types leave out: buffers, vertex arrays, shaders and draw commands. */
+const R = Cesium as unknown as {
+  Buffer: { createVertexBuffer(o: { context: unknown; typedArray: ArrayBufferView; usage: unknown }): unknown }
+  BufferUsage: { STATIC_DRAW: unknown }
+  VertexArray: new (o: { context: unknown; attributes: unknown[] }) => { destroy(): void }
+  ShaderProgram: { fromCache(o: { context: unknown; vertexShaderSource: unknown; fragmentShaderSource: unknown; attributeLocations: Record<string, number> }): unknown }
+  ShaderSource: new (o: { sources: string[] }) => unknown
+  RenderState: { fromCache(o: unknown): unknown }
+  DrawCommand: new (o: Record<string, unknown>) => unknown
+  Pass: { OPAQUE: number; TRANSLUCENT: number }
+  BlendingState: { ALPHA_BLEND: unknown }
+  ComponentDatatype: { FLOAT: number; UNSIGNED_BYTE: number }
 }
+
+interface FrameState {
+  context: unknown
+  commandList: unknown[]
+  cullingVolume: { computeVisibility(s: BoundingSphere): Intersect }
+  passes: { render: boolean }
+}
+
+const EARTH_R = 6_371_008.8
+const RAD = Math.PI / 180
+/** The longest piece a line is drawn in, km: its chord sags 8 m under the curve. */
+const LINE_STEP_KM = 20
 
 /** The planner's frame of A→B: `to_latlon` as `geo.rs` has it. */
 export class Frame {
-  private av: V3
-  private tv: V3
-  private nv: V3
+  private a: number[]
+  private t: number[]
+  private n: number[]
   constructor(a: [number, number], b: [number, number]) {
-    this.av = vecOf(a[0], a[1])
-    const bv = vecOf(b[0], b[1])
-    const same = Math.hypot(this.av[0] - bv[0], this.av[1] - bv[1], this.av[2] - bv[2]) * EARTH_R < 1
-    if (same) {
+    const vec = (lat: number, lon: number) => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)]
+    const cross = (u: number[], v: number[]) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    const unit = (u: number[]) => {
+      const m = Math.hypot(u[0], u[1], u[2])
+      return m === 0 ? u : u.map((x) => x / m)
+    }
+    this.a = vec(a[0], a[1])
+    const bv = vec(b[0], b[1])
+    if (Math.hypot(this.a[0] - bv[0], this.a[1] - bv[1], this.a[2] - bv[2]) * EARTH_R < 1) {
       const [la, lo] = [a[0] * RAD, a[1] * RAD]
-      this.nv = unit(cross(this.av, [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)]))
-    } else this.nv = unit(cross(this.av, bv))
-    this.tv = unit(cross(this.nv, this.av))
+      this.n = unit(cross(this.a, [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)]))
+    } else this.n = unit(cross(this.a, bv))
+    this.t = unit(cross(this.n, this.a))
   }
-  /** Lat, lon (degrees) of a point `s` metres along and `d` across. */
-  toLatLon(s: number, d: number): [number, number] {
-    const sig = s / EARTH_R
-    const del = d / EARTH_R
-    const on = [0, 1, 2].map((i) => this.av[i] * Math.cos(sig) + this.tv[i] * Math.sin(sig))
-    const v = [0, 1, 2].map((i) => on[i] * Math.cos(del) - this.nv[i] * Math.sin(del))
-    return [Math.atan2(v[2], Math.hypot(v[0], v[1])) / RAD, Math.atan2(v[1], v[0]) / RAD]
+  /** Lat, lon (degrees) of a point `s` metres along and `d` across, into `out`. */
+  toLatLon(s: number, d: number, out: [number, number] = [0, 0]): [number, number] {
+    const cs = Math.cos(s / EARTH_R)
+    const ss = Math.sin(s / EARTH_R)
+    const cd = Math.cos(d / EARTH_R)
+    const sd = Math.sin(d / EARTH_R)
+    const { a, t, n } = this
+    const x = (a[0] * cs + t[0] * ss) * cd - n[0] * sd
+    const y = (a[1] * cs + t[1] * ss) * cd - n[1] * sd
+    const z = (a[2] * cs + t[2] * ss) * cd - n[2] * sd
+    out[0] = Math.atan2(z, Math.hypot(x, y)) / RAD
+    out[1] = Math.atan2(y, x) / RAD
+    return out
+  }
+  /** The ground point under (s, d) and the up there: `fromDegrees(lon, lat, h)` is `base + up·h`. */
+  place(s: number, d: number, base: Float64Array, up: Float32Array, i: number) {
+    const ll = this.toLatLon(s, d, scratchLL)
+    const c = Cartesian3.fromDegrees(ll[1], ll[0], 0, Ellipsoid.WGS84, scratchC)
+    const u = Ellipsoid.WGS84.geodeticSurfaceNormal(c, scratchU)
+    base[i * 3] = c.x
+    base[i * 3 + 1] = c.y
+    base[i * 3 + 2] = c.z
+    up[i * 3] = u.x
+    up[i * 3 + 1] = u.y
+    up[i * 3 + 2] = u.z
+  }
+  /** The track's initial course at A, radians from north. */
+  course(): number {
+    const [lat0, lon0] = this.toLatLon(0, 0)
+    const [lat1, lon1] = this.toLatLon(1000, 0)
+    const y = Math.sin((lon1 - lon0) * RAD) * Math.cos(lat1 * RAD)
+    const x = Math.cos(lat0 * RAD) * Math.sin(lat1 * RAD) - Math.sin(lat0 * RAD) * Math.cos(lat1 * RAD) * Math.cos((lon1 - lon0) * RAD)
+    return Math.atan2(y, x)
   }
 }
+const scratchLL: [number, number] = [0, 0]
+const scratchC = new Cartesian3()
+const scratchU = new Cartesian3()
 
-const VS = (size: number) => `
-in vec3 position3DHigh;
-in vec3 position3DLow;
+/** A colour as bytes: [r, g, b]. */
+export type Rgb = [number, number, number]
+export const rgb = (hex: string): Rgb => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]
+
+/** One draw: points or line segments, positions about the batch's centre (float), colours as RGBA bytes. */
+export interface Item {
+  pos: Float32Array
+  col: Uint8Array<ArrayBufferLike>
+  lines: boolean
+  /** Point size, CSS pixels. */
+  size: number
+  /** For picking: which point in the drawing each one is (-1 not pickable). */
+  pickable?: boolean
+}
+
+const VS = `
+in vec3 position;
 in vec4 color;
-in float batchId;
+uniform float u_size;
 out vec4 v_color;
 void main() {
-  vec4 p = czm_computePosition();
   v_color = color;
-  gl_Position = czm_modelViewProjectionRelativeToEye * p;
-  gl_PointSize = ${size.toFixed(1)};
+  gl_Position = czm_modelViewProjection * vec4(position, 1.0);
+  gl_PointSize = u_size;
 }`
 const FS = `
 in vec4 v_color;
 void main() { out_FragColor = v_color; }`
 
-/** A linear 0–1 channel (as three.js keeps colours) as an sRGB byte: three converts on output, Cesium doesn't. */
-const srgb = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
+/** A set of draws about one centre, uploaded on first draw and freed by `destroy`. */
+export class Batch {
+  readonly sphere: BoundingSphere
+  readonly center: Cartesian3
+  /** How many points it holds, for the cache's budget. */
+  readonly size: number
+  private model: Matrix4
+  private commands: unknown[] | null = null
+  private arrays: { destroy(): void }[] = []
+  readonly items: Item[]
+  constructor(center: Cartesian3, items: Item[]) {
+    this.items = items
+    this.center = Cartesian3.clone(center)
+    this.model = Matrix4.fromTranslation(this.center)
+    let r = 0
+    let n = 0
+    for (const it of items) {
+      const p = it.pos
+      n += p.length / 3
+      for (let i = 0; i < p.length; i += 3) r = Math.max(r, p[i] * p[i] + p[i + 1] * p[i + 1] + p[i + 2] * p[i + 2])
+    }
+    this.size = n
+    this.sphere = new BoundingSphere(this.center, Math.sqrt(r) + 1)
+  }
 
-/** One drawn set: its primitive, and its points in world coordinates for picking. */
-interface Drawn {
-  primitive: Primitive
-  world: Float64Array
+  draw(fs: FrameState) {
+    if (!this.commands) this.upload(fs.context)
+    for (const c of this.commands!) fs.commandList.push(c)
+  }
+
+  private upload(context: unknown) {
+    this.commands = []
+    const dpr = window.devicePixelRatio || 1
+    for (const it of this.items) {
+      if (!it.pos.length) continue
+      const va = new R.VertexArray({
+        context,
+        attributes: [
+          { index: 0, vertexBuffer: R.Buffer.createVertexBuffer({ context, typedArray: it.pos, usage: R.BufferUsage.STATIC_DRAW }), componentsPerAttribute: 3, componentDatatype: R.ComponentDatatype.FLOAT },
+          { index: 1, vertexBuffer: R.Buffer.createVertexBuffer({ context, typedArray: it.col, usage: R.BufferUsage.STATIC_DRAW }), componentsPerAttribute: 4, componentDatatype: R.ComponentDatatype.UNSIGNED_BYTE, normalize: true },
+        ],
+      })
+      this.arrays.push(va)
+      const translucent = it.lines
+      const size = it.size * dpr
+      this.commands.push(
+        new R.DrawCommand({
+          vertexArray: va,
+          count: it.pos.length / 3,
+          primitiveType: it.lines ? PrimitiveType.LINES : PrimitiveType.POINTS,
+          shaderProgram: R.ShaderProgram.fromCache({
+            context,
+            vertexShaderSource: new R.ShaderSource({ sources: [VS] }),
+            fragmentShaderSource: new R.ShaderSource({ sources: [FS] }),
+            attributeLocations: { position: 0, color: 1 },
+          }),
+          renderState: R.RenderState.fromCache({
+            depthTest: { enabled: true },
+            depthMask: !translucent,
+            blending: translucent ? R.BlendingState.ALPHA_BLEND : undefined,
+          }),
+          uniformMap: { u_size: () => size },
+          modelMatrix: this.model,
+          boundingVolume: this.sphere,
+          cull: true,
+          pass: translucent ? R.Pass.TRANSLUCENT : R.Pass.OPAQUE,
+          owner: this,
+        }),
+      )
+    }
+  }
+
+  destroy() {
+    for (const a of this.arrays) a.destroy()
+    this.arrays = []
+    this.commands = null
+  }
+}
+
+/** Builds a batch from world positions (doubles), about their middle. */
+export function batchOf(parts: { world: ArrayLike<number>; col: Uint8Array; lines: boolean; size: number; pickable?: boolean }[]): Batch | null {
+  let n = 0
+  const c = new Cartesian3()
+  for (const p of parts)
+    for (let i = 0; i < p.world.length; i += 3) {
+      c.x += p.world[i]
+      c.y += p.world[i + 1]
+      c.z += p.world[i + 2]
+      n++
+    }
+  if (!n) return null
+  Cartesian3.divideByScalar(c, n, c)
+  return new Batch(
+    c,
+    parts.map((p) => {
+      const pos = new Float32Array(p.world.length)
+      for (let i = 0; i < pos.length; i += 3) {
+        pos[i] = p.world[i] - c.x
+        pos[i + 1] = p.world[i + 1] - c.y
+        pos[i + 2] = p.world[i + 2] - c.z
+      }
+      return { pos, col: p.col, lines: p.lines, size: p.size, pickable: p.pickable }
+    }),
+  )
+}
+
+/** Colours for `n` vertices of one colour. */
+export function solid(n: number, c: Rgb, alpha = 1): Uint8Array {
+  const out = new Uint8Array(n * 4)
+  const a = Math.round(alpha * 255)
+  for (let i = 0; i < n; i++) {
+    out[i * 4] = c[0]
+    out[i * 4 + 1] = c[1]
+    out[i * 4 + 2] = c[2]
+    out[i * 4 + 3] = a
+  }
+  return out
+}
+
+export interface PickHit {
+  batch: Batch
+  item: number
+  index: number
 }
 
 export class Globe {
   readonly viewer: Viewer
-  private drawn: Drawn[] = []
-  private frame: Frame | null = null
-  private bounds: BoundingSphere | null = null
+  frame: Frame | null = null
+  /** Called before each frame is drawn, to say what to draw: the batches it returns. */
+  onDraw: ((fs: FrameState) => Batch[]) | null = null
+  /** What was drawn last frame, for picking. */
+  drawn: Batch[] = []
+  private ground: Material | null = null
+  private occluder: Occluder
 
   constructor(container: HTMLElement) {
     this.viewer = new Viewer(container, {
@@ -112,42 +295,129 @@ export class Globe {
       selectionIndicator: false,
       scene3DOnly: true,
       requestRenderMode: true,
+      maximumRenderTimeChange: Infinity,
+      useBrowserRecommendedResolution: false,
+      msaaSamples: 2,
+      orderIndependentTranslucency: false,
+      contextOptions: { webgl: { antialias: false } },
     })
-    const s = this.viewer.scene
-    s.backgroundColor = Color.fromCssColorString('#19191b')
-    s.globe.baseColor = Color.fromCssColorString('#2a2a2e')
-    if (s.skyAtmosphere) s.skyAtmosphere.show = false
-    s.fog.enabled = false
-    s.globe.showGroundAtmosphere = false
-    // The points float above the ground: they are drawn over it, not hidden by its curve where they are near it.
-    s.globe.depthTestAgainstTerrain = false
-    for (const l of getBasemap()?.styles.satellite.layers.slice(0, 1) ?? []) {
-      const layer = this.viewer.imageryLayers.addImageryProvider(
-        new UrlTemplateImageryProvider({ url: l.url, subdomains: l.subdomains, credit: l.credit, maximumLevel: l.maxZoom, tilingScheme: new WebMercatorTilingScheme() }),
-      )
-      layer.brightness = 0.55
-      layer.saturation = 0.4
+    const { scene, camera } = this.viewer
+    scene.postProcessStages.fxaa.enabled = false
+    // As the app's globe (MapView): flat dark space behind a clean horizon, the terrain style's grey ground with its
+    // contours on Terrarium terrain, and a light from over the viewer's shoulder.
+    scene.backgroundColor = Color.fromCssColorString('#050507')
+    scene.globe.baseColor = Color.fromCssColorString('#2c2c2e')
+    scene.globe.showGroundAtmosphere = false
+    if (scene.skyAtmosphere) scene.skyAtmosphere.show = false
+    if (scene.skyBox) scene.skyBox.show = false
+    if (scene.sun) scene.sun.show = false
+    if (scene.moon) scene.moon.show = false
+    scene.globe.enableLighting = false
+    scene.globe.dynamicAtmosphereLighting = false
+    scene.fog.enabled = true
+    scene.fog.renderable = false
+    scene.fog.density = 1.5e-4
+    scene.fog.screenSpaceErrorFactor = 4
+    scene.globe.tileCacheSize = 384
+    scene.globe.preloadSiblings = true
+    // The mesh is drawn over the ground, not hidden by it: states closed by terrain are under it.
+    scene.globe.depthTestAgainstTerrain = false
+    const basemap = getBasemap()
+    if (basemap?.terrain) {
+      scene.terrainProvider = new TerrariumTerrainProvider(basemap.terrain.tileUrl, basemap.terrain.maxZoom, basemap.terrain.credit, basemap.places?.tileJson) as unknown as TerrainProvider
+      this.ground = groundMaterial(1)
+      scene.globe.material = this.ground
     }
+    const light = new DirectionalLight({ direction: new Cartesian3(1, 0, 0), color: Color.fromCssColorString('#fff2e0'), intensity: 1.6 })
+    scene.light = light
+    const up = new Cartesian3()
+    const v = new Cartesian3()
+    const t = new Cartesian3()
+    const flat = (a: Cartesian3, out: Cartesian3) => Cartesian3.subtract(a, Cartesian3.multiplyByScalar(up, Cartesian3.dot(a, up), t), out)
+    scene.preRender.addEventListener(() => {
+      Ellipsoid.WGS84.geodeticSurfaceNormal(camera.positionWC, up)
+      flat(camera.directionWC, v)
+      if (Cartesian3.magnitudeSquared(v) < 1e-6) flat(camera.upWC, v)
+      Cartesian3.normalize(v, v)
+      const side = Cartesian3.normalize(flat(camera.rightWC, new Cartesian3()), new Cartesian3())
+      Cartesian3.add(v, Cartesian3.multiplyByScalar(side, 0.45, t), v)
+      Cartesian3.normalize(v, v)
+      Cartesian3.multiplyByScalar(v, Math.cos(55 * RAD), light.direction)
+      Cartesian3.subtract(light.direction, Cartesian3.multiplyByScalar(up, Math.sin(55 * RAD), t), light.direction)
+      Cartesian3.normalize(light.direction, light.direction)
+      if (this.ground) this.ground.uniforms.eyeM = Math.max(500, camera.positionCartographic.height)
+    })
+    this.occluder = new Occluder(new BoundingSphere(Cartesian3.ZERO, 6_356_000), camera.positionWC)
+    // The mesh's own primitive: what `onDraw` says, each frame.
+    scene.primitives.add({
+      update: (fs: FrameState) => {
+        if (!fs.passes.render) return
+        this.drawn = this.onDraw?.(fs) ?? []
+        for (const b of this.drawn) b.draw(fs)
+      },
+      isDestroyed: () => false,
+      destroy: () => undefined,
+    })
   }
 
   setFrame(a: [number, number], b: [number, number]) {
     this.frame = new Frame(a, b)
   }
 
-  clear() {
-    for (const d of this.drawn) this.viewer.scene.primitives.remove(d.primitive)
-    this.drawn = []
-    this.bounds = null
+  /** The terrain drawn `ex` times its height, as the mesh is. */
+  setExaggeration(ex: number) {
+    this.viewer.scene.verticalExaggeration = ex
+    if (this.ground) this.ground.uniforms.exaggeration = ex
+    this.redraw()
   }
 
-  /** `pos` as the flat view has it: x along (km), y height (km, exaggerated), z across (km). */
-  private world(pos: ArrayLike<number>): Float64Array {
+  redraw() {
+    this.viewer.scene.requestRender()
+  }
+
+  /** Whether a sphere is on screen and this side of the Earth. */
+  visible(fs: FrameState, s: BoundingSphere): boolean {
+    if (fs.cullingVolume.computeVisibility(s) === Intersect.OUTSIDE) return false
+    this.occluder.cameraPosition = this.viewer.camera.positionWC
+    return this.occluder.isBoundingSphereVisible(s)
+  }
+
+  /** Metres a screen pixel spans at `distance` from the eye. */
+  metresPerPixel(distance: number): number {
+    const f = this.viewer.camera.frustum as unknown as { sseDenominator: number }
+    return (Math.max(1, distance) * f.sseDenominator) / Math.max(1, this.viewer.scene.drawingBufferHeight / (window.devicePixelRatio || 1))
+  }
+
+  /** World positions of a polyline set in the frame (s, d, h in metres, h already exaggerated), cut every 20 km so
+   * each piece follows the Earth's curve. */
+  lineWorld(flat: ArrayLike<number>): Float64Array {
     const f = this.frame!
-    const out = new Float64Array(pos.length)
+    const out: number[] = []
     const c = new Cartesian3()
-    for (let i = 0; i < pos.length; i += 3) {
-      const [lat, lon] = f.toLatLon(pos[i] * 1000, pos[i + 2] * 1000)
-      Cartesian3.fromDegrees(lon, lat, pos[i + 1] * 1000, undefined, c)
+    const ll: [number, number] = [0, 0]
+    const put = (s: number, d: number, h: number) => {
+      f.toLatLon(s, d, ll)
+      Cartesian3.fromDegrees(ll[1], ll[0], h, Ellipsoid.WGS84, c)
+      out.push(c.x, c.y, c.z)
+    }
+    for (let i = 0; i + 5 < flat.length; i += 6) {
+      const [s0, d0, h0, s1, d1, h1] = [flat[i], flat[i + 1], flat[i + 2], flat[i + 3], flat[i + 4], flat[i + 5]]
+      const n = Math.max(1, Math.ceil(Math.hypot(s1 - s0, d1 - d0) / (LINE_STEP_KM * 1000)))
+      for (let k = 0; k < n; k++)
+        for (const q of [k / n, (k + 1) / n]) put(s0 + (s1 - s0) * q, d0 + (d1 - d0) * q, h0 + (h1 - h0) * q)
+    }
+    return new Float64Array(out)
+  }
+
+  /** World positions of points in the frame (s, d, h metres, h exaggerated). */
+  pointWorld(flat: ArrayLike<number>): Float64Array {
+    const f = this.frame!
+    const out = new Float64Array(flat.length)
+    const c = new Cartesian3()
+    const ll: [number, number] = [0, 0]
+    for (let i = 0; i < flat.length; i += 3) {
+      f.toLatLon(flat[i], flat[i + 1], ll)
+      Cartesian3.fromDegrees(ll[1], ll[0], flat[i + 2], Ellipsoid.WGS84, c)
       out[i] = c.x
       out[i + 1] = c.y
       out[i + 2] = c.z
@@ -155,84 +425,10 @@ export class Globe {
     return out
   }
 
-  private add(world: Float64Array, colors: Uint8Array, type: PrimitiveType, size: number, translucent: boolean): Drawn | null {
-    if (world.length < 3) return null
-    const sphere = BoundingSphere.fromVertices(world as unknown as number[])
-    const geometry = new Geometry({
-      attributes: {
-        position: new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: world }),
-        color: new GeometryAttribute({ componentDatatype: ComponentDatatype.UNSIGNED_BYTE, componentsPerAttribute: 4, normalize: true, values: colors }),
-      } as never,
-      primitiveType: type,
-      boundingSphere: sphere,
-    })
-    const primitive = new Primitive({
-      geometryInstances: new GeometryInstance({ geometry }),
-      appearance: new Appearance({
-        translucent,
-        renderState: { depthTest: { enabled: true }, depthMask: !translucent, blending: translucent ? BlendingState.ALPHA_BLEND : undefined },
-        vertexShaderSource: VS(size),
-        fragmentShaderSource: FS,
-      }),
-      asynchronous: false,
-      compressVertices: false,
-      vertexCacheOptimize: false,
-      interleave: false,
-      allowPicking: false,
-    })
-    this.viewer.scene.primitives.add(primitive)
-    const d = { primitive, world }
-    this.drawn.push(d)
-    this.bounds = this.bounds ? BoundingSphere.union(this.bounds, sphere) : sphere
-    this.viewer.scene.requestRender()
-    return d
-  }
-
-  /** Points, coloured each by `col` (0–1 RGB triples). Returns the world positions, for picking. */
-  points(pos: ArrayLike<number>, col: ArrayLike<number>, size: number): Float64Array | null {
-    if (!this.frame) return null
-    const n = pos.length / 3
-    const colors = new Uint8Array(n * 4)
-    for (let i = 0; i < n; i++) {
-      colors[i * 4] = srgb(col[i * 3])
-      colors[i * 4 + 1] = srgb(col[i * 3 + 1])
-      colors[i * 4 + 2] = srgb(col[i * 3 + 2])
-      colors[i * 4 + 3] = 255
-    }
-    return this.add(this.world(pos), colors, PrimitiveType.POINTS, size * (window.devicePixelRatio || 1), false)?.world ?? null
-  }
-
-  /** Line segments, two points each, in one colour (0–1 RGB). */
-  lines(flat: ArrayLike<number>, rgb: [number, number, number], opacity: number) {
+  /** Flies to a sphere: from overhead, from the side of the track, along it from A, or at an angle. */
+  look(v: string, b: BoundingSphere) {
     if (!this.frame) return
-    // A long segment is cut into pieces of at most `LINE_STEP_KM` in the frame, so it follows the Earth's curve as
-    // the frame does; its two ends alone would be joined by a chord under the ground.
-    const pos: number[] = []
-    for (let i = 0; i + 5 < flat.length; i += 6) {
-      const a = [flat[i], flat[i + 1], flat[i + 2]]
-      const b = [flat[i + 3], flat[i + 4], flat[i + 5]]
-      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / LINE_STEP_KM))
-      for (let k = 0; k < n; k++) {
-        const [f0, f1] = [k / n, (k + 1) / n]
-        for (const f of [f0, f1]) pos.push(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
-      }
-    }
-    const n = pos.length / 3
-    const colors = new Uint8Array(n * 4)
-    for (let i = 0; i < n; i++) colors.set([srgb(rgb[0]), srgb(rgb[1]), srgb(rgb[2]), opacity * 255], i * 4)
-    this.add(this.world(pos), colors, PrimitiveType.LINES, 1, opacity < 1)
-  }
-
-  /** Looks at what is drawn: from overhead, from the side of the track, or along it from A. */
-  look(v: string) {
-    if (!this.bounds || !this.frame) return
-    const b = this.bounds
-    // The track's heading at the corridor's middle, from two points either side of it along s.
-    const [lat0, lon0] = this.frame.toLatLon(0, 0)
-    const [lat1, lon1] = this.frame.toLatLon(1000, 0)
-    const y = Math.sin((lon1 - lon0) * RAD) * Math.cos(lat1 * RAD)
-    const x = Math.cos(lat0 * RAD) * Math.sin(lat1 * RAD) - Math.sin(lat0 * RAD) * Math.cos(lat1 * RAD) * Math.cos((lon1 - lon0) * RAD)
-    const track = Math.atan2(y, x)
+    const track = this.frame.course()
     const range = b.radius * 2.6
     const hpr =
       v === 'top'
@@ -245,36 +441,45 @@ export class Globe {
     this.viewer.camera.flyToBoundingSphere(b, { offset: hpr, duration: 0.6 })
   }
 
-  /** The drawn point nearest the pixel `(px, py)` within `within` pixels, in the first set with one: which set and
-   * which point. */
-  nearest(sets: (Float64Array | null)[], px: number, py: number, within = 6): { set: number; index: number } | null {
+  /** The pickable point drawn nearest the pixel `(px, py)` within `within` pixels; earlier batches in `order` win
+   * over later ones whatever the distance (the route over the search over the states). */
+  nearest(order: Batch[][], px: number, py: number, within = 6): PickHit | null {
     const cam = this.viewer.camera
     const canvas = this.viewer.scene.canvas
     const w = canvas.clientWidth
     const h = canvas.clientHeight
-    const vp = Matrix4.multiply(cam.frustum.projectionMatrix, cam.viewMatrix, new Matrix4())
-    const m = Matrix4.toArray(vp)
-    // The globe hides what is behind it: a point is kept only if it faces the camera's side of the Earth.
+    const m = Matrix4.toArray(Matrix4.multiply(cam.frustum.projectionMatrix, cam.viewMatrix, new Matrix4()))
     const eye = cam.positionWC
-    let best: { set: number; index: number } | null = null
-    let bestD = within * within
-    // The sets in order of preference, as the flat view picks: a hit in an earlier one wins.
-    sets.forEach((p, k) => {
-      if (!p || best) return
-      for (let i = 0; i < p.length; i += 3) {
-        const [x, yy, z] = [p[i], p[i + 1], p[i + 2]]
-        const cw = m[3] * x + m[7] * yy + m[11] * z + m[15]
-        if (cw <= 0) continue
-        const sx = ((m[0] * x + m[4] * yy + m[8] * z + m[12]) / cw + 1) * 0.5 * w
-        const sy = (1 - (m[1] * x + m[5] * yy + m[9] * z + m[13]) / cw) * 0.5 * h
-        const dd = (sx - px) ** 2 + (sy - py) ** 2
-        if (dd >= bestD) continue
-        // Over the horizon: the point faces away from the eye.
-        if (x * (eye.x - x) + yy * (eye.y - yy) + z * (eye.z - z) < 0) continue
-        bestD = dd
-        best = { set: k, index: i / 3 }
+    for (const set of order) {
+      let best: PickHit | null = null
+      let bestD = within * within
+      for (const b of set) {
+        if (!b) continue
+        const { x: cx, y: cy, z: cz } = b.center
+        b.items.forEach((it, k) => {
+          if (!it.pickable) return
+          const p = it.pos
+          for (let i = 0; i < p.length; i += 3) {
+            const x = p[i] + cx
+            const y = p[i + 1] + cy
+            const z = p[i + 2] + cz
+            const cw = m[3] * x + m[7] * y + m[11] * z + m[15]
+            if (cw <= 0) continue
+            const sx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / cw + 1) * 0.5 * w
+            const dx = sx - px
+            if (dx * dx >= bestD) continue
+            const sy = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw) * 0.5 * h
+            const dd = dx * dx + (sy - py) ** 2
+            if (dd >= bestD) continue
+            // Over the horizon: the point faces away from the eye.
+            if (x * (eye.x - x) + y * (eye.y - y) + z * (eye.z - z) < 0) continue
+            bestD = dd
+            best = { batch: b, item: k, index: i / 3 }
+          }
+        })
       }
-    })
-    return best
+      if (best) return best
+    }
+    return null
   }
 }
