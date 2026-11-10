@@ -298,6 +298,12 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   const task = { id: 'x', name: 'TASK-X', assetId: 'a1', spec: { type: 'moveTo' as const, point: { lat: 31.06, lon: -7.95 } }, status: 'executing' as const, remainingM: 4000, plan, flight }
   const back = C.protoToTask(fromBinary(TaskSchema, toBinary(TaskSchema, C.taskToProto(task as never))))
   same(normalise(task, 'task'), normalise(back, 'task'), 'task with a route')
+  // Step 6.1: a proposal on it, found cut off, and the operator's decision on it.
+  const routeProposal = { id: 'x-1', kind: 'direct', label: 'Direct to B', saving: '6 min faster, 9% less fuel', route: { ...flight, options: undefined, stored: undefined }, cutOff: true }
+  const proposed = { ...task, proposal: routeProposal }
+  same(normalise(proposed, 'task'), normalise(C.protoToTask(fromBinary(TaskSchema, toBinary(TaskSchema, C.taskToProto(proposed as never)))), 'task'), 'task with a proposal')
+  const decided = fromBinary(ClientMessageSchema, toBinary(ClientMessageSchema, create(ClientMessageSchema, { body: { case: 'decideRoute', value: { taskId: 'x', proposalId: 'x-1', use: true } } })))
+  if (decided.body.case !== 'decideRoute' || decided.body.value.proposalId !== 'x-1' || !decided.body.value.use) throw new Error(`decide route: ${JSON.stringify(decided.body)}`)
   const order = fromBinary(ClientMessageSchema, toBinary(ClientMessageSchema, create(ClientMessageSchema, { body: { case: 'createTask', value: { assigneeId: 'a1', plan: C.planToProto(plan) } } })))
   if (order.body.case !== 'createTask' || !order.body.value.plan) throw new Error('an order lost its plan')
   same(plan, C.planFromProto(order.body.value.plan), 'order plan')

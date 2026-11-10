@@ -138,6 +138,23 @@ export interface FlightRoute {
   stored?: StoredRoute[]
 }
 
+/**
+ * A better route found in flight, put to the operator (ROUTE_PLANNING_PLAN step 6.1): what it changes, what it saves
+ * in one line, and its route from where the asset was. One per order, until used, rejected or withdrawn.
+ */
+export interface RouteProposal {
+  id: string
+  /** "direct", "inserted", "level", "speed" or "search". */
+  kind: string
+  /** "Direct to B", "2 points 3 km left". */
+  label: string
+  /** "6 min faster, 9% less fuel". */
+  saving: string
+  route: FlightRoute
+  /** Found while its node heard no operator. */
+  cutOff?: boolean
+}
+
 /** One thing an order's route meets ahead (ROUTE_PLANNING_PLAN step 3.4): a hard limit, never flown past, or a caution. */
 export interface RouteFinding {
   id: string

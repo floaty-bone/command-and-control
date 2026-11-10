@@ -4,7 +4,7 @@ import type { Task as PbTask } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from '../src/gen/c2/v1alpha/entity_pb'
-import { entityToPreset, epoch, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_RANGE_PATH, trackToEntity } from '../src/proto/convert'
+import { entityToPreset, epoch, planToProto, zoneToEntity, pointToEntity, presetToEntity, routeTableFromProto, THREAT_RANGE_PATH, trackToEntity } from '../src/proto/convert'
 import { markedPoint } from '../src/data/points'
 import { BASE } from '../src/data/tasks'
 import type { Track } from '../src/data/tracks'
@@ -20,7 +20,9 @@ import { idOf, startMesh, until } from './testMesh'
  * Contested (step 4.3): an order past a marked threat goes round its reach; one whose corridor the reach fills is
  * refused with what the least exposed route takes, and flown through once given again with exposure Minimise. Stored
  * routes (step 4.3c): Back from B home on every order, and Lost link to a landing site marked near B, left out where
- * the best divert is home.
+ * the best divert is home. Re-planning in flight (step 6.1): a keep-out going opens a faster way, and one proposal is put;
+ * a keep-out activated across the route forces one re-plan, which says what changed and what was done; both again from
+ * ALPHA-1's own node with its link cut, seen on the operator's node once healed; Use flies a proposal.
  * `C2_NODE_BIN` uses another build; `KEEP=1` leaves the mesh up afterwards, for a look in the browser.
  */
 
@@ -36,12 +38,14 @@ const pass = (what: string) => console.log(`ok ${++step}  ${what}`)
 async function operator(port: number, name: string) {
   const entities = new Map<string, Entity>()
   const tasks = new Map<string, PbTask>()
+  const peersUp = new Set<string>()
   const c = new NodeClient(`ws://localhost:${port}/api`, { role: ClientRole.OPERATOR, name })
   c.onEntity = (_type, e) => entities.set(e.entityId, e)
   c.onTask = (_type, t) => tasks.set(t.taskId, t)
+  c.onPeer = (p) => (p.up ? peersUp.add(p.nodeId) : peersUp.delete(p.nodeId))
   await c.connect()
-  await c.subscribe({ templates: [Template.PRESET, Template.ASSET, Template.TRACK, Template.POINT], tasks: true })
-  return { c, entities, tasks }
+  await c.subscribe({ templates: [Template.PRESET, Template.ASSET, Template.TRACK, Template.POINT, Template.GEO], tasks: true })
+  return { c, entities, tasks, peersUp }
 }
 
 async function main() {
@@ -209,6 +213,106 @@ async function main() {
     } finally {
       // Kept beating under KEEP, so the threat stays in the picture for a look.
       if (!process.env.KEEP) clearInterval(beat)
+    }
+
+    // Re-planning in flight (step 6.1). ALPHA-1 is held still at home, so each order stays live from where it starts.
+    // To a point 29 km north; a keep-out astride the line half way.
+    const north = { latDeg: 31.98, lonDeg: -7.85 }
+    const mid = { lat: 31.85, lon: -7.85 }
+    const keepOut = (id: string, name: string, active?: { start: number; end: number }[]) =>
+      zoneToEntity({ id, name, kind: 'keepOut', shape: { circle: { center: mid, radiusM: 3000 } }, ...(active ? { active } : {}) } as never)
+    // A threshold a few seconds' detour passes: the order's own setting, as an operator may give it.
+    const quick = { preset: 'range', settings: { propose_if_time_saved: 0.25 }, choices: {} }
+    type Op = Awaited<ReturnType<typeof operator>>
+    const give = (op: Op) =>
+      op.c.request({ case: 'createTask', value: { assigneeId: alpha, spec: { spec: { case: 'moveTo', value: { point: north } } }, plan: planToProto(quick) } })
+    const offLine = (pts: { at?: { latDeg: number; lonDeg: number } }[]) => Math.max(...pts.map((p) => Math.abs((p.at?.lonDeg ?? -7.85) + 7.85) * 95_000))
+    const routeLog = (t: PbTask | undefined) => (t?.history ?? []).filter((h) => h.kind === 8)
+    const nowS = () => (Date.now() - epoch()) / 1000
+    const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+
+    // Both cases on an operator's node, and again from ALPHA-1's own node with the link cut.
+    const replanning = async (op: Op, tag: string, cut: boolean) => {
+      const say = cut ? ' with the link cut' : ''
+      // A faster way opening: planned round R-OPEN, which then goes. A new run opening a corridor takes the same path
+      // after its search: a route that beats what is left.
+      await op.c.request({ case: 'publishEntity', value: { entity: keepOut(`zone-open${tag}`, `R-OPEN${tag}`) } })
+      await until('R-OPEN held', 10_000, () => op.entities.get(`zone-open${tag}`))
+      await wait(1500)
+      const id = await give(op)
+      const round = await until(`order ${id} planned round R-OPEN`, 120_000, () => (op.tasks.get(id)?.route?.points.length ? op.tasks.get(id) : undefined))
+      if (offLine(round.route!.points) < 3_000) throw new Error(`not round R-OPEN: ${offLine(round.route!.points)} m off the line`)
+      await wait(12_000)
+      if (op.tasks.get(id)?.proposal) throw new Error(`a proposal with R-OPEN still there: ${op.tasks.get(id)?.proposal?.label} ${op.tasks.get(id)?.proposal?.saving}`)
+      await op.c.request({ case: 'deleteEntity', value: { entityId: `zone-open${tag}` } })
+      const proposed = await until(`a proposal on ${id}`, 60_000, () => op.tasks.get(id)?.proposal)
+      // One proposal: still the same one a while on.
+      await wait(15_000)
+      const after = op.tasks.get(id)!
+      if (after.proposal?.id !== proposed.id || routeLog(after).length !== 1) throw new Error(`proposals: ${after.proposal?.id} vs ${proposed.id}, ${routeLog(after).map((h) => h.detail)}`)
+      if (proposed.cutOff !== cut || !routeLog(after).every((h) => h.cutOff === cut)) throw new Error(`cut off: ${proposed.cutOff}`)
+      pass(`R-OPEN${tag} gone${say}: one proposal on the order, "${proposed.label}" · ${proposed.saving}${cut ? ', marked as found cut off' : ''}`)
+
+      // An activated zone: an order on the direct line, then R-ACT across it, in force from now.
+      const direct = await give(op)
+      const line = await until(`order ${direct} planned`, 120_000, () => (op.tasks.get(direct)?.route?.points.length ? op.tasks.get(direct) : undefined))
+      if (offLine(line.route!.points) > 500) throw new Error(`not the direct line: ${offLine(line.route!.points)} m`)
+      await op.c.request({ case: 'publishEntity', value: { entity: keepOut(`zone-act${tag}`, `R-ACT${tag}`, [{ start: nowS() - 60, end: nowS() + 3 * 3600 }]) } })
+      const forced = await until(`order ${direct} re-planned`, 90_000, () => {
+        const t = op.tasks.get(direct)
+        return t && routeLog(t).length ? t : undefined
+      })
+      const why = routeLog(forced)[0].detail
+      if (!why.startsWith(`R-ACT${tag} active `) || !why.includes(' · re-planned round it, ') || forced.note !== why || forced.route!.note !== why) throw new Error(`forced: "${why}", note "${forced.note}"`)
+      if (offLine(forced.route!.points) < 3_000) throw new Error(`re-planned only ${offLine(forced.route!.points)} m off the line`)
+      await wait(15_000)
+      const later = routeLog(op.tasks.get(direct))
+      if (later.length !== 1 || later[0].cutOff !== cut) throw new Error(`forced re-plans: ${JSON.stringify(later.map((h) => [h.detail, h.cutOff]))}`)
+      pass(`R-ACT${tag} activated across the route${say}: one forced re-plan, "${why}"`)
+      await op.c.request({ case: 'deleteEntity', value: { entityId: `zone-act${tag}` } })
+      return { direct }
+    }
+    await replanning(a, '', false)
+
+    // The link cut: ALPHA-1's node hears no operator node; a client of its own gives the orders.
+    const onAsset = await operator(7212, 'route-r')
+    const link = (cut: boolean) => a.c.request({ case: 'setLinkImpairment', value: { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut }, node: 'asset-r' } })
+    await link(true)
+    await until('asset-r cut off', 30_000, () => !a.peersUp.has('asset-r'))
+    const cutRun = await replanning(onAsset, '-C', true)
+    await link(false)
+    await until('the link back', 30_000, () => a.peersUp.has('asset-r'))
+    const seenCut = await until('the forced re-plan on ops-a', 60_000, () => {
+      const t = a.tasks.get(cutRun.direct)
+      return t && routeLog(t).length ? t : undefined
+    })
+    pass(`healed, ops-a has what was done cut off: "${routeLog(seenCut)[0].detail}", marked ${routeLog(seenCut)[0].cutOff ? 'cut off' : 'NOT cut off'}`)
+
+    // Use: a fresh proposal with the link up, flown.
+    await a.c.request({ case: 'publishEntity', value: { entity: keepOut('zone-open-u', 'R-OPEN-U') } })
+    await until('R-OPEN-U on asset-r', 10_000, () => onAsset.entities.get('zone-open-u'))
+    await wait(1500)
+    const u = await give(a)
+    await until(`order ${u} planned`, 120_000, () => a.tasks.get(u)?.route?.points.length)
+    await a.c.request({ case: 'deleteEntity', value: { entityId: 'zone-open-u' } })
+    const p = await until(`a proposal on ${u}`, 60_000, () => a.tasks.get(u)?.proposal)
+    await a.c.request({ case: 'decideRoute', value: { taskId: u, proposalId: p.id, use: true } })
+    const usedRoute = await until('the proposal flown', 20_000, () => {
+      const t = a.tasks.get(u)
+      return t && !t.proposal && t.route?.note.startsWith('Proposal used: ') ? t : undefined
+    })
+    if (offLine(usedRoute.route!.points) > 500 || usedRoute.route!.stored.length === 0 || !(usedRoute.route!.cost!.reserveAtB > 0)) throw new Error(`used: ${offLine(usedRoute.route!.points)} m off, ${usedRoute.route!.stored.length} stored, reserve ${usedRoute.route!.cost?.reserveAtB}`)
+    pass(`Use flies it: "${usedRoute.route!.note}", its ways out kept`)
+    // Under KEEP, one proposal left waiting, for a look in the browser.
+    if (process.env.KEEP) {
+      await a.c.request({ case: 'publishEntity', value: { entity: keepOut('zone-open-k', 'R-OPEN-K') } })
+      await until('R-OPEN-K on asset-r', 10_000, () => onAsset.entities.get('zone-open-k'))
+      await wait(1500)
+      const k = await give(a)
+      await until(`order ${k} planned`, 120_000, () => a.tasks.get(k)?.route?.points.length)
+      await a.c.request({ case: 'deleteEntity', value: { entityId: 'zone-open-k' } })
+      await until(`a proposal on ${k}`, 60_000, () => a.tasks.get(k)?.proposal)
+      console.log(`left waiting: a proposal on ${k}`)
     }
 
     console.log(`sim:route: ${step} checks pass`)

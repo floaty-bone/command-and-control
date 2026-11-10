@@ -22,7 +22,7 @@ const WARN: ReadonlySet<TaskStatus> = new Set(['failed', 'rejected'])
 
 /** Whether a history entry is news for the asset's activity: how an order ended, or someone asking it to stop. */
 const isNews = (e: TaskLogEntry) =>
-  e.kind === 'cancelRequested' || e.kind === 'rescheduled' || (e.kind === 'status' && !!e.status && OUTCOME.has(e.status))
+  e.kind === 'cancelRequested' || e.kind === 'rescheduled' || e.kind === 'route' || (e.kind === 'status' && !!e.status && OUTCOME.has(e.status))
 
 /**
  * Each asset's recent activity, newest first: how its orders ended (done, failed, rejected, cancelled),

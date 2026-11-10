@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { FlightCost, FlightRoute, StoredRoute } from '../data/route'
+import type { FlightCost, FlightRoute, RouteProposal, StoredRoute } from '../data/route'
 import { activeAt, contains, type Zone } from '../data/zones'
 import { metresBetween } from '../data/geo'
 import type { Track } from '../data/tracks'
@@ -21,6 +21,9 @@ interface Props {
   epochMs: number
   /** A stored route pointed at, to draw on the map; null when the pointer leaves it (step 4.3c). */
   onShowStored?: (r: StoredRoute | null) => void
+  /** A better route its node found in flight (step 6.1), and the operator's Use or Reject on it. */
+  proposal?: RouteProposal
+  onDecide?: (use: boolean) => void
 }
 
 /** "1:42" or "38 min". */
@@ -110,7 +113,7 @@ const PAD_BOTTOM = 12
  * one dense line each, then its profile: the ground under it, the route's height, the wind at four heights, the
  * zones it passes at their levels while they are in force, and what is left as a thin line.
  */
-export default function RouteSection({ route, unit, zones, threats, client, time, epochMs, onShowStored }: Props) {
+export default function RouteSection({ route, unit, zones, threats, client, time, epochMs, onShowStored, proposal, onDecide }: Props) {
   const profile = useRouteProfile(client, route)
   const [shownStored, setShownStored] = useState<string | null>(null)
   const pointStored = (r: StoredRoute, on: boolean) => {
@@ -212,6 +215,20 @@ export default function RouteSection({ route, unit, zones, threats, client, time
   return (
     <Section title="Route">
       <div className="route">
+        {/* A better route found in flight (step 6.1), first: what it changes and saves, then Use and Reject. It is
+            drawn dashed on the map while the order is selected. */}
+        {proposal && (
+          <div className="route-prop" role="group" aria-label="Proposal" title={proposal.cutOff ? 'Found while cut off from every operator' : undefined}>
+            <span className="route-prop__label">{proposal.label}</span>
+            <span className="route-prop__saving">{proposal.saving}</span>
+            <button className="route-prop__decide route-prop__decide--use" onClick={() => onDecide?.(true)}>
+              Use
+            </button>
+            <button className="route-prop__decide" onClick={() => onDecide?.(false)}>
+              Reject
+            </button>
+          </div>
+        )}
         <div className={`route-opts${contested ? (sight ? ' route-opts--sight' : ' route-opts--contested') : ''}`} role="table" aria-label="Route options">
           <Line label={route.settingsUsed?.arrive_at ? 'On time' : 'Best'} cost={route.cost} unit={unit} chosen contested={contested} sight={sight} />
           {(route.options ?? []).map((o) => (

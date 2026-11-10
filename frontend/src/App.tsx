@@ -1110,6 +1110,13 @@ export default function App() {
   const selectedTeam = teams.find((t) => t.id === selectedId) ?? null
   // An order selected in the Tasks table opens in the inspector; one the node has since dropped says so.
   const selectedTask = tasks.find((t) => t.id === selectedId) ?? null
+  // A route proposal (step 6.1), drawn while its order or its asset is selected.
+  const proposed = (selectedTask ?? tasks.find((t) => t.assetId === selectedId && t.proposal))?.proposal
+  const shownProposal = useMemo(
+    () => (proposed ? { points: proposed.route.points, saving: proposed.saving } : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [proposed?.id],
+  )
   const selectedTeamOrder = ordersOfTeams.find((o) => o.id === selectedId) ?? null
   const ordersSeen = useRef(new Set<string>())
   for (const t of tasks) ordersSeen.current.add(t.id)
@@ -1191,6 +1198,7 @@ export default function App() {
             trail={mapTrail}
             previews={previews}
             storedRoute={shownStored}
+            proposal={shownProposal}
             onSelect={select}
             onContextMenu={openMapMenu}
             onHover={onHover}

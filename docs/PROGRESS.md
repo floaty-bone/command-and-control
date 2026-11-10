@@ -97,7 +97,7 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 12/17 (step 4.4 next) |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 13/17 (step 4.4 next) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
@@ -154,6 +154,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 4.1 | The time-dependent A* core: a multi-label search over the mesh's points at every cruise level and the terrain floor, joins flown by the performance model through the wind at the label's time, level changes by the climb and descent schedule, Pareto pruning on cost, fuel, exposure and visibility; a backward search from B as the heuristic; the corridor widened until a route gets round; the FIFO test and the benchmark | ✅ | `255a962` |
 | 4.2 | Range and Fastest: each order planned on its asset's node before it is taken, through the wind at the best altitude; its options (other cost indices, Direct) and arrive-at; the lit route with its points and the profile strip in the order's inspector | ✅ | `f74d145` |
 | 4.3 | Contested and Contested low: reach avoided or costed, visibility and masking, *No route avoids* and Fly exposed; exposure on the map, in the options and the strip; stored routes (Back, Lost link) planned from B, listed in the order and drawn dashed on the map while pointed at | ✅ | `c642a13` `ef9cbfc` `e86f1c8` |
+| 6.1 | Candidate changes, proposals and forced re-plans: each live order looked at again on every change and every `check_every`, its candidates (direct to a later point, one or two inserted points, a level, a speed) and on a new run a full search; one proposal per order past `propose_if_*`, dashed on the map with its saving, Use / Reject in the order; a hard limit met re-planned and said; the same cut off, within the order's limits | ✅ | |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -670,6 +671,20 @@ listed with why. The order's Route section lists them under the options after a 
 LS-001*); pointing at one draws it dashed on the map at its heights. Checked: `c2-route` (the state at B, Back round a
 keep-out, home closed; 121 in all), `c2-node` (which divert; 218), `check:schema`, `sim:route` 10 of 10, headless Chrome. **Step 4.3 is
 done.** Next: 4.4, sweeps, cost breakdowns and binding limits.
+
+*6.1, re-planning in flight (2026-11-10).* A loop on the asset's node (`c2-node::replan`) looks at each live order
+again on every change to what it reads and every `check_every`: what is left of the route against a direct line to
+each later point, one or two points 3 or 8 km either side, ±300 m and ±10% speed (`c2-route::replan`, outside the
+search), each walked by the route check and priced by the order's objective; on a new forecast run a full search too.
+Past `propose_if_*` the best goes on the order as its one proposal (`Task.proposal`), replaced only by one 1% better,
+withdrawn on a newer run or once no longer better; `DecideRoute` uses or rejects it. A hard limit met forces a re-plan
+from where the asset is, said on the order and in its history (`TASK_LOG_KIND_ROUTE`): "R-ACT active 16:30Z–19:31Z ·
+re-planned round it, +1 min". Cut off, a forced re-plan is flown whatever `adopt.hard_breach` says, a proposal waits,
+both marked. In the browser the proposal is the Route section's first line (label, saving, Use, Reject) and is drawn
+dashed in item 9's white with its saving on the map while its order or asset is selected. `sim:route`'s "new run"
+is a keep-out going (no forecast on the test mesh, weather constraints off). Checked: `c2-route` 127 (thresholds just
+under none, just over one; a candidate meeting a keep-out dropped; adopt rules), `c2-node` 220, `check:schema`,
+`sim:route` 16 of 16 (one proposal, one forced re-plan, both again cut off and seen once healed, Use), headless Chrome.
 
 ---
 

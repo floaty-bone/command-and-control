@@ -1298,7 +1298,7 @@ each drawn dashed on the map while pointed at. **Step 4.3 is done.**
 
 ### Part 6 — Re-planning
 
-#### Step 6.1 — Candidate changes, proposals and forced re-plans
+#### Step 6.1 — Candidate changes, proposals and forced re-plans ✅
 
 **What the operator sees.**
 - **Proposals.** A better route found during flight appears on the map in item 9's style: dashed, with its saving in
@@ -1324,6 +1324,61 @@ each drawn dashed on the map while pointed at. **Step 4.3 is done.**
   - a new run opening a faster corridor gives one proposal
   - an activated zone gives one forced re-plan
   - both again with the link cut
+
+**Design as built (2026-11-10), decided on the user's behalf:**
+- **Where.** A loop of its own on the asset's node (`c2-node::replan`, beside the route check), every 5 s looking at
+  each live order with a route of its assets; an order is looked at again when anything it reads changes (zones,
+  hazards, threats, held weather and terrain sources, its route, its proposal) or `check_every` seconds pass.
+- **The candidates** (`c2-route::replan`, new, outside the search's internals): from where the asset is, a direct
+  line to each later point; one point at the middle or two at the thirds of the direct line to B, 3 or 8 km either
+  side, at the route's cruise; every point after here 300 m higher or lower; every airspeed ±10% (only where
+  `perf::leg` flies each leg in still air). Each is walked as the route check walks (`check::walk`): one meeting a
+  hard limit is dropped; the rest are flown (`check::flight`, new: time, fuel, seconds exposed; with fuel limits off
+  the fuel is still counted, from a full load). The best is the lowest by the order's objective (fuel + `cost_index`
+  × the route's own burn per second × time + `exposure_cost` × exposed seconds; time alone where no fuel is
+  counted), and only if lower than what is left of the route.
+- **Thresholds.** Worth a proposal when it saves at least `propose_if_time_saved` minutes, or
+  `propose_if_fuel_saved` percent of the fuel what is left uses, or `propose_if_exposure_cut` seconds, any one, each
+  more than nothing. The saving in one line: "6 min faster, 9% less fuel" (what it costs said too: "2 min slower").
+- **A full search** (`plans::plan_order` from where the asset is, as a new order) runs when the held forecast run
+  differs from the one the route (or the last full search) was planned on; its route is judged as one more candidate
+  (`search`).
+- **Forced re-plans.** What is left meets a hard limit: the order is planned again from where the asset is and, by
+  `adopt.hard_breach`, flown or proposed. The order's note, its route's note and a new history entry
+  (`TASK_LOG_KIND_ROUTE`) say what changed and what was done: "R-12 active 14:00–17:00Z · re-planned round it, +3
+  min" (the zone and its window from the check's finding; another limit by what the check calls it); no route found,
+  "… · no route round it: <why>", the route kept. Not again for the same limit until the world changes.
+- **Proposals.** On the order (`Task.proposal`, `RouteProposal { id, kind, label, saving, route, made_at,
+  forecast_run, cut_off }`), written by its node; one per order. A better one replaces it only when 1% cheaper by the
+  objective than the proposal as it now stands; it is withdrawn (said in its history) once it meets a hard limit or
+  no longer beats the route, or when the held run is newer than the one it was found on. A rejected one's label isn't
+  put again until the world changes. `adopt.better_route` auto flies it at once and says so; `ask` is treated as
+  `propose` (on an order either waits for a person).
+- **Use / Reject.** `DecideRoute { task_id, proposal_id, use }`, an operator's, carried out by the node holding the
+  order (routed like Cancel): Use makes the proposal the route (keeping the stored Back and Lost link: B hasn't
+  moved), Reject drops it; both in its history. In the order's Route section the proposal is the first line: its label
+  in the value grey, its saving quieter, then **Use** (the accent, the one lit control) and **Reject**. While the order
+  or its asset is selected the map draws it dashed in item 9's proposal white at its heights, its saving over its
+  middle point.
+- **Cut off** (no operator node heard): the same rules within the order's limits. A forced re-plan is flown
+  whatever `adopt.hard_breach` says (nobody can answer and the route breaks a limit); a better route on `auto` is
+  flown only if it still arrives before the order's `complete_before`, else proposed; a proposal waits for the link.
+  Entries and proposals made cut off are marked so (`cut_off`), and reach the operators when the link is back.
+- **The simulator** flies a changed route from its first leg (the dev sim takes a new `planned_at` as a new route).
+- **`sim:route`'s "new run".** Weather constraints are off for path-planning dev and the test mesh holds no forecast,
+  so a new run can't be staged there: the faster corridor opens instead by a keep-out going, which reaches the same
+  judging and proposing after the search. The run's own trigger is the node's `searched_run` check.
+
+**Done 2026-11-10.** As designed. Checks: `c2-route` (a saving just under each threshold proposes nothing, just over
+one; the direct line past a dog-leg proposed only past the threshold; a candidate through a keep-out dropped; every
+kind tried, a speed past the airframe's not; the adopt rules, cut off included; the saving's line), 127 in all;
+`c2-node` (Use keeps the ways out, Reject and a stale id, what changed said from the limit met), 220; `check:schema`
+(a proposal found cut off, `DecideRoute`); `sim:route` 16 checks (R-OPEN going: one proposal, "Direct to B · 33 s
+faster, 7% less fuel"; R-ACT activated: one forced re-plan, "R-ACT active 16:30Z–19:31Z · re-planned round it, +1
+min"; both again from ALPHA-1's own node with the link cut, marked cut off and seen on the operator's node once
+healed; Use flies it, its ways out kept); headless Chrome on its mesh: the proposal's line in the Route section, the
+dashed line and its saving on the map, Use. Differences: `adopt.cut_off` is not a setting (the table never had it);
+its rule is in `replan::action`.
 
 ### Part 7 — The flight controller
 

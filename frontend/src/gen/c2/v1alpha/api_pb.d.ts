@@ -175,6 +175,12 @@ export declare type ClientMessage = Message<"c2.v1alpha.ClientMessage"> & {
      */
     value: WeatherView;
     case: "weatherView";
+  } | {
+    /**
+     * @generated from field: c2.v1alpha.DecideRoute decide_route = 26;
+     */
+    value: DecideRoute;
+    case: "decideRoute";
   } | { case: undefined; value?: undefined };
 
   /**
@@ -624,6 +630,37 @@ export declare type RescheduleTask = Message<"c2.v1alpha.RescheduleTask"> & {
  * Use `create(RescheduleTaskSchema)` to create a new message.
  */
 export declare const RescheduleTaskSchema: GenMessage<RescheduleTask>;
+
+/**
+ * Uses or rejects the route proposed on an order (ROUTE_PLANNING_PLAN step 6.1). Carried out by the node that holds
+ * the order; refused if that proposal is no longer on it.
+ *
+ * @generated from message c2.v1alpha.DecideRoute
+ */
+export declare type DecideRoute = Message<"c2.v1alpha.DecideRoute"> & {
+  /**
+   * @generated from field: string task_id = 1;
+   */
+  taskId: string;
+
+  /**
+   * @generated from field: string proposal_id = 2;
+   */
+  proposalId: string;
+
+  /**
+   * Fly it; false rejects it.
+   *
+   * @generated from field: bool use = 3;
+   */
+  use: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.DecideRoute.
+ * Use `create(DecideRouteSchema)` to create a new message.
+ */
+export declare const DecideRouteSchema: GenMessage<DecideRoute>;
 
 /**
  * What this operator is looking at with weather drawn (WEATHER_PLAN.md step 2), sent again as the view moves and at

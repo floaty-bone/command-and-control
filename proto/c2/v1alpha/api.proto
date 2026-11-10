@@ -42,6 +42,7 @@ message ClientMessage {
     AgentSteer agent_steer = 23;
     RescheduleTask reschedule_task = 24;
     WeatherView weather_view = 25;
+    DecideRoute decide_route = 26;
   }
   // From the node's agent only: the operator it acts for ("<node>/<client>"), whose ask led to this
   // request. The node takes an agent's change only for an operator, and records it as both.
@@ -173,6 +174,15 @@ message RescheduleTask {
   google.protobuf.Timestamp start_time = 2;
   // When it ends if it hasn't by itself; unset to run until done. After the start.
   google.protobuf.Timestamp complete_before = 3;
+}
+
+// Uses or rejects the route proposed on an order (ROUTE_PLANNING_PLAN step 6.1). Carried out by the node that holds
+// the order; refused if that proposal is no longer on it.
+message DecideRoute {
+  string task_id = 1;
+  string proposal_id = 2;
+  // Fly it; false rejects it.
+  bool use = 3;
 }
 
 // What this operator is looking at with weather drawn (WEATHER_PLAN.md step 2), sent again as the view moves and at

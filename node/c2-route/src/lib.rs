@@ -32,6 +32,7 @@ pub mod mask;
 pub mod mesh;
 pub mod perf;
 pub mod reach;
+pub mod replan;
 pub mod search;
 pub mod settings;
 pub mod shape;
