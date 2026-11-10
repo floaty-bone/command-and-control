@@ -267,6 +267,8 @@ async fn main() -> std::io::Result<()> {
     tokio::spawn(c2_node::fits::run(node.clone()));
     // Each of its assets' orders walked ahead in 4D, and what is met published (ROUTE_PLANNING_PLAN step 3.4).
     tokio::spawn(c2_node::checks::run(node.clone()));
+    // Each live order looked at again in flight: forced re-plans and proposals (ROUTE_PLANNING_PLAN step 6.1).
+    tokio::spawn(c2_node::replan::run(node.clone()));
     if let Some(dir) = &args.history {
         if identity.role() == "gateway" {
             c2_node::history::spawn(node.clone(), dir.join(&node.node_id))

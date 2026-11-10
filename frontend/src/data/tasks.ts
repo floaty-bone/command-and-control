@@ -1,5 +1,5 @@
 import { localTimes } from './when'
-import type { FlightRoute, Plan } from './route'
+import type { FlightRoute, Plan, RouteProposal } from './route'
 import { evaluate, type Alert } from './alerts'
 import { CONTINGENCY_ACTIVITY, isSilent, LOW_BATTERY, POWER_LABEL, stepAssets, type Asset } from './assets'
 import { vehicleOf } from '../vehicles'
@@ -217,6 +217,8 @@ export interface Task {
   plan?: Plan
   /** The route its node planned, flown point by point. */
   flight?: FlightRoute
+  /** A better route its node found in flight, waiting for Use or Reject (step 6.1). */
+  proposal?: RouteProposal
   /** The simulator's own: which of the route's points it is flying to. */
   flightIndex?: number
   /**
@@ -230,7 +232,8 @@ export interface Task {
 /** One entry in an order's history. */
 export interface TaskLogEntry {
   // `report`: what the asset says it did along the way, such as a strike; the detail says what.
-  kind: 'created' | 'held' | 'delivered' | 'status' | 'cancelRequested' | 'rescheduled' | 'report'
+  // `route`: its route changed in flight (step 6.1): re-planned, or a proposal used or rejected; the detail says how.
+  kind: 'created' | 'held' | 'delivered' | 'status' | 'cancelRequested' | 'rescheduled' | 'report' | 'route'
   /** "<node>/<client>" for an operator or agent, a node id for a node acting itself. */
   by: string
   /** Simulation seconds. */
@@ -269,7 +272,7 @@ export function logWhat(e: TaskLogEntry): string {
   if (e.kind === 'delivered') return 'Delivered'
   if (e.kind === 'cancelRequested') return 'Stop asked'
   if (e.kind === 'rescheduled') return 'Moved'
-  if (e.kind === 'report') return e.detail ?? 'Reported'
+  if (e.kind === 'report' || e.kind === 'route') return e.detail ?? 'Re-planned'
   // How it ended badly says it all: "Cancelled before it started", "Refused: link down".
   if (endedBadly(e) && e.detail) return e.detail
   return TASK_STATUS_LABEL[e.status ?? 'created']
@@ -278,7 +281,7 @@ export function logWhat(e: TaskLogEntry): string {
 /** The rest of an entry, if it says more: why, what replaced it, from when to when. */
 export function logDetail(e: TaskLogEntry): string {
   if (e.kind === 'held') return 'its node out of reach'
-  if (endedBadly(e) || e.kind === 'report') return ''
+  if (endedBadly(e) || e.kind === 'report' || e.kind === 'route') return ''
   return localTimes(e.detail ?? '')
 }
 
@@ -293,6 +296,7 @@ export function logText(e: TaskLogEntry): string {
   // Its times, written in UTC by the node, read in the display's zone.
   if (e.kind === 'rescheduled') return `Moved · ${localTimes(e.detail ?? '')}`
   if (e.kind === 'report') return e.detail ?? 'Reported'
+  if (e.kind === 'route') return e.detail ?? 'Re-planned'
   const status = e.status ?? 'created'
   // An ended order's reason says more than "Failed"; a live one's note says why it carries on.
   if (e.detail && (status === 'failed' || status === 'rejected' || status === 'cancelled')) return e.detail

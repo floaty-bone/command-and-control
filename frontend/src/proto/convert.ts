@@ -942,6 +942,9 @@ export function taskToProto(t: Task): PbTask {
     teamId: t.teamId ?? '',
     plan: t.plan ? planToProto(t.plan) : undefined,
     route: t.flight ? flightToProto(t.flight) : undefined,
+    proposal: t.proposal
+      ? { id: t.proposal.id, kind: t.proposal.kind, label: t.proposal.label, saving: t.proposal.saving, route: flightToProto(t.proposal.route), cutOff: t.proposal.cutOff ?? false }
+      : undefined,
   })
 }
 
@@ -969,6 +972,11 @@ export function protoToTask(p: PbTask): Task {
   if (p.completeBefore) task.endAt = fromTime(p.completeBefore)
   if (p.plan) task.plan = planFromProto(p.plan)
   if (p.route?.points.length) task.flight = flightFromProto(p.route)
+  if (p.proposal?.route?.points.length) {
+    const q = p.proposal
+    task.proposal = { id: q.id, kind: q.kind, label: q.label, saving: q.saving, route: flightFromProto(q.route!) }
+    if (q.cutOff) task.proposal.cutOff = true
+  }
   if (p.history.length) {
     task.history = p.history.map((e): TaskLogEntry => {
       const entry: TaskLogEntry = { kind: LOG_KIND[e.kind] ?? 'status', by: e.by, at: fromHlc(e.time) }
@@ -995,6 +1003,7 @@ const LOG_KIND: Partial<Record<TaskLogKind, TaskLogEntry['kind']>> = {
   [TaskLogKind.CANCEL_REQUESTED]: 'cancelRequested',
   [TaskLogKind.RESCHEDULED]: 'rescheduled',
   [TaskLogKind.REPORT]: 'report',
+  [TaskLogKind.ROUTE]: 'route',
 }
 
 // --- Alerts ------------------------------------------------------------------------------------

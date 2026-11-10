@@ -211,6 +211,12 @@ const onTask = (from: NodeClient) => (type: EventType, pb: PbTask) => {
     return
   }
   if (pb.cancelRequested && !held.cancelRequested) world = stopTask(world, held.assetId)
+  // Its route changed in flight (ROUTE_PLANNING_PLAN step 6.1): re-planned by its node, or a proposal used. Flown from
+  // the new route's first leg, which starts where the asset was.
+  if (t.flight && t.flight.plannedAt !== held.flight?.plannedAt) {
+    const flight = t.flight
+    world = { ...world, tasks: world.tasks.map((x) => (x.id === t.id ? { ...x, flight, flightIndex: 1 } : x)) }
+  }
 }
 client.onTask = onTask(client)
 for (const [node, c] of homeClients) {

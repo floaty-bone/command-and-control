@@ -180,6 +180,8 @@ interface Props {
   reach?: { assetId: string; returns: boolean; points: { lat: number; lon: number }[]; oneWay: { lat: number; lon: number }[] } | null
   /** The selected order's stored route pointed at in its Route section, drawn dashed (ROUTE_PLANNING_PLAN step 4.3c). */
   storedRoute?: { points: { lat: number; lon: number; altM: number }[] } | null
+  /** The selected order's route proposal (step 6.1), drawn dashed as the agent's proposals are, its saving beside it. */
+  proposal?: { points: { lat: number; lon: number; altM: number }[]; saving: string } | null
   ref?: Ref<MapHandle>
 }
 
@@ -338,6 +340,7 @@ export default function MapView({
   viewshed = null,
   reach = null,
   storedRoute = null,
+  proposal = null,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -2518,6 +2521,56 @@ export default function MapView({
     }
     viewer.scene.requestRender()
   }, [storedRoute])
+
+  // The selected order's route proposal (step 6.1): dashed in the agent's proposals' white at its heights, along each
+  // leg's geodesic, its saving in one line over its middle point.
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    for (const id of ['route-proposal', 'route-proposal-saving']) {
+      const existing = viewer.entities.getById(id)
+      if (existing) viewer.entities.remove(existing)
+    }
+    const pts = proposal?.points ?? []
+    if (pts.length > 1) {
+      const at = (lat: number, lon: number, altM: number) => Cartesian3.fromDegrees(lon, lat, altM * EXAGGERATION)
+      const positions = [
+        at(pts[0].lat, pts[0].lon, pts[0].altM),
+        ...pts.slice(1).flatMap((b, i) => {
+          const a = pts[i]
+          return alongGeodesic(a, b, 20_000).map((q) => at(q.lat, q.lon, a.altM + (b.altM - a.altM) * q.f))
+        }),
+      ]
+      const color = Color.fromCssColorString('#f5f5f7').withAlpha(0.95)
+      viewer.entities.add({
+        id: 'route-proposal',
+        polyline: { positions, width: 1.5, arcType: ArcType.NONE, material: new PolylineDashMaterialProperty({ color, dashLength: 10 }), ...NO_DEPTH_TEST },
+      })
+      const mid = positions[Math.floor(positions.length / 2)]
+      // As every map label: drawn at four times its size and scaled down, for crisp text.
+      const TEXT_SCALE = 4
+      const px = (css: number) => Math.round(css * window.devicePixelRatio * TEXT_SCALE)
+      viewer.entities.add({
+        id: 'route-proposal-saving',
+        position: mid,
+        label: {
+          text: proposal!.saving,
+          font: `${MAP_WEIGHT} ${px(8)}px ${MAP_FONT}`,
+          style: LabelStyle.FILL_AND_OUTLINE,
+          outlineWidth: px(1),
+          outlineColor: Color.fromCssColorString('#3e3e43').withAlpha(0.9),
+          fillColor: color,
+          // Beside the line, not across it.
+          verticalOrigin: VerticalOrigin.BOTTOM,
+          horizontalOrigin: HorizontalOrigin.LEFT,
+          pixelOffset: new Cartesian2(Math.round(6 * window.devicePixelRatio), -Math.round(6 * window.devicePixelRatio)),
+          scale: 1 / TEXT_SCALE,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
+      })
+    }
+    viewer.scene.requestRender()
+  }, [proposal])
 
   // Start or end drawing with the mode; switching shape starts the draft over.
   useEffect(() => {

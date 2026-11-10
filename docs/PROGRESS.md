@@ -155,6 +155,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 4.2 | Range and Fastest: each order planned on its asset's node before it is taken, through the wind at the best altitude; its options (other cost indices, Direct) and arrive-at; the lit route with its points and the profile strip in the order's inspector | ✅ | `f74d145` |
 | 4.3 | Contested and Contested low: reach avoided or costed, visibility and masking, *No route avoids* and Fly exposed; exposure on the map, in the options and the strip; stored routes (Back, Lost link) planned from B, listed in the order and drawn dashed on the map while pointed at | ✅ | `c642a13` `ef9cbfc` `e86f1c8` |
 | 5.1 | Presets and the settings grid finished: a Settings item at the rail's foot lists the route presets (built-in and saved); each opens in the inspector as a settings grid, built-ins read-only with Duplicate, saved ones edited in place and shared at once, deleted behind a confirmation; Auto says what a new order gets; the order's grid shows what the asset's model fills (`vehicle`), dim | ✅ | `6ef8a3a` |
+| 6.1 | Candidate changes, proposals and forced re-plans: each live order looked at again on every change and every `check_every`, its candidates (direct to a later point, one or two inserted points, a level, a speed) and on a new run a full search; one proposal per order past `propose_if_*`, dashed on the map with its saving, Use / Reject in the order; a hard limit met re-planned and said; the same cut off, within the order's limits | ✅ | `363dc58` |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -710,6 +711,20 @@ Atlantic dump: its route (267.7672) in 0.3 s, 18–29 s with its options. `bench
 fewer expansions, plan time −27% to −51% (the PC shared). Left: the raster over held ground (5 s here), a long route inside a keep-in (no join is quiet there), and the
 48-hour window fuel limits off give the air grid (the node's ~40 M reads through GFS, now on every core).
 `c2-route` 121, `c2-node` 215 + 82 pass.
+
+*6.1, re-planning in flight (2026-11-10).* A loop on the asset's node (`c2-node::replan`) looks at each live order
+again on every change to what it reads and every `check_every`: what is left of the route against a direct line to
+each later point, one or two points 3 or 8 km either side, ±300 m and ±10% speed (`c2-route::replan`, outside the
+search), each walked by the route check and priced by the order's objective; on a new forecast run a full search too.
+Past `propose_if_*` the best goes on the order as its one proposal (`Task.proposal`), replaced only by one 1% better,
+withdrawn on a newer run or once no longer better; `DecideRoute` uses or rejects it. A hard limit met forces a re-plan
+from where the asset is, said on the order and in its history (`TASK_LOG_KIND_ROUTE`): "R-ACT active 16:30Z–19:31Z ·
+re-planned round it, +1 min". Cut off, a forced re-plan is flown whatever `adopt.hard_breach` says, a proposal waits,
+both marked. In the browser the proposal is the Route section's first line (label, saving, Use, Reject) and is drawn
+dashed in item 9's white with its saving on the map while its order or asset is selected. `sim:route`'s "new run"
+is a keep-out going (no forecast on the test mesh, weather constraints off). Checked: `c2-route` 127 (thresholds just
+under none, just over one; a candidate meeting a keep-out dropped; adopt rules), `c2-node` 220, `check:schema`,
+`sim:route` 16 of 16 (one proposal, one forced re-plan, both again cut off and seen once healed, Use), headless Chrome.
 
 ---
 

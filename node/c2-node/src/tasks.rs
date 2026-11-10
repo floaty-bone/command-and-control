@@ -647,6 +647,7 @@ impl Tasks {
         // So are its plan and route: planned by the node, flown by the agent.
         task.plan = held.plan.clone();
         task.route = held.route.clone();
+        task.proposal = held.proposal.clone();
         if task.delivery_state() == DeliveryState::Unspecified {
             task.delivery_state = held.delivery_state;
         }
@@ -674,6 +675,32 @@ impl Tasks {
             log(&mut task, TaskLogKind::Report, stamp, note);
         }
         Ok(vec![self.insert(task, false)])
+    }
+
+    /// Changes a live order's route or its proposal (ROUTE_PLANNING_PLAN step 6.1), as its asset's node does: `change`
+    /// is given the order and says what it did, for its history (empty for nothing to log); `cut_off` marks that
+    /// entry as written with no operator heard. The order as it now stands.
+    pub fn route_change(
+        &mut self,
+        id: &str,
+        stamp: &Stamp,
+        cut_off: bool,
+        change: impl FnOnce(&mut Task) -> Result<String, String>,
+    ) -> Result<TaskChange, String> {
+        let held = self.by_id.get(id).ok_or("No such order")?;
+        if is_terminal(held.status()) {
+            return Err("The order has ended".into());
+        }
+        let mut task = held.clone();
+        let detail = change(&mut task)?;
+        if !detail.is_empty() {
+            log(&mut task, TaskLogKind::Route, stamp, detail);
+            if let Some(e) = task.history.last_mut() {
+                e.cut_off = cut_off;
+            }
+        }
+        task.status_version += 1;
+        Ok(self.insert(task, false))
     }
 
     /// Marks the reports `stamp` wrote on the order as written while its node heard no operator node

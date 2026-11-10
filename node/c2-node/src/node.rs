@@ -1910,6 +1910,22 @@ impl Node {
         Ok(id)
     }
 
+    /// A live order's route or proposal changed by this node itself (ROUTE_PLANNING_PLAN step 6.1): written, told to
+    /// clients and shared, marked when no operator is heard. `change` says what it did, for the order's history.
+    pub(crate) async fn route_change(
+        &self,
+        task_id: &str,
+        change: impl FnOnce(&mut crate::pb::Task) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let mut st = self.state.lock().await;
+        let stamp = tasks::Stamp { by: self.node_id.clone(), at: st.clock.now() };
+        let cut_off = !operators_heard(&st);
+        let done = st.tasks.route_change(task_id, &stamp, cut_off, change)?;
+        st.share_tasks([&done.task]);
+        self.announce(&mut st, Outcome::new(task_id, vec![Event::Task(done)]));
+        Ok(())
+    }
+
     /// Writes what a change did, tells clients, and sends the mesh what it owes it.
     fn announce(&self, st: &mut State, done: Outcome) {
         st.persist(&done);
@@ -2654,6 +2670,18 @@ impl State {
                     self.share_tasks([&change.task]);
                 }
                 Ok(Outcome::new(c.task_id, vec![Event::Task(change)]))
+            }
+            Request::DecideRoute(d) => {
+                if !operator {
+                    return Err(denied());
+                }
+                let stamp = self.stamp(owner);
+                let cut_off = false;
+                let change = self
+                    .tasks
+                    .route_change(&d.task_id, &stamp, cut_off, |t| crate::replan::decide(t, &d))?;
+                self.share_tasks([&change.task]);
+                Ok(Outcome::new(d.task_id, vec![Event::Task(change)]))
             }
             Request::RescheduleTask(r) => {
                 if !operator {
@@ -3485,6 +3513,10 @@ impl State {
                     return None;
                 }
                 let task = self.tasks.get(&r.task_id)?;
+                self.task_home(node_id, task)
+            }
+            Request::DecideRoute(d) => {
+                let task = self.tasks.get(&d.task_id)?;
                 self.task_home(node_id, task)
             }
             Request::AcknowledgeAlert(a) => self.homes.get(&a.alert_id).cloned(),

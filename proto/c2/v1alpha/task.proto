@@ -49,6 +49,28 @@ message Task {
   PlanRequest plan = 20;
   // The route the asset flies, planned by its node. Unset for an order with nowhere to go.
   Route route = 21;
+  // A better route found in flight, waiting for Use or Reject (ROUTE_PLANNING_PLAN step 6.1): one per order, written by
+  // its asset's node. A better one replaces it; a new forecast run withdraws it.
+  RouteProposal proposal = 22;
+}
+
+// A route put to the operator in flight: what it changes and what it saves.
+message RouteProposal {
+  string id = 1;
+  // What it changes: "direct" (to a later point), "inserted" (one or two points), "level", "speed", or "search" (a
+  // full search on a new forecast run).
+  string kind = 2;
+  // "Direct to B", "2 points 3 km left", "300 m higher".
+  string label = 3;
+  // In one line: "6 min faster, 9% less fuel".
+  string saving = 4;
+  // From where the asset was when it was found: its points and cost.
+  Route route = 5;
+  google.protobuf.Timestamp made_at = 6;
+  // The forecast run it was found on; a newer run withdraws it.
+  string forecast_run = 7;
+  // Found while its node heard no operator: it waited for the link.
+  bool cut_off = 8;
 }
 
 // What a route is planned for: a preset of the settings (ROUTE_PLANNING_PLAN, "The settings"), and what differs from
@@ -188,6 +210,9 @@ enum TaskLogKind {
   TASK_LOG_KIND_RESCHEDULED = 6;
   // What the asset says it did along the way, in its note: a strike, a turnaround.
   TASK_LOG_KIND_REPORT = 7;
+  // Its route changed in flight (ROUTE_PLANNING_PLAN step 6.1): re-planned by its node, or a proposal used or
+  // rejected. The detail says what changed and what was done.
+  TASK_LOG_KIND_ROUTE = 8;
 }
 
 // What the order is. One message per order type, so each carries exactly what it needs.

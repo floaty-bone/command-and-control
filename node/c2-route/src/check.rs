@@ -278,6 +278,47 @@ fn samples(w: &Walk, route: &[Waypoint], t0_ms: i64, step: f64) -> (Vec<Sample>,
     (out, ran_out, state)
 }
 
+/// What a route takes, flown as the walk flies it (step 6.1): its time, the fuel or energy it uses, the seconds inside
+/// any threat's reach, and whether it runs out on the way.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Flight {
+    pub time_s: f64,
+    pub fuel_used: f64,
+    pub exposed_s: f64,
+    pub ran_out: bool,
+}
+
+/// Flies `route` from its first point at `t0_ms`, as `walk` does. With fuel limits off (`Model::endless`) the fuel is
+/// still counted, from a full load, so two routes can be compared by it.
+pub fn flight(w: &Walk, route: &[Waypoint], t0_ms: i64) -> Flight {
+    if route.len() < 2 {
+        return Flight::default();
+    }
+    let mut counted = w.model.clone();
+    counted.endless = false;
+    let full = Walk { model: &counted, start: counted.full(w.start.stores), ..*w };
+    let w = if w.model.endless { &full } else { w };
+    let c = w.constraints;
+    let (flown, ran_out, end_state) = samples(w, route, t0_ms, c.step);
+    let mut exposed_s = 0.0;
+    let mut prev: Option<(i64, bool)> = None;
+    for s in &flown {
+        let inside = c.at(c.frame.to_sd(s.at), s.alt, s.t).exposed > 0;
+        if let Some((t, was)) = prev {
+            let dt = (s.t - t) as f64 / 1000.0;
+            exposed_s += dt * (was as u8 as f64 + inside as u8 as f64) / 2.0;
+        }
+        prev = Some((s.t, inside));
+    }
+    let end = flown.last().expect("a sample");
+    Flight {
+        time_s: (end.t - t0_ms) as f64 / 1000.0,
+        fuel_used: (w.model.left(&w.start) - w.model.left(&end_state)).max(0.0),
+        exposed_s,
+        ran_out: ran_out.is_some(),
+    }
+}
+
 /// Walks `route` (flown from its first point at `t0_ms`; `now_ms` is when it is said) and returns what it meets,
 /// hard limits first, each then by how far ahead.
 pub fn walk(w: &Walk, route: &[Waypoint], t0_ms: i64, now_ms: i64) -> Vec<Finding> {

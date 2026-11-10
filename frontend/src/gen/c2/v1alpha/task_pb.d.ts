@@ -159,6 +159,14 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
    * @generated from field: c2.v1alpha.Route route = 21;
    */
   route?: Route | undefined;
+
+  /**
+   * A better route found in flight, waiting for Use or Reject (ROUTE_PLANNING_PLAN step 6.1): one per order, written by
+   * its asset's node. A better one replaces it; a new forecast run withdraws it.
+   *
+   * @generated from field: c2.v1alpha.RouteProposal proposal = 22;
+   */
+  proposal?: RouteProposal | undefined;
 };
 
 /**
@@ -166,6 +174,72 @@ export declare type Task = Message<"c2.v1alpha.Task"> & {
  * Use `create(TaskSchema)` to create a new message.
  */
 export declare const TaskSchema: GenMessage<Task>;
+
+/**
+ * A route put to the operator in flight: what it changes and what it saves.
+ *
+ * @generated from message c2.v1alpha.RouteProposal
+ */
+export declare type RouteProposal = Message<"c2.v1alpha.RouteProposal"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * What it changes: "direct" (to a later point), "inserted" (one or two points), "level", "speed", or "search" (a
+   * full search on a new forecast run).
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * "Direct to B", "2 points 3 km left", "300 m higher".
+   *
+   * @generated from field: string label = 3;
+   */
+  label: string;
+
+  /**
+   * In one line: "6 min faster, 9% less fuel".
+   *
+   * @generated from field: string saving = 4;
+   */
+  saving: string;
+
+  /**
+   * From where the asset was when it was found: its points and cost.
+   *
+   * @generated from field: c2.v1alpha.Route route = 5;
+   */
+  route?: Route | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp made_at = 6;
+   */
+  madeAt?: Timestamp | undefined;
+
+  /**
+   * The forecast run it was found on; a newer run withdraws it.
+   *
+   * @generated from field: string forecast_run = 7;
+   */
+  forecastRun: string;
+
+  /**
+   * Found while its node heard no operator: it waited for the link.
+   *
+   * @generated from field: bool cut_off = 8;
+   */
+  cutOff: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.RouteProposal.
+ * Use `create(RouteProposalSchema)` to create a new message.
+ */
+export declare const RouteProposalSchema: GenMessage<RouteProposal>;
 
 /**
  * What a route is planned for: a preset of the settings (ROUTE_PLANNING_PLAN, "The settings"), and what differs from
@@ -1036,6 +1110,14 @@ export enum TaskLogKind {
    * @generated from enum value: TASK_LOG_KIND_REPORT = 7;
    */
   REPORT = 7,
+
+  /**
+   * Its route changed in flight (ROUTE_PLANNING_PLAN step 6.1): re-planned by its node, or a proposal used or
+   * rejected. The detail says what changed and what was done.
+   *
+   * @generated from enum value: TASK_LOG_KIND_ROUTE = 8;
+   */
+  ROUTE = 8,
 }
 
 /**

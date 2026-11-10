@@ -33,6 +33,7 @@ pub mod mesh;
 pub mod par;
 pub mod perf;
 pub mod reach;
+pub mod replan;
 pub mod search;
 pub mod settings;
 pub mod shape;

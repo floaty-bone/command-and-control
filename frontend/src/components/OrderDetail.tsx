@@ -129,6 +129,12 @@ export default function OrderDetail({ task, order, check, assets, teams, zones =
           time={time}
           epochMs={epoch()}
           onShowStored={onShowStored}
+          proposal={task.proposal}
+          onDecide={(use) => {
+            const p = task.proposal
+            if (!p || !client) return
+            void client.request({ case: 'decideRoute', value: { taskId: task.id, proposalId: p.id, use } }).catch((e: unknown) => console.warn('decide route', e))
+          }}
         />
       )}
 

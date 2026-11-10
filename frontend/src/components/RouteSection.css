@@ -4,6 +4,51 @@
   padding: 0 var(--s3);
 }
 
+/* A proposal (step 6.1): one line over the options, its label in the value grey and its saving quieter, then Use (the
+   one lit control) and Reject, sized to the row. */
+.route-prop {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 2px 0 4px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--separator);
+}
+.route-prop__label {
+  color: var(--text-value);
+  white-space: nowrap;
+}
+.route-prop__saving {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.route-prop__decide {
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 14px;
+}
+.route-prop__decide:hover {
+  background: var(--bg-control-hover);
+  color: var(--text);
+}
+.route-prop__decide--use {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.route-prop__decide--use:hover {
+  background: var(--accent);
+}
+
 .route-opts {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;

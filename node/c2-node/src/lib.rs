@@ -31,6 +31,7 @@ pub mod plans;
 pub mod pki;
 pub mod presets;
 pub mod problems;
+pub mod replan;
 pub mod route;
 pub mod rules;
 pub mod server;
