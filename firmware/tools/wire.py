@@ -7,6 +7,13 @@ import zlib
 VERSION = 1
 HEARTBEAT, SETPOINT, ARM, RESUME, STATE, HEALTH = 0x01, 0x02, 0x03, 0x04, 0x81, 0x82
 CONTROLLER, IDENTITY = 0x83, 0x84
+GUARD_BEGIN, GUARD_LEG, GUARD_FENCE, GUARD_VERTICES, GUARD_SITE, GUARD_END = 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A
+GUARD_STATUS = 0x85
+MAIN, LOST = 0, 1  # A leg's route.
+KEEP_IN, KEEP_OUT = 1, 2  # A fence's kind.
+HAS_FLOOR, HAS_CEILING, HAS_WINDOW = 1, 2, 4  # A fence's flags.
+HOME, AIRFIELD, MARKED = 0, 1, 2  # A landing site's kind.
+NO_LOST, LOST_LINK, BACK = 0, 1, 2  # Which stored route the lost-link legs are.
 CONVERGED, SATURATED, FELL_BACK = 1, 2, 4
 HOLD, POSITION, VELOCITY = 0, 1, 2
 NONE, LOITER, RETURN, LAND = 0, 1, 2, 3
@@ -62,6 +69,35 @@ def identity(vehicle: str, board: str) -> bytes:
     return vehicle.encode("ascii").ljust(16, b"\x00") + board.encode("ascii").ljust(16, b"\x00")
 
 
+def guard_begin(id, unix_s, node_ms, legs, lost_legs, fences, vertices, sites, lost_kind, reserve_pct) -> bytes:
+    return struct.pack("<III6Bf", id, unix_s, node_ms, legs, lost_legs, fences, vertices, sites, lost_kind, reserve_pct)
+
+
+def guard_leg(id, route, index, end, airspeed, min_safe) -> bytes:
+    return struct.pack("<IBB3fff", id, route, index, *end, airspeed, min_safe)
+
+
+def guard_fence(id, index, kind, flags, first, vertices, floor, ceiling, start, end, center, radius) -> bytes:
+    return struct.pack("<I5BffII3f", id, index, kind, flags, first, vertices, floor, ceiling, start, end, *center, radius)
+
+
+def guard_vertices(id, first, points) -> bytes:
+    padded = list(points) + [(0.0, 0.0)] * (5 - len(points))
+    return struct.pack("<IBB10f", id, first, len(points), *[x for p in padded for x in p])
+
+
+def guard_site(id, index, kind, position, fuel_pct, distance_m, pct_per_km) -> bytes:
+    return struct.pack("<IBB3ffff", id, index, kind, *position, fuel_pct, distance_m, pct_per_km)
+
+
+def guard_end(id) -> bytes:
+    return struct.pack("<I", id)
+
+
+def guard_status(held, legs, lost_legs, fences, sites, refused, why) -> bytes:
+    return struct.pack("<I4BIB", held, legs, lost_legs, fences, sites, refused, why)
+
+
 def decode(data: bytes):
     """One frame's bytes, without the delimiter, as (kind, session, seq, fields), or None if it's bad."""
     try:
@@ -89,6 +125,9 @@ def decode(data: bytes):
     elif kind == IDENTITY and len(body) == 32:
         fields = dict(vehicle=body[:16].rstrip(b"\x00").decode("ascii"),
                       board=body[16:].rstrip(b"\x00").decode("ascii"))
+    elif kind == GUARD_STATUS and len(body) == 13:
+        f = struct.unpack("<I4BIB", body)
+        fields = dict(held=f[0], legs=f[1], lost_legs=f[2], fences=f[3], sites=f[4], refused=f[5], why=f[6])
     else:
         return None
     return kind, session, seq, fields

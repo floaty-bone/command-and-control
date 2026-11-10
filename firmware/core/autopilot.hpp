@@ -7,6 +7,7 @@
 #include <span>
 
 #include "controller.hpp"
+#include "guard.hpp"
 #include "types.hpp"
 #include "wire.hpp"
 
@@ -54,6 +55,8 @@ class Autopilot {
   // The controller's last step, and whether the autopilot had to fall back on the proportional controller.
   const ControllerStats& controller_stats() const { return stats_; }
   bool fell_back() const { return fell_back_; }
+  // The route and its guard data, as last uploaded whole (step 7.2's monitors read it).
+  const Guard& guard() const { return guard_; }
 
  private:
   bool accept(const wire::Message& message, std::uint32_t now_ms);
@@ -92,6 +95,7 @@ class Autopilot {
   Vec3 contingency_point_{};
   Measured last_{};
 
+  Guard guard_{};
   wire::Health health_{};
   std::uint16_t reported_solve_us_ = 0;
   ControllerStats stats_{};

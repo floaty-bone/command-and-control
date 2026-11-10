@@ -19,6 +19,21 @@ VECTORS = [
                                                                           wire.CONVERGED | wire.SATURATED,
                                                                           (12.5, 8.0, 3.75, 0.0)))),
     ("identity", wire.frame(wire.IDENTITY, 0x00AB, 10, wire.identity("quadcopter", "nucleo-g474re"))),
+    # The route and its guard data (ROUTE_PLANNING_PLAN step 7.1): one upload, id 7, then the MCU saying it holds it.
+    ("guard_begin", wire.frame(wire.GUARD_BEGIN, 0x1234, 5,
+                               wire.guard_begin(7, 1794268800, 2000, 2, 1, 1, 4, 1, wire.LOST_LINK, 5.0))),
+    ("guard_leg", wire.frame(wire.GUARD_LEG, 0x1234, 6,
+                             wire.guard_leg(7, wire.MAIN, 1, (1200.5, -350.25, 450.0), 32.5, 380.0))),
+    ("guard_fence", wire.frame(wire.GUARD_FENCE, 0x1234, 7,
+                               wire.guard_fence(7, 0, wire.KEEP_OUT, wire.HAS_FLOOR | wire.HAS_CEILING | wire.HAS_WINDOW,
+                                                0, 4, 100.0, 900.0, 1794270600, 1794277800, (500.0, 250.0), 300.0))),
+    ("guard_vertices", wire.frame(wire.GUARD_VERTICES, 0x1234, 8,
+                                  wire.guard_vertices(7, 0, [(300.0, 100.0), (700.0, 100.0), (700.0, 400.0),
+                                                             (300.0, 400.0)]))),
+    ("guard_site", wire.frame(wire.GUARD_SITE, 0x1234, 9,
+                              wire.guard_site(7, 0, wire.AIRFIELD, (-2500.0, 4000.0, -120.5), 18.5, 4717.0, 3.875))),
+    ("guard_end", wire.frame(wire.GUARD_END, 0x1234, 10, wire.guard_end(7))),
+    ("guard_status", wire.frame(wire.GUARD_STATUS, 0x00AB, 11, wire.guard_status(7, 2, 1, 1, 1, 6, 1))),
 ]
 
 HEADER = """\

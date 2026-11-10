@@ -6,6 +6,7 @@
 //! an `autopilot` component. Planners send setpoints, operators arm a contingency or resume, and the node checks
 //! each against the vehicle's envelope before it goes down the wire.
 
+pub mod guard;
 pub mod link;
 pub mod log;
 mod serial;
@@ -113,11 +114,16 @@ impl Envelope {
 }
 
 /// What the node sends its flight controller, besides the heartbeat.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Setpoint(wire::Setpoint),
     Arm(wire::Contingency),
     Resume,
+    /// The route and its guard data, as upload `id` (step 7.1); the link adds the clock as it sends.
+    Guard {
+        id: u32,
+        upload: Box<guard::Upload>,
+    },
 }
 
 /// What the node knows of its flight controller, held in the node's state.
@@ -138,6 +144,8 @@ pub struct Mcu {
     /// The controller's last report.
     pub report: Option<wire::ControllerReport>,
     pub log: Option<log::ControllerLog>,
+    /// The guard data the flight controller says it holds, since it last connected.
+    pub guard: Option<wire::GuardStatus>,
 }
 
 impl Mcu {
@@ -156,6 +164,7 @@ impl Mcu {
             identity: None,
             report: None,
             log: None,
+            guard: None,
         };
         (mcu, rx)
     }

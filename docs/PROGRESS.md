@@ -97,7 +97,7 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 13/17 (step 4.4 next) |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 14/17 (step 4.4 next) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
@@ -155,6 +155,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 4.2 | Range and Fastest: each order planned on its asset's node before it is taken, through the wind at the best altitude; its options (other cost indices, Direct) and arrive-at; the lit route with its points and the profile strip in the order's inspector | ✅ | `f74d145` |
 | 4.3 | Contested and Contested low: reach avoided or costed, visibility and masking, *No route avoids* and Fly exposed; exposure on the map, in the options and the strip; stored routes (Back, Lost link) planned from B, listed in the order and drawn dashed on the map while pointed at | ✅ | `c642a13` `ef9cbfc` `e86f1c8` |
 | 5.1 | Presets and the settings grid finished: a Settings item at the rail's foot lists the route presets (built-in and saved); each opens in the inspector as a settings grid, built-ins read-only with Duplicate, saved ones edited in place and shared at once, deleted behind a confirmation; Auto says what a new order gets; the order's grid shows what the asset's model fills (`vehicle`), dim | ✅ | `6ef8a3a` |
+| 7.1 | The route and its guard data in the wire contract: seven new MCU messages (GuardBegin, Leg, Fence, Vertices, Site, End; GuardStatus back), each a golden frame; the flight controller takes an upload whole or not at all and holds it through a contingency; the node uploads the live order's route, its Lost link (or Back) route, the fences in force along them and the three best landing sites with fuel and a fuel-per-km slope, again on every change | ✅ | (this commit) |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -710,6 +711,20 @@ Atlantic dump: its route (267.7672) in 0.3 s, 18–29 s with its options. `bench
 fewer expansions, plan time −27% to −51% (the PC shared). Left: the raster over held ground (5 s here), a long route inside a keep-in (no join is quiet there), and the
 48-hour window fuel limits off give the air grid (the node's ~40 M reads through GFS, now on every core).
 `c2-route` 121, `c2-node` 215 + 82 pass.
+
+**Step 7.1, the route and its guard data in the wire contract (2026-11-10).** Seven new messages on the MCU link, each
+at most 60 bytes on the wire and a golden frame made by `wire.py`: GuardBegin (id, the node's wall clock against its
+heartbeat clock, counts, which lost-link route, the reserve), GuardLeg (end vec3, airspeed, minimum safe altitude),
+GuardFence (keep-in or keep-out, floor, ceiling, one window, a bounding circle, its vertices' place), GuardVertices
+(five at a time), GuardSite (position, fuel % from where it was, the distance, % per km), GuardEnd; GuardStatus back
+at 1 Hz and on each end. The firmware (`core/guard.{hpp,cpp}`) stages an upload and holds it only whole (48 legs, 24
+lost-link legs, 16 fences, 128 vertices, 3 sites, static), keeps it in a contingency and says why it refused one; the
+dummy controller doesn't fly by it yet (step 7.2). The node (`mcu/guard.rs`) builds it once a second from the live
+order's route and its stored Lost link (Back when home is best), thinned without lowering a floor, the zones within 5
+km (AGL limits left out, an oversized keep-out as its hull then its circle) and the divert table's three best, and
+sends it on any change or until the MCU holds it. A typical upload is about 400 bytes. Checked: firmware host suites
+7 of 7 and QEMU 4 of 4 (the H743 build 20.5 KB RAM of 128), `c2-node` 223 + `--test mcu` 8 (end to end against a
+stand-in flight controller). Not run: `sim:contingency` (nothing in it changes until 7.2 flies the data).
 
 ---
 

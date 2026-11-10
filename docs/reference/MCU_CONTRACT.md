@@ -52,8 +52,42 @@ clockwise from north. A `vec3` is three f32s in that order: 12 bytes.
 | `0x82` | **Health**, 1 Hz | `faults` u32, then u16s: `bad_frame`, `bad_version`, `out_of_sequence`, `out_of_envelope`, `solve_us_max` (slowest controller step in the last second), `overruns` (loop cycles that missed their deadline) | 16 |
 | `0x83` | **ControllerReport**, 10 Hz | Over the last 100 ms (five steps): `uptime_ms` u32, `solve_us_max` u16 (slowest step), `iterations` u16 (most in one step), `residual` f32 (largest a step stopped at), `flags` u8, `channels` 4 × f32 (the last step's; what each is depends on the vehicle's controller) | 29 |
 | `0x84` | **Identity**, 1 Hz, with Health | `vehicle` 16 bytes (its folder in `firmware/vehicles`), `board` 16 bytes (its folder in `firmware/boards`): printable ASCII, padded with zeros | 32 |
+| `0x85` | **GuardStatus**, 1 Hz with Health, and at once when an upload ends | `held` u32 (the upload guarded, 0 none), `legs` u8, `lost_legs` u8, `fences` u8, `sites` u8 (its counts), `refused` u32 (the last upload refused, 0 none), `why` u8 (the last upload's verdict) | 13 |
 
 The counters count since start-up and stop at 65535.
+
+### The route and its guard data
+
+Built in ROUTE_PLANNING_PLAN step 7.1: what the flight controller guards on its own (step 7.2) and flies when the
+companion is silent. One **upload** is a GuardBegin, then its legs, fences, vertices and sites in any order, then a
+GuardEnd, all with the same `id`. The MCU takes an upload whole or not at all: the one it holds stays until a
+complete one replaces it, and a GuardBegin drops whatever was half-received. There is no terrain on the MCU; each leg
+carries its minimum safe altitude instead. Heights are metres above home, as setpoints' are.
+
+| Type | Message | Body | Bytes |
+| --- | --- | --- | --- |
+| `0x05` | **GuardBegin** | `id` u32 (new for every change, never 0), `unix_s` u32 (the node's wall clock at `node_ms`), `node_ms` u32 (the heartbeat's clock), counts u8 each: `legs`, `lost_legs`, `fences`, `vertices`, `sites`; `lost_kind` u8, `reserve_pct` f32 (fuel to keep at a landing site, percent of full) | 22 |
+| `0x06` | **GuardLeg** | `id` u32, `route` u8, `index` u8, `end` vec3 (up is the altitude to fly), `airspeed` f32 (m/s), `min_safe` f32 (the lowest it may be on the way there) | 26 |
+| `0x07` | **GuardFence** | `id` u32, `index` u8, `kind` u8, `flags` u8, `first` u8 and `vertices` u8 (its polygon in the vertex list; 0 vertices is a circle), `floor` f32, `ceiling` f32, `start` u32 and `end` u32 (Unix seconds), `center` e, n f32 and `radius` f32 (the circle, or a circle round the polygon) | 37 |
+| `0x08` | **GuardVertices** | `id` u32, `first` u8, `count` u8 (1–5), 5 × (e, n) f32, the unused ones zero | 46 |
+| `0x09` | **GuardSite** | `id` u32, `index` u8 (best first), `kind` u8, `position` vec3 (on its ground), `fuel_pct` f32 (to get there from where the vehicle was at the upload, at its mass then, through the wind), `distance_m` f32 (from there), `pct_per_km` f32 (so from elsewhere it needs `fuel_pct + pct_per_km × (km now − distance_m / 1000)`) | 30 |
+| `0x0A` | **GuardEnd** | `id` u32 | 4 |
+
+The legs of each route run from its first point: the route's from A, the lost-link route's from B. A fence is one
+volume in one window: a zone in force in two windows is two fences. The MCU tells the time for the windows as
+`unix_s + (node clock now − node_ms) / 1000`, the node clock from the heartbeats.
+
+**What one upload holds at most** (`guard::` in `wire.hpp` and `wire.rs`): 48 legs, 24 lost-link legs, 16 fences,
+128 vertices over all of them, 3 sites. The node fits its upload to these; the MCU refuses one past them.
+
+| Field | Values |
+| --- | --- |
+| `route` | `0` the route, `1` the lost-link route |
+| `lost_kind` | `0` none, `1` Lost link (to the best divert), `2` Back (home, when home is the best divert) |
+| fence `kind` | `1` keep-in, `2` keep-out |
+| fence `flags` bits | `0` has a floor (else from the ground), `1` has a ceiling (else unlimited), `2` has a window (else always) |
+| site `kind` | `0` home, `1` airfield, `2` marked by an operator |
+| `why` | `0` none (held), `1` incomplete (a part missing at the end), `2` too large, `3` inconsistent (an index past its count, a fence's vertices outside the list or fewer than three) |
 
 ### Values
 
@@ -95,6 +129,8 @@ Built in `firmware/core/autopilot.{hpp,cpp}` (HARDWARE_PLAN step 2).
 - **Arming** can change at any time and takes effect on the next loss; it never changes a contingency already
   being flown. Return is armed at start-up.
 - **Wrong direction.** Any of the MCU's own messages from the node counts as a bad frame.
+- **Guard data** (`firmware/core/guard.{hpp,cpp}`) is taken at any time, in a contingency too, held as it came, and
+  reported in GuardStatus. The firmware's dummy controller doesn't fly by it yet: step 7.2's monitors will.
 
 ## The node's side
 
@@ -117,6 +153,13 @@ Built in `node/c2-node/src/mcu/`, step 4.
   reconnection has to say again.
 - **Monitoring.** Given `--mcu-log <file>`, every ControllerReport is appended to it as a CSV row
   (`firmware/tools/plot.py` draws it). The map shows only the Autopilot row.
+- **Guard data** (`mcu/guard.rs`). Once a second the node builds the upload from what it holds: the live order's
+  route and its Lost link route (or Back, when home is the best divert), each thinned to the MCU's limits without
+  lowering a floor; the keep-ins and keep-outs in force now or later within 5 km of either, nearest first, one fence
+  per window, a limit above ground left out (the MCU has no terrain) and a keep-out too big for the vertices left
+  sent as its hull, then its circle; and the divert table's three best passing sites, worked out again every minute.
+  It sends it when it differs from the last one sent, or when the MCU says it holds another for 3 s (a restart, a
+  refusal). No order: no legs and no fences, the sites still.
 
 ## The budget the board must meet
 
@@ -145,6 +188,13 @@ implementation; both sides must encode these values to exactly those bytes and d
 | `health` | `0x00AB` | 8 | Health, faults `0b10010` (battery low, outside envelope), counters 1, 2, 3, 4, solve 850 µs, 0 overruns |
 | `controller` | `0x00AB` | 9 | ControllerReport, uptime 123456 ms, solve 850 µs, 12 iterations, residual 0.03125, converged and saturated, channels (12.5, 8, 3.75, 0) |
 | `identity` | `0x00AB` | 10 | Identity, vehicle `quadcopter`, board `nucleo-g474re` |
+| `guard_begin` | `0x1234` | 5 | GuardBegin, upload 7, Unix 1794268800 at node clock 2000 ms, 2 legs, 1 lost-link leg, 1 fence, 4 vertices, 1 site, Lost link, reserve 5 % |
+| `guard_leg` | `0x1234` | 6 | GuardLeg, upload 7, the route's leg 1, end (1200.5, −350.25, 450), airspeed 32.5, minimum safe 380 |
+| `guard_fence` | `0x1234` | 7 | GuardFence, upload 7, fence 0, keep-out, floor, ceiling and window, vertices 0–3, floor 100, ceiling 900, 1794270600 to 1794277800, circle (500, 250) radius 300 |
+| `guard_vertices` | `0x1234` | 8 | GuardVertices, upload 7, from 0, 4 of them: (300, 100), (700, 100), (700, 400), (300, 400) |
+| `guard_site` | `0x1234` | 9 | GuardSite, upload 7, site 0, airfield, at (−2500, 4000, −120.5), 18.5 % at 4717 m, 3.875 %/km |
+| `guard_end` | `0x1234` | 10 | GuardEnd, upload 7 |
+| `guard_status` | `0x00AB` | 11 | GuardStatus, holds 7 (2 legs, 1 lost-link leg, 1 fence, 1 site), upload 6 refused as incomplete |
 
 ## Building and testing
 
