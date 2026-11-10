@@ -1,5 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { FlightCost, FlightRoute, RouteProposal, StoredRoute } from '../data/route'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { MAX_AXES, newAxis, type Binding, type FlightCost, type FlightOption, type FlightPoint, type FlightRoute, type RouteProposal, type Plan, type RouteSetting, type RouteTable, type SavedPreset, type StoredRoute, type SweepAxis, type SweepResult } from '../data/route'
+import { planToProto, sweepFromProto } from '../proto/convert'
+import { Breakdown, SweepAxes, SweepView } from './RouteSweep'
+import SettingsGrid from './SettingsGrid'
 import { activeAt, contains, type Zone } from '../data/zones'
 import { metresBetween } from '../data/geo'
 import type { Track } from '../data/tracks'
@@ -24,6 +27,15 @@ interface Props {
   /** A better route its node found in flight (step 6.1), and the operator's Use or Reject on it. */
   proposal?: RouteProposal
   onDecide?: (use: boolean) => void
+  /** The settings table and saved presets, for the order's grid and the breakdowns' units (step 4.4). */
+  table?: RouteTable | null
+  saved?: SavedPreset[]
+  /** What a sweep plans: the asset, its B and the order's plan. Absent, nothing is swept. */
+  order?: { assetId: string; to: { lat: number; lon: number }; plan: Plan }
+  /** A swept route selected, to draw on the map; null when none. */
+  onShowSwept?: (points: FlightPoint[] | null) => void
+  /** Gives the order again with these settings over its plan: a person's. */
+  onFly?: (settings: Record<string, number>) => void
 }
 
 /** "1:42" or "38 min". */
@@ -50,6 +62,8 @@ function Line({
   first,
   shown,
   onPoint,
+  open,
+  onToggle,
 }: {
   label: string
   cost?: FlightCost
@@ -64,10 +78,19 @@ function Line({
   first?: boolean
   shown?: boolean
   onPoint?: (on: boolean) => void
+  /** A click unfolds it to its breakdown (step 4.4). */
+  open?: boolean
+  onToggle?: () => void
 }) {
   const point = onPoint ? { onMouseEnter: () => onPoint(true), onMouseLeave: () => onPoint(false) } : {}
   return (
-    <div className={`route-opt${chosen ? ' route-opt--chosen' : ''}${stored ? ' route-opt--stored' : ''}${first ? ' route-opt--first' : ''}${shown ? ' route-opt--shown' : ''}`} role="row" {...point}>
+    <div
+      className={`route-opt${chosen ? ' route-opt--chosen' : ''}${stored ? ' route-opt--stored' : ''}${first ? ' route-opt--first' : ''}${shown ? ' route-opt--shown' : ''}${onToggle ? ' route-opt--folds' : ''}${open ? ' route-opt--open' : ''}`}
+      role="row"
+      aria-expanded={onToggle ? !!open : undefined}
+      onClick={onToggle}
+      {...point}
+    >
       <span className="route-opt__label" role="cell" title={stored ? `${label}${note && cost ? ` · ${note}` : ''}` : undefined}>
         {label}
       </span>
@@ -113,8 +136,62 @@ const PAD_BOTTOM = 12
  * one dense line each, then its profile: the ground under it, the route's height, the wind at four heights, the
  * zones it passes at their levels while they are in force, and what is left as a thin line.
  */
-export default function RouteSection({ route, unit, zones, threats, client, time, epochMs, onShowStored, proposal, onDecide }: Props) {
+export default function RouteSection({ route, unit, zones, threats, client, time, epochMs, onShowStored, proposal, onDecide, table = null, saved = [], order, onShowSwept, onFly }: Props) {
   const profile = useRouteProfile(client, route)
+  // Step 4.4: which row is unfolded, and the sweep: its axes, its answer and the route selected.
+  const [openRow, setOpenRow] = useState<string | null>(null)
+  const [axes, setAxes] = useState<SweepAxis[]>([])
+  const [sweep, setSweep] = useState<SweepResult | null>(null)
+  const [running, setRunning] = useState(false)
+  const [sweepError, setSweepError] = useState<string | null>(null)
+  const [picked, setPicked] = useState<number | null>(null)
+  const swept = useRef(onShowSwept)
+  useEffect(() => {
+    swept.current = onShowSwept
+  })
+  useEffect(() => () => swept.current?.(null), [])
+  const pick = (i: number | null, from: SweepResult | null = sweep) => {
+    setPicked(i)
+    const r = i === null ? null : from?.routes[i]
+    onShowSwept?.(r && r.points.length > 1 ? r.points : null)
+  }
+  const addAxis = (s: RouteSetting) => {
+    if (axes.some((a) => a.setting === s.key)) return
+    const kept = axes.length >= MAX_AXES ? axes.slice(1) : axes
+    setAxes([...kept, newAxis(s, route.settingsUsed?.[s.key], kept)])
+  }
+  const run = () => {
+    if (!client || !order || axes.length === 0) return
+    setRunning(true)
+    setSweepError(null)
+    client
+      .query({
+        body: {
+          case: 'planSweep',
+          value: { assetId: order.assetId, to: { latDeg: order.to.lat, lonDeg: order.to.lon }, plan: planToProto(order.plan), axes: axes.map((a) => ({ ...a })) },
+        },
+      })
+      .then((r) => {
+        const got = r.sweep ? sweepFromProto(r.sweep) : null
+        setSweep(got)
+        pick(null, got)
+      })
+      .catch((e: unknown) => setSweepError(e instanceof Error ? e.message : 'The sweep failed'))
+      .finally(() => setRunning(false))
+  }
+  const clearSweep = () => {
+    setAxes([])
+    setSweep(null)
+    setSweepError(null)
+    pick(null)
+  }
+  const fold = (key: string) => () => setOpenRow(openRow === key ? null : key)
+  const breakdown = (key: string, cost?: FlightCost, binding?: Binding[]) =>
+    openRow === key && cost ? (
+      <div className="route-opts__unfold">
+        <Breakdown cost={cost} binding={binding} unit={unit} table={table} />
+      </div>
+    ) : null
   const [shownStored, setShownStored] = useState<string | null>(null)
   const pointStored = (r: StoredRoute, on: boolean) => {
     setShownStored(on ? r.kind : null)
@@ -229,10 +306,36 @@ export default function RouteSection({ route, unit, zones, threats, client, time
             </button>
           </div>
         )}
+        {order && table && (
+          <details className="route-settings">
+            <summary title="The settings this order was planned with. Right-click a number's name to sweep it">Settings</summary>
+            <SettingsGrid plan={order.plan} table={table} saved={saved} onSweep={addAxis} />
+          </details>
+        )}
+        {axes.length > 0 && <SweepAxes axes={axes} table={table} running={running} onChange={setAxes} onRun={run} onClear={clearSweep} />}
+        {running && <div className="route__note">Sweeping {axes.reduce((n, a) => n * a.steps, 1)} points…</div>}
+        {sweepError && <div className="route__note route__note--warn">{sweepError}</div>}
+        {sweep && !running && (
+          <SweepView
+            axes={axes.filter((a) => [...sweep.routes, ...sweep.dominated].some((o) => a.setting in o.settings))}
+            result={sweep}
+            unit={unit}
+            contested={contested}
+            table={table}
+            selected={picked}
+            onSelect={(i) => pick(i)}
+            onFly={onFly ? (o: FlightOption) => onFly(o.settings) : undefined}
+          />
+        )}
+        {!sweep && (
         <div className={`route-opts${contested ? (sight ? ' route-opts--sight' : ' route-opts--contested') : ''}`} role="table" aria-label="Route options">
-          <Line label={route.settingsUsed?.arrive_at ? 'On time' : 'Best'} cost={route.cost} unit={unit} chosen contested={contested} sight={sight} />
+          <Line label={route.settingsUsed?.arrive_at ? 'On time' : 'Best'} cost={route.cost} unit={unit} chosen contested={contested} sight={sight} open={openRow === 'best'} onToggle={route.cost ? fold('best') : undefined} />
+          {breakdown('best', route.cost, route.binding)}
           {(route.options ?? []).map((o) => (
-            <Line key={o.label} label={o.label} cost={o.cost} unit={unit} note={o.note} contested={contested} sight={sight} />
+            <Fragment key={o.label}>
+              <Line label={o.label} cost={o.cost} unit={unit} note={o.note} contested={contested} sight={sight} open={openRow === o.label} onToggle={o.cost ? fold(o.label) : undefined} />
+              {breakdown(o.label, o.cost, o.binding)}
+            </Fragment>
           ))}
           {/* The ways out from B (step 4.3c), under a hairline: pointing at one draws it on the map. */}
           {(route.stored ?? []).map((r, i) => (
@@ -251,6 +354,7 @@ export default function RouteSection({ route, unit, zones, threats, client, time
             />
           ))}
         </div>
+        )}
         {route.note && <div className="route__note">{route.note}</div>}
         <div ref={box}>
         <svg className="route-profile" width={width} height={STRIP_H} role="img" aria-label="Route profile">

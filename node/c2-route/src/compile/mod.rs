@@ -1510,6 +1510,35 @@ impl Constraints {
         best
     }
 
+    /// Where a point stands against each keep-out (past its `zone_buffer`) and each threat's reach (its ring with
+    /// `threat_buffer`, grown since seen) active at `t` whose heights take in `alt`: the volume, whether it is a
+    /// threat, and how far outside it the point is (true metres, negative inside). For the binding limits (step 4.4).
+    pub fn clearances(&self, p: Sd, alt: f64, t: i64) -> Vec<(u32, bool, f64)> {
+        let ground = self.terrain_at(p).0;
+        let vb = self.params.zone_buffer.min(ZONE_VERTICAL_BUFFER_MAX);
+        let mut out = Vec::new();
+        for &k in self.index.near(p).iter() {
+            let v = &self.vols[k as usize];
+            if !v.active(t) {
+                continue;
+            }
+            match &v.rule {
+                Rule::KeepOut if v.within(alt, ground, vb) => out.push((k, false, v.dist(p, t) - self.params.zone_buffer)),
+                Rule::Threat { radius, speed, seen_ms, .. } if v.within(alt, ground, 0.0) => {
+                    let moved = speed * ((t - seen_ms).max(0) as f64 / 1000.0);
+                    out.push((k, true, v.dist(p, t) - radius - moved));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The highest ground in a point's terrain cell and the floor there, m MSL (None where not held).
+    pub fn ground_and_floor(&self, p: Sd) -> (Option<f64>, Option<f64>) {
+        self.terrain_at(p)
+    }
+
     /// The terrain floor at a point, m MSL: None where no ground is held there.
     pub fn floor(&self, p: Sd) -> Option<f64> {
         self.terrain.as_ref().and_then(|r| r.floor(p))

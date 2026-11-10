@@ -281,8 +281,10 @@ console.log(`All ${statuses.length} task statuses round-trip`)
     ],
     // Step 4.2: its cost, options (one with no route, saying why), note, forecast, when and with what.
     cost: { total: 0.9, terms: { fuel: 0.8, time: 0.1 }, timeS: 90, fuelUsed: 0.8, reserveAtB: 73, exposedS: 12, visibleS: 30, hiddenShare: 0.75 },
+    // Step 4.4: the limits it presses against, on the route and on an option.
+    binding: [{ setting: 'reserve_at_b', value: 10, margin: 0.4, where: 'at B' }, { setting: 'threat_buffer', value: 2000, margin: 120, where: 'SAM-1, leg 7' }],
     options: [
-      { label: 'ci 1.0', settings: { cost_index: 1 }, cost: { total: 1.2, terms: { fuel: 0.85, time: 0.35 }, timeS: 80, fuelUsed: 0.85, reserveAtB: 72.9, exposedS: 0, visibleS: 0, hiddenShare: 1 }, points: [{ lat: 31.05, lon: -7.9, altM: 5800, timeMs: 1_793_000_000_000, airspeedMps: 70, why: 'From here' }] },
+      { label: 'ci 1.0', settings: { cost_index: 1 }, cost: { total: 1.2, terms: { fuel: 0.85, time: 0.35 }, timeS: 80, fuelUsed: 0.85, reserveAtB: 72.9, exposedS: 0, visibleS: 0, hiddenShare: 1 }, points: [{ lat: 31.05, lon: -7.9, altM: 5800, timeMs: 1_793_000_000_000, airspeedMps: 70, why: 'From here' }], binding: [{ setting: 'ceiling', value: 6000, margin: 0, where: 'legs 3–5' }] },
       { label: 'Direct', settings: {}, points: [], note: 'keep-out R-12' },
     ],
     note: 'Holds 4 min to arrive on time',
@@ -307,6 +309,13 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   const order = fromBinary(ClientMessageSchema, toBinary(ClientMessageSchema, create(ClientMessageSchema, { body: { case: 'createTask', value: { assigneeId: 'a1', plan: C.planToProto(plan) } } })))
   if (order.body.case !== 'createTask' || !order.body.value.plan) throw new Error('an order lost its plan')
   same(plan, C.planFromProto(order.body.value.plan), 'order plan')
+  // A sweep (step 4.4): asked, and answered with the routes kept and the rest.
+  const ask = fromBinary(ClientMessageSchema, toBinary(ClientMessageSchema, create(ClientMessageSchema, { body: { case: 'query', value: { body: { case: 'planSweep', value: { assetId: 'a1', to: { latDeg: 31.06, lonDeg: -7.95 }, plan: C.planToProto(plan), axes: [{ setting: 'cost_index', from: 0, to: 5, steps: 6 }, { setting: 'floor', from: 60, to: 300, steps: 4 }] } } } } })))
+  const q = ask.body.case === 'query' && ask.body.value.body.case === 'planSweep' ? ask.body.value.body.value : null
+  if (!q || q.axes.length !== 2 || q.axes[1].setting !== 'floor' || q.axes[1].steps !== 4 || q.axes[0].to !== 5 || q.to?.lonDeg !== -7.95) throw new Error(`sweep asked: ${JSON.stringify(q)}`)
+  const swept = { routes: [flight.options[0]], dominated: [{ label: 'cost_index 0', settings: { cost_index: 0 }, cost: flight.cost, points: [] }], points: 6, failed: 1, note: '1 of 6 with no route: keep-out R-12', ms: 840 }
+  const sw = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { sweep: C.sweepToProto(swept as never) })))
+  same(normalise(swept, 'sweep'), normalise(C.sweepFromProto(sw.sweep!), 'sweep'), 'sweep')
   const saved = { id: 'preset-1', name: 'Night low', base: 'contested', settings: { floor: 45 }, choices: { models: 'ecmwf' } }
   same(saved, C.entityToPreset(fromBinary(EntitySchema, toBinary(EntitySchema, C.presetToEntity(saved)))), 'preset')
   const table = create(RouteSettingsSchema, {

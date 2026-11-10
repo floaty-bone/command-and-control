@@ -98,6 +98,14 @@ export interface FlightCost {
   hiddenShare: number
 }
 
+/** A limit a route is at or within 10% of (step 4.4): the setting, its value, how far off it the route stays (both in the setting's unit), and where ("at B", "legs 3–5", "SAM-1, leg 7"). */
+export interface Binding {
+  setting: string
+  value: number
+  margin: number
+  where: string
+}
+
 /** A route besides the planned one: another cost index, or the direct line at its best altitude. */
 export interface FlightOption {
   label: string
@@ -107,7 +115,41 @@ export interface FlightOption {
   cost?: FlightCost
   points: FlightPoint[]
   note?: string
+  binding?: Binding[]
 }
+
+/** One setting swept (step 4.4): from, to, in `steps` values. */
+export interface SweepAxis {
+  setting: string
+  from: number
+  to: number
+  steps: number
+}
+
+/** What a sweep found: the routes no other beats, then the rest (cost and settings only), each with its swept values as `settings`. */
+export interface SweepResult {
+  routes: FlightOption[]
+  dominated: FlightOption[]
+  points: number
+  failed: number
+  note: string
+  ms: number
+}
+
+/** The most settings swept at once, and the most points a sweep plans (`c2_route::search::sweep`). */
+export const MAX_AXES = 2
+export const MAX_POINTS = 25
+
+/** A new axis for a setting: half to double the value it was planned with, within the setting's bounds (its full bounds where the value is 0), 5 steps; held so the sweep stays within `MAX_POINTS`. */
+export function newAxis(s: RouteSetting, used: number | undefined, others: SweepAxis[]): SweepAxis {
+  const v = used ?? s.numbers.range ?? 0
+  const clip = (x: number) => Math.min(s.max, Math.max(s.min, x))
+  const [from, to] = v > 0 ? [clip(v / 2), clip(v * 2)] : [s.min, Math.min(s.max, s.min + 5)]
+  const room = Math.floor(MAX_POINTS / Math.max(1, others.reduce((n, a) => n * a.steps, 1)))
+  return { setting: s.key, from: round(from), to: round(to), steps: Math.max(1, Math.min(5, room)) }
+}
+
+const round = (x: number) => Number(x.toPrecision(3))
 
 /**
  * A way out from an order's B, stored on it (ROUTE_PLANNING_PLAN step 4.3c): `back` home, or `lost_link` to the best
@@ -138,6 +180,8 @@ export interface FlightRoute {
   settingsUsed?: Record<string, number>
   /** Its ways out from B (step 4.3c). */
   stored?: StoredRoute[]
+  /** The limits it presses against (step 4.4). */
+  binding?: Binding[]
 }
 
 /**

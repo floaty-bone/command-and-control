@@ -80,6 +80,8 @@ pub struct Described {
     pub points: Vec<Point>,
     pub cost: Costs,
     pub proven: bool,
+    /// The limits it is at or within 10% of (step 4.4, `explain`).
+    pub binding: Vec<super::explain::Binding>,
 }
 
 /// A plan's answer: the route, or why there is none; its options; and what it says about the arrival time.
@@ -255,6 +257,16 @@ pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described 
             hidden_share,
         },
         proven: f.proven,
+        binding: Vec::new(),
+    }
+    .explained(c, r)
+}
+
+impl Described {
+    /// With its binding limits worked out against the compile, under the request's settings with its own over them.
+    pub fn explained(mut self, c: &Constraints, r: &Request) -> Described {
+        self.binding = super::explain::binding(&self, c, r);
+        self
     }
 }
 
@@ -570,6 +582,7 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
                     points: Vec::new(),
                     cost: Costs::default(),
                     proven: false,
+                    binding: Vec::new(),
                 },
             })
         });
@@ -602,6 +615,10 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
     if let Some(d) = direct {
         out.options.push(d);
     }
+    // Their binding limits again, now each has its own settings and the route its hold (step 4.4).
+    let route = route.explained(&k.c, r);
+    let opts = std::mem::take(&mut out.options);
+    out.options = opts.into_iter().map(|d| if d.points.is_empty() { d } else { d.explained(&k.c, r) }).collect();
     out.route = Some(route);
     (out, Some(k))
 }

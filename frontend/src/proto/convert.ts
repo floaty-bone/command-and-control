@@ -43,8 +43,8 @@ import {
   type PlanRequest as PbPlanRequest,
   type Route as PbRoute,
 } from '../gen/c2/v1alpha/task_pb'
-import type { RouteSettings as PbRouteSettings } from '../gen/c2/v1alpha/api_pb'
-import type { FlightCost, FlightOption, FlightPoint, FlightRoute, OrderCheck, Plan, RouteSetting, RouteTable, SavedPreset, StoredRoute } from '../data/route'
+import type { RouteSettings as PbRouteSettings, Sweep as PbSweep, SweepSchema } from '../gen/c2/v1alpha/api_pb'
+import type { Binding, FlightCost, FlightOption, FlightPoint, FlightRoute, OrderCheck, Plan, RouteSetting, RouteTable, SavedPreset, StoredRoute, SweepResult } from '../data/route'
 import type { Alert, AlertLevel } from '../data/alerts'
 import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
@@ -1214,7 +1214,8 @@ export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSche
     modelSource: f.modelSource,
     points: f.points.map(pointToProto),
     cost: f.cost ? costToProto(f.cost) : undefined,
-    options: (f.options ?? []).map((o) => ({ label: o.label, settings: { ...o.settings }, cost: o.cost ? costToProto(o.cost) : undefined, points: o.points.map(pointToProto), note: o.note ?? '' })),
+    binding: (f.binding ?? []).map(bindingToProto),
+    options: (f.options ?? []).map(optionToProto),
     note: f.note ?? '',
     forecastRun: f.forecastRun ?? '',
     plannedAt: f.plannedAt !== undefined ? toTime(f.plannedAt) : undefined,
@@ -1223,17 +1224,46 @@ export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSche
   }
 }
 
+const bindingToProto = (b: Binding) => ({ setting: b.setting, value: b.value, margin: b.margin, where: b.where })
+const bindingFromProto = (b: PbRoute['binding'][number]): Binding => ({ setting: b.setting, value: b.value, margin: b.margin, where: b.where })
+
+const optionToProto = (o: FlightOption) => ({
+  label: o.label,
+  settings: { ...o.settings },
+  cost: o.cost ? costToProto(o.cost) : undefined,
+  points: o.points.map(pointToProto),
+  note: o.note ?? '',
+  binding: (o.binding ?? []).map(bindingToProto),
+})
+
+function optionFromProto(o: PbRoute['options'][number]): FlightOption {
+  const out: FlightOption = { label: o.label, settings: { ...o.settings }, points: o.points.map(pointFromProto) }
+  if (o.cost) out.cost = costFromProto(o.cost)
+  if (o.note) out.note = o.note
+  if (o.binding.length) out.binding = o.binding.map(bindingFromProto)
+  return out
+}
+
+/** A sweep's answer (step 4.4). */
+export function sweepFromProto(s: PbSweep): SweepResult {
+  return { routes: s.routes.map(optionFromProto), dominated: s.dominated.map(optionFromProto), points: s.points, failed: s.failed, note: s.note, ms: s.ms }
+}
+
+/** For the round trip: a sweep's answer on the wire. */
+export const sweepToProto = (s: SweepResult): MessageInitShape<typeof SweepSchema> => ({
+  routes: s.routes.map(optionToProto),
+  dominated: s.dominated.map(optionToProto),
+  points: s.points,
+  failed: s.failed,
+  note: s.note,
+  ms: s.ms,
+})
+
 export function flightFromProto(r: PbRoute): FlightRoute {
   const f: FlightRoute = { preset: r.preset, modelSource: r.modelSource, points: r.points.map(pointFromProto) }
   if (r.cost) f.cost = costFromProto(r.cost)
-  if (r.options.length) {
-    f.options = r.options.map((o) => {
-      const out: FlightOption = { label: o.label, settings: { ...o.settings }, points: o.points.map(pointFromProto) }
-      if (o.cost) out.cost = costFromProto(o.cost)
-      if (o.note) out.note = o.note
-      return out
-    })
-  }
+  if (r.binding.length) f.binding = r.binding.map(bindingFromProto)
+  if (r.options.length) f.options = r.options.map(optionFromProto)
   if (r.note) f.note = r.note
   if (r.forecastRun) f.forecastRun = r.forecastRun
   if (r.plannedAt) f.plannedAt = fromTime(r.plannedAt)

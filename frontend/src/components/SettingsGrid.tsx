@@ -16,6 +16,7 @@ import {
   type SavedPreset,
   type VehicleFill,
 } from '../data/route'
+import ContextMenu from './ContextMenu'
 import Select from './Select'
 import './SettingsGrid.css'
 
@@ -30,6 +31,8 @@ interface Props {
   vehicleName?: string
   /** In a popover: the group labels stick while the grid scrolls under them. */
   popover?: boolean
+  /** Where there is an order to sweep (step 4.4): right-clicking a number's label offers to sweep it. */
+  onSweep?: (s: RouteSetting) => void
 }
 
 /**
@@ -37,16 +40,25 @@ interface Props {
  * from the preset has its label lit, and a click on it puts it back; a value left to the vehicle reads dim, as the
  * asset's model fills it where the asset is known.
  */
-export default function SettingsGrid({ plan, table, saved, onChange, vehicle, vehicleName, popover }: Props) {
+export default function SettingsGrid({ plan, table, saved, onChange, vehicle, vehicleName, popover, onSweep }: Props) {
+  const [menu, setMenu] = useState<{ x: number; y: number; s: RouteSetting } | null>(null)
+  const sweepMenu = onSweep
+    ? (e: React.MouseEvent, s: RouteSetting) => {
+        if (s.kind !== 'number') return
+        e.preventDefault()
+        setMenu({ x: e.clientX, y: e.clientY, s })
+      }
+    : undefined
   return (
     <div className={`settings-grid${popover ? ' settings-grid--popover' : ''}`}>
+      {menu && onSweep && <ContextMenu x={menu.x} y={menu.y} items={[{ label: `Sweep ${menu.s.key.replace(/_/g, ' ')}`, onSelect: () => onSweep(menu.s) }]} onClose={() => setMenu(null)} />}
       {(['objective', 'limits', 'search', 'replan'] as const).map((g) => (
         <div key={g} className="settings-grid__group">
           <div className="settings-grid__group-label">{GROUP_LABEL[g]}</div>
           {table.settings
             .filter((s) => s.group === g)
             .map((s) => (
-              <SettingRow key={s.key} s={s} plan={plan} saved={saved} onChange={onChange} vehicle={vehicle} vehicleName={vehicleName} />
+              <SettingRow key={s.key} s={s} plan={plan} saved={saved} onChange={onChange} vehicle={vehicle} vehicleName={vehicleName} onMenu={sweepMenu} />
             ))}
         </div>
       ))}
@@ -55,7 +67,7 @@ export default function SettingsGrid({ plan, table, saved, onChange, vehicle, ve
 }
 
 /** One setting on one line: its label (lit when changed; a click puts it back), its value, its unit. */
-function SettingRow({ s, plan, saved, onChange, vehicle, vehicleName }: { s: RouteSetting; plan: Plan; saved: SavedPreset[]; onChange?: (p: Plan) => void; vehicle?: VehicleFill | null; vehicleName?: string }) {
+function SettingRow({ s, plan, saved, onChange, vehicle, vehicleName, onMenu }: { s: RouteSetting; plan: Plan; saved: SavedPreset[]; onChange?: (p: Plan) => void; vehicle?: VehicleFill | null; vehicleName?: string; onMenu?: (e: React.MouseEvent, s: RouteSetting) => void }) {
   const lit = isChanged(plan, s.key)
   const value = valueOf(s, plan, saved)
   const fill = filledBy(s, value, vehicle)
@@ -86,7 +98,7 @@ function SettingRow({ s, plan, saved, onChange, vehicle, vehicleName }: { s: Rou
   if (!onChange) {
     return (
       <div className={cls}>
-        <span className="settings-grid__key" title={hint}>
+        <span className="settings-grid__key" title={hint} onContextMenu={onMenu && ((e) => onMenu(e, s))}>
           {s.key.replace(/_/g, ' ')}
         </span>
         <span className="settings-grid__read" title={byVehicle ? hint : undefined}>
@@ -98,7 +110,7 @@ function SettingRow({ s, plan, saved, onChange, vehicle, vehicleName }: { s: Rou
   }
   return (
     <div className={cls}>
-      <button type="button" className="settings-grid__key" title={lit ? `${hint}\nClick to put it back to ${was}` : hint} onClick={() => lit && onChange(reset(plan, s.key))}>
+      <button type="button" className="settings-grid__key" title={lit ? `${hint}\nClick to put it back to ${was}` : hint} onClick={() => lit && onChange(reset(plan, s.key))} onContextMenu={onMenu && ((e) => onMenu(e, s))}>
         {s.key.replace(/_/g, ' ')}
       </button>
       {s.kind === 'choice' ? (
