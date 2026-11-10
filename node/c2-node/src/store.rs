@@ -448,6 +448,22 @@ impl Store {
         all
     }
 
+    /// The live entities `keep` takes, as subscribers see them, in the snapshot's order: the same as filtering
+    /// `snapshot()`, without making a view of every entity held. With the map's features the node holds some 15,000,
+    /// and a snapshot made them all under the state lock, which every other question and update waits on. `keep` is
+    /// asked of the view, and the published entity first only where no correction can change what it reads.
+    pub fn matching(&self, keep: impl Fn(&Entity) -> bool) -> Vec<Entity> {
+        let mut all: Vec<Entity> = self
+            .published
+            .values()
+            .filter(|(_, e)| self.corrections.contains_key(&e.entity_id) || keep(e))
+            .map(|(_, e)| self.view(e))
+            .filter(|e| keep(e))
+            .collect();
+        all.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
+        all
+    }
+
     /// Creates or updates an entity on behalf of `owner`. `now` stamps it if the publisher didn't.
     pub fn publish(
         &mut self,
@@ -873,6 +889,23 @@ mod tests {
             seen.overrides.unwrap().overrides[0].field_path,
             "mil_view.disposition"
         );
+    }
+
+    #[test]
+    fn matching_is_a_filtered_snapshot_corrections_and_all() {
+        let mut s = Store::new();
+        for (id, d) in [("t3", Disposition::Hostile), ("t1", Disposition::Unknown), ("t2", Disposition::Unknown), ("t4", Disposition::Friendly)] {
+            s.publish("sim", track(id, 1, d), at(1)).unwrap();
+        }
+        // Published unknown, made hostile by an operator: matched by what subscribers see, not what was published.
+        s.override_field("t2", "mil_view.disposition", classified_as(Disposition::Hostile), operator()).unwrap();
+        // And the other way round: published hostile, corrected to friend.
+        s.override_field("t3", "mil_view.disposition", classified_as(Disposition::Friendly), operator()).unwrap();
+        let hostile = |e: &Entity| e.mil_view.as_ref().is_some_and(|m| m.disposition() == Disposition::Hostile);
+        let ids = |v: Vec<Entity>| v.into_iter().map(|e| e.entity_id).collect::<Vec<_>>();
+        assert_eq!(ids(s.matching(hostile)), ["t2"]);
+        assert_eq!(s.matching(hostile), s.snapshot().into_iter().filter(|e| hostile(e)).collect::<Vec<_>>());
+        assert_eq!(ids(s.matching(|_| true)), ["t1", "t2", "t3", "t4"], "in the snapshot's order");
     }
 
     #[test]

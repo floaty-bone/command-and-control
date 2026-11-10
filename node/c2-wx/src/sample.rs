@@ -3,13 +3,15 @@
 //! forecast steps.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use crate::tile::{Field, Tile};
 
 /// The tiles a node holds, of any model, run and block of hours.
 #[derive(Debug, Default, Clone)]
 pub struct Tiles {
-    tiles: Vec<Tile>,
+    /// Shared, not copied: a node hands the same decoded tile to every reach and plan that reads it.
+    tiles: Vec<Arc<Tile>>,
     /// The tiles of one model run over one square, as they are added: a point is looked up in a few of these
     /// rather than every tile, and each keeps its forecast hours sorted.
     groups: Vec<Group>,
@@ -59,7 +61,8 @@ impl Tiles {
         Tiles::default()
     }
 
-    pub fn add(&mut self, tile: Tile) {
+    pub fn add(&mut self, tile: impl Into<Arc<Tile>>) {
+        let tile = tile.into();
         let idx = self.tiles.len();
         let steps = tile.steps.iter().enumerate().map(|(k, &h)| (f64::from(h), idx, k));
         match self.groups.iter_mut().find(|g| same_square(&self.tiles[g.first], &tile)) {
@@ -85,7 +88,7 @@ impl Tiles {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Tile> {
-        self.tiles.iter()
+        self.tiles.iter().map(|t| &**t)
     }
 
     /// The models held, by name.
@@ -129,7 +132,7 @@ impl Tiles {
         if k == steps.len() {
             return None;
         }
-        let tile = |i: usize| (&self.tiles[steps[i].1], steps[i].2);
+        let tile = |i: usize| (&*self.tiles[steps[i].1], steps[i].2);
         if k == 0 {
             // Before the run's first step: only at it.
             return ((steps[0].0 - h).abs() < 1e-6).then(|| {

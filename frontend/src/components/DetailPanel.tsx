@@ -85,10 +85,10 @@ interface Props {
   held: HeldData | null
   /** What the next order's route is planned for (ROUTE_PLANNING_PLAN step 1.2). */
   route: RouteToolProps
-  /** Its vehicle's performance model as its node works it out now (step 2.1); null without one. */
-  performance: Performance | null
-  /** Its reach through the wind and divert table from its node (step 3.3); null until it answers. */
-  reach?: Reach | null
+  /** Its vehicle's performance model as its node works it out now (step 2.1); null without one, undefined while asked. */
+  performance: Performance | null | undefined
+  /** Its reach through the wind and divert table from its node (step 3.3); null without one, undefined while asked. */
+  reach?: Reach | null | undefined
   /** Takes or turns down a refit waiting for an operator (step 2.3), by its proposal's id. */
   onDecideFit: (proposalId: string, accept: boolean) => void
 }
@@ -325,9 +325,13 @@ export default function DetailPanel(props: Props) {
 
           <AssetContext asset={asset} task={task} zones={zones} tracks={tracks} onSelect={onSelect} />
 
-          {props.reach && <Diverts reach={props.reach} />}
+          {props.reach ? <Diverts reach={props.reach} /> : props.reach === undefined && <Pending title="Diverts" />}
 
-          {props.performance && <PerformanceSection perf={props.performance} onDecide={props.onDecideFit} />}
+          {props.performance ? (
+            <PerformanceSection perf={props.performance} onDecide={props.onDecideFit} />
+          ) : (
+            props.performance === undefined && <Pending title="Performance" />
+          )}
 
           {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} />}
 
@@ -439,6 +443,20 @@ const kmText = (m: number) => (m < 10_000 ? `${(m / 1000).toFixed(1)} km` : `${M
  * Where it could land now (ROUTE_PLANNING_PLAN step 3.3): folded, the best site and what it would have left there
  * in its header; opened, every site ranked, those it can't use last, dimmed, each with why.
  */
+/**
+ * A section the node is still working out, where it will be: the operator sees at once that it is coming, rather
+ * than the panel taking a new shape seconds after the click. Folded, as the section it stands in for starts.
+ */
+function Pending({ title }: { title: string }) {
+  return (
+    <Section title={title} closed tools={<span className="section-note section-note--pending">Working out…</span>}>
+      <Prop label="">
+        <span className="prop-dim">Asked of its node</span>
+      </Prop>
+    </Section>
+  )
+}
+
 function Diverts({ reach }: { reach: Reach }) {
   const best = reach.diverts.find((d) => !d.why)
   const note = best ? `${siteName(best)} · ${kmText(best.distanceM)} · ${Math.round(best.leftPercent)}%` : reach.note ? 'Over its ceiling' : 'None in reach'

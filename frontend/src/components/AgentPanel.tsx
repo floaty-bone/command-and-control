@@ -27,7 +27,9 @@ export interface LimitOptions {
   zones: { id: string; name: string }[]
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+// Made once: toLocaleTimeString builds a formatter on every call.
+const CLOCK = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const clock = (ms: number) => CLOCK.format(ms)
 
 /**
  * The agent's panel (AGENT_PLAN step 2): the operator's conversations, one line per step, and the

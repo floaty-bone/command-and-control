@@ -233,9 +233,8 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
         let reach = areas(&st, &assets, WEATHER).iter().map(|d| d.r_m).fold(0.0, f64::max);
         let sources: Vec<(String, Source)> = st
             .store
-            .snapshot()
+            .matching(|e| e.ontology.as_ref().is_some_and(|o| o.template == Template::Source as i32))
             .into_iter()
-            .filter(|e| e.ontology.as_ref().is_some_and(|o| o.template == Template::Source as i32))
             .filter_map(|e| Some((e.entity_id.clone(), e.source?)))
             .filter(|(_, s)| s.onboard.iter().any(|r| r == role))
             .collect();
@@ -385,7 +384,9 @@ async fn tile(node: &Node, id: &str) -> Option<Arc<Tile>> {
     }
     TILE_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (_, bytes) = node.object(id).await?;
-    let t = Arc::new(Tile::decode(&bytes).ok()?);
+    // Decompressing and decoding is a few milliseconds to tens of them: off the runtime's threads, which answer
+    // every other question and keep the picture flowing meanwhile.
+    let t = Arc::new(tokio::task::spawn_blocking(move || Tile::decode(&bytes)).await.ok()?.ok()?);
     let mut c = cache().lock().expect("tile cache");
     // The least recently used go until the new one fits.
     let mut held: usize = c.values().map(|(t, _)| tile_bytes(t)).sum();
@@ -405,12 +406,12 @@ fn in_square(t: &WeatherTile, lat: f64, lon: f64) -> bool {
 
 /// Every grid source with a run, as held: its model and run.
 async fn models(node: &Node) -> Vec<Source> {
+    let held = |s: &Source| s.weather.as_ref().is_some_and(|w| !w.tiles.is_empty() && w.model != "DAFS");
     let st = node.state.lock().await;
     st.store
-        .snapshot()
+        .matching(|e| e.source.as_ref().is_some_and(held))
         .into_iter()
         .filter_map(|e| e.source)
-        .filter(|s| s.weather.as_ref().is_some_and(|w| !w.tiles.is_empty() && w.model != "DAFS"))
         .collect()
 }
 
@@ -458,7 +459,7 @@ async fn sample_one(node: &Node, s: &Source, p: &Point4, time_ms: i64) -> Weathe
         let mut tiles = c2_wx::Tiles::new();
         for t in near {
             if let Some(tile) = tile(node, &t.object_id).await {
-                tiles.add((*tile).clone());
+                tiles.add(tile);
             }
         }
         if let Some(sample) = tiles.sample(&run.model, p.lat_deg, p.lon_deg, p.alt_m, time_ms) {
@@ -521,7 +522,7 @@ pub fn along(path: &[Point4], spacing_m: f64, max: usize) -> Vec<(Point4, f64)> 
 async fn terrain_tiles(node: &Node) -> Vec<WeatherTile> {
     let st = node.state.lock().await;
     st.store
-        .snapshot()
+        .matching(|e| e.source.as_ref().is_some_and(|s| s.terrain.is_some()))
         .into_iter()
         .filter_map(|e| e.source.and_then(|s| s.terrain))
         .flat_map(|t| t.tiles)
@@ -752,7 +753,7 @@ async fn held_run(node: &Node, run: &crate::pb::WeatherRun, disc: Disc, from_ms:
     };
     for t in run.tiles.iter().filter(over) {
         if let Some(tile) = tile(node, &t.object_id).await {
-            if t.overview { out.overview.add((*tile).clone()) } else { out.fine.add((*tile).clone()) }
+            if t.overview { out.overview.add(tile) } else { out.fine.add(tile) }
         }
     }
     out

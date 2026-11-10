@@ -861,6 +861,15 @@
 .section-note--warn {
   color: var(--orange);
 }
+/* Asked of the node and not yet answered: the same quiet note, slowly fading, so the section says it is coming. */
+.section-note--pending {
+  animation: section-pending 1.6s ease-in-out infinite;
+}
+@keyframes section-pending {
+  50% {
+    opacity: 0.4;
+  }
+}
 
 /* A reference a click switches, such as AGL / MSL beside a level: the unit's quiet grey, brighter on hover. */
 .prop-flip {

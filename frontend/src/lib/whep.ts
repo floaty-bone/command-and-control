@@ -14,6 +14,20 @@ export interface WhepSession {
   close: () => void
 }
 
+/**
+ * Pays WebRTC's start-up now. The page's first RTCPeerConnection blocks the main thread while Chrome brings WebRTC
+ * up (1.2 to 1.4 s on Windows; later ones take a few ms), and the first is otherwise made when an asset is selected
+ * and its camera connects, so that first selection froze for over a second. Called while the page waits on the
+ * network at start-up, where the block costs nothing.
+ */
+export function warmWebRtc() {
+  try {
+    new RTCPeerConnection().close()
+  } catch {
+    // No WebRTC here: the camera tiles say so when they try.
+  }
+}
+
 export async function playWhep(url: string, signal: AbortSignal): Promise<WhepSession> {
   const pc = new RTCPeerConnection()
   const stream = new MediaStream()

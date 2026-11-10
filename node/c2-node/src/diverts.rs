@@ -138,7 +138,15 @@ fn ask(st: &crate::node::State, q: &ReachQuery) -> Result<Ask, String> {
     let lim = cat.weather_limits.unwrap_or_default();
     let tighter = |own: f64, day: f64| if day > 0.0 { own.min(day) } else { own };
     let landing = Landing::of(&model, tighter(model.limits.wind_mps, lim.wind_mps), tighter(model.limits.gust_mps, lim.gust_mps));
-    let entities = st.store.snapshot();
+    // Only what the reach reads: zones, hazards, threats, marked landing sites and the airfields' source. A snapshot
+    // of all 15,000 entities, made under the state lock, held every other question up for the time it took.
+    let entities = st.store.matching(|e| {
+        e.geo_details.is_some()
+            || e.feature.as_ref().is_some_and(|f| f.hazard.is_some())
+            || e.target_priority.as_ref().is_some_and(|t| t.threat_range_m > 0.0)
+            || e.point_of_interest.is_some()
+            || e.entity_id == AIRFIELDS
+    });
     let marked = entities
         .iter()
         .filter(|p| p.point_of_interest.as_ref().is_some_and(|poi| poi.landing_site && poi.state() != PointState::Dismissed))
@@ -202,6 +210,9 @@ pub async fn reach(node: &Node, q: &ReachQuery) -> Result<Reach, String> {
         };
         return outlines(node, a, Node::now_ms()).await;
     }
+    // Refused at once when it can't be worked out (no model, no position), not after waiting its turn behind other
+    // assets' reaches; asked again once its turn comes, for the asset as it is then.
+    ask(&*node.state.lock().await, q)?;
     let mut kept = worker().lock().await;
     let now = Node::now_ms();
     let a = {

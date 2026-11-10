@@ -1441,3 +1441,17 @@ scorecard update (`603e265`).
   weather layers, in place of radio rows among the sources, and each group's sources (the ten weather grids, the
   radar networks) sit on one folded **Sources** line with their state and age. A source's `i` shows only on the row
   under the pointer. The filter still opens everything that matches.
+- **Selecting an asset, without the wait (2026-11-10).** A click took up to several seconds to show anything,
+  measured with the operator's own saved layout (contours on, Video unfolded). The click itself: WebRTC's one-off
+  start-up (1.2–1.4 s, the page's first camera) is paid while the page loads; the label shaders Cesium compiled on the
+  first selection (labels show only for the selection) are compiled at start-up by a clear label drawn for five
+  frames; the time formatters build one `Intl.DateTimeFormat` each instead of one per call (167 ms a render of the
+  Activity list). Click to paint is now 136–272 ms on the dev server (56–240 ms built). The panel: the node answered
+  its questions one after another (asked together, 15 s; a 15 ms one took 300–800 ms while a reach ran), so the
+  reach now views only the entities it reads (`Store::matching`: 15,000 entities, nearly all map features, were
+  copied under the state lock up to three times a reach), weather tiles are shared rather than copied
+  (`c2_wx::Tiles` holds `Arc<Tile>`), a tile is decoded off the runtime's threads, and a reach that can't be worked
+  out is refused before it queues. The browser no longer waits out the last asset's reach before asking for the new
+  one's, and Diverts and Performance are there at the click, folded, with a fading *Working out…* until the node
+  answers (Diverts had appeared 2–7.5 s later, from nowhere). Checked in headless Chrome with the user's layout
+  (`sim/probe-select.ts` times the node's answers). The node side takes effect when the nodes restart.

@@ -476,6 +476,22 @@ export default function MapView({
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
     })
 
+    // Labels are shown only for the selection, so without this the first selection is what makes Cesium create the
+    // entities' label collection and compile its shaders, a third of a second during which the click shows nothing.
+    // A label is drawn just in front of the camera, unseen (clear text), for a few frames at start-up instead; hidden
+    // after, it goes back to the collection's pool, which keeps the collection and its compiled shaders.
+    let warmFrames = 0
+    const warmAt = new Cartesian3()
+    const warmLabel = viewer.entities.add({
+      position: new CallbackProperty(() => Cartesian3.add(camera.positionWC, Cartesian3.multiplyByScalar(camera.directionWC, 1000, warmAt), warmAt), false) as never,
+      label: { text: '·', ...tag(Color.TRANSPARENT), outlineColor: Color.TRANSPARENT },
+    })
+    const removeWarm = scene.postRender.addEventListener(() => {
+      if (++warmFrames < 5) return scene.requestRender()
+      warmLabel.show = false
+      removeWarm()
+    })
+
     // Frames per second actually drawn, written straight to the DOM twice a second.
     let frames = 0
     let since = performance.now()
@@ -1009,7 +1025,21 @@ export default function MapView({
     const LEG_STEP_M = 20_000
     const taskEntities = new Map<
       string,
-      { assetId: string; stake: Entity; label: Entity; leg: Entity | null; parts?: Entity[]; signature: string; epoch?: number }
+      {
+        assetId: string
+        stake: Entity
+        label: Entity
+        leg: Entity | null
+        parts?: Entity[]
+        signature: string
+        epoch?: number
+        // A moving order's lines read their points through these, so a tick changes the points, not the
+        // geometry: a constant polyline whose positions are rewritten is rebuilt asynchronously and blinks out
+        // for a frame or two each time.
+        follow?: { stake: Cartesian3[]; leg: Cartesian3[]; parts: Cartesian3[][] }
+        partStates?: string
+        lit?: boolean
+      }
     >()
     // Bumped whenever the globe finishes loading tiles, i.e. whenever heights may have changed.
     // A static shape on the terrain (an orbit ring) is rebuilt only then, not on every tick.
@@ -1199,20 +1229,31 @@ export default function MapView({
           const c = state === 'exposed' ? EXPOSED_COLOR : OBJECTIVE_COLOR.withAlpha(0.4)
           return lit ? new ColorMaterialProperty(c) : new PolylineDashMaterialProperty({ color: state === 'exposed' ? c.withAlpha(0.8) : c, dashLength: 10 })
         }
-        // The old runs go first: the new take their ids.
-        for (const e of existing?.parts ?? []) viewer.entities.remove(e)
-        const parts = runs.map((r, i) =>
-          viewer.entities.add({
-            id: `objective-leg-${task.id}-${i}`,
-            polyline: { positions: r.positions, width: 1.5, material: runMaterial(r.state), arcType: ArcType.NONE },
-          }),
-        )
+        const follow = existing?.follow ?? { stake: [foot, head], leg: path, parts: [] }
+        follow.stake = [foot, head]
+        follow.leg = path
+        // The same runs in the same states only move: their points change in place. Anything else rebuilds them,
+        // the old going first so the new take their ids.
+        const partStates = `${lit} ${runs.map((r) => r.state).join(',')}`
+        let parts = existing?.parts ?? []
+        if (existing?.partStates === partStates) {
+          follow.parts = runs.map((r) => r.positions)
+        } else {
+          for (const e of parts) viewer.entities.remove(e)
+          follow.parts = runs.map((r) => r.positions)
+          parts = runs.map((r, i) =>
+            viewer.entities.add({
+              id: `objective-leg-${task.id}-${i}`,
+              polyline: { positions: new CallbackProperty(() => follow.parts[i] ?? [], false), width: 1.5, material: runMaterial(r.state), arcType: ArcType.NONE },
+            }),
+          )
+        }
 
         if (!existing) {
           const stake = viewer.entities.add({
             id: `objective-${task.id}`,
             polyline: {
-              positions: [foot, head],
+              positions: new CallbackProperty(() => follow.stake, false),
               width: 2,
               material: new ColorMaterialProperty(OBJECTIVE_COLOR),
             },
@@ -1230,22 +1271,23 @@ export default function MapView({
             id: `objective-leg-${task.id}`,
             show: parts.length === 0,
             polyline: {
-              positions: path,
+              positions: new CallbackProperty(() => follow.leg, false),
               width: 1.5,
               material: legMaterial,
               arcType: ArcType.NONE,
             },
           })
-          taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg, parts, signature })
+          taskEntities.set(task.id, { assetId: task.assetId, stake, label, leg, parts, signature, follow, partStates, lit })
           continue
         }
-        if (existing.stake.polyline) existing.stake.polyline.positions = [foot, head] as never
-        if (existing.leg?.polyline) {
-          existing.leg.polyline.positions = path as never
-          existing.leg.polyline.material = legMaterial
-          existing.leg.show = parts.length === 0
+        if (existing.leg) {
+          // A new material is a new batch, so it is set only when the look actually changes.
+          if (existing.lit !== lit && existing.leg.polyline) existing.leg.polyline.material = legMaterial
+          if (existing.leg.show !== (parts.length === 0)) existing.leg.show = parts.length === 0
         }
         existing.parts = parts
+        existing.partStates = partStates
+        existing.lit = lit
         existing.label.position = head as never
         if (existing.label.label) existing.label.label.text = text as never
         existing.signature = signature

@@ -153,22 +153,30 @@ export function zulu(t: number): string {
   return `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}Z`
 }
 
+// One formatter each, made once: `toLocaleDateString` builds a new one on every call (about a millisecond each in
+// Chrome), and the inspector formats every line of an asset's activity on every tick.
+const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short' })
+const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
+const FULL_DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+/** Whether two moments fall on the same local day. */
+const sameDay = (a: Date, b: Date) => a.getDate() === b.getDate() && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()
+/** The local day before a time of day when it isn't today's: "Tue ". */
+const dayBefore = (d: Date, now: number) => (sameDay(d, new Date(now * 1000)) ? '' : `${WEEKDAY.format(d)} `)
+
 /** "14:30 (1330Z)", with the day before it when it isn't today: "Tue 06:00 (0500Z)", or the date past a week. */
 export function timeText(t: number, now: number): string {
   const d = new Date(t * 1000)
   const n = new Date(now * 1000)
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())} (${zulu(t)})`
-  const sameDay = d.toDateString() === n.toDateString()
-  if (sameDay) return hm
-  const day = d.toLocaleDateString('en-GB', { weekday: 'short' })
-  if (Math.abs(t - now) < 6 * 86400) return `${day} ${hm}`
-  return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm}`
+  if (sameDay(d, n)) return hm
+  if (Math.abs(t - now) < 6 * 86400) return `${WEEKDAY.format(d)} ${hm}`
+  return `${DAY_MONTH.format(d)} ${hm}`
 }
 
 /** "Sun 2 Nov 14:30 (1330Z)": a time with its full day, for the field's reading of what was typed. */
 export function fullText(t: number): string {
   const d = new Date(t * 1000)
-  const day = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')
+  const day = FULL_DAY.format(d).replace(',', '')
   return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())} (${zulu(t)})`
 }
 
@@ -197,7 +205,7 @@ export function whenLabel(w: When, now: number): string {
   const short = (t: number) => {
     const d = new Date(t * 1000)
     const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-    return d.toDateString() === new Date(now * 1000).toDateString() ? hm : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${hm}`
+    return `${dayBefore(d, now)}${hm}`
   }
   const start = !w.start ? 'Now' : 'in' in w.start ? `In ${whileText(w.start.in)}` : short(w.start.at)
   if (!w.end) return start
@@ -216,7 +224,7 @@ export function endField(t: number | undefined, now: number): string {
 function localField(t: number, now: number): string {
   const d = new Date(t * 1000)
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-  if (d.toDateString() === new Date(now * 1000).toDateString()) return hm
+  if (sameDay(d, new Date(now * 1000))) return hm
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
 }
 
@@ -229,7 +237,7 @@ export function localTimes(text: string, now = Date.now() / 1000): string {
 export function shortTime(t: number, now: number): string {
   const d = new Date(t * 1000)
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-  return d.toDateString() === new Date(now * 1000).toDateString() ? hm : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${hm}`
+  return `${dayBefore(d, now)}${hm}`
 }
 
 /** A start set for a time that has gone by before the order was given. */
@@ -239,5 +247,5 @@ export const passed = (w: When, now: number) => !!w.start && 'at' in w.start && 
 export function clockTime(t: number, now: number): string {
   const d = new Date(t * 1000)
   const hms = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-  return d.toDateString() === new Date(now * 1000).toDateString() ? hms : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${hms}`
+  return `${dayBefore(d, now)}${hms}`
 }
