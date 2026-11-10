@@ -289,6 +289,11 @@ console.log(`All ${statuses.length} task statuses round-trip`)
     forecastRun: 'GFS 06Z',
     plannedAt: 120,
     settingsUsed: { cost_index: 0.05, floor: 120 },
+    // Step 4.3c: its ways out from B, one found and one not.
+    stored: [
+      { kind: 'back', to: 'Home', points: [{ lat: 31.06, lon: -7.95, altM: 6000, timeMs: 1_793_000_090_000, airspeedMps: 56.6, why: 'From here', fuelLeft: 29.2 }, { lat: 31.04, lon: -7.93, altM: 6000, timeMs: 1_793_000_140_000, airspeedMps: 56.6, why: 'Arrives', fuelLeft: 28.8 }], cost: { total: 0.4, terms: { fuel: 0.4 }, timeS: 50, fuelUsed: 0.4, reserveAtB: 72, exposedS: 0, visibleS: 0, hiddenShare: 1 } },
+      { kind: 'lost_link', to: 'LS-1', points: [], note: 'No route: keep-out R-12' },
+    ],
   }
   const task = { id: 'x', name: 'TASK-X', assetId: 'a1', spec: { type: 'moveTo' as const, point: { lat: 31.06, lon: -7.95 } }, status: 'executing' as const, remainingM: 4000, plan, flight }
   const back = C.protoToTask(fromBinary(TaskSchema, toBinary(TaskSchema, C.taskToProto(task as never))))

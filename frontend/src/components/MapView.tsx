@@ -178,6 +178,8 @@ interface Props {
    * still-air ellipse once it answers.
    */
   reach?: { assetId: string; returns: boolean; points: { lat: number; lon: number }[]; oneWay: { lat: number; lon: number }[] } | null
+  /** The selected order's stored route pointed at in its Route section, drawn dashed (ROUTE_PLANNING_PLAN step 4.3c). */
+  storedRoute?: { points: { lat: number; lon: number; altM: number }[] } | null
   ref?: Ref<MapHandle>
 }
 
@@ -335,6 +337,7 @@ export default function MapView({
   onWeatherFrame,
   viewshed = null,
   reach = null,
+  storedRoute = null,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -2442,6 +2445,37 @@ export default function MapView({
     }
     viewer.scene.requestRender()
   }, [trail])
+
+  // A stored route pointed at in the order's Route section (step 4.3c): dashed in the route's colour at its heights,
+  // along each leg's geodesic, from the order's B to where it goes; gone when the pointer leaves the line.
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    const existing = viewer.entities.getById('stored-route')
+    if (existing) viewer.entities.remove(existing)
+    const pts = storedRoute?.points ?? []
+    if (pts.length > 1) {
+      const at = (lat: number, lon: number, altM: number) => Cartesian3.fromDegrees(lon, lat, altM * EXAGGERATION)
+      const positions = [
+        at(pts[0].lat, pts[0].lon, pts[0].altM),
+        ...pts.slice(1).flatMap((b, i) => {
+          const a = pts[i]
+          return alongGeodesic(a, b, 20_000).map((q) => at(q.lat, q.lon, a.altM + (b.altM - a.altM) * q.f))
+        }),
+      ]
+      viewer.entities.add({
+        id: 'stored-route',
+        polyline: {
+          positions,
+          width: 1.5,
+          arcType: ArcType.NONE,
+          material: new PolylineDashMaterialProperty({ color: Color.fromCssColorString(OBJECTIVE_CSS), dashLength: 10 }),
+          ...NO_DEPTH_TEST,
+        },
+      })
+    }
+    viewer.scene.requestRender()
+  }, [storedRoute])
 
   // Start or end drawing with the mode; switching shape starts the draft over.
   useEffect(() => {

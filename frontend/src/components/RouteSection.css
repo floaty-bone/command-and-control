@@ -29,6 +29,17 @@
 .route-opt--chosen {
   color: var(--text-value);
 }
+/* The stored routes (step 4.3c): under a hairline; pointed at, in the value grey while it is drawn on the map. */
+.route-opt--first > span {
+  margin-top: 2px;
+  border-top: 1px solid var(--separator);
+}
+.route-opt--stored > span {
+  cursor: default;
+}
+.route-opt--shown {
+  color: var(--text-value);
+}
 .route-opt__label {
   overflow: hidden;
   text-overflow: ellipsis;

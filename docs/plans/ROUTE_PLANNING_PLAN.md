@@ -1111,7 +1111,7 @@ route reach the operator; `sim:check` sees a keep-out flown round ("Round R-CHK"
 closed by it) and an order into one refused. In headless Chrome: the lit route round R-21 and a storm SIGMET, a
 point's card ("Round SIGMET TS · 5,700 m · 19:16 · 31.6 kg"), and the Route section with its options and strip.
 
-#### Step 4.3 — Contested and Contested low: out of reach, behind terrain, on time
+#### Step 4.3 — Contested and Contested low: out of reach, behind terrain, on time ✅
 
 **What the operator sees.**
 - **Exposure on the route.** A Contested route's exposed stretches are drawn in the warning colour, and its
@@ -1207,6 +1207,30 @@ divert by merit, left out when that is home) with the same settings, inside the 
 string note; }`. The order's Route section lists them under the options; hovering one draws it dashed on the map.
 They are for the flight controller (Part 7) and for the operator to see the way out before launch; a node sending
 its asset home itself plans afresh from where it is.
+
+*4.3c designed in full (2026-11-10), decided on the user's behalf:*
+- **From where the route ends.** Each leaves B at the route's arrival time, height and fuel (`stored::state_with`
+  turns what is left into a state, by bisection for a battery), and is one search (`stored::route`, `plan_with` then
+  `describe`): no options, no arrival time (the order's `arrive_at` is for B).
+- **The divert.** The node works out the divert table at B as the inspector's Diverts does (`diverts::table_at`: the
+  same filter and merit, from B at the arrival's height, time and fuel, with the order's settings) and takes its
+  first passing site; home first means no Lost link. Nothing passing is listed as *Lost link* with "No landing site
+  in reach of B". A target within 50 m of B (an order to home) is left out.
+- **The order's time.** They run after the route and its options, side by side on two threads, with the order's
+  budget less what its plan has taken, at least a quarter of it, so an order waits at most about 1¼ budgets more
+  for them in the worst case and a second or two in the usual one. A route not found is still listed, its note saying
+  why ("No route: keep-out R-12"); one found by the greedy retry says it is not proven. A plan out of time keeps the
+  direct line and stores none.
+- **In the Route section** they follow the options under a hairline: *Back · Home*, *Lost link · LS-001*, with the
+  options' columns. Pointing at one lights its line and draws it on the map dashed in the route's colour at its
+  heights, along each leg's geodesic; leaving it, or another order selected, clears it.
+
+**Done 2026-11-10.** As designed. Checks: `c2-route` (the state at B for all three vehicles; Back from B leaving when
+and with what the route arrives, round a keep-out between; home inside a keep-out names it), `c2-node` (Lost link to
+the best divert, none when that is home or nothing passes); `c2-route` 121 and `c2-node` 218 in all; `check:schema` (both kinds, one with no route);
+`sim:route` 10 checks (Back on every order, no Lost link where home is best; with a landing site marked near B, Lost
+link to it and Back home, both clear of SAM-1); headless Chrome on its mesh: the Route section's stored lines and
+each drawn dashed on the map while pointed at. **Step 4.3 is done.**
 
 #### Step 4.4 — Sweeps, cost breakdowns and binding limits
 

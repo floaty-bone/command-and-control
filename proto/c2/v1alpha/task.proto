@@ -92,6 +92,21 @@ message Route {
   // What the plan says about itself: "Holds 4 min to arrive on time", "12 min late at the top cost index", or why
   // it is the direct line.
   string note = 10;
+  // The ways out from B, planned with the same settings after the route (step 4.3c): Back (home) and Lost link (the
+  // best divert by merit, left out when that is home). For the flight controller, and for the operator before launch.
+  repeated StoredRoute stored = 11;
+}
+
+// A route stored on an order, from its B: where to if sent home, or if the link is lost.
+message StoredRoute {
+  // "back" or "lost_link".
+  string kind = 1;
+  // Where it goes: "Home", or the divert's name.
+  string to = 2;
+  repeated RoutePoint points = 3;
+  RouteCost cost = 4;
+  // Why it has no points ("No route: keep-out R-12"), or what it says about itself.
+  string note = 5;
 }
 
 message RoutePoint {

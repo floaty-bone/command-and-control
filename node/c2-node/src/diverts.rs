@@ -228,6 +228,23 @@ pub async fn reach(node: &Node, q: &ReachQuery) -> Result<Reach, String> {
     Ok(r)
 }
 
+/// The divert table at an order's B (ROUTE_PLANNING_PLAN step 4.3c), worked out as the inspector's is but from B, at
+/// the height, time and fuel the route arrives with, under the order's own settings: its best site first. Empty
+/// where the asset or its model is unknown.
+pub async fn table_at(node: &Node, asset_id: &str, at: Ll, alt: f64, start: perf::State, t_ms: i64, settings: Effective) -> Vec<Divert> {
+    let a = {
+        let st = node.state.lock().await;
+        let Ok(mut a) = ask(&st, &ReachQuery { asset_id: asset_id.to_string(), alt_m: alt.max(1.0), ..Default::default() }) else {
+            return Vec::new();
+        };
+        a.at = at;
+        a.start = start;
+        a.settings = settings;
+        a
+    };
+    work(node, a, t_ms).await.map(|r| r.diverts).unwrap_or_default()
+}
+
 /// What it has to spend: its full load, the reserves kept, how far round it the sites are looked for and how long
 /// the forecast is read for.
 struct Budget {

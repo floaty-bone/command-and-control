@@ -20,7 +20,7 @@ use c2_route::settings::{self as table, Effective, Value, PRESETS};
 
 use crate::node::Node;
 use crate::onboard::{held_ground, held_models, Disc};
-use crate::pb::{CreateTask, Point4, Route, RouteCost, RouteOption, RoutePoint};
+use crate::pb::{CreateTask, Divert, Point4, Route, RouteCost, RouteOption, RoutePoint, StoredRoute};
 
 /// Held data is read this far round the corridor's widest first try, metres.
 const MARGIN_M: f64 = 20_000.0;
@@ -84,6 +84,17 @@ struct Ask {
     to: crate::pb::LatLon,
     cruise_mps: f64,
     entities: Vec<crate::pb::Entity>,
+    /// Where Back goes (step 4.3c).
+    home: Option<Ll>,
+    stores: u32,
+}
+
+/// What the stored routes are planned with, kept from the order's plan.
+struct Keep {
+    model: Model,
+    used: Effective,
+    home: Option<Ll>,
+    stores: u32,
 }
 
 /// Where the model's figures come from, in a line.
@@ -161,6 +172,13 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             to: b.to.clone(),
             cruise_mps: b.cruise_mps,
             entities: st.store.snapshot(),
+            home: e
+                .task_catalog
+                .as_ref()
+                .and_then(|c| c.home.as_ref())
+                .filter(|h| h.lat_deg != 0.0 || h.lon_deg != 0.0)
+                .map(|h| Ll::new(h.lat_deg, h.lon_deg)),
+            stores,
         }
     };
     // Fuel limits off: it never runs down.
@@ -202,6 +220,7 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
         _ => 120.0,
     };
     let asset = c.assignee_id.clone();
+    let keep = Keep { model: a.model.clone(), used: a.used.clone(), home: a.home, stores: a.stores };
     let forecast_said = forecast.clone();
     let out = tokio::task::spawn_blocking(move || {
         let tables = a.tables.clone().unwrap_or_else(|| Arc::new(Tables::build(&a.model)));
@@ -301,13 +320,14 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             forecast_run: forecast,
             settings_used: used,
             note,
+            stored: Vec::new(),
         })
         })();
-        (routed, report)
+        (routed, report, tables)
     })
     .await
     .ok()?;
-    let (out, report) = out;
+    let (mut out, report, tables) = out;
     // The search in words, found or not: how far it got, where its effort went, what refused it.
     let found = report.first().is_some_and(|l| l.ends_with("route found"));
     for line in &report {
@@ -324,6 +344,138 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
         found = out.is_ok(),
         "route planned"
     );
+    // The ways out from B, planned (not the direct line a plan out of time keeps).
+    if let Ok(route) = &mut out
+        && route.cost.is_some()
+    {
+        route.stored = stored(node, &c.assignee_id, keep, tables, route, budget * 1000.0, began).await;
+    }
     Some(out)
+}
+
+/// Where Lost link goes, from the divert table at B (best first): the best site by merit, None when that is home
+/// (Back is the same route), or why there is none.
+fn lost_link_to(table: &[Divert]) -> Option<Result<(String, Ll), String>> {
+    match table.first().filter(|d| d.why.is_empty()) {
+        Some(d) if d.kind == "home" => None,
+        Some(d) => Some(d.at.as_ref().map(|p| (d.name.clone(), Ll::new(p.lat_deg, p.lon_deg))).ok_or_else(|| "No position".to_string())),
+        None => Some(Err("No landing site in reach of B".into())),
+    }
+}
+
+/// The order's stored routes (ROUTE_PLANNING_PLAN step 4.3c): Back (B to home) and Lost link (B to the best divert by
+/// merit, left out when that is home), each from where, when and with what the route arrives, with the order's
+/// settings. They share what is left of the order's budget (at least a quarter of it), side by side.
+async fn stored(node: &Node, asset: &str, k: Keep, tables: Arc<Tables>, route: &Route, budget_ms: f64, began: std::time::Instant) -> Vec<StoredRoute> {
+    use c2_route::search::stored::{self as sr, BACK, LOST_LINK};
+    let Some(end) = route.points.last() else { return Vec::new() };
+    let Some(at) = end.at.clone() else { return Vec::new() };
+    let lap = std::time::Instant::now();
+    let b = Ll::new(at.lat_deg, at.lon_deg);
+    let start = sr::state_with(&k.model, end.fuel_left, k.stores);
+    // Each: its kind, where it goes by name, and the point, or why it has none before any search.
+    let mut targets: Vec<(&'static str, String, Result<Ll, String>)> = Vec::new();
+    if let Some(h) = k.home.filter(|h| distance_m(*h, b) >= 50.0) {
+        targets.push((BACK, "Home".into(), Ok(h)));
+    }
+    let table = crate::diverts::table_at(node, asset, b, at.alt_m, start, at.time_ms, k.used.clone()).await;
+    match lost_link_to(&table) {
+        Some(Ok((name, p))) if distance_m(p, b) >= 50.0 => targets.push((LOST_LINK, name, Ok(p))),
+        Some(Ok(_)) | None => {}
+        Some(Err(why)) => targets.push((LOST_LINK, String::new(), Err(why))),
+    }
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let far = targets.iter().filter_map(|t| t.2.as_ref().ok()).map(|p| distance_m(b, *p)).fold(0.0, f64::max);
+    let disc = Disc { lat: b.lat, lon: b.lon, r_m: far + (far / 4.0).max(20_000.0) + MARGIN_M };
+    let window = search::window(&k.used, &k.model, at.time_ms);
+    let (ground, generation) = held_ground(node, disc).await;
+    let mut models = held_models(node, disc, window.from_ms, window.to_ms).await;
+    if let Some(Value::Text(t)) = k.used.get("models")
+        && t == "ecmwf"
+    {
+        models.sort_by_key(|m| m.model() != "ECMWF");
+    }
+    let entities = node.state.lock().await.store.snapshot();
+    let (zones, mut hazards, threats) = crate::inputs::all(&entities, Node::now_ms());
+    if !table::weather_on(&k.used) {
+        hazards.clear();
+    }
+    let left_ms = (budget_ms - began.elapsed().as_secs_f64() * 1000.0).max(budget_ms / 4.0);
+    let (alt, t_ms) = (at.alt_m, at.time_ms);
+    let out = tokio::task::spawn_blocking(move || {
+        let ground: SharedGround = Arc::new(ground);
+        let winds: &dyn Winds = models.first().map_or(&Calm as &dyn Winds, |h| h as &dyn Winds);
+        let base = Request {
+            a: b,
+            b,
+            alt_m: alt,
+            depart_ms: t_ms,
+            start,
+            model: &k.model,
+            tables: &tables,
+            winds,
+            inputs: Inputs {
+                zones: &zones,
+                hazards: &hazards,
+                threats: &threats,
+                ground: Some(&*ground as &dyn c2_route::compile::Ground),
+                weather: None,
+                masking: Some(Masking { masks: crate::checks::masks(), ground: &ground, generation }),
+            },
+            settings: &k.used,
+        };
+        std::thread::scope(|s| {
+            let hs: Vec<_> = targets
+                .into_iter()
+                .map(|(kind, to, p)| {
+                    let base = &base;
+                    s.spawn(move || {
+                        let label = if kind == BACK { "Back" } else { "Lost link" };
+                        let found = p.and_then(|p| sr::route(&Request { b: p, ..*base }, label, left_ms));
+                        match found {
+                            Ok(d) => StoredRoute {
+                                kind: kind.into(),
+                                to,
+                                points: d.points.iter().map(point_pb).collect(),
+                                cost: Some(cost_pb(&d.cost)),
+                                note: if d.proven { String::new() } else { "Not proven: the best found within its budget".into() },
+                            },
+                            Err(why) => StoredRoute { kind: kind.into(), to, points: Vec::new(), cost: None, note: why },
+                        }
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().expect("a stored route")).collect::<Vec<_>>()
+        })
+    })
+    .await
+    .unwrap_or_default();
+    let said: Vec<String> = out
+        .iter()
+        .map(|r| format!("{} {}: {}", r.kind, r.to, if r.points.is_empty() { r.note.as_str() } else { "found" }))
+        .collect();
+    tracing::info!(asset, ms = lap.elapsed().as_millis() as u64, routes = %said.join("; "), "stored routes planned");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pb::LatLon;
+
+    fn site(name: &str, kind: &str, why: &str) -> Divert {
+        Divert { name: name.into(), kind: kind.into(), why: why.into(), at: Some(LatLon { lat_deg: 31.0, lon_deg: -7.0 }), ..Default::default() }
+    }
+
+    #[test]
+    fn lost_link_goes_to_the_best_divert_unless_that_is_home() {
+        assert_eq!(lost_link_to(&[site("Home", "home", ""), site("LS-1", "marked", "")]), None);
+        assert_eq!(lost_link_to(&[site("LS-1", "marked", ""), site("Home", "home", "")]), Some(Ok(("LS-1".into(), Ll::new(31.0, -7.0)))));
+        // Only sites it can't use: none.
+        assert!(matches!(lost_link_to(&[site("GMMX", "large_airport", "Out of reach")]), Some(Err(_))));
+        assert!(matches!(lost_link_to(&[]), Some(Err(_))));
+    }
 }
 

@@ -107,6 +107,19 @@ export interface FlightOption {
   note?: string
 }
 
+/**
+ * A way out from an order's B, stored on it (ROUTE_PLANNING_PLAN step 4.3c): `back` home, or `lost_link` to the best
+ * divert by merit. No points where none was found, `note` saying why.
+ */
+export interface StoredRoute {
+  kind: 'back' | 'lost_link'
+  /** "Home", or the divert's name. */
+  to: string
+  points: FlightPoint[]
+  cost?: FlightCost
+  note?: string
+}
+
 /** The route an order is flown along, from its node: the preset it was planned with (Auto resolved) and its points. */
 export interface FlightRoute {
   preset: string
@@ -121,6 +134,8 @@ export interface FlightRoute {
   plannedAt?: number
   /** The numeric settings it was planned with. */
   settingsUsed?: Record<string, number>
+  /** Its ways out from B (step 4.3c). */
+  stored?: StoredRoute[]
 }
 
 /** One thing an order's route meets ahead (ROUTE_PLANNING_PLAN step 3.4): a hard limit, never flown past, or a caution. */

@@ -44,7 +44,7 @@ import {
   type Route as PbRoute,
 } from '../gen/c2/v1alpha/task_pb'
 import type { RouteSettings as PbRouteSettings } from '../gen/c2/v1alpha/api_pb'
-import type { FlightCost, FlightOption, FlightPoint, FlightRoute, OrderCheck, Plan, RouteSetting, RouteTable, SavedPreset } from '../data/route'
+import type { FlightCost, FlightOption, FlightPoint, FlightRoute, OrderCheck, Plan, RouteSetting, RouteTable, SavedPreset, StoredRoute } from '../data/route'
 import type { Alert, AlertLevel } from '../data/alerts'
 import { movingRuntimeS, runtimeS, type Asset, type AssetKind, type Autopilot, type Contingency, type PowerSource } from '../data/assets'
 import type { Platform } from '../data/contacts'
@@ -1210,6 +1210,7 @@ export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSche
     forecastRun: f.forecastRun ?? '',
     plannedAt: f.plannedAt !== undefined ? toTime(f.plannedAt) : undefined,
     settingsUsed: { ...(f.settingsUsed ?? {}) },
+    stored: (f.stored ?? []).map((r) => ({ kind: r.kind, to: r.to, points: r.points.map(pointToProto), cost: r.cost ? costToProto(r.cost) : undefined, note: r.note ?? '' })),
   }
 }
 
@@ -1228,6 +1229,14 @@ export function flightFromProto(r: PbRoute): FlightRoute {
   if (r.forecastRun) f.forecastRun = r.forecastRun
   if (r.plannedAt) f.plannedAt = fromTime(r.plannedAt)
   if (Object.keys(r.settingsUsed).length) f.settingsUsed = { ...r.settingsUsed }
+  if (r.stored.length) {
+    f.stored = r.stored.map((x) => {
+      const out: StoredRoute = { kind: x.kind === 'lost_link' ? 'lost_link' : 'back', to: x.to, points: x.points.map(pointFromProto) }
+      if (x.cost) out.cost = costFromProto(x.cost)
+      if (x.note) out.note = x.note
+      return out
+    })
+  }
   return f
 }
 

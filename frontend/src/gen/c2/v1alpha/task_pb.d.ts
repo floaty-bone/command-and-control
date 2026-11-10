@@ -308,6 +308,14 @@ export declare type Route = Message<"c2.v1alpha.Route"> & {
    * @generated from field: string note = 10;
    */
   note: string;
+
+  /**
+   * The ways out from B, planned with the same settings after the route (step 4.3c): Back (home) and Lost link (the
+   * best divert by merit, left out when that is home). For the flight controller, and for the operator before launch.
+   *
+   * @generated from field: repeated c2.v1alpha.StoredRoute stored = 11;
+   */
+  stored: StoredRoute[];
 };
 
 /**
@@ -315,6 +323,50 @@ export declare type Route = Message<"c2.v1alpha.Route"> & {
  * Use `create(RouteSchema)` to create a new message.
  */
 export declare const RouteSchema: GenMessage<Route>;
+
+/**
+ * A route stored on an order, from its B: where to if sent home, or if the link is lost.
+ *
+ * @generated from message c2.v1alpha.StoredRoute
+ */
+export declare type StoredRoute = Message<"c2.v1alpha.StoredRoute"> & {
+  /**
+   * "back" or "lost_link".
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * Where it goes: "Home", or the divert's name.
+   *
+   * @generated from field: string to = 2;
+   */
+  to: string;
+
+  /**
+   * @generated from field: repeated c2.v1alpha.RoutePoint points = 3;
+   */
+  points: RoutePoint[];
+
+  /**
+   * @generated from field: c2.v1alpha.RouteCost cost = 4;
+   */
+  cost?: RouteCost | undefined;
+
+  /**
+   * Why it has no points ("No route: keep-out R-12"), or what it says about itself.
+   *
+   * @generated from field: string note = 5;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.StoredRoute.
+ * Use `create(StoredRouteSchema)` to create a new message.
+ */
+export declare const StoredRouteSchema: GenMessage<StoredRoute>;
 
 /**
  * @generated from message c2.v1alpha.RoutePoint

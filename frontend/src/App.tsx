@@ -42,7 +42,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { AUTO_PLAN, baseOf, NO_AVOIDING_ROUTE, type Plan, type RouteTable, type SavedPreset } from './data/route'
+import { AUTO_PLAN, baseOf, NO_AVOIDING_ROUTE, type Plan, type RouteTable, type SavedPreset, type StoredRoute } from './data/route'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity, epoch } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
 import { liveTeamOrder, teamOrders } from './data/teamOrders'
@@ -1093,6 +1093,10 @@ export default function App() {
   const selectedSource = sources.find((s) => s.id === selectedId) ?? null
   const selectedItem = selectedSource ? null : (layers.items.find((i) => i.id === selectedId) ?? null)
   const selectedSignal = signals.find((s) => s.id === selectedId) ?? null
+  // The stored route pointed at in the selected order's Route section, drawn dashed on the map (step 4.3c); only while
+  // that order is selected.
+  const [storedPointed, setStoredPointed] = useState<{ taskId: string; route: StoredRoute } | null>(null)
+  const shownStored = storedPointed && storedPointed.taskId === selectedId ? storedPointed.route : null
   // The bearing pointed at in a signal's panel, by its asset; only while that signal is selected.
   const [bearingPointed, setBearingPointed] = useState<{ signalId: string; assetId: string } | null>(null)
   const shownBearing = bearingPointed && bearingPointed.signalId === selectedId ? bearingPointed.assetId : null
@@ -1186,6 +1190,7 @@ export default function App() {
             selectedGroup={selectedTeam?.memberIds ?? null}
             trail={mapTrail}
             previews={previews}
+            storedRoute={shownStored}
             onSelect={select}
             onContextMenu={openMapMenu}
             onHover={onHover}
@@ -1332,6 +1337,7 @@ export default function App() {
                 const t = selectedTask ?? selectedTeamOrder?.shares[0]
                 if (t) setRetiming({ id: selectedTask?.id ?? selectedTeamOrder!.id, startAt: t.startAt, endAt: t.endAt, x, y })
               }}
+              onShowStored={(r) => setStoredPointed(r && selectedTask ? { taskId: selectedTask.id, route: r } : null)}
             />
           ) : selectedTeam ? (
             <TeamDetail

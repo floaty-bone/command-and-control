@@ -69,7 +69,9 @@ export declare type LatLon = Message<"c2.v1alpha.LatLon"> & {
 export declare const LatLonSchema: GenMessage<LatLon>;
 
 /**
- * A point in four dimensions: where, how high (metres above mean sea level) and when.
+ * A point in four dimensions: where, how high (metres above mean sea level, the EGM96 geoid, as the planner and the
+ * terrain have it) and when. A `Position` is above the ellipsoid instead: `geodesy/README.md` has the grid that
+ * converts between them, and every part reads it the same way.
  *
  * @generated from message c2.v1alpha.Point4
  */
@@ -104,8 +106,8 @@ export declare type Point4 = Message<"c2.v1alpha.Point4"> & {
 export declare const Point4Schema: GenMessage<Point4>;
 
 /**
- * A point in space. Heights are above the ellipsoid (HAE), as Lattice's are: convert from mean sea
- * level before publishing.
+ * A point in space. Heights are above the WGS-84 ellipsoid (HAE), as Lattice's and a GPS's are: convert from mean
+ * sea level before publishing (HAE = MSL + N, N the EGM96 geoid's height there), and back before flying by it.
  *
  * @generated from message c2.v1alpha.Position
  */

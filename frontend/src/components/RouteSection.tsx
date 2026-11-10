@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import type { FlightCost, FlightRoute } from '../data/route'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { FlightCost, FlightRoute, StoredRoute } from '../data/route'
 import { activeAt, contains, type Zone } from '../data/zones'
 import { metresBetween } from '../data/geo'
 import type { Track } from '../data/tracks'
@@ -19,6 +19,8 @@ interface Props {
   /** The node's clock, seconds, and its epoch in ms: a point's time is epoch ms. */
   time: number
   epochMs: number
+  /** A stored route pointed at, to draw on the map; null when the pointer leaves it (step 4.3c). */
+  onShowStored?: (r: StoredRoute | null) => void
 }
 
 /** "1:42" or "38 min". */
@@ -33,10 +35,37 @@ const amount = (x: number, unit: string) => (unit === 'kg' ? `${x.toFixed(x < 10
  * One line of the options: its label, time, what it uses and what it keeps; in contested air first its seconds in a
  * threat's reach and the share of its time hidden from line-of-sight threats (step 4.3).
  */
-function Line({ label, cost, unit, note, chosen, contested, sight }: { label: string; cost?: FlightCost; unit: string; note?: string; chosen?: boolean; contested: boolean; sight: boolean }) {
+function Line({
+  label,
+  cost,
+  unit,
+  note,
+  chosen,
+  contested,
+  sight,
+  stored,
+  first,
+  shown,
+  onPoint,
+}: {
+  label: string
+  cost?: FlightCost
+  unit: string
+  note?: string
+  chosen?: boolean
+  contested: boolean
+  sight: boolean
+  /** A stored route's line: its note said as it is, and pointing at it draws it on the map. */
+  stored?: boolean
+  /** The first stored route: a hairline above it. */
+  first?: boolean
+  shown?: boolean
+  onPoint?: (on: boolean) => void
+}) {
+  const point = onPoint ? { onMouseEnter: () => onPoint(true), onMouseLeave: () => onPoint(false) } : {}
   return (
-    <div className={`route-opt${chosen ? ' route-opt--chosen' : ''}`} role="row">
-      <span className="route-opt__label" role="cell">
+    <div className={`route-opt${chosen ? ' route-opt--chosen' : ''}${stored ? ' route-opt--stored' : ''}${first ? ' route-opt--first' : ''}${shown ? ' route-opt--shown' : ''}`} role="row" {...point}>
+      <span className="route-opt__label" role="cell" title={stored ? `${label}${note && cost ? ` · ${note}` : ''}` : undefined}>
         {label}
       </span>
       {cost ? (
@@ -65,7 +94,7 @@ function Line({ label, cost, unit, note, chosen, contested, sight }: { label: st
         </>
       ) : (
         <span className="route-opt__note" role="cell">
-          {note ? `Closed: ${note}` : 'No route'}
+          {stored ? note || 'No route' : note ? `Closed: ${note}` : 'No route'}
         </span>
       )}
     </div>
@@ -81,8 +110,19 @@ const PAD_BOTTOM = 12
  * one dense line each, then its profile: the ground under it, the route's height, the wind at four heights, the
  * zones it passes at their levels while they are in force, and what is left as a thin line.
  */
-export default function RouteSection({ route, unit, zones, threats, client, time, epochMs }: Props) {
+export default function RouteSection({ route, unit, zones, threats, client, time, epochMs, onShowStored }: Props) {
   const profile = useRouteProfile(client, route)
+  const [shownStored, setShownStored] = useState<string | null>(null)
+  const pointStored = (r: StoredRoute, on: boolean) => {
+    setShownStored(on ? r.kind : null)
+    onShowStored?.(on ? r : null)
+  }
+  // Nothing left drawn once the section goes (another order selected).
+  const showRef = useRef(onShowStored)
+  useEffect(() => {
+    showRef.current = onShowStored
+  })
+  useEffect(() => () => showRef.current?.(null), [])
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(260)
   useLayoutEffect(() => {
@@ -176,6 +216,22 @@ export default function RouteSection({ route, unit, zones, threats, client, time
           <Line label={route.settingsUsed?.arrive_at ? 'On time' : 'Best'} cost={route.cost} unit={unit} chosen contested={contested} sight={sight} />
           {(route.options ?? []).map((o) => (
             <Line key={o.label} label={o.label} cost={o.cost} unit={unit} note={o.note} contested={contested} sight={sight} />
+          ))}
+          {/* The ways out from B (step 4.3c), under a hairline: pointing at one draws it on the map. */}
+          {(route.stored ?? []).map((r, i) => (
+            <Line
+              key={r.kind}
+              label={`${r.kind === 'back' ? 'Back' : 'Lost link'}${r.to ? ` · ${r.to}` : ''}`}
+              cost={r.cost}
+              unit={unit}
+              note={r.note}
+              contested={contested}
+              sight={sight}
+              stored
+              shown={shownStored === r.kind}
+              first={i === 0}
+              onPoint={r.points.length > 1 ? (on) => pointStored(r, on) : undefined}
+            />
           ))}
         </div>
         {route.note && <div className="route__note">{route.note}</div>}

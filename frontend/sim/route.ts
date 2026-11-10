@@ -4,7 +4,9 @@ import type { Task as PbTask } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { create } from '@bufbuild/protobuf'
 import { EntitySchema } from '../src/gen/c2/v1alpha/entity_pb'
-import { entityToPreset, epoch, planToProto, presetToEntity, routeTableFromProto, THREAT_RANGE_PATH, trackToEntity } from '../src/proto/convert'
+import { entityToPreset, epoch, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_RANGE_PATH, trackToEntity } from '../src/proto/convert'
+import { markedPoint } from '../src/data/points'
+import { BASE } from '../src/data/tasks'
 import type { Track } from '../src/data/tracks'
 import { NO_AVOIDING_ROUTE } from '../src/data/route'
 import { idOf, startMesh, until } from './testMesh'
@@ -16,7 +18,9 @@ import { idOf, startMesh, until } from './testMesh'
  * from the preset's settings under the order's own; a typo is refused across the mesh; an order with no plan, as from an
  * older client, is Auto. ALPHA-1's node plans the route (step 4.2): its points, cost and the direct line beside it.
  * Contested (step 4.3): an order past a marked threat goes round its reach; one whose corridor the reach fills is
- * refused with what the least exposed route takes, and flown through once given again with exposure Minimise.
+ * refused with what the least exposed route takes, and flown through once given again with exposure Minimise. Stored
+ * routes (step 4.3c): Back from B home on every order, and Lost link to a landing site marked near B, left out where
+ * the best divert is home.
  * `C2_NODE_BIN` uses another build; `KEEP=1` leaves the mesh up afterwards, for a look in the browser.
  */
 
@@ -36,7 +40,7 @@ async function operator(port: number, name: string) {
   c.onEntity = (_type, e) => entities.set(e.entityId, e)
   c.onTask = (_type, t) => tasks.set(t.taskId, t)
   await c.connect()
-  await c.subscribe({ templates: [Template.PRESET, Template.ASSET, Template.TRACK], tasks: true })
+  await c.subscribe({ templates: [Template.PRESET, Template.ASSET, Template.TRACK, Template.POINT], tasks: true })
   return { c, entities, tasks }
 }
 
@@ -94,6 +98,24 @@ async function main() {
       `an order naming it reaches ALPHA-1's node with its plan, planned there: ${pts.length} points, ${Math.round(r.cost.timeS / 60)} min, ${r.cost.fuelUsed.toFixed(1)} kg, reserve ${r.cost.reserveAtB.toFixed(0)}%, options ${r.options.map((o) => o.label).join(', ')}; floor 45, reserve 20, threat buffer 1000 from Contested`,
     )
 
+    // Its ways out (step 4.3c): Back home from B, from when and with what it arrives; the best divert is home, so no
+    // Lost link.
+    const near = (p: { latDeg: number; lonDeg: number } | undefined, lat: number, lon: number) => !!p && Math.abs(p.latDeg - lat) < 1e-6 && Math.abs(p.lonDeg - lon) < 1e-6
+    const backOf = (route: NonNullable<PbTask['route']>) => {
+      const back = route.stored.find((s) => s.kind === 'back')
+      const end = route.points[route.points.length - 1]
+      const first = back?.points[0]
+      const home = back?.points[back.points.length - 1]
+      if (!back || back.to !== 'Home' || !back.cost || !first || !near(first.at, end.at!.latDeg, end.at!.lonDeg) || !near(home?.at, BASE.lat, BASE.lon)) {
+        throw new Error(`back: ${JSON.stringify(route.stored.map((s) => [s.kind, s.to, s.points.length, s.note]))}`)
+      }
+      if (Number(first.at!.timeMs) !== Number(end.at!.timeMs) || Math.abs(first.fuelLeft - end.fuelLeft) > 1e-6) throw new Error(`back leaves at ${first.at!.timeMs} with ${first.fuelLeft}, the route arrives at ${end.at!.timeMs} with ${end.fuelLeft}`)
+      return back
+    }
+    const back = backOf(r)
+    if (r.stored.some((s) => s.kind === 'lost_link')) throw new Error(`a lost link where home is the best divert: ${r.stored.map((s) => s.to)}`)
+    pass(`stored with it: Back home from B, ${back.points.length} points, ${Math.round(back.cost!.timeS / 60)} min, leaving when and with what it arrives; no Lost link, home being the best divert`)
+
     const typo = await order({ preset: 'range', settings: { flor: 100 }, choices: {} }).then(
       () => null,
       (e: unknown) => String(e),
@@ -145,6 +167,10 @@ async function main() {
       const east = (plan: Parameters<typeof planToProto>[0]) =>
         b.c.request({ case: 'createTask', value: { assigneeId: alpha, spec: { spec: { case: 'moveTo', value: { point: { latDeg: 31.72, lonDeg: -7.25 } } } }, plan: planToProto(plan) } })
       const planned = (id: string) => until(`order ${id} planned`, 120_000, () => a.tasks.get(id)?.route?.points.length ? a.tasks.get(id)!.route! : undefined)
+      // A landing site an operator marks 4 km north-east of where the order ends: the best divert from there.
+      const ls = markedPoint([], 'poi-ls-route', 31.745, -7.22, 'route-a', now, true)
+      await a.c.request({ case: 'publishEntity', value: { entity: pointToEntity(ls, now) } })
+      await until('the landing site on the asset side', 20_000, () => b.entities.get('poi-ls-route'))
       const round = await planned(await east({ preset: 'auto', settings: {}, choices: {} }))
       if (round.preset !== 'contested' || round.cost!.exposedS !== 0 || round.points.some((p) => p.exposed)) {
         throw new Error(`round it: ${round.preset}, ${round.cost?.exposedS} s exposed`)
@@ -152,6 +178,12 @@ async function main() {
       const off = Math.max(...round.points.map((p) => Math.abs((p.at?.latDeg ?? 31.72) - 31.72) * 111_000))
       if (off < 6_000) throw new Error(`only ${Math.round(off)} m off the line, inside the reach`)
       pass(`an order past SAM-1 is Auto Contested and goes round its reach, ${(off / 1000).toFixed(1)} km off the line, 0 s exposed; options ${round.options.map((o) => o.label).join(', ')}`)
+      const home = backOf(round)
+      const lost = round.stored.find((s) => s.kind === 'lost_link')
+      const there = lost?.points[lost.points.length - 1]
+      if (!lost || lost.to !== ls.name || !lost.cost || !near(there?.at, ls.lat, ls.lon)) throw new Error(`lost link: ${JSON.stringify(round.stored.map((s) => [s.kind, s.to, s.points.length, s.note]))}`)
+      if (home.points.some((p) => p.exposed) || lost.points.some((p) => p.exposed)) throw new Error("a stored route inside SAM-1's reach")
+      pass(`stored with it: Back home ${Math.round(home.cost!.timeS / 60)} min and Lost link to ${lost.to} ${Math.round(lost.cost!.timeS)} s, the best divert from B, both clear of SAM-1`)
 
       // A reach of 9 km (8 km and Contested's 1 km buffer) across a corridor held at 10 km wide: nothing avoids it. The
       // range is an operator's judgement, set over what its publisher reports.

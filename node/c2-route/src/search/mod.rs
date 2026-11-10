@@ -40,6 +40,7 @@ mod options;
 mod plan;
 mod profile;
 mod report;
+pub mod stored;
 
 pub use air::AirGrid;
 pub use report::report;
