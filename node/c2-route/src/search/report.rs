@@ -181,9 +181,11 @@ pub fn report(plan: &Plan, length_m: f64) -> Vec<String> {
     }
     for (i, t) in plan.tries.iter().enumerate() {
         out.push(format!(
-            "  Corridor {} · {} wide · {} points × {} levels = {} states · compile {} · mesh {} · air {} · estimate {}",
+            "  Corridor {} · {} wide · {} in the open, {} near outlines · {} points × {} levels = {} states · compile {} · mesh {} · air {} · estimate {}",
             i + 1,
             km(t.width_m),
+            km(t.lateral_m),
+            km(t.fine_m),
             n(t.nodes),
             t.levels,
             n(t.nodes * t.levels),

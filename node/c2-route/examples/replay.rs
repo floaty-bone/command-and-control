@@ -52,6 +52,63 @@ impl Ground for Floor {
     }
 }
 
+/// Archived forecast tiles (`node/archive/wx`, as `examples/fifo.rs` reads them): the latest GFS run.
+mod wx {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use c2_route::geo::LatLon;
+    use c2_route::perf::Wind;
+    use c2_route::reach::{Aloft, Winds};
+    use c2_wx::{Tile, Tiles};
+
+    pub struct Held {
+        tiles: Tiles,
+        pub model: String,
+        pub run_ms: i64,
+        kept: Mutex<HashMap<(i64, i64, i64, i64), Option<Aloft>>>,
+    }
+
+    impl Held {
+        pub fn load(dir: &str) -> Held {
+            let mut tiles = Tiles::new();
+            let mut runs: HashMap<String, i64> = HashMap::new();
+            for entry in std::fs::read_dir(dir).expect("the archive") {
+                let Ok(bytes) = std::fs::read(entry.expect("an entry").path()) else { continue };
+                let Ok(t) = Tile::decode(&bytes) else { continue };
+                let r = runs.entry(t.model.clone()).or_insert(0);
+                *r = (*r).max(t.run_ms);
+                tiles.add(t);
+            }
+            let (model, run_ms) = runs
+                .iter()
+                .find(|(m, _)| m.to_lowercase().contains("gfs"))
+                .or_else(|| runs.iter().next())
+                .map(|(m, r)| (m.clone(), *r))
+                .expect("a run in the archive");
+            Held { tiles, model, run_ms, kept: Mutex::new(HashMap::new()) }
+        }
+    }
+
+    impl Winds for Held {
+        fn aloft(&self, at: LatLon, alt: f64, t: i64) -> Option<Aloft> {
+            let key = ((at.lat * 1e5) as i64, (at.lon * 1e5) as i64, alt.round() as i64, t);
+            if let Some(v) = self.kept.lock().unwrap().get(&key) {
+                return *v;
+            }
+            let v = self.tiles.sample(&self.model, at.lat, at.lon, alt, t).and_then(|s| {
+                Some(Aloft {
+                    wind: Wind { east_mps: s.get("u")?, north_mps: s.get("v")? },
+                    temp_c: s.get("t").map(|k| k - 273.15),
+                    gust_mps: None,
+                })
+            });
+            self.kept.lock().unwrap().insert(key, v);
+            v
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (sets, pos): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.contains('='));
@@ -106,7 +163,18 @@ fn main() {
     let mut m = Model::builtin(vehicle).expect("a built-in vehicle");
     m.endless = !c2_route::settings::fuel_on(&e);
     let t = Tables::build(&m);
-    let depart = meta["depart_ms"].as_i64().unwrap_or(0);
+    let mut depart = meta["depart_ms"].as_i64().unwrap_or(0);
+    // Real wind, for long routes whose search time is mostly the wind's: `C2_REPLAY_WX=<archive/wx>` flies the plan
+    // through the archive's latest GFS run, departing 6 h into it (the dump holds no wind of its own).
+    let archive = std::env::var("C2_REPLAY_WX").ok().map(|dir| wx::Held::load(&dir));
+    if let Some(h) = &archive {
+        depart = h.run_ms + 6 * 3_600_000;
+        println!("Wind: {} run of {} h after the epoch, departing 6 h in", h.model, h.run_ms / 3_600_000);
+    }
+    let winds: &dyn c2_route::reach::Winds = match &archive {
+        Some(h) => h,
+        None => &Calm,
+    };
     let r = Request {
         a,
         b,
@@ -115,7 +183,7 @@ fn main() {
         start: m.at_share(1.0, 0),
         model: &m,
         tables: &t,
-        winds: &Calm,
+        winds,
         inputs: Inputs { zones: &zones, ground: Some(&ground), ..Default::default() },
         settings: &e,
     };
@@ -159,7 +227,7 @@ fn main() {
             constraints: &c,
             model: &m,
             start: m.at_share(1.0, 0),
-            winds: &Calm,
+            winds,
             forecasts: &[],
             model_risk: 1.0,
             reserve_at_b: if m.endless { 0.0 } else { 0.15 },

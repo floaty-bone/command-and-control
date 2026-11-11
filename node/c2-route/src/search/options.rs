@@ -477,11 +477,14 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
     };
     let mut route = describe(&f, &k, r, "Best");
     let mut ci = own_ci;
+    // Other cost indices with the settings otherwise the plan's: within the horizon the route found gives at each
+    // (`Corridor::horizon_for`). Not the direct line (its own corridor) nor another exposure mode.
+    let timed = |ci: f64| k.horizon_for(r, &at_ci(&base, r, ci));
     // Arrive at: the cost index that gets there on time.
     if let Some(due) = num(r.settings, "arrive_at").filter(|t| *t > 0.0) {
         let tol_ms = num(r.settings, "arrival_tolerance").unwrap_or(60.0) * 1000.0;
         let run = |ci: f64| -> Option<Described> {
-            let (_, _, o) = k.search(r, &at_ci(&base, r, ci));
+            let (_, _, o) = k.search(r, &timed(ci));
             found(&o).map(|f| describe(f, &k, r, "On time"))
         };
         let arrive = |d: &Described| d.points.last().map_or(0, |p| p.t_ms) as f64;
@@ -563,9 +566,9 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
             .iter()
             .map(|&x| {
                 let k = &k;
-                let base = &base;
+                let st = timed(x);
                 s.spawn(move || {
-                    let (_, _, o) = k.search(r, &at_ci(base, r, x));
+                    let (_, _, o) = k.search(r, &st);
                     found(&o).map(|f| {
                         let mut d = describe(f, k, r, &format!("ci {}", fmt_ci(x)));
                         d.settings = vec![("cost_index", x)];

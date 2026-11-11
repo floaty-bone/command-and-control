@@ -766,21 +766,23 @@ pub static TABLE: &[Setting] = &[
         "lateral_spacing",
         "m",
         500.0,
-        10000.0,
-        "",
-        Num(2000.0),
-        "Mesh spacing: finer is closer to optimal and slower",
+        16000.0,
+        "auto",
+        // Auto (2026-11-11): 2 km, coarser on long routes, a hundredth of the distance as 2 km × 2ⁿ, at most 16 km
+        // (`mesh::auto_lateral`): 4 km from 400 km, 8 km from 800 km, 16 km from 1,600 km.
+        Def::None,
+        "Mesh spacing in the open: finer is slower and on long routes no better. Auto: 2 km, coarser on long routes",
     ),
     search(
         "fine_spacing",
         "m",
         90.0,
         2000.0,
-        "",
+        "auto",
         // 250 m at first; 1 km after step 4.2 on the live stack; 500 m on 2026-11-08 (the user allowed 1.5–2× the
-        // time for a finer mesh: `bench_spacing`).
-        Num(500.0),
-        "Mesh near A, B, hazard edges and threats",
+        // time for a finer mesh: `bench_spacing`). Auto (2026-11-11): 500 m, or an eighth of lateral_spacing.
+        Def::None,
+        "Mesh near A, B, hazard edges and threats. Auto: 500 m, an eighth of the open spacing on long routes",
     ),
     search(
         "fine_radius",

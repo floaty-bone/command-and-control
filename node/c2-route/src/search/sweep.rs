@@ -179,7 +179,7 @@ fn shape_of(e: &Effective, r: &Request) -> Shape {
     let w = window(e, r.model, r.depart_ms);
     Shape {
         params: Params::from_settings(e, &super::plan::vehicle(r.model)),
-        spec: Spec::from_settings(e, 0.0),
+        spec: Spec::from_settings(e, 0.0, crate::geo::Frame::new(r.a, r.b).length),
         window: (w.from_ms, w.to_ms),
         width: corridor_width(e),
     }

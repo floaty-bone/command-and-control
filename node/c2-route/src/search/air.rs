@@ -32,10 +32,12 @@ pub struct AirGrid {
     t0: i64,
     nt: usize,
     /// `[t][z][y][x]`: east, north (m/s), temperature (°C, NaN where not given). NaN wind where not held.
-    cells: Vec<[f32; 3]>,
+    cells: std::sync::Arc<Vec<[f32; 3]>>,
     /// `[y][x][z][bin]`: the most tailwind any hour at that grid point and height gives a course in each `BIN_DEG`
-    /// bin, m/s (never below 0).
+    /// bin, m/s (never below 0): every hour held, or those to its horizon (`until`).
     tails: Vec<f32>,
+    /// The hours the tails are taken over, from `t0`.
+    pub tail_hours: usize,
     /// The strongest wind sampled, m/s.
     pub max_wind_mps: f64,
     /// The coldest and warmest departure from the standard atmosphere sampled, K.
@@ -91,32 +93,7 @@ impl AirGrid {
             hi = hi.max(h);
             held |= any;
         }
-        // The tailwind bound: for a course anywhere in a bin, a wind's along-track part is at most its part along the
-        // bin's middle plus its speed times the chord to the bin's edge.
-        let slack = 2.0 * (BIN_DEG / 2.0 / 2.0).to_radians().sin();
-        let cells_ref = &cells;
-        let bins: Vec<(f64, f64)> = (0..BINS).map(|bin| ((bin as f64 + 0.5) * BIN_DEG).to_radians().sin_cos()).collect();
-        let bins = &bins;
-        let tails: Vec<f32> = crate::par::chunks(ny * nx, |yxs| {
-            let mut out = Vec::with_capacity(yxs.len() * nz * BINS);
-            // Each point and height's winds over the hours gathered once (they lie a slice apart), then every bin.
-            let mut winds: Vec<(f64, f64, f64)> = Vec::with_capacity(nt);
-            for yx in yxs {
-                let (y, x) = (yx / nx, yx % nx);
-                for z in 0..nz {
-                    winds.clear();
-                    winds.extend((0..nt).map(|t| cells_ref[((t * nz + z) * ny + y) * nx + x]).filter(|w| w[0].is_finite()).map(|w| {
-                        let (e, n) = (w[0] as f64, w[1] as f64);
-                        (e, n, e.hypot(n) * slack)
-                    }));
-                    for &(s, c) in bins.iter() {
-                        let most = winds.iter().fold(0.0f64, |m, &(e, n, k)| m.max(e * s + n * c + k));
-                        out.push(most as f32);
-                    }
-                }
-            }
-            out
-        });
+        let tails = tails(&cells, nt, nt, nz, ny * nx);
         AirGrid {
             s0: area.s0,
             d0: area.d0,
@@ -127,8 +104,9 @@ impl AirGrid {
             nz,
             t0,
             nt,
-            cells,
+            cells: std::sync::Arc::new(cells),
             tails,
+            tail_hours: nt,
             max_wind_mps: max_wind,
             deviation_k: if lo.is_finite() { (lo, hi) } else { (0.0, 0.0) },
             held,
@@ -147,12 +125,25 @@ impl AirGrid {
             nz: 1,
             t0: 0,
             nt: 1,
-            cells: vec![[f32::NAN; 3]],
+            cells: std::sync::Arc::new(vec![[f32::NAN; 3]]),
             tails: vec![0.0; BINS],
+            tail_hours: 1,
             max_wind_mps: 0.0,
             deviation_k: (0.0, 0.0),
             held: false,
         }
+    }
+
+    /// The same air, its tailwind bound taken only over the hours to `until_ms` (and the hour after, which the hours
+    /// before it are read against): for a search that knows no route worth having is still flying after then
+    /// (`search::plan::horizon`). The samples are shared, not copied.
+    pub fn until(&self, until_ms: i64) -> AirGrid {
+        let hours = ((until_ms - self.t0).max(0) as f64 / HOUR_MS as f64).ceil() as usize + 1;
+        let hours = hours.clamp(1, self.nt);
+        if hours >= self.tail_hours {
+            return self.clone();
+        }
+        AirGrid { tails: tails(&self.cells, self.nt, hours, self.nz, self.ny * self.nx), tail_hours: hours, ..self.clone() }
     }
 
     /// The course bin a course falls in, for `tail_near`.
@@ -274,4 +265,32 @@ impl AirGrid {
             gust_mps: None,
         }
     }
+}
+
+/// The tailwind bound (`AirGrid::tails`) over the first `hours` of `nt`: for a course anywhere in a bin, a wind's
+/// along-track part is at most its part along the bin's middle plus its speed times the chord to the bin's edge.
+fn tails(cells: &[[f32; 3]], nt: usize, hours: usize, nz: usize, points: usize) -> Vec<f32> {
+    let slack = 2.0 * (BIN_DEG / 2.0 / 2.0).to_radians().sin();
+    let bins: Vec<(f64, f64)> = (0..BINS).map(|bin| ((bin as f64 + 0.5) * BIN_DEG).to_radians().sin_cos()).collect();
+    let bins = &bins;
+    let hours = hours.min(nt);
+    crate::par::chunks(points, |yxs| {
+        let mut out = Vec::with_capacity(yxs.len() * nz * BINS);
+        // Each point and height's winds over the hours gathered once (they lie a slice apart), then every bin.
+        let mut winds: Vec<(f64, f64, f64)> = Vec::with_capacity(hours);
+        for yx in yxs {
+            for z in 0..nz {
+                winds.clear();
+                winds.extend((0..hours).map(|t| cells[(t * nz + z) * points + yx]).filter(|w| w[0].is_finite()).map(|w| {
+                    let (e, n) = (w[0] as f64, w[1] as f64);
+                    (e, n, e.hypot(n) * slack)
+                }));
+                for &(s, c) in bins.iter() {
+                    let most = winds.iter().fold(0.0f64, |m, &(e, n, k)| m.max(e * s + n * c + k));
+                    out.push(most as f32);
+                }
+            }
+        }
+        out
+    })
 }

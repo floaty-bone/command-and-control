@@ -424,7 +424,7 @@ fn the_settings_and_the_vehicle() {
 fn the_mesh_refines_round_what_was_compiled() {
     let zones = [zone(ZoneKind::KeepOut, Outline::Circle { c: ll(50.0, 0.0), r: 5.0 * KM })];
     let c = compile(params(0, &[]), Inputs { zones: &zones, ..Default::default() });
-    let spec = Spec::from_settings(&resolve(0, &[]), 40.0 * KM);
+    let spec = Spec::from_settings(&resolve(0, &[]), 40.0 * KM, 0.0);
     let m = Mesh::build(c.frame.clone(), &spec, &c.outlines()).unwrap();
     let edge = m.nearest(at(45.0, 0.0));
     assert_eq!(m.nodes[edge as usize].spacing, 500.0);
@@ -478,7 +478,7 @@ fn bench_mesh_and_compile() {
         );
         let compiled = t.elapsed();
         let t = std::time::Instant::now();
-        let m = Mesh::build(f, &Spec::from_settings(&resolve(0, &[]), width), &c.outlines()).unwrap();
+        let m = Mesh::build(f, &Spec::from_settings(&resolve(0, &[]), width, 0.0), &c.outlines()).unwrap();
         let meshed = t.elapsed();
         println!(
             "{km} km, corridor {:.0} km: compile {:?}, mesh {:?}, {} points, {} joins, {} levels",

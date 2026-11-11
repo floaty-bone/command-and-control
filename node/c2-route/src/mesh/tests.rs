@@ -150,7 +150,7 @@ fn too_fine_is_refused_with_its_settings() {
 #[test]
 fn from_the_settings() {
     let e = resolve(0, &[]);
-    let s = Spec::from_settings(&e, 30_000.0);
+    let s = Spec::from_settings(&e, 30_000.0, 0.0);
     assert_eq!((s.lateral, s.fine, s.fine_radius, s.width), (2000.0, 500.0, 4_000.0, 30_000.0));
     assert_eq!(corridor_width(&e), None);
     assert_eq!(auto_widths(40_000.0), vec![20_000.0, 40_000.0, 80_000.0, 160_000.0, 320_000.0, 500_000.0]);
@@ -197,4 +197,20 @@ fn coarse_in_the_open_fine_where_it_is_not() {
         assert!(n.spacing <= allowed(&s, m.coarse, d) + 1e-9, "{n:?}");
     }
     assert!(connected(&m));
+}
+
+#[test]
+fn auto_spacing_grows_with_the_distance() {
+    let at = |km: f64| auto_lateral(km * 1000.0);
+    assert_eq!([at(50.0), at(399.0), at(400.0), at(800.0), at(1600.0), at(5700.0)], [2000.0, 2000.0, 4000.0, 8000.0, 16_000.0, 16_000.0]);
+    let e = resolve(0, &[]);
+    let short = Spec::from_settings(&e, 30_000.0, 90_000.0);
+    assert_eq!((short.lateral, short.fine), (2000.0, 500.0));
+    let long = Spec::from_settings(&e, 225_000.0, 900_000.0);
+    assert_eq!((long.lateral, long.fine), (8000.0, 1000.0));
+    // Set, a spacing is as set whatever the distance.
+    let mut set = e.clone();
+    set.insert("lateral_spacing", crate::settings::Value::Num(2000.0));
+    let s = Spec::from_settings(&set, 225_000.0, 900_000.0);
+    assert_eq!((s.lateral, s.fine), (2000.0, 500.0));
 }

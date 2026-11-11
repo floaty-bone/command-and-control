@@ -43,7 +43,7 @@ fn scene(a: LatLon, b: LatLon, width: f64, ch: &Changes, inputs: Inputs, winds: 
     let frame = Frame::new(a, b);
     let window = Window { from_ms: T0, to_ms: T0 + 3 * 3_600_000 };
     let c = Constraints::compile(frame.clone(), width, Params::from_settings(&e, &v), window, inputs);
-    let mesh = Mesh::build(frame.clone(), &Spec::from_settings(&e, width), &c.outlines()).expect("a mesh");
+    let mesh = Mesh::build(frame.clone(), &Spec::from_settings(&e, width, frame.length), &c.outlines()).expect("a mesh");
     let air = AirGrid::build(&frame, c.area, winds, c.params.ceiling, c.params.band_step, window);
     let mut settings = Settings::from_settings(&e, m);
     settings.budget_ms = 120_000.0;
@@ -491,6 +491,69 @@ fn bench_search() {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Step 4.2: the route and its options
+
+/// `band`, and from `late_ms` on a gale blowing east everywhere: behind an eastbound route, but long after it lands.
+struct Later {
+    band: Band,
+    late_ms: i64,
+    mps: f64,
+}
+
+impl Winds for Later {
+    fn aloft(&self, at: LatLon, alt: f64, t: i64) -> Option<Aloft> {
+        if t >= self.late_ms {
+            return Some(Aloft { wind: Wind { east_mps: self.mps, north_mps: 0.0 }, temp_c: None, gust_mps: None });
+        }
+        self.band.aloft(at, alt, t)
+    }
+}
+
+#[test]
+fn the_tailwind_bound_to_a_horizon_takes_only_the_hours_to_it() {
+    let a = LatLon::new(31.0, -8.0);
+    let frame = Frame::new(a, destination(a, 90.0, 100.0 * KM));
+    let calm_then_gale = Later { band: Band { frame: frame.clone(), core_m: 0.0, half_m: 1.0, mps: 0.0 }, late_ms: T0 + 6 * 3_600_000, mps: 60.0 };
+    let area = crate::shape::Bbox { s0: -20.0 * KM, d0: -20.0 * KM, s1: 120.0 * KM, d1: 20.0 * KM };
+    let window = Window { from_ms: T0, to_ms: T0 + 24 * 3_600_000 };
+    let grid = AirGrid::build(&frame, area, &calm_then_gale, 3000.0, 1000.0, window);
+    let east = AirGrid::bin(90.0);
+    let at = grid.cell_of(crate::geo::Sd::new(50.0 * KM, 0.0));
+    assert!(grid.tail_near(at, at, 1, east) >= 59.0, "the whole window holds the gale");
+    // Landed by 3 hours in: calm all the way, so nothing off the bound.
+    assert_eq!(grid.until(T0 + 3 * 3_600_000).tail_near(at, at, 1, east), 0.0);
+    // To 5½ hours the hour after (6) is read too, so the gale is in it; past the window it is the whole window's.
+    assert!(grid.until(T0 + 5 * 3_600_000 + 1_800_000).tail_near(at, at, 1, east) >= 59.0);
+    assert_eq!(grid.until(T0 + 30 * 3_600_000).tail_near(at, at, 1, east), grid.tail_near(at, at, 1, east));
+}
+
+#[test]
+fn within_the_horizon_the_route_is_the_same_for_less_work() {
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 300.0 * KM);
+    // Fuel limits off: the window is two days, as on the live stack while they are off.
+    let e = resolve(0, &[&changes(&[("cost_index", 0.17)], &[("bands", "3000"), ("fuel_limits", "off")])]);
+    let band = Band { frame: Frame::new(a, b), core_m: 30.0 * KM, half_m: 20.0 * KM, mps: 20.0 };
+    let winds = Later { band, late_ms: T0 + 12 * 3_600_000, mps: 60.0 };
+    let r = request(m, t, a, b, 3000.0, 0.9, &winds, &e);
+    let (k, _) = Corridor::build(&r, 100.0 * KM).expect("a corridor");
+    let s = Settings { budget_ms: 120_000.0, inflation: 1.0, ..Settings::from_settings(&e, m) };
+    let (_, _, whole) = k.search(&r, &s);
+    let f = whole.found.as_ref().expect("a route");
+    assert!(f.proven);
+    let flow = tables::least_per_s(m, &t.alts);
+    assert!(flow > 0.0);
+    let until = plan::horizon(&r, flow, s.cost_index, f.cost.total).expect("a horizon");
+    assert!(until >= T0 + (f.cost.time_s * 1000.0) as i64, "the route itself flies within it");
+    assert!(until < T0 + 12 * 3_600_000, "the gale is past it: {} h", (until - T0) as f64 / 3.6e6);
+    let (_, _, bounded) = k.search(&r, &Settings { horizon_ms: Some(until), ..s.clone() });
+    let g = bounded.found.as_ref().expect("a route within it");
+    assert!(g.proven);
+    let path = |f: &Found| f.visits.iter().map(|v| (v.node, v.alt_m.round() as i64)).collect::<Vec<_>>();
+    assert_eq!(path(g), path(f));
+    assert_eq!(g.cost.total, f.cost.total);
+    assert!(bounded.stats.expanded < whole.stats.expanded, "{} against {}", bounded.stats.expanded, whole.stats.expanded);
+}
 
 /// A wind blowing east at `mps` from `from_m` up, calm below.
 struct Shear {

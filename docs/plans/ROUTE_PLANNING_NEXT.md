@@ -146,6 +146,51 @@ exact search's at 600 s (275.0528, proven) in 0.2 s; 11.9 s with its options. Th
 Still to do: the terrain raster over held ground (5 s here, 3″ samples over the held disc) and a long route inside a
 keep-in (a keep-in makes no join quiet); the 48-hour window fuel limits off give the air grid.
 
+### Long routes adapted to the distance (2026-11-11)
+
+The 901 km order over the Atlas (`ops-1_1794427591477`) took 57 s of search on the node. Replayed through an archived
+GFS run (`C2_REPLAY_WX=node/archive/wx npm run bench:route -- --all --only 17944275`) it ran out of its budget unproven,
+157 s in all; in calm air the same order searches in 0.5 s. Two causes:
+
+- **Points grow with the square of the distance.** `corridor_width = auto` is a quarter of the distance, so a fixed
+  2 km mesh over 900 km is 53,149 points × 23 levels. Over land (terrain everywhere) `Constraints::open` rarely lets
+  it coarsen.
+- **In wind the bound was loose.** The heuristic's tailwind was the most any hour of the window gives; with fuel
+  limits off the window is 48 hours. The bound sat 16% under the route, and the search filled the corridor.
+
+Tried first: a coarse first pass over the corridor, then the set mesh in a tube round its route. Measured, the tube
+never won. The 2 km mesh's best route over 900 km costs more than the 8 km mesh's (40.892 against 40.822 kg): short
+joins pay turns to follow a line the coarse mesh flies in long ones, and the long joins give more headings. So it was
+dropped for the simpler of the two:
+
+| Set-up (901 km, forecast wind) | Points | Search | Plan | Route |
+| --- | --- | --- | --- | --- |
+| 2 km, as before | 53,149 | not proven in 58 s | 157 s with options | greedy, 44.38 |
+| 2 km, with the horizon | 53,149 | 50 s | 83 s | 40.892 |
+| 8 km first pass + 2 km tube, horizon | 7,567 + tube | 15 + 20 s | 52 s | 40.822 (the first pass's) |
+| **8 km, 1 km near outlines, horizon** | **7,567** | **7–12 s** | **23–29 s** | **40.822** |
+
+As built:
+
+- **Spacing from the distance** (`mesh::auto_lateral`). `lateral_spacing` and `fine_spacing` are auto by default:
+  2 km and 500 m on a short route; on a long one `lateral_spacing` is a hundredth of the distance as 2 km × 2ⁿ (4 km
+  from 400 km, 8 km from 800 km, 16 km from 1,600 km) and `fine_spacing` an eighth of it, never under 500 m. Set,
+  either is as set. Where the auto mesh finds no route (a gap narrower than its points round an outline) the same
+  corridor is tried at 2 km and 500 m before a wider one.
+- **The horizon** (`plan::horizon`). Every second of a route costs at least the least the vehicle can burn a second
+  (`tables::least_per_s`: every share, altitude, temperature and airspeed, level or descending, less a tenth) plus its
+  cost index, and no other term is below nothing. So no route cheaper than one found flies past that route's cost
+  over that rate, and the heuristic bounds the wind only over the hours to then (`AirGrid::until`, the samples shared).
+  Exact: the test `within_the_horizon_the_route_is_the_same_for_less_work` has a gale twelve hours out, past the
+  horizon, and the same route for fewer expansions. In wind a quick greedy search (inflation 3, a fifth of the budget)
+  finds the first route; each option's cost index takes its horizon from the route found flown at that index
+  (`Corridor::horizon_for`). Not the direct line (its own corridor) nor another exposure mode.
+
+The Atlantic dumps: 12,554 points (was 55,094), their routes as cheap or cheaper (274.94 against 275.05; 267.77 the
+same). The benchmark (all under 400 km): every route the same. Left: the ci 1.0 option over 900 km (16 s, 155,000
+expansions: time priced high magnifies the bound's wind slack, the 5° course bins and the 2 × 2 cells), and the
+search's own rate (~10,000 expansions a second in wind).
+
 ## 9. The battery model calibrated
 
 `perf/battery.rs` has capacity against temperature and an RC pair for sag. Fit it from flight logs like the

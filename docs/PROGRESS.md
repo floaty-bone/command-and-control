@@ -735,6 +735,26 @@ Atlantic dump: its route (267.7672) in 0.3 s, 18–29 s with its options. `bench
 fewer expansions, plan time −27% to −51% (the PC shared). Left: the raster over held ground (5 s here), a long route inside a keep-in (no join is quiet there), and the
 48-hour window fuel limits off give the air grid (the node's ~40 M reads through GFS, now on every core).
 `c2-route` 121, `c2-node` 215 + 82 pass.
+
+*Long routes adapted to the distance (2026-11-11).* The 901 km order over the Atlas (`ops-1_1794427591477`) took 57 s
+of search on the node and, replayed through an archived GFS run (`C2_REPLAY_WX=node/archive/wx`, new), ran out of its
+budget without proving a route (157 s in all). Two causes: with `corridor_width = auto` the corridor is a quarter of
+the distance, so at a fixed 2 km the points grow with its square (53,149); and in wind the heuristic's tailwind was
+the most any hour of the window gives (48 h with fuel limits off), 16% under the route. Tried: a coarse first pass and
+the set mesh in a tube round its route (the user's idea). Measured, the tube never won: over 900 km the 2 km mesh's
+best route costs more than the 8 km mesh's (40.892 against 40.822 kg; short joins pay turns to follow what the coarse
+mesh flies in long ones), so it was dropped. Built instead: (1) `lateral_spacing` and `fine_spacing` auto: 2 km and
+500 m, on long routes a hundredth of the distance as 2 km × 2ⁿ (4 km from 400 km, 8 km from 800 km, 16 km from
+1,600 km) and an eighth of that near outlines (`mesh::auto_lateral`); where that finds no route the same corridor is
+tried at 2 km. (2) The horizon: no route costing less than one found flies longer than its cost over the least the
+vehicle can burn a second plus its cost index (`plan::horizon`, `tables::least_per_s`), so the heuristic bounds the
+wind only to then (`AirGrid::until`); exact, and tested to give the same route. In wind a quick greedy search gives
+the first horizon, and each option's cost index its own. The 901 km order: 7,567 points, proven in 7–12 s, the same
+route as every coarse setting and cheaper than 2 km's; 39 s in all with its options in the replay (was 157 s and no
+route). The Atlantic dumps: 12,554 points (was 55,094), routes as cheap or cheaper (274.94 against 275.05; 267.77
+the same). `bench:route` (all under 400 km): every route the same. Left: the ci 1.0 option over 900 km (16 s, 155,000
+expansions: time priced high magnifies the bound's wind slack) and the search's rate (~10,000 expansions a second).
+`c2-route` 139 pass.
 **Step 4.4, sweeps, cost breakdowns and binding limits (2026-11-10).** In an order's Route section a folded
 *Settings* line holds the order's own grid; right-click a number's name → *Sweep* adds an axis (from, to, steps; two at
 most, 25 points), and the play tool asks the node it is connected to (`Query.plan_sweep`, answered with `Sweep`). The

@@ -49,6 +49,32 @@ fn used_per_s(m: &Model, s: &State, air: &Air, airspeed: f64, vs: f64) -> Option
     (per_s.is_finite() && per_s >= 0.0).then_some(per_s)
 }
 
+/// The least it can burn a second anywhere it may fly (fuel kg or energy Wh): over every share, the tables'
+/// altitudes, the day's temperatures, every airspeed it may fly (every 1 m/s), level or descending at its steepest.
+/// Every second of a route costs at least this, so a route costing `c` flies no longer than `c` over it
+/// (`search::plan::horizon`). A tenth is taken off for what falls between the samples; 0 where it can fly free.
+pub fn least_per_s(m: &Model, alts: &[f64]) -> f64 {
+    let mut least = f64::INFINITY;
+    for &share in &SHARES {
+        let s = m.at_share(share, 0);
+        for &alt in alts {
+            for &dev in &DEVIATIONS {
+                let a = air::isa_dev(alt, dev);
+                let mut v = slowest(m, &s, &a);
+                while v <= m.limits.airspeed_max_mps + 1e-9 {
+                    for vs in [0.0, -m.limits.descent_mps] {
+                        if let Some(f) = used_per_s(m, &s, &a, v, vs) {
+                            least = least.min(f);
+                        }
+                    }
+                    v += 1.0;
+                }
+            }
+        }
+    }
+    if least.is_finite() { 0.9 * least } else { 0.0 }
+}
+
 /// The slowest it may fly level here: its own minimum, a tenth above the stall.
 fn slowest(m: &Model, s: &State, air: &Air) -> f64 {
     m.limits.airspeed_min_mps.max(m.stall_mps(s, air) * 1.1)

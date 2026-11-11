@@ -142,6 +142,9 @@ pub struct Settings {
     pub time_in_state: TimeInState,
     pub tolerance: Tolerance,
     pub max_labels: usize,
+    /// The latest a route worth having can still be flying (`plan::horizon`), ms since the epoch: the heuristic's
+    /// tailwind is taken over the hours to it (`AirGrid::until`). None: every hour of the window.
+    pub horizon_ms: Option<i64>,
 }
 
 fn num(e: &Effective, key: &str) -> Option<f64> {
@@ -193,6 +196,7 @@ impl Settings {
             },
             tolerance: Tolerance::for_model(m),
             max_labels: MAX_LABELS,
+            horizon_ms: None,
         }
     }
 }
