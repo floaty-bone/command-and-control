@@ -236,7 +236,10 @@ impl Corridor {
     /// can still be flying instead of the whole window (over 900 km of wind the bound was 16% under the route, 6%
     /// within the horizon). The quick route is the answer where the second finds none.
     fn search_timed(&self, r: &Request, settings: &Settings, flow: &dyn std::ops::Deref<Target = f64>) -> (f64, f64, Outcome) {
-        if settings.horizon_ms.is_some() || self.air.max_wind_mps <= 0.0 {
+        // Only on a long route: on a short one the window is already near its flight time, so the quick search's
+        // own heuristic (built over again) costs more than the horizon saves (a 67 km order: 1 s more).
+        let long = mesh::auto_lateral(self.mesh.frame.length) > mesh::LATERAL_M;
+        if settings.horizon_ms.is_some() || self.air.max_wind_mps <= 0.0 || !long {
             return self.search(r, settings);
         }
         let t = Instant::now();
