@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Roadmap item 15, route planning, is done (2026-11-11): all 17 steps of [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md), through the agent choosing compromises (Qwen3.5 4B: Look in both roles) and the flight controller's monitors. Still off for path-planning development: `weather_constraints` and `fuel_limits` (and the simulator's `FUEL_LIMITS`), to be switched back on. Next: ask the user what item 16 is.
+**Now:** Roadmap item 15, route planning, is done (2026-11-11): all 17 steps of [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md), through the agent choosing compromises (Qwen3.5 4B: Look in both roles) and the flight controller's monitors. Still off for path-planning development: `weather_constraints` and `fuel_limits` (and the simulator's `FUEL_LIMITS`), to be switched back on. **Item 16, fleet coordination, planned (2026-11-11):** [FLEET_PLAN.md](./plans/FLEET_PLAN.md), six steps designed, the user's choices taken; survey in [FLEET_SURVEY.md](./reference/FLEET_SURVEY.md). Next: step 1 (bids; weather and fuel limits back on).
 
 ### Running it
 
@@ -98,8 +98,28 @@ it, delete `node/pki` and the nodes' databases.
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
 | 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | ✅ Done (17/17) |
+| 16 | Fleet coordination: who goes (priced by each asset's own planner), many jobs across a team, our own aircraft kept apart in 4D and in flight, work handed on | [FLEET_PLAN.md](./plans/FLEET_PLAN.md) | 📝 Planned (0/6) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
+
+---
+
+## Item 16 — Fleet coordination 📝
+
+The operator stops picking assets by hand, and our own aircraft stop being planned through each other. A job is
+priced by each asset's own route planner (its bid), one node per team decides who goes, several jobs are shared out
+across a team, every route reserves its 4D space and a new one avoids it, and in flight a late aircraft or a loss of
+separation ahead is resolved at once by the lower priority aircraft's node. Survey: [FLEET_SURVEY.md](./reference/FLEET_SURVEY.md).
+Plan: [FLEET_PLAN.md](./plans/FLEET_PLAN.md); the user took all nine recommendations (2026-11-11).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | The price of a job: bids from each asset's node; weather and fuel limits back on | ⬜ | |
+| 2 | Who goes: one order to a team or to anyone, the best bid given, with the runner-up and Swap | ⬜ | |
+| 3 | Many jobs across a team: bundles by greedy auction, searches split by what each can do | ⬜ | |
+| 4 | Our own routes kept apart: intent volumes, priority, conflicts repaired by re-planning | ⬜ | |
+| 5 | In flight: conformance, tactical separation, work handed on | ⬜ | |
+| 6 | The agent qualified on it; the team's routes on one time axis | ⬜ | |
 
 ---
 
