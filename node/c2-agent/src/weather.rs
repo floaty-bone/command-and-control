@@ -27,7 +27,8 @@ struct Place {
 fn place(p: &picture::Picture, key: &str, input: &Value) -> Result<Place, String> {
     if !key.is_empty() {
         let Some(Found::Entity(e)) = p.find(key) else {
-            return Err(format!("Nothing called {key}"));
+            let (lat, lon) = picture::coords(key).ok_or(format!("Nothing called {key}: give a name, or lat and lon"))?;
+            return Ok(Place { label: format!("{lat:.4}, {lon:.4}"), lat, lon, alt: None });
         };
         let (lat, lon) = picture::position(e).ok_or(format!("{key} has no position"))?;
         let alt = (template(e) != Template::Geo)

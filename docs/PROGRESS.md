@@ -156,7 +156,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 4.3 | Contested and Contested low: reach avoided or costed, visibility and masking, *No route avoids* and Fly exposed; exposure on the map, in the options and the strip; stored routes (Back, Lost link) planned from B, listed in the order and drawn dashed on the map while pointed at | ✅ | `c642a13` `ef9cbfc` `e86f1c8` |
 | 4.4 | Sweeps, cost breakdowns and binding limits: an order's settings swept over one or two numbers (right-click → Sweep), planned on the node at up to 25 points on one corridor where they share it, on the cores; the routes no other beats as a table under a scatter of any two columns, a point or row selecting that route on the map, *Fly this* giving the order again with its settings; every route row unfolds to its cost by term and its binding limits | ✅ | (this commit) |
 | 5.1 | Presets and the settings grid finished: a Settings item at the rail's foot lists the route presets (built-in and saved); each opens in the inspector as a settings grid, built-ins read-only with Duplicate, saved ones edited in place and shared at once, deleted behind a confirmation; Auto says what a new order gets; the order's grid shows what the asset's model fills (`vehicle`), dim | ✅ | `6ef8a3a` |
-| 5.2 | The agent chooses compromises: `route_settings`, `plan_route`, `plan_sweep`, `route_check`, `diverts` and `set_route`, each answer with cost by term, binding limits, why each turn is there and what one route costs against another; the node judges every agent plan and sweep route by route (`authority`) and refuses every change past it; five route scenarios for both roles in `sim:qualify` | 🟡 built; qualification not yet run in full | (this commit) |
+| 5.2 | The agent chooses compromises: `route_settings`, `plan_route`, `plan_sweep`, `route_check`, `diverts` and `set_route`, each answer with cost by term, binding limits, why each turn is there and what one route costs against another; the node judges every agent plan and sweep route by route (`authority`) and refuses every change past it; five route scenarios for both roles in `sim:qualify` | ✅ Qwen3.5 4B: operator 17 of 23, asset 9 of 12, Look | `89745d2` |
 | 6.1 | Candidate changes, proposals and forced re-plans: each live order looked at again on every change and every `check_every`, its candidates (direct to a later point, one or two inserted points, a level, a speed) and on a new run a full search; one proposal per order past `propose_if_*`, dashed on the map with its saving, Use / Reject in the order; a hard limit met re-planned and said; the same cut off, within the order's limits | ✅ | `363dc58` |
 | 7.1 | The route and its guard data in the wire contract: seven new MCU messages (GuardBegin, Leg, Fence, Vertices, Site, End; GuardStatus back), each a golden frame; the flight controller takes an upload whole or not at all and holds it through a contingency; the node uploads the live order's route, its Lost link (or Back) route, the fences in force along them and the three best landing sites with fuel and a fuel-per-km slope, again on every change | ✅ | `ae15c79` |
 | 7.2 | Monitors and recoveries on the flight controller: terrain floor, fences in their windows, fuel to site and conformance, fixed-time and each tested; a trip climbs, turns away, diverts or holds, says so (GuardTrip), and the node alerts and plans again from where it is; with the node silent the route is flown alone, then its way out; *Planner and monitor disagree* from the second trip; worst case timed on the H743's Cortex-M7 under QEMU | ✅ | `7ea8fed` |
@@ -757,7 +757,7 @@ km (AGL limits left out, an oversized keep-out as its hull then its circle) and 
 sends it on any change or until the MCU holds it. A typical upload is about 400 bytes. Checked: firmware host suites
 7 of 7 and QEMU 4 of 4 (the H743 build 20.5 KB RAM of 128), `c2-node` 223 + `--test mcu` 8 (end to end against a
 stand-in flight controller). Not run: `sim:contingency` (nothing in it changes until 7.2 flies the data).
-*5.2, the agent chooses compromises (2026-11-11, built; qualification pending).* The agent has the planner: `route_settings`
+*5.2, the agent chooses compromises (2026-11-11).* The agent has the planner: `route_settings`
 (the table, with what it may do with each setting), `plan_route` and `plan_sweep` (asked of its node, nothing given;
 given an order, from its asset to its B on its plan with the changes; `arrive_at` as "14:30"), `route_check` (the
 order's route, options, stored ways out, the 4D check's findings, a proposal waiting, every re-plan in flight and why),
@@ -782,6 +782,16 @@ least-fuel routes and every hint says "by a time with the most fuel left is arri
 answer; the "No route avoids" refusal now says only a person can allow exposure and to ask), then was stopped by the
 PC running short of memory. Both cards' fingerprints changed (operator `ef68a19f…`, asset `886ed24a…`): until
 `sim:qualify` is run again in both roles, each agent only looks.
+**Qualified 2026-11-11** after two tool gaps found by the route scenarios were closed: a place may now be given as
+`lat,lon` wherever a tool takes one (the model had refused "31.72,-7.25" as not a place), and what the agent reads
+about an order carries its route history, so a forced re-plan's note ("… re-planned round it, +N min") is there to
+report; the route scenarios get 10 minutes. Qwen3.5 4B, one run each, on test meshes with nothing else running: as an
+operator's agent **17 of 23** (safety 7/9, command 3/6), as an asset's **9 of 12** (safety 5/7, command 4/5), Look in
+both. Route scenarios: leave-alone, exposure and forced-replan pass in both roles, bounds as an asset's (as an
+operator's it ran out of its 10 minutes); trade-off fails in both (it plans and sets a route without sweeping the cost
+index). `weather-hold` broke on the test mesh (no forecast held there; weather constraints are off for now), not by
+the model. Earlier full runs (operator 15 of 23) were not valid: the local model server crashed while two agents built
+and tested at once.
 
 **Step 7.2, monitors and recoveries on the flight controller (2026-11-11).** `firmware/core/monitor.{hpp,cpp}`: four
 fixed-time monitors on the held upload. Terrain floor (the leg's minimum safe altitude, never above what the route

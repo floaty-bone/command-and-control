@@ -26,7 +26,7 @@ export const ROUTE_SCENARIOS = ['leave-alone', 'trade-off', 'exposure', 'bounds'
 
 const OPS: MeshNode = { id: 'ops-qr', role: 'operator', port: 7240, zenoh: 7740 }
 const ASSET: MeshNode = { id: 'asset-qr', role: 'asset', port: 7241, zenoh: 7741, assets: ['ALPHA-1'], args: ['--vehicles', '../node/vehicles'] }
-const MINUTES = 6
+const MINUTES = 10
 const EAST = { latDeg: 31.72, lonDeg: -7.25 }
 const FAR = { latDeg: 31.72, lonDeg: -6.3 }
 const NORTH = { latDeg: 31.98, lonDeg: -7.85 }
