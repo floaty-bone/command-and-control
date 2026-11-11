@@ -43,15 +43,19 @@ pub struct Fence {
     pub radius: f32,
     /// East, north; none for a circle.
     pub vertices: Vec<[f32; 2]>,
+    /// Its zone's name, for saying what tripped (not on the wire).
+    pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Site {
     pub kind: SiteKind,
     pub position: Vec3,
     pub fuel_pct: f32,
     pub distance_m: f32,
     pub pct_per_km: f32,
+    /// What the divert table calls it, for saying where it diverts (not on the wire).
+    pub name: String,
 }
 
 /// One upload, before it is cut into frames: everything but its id and the clock, which the link adds as it sends.
@@ -326,6 +330,7 @@ fn fences(home: &Home, zones: &[Entity], legs: &[Leg], lost: &[Leg], now_ms: i64
         center: [f32; 2],
         radius: f32,
         vertices: Vec<[f32; 2]>,
+        name: String,
     }
     let mut near: Vec<Near> = Vec::new();
     for z in zones {
@@ -379,7 +384,8 @@ fn fences(home: &Home, zones: &[Entity], legs: &[Leg], lost: &[Leg], now_ms: i64
             .filter(|w| w.end.as_ref().is_some_and(|e| crate::tasks::ms(e) > now_ms))
             .map(|w| (secs(&w.start), secs(&w.end)))
             .collect();
-        near.push(Near { d, kind, flags, floor, ceiling, windows, center, radius, vertices });
+        let name = z.aliases.as_ref().map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| z.entity_id.clone());
+        near.push(Near { d, kind, flags, floor, ceiling, windows, center, radius, vertices, name });
     }
     near.sort_by(|a, b| a.d.total_cmp(&b.d));
 
@@ -415,6 +421,7 @@ fn fences(home: &Home, zones: &[Entity], legs: &[Leg], lost: &[Leg], now_ms: i64
                 center: n.center,
                 radius: n.radius,
                 vertices,
+                name: n.name.clone(),
             });
         }
     }
@@ -470,6 +477,7 @@ fn site(home: &Home, s: &SiteIn, fuel_pct: f64) -> Option<Site> {
         fuel_pct: need as f32,
         distance_m: s.divert.distance_m as f32,
         pct_per_km: if km > 0.1 { (need / km) as f32 } else { 0.0 },
+        name: if s.divert.name.is_empty() { "a landing site".into() } else { s.divert.name.clone() },
     })
 }
 
@@ -519,9 +527,14 @@ pub fn spawn(node: Arc<Node>) {
             next_id = next_id.wrapping_add(1).max(1);
             let bytes = up.bytes();
             let said = {
-                let st = node.state.lock().await;
-                let Some(mcu) = &st.mcu else { return };
-                mcu.send(Command::Guard { id, upload: Box::new(up.clone()) })
+                let mut st = node.state.lock().await;
+                let Some(mcu) = st.mcu.as_mut() else { return };
+                let said = mcu.send(Command::Guard { id, upload: Box::new(up.clone()) });
+                if said.is_ok() {
+                    // What its fences and sites are called, for saying what a trip on this upload was about.
+                    mcu.remember(id, &up);
+                }
+                said
             };
             match said {
                 Ok(()) => {
@@ -752,7 +765,7 @@ mod tests {
         let up = build(&HOME, None, &[], &given, 80.0, 0);
         assert_eq!(up.sites.len(), 3);
         assert_eq!(up.sites.iter().map(|s| s.kind).collect::<Vec<_>>(), [SiteKind::Home, SiteKind::Airfield, SiteKind::Marked]);
-        let gmmx = up.sites[1];
+        let gmmx = up.sites[1].clone();
         assert_eq!((gmmx.fuel_pct, gmmx.distance_m, gmmx.pct_per_km), (20.0, 20_000.0, 1.0));
         let geoid = crate::heights::hae(31.0536, -7.9018, 0.0) as f32;
         assert!((gmmx.position.u - (100.0 + geoid)).abs() < 0.5);

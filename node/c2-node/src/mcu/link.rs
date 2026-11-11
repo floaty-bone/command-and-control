@@ -115,7 +115,7 @@ async fn lost(node: &Node) {
 
 /// Talks to one connection until it fails. Returns why it ended.
 async fn serve(
-    node: &Node,
+    node: &Arc<Node>,
     mut rd: Box<dyn AsyncRead + Unpin + Send>,
     mut wr: Box<dyn AsyncWrite + Unpin + Send>,
     commands: &mut mpsc::UnboundedReceiver<Command>,
@@ -163,9 +163,12 @@ async fn serve(
                     match reader.push(byte) {
                         Some(Ok(frame)) => {
                             heard = Instant::now();
-                            let (state, identified) = take(node, frame).await;
+                            let (state, identified, trip) = take(node, frame).await;
                             if identified {
                                 node.refresh_flown_asset().await;
+                            }
+                            if let Some(t) = trip {
+                                super::trips::take(node, t).await;
                             }
                             if let Some(state) = state {
                                 // Changes of mode or contingency go up at once; positions at most 5 times a second.
@@ -201,12 +204,12 @@ async fn serve(
     }
 }
 
-/// Keeps what a frame from the flight controller says. Returns the State, if it was one, and whether the
-/// flight controller has just said (or changed) which firmware it runs.
-async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool) {
+/// Keeps what a frame from the flight controller says. Returns the State, if it was one, whether the flight
+/// controller has just said (or changed) which firmware it runs, and a monitor's trip, if it was one.
+async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool, Option<wire::GuardTrip>) {
     let mut st = node.state.lock().await;
     let Some(mcu) = st.mcu.as_mut() else {
-        return (None, false);
+        return (None, false, None);
     };
     let state = match frame.message {
         Message::State(s) => {
@@ -245,9 +248,10 @@ async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool) {
             }
             None
         }
+        Message::GuardTrip(t) => return (None, false, Some(t)),
         Message::Identity(i) => {
             if mcu.identity == Some(i) {
-                return (None, false);
+                return (None, false, None);
             }
             mcu.identity = Some(i);
             let (vehicle, board) = (wire::name_str(&i.vehicle), wire::name_str(&i.board));
@@ -260,12 +264,12 @@ async fn take(node: &Node, frame: Frame) -> (Option<wire::State>, bool) {
                     tracing::info!(asset = %mcu.asset_id, vehicle, board, "flight controller firmware")
                 }
             }
-            return (None, true);
+            return (None, true, None);
         }
         // The node's own messages, coming back: not the flight controller's to send.
         _ => None,
     };
-    (state, false)
+    (state, false, None)
 }
 
 #[cfg(test)]

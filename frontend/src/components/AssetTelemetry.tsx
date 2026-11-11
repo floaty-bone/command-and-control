@@ -84,7 +84,11 @@ export default function AssetTelemetry({ asset, samples, time, trail }: { asset:
           <Prop label="Flying" tone={ap.contingency ? 'warn' : undefined}>
             {ap.contingency ? CONTINGENCY_ACTIVITY[ap.contingency] : 'Orders'}
           </Prop>
-          <Prop label="If link lost">{ap.armed ? CONTINGENCY_LABEL[ap.armed] : '—'}</Prop>
+          {/* With a route held it flies that alone, then its way out; the armed one only without. */}
+          <Prop label="If link lost">{ap.guarding.includes('route') ? CONTINGENCY_LABEL.route : ap.armed ? CONTINGENCY_LABEL[ap.armed] : '—'}</Prop>
+          <Prop label="Guarding" tone={ap.guarding ? undefined : 'quiet'}>
+            {ap.guarding || 'Nothing'}
+          </Prop>
         </Section>
       )}
 

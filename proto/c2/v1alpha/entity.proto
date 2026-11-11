@@ -805,6 +805,9 @@ message Autopilot {
   ContingencyAction contingency = 3;
   // The one it will fly if its node goes quiet.
   ContingencyAction armed = 4;
+  // What its flight controller guards on its own, from the route and guard data it holds: "route, fences, terrain,
+  // fuel to site", or a part of that; empty when it holds none (ROUTE_PLANNING_PLAN step 7.2).
+  string guarding = 5;
 }
 
 // What a flight controller is steering to.
@@ -827,4 +830,7 @@ enum ContingencyAction {
   CONTINGENCY_ACTION_RETURN = 2;
   // Come down where it is.
   CONTINGENCY_ACTION_LAND = 3;
+  // Fly the rest of its route alone, guarding it, then its Lost link route, and land at that route's end. Never
+  // armed: its flight controller flies it whenever it holds a route (ROUTE_PLANNING_PLAN step 7.2).
+  CONTINGENCY_ACTION_ROUTE = 4;
 }

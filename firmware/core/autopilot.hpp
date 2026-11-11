@@ -1,5 +1,6 @@
 // The firmware's loop: frames in from the node, the setpoint kept, the heartbeat watched, contingency flown, the
-// controller run, and State and Health sent back. Everything the board does except its drivers.
+// held route guarded (step 7.2: the monitors, a recovery on a trip, the route flown on its own when the node is
+// silent), the controller run, and State and Health sent back. Everything the board does except its drivers.
 #pragma once
 
 #include <cstdint>
@@ -8,6 +9,7 @@
 
 #include "controller.hpp"
 #include "guard.hpp"
+#include "monitor.hpp"
 #include "types.hpp"
 #include "wire.hpp"
 
@@ -57,11 +59,25 @@ class Autopilot {
   bool fell_back() const { return fell_back_; }
   // The route and its guard data, as last uploaded whole (step 7.2's monitors read it).
   const Guard& guard() const { return guard_; }
+  // What the last trip set going (Ended when nothing is), and the trips this flight.
+  wire::Recovery recovery() const { return recovery_.kind; }
+  std::uint16_t trips() const { return trips_; }
+  // The segment of the held path (the route, then the lost-link route) the vehicle is on.
+  std::size_t segment() const { return segment_; }
+  // The monitors' slowest pass in the last complete second, in microseconds.
+  std::uint32_t monitor_us_max() const { return reported_monitor_us_; }
 
  private:
   bool accept(const wire::Message& message, std::uint32_t now_ms);
   void begin_contingency(const Measured& m);
+  void fly_armed(const Measured& m);
   void hold_at(Vec3 position);
+  // Step 7.2: the monitors and the recoveries, and the route flown on its own.
+  void watch(std::uint32_t now_ms, const Measured& m);
+  void trip(wire::Monitor monitor, std::uint8_t index, float by, const Measured& m, std::uint32_t now_ms);
+  void end_recovery();
+  wire::GuardTrip trip_report() const;
+  std::uint32_t node_now(std::uint32_t now_ms) const;
   Target target() const;
   void set_fault(std::uint32_t bit, bool on);
   void send(const wire::Message& message);
@@ -83,6 +99,7 @@ class Autopilot {
   std::uint32_t node_seq_ = 0;
   std::uint32_t last_accepted_ = 0;
   std::uint32_t last_heartbeat_ms_ = 0;
+  std::uint32_t heartbeat_node_ms_ = 0;  // The node's clock in its last heartbeat: the fences' windows go by it.
 
   // What the vehicle is doing.
   bool started_ = false;
@@ -96,6 +113,30 @@ class Autopilot {
   Measured last_{};
 
   Guard guard_{};
+  // What a trip set going.
+  struct Active {
+    wire::Recovery kind = wire::Recovery::Ended;
+    wire::Monitor monitor = wire::Monitor::Terrain;
+    std::uint8_t index = 0;  // The site, for a divert.
+    std::uint16_t trip = 0;
+    Vec3 at{};
+    Vec3 target{};
+    float by = 0.0f;
+    std::uint32_t print = 0;  // The route it was guarding: another one held means the node re-planned.
+    std::uint32_t since_ms = 0;
+    bool landing = false;     // A divert, over its site and coming down.
+  };
+  Active recovery_{};
+  std::uint32_t guarded_ = 0;  // The upload segment_ belongs to.
+  std::size_t segment_ = 1;
+  monitor::Conformance conformance_{};
+  std::uint32_t terrain_cycles_ = 0;
+  std::uint32_t fence_cycles_ = 0;
+  std::uint32_t next_fuel_ms_ = 0;
+  std::uint16_t trips_ = 0;    // This flight: back to none on the ground.
+  std::uint8_t own_trips_ = 0;  // Since the route was taken on alone.
+  std::uint32_t monitor_us_max_ = 0;
+  std::uint32_t reported_monitor_us_ = 0;
   wire::Health health_{};
   std::uint16_t reported_solve_us_ = 0;
   ControllerStats stats_{};

@@ -493,6 +493,7 @@ export const CONTINGENCY = table<Contingency, ContingencyAction>({
   loiter: ContingencyAction.LOITER,
   return: ContingencyAction.RETURN,
   land: ContingencyAction.LAND,
+  route: ContingencyAction.ROUTE,
 })
 
 /** The autopilot as the asset's node reports it, with the node's health row for it. */
@@ -507,6 +508,7 @@ function autopilotOf(e: Entity): Autopilot {
     armed: contingency(a.armed),
     health: health === 'offline' ? 'fail' : health,
     message: row?.message ?? '',
+    guarding: a.guarding,
   }
 }
 

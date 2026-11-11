@@ -34,6 +34,12 @@ VECTORS = [
                               wire.guard_site(7, 0, wire.AIRFIELD, (-2500.0, 4000.0, -120.5), 18.5, 4717.0, 3.875))),
     ("guard_end", wire.frame(wire.GUARD_END, 0x1234, 10, wire.guard_end(7))),
     ("guard_status", wire.frame(wire.GUARD_STATUS, 0x00AB, 11, wire.guard_status(7, 2, 1, 1, 1, 6, 1))),
+    # A monitor tripping (step 7.2): fuel to site 0 short of the reserve, diverting; and flying the route on its own.
+    ("guard_trip", wire.frame(wire.GUARD_TRIP, 0x00AB, 12,
+                              wire.guard_trip(2, wire.FUEL, wire.DIVERT, 0, 7, (850.5, -1200.25, 140.0), 3.5))),
+    ("state_route", wire.frame(wire.STATE, 0x00AB, 13, struct.pack("<BBB3f3ffBII", wire.HOLD, wire.ROUTE, wire.RETURN,
+                                                                  -400.0, 1250.5, 120.0, 0.0, 12.5, 0.0, 0.0, 41,
+                                                                  9, 654321))),
 ]
 
 HEADER = """\

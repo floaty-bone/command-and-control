@@ -91,6 +91,18 @@ const char* name(c2::wire::Contingency c) {
     case c2::wire::Contingency::Loiter: return "loiter";
     case c2::wire::Contingency::Return: return "return";
     case c2::wire::Contingency::Land: return "land";
+    case c2::wire::Contingency::Route: return "route";
+  }
+  return "?";
+}
+
+const char* name(c2::wire::Recovery r) {
+  switch (r) {
+    case c2::wire::Recovery::Ended: return "none";
+    case c2::wire::Recovery::Climb: return "climb";
+    case c2::wire::Recovery::TurnAway: return "turn-away";
+    case c2::wire::Recovery::Divert: return "divert";
+    case c2::wire::Recovery::Hold: return "hold";
   }
   return "?";
 }
@@ -141,6 +153,7 @@ int main(int argc, char** argv) {
   constexpr auto kStall = std::chrono::milliseconds(100);
   auto next = Clock::now();
   std::uint32_t cycle = 0;
+  std::uint16_t trips = 0;
   for (;; ++cycle) {
     const Socket incoming = accept(server, nullptr, nullptr);
     if (incoming != kNoSocket && link.client != kNoSocket) {
@@ -172,6 +185,13 @@ int main(int argc, char** argv) {
     const c2::Vec3 accel = autopilot.step(now_ms, plant.measure());
     plant.step(accel, c2::Autopilot::kPeriodMs / 1000.0f);
 
+    if (autopilot.trips() > trips) {
+      const c2::Vec3 p = plant.position();
+      std::printf("%7.1f s  TRIP %u  %s  e %7.1f  n %7.1f  u %6.1f\n", now_ms / 1000.0, autopilot.trips(),
+                  name(autopilot.recovery()), p.e, p.n, p.u);
+    }
+    trips = autopilot.trips();
+
     if (cycle % 50 == 0) {
       const c2::Vec3 p = plant.position();
       const char* node = link.client == kNoSocket       ? "no node"
@@ -180,13 +200,15 @@ int main(int argc, char** argv) {
                                                            : "HEARTBEAT LOST";
       const auto& h = autopilot.health();
       std::printf("%7.1f s  %-8s  e %7.1f  n %7.1f  u %6.1f  %5.1f m/s  bat %3d%%  %s armed  %s%s%s  solve %u us"
-                  "  rejected %u\n",
+                  "  rejected %u  guard %u seg %u recovery %s monitors %u us\n",
                   now_ms / 1000.0, name(autopilot.mode()), p.e, p.n, p.u, c2::wire::norm(plant.velocity()),
                   plant.measure().battery_pct, name(autopilot.armed()), node,
                   autopilot.contingency() == c2::wire::Contingency::None ? "" : "  CONTINGENCY ",
                   autopilot.contingency() == c2::wire::Contingency::None ? "" : name(autopilot.contingency()),
                   autopilot.reported_solve_us(),
-                  h.bad_frame + h.bad_version + h.out_of_sequence + h.out_of_envelope);
+                  h.bad_frame + h.bad_version + h.out_of_sequence + h.out_of_envelope,
+                  autopilot.guard().held().id, static_cast<unsigned>(autopilot.segment()),
+                  name(autopilot.recovery()), autopilot.monitor_us_max());
     }
 
     next += kPeriod;

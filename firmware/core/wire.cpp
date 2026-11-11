@@ -82,7 +82,7 @@ class Parser {
   }
   Contingency contingency() {
     const std::uint8_t v = u8();
-    if (v > static_cast<std::uint8_t>(Contingency::Land)) bad_ = true;
+    if (v > static_cast<std::uint8_t>(Contingency::Route)) bad_ = true;
     return static_cast<Contingency>(v);
   }
   // Printable ASCII, then zeros to the end.
@@ -130,6 +130,7 @@ constexpr std::optional<std::size_t> body_size(std::uint8_t type) {
     case Type::GuardSite: return 30;
     case Type::GuardEnd: return 4;
     case Type::GuardStatus: return 13;
+    case Type::GuardTrip: return 25;
   }
   return std::nullopt;
 }
@@ -262,6 +263,16 @@ struct BodyWriter {
     w.u8(static_cast<std::uint8_t>(m.why));
     return Type::GuardStatus;
   }
+  Type operator()(const GuardTrip& m) const {
+    w.u16(m.trip);
+    w.u8(static_cast<std::uint8_t>(m.monitor));
+    w.u8(static_cast<std::uint8_t>(m.recovery));
+    w.u8(m.index);
+    w.u32(m.upload);
+    w.vec3(m.position);
+    w.f32(m.by);
+    return Type::GuardTrip;
+  }
 };
 
 Message parse_body(Type type, Parser& p) {
@@ -279,7 +290,8 @@ Message parse_body(Type type, Parser& p) {
     }
     case Type::ArmContingency: {
       const ArmContingency m{p.contingency()};
-      if (m.action == Contingency::None) p.reject();
+      // Never none, and never the route: that one is the MCU's own, flown only when it holds a route.
+      if (m.action == Contingency::None || m.action == Contingency::Route) p.reject();
       return m;
     }
     case Type::Resume: return Resume{};
@@ -288,6 +300,7 @@ Message parse_body(Type type, Parser& p) {
       m.mode = p.mode();
       m.contingency = p.contingency();
       m.armed = p.contingency();
+      if (m.armed == Contingency::Route) p.reject();
       m.position = p.vec3();
       m.velocity = p.vec3();
       m.heading_deg = p.f32();
@@ -395,6 +408,17 @@ Message parse_body(Type type, Parser& p) {
       m.sites = p.u8();
       m.refused = p.u32();
       m.why = p.one_of<GuardWhy>(0, 3);
+      return m;
+    }
+    case Type::GuardTrip: {
+      GuardTrip m{};
+      m.trip = p.u16();
+      m.monitor = p.one_of<Monitor>(1, 4);
+      m.recovery = p.one_of<Recovery>(0, 4);
+      m.index = p.u8();
+      m.upload = p.u32();
+      m.position = p.vec3();
+      m.by = p.f32();
       return m;
     }
   }

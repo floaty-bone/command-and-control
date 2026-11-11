@@ -24,6 +24,7 @@ add_library(c2_firmware
   core/wire.cpp
   core/autopilot.cpp
   core/guard.cpp
+  core/monitor.cpp
   controllers/mpc/mpc.cpp
   controllers/pid/pid.cpp
   sim/plant.cpp)
@@ -64,6 +65,13 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_executable(mpc_test tests/mpc_test.cpp)
   target_link_libraries(mpc_test PRIVATE c2_firmware)
   add_test(NAME mpc COMMAND mpc_test)
+
+  add_executable(monitor_test tests/monitor_test.cpp)
+  target_link_libraries(monitor_test PRIVATE c2_firmware)
+  add_test(NAME monitor COMMAND monitor_test)
+  add_executable(monitor_time tests/monitor_time.cpp)
+  target_link_libraries(monitor_time PRIVATE c2_firmware)
+  add_test(NAME monitor-time COMMAND monitor_time)
 
   add_executable(dummy_test tests/dummy_test.cpp)
   target_link_libraries(dummy_test PRIVATE c2_firmware)

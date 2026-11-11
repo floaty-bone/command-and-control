@@ -1962,6 +1962,24 @@ impl Node {
         Ok(())
     }
 
+    /// Raises an alert of this node's own making, or updates it, and tells clients and the mesh.
+    pub(crate) async fn raise_alert(&self, alert: Alert) {
+        let mut st = self.state.lock().await;
+        let (alert, created) = st.alerts.publish(alert);
+        st.outbound.push(PeerBody::Alert(alert.clone()));
+        let mut done = Outcome::new("", vec![Event::Alert { alert, created }]);
+        done.dropped_alerts = st.alerts.drain_dropped();
+        self.announce(&mut st, done);
+    }
+
+    /// Clears an alert of this node's own making, if it is raised.
+    pub(crate) async fn clear_raised_alert(&self, id: &str) {
+        let mut st = self.state.lock().await;
+        if let Some(e) = clear_alert(&mut st, id) {
+            self.announce(&mut st, Outcome::new("", vec![e]));
+        }
+    }
+
     /// Writes what a change did, tells clients, and sends the mesh what it owes it.
     fn announce(&self, st: &mut State, done: Outcome) {
         st.persist(&done);
@@ -2548,6 +2566,9 @@ impl State {
                     return Err(denied());
                 }
                 let mcu = self.flown(&c.entity_id)?;
+                if c.action() == crate::pb::ContingencyAction::Route {
+                    return Err("Its route isn't armed: it is flown whenever one is held".into());
+                }
                 let action =
                     crate::mcu::contingency_from_pb(c.action()).ok_or("No contingency chosen")?;
                 mcu.send(crate::mcu::Command::Arm(action))?;
@@ -2558,7 +2579,7 @@ impl State {
                     return Err(denied());
                 }
                 let mcu = self.flown(&r.entity_id)?;
-                if mcu.contingency() == crate::mcu::wire::Contingency::None {
+                if mcu.contingency() == crate::mcu::wire::Contingency::None && mcu.recovering.is_none() {
                     return Err("Not flying a contingency".into());
                 }
                 mcu.send(crate::mcu::Command::Resume)?;

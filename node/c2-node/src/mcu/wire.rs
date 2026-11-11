@@ -1,4 +1,4 @@
-//! The link between the node and the MCU: fifteen fixed messages, framed with COBS and a CRC-32.
+//! The link between the node and the MCU: sixteen fixed messages, framed with COBS and a CRC-32.
 //! `docs/reference/MCU_CONTRACT.md` is the specification; `firmware/core/wire.hpp` is the other side, and both are
 //! tested against the same golden frames in `firmware/contract/vectors.txt`.
 
@@ -25,6 +25,49 @@ pub enum Contingency {
     Loiter = 1,
     Return = 2,
     Land = 3,
+    /// The MCU's own, never armed (step 7.2): with a route held, flying the rest of it alone, then its lost-link
+    /// route, then landing at that route's end.
+    Route = 4,
+}
+
+/// The monitors guarding the held route (ROUTE_PLANNING_PLAN step 7.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Monitor {
+    Terrain = 1,
+    Fence = 2,
+    Fuel = 3,
+    Conformance = 4,
+}
+
+/// What a trip made the MCU do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Recovery {
+    /// Over: the node re-planned, an operator resumed, or (on its own) it was done.
+    Ended = 0,
+    Climb = 1,
+    TurnAway = 2,
+    Divert = 3,
+    Hold = 4,
+}
+
+/// A monitor tripped: at once, then each second while its recovery lasts, and once more when it ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GuardTrip {
+    /// Its number this flight, from 1.
+    pub trip: u16,
+    pub monitor: Monitor,
+    pub recovery: Recovery,
+    /// The leg (terrain, conformance) or fence it tripped on; for a divert, the site.
+    pub index: u8,
+    /// The upload it was guarding.
+    pub upload: u32,
+    /// Where it tripped.
+    pub position: Vec3,
+    /// Metres below the floor, metres from the fence's edge (negative across it), percent short of the reserve, or
+    /// metres off the route.
+    pub by: f32,
 }
 
 /// Local east-north-up metres (or metres per second) from home.
@@ -324,6 +367,7 @@ pub enum Message {
     },
     /// MCU to node.
     GuardStatus(GuardStatus),
+    GuardTrip(GuardTrip),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -472,6 +516,14 @@ fn type_and_body(message: &Message) -> (u8, Vec<u8>) {
             b.push(m.why as u8);
             0x85
         }
+        Message::GuardTrip(m) => {
+            b.extend_from_slice(&m.trip.to_le_bytes());
+            b.extend_from_slice(&[m.monitor as u8, m.recovery as u8, m.index]);
+            b.extend_from_slice(&m.upload.to_le_bytes());
+            vec3(&mut b, &m.position);
+            b.extend_from_slice(&m.by.to_le_bytes());
+            0x86
+        }
     };
     (t, b)
 }
@@ -493,6 +545,7 @@ fn body_size(t: u8) -> Option<usize> {
         0x09 => 30,
         0x0A => 4,
         0x85 => 13,
+        0x86 => 25,
         _ => return None,
     })
 }
@@ -566,6 +619,7 @@ impl Parser<'_> {
             1 => Contingency::Loiter,
             2 => Contingency::Return,
             3 => Contingency::Land,
+            4 => Contingency::Route,
             _ => {
                 self.bad = true;
                 Contingency::None
@@ -624,14 +678,19 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, Error> {
         }),
         0x03 => {
             let c = p.contingency();
-            p.bad |= c == Contingency::None;
+            // Never none, and never the route: that one is the MCU's own.
+            p.bad |= c == Contingency::None || c == Contingency::Route;
             Message::ArmContingency(c)
         }
         0x04 => Message::Resume,
         0x81 => Message::State(State {
             mode: p.mode(),
             contingency: p.contingency(),
-            armed: p.contingency(),
+            armed: {
+                let a = p.contingency();
+                p.bad |= a == Contingency::Route;
+                a
+            },
             position: p.vec3(),
             velocity: p.vec3(),
             heading_deg: p.f32(),
@@ -733,6 +792,18 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, Error> {
             pct_per_km: p.f32(),
         }),
         0x0A => Message::GuardEnd { id: p.u32() },
+        0x86 => Message::GuardTrip(GuardTrip {
+            trip: p.u16(),
+            monitor: p.one_of(1, &[Monitor::Terrain, Monitor::Fence, Monitor::Fuel, Monitor::Conformance]),
+            recovery: p.one_of(
+                0,
+                &[Recovery::Ended, Recovery::Climb, Recovery::TurnAway, Recovery::Divert, Recovery::Hold],
+            ),
+            index: p.u8(),
+            upload: p.u32(),
+            position: p.vec3(),
+            by: p.f32(),
+        }),
         _ => Message::GuardStatus(GuardStatus {
             held: p.u32(),
             legs: p.u8(),
@@ -1025,6 +1096,34 @@ mod tests {
                     why: GuardWhy::Incomplete,
                 }),
             ),
+            "guard_trip" => (
+                0x00AB,
+                12,
+                Message::GuardTrip(GuardTrip {
+                    trip: 2,
+                    monitor: Monitor::Fuel,
+                    recovery: Recovery::Divert,
+                    index: 0,
+                    upload: 7,
+                    position: v(850.5, -1200.25, 140.0),
+                    by: 3.5,
+                }),
+            ),
+            "state_route" => (
+                0x00AB,
+                13,
+                Message::State(State {
+                    mode: Mode::Hold,
+                    contingency: Contingency::Route,
+                    armed: Contingency::Return,
+                    position: v(-400.0, 1250.5, 120.0),
+                    velocity: v(0.0, 12.5, 0.0),
+                    heading_deg: 0.0,
+                    battery_pct: 41,
+                    last_seq: 9,
+                    uptime_ms: 654321,
+                }),
+            ),
             other => panic!("no values for vector {other}"),
         };
         Frame {
@@ -1063,7 +1162,7 @@ mod tests {
     #[test]
     fn every_message_matches_its_golden_frame() {
         let vectors = vectors();
-        assert_eq!(vectors.len(), 15);
+        assert_eq!(vectors.len(), 17);
         for (name, bytes) in vectors {
             let frame = golden(name);
             assert_eq!(encode(&frame), bytes, "{name} encodes differently");
@@ -1196,6 +1295,18 @@ mod tests {
         let mut status = [0u8; 13];
         status[12] = 4;
         assert_eq!(error_of(&raw_frame(1, 0x85, &status)), field, "no such reason");
+        let mut trip = [0u8; 25];
+        assert_eq!(error_of(&raw_frame(1, 0x86, &trip)), field, "monitor 0");
+        trip[2] = 4;
+        assert_eq!(error_of(&raw_frame(1, 0x86, &trip)), None);
+        trip[3] = 5;
+        assert_eq!(error_of(&raw_frame(1, 0x86, &trip)), field, "no such recovery");
+        let mut state = [0u8; 40];
+        state[1] = 4;
+        assert_eq!(error_of(&raw_frame(1, 0x81, &state)), None, "flying the route on its own");
+        state[2] = 4;
+        assert_eq!(error_of(&raw_frame(1, 0x81, &state)), field, "the route armed");
+        assert_eq!(error_of(&raw_frame(1, 0x03, &[5])), field, "no such contingency");
         assert_eq!(name_str(&name("quadcopter")), "quadcopter");
     }
 }

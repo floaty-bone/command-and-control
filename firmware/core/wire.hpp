@@ -1,4 +1,4 @@
-// The link between the node and the MCU: fifteen fixed messages, framed with COBS and a CRC-32.
+// The link between the node and the MCU: sixteen fixed messages, framed with COBS and a CRC-32.
 // docs/reference/MCU_CONTRACT.md is the specification; node/c2-node/src/mcu/wire.rs is the other side.
 #pragma once
 
@@ -31,10 +31,13 @@ enum class Type : std::uint8_t {
   ControllerReport = 0x83,
   Identity = 0x84,
   GuardStatus = 0x85,
+  GuardTrip = 0x86,
 };
 
 enum class Mode : std::uint8_t { Hold = 0, Position = 1, Velocity = 2 };
-enum class Contingency : std::uint8_t { None = 0, Loiter = 1, Return = 2, Land = 3 };
+// What the MCU flies on its own. Route (step 7.2) is never armed: with a route held, losing the node means flying
+// the rest of it, then its lost-link route, then landing at that route's end; with none, the armed one is flown.
+enum class Contingency : std::uint8_t { None = 0, Loiter = 1, Return = 2, Land = 3, Route = 4 };
 
 // Local east-north-up metres (or metres per second) from home.
 struct Vec3 {
@@ -238,8 +241,34 @@ struct GuardStatus {
   bool operator==(const GuardStatus&) const = default;
 };
 
+// The monitors guarding the held route (ROUTE_PLANNING_PLAN step 7.2), and what a trip made the MCU do.
+enum class Monitor : std::uint8_t { Terrain = 1, Fence = 2, Fuel = 3, Conformance = 4 };
+enum class Recovery : std::uint8_t {
+  Ended = 0,     // The recovery is over: the node re-planned, an operator resumed, or (on its own) it was done.
+  Climb = 1,     // Up to the leg's minimum safe altitude and a margin, where it is.
+  TurnAway = 2,  // Back the way it came, away from the fence.
+  Divert = 3,    // Direct to the landing site, and down there.
+  Hold = 4,      // Holding where it is.
+};
+
+// A monitor tripped, at once and then each second while its recovery lasts, and once more when it ends.
+struct GuardTrip {
+  std::uint16_t trip;  // Its number this flight, from 1.
+  Monitor monitor;
+  Recovery recovery;
+  std::uint8_t index;    // The leg (terrain, conformance), fence or site it concerns.
+  std::uint32_t upload;  // The upload it was guarding.
+  Vec3 position;         // Where it tripped.
+  // By how much: metres below the floor (terrain; negative when above it but sinking too fast to stop there),
+  // metres from the fence's edge (fence; negative across it), percent short of the reserve (fuel), metres off the
+  // route (conformance).
+  float by;
+  bool operator==(const GuardTrip&) const = default;
+};
+
 using Message = std::variant<Heartbeat, Setpoint, ArmContingency, Resume, State, Health, ControllerReport, Identity,
-                             GuardBegin, GuardLeg, GuardFence, GuardVertices, GuardSite, GuardEnd, GuardStatus>;
+                             GuardBegin, GuardLeg, GuardFence, GuardVertices, GuardSite, GuardEnd, GuardStatus,
+                             GuardTrip>;
 
 struct Frame {
   std::uint16_t session;  // The sender's, new each time it starts.

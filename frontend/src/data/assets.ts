@@ -100,13 +100,13 @@ export interface Video {
 }
 
 /** What a flight controller does on its own when its node goes quiet. */
-export type Contingency = 'loiter' | 'return' | 'land'
+export type Contingency = 'loiter' | 'return' | 'land' | 'route'
 
 export const CONTINGENCIES: Contingency[] = ['loiter', 'return', 'land']
 /** As an operator chooses it: what to do if the link is lost. */
-export const CONTINGENCY_LABEL: Record<Contingency, string> = { loiter: 'Loiter', return: 'Return home', land: 'Land' }
+export const CONTINGENCY_LABEL: Record<Contingency, string> = { loiter: 'Loiter', return: 'Return home', land: 'Land', route: 'Fly its route alone' }
 /** As the asset is doing it. */
-export const CONTINGENCY_ACTIVITY: Record<Contingency, string> = { loiter: 'Loitering', return: 'Returning home', land: 'Landing' }
+export const CONTINGENCY_ACTIVITY: Record<Contingency, string> = { loiter: 'Loitering', return: 'Returning home', land: 'Landing', route: 'Flying its route alone' }
 
 export interface Autopilot {
   /** The asset's node is hearing its flight controller. */
@@ -118,6 +118,8 @@ export interface Autopilot {
   /** The node's verdict on it, as a health row. */
   health: 'healthy' | 'warn' | 'fail'
   message: string
+  /** What its flight controller guards on its own: "route, fences, terrain, fuel to site"; empty for nothing. */
+  guarding: string
 }
 
 /** What an asset is, in a word or two: its vehicle ("Quadcopter"), or "TAK user" for one from outside. */

@@ -30,7 +30,12 @@ struct GuardData {
   std::array<wire::GuardFence, wire::guard::kMaxFences> fence{};
   std::array<std::array<float, 2>, wire::guard::kMaxVertices> vertex{};  // East, north.
   std::array<wire::GuardSite, wire::guard::kMaxSites> site{};
+  // The route's legs, hashed when held: another means the node planned the route again (step 7.2's recoveries end).
+  std::uint32_t print = 0;
 };
+
+// FNV-1a over the route's legs (where each goes and how high): what changes when the route does.
+std::uint32_t route_print(const GuardData& g);
 
 class Guard {
  public:
