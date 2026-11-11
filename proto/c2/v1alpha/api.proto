@@ -559,7 +559,19 @@ message Query {
     // An order's plan swept over one or two numeric settings (ROUTE_PLANNING_PLAN step 4.4), from what this node
     // holds; answered with QueryReply's `sweep`.
     PlanSweep plan_sweep = 11;
+    // A route for an asset from where it is now to `to` under a plan, without giving an order (ROUTE_PLANNING_PLAN step
+    // 5.2), from what this node holds; answered with QueryReply's `route`.
+    PlanRoute plan_route = 12;
   }
+}
+
+// The plan for an asset from where it is now to `to`, as an order would be planned, with its options; nothing is given.
+message PlanRoute {
+  string asset_id = 1;
+  LatLon to = 2;
+  PlanRequest plan = 3;
+  // The order (or job) it is for, if any: an agent's plan is judged against that order's plan and bounds.
+  string task_id = 4;
 }
 
 // The plan for an asset from where it is now to `to`, at every point of up to two settings' ranges (25 points at
@@ -569,6 +581,8 @@ message PlanSweep {
   LatLon to = 2;
   PlanRequest plan = 3;
   repeated SweepAxis axes = 4;
+  // The order (or job) it is for, if any: an agent's sweep is judged against that order's plan and bounds.
+  string task_id = 5;
 }
 
 // One setting swept: from, to, in `steps` values (1 for `from` alone).
@@ -883,6 +897,7 @@ message QueryReply {
   Viewshed viewshed = 8;
   Reach reach = 9;
   Sweep sweep = 10;
+  Route route = 11;
 }
 
 message Candidate {

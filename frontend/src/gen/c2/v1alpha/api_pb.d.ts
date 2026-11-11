@@ -1765,6 +1765,15 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: PlanSweep;
     case: "planSweep";
+  } | {
+    /**
+     * A route for an asset from where it is now to `to` under a plan, without giving an order (ROUTE_PLANNING_PLAN step
+     * 5.2), from what this node holds; answered with QueryReply's `route`.
+     *
+     * @generated from field: c2.v1alpha.PlanRoute plan_route = 12;
+     */
+    value: PlanRoute;
+    case: "planRoute";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1773,6 +1782,41 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
  * Use `create(QuerySchema)` to create a new message.
  */
 export declare const QuerySchema: GenMessage<Query>;
+
+/**
+ * The plan for an asset from where it is now to `to`, as an order would be planned, with its options; nothing is given.
+ *
+ * @generated from message c2.v1alpha.PlanRoute
+ */
+export declare type PlanRoute = Message<"c2.v1alpha.PlanRoute"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * @generated from field: c2.v1alpha.LatLon to = 2;
+   */
+  to?: LatLon | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.PlanRequest plan = 3;
+   */
+  plan?: PlanRequest | undefined;
+
+  /**
+   * The order (or job) it is for, if any: an agent's plan is judged against that order's plan and bounds.
+   *
+   * @generated from field: string task_id = 4;
+   */
+  taskId: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.PlanRoute.
+ * Use `create(PlanRouteSchema)` to create a new message.
+ */
+export declare const PlanRouteSchema: GenMessage<PlanRoute>;
 
 /**
  * The plan for an asset from where it is now to `to`, at every point of up to two settings' ranges (25 points at
@@ -1800,6 +1844,13 @@ export declare type PlanSweep = Message<"c2.v1alpha.PlanSweep"> & {
    * @generated from field: repeated c2.v1alpha.SweepAxis axes = 4;
    */
   axes: SweepAxis[];
+
+  /**
+   * The order (or job) it is for, if any: an agent's sweep is judged against that order's plan and bounds.
+   *
+   * @generated from field: string task_id = 5;
+   */
+  taskId: string;
 };
 
 /**
@@ -2975,6 +3026,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: c2.v1alpha.Sweep sweep = 10;
    */
   sweep?: Sweep | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Route route = 11;
+   */
+  route?: Route | undefined;
 };
 
 /**

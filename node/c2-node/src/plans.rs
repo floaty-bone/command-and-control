@@ -141,17 +141,43 @@ fn option_pb(d: &Described) -> RouteOption {
         binding: binding_pb(&d.binding),
         points: d.points.iter().map(point_pb).collect(),
         note: d.note.clone(),
+        authority: String::new(),
     }
 }
 
 /// The route planned for a new order, or why none can be found; None where this node doesn't plan it.
 pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, String>> {
+    plan_for(node, c, true).await
+}
+
+/// A route asked for without an order (ROUTE_PLANNING_PLAN step 5.2): planned on the node it is asked of, from what it
+/// holds, as an order's would be, with its options; no ways out from B.
+pub async fn plan_route(node: &Node, q: crate::pb::PlanRoute) -> Result<Route, String> {
+    use crate::pb::{task_spec::Spec, MoveTo, TaskSpec};
+    let to = q.to.clone().ok_or("No B to plan to")?;
+    let plan = crate::route::normalise(q.plan.clone());
+    if let Some(why) = crate::route::invalid(&plan, &node.state.lock().await.presets) {
+        return Err(why);
+    }
+    let c = CreateTask {
+        assignee_id: q.asset_id.clone(),
+        spec: Some(TaskSpec { spec: Some(Spec::MoveTo(MoveTo { point: Some(to) })) }),
+        plan: Some(plan),
+        ..Default::default()
+    };
+    plan_for(node, &c, false)
+        .await
+        .unwrap_or_else(|| Err("Nothing to plan: already there, or no position or performance model for it".into()))
+}
+
+/// The route for `c`; `own`: an order of an asset this node is home to, with its ways out from B.
+async fn plan_for(node: &Node, c: &CreateTask, own: bool) -> Option<Result<Route, String>> {
     if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
         return None;
     }
     let mut a = {
         let st = node.state.lock().await;
-        if !crate::checks::home_here(node, &st, &c.assignee_id) {
+        if own && !crate::checks::home_here(node, &st, &c.assignee_id) {
             return None;
         }
         let e = st.store.get(&c.assignee_id)?;
@@ -325,6 +351,7 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
             settings_used: used,
             note,
             stored: Vec::new(),
+            authority: String::new(),
         })
         })();
         (routed, report, tables)
@@ -349,7 +376,8 @@ pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, Str
         "route planned"
     );
     // The ways out from B, planned (not the direct line a plan out of time keeps).
-    if let Ok(route) = &mut out
+    if own
+        && let Ok(route) = &mut out
         && route.cost.is_some()
     {
         route.stored = stored(node, &c.assignee_id, keep, tables, route, budget * 1000.0, began).await;

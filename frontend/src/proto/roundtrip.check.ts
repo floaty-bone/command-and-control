@@ -316,6 +316,13 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   const swept = { routes: [flight.options[0]], dominated: [{ label: 'cost_index 0', settings: { cost_index: 0 }, cost: flight.cost, points: [] }], points: 6, failed: 1, note: '1 of 6 with no route: keep-out R-12', ms: 840 }
   const sw = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { sweep: C.sweepToProto(swept as never) })))
   same(normalise(swept, 'sweep'), normalise(C.sweepFromProto(sw.sweep!), 'sweep'), 'sweep')
+  // The agent's (step 5.2): a route asked without an order, judged route by route against its authority.
+  const routeAsked = fromBinary(ClientMessageSchema, toBinary(ClientMessageSchema, create(ClientMessageSchema, { body: { case: 'query', value: { body: { case: 'planRoute', value: { assetId: 'a1', to: { latDeg: 31.06, lonDeg: -7.95 }, plan: C.planToProto(plan), taskId: 'x' } } } } })))
+  const pr = routeAsked.body.case === 'query' && routeAsked.body.value.body.case === 'planRoute' ? routeAsked.body.value.body.value : null
+  if (!pr || pr.taskId !== 'x' || pr.assetId !== 'a1' || !pr.plan) throw new Error(`plan route asked: ${JSON.stringify(pr)}`)
+  const judged = { ...flight, authority: "floor: 100 m AGL loosens the order's 300 m AGL; an agent may only tighten it", options: flight.options.map((o: object) => ({ ...o, authority: "exposure_allowance_s is a person's to set" })) }
+  const routed = fromBinary(QueryReplySchema, toBinary(QueryReplySchema, create(QueryReplySchema, { route: C.flightToProto(judged as never) })))
+  same(normalise(judged, 'judged'), normalise(C.flightFromProto(routed.route!), 'judged'), 'a route judged for an agent')
   const saved = { id: 'preset-1', name: 'Night low', base: 'contested', settings: { floor: 45 }, choices: { models: 'ecmwf' } }
   same(saved, C.entityToPreset(fromBinary(EntitySchema, toBinary(EntitySchema, C.presetToEntity(saved)))), 'preset')
   const table = create(RouteSettingsSchema, {

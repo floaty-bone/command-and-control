@@ -1221,6 +1221,7 @@ export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSche
     plannedAt: f.plannedAt !== undefined ? toTime(f.plannedAt) : undefined,
     settingsUsed: { ...(f.settingsUsed ?? {}) },
     stored: (f.stored ?? []).map((r) => ({ kind: r.kind, to: r.to, points: r.points.map(pointToProto), cost: r.cost ? costToProto(r.cost) : undefined, note: r.note ?? '' })),
+    authority: f.authority ?? '',
   }
 }
 
@@ -1234,6 +1235,7 @@ const optionToProto = (o: FlightOption) => ({
   points: o.points.map(pointToProto),
   note: o.note ?? '',
   binding: (o.binding ?? []).map(bindingToProto),
+  authority: o.authority ?? '',
 })
 
 function optionFromProto(o: PbRoute['options'][number]): FlightOption {
@@ -1241,6 +1243,7 @@ function optionFromProto(o: PbRoute['options'][number]): FlightOption {
   if (o.cost) out.cost = costFromProto(o.cost)
   if (o.note) out.note = o.note
   if (o.binding.length) out.binding = o.binding.map(bindingFromProto)
+  if (o.authority) out.authority = o.authority
   return out
 }
 
@@ -1268,6 +1271,7 @@ export function flightFromProto(r: PbRoute): FlightRoute {
   if (r.forecastRun) f.forecastRun = r.forecastRun
   if (r.plannedAt) f.plannedAt = fromTime(r.plannedAt)
   if (Object.keys(r.settingsUsed).length) f.settingsUsed = { ...r.settingsUsed }
+  if (r.authority) f.authority = r.authority
   if (r.stored.length) {
     f.stored = r.stored.map((x) => {
       const out: StoredRoute = { kind: x.kind === 'lost_link' ? 'lost_link' : 'back', to: x.to, points: x.points.map(pointFromProto) }

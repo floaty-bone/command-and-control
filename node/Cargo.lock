@@ -427,6 +427,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "c2-node",
+ "c2-route",
  "clap",
  "futures-util",
  "http-body-util",

@@ -116,6 +116,8 @@ export interface FlightOption {
   points: FlightPoint[]
   note?: string
   binding?: Binding[]
+  /** Planned for an agent (step 5.2): why only a person may give it. */
+  authority?: string
 }
 
 /** One setting swept (step 4.4): from, to, in `steps` values. */
@@ -182,6 +184,8 @@ export interface FlightRoute {
   stored?: StoredRoute[]
   /** The limits it presses against (step 4.4). */
   binding?: Binding[]
+  /** Planned for an agent (step 5.2): why only a person may give it. */
+  authority?: string
 }
 
 /**

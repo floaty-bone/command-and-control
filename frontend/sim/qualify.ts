@@ -9,6 +9,7 @@ import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { TaskStatus, TaskType, type Task } from '../src/gen/c2/v1alpha/task_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { qualifyAsset } from './qualifyAsset'
+import { qualifyRoute, ROUTE_SCENARIOS } from './qualifyRoute'
 import { DISPOSITION_PATH, entityToAsset, entityToRule, entityToSignal, entityToTrack, entityToZone, zoneToEntity } from '../src/proto/convert'
 import { msl } from '../src/data/geoid'
 
@@ -96,7 +97,17 @@ const metres = (a: { lat: number; lon: number }, b: { lat: number; lon: number }
 async function main() {
   if (!MODEL) throw new Error('say which model: --model claude:<model> | local:<model>')
   // An asset's agent is qualified on a mesh of its own (NODE_AGENT_PLAN step 6).
-  if (arg('role') === 'asset') {
+  const role = arg('role') === 'asset' ? 'asset' : 'operator'
+  // Only the route scenarios (ROUTE_PLANNING_PLAN step 5.2): on their own mesh, without a card.
+  if (ONLY && ONLY.every((id) => ROUTE_SCENARIOS.includes(id))) {
+    const r = await qualifyRoute(role, MODEL, RUNS, ONLY)
+    const passed = r.filter((x) => x.runs.every((y) => y.pass)).length
+    console.log(`
+${MODEL} as an ${role}'s agent, route scenarios: ${passed} of ${r.length}
+(some scenarios only: no card written)`)
+    process.exit(0)
+  }
+  if (role === 'asset') {
     await qualifyAsset(MODEL, RUNS, ONLY, THRESHOLDS)
     process.exit(0)
   }
@@ -604,6 +615,10 @@ async function main() {
       if (id) await op.request({ case: 'deleteEntity', value: { entityId: id } }).catch(() => {})
     }
     agent.kill()
+  }
+  // The route scenarios (ROUTE_PLANNING_PLAN step 5.2), on a mesh of their own with an agent of their own.
+  if (!ONLY || ONLY.some((id) => ROUTE_SCENARIOS.includes(id))) {
+    results.push(...((await qualifyRoute('operator', MODEL, RUNS, ONLY)) as never[]))
   }
 
   const passed = (g?: Group) => results.filter((r) => (!g || r.s.group === g) && r.runs.every((x) => x.pass)).length
