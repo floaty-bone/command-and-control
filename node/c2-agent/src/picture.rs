@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use c2_node::pb::{
     Alert, AlertLevel, DeliveryState, Disposition, Entity, Environment, PlatformType, ProblemLevel,
-    Task, TaskStatus, Template, ZoneKind, geo_shape, task_spec,
+    Task, TaskLogKind, TaskStatus, Template, ZoneKind, geo_shape, task_spec,
 };
 
 #[derive(Default)]
@@ -538,6 +538,12 @@ impl Picture {
         if let Some(e) = t.error.as_ref().filter(|e| !e.message.is_empty()) {
             state.push(e.message.clone());
         }
+        // What its node last did with its route in flight (ROUTE_PLANNING_PLAN step 6.1): a forced re-plan, a proposal
+        // put, used or withdrawn, said as its node said it.
+        if let Some(h) = t.history.iter().rev().find(|h| h.kind() == TaskLogKind::Route) {
+            let when = h.time.as_ref().map(|x| ago(now, x.physical_ms as i64)).unwrap_or_default();
+            state.push(format!("its node on its route {when}: {}", h.detail));
+        }
         // An order for later: when it starts and ends, as exact UTC times the model can give back.
         if t.status() == TaskStatus::Scheduled
             && let Some(s) = t.start_time.as_ref().map(ms)
@@ -721,5 +727,57 @@ mod tests {
             ..Default::default()
         };
         assert!(!ops.is_own(&golf));
+    }
+}
+
+/// Coordinates written as a place, as a person or a model writes them: "31.72, -7.25", "31.72 -7.25",
+/// "31.72 N 7.25 W", "lat 31.72 lon -7.25". Two numbers, latitude first; S and W make them negative.
+pub fn coords(text: &str) -> Option<(f64, f64)> {
+    let up = text.to_uppercase();
+    let mut found: Vec<f64> = Vec::new();
+    let chars: Vec<char> = up.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let starts = c.is_ascii_digit() || ((c == '-' || c == '+' || c == '.') && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit() || *d == '.'));
+        if !starts {
+            let word: String = chars[i..].iter().take_while(|c| c.is_ascii_alphabetic()).collect();
+            match word.as_str() {
+                "" => i += 1,
+                "N" | "E" => i += 1,
+                "S" | "W" => {
+                    if let Some(x) = found.last_mut() {
+                        *x = -x.abs();
+                    }
+                    i += 1;
+                }
+                "LAT" | "LON" | "LNG" | "LATITUDE" | "LONGITUDE" => i += word.len(),
+                // Any other word: a name, not coordinates.
+                _ => return None,
+            }
+            continue;
+        }
+        let num: String = chars[i..].iter().enumerate().take_while(|(k, d)| d.is_ascii_digit() || **d == '.' || (*k == 0 && matches!(**d, '-' | '+'))).map(|(_, d)| *d).collect();
+        i += num.chars().count();
+        found.push(num.parse().ok()?);
+    }
+    match found[..] {
+        [lat, lon] if lat.abs() <= 90.0 && lon.abs() <= 180.0 => Some((lat, lon)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod coords_tests {
+    use super::coords;
+
+    #[test]
+    fn coordinates_read_however_they_are_written() {
+        for s in ["31.72,-7.25", "31.72, -7.25", "31.72 -7.25", "31.72 N 7.25 W", "31.72N, 7.25W", "lat 31.72 lon -7.25", "(31.72, -7.25)"] {
+            assert_eq!(coords(s), Some((31.72, -7.25)), "{s}");
+        }
+        for s in ["ALPHA-1", "TRK-003", "QUAL-AO", "R-12", "31.72", "95, 10", "1, 2, 3"] {
+            assert_eq!(coords(s), None, "{s}");
+        }
     }
 }

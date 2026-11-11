@@ -22,6 +22,19 @@ use crate::picture::Picture;
 
 /// How long a request waits for the node's answer.
 const ANSWER_WITHIN: Duration = Duration::from_secs(15);
+/// How long one that plans a route waits: an order (planned on its asset's node, waiting up to 30 s on the mesh and
+/// its own budget), a route asked for, a sweep (up to 30 s a point, on the cores) or a reach. The node answers
+/// meanwhile from beside the connection, so nothing else waits on it.
+const PLANNED_WITHIN: Duration = Duration::from_secs(240);
+
+fn within(body: &Body) -> Duration {
+    use c2_node::pb::query::Body as Q;
+    match body {
+        Body::CreateTask(_) => PLANNED_WITHIN,
+        Body::Query(q) if matches!(q.body, Some(Q::PlanRoute(_) | Q::PlanSweep(_) | Q::Reach(_))) => PLANNED_WITHIN,
+        _ => ANSWER_WITHIN,
+    }
+}
 
 type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<Down>>>>;
 
@@ -141,6 +154,7 @@ impl Link {
         let id = format!("a{}", self.next.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().expect("pending").insert(id.clone(), tx);
+        let wait = within(&body);
         let m = ClientMessage {
             request_id: id.clone(),
             body: Some(body),
@@ -149,7 +163,7 @@ impl Link {
         if self.out.send(m).is_err() {
             return Err("not connected to the node".into());
         }
-        let answer = tokio::time::timeout(ANSWER_WITHIN, rx).await;
+        let answer = tokio::time::timeout(wait, rx).await;
         self.pending.lock().expect("pending").remove(&id);
         match answer {
             Ok(Ok(Down::Rejected(r))) => Err(r.reason),

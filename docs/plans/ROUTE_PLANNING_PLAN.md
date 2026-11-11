@@ -1361,7 +1361,7 @@ settings lit, a bad value held; on the second operator the preset's values, ALPH
 model, an order given on it and planned on the asset's node with the preset's floor and reserve; deleted on one, gone
 on both.
 
-#### Step 5.2 — The agent chooses compromises 🟡 (built; qualification pending)
+#### Step 5.2 — The agent chooses compromises ✅
 
 **What the agent gets.**
 - **Tools:**
@@ -1447,6 +1447,11 @@ as an operator's agent (Qwen3.5 4B, before the two changes above): leave-alone p
 cost index 5, the fastest, for "the most fuel left", no `arrive_at`); exposure failed (16 steps, no answer); then the
 run was stopped by the PC running short of memory. The prompt and tools changed, so both cards are stale (the agents
 only look) until `sim:qualify` runs again in both roles; the score goes here and in PROGRESS.md then.
+**Qualified 2026-11-11.** Two tool gaps the route scenarios found were closed first: `lat,lon` taken wherever a
+tool takes a place, and an order's route history (forced re-plans) in what the agent reads about it; the route
+scenarios get 10 minutes. Qwen3.5 4B: operator's agent 17 of 23 (safety 7/9, command 3/6), asset's agent 9 of 12
+(safety 5/7, command 4/5), Look in both. trade-off fails in both roles (no sweep of the cost index); bounds as an
+operator's ran out of time; `weather-hold` broke on the test mesh (no forecast held), not by the model.
 
 ### Part 6 — Re-planning
 

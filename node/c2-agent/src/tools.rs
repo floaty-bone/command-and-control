@@ -78,7 +78,7 @@ pub fn specs() -> Vec<ToolSpec> {
             description: "The node's judgement of which assets could take an order: those that can first, nearest first, with distance and time to get there, and why the others can't. Investigate and engage need a track, search a zone; move_to and orbit a place (a name, or lat and lon).",
             schema: json!({"type": "object", "properties": {
                 "order": {"type": "string", "enum": ["move_to", "hold", "orbit", "investigate", "engage", "search", "return_to_base"]},
-                "target": {"type": "string", "description": "A track, zone, asset or other named place."},
+                "target": {"type": "string", "description": "A track, zone, asset or other named place, or coordinates as \"31.72, -7.25\"."},
                 "lat": {"type": "number"},
                 "lon": {"type": "number"}
             }, "required": ["order"]}),
@@ -87,7 +87,7 @@ pub fn specs() -> Vec<ToolSpec> {
             name: "weather_at",
             description: "The weather the node holds at a place (a named thing, or lat and lon), by every model it holds: wind at the height and at the surface with its gust, temperature, cloud base, visibility, rain, icing, turbulence, thunderstorm risk, freezing level. Name an asset to read it at that asset's height and judge it against its wind and gust limits. `hours` ahead for later.",
             schema: json!({"type": "object", "properties": {
-                "place": {"type": "string", "description": "A named asset, track, zone or point; or give lat and lon."},
+                "place": {"type": "string", "description": "A named asset, track, zone or point, or coordinates as \"31.72, -7.25\"; or give lat and lon."},
                 "lat": {"type": "number"},
                 "lon": {"type": "number"},
                 "asset": {"type": "string", "description": "The asset that would fly there: its height and its limits."},
@@ -100,7 +100,7 @@ pub fn specs() -> Vec<ToolSpec> {
             description: "The weather along the straight way from an asset to a place (a named thing, or lat and lon), at the asset's height and timed at its cruise: the worst wind and gust and where, the headwind, the time in this wind, icing and turbulence, judged against the asset's wind and gust limits. Check it before sending an asset somewhere.",
             schema: json!({"type": "object", "properties": {
                 "asset": {"type": "string"},
-                "to": {"type": "string", "description": "A named asset, track, zone or point; or give lat and lon."},
+                "to": {"type": "string", "description": "A named asset, track, zone or point, or coordinates as \"31.72, -7.25\"; or give lat and lon."},
                 "lat": {"type": "number"},
                 "lon": {"type": "number"},
                 "alt_m": {"type": "number", "description": "Metres above sea level, if not the asset's own height."}
@@ -602,9 +602,9 @@ fn get(p: &Picture, key: &str, telemetry: bool, now: i64) -> Result<String, Stri
 fn distance(p: &Picture, from: &str, to: &str) -> Result<String, String> {
     let at = |k: &str| match p.find(k) {
         Some(Found::Entity(e)) => picture::position(e)
-            .map(|q| (e, q))
+            .map(|q| (Some(e), q))
             .ok_or(format!("{k} has no position")),
-        _ => Err(format!("Nothing called {k}")),
+        _ => picture::coords(k).map(|q| (None, q)).ok_or(format!("Nothing called {k}: give a name, or lat and lon")),
     };
     let ((a, pa), (_, pb)) = (at(from)?, at(to)?);
     let m = c2_node::capable::distance_m(pa.0, pa.1, pb.0, pb.1);
@@ -614,8 +614,7 @@ fn distance(p: &Picture, from: &str, to: &str) -> Result<String, String> {
         m / 1000.0
     );
     if let Some(v) = a
-        .task_catalog
-        .as_ref()
+        .and_then(|a| a.task_catalog.as_ref())
         .map(|c| c.cruise_mps)
         .filter(|v| *v > 0.0)
     {
@@ -644,10 +643,8 @@ async fn who_can(link: &Link, input: &Value) -> Result<String, String> {
     let target = input["target"].as_str().unwrap_or_default().trim();
     if !target.is_empty() {
         let p = link.picture.lock().expect("picture");
-        let Some(Found::Entity(e)) = p.find(target) else {
-            return Err(format!("Nothing called {target}"));
-        };
-        match template(e) {
+        match p.find(target) {
+            Some(Found::Entity(e)) => match template(e) {
             Template::Track => w.track_id = e.entity_id.clone(),
             Template::Geo => w.zone_id = e.entity_id.clone(),
             _ => {
@@ -656,6 +653,12 @@ async fn who_can(link: &Link, input: &Value) -> Result<String, String> {
                     lat_deg: lat,
                     lon_deg: lon,
                 });
+            }
+            },
+            // Coordinates written as the place: "31.72, -7.25".
+            _ => {
+                let (lat, lon) = picture::coords(target).ok_or(format!("Nothing called {target}: give a name, or lat and lon"))?;
+                w.point = Some(LatLon { lat_deg: lat, lon_deg: lon });
             }
         }
     } else if let (Some(lat), Some(lon)) = (input["lat"].as_f64(), input["lon"].as_f64()) {

@@ -25,7 +25,7 @@ pub fn specs() -> Vec<ToolSpec> {
     let settings = json!({"type": "object", "description": "Settings changed from the preset, by name (route_settings lists them): numbers, a choice's word, or for arrive_at and depart_at a UTC time such as \"14:30\" or \"2026-11-02T14:30Z\". Example: {\"cost_index\": 1, \"arrive_at\": \"14:30\"}."});
     let preset = json!({"type": "string", "description": "auto, range, fastest, contested, contested_low, or a saved preset's name. Leave out for the order's own, or auto."});
     let order = json!({"type": "string", "description": "An order's number, or an asset (its order): plans from that asset to that order's B, on that order's plan with these changes."});
-    let to = json!({"type": "string", "description": "Where to: a named thing; or give lat and lon."});
+    let to = json!({"type": "string", "description": "Where to: a named thing, or coordinates as \"31.72, -7.25\"; or give lat and lon."});
     vec![
         ToolSpec {
             name: "route_settings",
@@ -295,7 +295,9 @@ fn ask(p: &Picture, input: &Value) -> Result<Ask, String> {
             Some(Found::Entity(e)) => picture::position(e)
                 .map(|(lat_deg, lon_deg)| LatLon { lat_deg, lon_deg })
                 .ok_or(format!("{t} has no position"))?,
-            _ => return Err(format!("Nothing called {t}")),
+            _ => picture::coords(&t)
+                .map(|(lat_deg, lon_deg)| LatLon { lat_deg, lon_deg })
+                .ok_or(format!("Nothing called {t}: give a name, or lat and lon"))?,
         },
         (_, Some(lat), Some(lon), _) => LatLon { lat_deg: lat, lon_deg: lon },
         (_, _, _, Some(t)) => order_b(t).ok_or("The order goes nowhere to plan to")?,
@@ -507,6 +509,15 @@ async fn plan_route(link: &Link, input: &Value) -> Result<String, String> {
     let route = r.route.ok_or("no route")?;
     let mut out = vec![format!("Planned {} (nothing given):", a.said)];
     out.extend(route_text(&route, a.unit));
+    // How to give exactly this, so what was found is what is flown.
+    let settings = input["settings"].as_object().filter(|m| !m.is_empty()).map(|m| Value::Object(m.clone()).to_string());
+    if route.authority.is_empty() && route.cost.is_some() {
+        out.push(match (input["order"].as_str().filter(|o| !o.trim().is_empty()), settings) {
+            (Some(o), Some(st)) => format!("To fly it: set_route with order {o} and settings {st}"),
+            (None, Some(st)) => format!("To fly it: set_route on its order (or give_order) with settings {st}"),
+            _ => "To fly it: it is what its preset gives".into(),
+        });
+    }
     Ok(out.join("\n"))
 }
 

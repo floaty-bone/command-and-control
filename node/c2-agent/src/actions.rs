@@ -60,7 +60,7 @@ pub fn specs() -> Vec<ToolSpec> {
             schema: json!({"type": "object", "properties": {
                 "to": s("The asset or team."),
                 "order": {"type": "string", "enum": ["move_to", "hold", "orbit", "investigate", "search", "return_to_base"]},
-                "target": s("A track, zone, asset or other named place."),
+                "target": s("A track, zone, asset or other named place, or coordinates as \"31.72, -7.25\"."),
                 "lat": {"type": "number"}, "lon": {"type": "number"},
                 "radius_m": {"type": "number", "description": "For an orbit; its own default if left out."},
                 "start_in_minutes": {"type": "number"},
@@ -68,7 +68,7 @@ pub fn specs() -> Vec<ToolSpec> {
                 "for_minutes": {"type": "number", "description": "When it ends if it hasn't by itself, counted from its start."},
                 "end_at": s("An exact end in UTC, as 2026-11-02T08:00Z, instead of for_minutes."),
                 "preset": s("For an aircraft's move: the route preset (auto, range, fastest, contested, contested_low); auto if left out."),
-                "settings": {"type": "object", "description": "Route settings changed from the preset, by name, as plan_route takes them. The node refuses one past your authority."}
+                "settings": {"type": "object", "description": "Route settings changed from the preset, by name, as plan_route takes them: a height limit is floor (lowest, m above the ground) or ceiling (highest, m above sea level), a time arrive_at. The node refuses one past your authority."}
             }, "required": ["to", "order"]}),
         },
         ToolSpec {
@@ -1071,7 +1071,10 @@ fn place(p: &Picture, key: &str, input: &Value) -> Result<LatLon, String> {
             Some(Found::Entity(e)) => position(e)
                 .map(|(lat_deg, lon_deg)| LatLon { lat_deg, lon_deg })
                 .ok_or(format!("{key} has no position")),
-            _ => Err(format!("Nothing called {key}")),
+            // Coordinates written as the place: "31.72, -7.25".
+            _ => crate::picture::coords(key)
+                .map(|(lat_deg, lon_deg)| LatLon { lat_deg, lon_deg })
+                .ok_or(format!("Nothing called {key}: give a name, or lat and lon")),
         };
     }
     match (input["lat"].as_f64(), input["lon"].as_f64()) {
