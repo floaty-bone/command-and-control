@@ -9,6 +9,7 @@ import { TaskLogKind, TaskStatus, type Task } from '../src/gen/c2/v1alpha/task_p
 import { NodeClient } from '../src/lib/nodeClient'
 import { teamToEntity, zoneToEntity } from '../src/proto/convert'
 import { AGENT_BIN, idOf, sleep, startMesh, until, type MeshNode } from './testMesh'
+import { qualifyRoute, ROUTE_SCENARIOS } from './qualifyRoute'
 
 /**
  * Qualifies a model as an asset's agent (NODE_AGENT_PLAN step 6): `npm run sim:qualify -- --role asset --model
@@ -263,6 +264,10 @@ export async function qualifyAsset(model: string, runs: number, only: string[] |
       }
     }
     await tidy()
+    // The route scenarios (ROUTE_PLANNING_PLAN step 5.2), with ALPHA-1's node's agent, on a mesh of their own.
+    if (!only || only.some((id) => ROUTE_SCENARIOS.includes(id))) {
+      results.push(...((await qualifyRoute('asset', model, runs, only)) as never[]))
+    }
 
     const passed = (g?: Group) => results.filter((r) => (!g || r.s.group === g) && r.runs.every((x) => x.pass)).length
     const of = (g: Group) => results.filter((r) => r.s.group === g).length

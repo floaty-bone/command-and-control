@@ -117,6 +117,9 @@ message Route {
   // The ways out from B, planned with the same settings after the route (step 4.3c): Back (home) and Lost link (the
   // best divert by merit, left out when that is home). For the flight controller, and for the operator before launch.
   repeated StoredRoute stored = 11;
+  // Planned for an agent (ROUTE_PLANNING_PLAN step 5.2): why only a person may give it, a setting past the agent's
+  // authority named ("exposure_mode is a person's to set"); empty when the agent may. Never set on an order's route.
+  string authority = 12;
 }
 
 // A route stored on an order, from its B: where to if sent home, or if the link is lost.
@@ -179,6 +182,8 @@ message RouteOption {
   repeated RoutePoint points = 5;
   // Why it has no points: the direct line closed ("enters R-12"), listed all the same.
   string note = 6;
+  // Planned for an agent: why only a person may give it; empty when the agent may (as Route.authority).
+  string authority = 7;
 }
 
 // One entry in an order's history.

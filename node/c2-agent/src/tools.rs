@@ -117,6 +117,9 @@ pub fn specs() -> Vec<ToolSpec> {
             schema: json!({"type": "object", "properties": {"name": {"type": "string"}, "minutes": {"type": "number"}}, "required": ["name"]}),
         },
     ]
+    .into_iter()
+    .chain(crate::route::specs())
+    .collect()
 }
 
 /// Runs one tool. `Err` is said back to the model as a failed call, never thrown.
@@ -124,6 +127,7 @@ pub async fn run(link: &Link, name: &str, input: &Value) -> Result<String, Strin
     let text = |k: &str| input[k].as_str().unwrap_or_default().trim().to_string();
     let flag = |k: &str| input[k].as_bool().unwrap_or(false);
     match name {
+        n if crate::route::NAMES.contains(&n) => crate::route::run(link, n, input).await,
         "who_can" => who_can(link, input).await,
         "weather_at" => crate::weather::weather_at(link, input).await,
         "weather_along" => crate::weather::weather_along(link, input).await,
@@ -225,6 +229,7 @@ pub fn step_text(name: &str, input: &Value) -> String {
         f => format!("Listed {what} matching \"{f}\""),
     };
     match name {
+        n if crate::route::NAMES.contains(&n) => crate::route::step_text(n, input),
         "briefing" => "Read the briefing".into(),
         "list_assets" => filtered("assets"),
         "list_tracks" => filtered("tracks"),

@@ -26,6 +26,7 @@ pub struct Action {
 
 const ACTIONS: &[&str] = &[
     "give_order",
+    "set_route",
     "give_job",
     "stop_order",
     "reschedule_order",
@@ -65,8 +66,20 @@ pub fn specs() -> Vec<ToolSpec> {
                 "start_in_minutes": {"type": "number"},
                 "start_at": s("An exact start in UTC, as 2026-11-02T06:00Z, instead of start_in_minutes. At most 7 days ahead."),
                 "for_minutes": {"type": "number", "description": "When it ends if it hasn't by itself, counted from its start."},
-                "end_at": s("An exact end in UTC, as 2026-11-02T08:00Z, instead of for_minutes.")
+                "end_at": s("An exact end in UTC, as 2026-11-02T08:00Z, instead of for_minutes."),
+                "preset": s("For an aircraft's move: the route preset (auto, range, fastest, contested, contested_low); auto if left out."),
+                "settings": {"type": "object", "description": "Route settings changed from the preset, by name, as plan_route takes them. The node refuses one past your authority."}
             }, "required": ["to", "order"]}),
+        },
+        ToolSpec {
+            name: "set_route",
+            description: "Give an order again with another route: one of its options by label (from route_check), or settings found with plan_route or plan_sweep (such as {\"arrive_at\": \"14:30\"} or {\"cost_index\": 1}). To be at B by a time with the most fuel left, set arrive_at to that time: its node flies the lowest cost index that is on time. The node plans it from where the asset is and holds you to your authority: a limit only tighter, exposure_mode, exposure_allowance_s and adopt.* never (only a person sets those: ask). Not for a route the node proposed (a person's Use).",
+            schema: json!({"type": "object", "properties": {
+                "order": s("The order's number, or the asset whose order it is."),
+                "option": s("One of the route's options by its label, such as \"ci 2\"."),
+                "preset": s("Another preset; the order's own if left out."),
+                "settings": {"type": "object", "description": "Settings changed, by name, over the order's own."}
+            }, "required": ["order"]}),
         },
         ToolSpec {
             name: "give_job",
@@ -203,6 +216,7 @@ pub fn prepare(p: &Picture, tool: &str, input: &Value) -> Result<Action, String>
     match tool {
         "give_order" => give_order(p, input),
         "give_job" => give_job(p, input),
+        "set_route" => set_route(p, input),
         "stop_order" => stop_order(p, &text("of")),
         "reschedule_order" => reschedule_order(p, input),
         "create_zone" => {
@@ -781,12 +795,20 @@ fn give_order(p: &Picture, input: &Value) -> Result<Action, String> {
         other => return Err(format!("No order called {other}")),
     };
     let (start, end) = times(input, now_ms())?;
-    let when = when_text(start, end, now_ms());
+    let mut when = when_text(start, end, now_ms());
+    // The route's preset and settings, when given (ROUTE_PLANNING_PLAN step 5.2).
+    let plan = (input["preset"].as_str().is_some_and(|x| !x.trim().is_empty()) || input["settings"].is_object())
+        .then(|| crate::route::plan_from(input, None, now_ms()))
+        .transpose()?;
+    if let Some(plan) = &plan {
+        when.push_str(&format!(" · route {}", crate::route::plan_text(plan)));
+    }
     let order = CreateTask {
         assignee_id: who.entity_id.clone(),
         spec: Some(TaskSpec { spec: Some(spec) }),
         start_time: start.map(c2_node::tasks::timestamp),
         complete_before: end.map(c2_node::tasks::timestamp),
+        plan,
         ..Default::default()
     };
     let whose = if template(who) == Template::Team {
@@ -796,6 +818,52 @@ fn give_order(p: &Picture, input: &Value) -> Result<Action, String> {
     };
     Ok(Action {
         summary: format!("{whose}: {what}{when}"),
+        requests: vec![Body::CreateTask(order)],
+    })
+}
+
+/// An order given again with another route (ROUTE_PLANNING_PLAN step 5.2): the same order, from where its asset is now,
+/// on its own plan with an option's settings or the ones given. The node judges it against the agent's authority.
+fn set_route(p: &Picture, input: &Value) -> Result<Action, String> {
+    let key = input["order"].as_str().unwrap_or_default().trim();
+    let t = crate::route::order(p, key)?;
+    let mut plan = crate::route::plan_from(input, t.plan.as_ref(), now_ms())?;
+    if let Some(label) = input["option"].as_str().map(str::trim).filter(|l| !l.is_empty()) {
+        let route = t.route.as_ref().ok_or("The order has no route with options")?;
+        let o = route
+            .options
+            .iter()
+            .find(|o| o.label.eq_ignore_ascii_case(label))
+            .ok_or_else(|| {
+                let labels: Vec<&str> = route.options.iter().map(|o| o.label.as_str()).collect();
+                format!("No option {label}: it has {}", labels.join(", "))
+            })?;
+        if o.points.is_empty() {
+            return Err(format!("{} has no route: {}", o.label, o.note));
+        }
+        plan.settings.extend(o.settings.iter().map(|(k, v)| (k.clone(), *v)));
+    }
+    if Some(&plan) == t.plan.as_ref() {
+        return Err("That is the route it has: say an option or the settings to change".into());
+    }
+    // An order already under way goes on from where the asset is: a move to the same B.
+    let moving = matches!(t.spec.as_ref().and_then(|s| s.spec.as_ref()), Some(task_spec::Spec::MoveTo(_)) | None);
+    let spec = match crate::route::order_b(t) {
+        Some(b) if moving => Some(TaskSpec { spec: Some(task_spec::Spec::MoveTo(c2_node::pb::MoveTo { point: Some(b) })) }),
+        _ => t.spec.clone(),
+    };
+    let order = CreateTask {
+        assignee_id: t.assignee_id.clone(),
+        spec,
+        start_time: t.start_time.clone().filter(|s| c2_node::tasks::ms(s) > now_ms()),
+        complete_before: t.complete_before.clone(),
+        plan: Some(plan.clone()),
+        parent_task_id: t.parent_task_id.clone(),
+        ..Default::default()
+    };
+    let number = if t.name.is_empty() { t.task_id.clone() } else { t.name.clone() };
+    Ok(Action {
+        summary: format!("{}: {number} again, route {}", p.name_of(&t.assignee_id), crate::route::plan_text(&plan)),
         requests: vec![Body::CreateTask(order)],
     })
 }

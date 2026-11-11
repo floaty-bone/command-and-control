@@ -12,6 +12,7 @@ mod link;
 mod model;
 mod picture;
 mod prompt;
+mod route;
 mod still;
 mod tools;
 mod wait;

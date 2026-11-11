@@ -390,6 +390,14 @@ export declare type Route = Message<"c2.v1alpha.Route"> & {
    * @generated from field: repeated c2.v1alpha.StoredRoute stored = 11;
    */
   stored: StoredRoute[];
+
+  /**
+   * Planned for an agent (ROUTE_PLANNING_PLAN step 5.2): why only a person may give it, a setting past the agent's
+   * authority named ("exposure_mode is a person's to set"); empty when the agent may. Never set on an order's route.
+   *
+   * @generated from field: string authority = 12;
+   */
+  authority: string;
 };
 
 /**
@@ -635,6 +643,13 @@ export declare type RouteOption = Message<"c2.v1alpha.RouteOption"> & {
    * @generated from field: string note = 6;
    */
   note: string;
+
+  /**
+   * Planned for an agent: why only a person may give it; empty when the agent may (as Route.authority).
+   *
+   * @generated from field: string authority = 7;
+   */
+  authority: string;
 };
 
 /**

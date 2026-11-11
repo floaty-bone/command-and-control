@@ -999,3 +999,94 @@ async fn an_order_carries_its_plan_and_route_and_names_only_what_exists() {
         .await;
     assert_eq!(bad.unwrap_err(), "Unknown setting: flor");
 }
+
+/// ROUTE_PLANNING_PLAN step 5.2: the agent plans and sweeps without giving anything, each route judged against its
+/// authority; an order it gives again on a person's plan answers to what that person set.
+#[tokio::test]
+async fn an_agents_plans_are_judged_and_a_persons_order_is_its_base() {
+    use c2_node::pb::{LatLon, MoveTo, PlanRequest, PlanRoute, PlanSweep, Position, SweepAxis, TaskCatalog, query::Body as Q};
+    let addr = start().await;
+    let mut sim = Client::connect(addr, ClientRole::Workload, "sim").await;
+    sim.subscribe(Subscribe { tasks: true, ..all() }).await;
+    let mut op = Client::connect(addr, ClientRole::Operator, "browser").await;
+    let mut agent = Client::connect(addr, ClientRole::Agent, "agent").await;
+    agent.acting_for = "test/browser".into();
+
+    let mut a1 = entity("a1", Template::Asset, "ALPHA-1");
+    a1.ontology.as_mut().unwrap().specific_type = "delta-vtol".into();
+    a1.location = Some(Location {
+        position: Some(Position { lat_deg: 31.72, lon_deg: -7.85, alt_hae_m: c2_node::heights::hae(31.72, -7.85, 1000.0) }),
+        ..Default::default()
+    });
+    a1.task_catalog = Some(TaskCatalog { task_types: vec![c2_node::pb::TaskType::MoveTo as i32], cruise_mps: 56.0, ..Default::default() });
+    sim.request(publish(a1)).await.unwrap();
+
+    let to = LatLon { lat_deg: 31.72, lon_deg: -7.6 };
+    let plan = |settings: &[(&str, f64)]| PlanRequest {
+        preset: "range".into(),
+        settings: settings.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        ..Default::default()
+    };
+    let route = |p: PlanRequest| Q::PlanRoute(PlanRoute { asset_id: "a1".into(), to: Some(to.clone()), plan: Some(p), task_id: String::new() });
+
+    // Within its authority: planned, nothing said against it. A floor below Range's: planned all the same (a query
+    // changes nothing), and marked as a person's to give. An operator's plan is never judged.
+    let r = query(&mut agent, route(plan(&[("cost_index", 1.0)]))).await.unwrap().route.unwrap();
+    assert!(r.cost.is_some() && r.points.len() > 1, "{r:?}");
+    assert_eq!(r.authority, "");
+    let low = query(&mut agent, route(plan(&[("floor", 100.0)]))).await.unwrap().route.unwrap();
+    assert_eq!(low.authority, "floor: 100 m AGL loosens the order's 300 m AGL; an agent may only tighten it");
+    assert_eq!(query(&mut op, route(plan(&[("floor", 100.0)]))).await.unwrap().route.unwrap().authority, "");
+
+    // A sweep over the floor: each route marked by its own value.
+    let s = query(
+        &mut agent,
+        Q::PlanSweep(PlanSweep {
+            asset_id: "a1".into(),
+            to: Some(to.clone()),
+            plan: Some(plan(&[])),
+            axes: vec![SweepAxis { setting: "floor".into(), from: 100.0, to: 500.0, steps: 3 }],
+            task_id: String::new(),
+        }),
+    )
+    .await
+    .unwrap()
+    .sweep
+    .unwrap();
+    let all: Vec<_> = s.routes.iter().chain(&s.dominated).collect();
+    assert_eq!(all.len(), 3, "{s:?}");
+    for o in all {
+        assert_eq!(o.authority.is_empty(), o.settings["floor"] >= 300.0, "{} {}", o.label, o.authority);
+    }
+
+    // A person's order with a floor of 150: the agent may give it again on that plan, but not lower.
+    let order = |p: PlanRequest| {
+        Body::CreateTask(CreateTask {
+            assignee_id: "a1".into(),
+            spec: Some(TaskSpec { spec: Some(task_spec::Spec::MoveTo(MoveTo { point: Some(to.clone()) })) }),
+            plan: Some(p),
+            ..Default::default()
+        })
+    };
+    op.request(order(plan(&[("floor", 150.0)]))).await.unwrap();
+    let mut live = false;
+    for _ in 0..50 {
+        if let Some(Down::TaskEvent(t)) = sim.recv_within(2000).await
+            && t.task.as_ref().is_some_and(|t| t.route.is_some())
+        {
+            live = true;
+            break;
+        }
+    }
+    assert!(live, "the person's order planned");
+    agent.request(order(plan(&[("floor", 150.0), ("cost_index", 2.0)]))).await.unwrap();
+    // Now its own order stands in the person's place: its base is Range as it stands again.
+    assert_eq!(
+        agent.request(order(plan(&[("floor", 150.0), ("cost_index", 1.0)]))).await.unwrap_err(),
+        "floor: 150 m AGL loosens the order's 300 m AGL; an agent may only tighten it"
+    );
+    // exposure_mode stays a person's.
+    let mut p = plan(&[]);
+    p.choices.insert("exposure_mode".into(), "minimise".into());
+    assert_eq!(agent.request(order(p)).await.unwrap_err(), "exposure_mode is a person's to set: exposure_mode stays avoid");
+}

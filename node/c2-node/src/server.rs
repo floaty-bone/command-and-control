@@ -519,9 +519,15 @@ async fn connection(mut socket: WebSocket, node: Arc<Node>) {
                     // must keep coming meanwhile, or the client takes the node for gone and the answer is lost.
                     Body::Query(q) => {
                         let (node, answers) = (node.clone(), answers_tx.clone());
+                        let agent = role == ClientRole::Agent;
                         tokio::spawn(async move {
+                            let asked = agent.then(|| q.clone());
                             let body = match node.query(q).await {
                                 Ok(mut reply) => {
+                                    // An agent's plan is judged against its authority, route by route (step 5.2).
+                                    if let Some(q) = &asked {
+                                        node.judge_for_agent(q, &mut reply).await;
+                                    }
                                     reply.request_id = msg.request_id;
                                     server_message::Body::QueryReply(reply)
                                 }

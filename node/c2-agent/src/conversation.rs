@@ -820,7 +820,7 @@ impl Agent {
         // Orders, stopping them and moving them are reversible; everything else is always put to the operator.
         let reversible = matches!(
             tool,
-            "give_order" | "stop_order" | "reschedule_order" | "give_job"
+            "give_order" | "stop_order" | "reschedule_order" | "give_job" | "set_route"
         );
         let planned = job.plan.as_ref().is_some_and(|p| p.approved);
         let mode = AgentMode::try_from(self.mode_of(job)).unwrap_or(AgentMode::Plan);
@@ -1545,7 +1545,7 @@ pub fn tools_for(role: &str) -> Vec<ToolSpec> {
             .chain(
                 actions::specs()
                     .into_iter()
-                    .filter(|t| matches!(t.name, "give_order" | "stop_order")),
+                    .filter(|t| matches!(t.name, "give_order" | "stop_order" | "set_route")),
             )
             .chain([wait::spec(), ask_spec(), still::spec()])
             .collect(),

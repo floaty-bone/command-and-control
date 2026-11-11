@@ -616,6 +616,9 @@ impl Node {
             Some(Body::PlanSweep(q)) => {
                 return Ok(QueryReply { sweep: Some(crate::plans::sweep(self, q).await?), ..Default::default() });
             }
+            Some(Body::PlanRoute(q)) => {
+                return Ok(QueryReply { route: Some(crate::plans::plan_route(self, q).await?), ..Default::default() });
+            }
             None => return Err("empty query".into()),
         };
         let st = self.state.lock().await;
@@ -935,6 +938,40 @@ impl Node {
         Ok(id)
     }
 
+    /// An agent's plan or sweep, judged route by route (ROUTE_PLANNING_PLAN step 5.2): each route's `authority` says
+    /// why only a person may give it, against the plan and bounds an order of the agent's would answer to. A query
+    /// changes nothing, so it is answered all the same: the agent can say what a person's setting would buy.
+    pub async fn judge_for_agent(&self, q: &Query, reply: &mut QueryReply) {
+        use crate::pb::query::Body;
+        let (plan, task_id) = match &q.body {
+            Some(Body::PlanRoute(p)) => (route::normalise(p.plan.clone()), p.task_id.clone()),
+            Some(Body::PlanSweep(p)) => (route::normalise(p.plan.clone()), p.task_id.clone()),
+            _ => return,
+        };
+        let st = self.state.lock().await;
+        let (job, replaces) = match st.tasks.get(&task_id) {
+            Some(t) if crate::jobs::of(t).is_some() => (task_id.clone(), None),
+            Some(t) => (t.parent_task_id.clone(), Some(t)),
+            None => (String::new(), None),
+        };
+        let verdict = |settings: &HashMap<String, f64>| {
+            let mut p = plan.clone();
+            p.settings.extend(settings.iter().map(|(k, v)| (k.clone(), *v)));
+            agent_plan_may(&st, &job, replaces, &p).err().unwrap_or_default()
+        };
+        if let Some(r) = reply.route.as_mut() {
+            r.authority = verdict(&HashMap::new());
+            for o in &mut r.options {
+                o.authority = verdict(&o.settings);
+            }
+        }
+        if let Some(s) = reply.sweep.as_mut() {
+            for o in s.routes.iter_mut().chain(s.dominated.iter_mut()) {
+                o.authority = verdict(&o.settings);
+            }
+        }
+    }
+
     /// A change the node's agent makes for an operator, once they approved it (AGENT_PLAN step 3).
     /// Only for a named operator, only what an agent may do, and never an Engage: those limits are
     /// the node's, whatever the agent asks. It is made as the operator's own request would be, under
@@ -972,13 +1009,9 @@ impl Node {
                 if let Some(why) = route::invalid(&proposed, &st.presets) {
                     return Err(why);
                 }
-                let job = st
-                    .tasks
-                    .get(&c.parent_task_id)
-                    .filter(|t| crate::jobs::of(t).is_some())
-                    .and_then(|t| t.plan.clone());
-                let range = c2_route::settings::preset_index("range").expect("range");
-                route::agent_may(job.as_ref(), &proposed, &st.presets, range)?;
+                // A new order now replaces the asset's live one; one for later replaces nothing yet.
+                let replaces = c.start_time.is_none().then(|| st.tasks.live_for(&c.assignee_id)).flatten();
+                agent_plan_may(&st, &c.parent_task_id, replaces, &proposed)?;
             }
             Request::PublishEntity(p) => {
                 let template = p
@@ -4047,4 +4080,32 @@ const EMERGENCY_ALERT: &str = "emg-";
 
 fn stranded_id(rule_id: &str, track_id: &str) -> String {
     format!("rule:{rule_id}:{track_id}")
+}
+
+/// Whether the node's agent may fly a plan (ROUTE_PLANNING_PLAN steps 1.2 and 5.2): judged against its job's plan and
+/// bounds; with no job, against the preset it picked as it stands, or the plan of a person's order it replaces (what
+/// a person set there stands for the agent too).
+pub(crate) fn agent_plan_may(
+    st: &State,
+    job_id: &str,
+    replaces: Option<&crate::pb::Task>,
+    proposed: &crate::pb::PlanRequest,
+) -> Result<(), String> {
+    let range = c2_route::settings::preset_index("range").expect("range");
+    let job = st
+        .tasks
+        .get(job_id)
+        .filter(|t| crate::jobs::of(t).is_some())
+        .and_then(|t| t.plan.clone());
+    let first = route::agent_may(job.as_ref(), proposed, &st.presets, range);
+    if first.is_ok() || job.is_some() {
+        return first;
+    }
+    let person = replaces
+        .filter(|t| t.history.first().is_some_and(|h| !h.by.contains(" for ")))
+        .map(|t| route::normalise(t.plan.clone()));
+    match person {
+        Some(p) if route::agent_may(Some(&p), proposed, &st.presets, range).is_ok() => Ok(()),
+        _ => first,
+    }
 }
