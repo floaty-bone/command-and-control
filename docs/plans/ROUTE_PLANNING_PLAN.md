@@ -1519,7 +1519,7 @@ home frame, thinned without lowering a floor, fences with levels and windows, hu
 fuel), every frame round-tripped; and end to end against a stand-in flight controller, sent, sent again until held,
 quiet while held, sent again when the route changes. A typical upload is about 400 bytes.
 
-#### Step 7.2 — Monitors and recoveries on the STM32H743
+#### Step 7.2 — Monitors and recoveries on the STM32H743 ✅
 
 **What the operator sees.**
 - **The firmware line:** `Guarding: route, fences, terrain, fuel to site`.
@@ -1540,6 +1540,67 @@ then does what the lost-link route says. The existing contingencies (phase 7) st
 - **Firmware tests:** each monitor's trip and non-trip.
 - **`sim:contingency`:** a new drill, a route past a fence edge with the companion killed.
 - **QEMU:** the worst-case time of the monitors on the H743 build.
+
+*7.2 designed in full (2026-11-10), decided on the user's behalf:*
+- **The monitors** (`firmware/core/monitor.{hpp,cpp}`) are free functions of the held upload and the vehicle's state,
+  every loop bounded by the upload's limits. The held route and the lost-link route are one path; the vehicle is on
+  the nearest of the next five segments (so a route that comes back on itself doesn't pull it back).
+  - *Terrain floor:* a segment's floor is its minimum safe altitude, but never above what the route itself flies
+    there (a climb from A starts below the first floor by design). It trips 5 m under it, or sooner when sinking:
+    the height lost before a climb at the vehicle's acceleration arrests the sink is the "margin for the climb".
+  - *Fence:* the vehicle now and where it will be in 5 s, against every fence in force: inside, the look-ahead
+    inside, or the way between across an edge. On the route the look-ahead stops at the leg's end, where the route
+    turns, so a route along a fence's edge never trips it. Windows go by `unix_s` plus the node's heartbeat clock,
+    carried on by the MCU's own while the node is silent.
+  - *Fuel to site:* once a second, each site's need `fuel_pct + pct_per_km × (km now − distance_m/1000)`; the margin
+    is the battery less that and the reserve; a trip is the best site's margin below zero (no site left with its
+    reserve), the point of no return. The MCU has no air data: the wind is in the node's figures, worked out through
+    the forecast each minute.
+  - *Conformance:* more than 150 m off the route for longer than 10 s.
+  - Terrain and fence trip after 5 cycles in a row (100 ms). One recovery at a time; fuel replaces any but a divert.
+- **Recoveries:** terrain climbs where it is to the floor + 30 m; fence turns away, 150 m back the way it came;
+  fuel diverts direct to the site with the most in hand and lands there; conformance holds where it is. With the
+  node heard, setpoints wait during a recovery, and it ends when the node has planned again (a held upload whose
+  route differs), on Resume, or on the ground. Each trip is a new message, **GuardTrip** (0x86: its number this
+  flight, monitor, recovery, the leg, fence or site, the upload, where, by how much), at once, each second while it
+  lasts and once more when it ends.
+- **Flying alone:** losing the heartbeat with a route held (two legs or more, airborne) starts a new contingency,
+  **Route** (`4`, never armed, refused on ArmContingency): the rest of the route from the nearest segment, point by
+  point (reached within 20 m), at each leg's height and speed inside the envelope, then the lost-link route, then
+  Land at its end; with no lost-link route, the armed contingency from the route's end. Monitors guard it; a
+  recovery alone ends when done (climbed, turned away, 20 s held) and the route goes on; a second trip alone diverts
+  to the best site. Down on its own, it stays down. With no route held, the phase-7 contingencies are as they were,
+  and nothing is guarded under them.
+- **The node** says in the asset's `autopilot.guarding` what the flight controller holds (from GuardStatus): the
+  telemetry's Autopilot section shows *Guarding · route, fences, terrain, fuel to site* and *If link lost · Fly its
+  route alone*. A trip is a Warning alert with what was done ("Fuel to GMMX below reserve · diverting",
+  "Approaching NO-FLY · turning away"), its fences and sites named from the upload sent, cleared when the recovery
+  ends; after a climb, turn away or hold the node plans the live order again from where the vehicle is
+  (`replan::after_trip`), and the new route uploaded ends the recovery; a divert is left to the operator (a new
+  order ends it). From the second trip in a flight, a Caution: *Planner and monitor disagree*.
+- **QEMU timing:** `boards/qemu-m7` builds with the H743's own flags and runs under `mps2-an500` (Cortex-M7) with
+  `-icount shift=0`, one instruction a nanosecond; SysTick on its 25 MHz clock times the autopilot's own pass over
+  the monitors on the largest upload (48 + 24 legs, 16 fences with 128 vertices all in force, 3 sites), flown
+  alone, a new upload and fuel due in the same cycle. Held under 1 ms at three cycles an instruction.
+- **`sim:contingency`** now starts its own mesh (ports 7280-7284) with its own `mcu-sitl-quadcopter`: phase 7's
+  Return drill as it was, then the route past a keep-out's edge (trips, the disagreement, the node killed, the route
+  flown alone, down at the end of its way out, never inside the keep-out by the firmware's own log).
+
+**Done 2026-11-11.** As designed, with three things found in the drill. The node re-plans once the recovery has left
+the vehicle still (up to 30 s), not at the trip: planned at once it was still inside the zone's buffer and got *No
+route*. Flown alone, the vehicle takes up the route itself, never the lost-link route, even where that passes nearer
+(Back runs home past the start), and moves into the lost-link route only at the route's end. The drill's mesh puts
+BRAVO-2's home at 2,430 m: a test mesh holds no terrain, so the planner flies its own levels over sea-level ground
+(2,500 m), which from the demo's 5,053 m home fell below the quadcopter's envelope (the flight controller keeps to its
+envelope and came down to home height); the order brings its keep-out buffer in to 30 m (Range's 500 m fills the box's
+surroundings). On the demo's own home the quadcopter can't hover at its 5,000 m, so its divert table is empty and the
+line there reads "route, fences, terrain". Checks: firmware host suites 9 of 9 (`monitor`: each monitor tripping and
+not; `autopilot`: 12 new, among them the route and the lost-link route flown alone, a route past a fence's edge flown
+alone without a trip, a setpoint at a fence turned away and ended by a new route, a window opening, a climb, a fuel
+divert landed, conformance, a second trip alone diverting, phase 7 unchanged; `monitor-time`), QEMU's Cortex-M4F 5 of
+5, the H743's Cortex-M7 under QEMU: 32,120 instructions at worst, 67 µs at a cycle each (201 at three); the H743 build
+20.7 KB of 128 KB RAM. Wire: two new golden frames (`guard_trip`, `state_route`), both sides. `c2-node` 228 + `--test
+mcu` 8. `sim:contingency` 10 of 10, twice. Headless Chrome on its mesh: the telemetry's *Guarding*, the alerts list.
 
 ## Done when
 

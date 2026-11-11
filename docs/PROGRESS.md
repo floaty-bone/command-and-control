@@ -97,7 +97,7 @@ it, delete `node/pki` and the nodes' databases.
 | 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
 | 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 15/17 (steps 5.2 and 7.2 left) |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | 🟡 16/17 (step 5.2 left) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
@@ -158,6 +158,7 @@ cross-section, rotorcraft batteries), each with a placeholder.
 | 5.1 | Presets and the settings grid finished: a Settings item at the rail's foot lists the route presets (built-in and saved); each opens in the inspector as a settings grid, built-ins read-only with Duplicate, saved ones edited in place and shared at once, deleted behind a confirmation; Auto says what a new order gets; the order's grid shows what the asset's model fills (`vehicle`), dim | ✅ | `6ef8a3a` |
 | 6.1 | Candidate changes, proposals and forced re-plans: each live order looked at again on every change and every `check_every`, its candidates (direct to a later point, one or two inserted points, a level, a speed) and on a new run a full search; one proposal per order past `propose_if_*`, dashed on the map with its saving, Use / Reject in the order; a hard limit met re-planned and said; the same cut off, within the order's limits | ✅ | `363dc58` |
 | 7.1 | The route and its guard data in the wire contract: seven new MCU messages (GuardBegin, Leg, Fence, Vertices, Site, End; GuardStatus back), each a golden frame; the flight controller takes an upload whole or not at all and holds it through a contingency; the node uploads the live order's route, its Lost link (or Back) route, the fences in force along them and the three best landing sites with fuel and a fuel-per-km slope, again on every change | ✅ | `ae15c79` |
+| 7.2 | Monitors and recoveries on the flight controller: terrain floor, fences in their windows, fuel to site and conformance, fixed-time and each tested; a trip climbs, turns away, diverts or holds, says so (GuardTrip), and the node alerts and plans again from where it is; with the node silent the route is flown alone, then its way out; *Planner and monitor disagree* from the second trip; worst case timed on the H743's Cortex-M7 under QEMU | ✅ | — |
 
 **Step 1.1 (2026-11-06).** `GeoDetails` gains `vertical`, `active` and `hostile`; `ZoneDoc` stores them as fields 7–9
 with a stamp each, merged like name, kind and shape. The node refuses a floor not below its ceiling on the same
@@ -755,6 +756,23 @@ km (AGL limits left out, an oversized keep-out as its hull then its circle) and 
 sends it on any change or until the MCU holds it. A typical upload is about 400 bytes. Checked: firmware host suites
 7 of 7 and QEMU 4 of 4 (the H743 build 20.5 KB RAM of 128), `c2-node` 223 + `--test mcu` 8 (end to end against a
 stand-in flight controller). Not run: `sim:contingency` (nothing in it changes until 7.2 flies the data).
+
+**Step 7.2, monitors and recoveries on the flight controller (2026-11-11).** `firmware/core/monitor.{hpp,cpp}`: four
+fixed-time monitors on the held upload. Terrain floor (the leg's minimum safe altitude, never above what the route
+flies there; tripped sooner when sinking faster than a climb can stop), fences in force by the node's heartbeat clock
+(now and 5 s ahead, no further than the leg's end on the route), fuel to site once a second (no site left with its
+reserve), conformance (150 m off for 10 s). A trip climbs, turns away, diverts to a site and lands, or holds;
+setpoints wait; a new route held, Resume or the ground ends it. New message GuardTrip (0x86), new contingency
+*route* (4, never armed): with a route held and the node silent the MCU flies the rest of it, then its lost-link
+route, then lands; a second trip alone diverts. The node (`mcu/trips.rs`) raises a Warning saying what was done
+("Approaching NO-FLY · turning away"), plans the order again once the vehicle is still (`replan::after_trip`), clears
+it when the recovery ends, and raises *Planner and monitor disagree* from the second trip; `autopilot.guarding`
+gives the telemetry's *Guarding · route, fences, terrain, fuel to site*. `sim:contingency` now runs on its own mesh
+(7280-7284) with its own `mcu-sitl`: phase 7's Return as before, then a route past a keep-out's edge, two trips,
+the node killed, the route and Back flown alone and landed, never inside the keep-out. Checked: firmware host 9 of 9,
+QEMU M4F 5 of 5, monitors at worst 32,120 instructions on the M7 under QEMU (67 µs at 480 MHz), H743 RAM 20.7 KB;
+`c2-node` 228 + `--test mcu` 8; `sim:contingency` 10 of 10 twice; headless Chrome (telemetry line, alerts list). On
+the demo's 5,053 m home the quadcopter can't hover, so it has no divert sites and no fuel-to-site guard there.
 
 ---
 

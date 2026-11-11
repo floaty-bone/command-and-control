@@ -8,7 +8,7 @@ VERSION = 1
 HEARTBEAT, SETPOINT, ARM, RESUME, STATE, HEALTH = 0x01, 0x02, 0x03, 0x04, 0x81, 0x82
 CONTROLLER, IDENTITY = 0x83, 0x84
 GUARD_BEGIN, GUARD_LEG, GUARD_FENCE, GUARD_VERTICES, GUARD_SITE, GUARD_END = 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A
-GUARD_STATUS = 0x85
+GUARD_STATUS, GUARD_TRIP = 0x85, 0x86
 MAIN, LOST = 0, 1  # A leg's route.
 KEEP_IN, KEEP_OUT = 1, 2  # A fence's kind.
 HAS_FLOOR, HAS_CEILING, HAS_WINDOW = 1, 2, 4  # A fence's flags.
@@ -16,9 +16,13 @@ HOME, AIRFIELD, MARKED = 0, 1, 2  # A landing site's kind.
 NO_LOST, LOST_LINK, BACK = 0, 1, 2  # Which stored route the lost-link legs are.
 CONVERGED, SATURATED, FELL_BACK = 1, 2, 4
 HOLD, POSITION, VELOCITY = 0, 1, 2
-NONE, LOITER, RETURN, LAND = 0, 1, 2, 3
+NONE, LOITER, RETURN, LAND, ROUTE = 0, 1, 2, 3, 4
+TERRAIN, FENCE, FUEL, CONFORMANCE = 1, 2, 3, 4  # The monitors (step 7.2).
+ENDED, CLIMB, TURN_AWAY, DIVERT, HOLD_ON = 0, 1, 2, 3, 4  # What a trip made the MCU do.
 MODES = {HOLD: "hold", POSITION: "position", VELOCITY: "velocity"}
-CONTINGENCIES = {NONE: "none", LOITER: "loiter", RETURN: "return", LAND: "land"}
+CONTINGENCIES = {NONE: "none", LOITER: "loiter", RETURN: "return", LAND: "land", ROUTE: "route"}
+MONITORS = {TERRAIN: "terrain", FENCE: "fence", FUEL: "fuel", CONFORMANCE: "conformance"}
+RECOVERIES = {ENDED: "ended", CLIMB: "climb", TURN_AWAY: "turn away", DIVERT: "divert", HOLD_ON: "hold"}
 
 
 def cobs(raw: bytes) -> bytes:
@@ -98,6 +102,10 @@ def guard_status(held, legs, lost_legs, fences, sites, refused, why) -> bytes:
     return struct.pack("<I4BIB", held, legs, lost_legs, fences, sites, refused, why)
 
 
+def guard_trip(trip, monitor, recovery, index, upload, position, by) -> bytes:
+    return struct.pack("<HBBBI3ff", trip, monitor, recovery, index, upload, *position, by)
+
+
 def decode(data: bytes):
     """One frame's bytes, without the delimiter, as (kind, session, seq, fields), or None if it's bad."""
     try:
@@ -128,6 +136,9 @@ def decode(data: bytes):
     elif kind == GUARD_STATUS and len(body) == 13:
         f = struct.unpack("<I4BIB", body)
         fields = dict(held=f[0], legs=f[1], lost_legs=f[2], fences=f[3], sites=f[4], refused=f[5], why=f[6])
+    elif kind == GUARD_TRIP and len(body) == 25:
+        f = struct.unpack("<HBBBI3ff", body)
+        fields = dict(trip=f[0], monitor=f[1], recovery=f[2], index=f[3], upload=f[4], position=f[5:8], by=f[8])
     else:
         return None
     return kind, session, seq, fields

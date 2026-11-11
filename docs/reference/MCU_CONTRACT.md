@@ -53,6 +53,7 @@ clockwise from north. A `vec3` is three f32s in that order: 12 bytes.
 | `0x83` | **ControllerReport**, 10 Hz | Over the last 100 ms (five steps): `uptime_ms` u32, `solve_us_max` u16 (slowest step), `iterations` u16 (most in one step), `residual` f32 (largest a step stopped at), `flags` u8, `channels` 4 × f32 (the last step's; what each is depends on the vehicle's controller) | 29 |
 | `0x84` | **Identity**, 1 Hz, with Health | `vehicle` 16 bytes (its folder in `firmware/vehicles`), `board` 16 bytes (its folder in `firmware/boards`): printable ASCII, padded with zeros | 32 |
 | `0x85` | **GuardStatus**, 1 Hz with Health, and at once when an upload ends | `held` u32 (the upload guarded, 0 none), `legs` u8, `lost_legs` u8, `fences` u8, `sites` u8 (its counts), `refused` u32 (the last upload refused, 0 none), `why` u8 (the last upload's verdict) | 13 |
+| `0x86` | **GuardTrip**, at once when a monitor trips, with Health each second while its recovery lasts, and once when it ends | `trip` u16 (its number this flight, from 1), `monitor` u8, `recovery` u8 (what it did; `0` when over), `index` u8 (the leg or fence it tripped on; for a divert, the site), `upload` u32 (the upload guarded), `position` vec3 (where it tripped), `by` f32 (metres below the floor, negative when over it but sinking too fast; metres from the fence's edge, negative across it; percent short of the reserve; metres off the route) | 25 |
 
 The counters count since start-up and stop at 65535.
 
@@ -88,13 +89,15 @@ volume in one window: a zone in force in two windows is two fences. The MCU tell
 | fence `flags` bits | `0` has a floor (else from the ground), `1` has a ceiling (else unlimited), `2` has a window (else always) |
 | site `kind` | `0` home, `1` airfield, `2` marked by an operator |
 | `why` | `0` none (held), `1` incomplete (a part missing at the end), `2` too large, `3` inconsistent (an index past its count, a fence's vertices outside the list or fewer than three) |
+| `monitor` | `1` terrain floor, `2` fence, `3` fuel to site, `4` conformance |
+| `recovery` | `0` ended, `1` climb, `2` turn away, `3` divert, `4` hold |
 
 ### Values
 
 | Field | Values |
 | --- | --- |
 | `mode` | `0` hold (stay where you are), `1` position (go to `position`), `2` velocity (fly `velocity`) |
-| `contingency`, `action`, `armed` | `0` none, `1` loiter, `2` return (home, then loiter), `3` land |
+| `contingency`, `action`, `armed` | `0` none, `1` loiter, `2` return (home, then loiter), `3` land, `4` route (the held route alone, then its lost-link route, then land: only ever `contingency`, never armed) |
 | `faults` bits | `0` heartbeat lost, `1` battery low, `2` solver failed, `3` loop overrun, `4` outside envelope |
 | `flags` bits | `0` converged (every step), `1` saturated (any step), `2` fell back (any step: the autopilot flew the proportional controller instead) |
 | channels of the shared controllers | `0` distance to the target (m, 0 holding a velocity), `1` speed (m/s), `2` commanded acceleration (m/s²), `3` unused |
@@ -130,7 +133,18 @@ Built in `firmware/core/autopilot.{hpp,cpp}` (HARDWARE_PLAN step 2).
   being flown. Return is armed at start-up.
 - **Wrong direction.** Any of the MCU's own messages from the node counts as a bad frame.
 - **Guard data** (`firmware/core/guard.{hpp,cpp}`) is taken at any time, in a contingency too, held as it came, and
-  reported in GuardStatus. The firmware's dummy controller doesn't fly by it yet: step 7.2's monitors will.
+  reported in GuardStatus.
+- **Monitors** (`firmware/core/monitor.{hpp,cpp}`, ROUTE_PLANNING_PLAN step 7.2) guard what is held, airborne, out
+  of contingency or flying the route alone: the terrain floor (5 m under the leg's minimum safe altitude, never
+  above what the route flies there, sooner when sinking), the fences in force (now and 5 s ahead, no further than
+  the leg's end on the route), fuel to site (once a second: no site left with its reserve) and conformance (150 m
+  off the route for 10 s). A trip starts a recovery (climb to the floor + 30 m, turn 150 m back, divert to the best
+  site and land, hold) and sends GuardTrip. Setpoints wait while it lasts. It ends when an upload with another route
+  is held (the node re-planned), on Resume, or on the ground.
+- **Losing the node with a route held** (two legs or more, airborne) flies contingency *route*: the rest of the
+  route from the nearest leg, then the lost-link route, then *land* at its end; without a lost-link route, the
+  armed contingency from the route's end. A recovery alone ends when done and the route goes on; a second trip
+  alone diverts. With no route held the armed contingency is flown as above, and nothing is guarded under it.
 
 ## The node's side
 
@@ -153,6 +167,11 @@ Built in `node/c2-node/src/mcu/`, step 4.
   reconnection has to say again.
 - **Monitoring.** Given `--mcu-log <file>`, every ControllerReport is appended to it as a CSV row
   (`firmware/tools/plot.py` draws it). The map shows only the Autopilot row.
+- **Trips** (`mcu/trips.rs`): each GuardTrip is a Warning alert saying what was done ("Fuel to GMMX below reserve ·
+  diverting"), its fences and sites named from the upload sent, cleared when the recovery ends; after a climb, turn
+  away or hold the live order is planned again from where the vehicle is, and its new route ends the recovery.
+  From the second trip in a flight, *Planner and monitor disagree*. The asset's `autopilot.guarding` says what is
+  held: "route, fences, terrain, fuel to site", or part of it.
 - **Guard data** (`mcu/guard.rs`). Once a second the node builds the upload from what it holds: the live order's
   route and its Lost link route (or Back, when home is the best divert), each thinned to the MCU's limits without
   lowering a floor; the keep-ins and keep-outs in force now or later within 5 km of either, nearest first, one fence
@@ -195,6 +214,8 @@ implementation; both sides must encode these values to exactly those bytes and d
 | `guard_site` | `0x1234` | 9 | GuardSite, upload 7, site 0, airfield, at (−2500, 4000, −120.5), 18.5 % at 4717 m, 3.875 %/km |
 | `guard_end` | `0x1234` | 10 | GuardEnd, upload 7 |
 | `guard_status` | `0x00AB` | 11 | GuardStatus, holds 7 (2 legs, 1 lost-link leg, 1 fence, 1 site), upload 6 refused as incomplete |
+| `guard_trip` | `0x00AB` | 12 | GuardTrip, trip 2, fuel to site, diverting to site 0, upload 7, at (850.5, −1200.25, 140), 3.5 % short |
+| `state_route` | `0x00AB` | 13 | State, hold, flying the route alone, return armed, position (−400, 1250.5, 120), velocity (0, 12.5, 0), heading 0, battery 41 %, last seq 9, uptime 654321 ms |
 
 ## Building and testing
 

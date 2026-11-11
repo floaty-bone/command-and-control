@@ -213,6 +213,46 @@ async fn plan_again(node: &Node, task: &Task) -> Option<Result<Route, String>> {
     crate::plans::plan_order(node, &c).await
 }
 
+/// The flight controller tripped a monitor and is holding off the route until told otherwise (step 7.2): the live
+/// order planned again from where the asset is, as a new order would be, and flown. The new route uploaded ends the
+/// flight controller's recovery. `said` is what the flight controller did, for the order's note and history.
+pub async fn after_trip(node: &Node, asset: &str, said: &str) -> Result<(), String> {
+    let task = {
+        let st = node.state.lock().await;
+        st.tasks.live_for(asset).filter(|t| t.route.is_some()).cloned()
+    };
+    let Some(task) = task else { return Ok(()) };
+    // From where the recovery leaves it: once it has climbed, turned away or stopped, not mid-manoeuvre (still in
+    // the fence's buffer, say).
+    for _ in 0..60 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let settled = {
+            let st = node.state.lock().await;
+            st.store.get(asset).and_then(|e| e.location).is_some_and(|l| l.speed_mps < 1.0)
+        };
+        if settled {
+            break;
+        }
+    }
+    let new = plan_again(node, &task).await;
+    let note = match &new {
+        Some(Ok(_)) => format!("{said} · re-planned from where it is"),
+        Some(Err(why)) => format!("{said} · no route from where it is: {why}"),
+        None => format!("{said} · not re-planned"),
+    };
+    tracing::info!(order = %task.task_id, "{note}");
+    node.route_change(&task.task_id, move |t| {
+        t.note = note.clone();
+        if let Some(Ok(mut r)) = new {
+            r.note = note.clone();
+            t.route = Some(r);
+            t.proposal = None;
+        }
+        Ok(note)
+    })
+    .await
+}
+
 async fn look(node: &Arc<Node>, a: &Ask, k: &mut Kept, print: u64, now: i64) -> Result<(), String> {
     // A full search on a new forecast run, judged as one more candidate.
     let models_line = {

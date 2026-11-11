@@ -1,5 +1,6 @@
 #include "guard.hpp"
 
+#include <bit>
 #include <variant>
 
 namespace c2 {
@@ -84,6 +85,7 @@ std::optional<GuardStatus> Guard::take(const Message& message) {
     why_ = verdict();
     if (why_ == GuardWhy::None) {
       held_ = staged_;
+      held_.print = route_print(held_);
     } else {
       refused_ = staged_.id;
     }
@@ -99,6 +101,20 @@ GuardWhy Guard::verdict() const {
                         seen_fences_.all(staged_.fences) && seen_vertices_.all(staged_.vertices) &&
                         seen_sites_.all(staged_.sites);
   return complete ? GuardWhy::None : GuardWhy::Incomplete;
+}
+
+std::uint32_t route_print(const GuardData& g) {
+  std::uint32_t h = 2166136261u;
+  const auto mix = [&h](std::uint32_t v) {
+    for (int i = 0; i < 4; ++i, v >>= 8) h = (h ^ (v & 0xFFu)) * 16777619u;
+  };
+  mix(g.legs);
+  for (std::size_t i = 0; i < g.legs; ++i) {
+    mix(std::bit_cast<std::uint32_t>(g.leg[i].end.e));
+    mix(std::bit_cast<std::uint32_t>(g.leg[i].end.n));
+    mix(std::bit_cast<std::uint32_t>(g.leg[i].end.u));
+  }
+  return h;
 }
 
 GuardStatus Guard::status() const {

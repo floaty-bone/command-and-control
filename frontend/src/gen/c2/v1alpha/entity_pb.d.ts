@@ -2222,6 +2222,14 @@ export declare type Autopilot = Message<"c2.v1alpha.Autopilot"> & {
    * @generated from field: c2.v1alpha.ContingencyAction armed = 4;
    */
   armed: ContingencyAction;
+
+  /**
+   * What its flight controller guards on its own, from the route and guard data it holds: "route, fences, terrain,
+   * fuel to site", or a part of that; empty when it holds none (ROUTE_PLANNING_PLAN step 7.2).
+   *
+   * @generated from field: string guarding = 5;
+   */
+  guarding: string;
 };
 
 /**
@@ -2960,6 +2968,14 @@ export enum ContingencyAction {
    * @generated from enum value: CONTINGENCY_ACTION_LAND = 3;
    */
   LAND = 3,
+
+  /**
+   * Fly the rest of its route alone, guarding it, then its Lost link route, and land at that route's end. Never
+   * armed: its flight controller flies it whenever it holds a route (ROUTE_PLANNING_PLAN step 7.2).
+   *
+   * @generated from enum value: CONTINGENCY_ACTION_ROUTE = 4;
+   */
+  ROUTE = 4,
 }
 
 /**

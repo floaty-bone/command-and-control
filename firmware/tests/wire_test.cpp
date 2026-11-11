@@ -60,6 +60,12 @@ const std::map<std::string, Frame> kGolden = {
      {0x1234, 9, GuardSite{7, 0, SiteKind::Airfield, {-2500.0f, 4000.0f, -120.5f}, 18.5f, 4717.0f, 3.875f}}},
     {"guard_end", {0x1234, 10, GuardEnd{7}}},
     {"guard_status", {0x00AB, 11, GuardStatus{7, 2, 1, 1, 1, 6, GuardWhy::Incomplete}}},
+    {"guard_trip",
+     {0x00AB, 12, GuardTrip{2, Monitor::Fuel, Recovery::Divert, 0, 7, {850.5f, -1200.25f, 140.0f}, 3.5f}}},
+    {"state_route",
+     {0x00AB, 13,
+      State{Mode::Hold, Contingency::Route, Contingency::Return, {-400.0f, 1250.5f, 120.0f}, {0.0f, 12.5f, 0.0f},
+            0.0f, 41, 9, 654321}}},
 };
 
 std::vector<std::uint8_t> encoded(const Frame& f) {
@@ -172,7 +178,8 @@ int main() {
   CHECK(error_of(raw_frame(1, 0x7F, {})) == Error::Type);
   CHECK(error_of(raw_frame(1, 0x01, {0xE8, 0x03, 0})) == Error::Length);
   CHECK(error_of(raw_frame(1, 0x03, {0})) == Error::Field);  // Arming "none".
-  CHECK(error_of(raw_frame(1, 0x03, {4})) == Error::Field);  // No such contingency.
+  CHECK(error_of(raw_frame(1, 0x03, {4})) == Error::Field);  // The route: never armed.
+  CHECK(error_of(raw_frame(1, 0x03, {5})) == Error::Field);  // No such contingency.
   std::vector<std::uint8_t> nan_setpoint(35, 0);
   nan_setpoint[1] = 0x00, nan_setpoint[2] = 0x00, nan_setpoint[3] = 0xC0, nan_setpoint[4] = 0x7F;
   CHECK(error_of(raw_frame(1, 0x02, nan_setpoint)) == Error::Field);
@@ -216,6 +223,17 @@ int main() {
   std::vector<std::uint8_t> status(13, 0);
   status[12] = 4;  // No such reason.
   CHECK(error_of(raw_frame(1, 0x85, status)) == Error::Field);
+  std::vector<std::uint8_t> trip(25, 0);
+  CHECK(error_of(raw_frame(1, 0x86, trip)) == Error::Field);  // Monitor 0.
+  trip[2] = 4;
+  CHECK(!error_of(raw_frame(1, 0x86, trip)).has_value());
+  trip[3] = 5;  // No such recovery.
+  CHECK(error_of(raw_frame(1, 0x86, trip)) == Error::Field);
+  std::vector<std::uint8_t> state(40, 0);
+  state[1] = 4;  // Flying the route on its own.
+  CHECK(!error_of(raw_frame(1, 0x81, state)).has_value());
+  state[2] = 4;  // The route armed: never.
+  CHECK(error_of(raw_frame(1, 0x81, state)) == Error::Field);
 
   return c2::test::finish("wire");
 }

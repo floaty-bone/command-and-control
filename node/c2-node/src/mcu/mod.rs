@@ -10,6 +10,7 @@ pub mod guard;
 pub mod link;
 pub mod log;
 mod serial;
+pub mod trips;
 pub mod wire;
 
 use tokio::sync::mpsc;
@@ -146,6 +147,12 @@ pub struct Mcu {
     pub log: Option<log::ControllerLog>,
     /// The guard data the flight controller says it holds, since it last connected.
     pub guard: Option<wire::GuardStatus>,
+    /// What the fences and sites of the last few uploads sent are called, by upload: a trip names them.
+    pub labels: std::collections::VecDeque<(u32, trips::Labels)>,
+    /// This flight's trips, as the flight controller numbers them, with the alert each raised.
+    pub trips: Vec<(u16, String)>,
+    /// The recovery a trip set going, while it lasts.
+    pub recovering: Option<wire::GuardTrip>,
 }
 
 impl Mcu {
@@ -165,6 +172,9 @@ impl Mcu {
             report: None,
             log: None,
             guard: None,
+            labels: std::collections::VecDeque::new(),
+            trips: Vec::new(),
+            recovering: None,
         };
         (mcu, rx)
     }
@@ -174,6 +184,27 @@ impl Mcu {
         let expected = self.expected_vehicle.as_deref()?;
         let actual = wire::name_str(&self.identity?.vehicle);
         (actual != expected).then_some(actual)
+    }
+
+    /// Keeps what an upload's fences and sites are called, for the trips on it.
+    pub fn remember(&mut self, id: u32, up: &guard::Upload) {
+        self.labels.push_back((id, trips::Labels::of(up)));
+        while self.labels.len() > 4 {
+            self.labels.pop_front();
+        }
+    }
+
+    /// What the flight controller guards on its own, from what it says it holds: "route, fences, terrain, fuel to
+    /// site", or the part of that it has; empty when it holds nothing.
+    pub fn guarding(&self) -> String {
+        let Some(g) = self.guard.filter(|g| g.held != 0) else { return String::new() };
+        let route = g.legs >= 2;
+        [(route, "route"), (g.fences > 0, "fences"), (route, "terrain"), (g.sites > 0, "fuel to site")]
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, what)| *what)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// The contingency being flown, if any.
@@ -284,6 +315,7 @@ impl Mcu {
             armed: self.state.map_or(ContingencyAction::Unspecified, |s| {
                 contingency_to_pb(s.armed)
             }) as i32,
+            guarding: if self.connected { self.guarding() } else { String::new() },
         });
         let (health, message) = self.component();
         let health_pb = e.health.get_or_insert_with(Health::default);
@@ -352,6 +384,7 @@ pub fn contingency_name(c: wire::Contingency) -> &'static str {
         wire::Contingency::Loiter => "loiter",
         wire::Contingency::Return => "return",
         wire::Contingency::Land => "land",
+        wire::Contingency::Route => "route",
     }
 }
 
@@ -369,6 +402,7 @@ pub fn contingency_to_pb(c: wire::Contingency) -> ContingencyAction {
         wire::Contingency::Loiter => ContingencyAction::Loiter,
         wire::Contingency::Return => ContingencyAction::Return,
         wire::Contingency::Land => ContingencyAction::Land,
+        wire::Contingency::Route => ContingencyAction::Route,
     }
 }
 
@@ -378,6 +412,8 @@ pub fn contingency_from_pb(c: ContingencyAction) -> Option<wire::Contingency> {
         ContingencyAction::Loiter => Some(wire::Contingency::Loiter),
         ContingencyAction::Return => Some(wire::Contingency::Return),
         ContingencyAction::Land => Some(wire::Contingency::Land),
+        // Never armed: the flight controller flies it whenever it holds a route.
+        ContingencyAction::Route => None,
     }
 }
 
@@ -441,6 +477,31 @@ mod tests {
         let mut none = go_to(31.06, -7.90, 5100.0, 12.0);
         none.position = None;
         assert!(refused(none).contains("needs a position"));
+    }
+
+    #[test]
+    fn the_firmware_line_says_what_is_guarded() {
+        let (mut mcu, _rx) = connected();
+        assert_eq!(mcu.guarding(), "");
+        let status = |legs, fences, sites| wire::GuardStatus {
+            held: 3,
+            legs,
+            lost_legs: 0,
+            fences,
+            sites,
+            refused: 0,
+            why: wire::GuardWhy::None,
+        };
+        mcu.guard = Some(status(5, 2, 3));
+        assert_eq!(mcu.guarding(), "route, fences, terrain, fuel to site");
+        mcu.guard = Some(status(0, 0, 3));
+        assert_eq!(mcu.guarding(), "fuel to site");
+        mcu.guard = Some(wire::GuardStatus { held: 0, ..status(5, 2, 3) });
+        assert_eq!(mcu.guarding(), "");
+        let mut e = Entity::default();
+        mcu.guard = Some(status(5, 0, 1));
+        mcu.overlay(&mut e);
+        assert_eq!(e.autopilot.unwrap().guarding, "route, terrain, fuel to site");
     }
 
     #[test]
