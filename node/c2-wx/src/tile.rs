@@ -5,7 +5,13 @@ use std::io::{Read, Write};
 /// What a missing value is stored as.
 pub const MISSING: i16 = i16::MIN;
 const MAGIC: &[u8; 4] = b"C2WX";
+/// Every field quantised (weather): what the browser reads too.
 const VERSION: u8 = 2;
+/// Some field kept exact (terrain, TERRAIN_PLAN): coordinates as f64 and a kind per field.
+const VERSION_EXACT: u8 = 3;
+/// A field's kind in version 3.
+const QUANTISED: u8 = 0;
+const EXACT: u8 = 1;
 /// The most bytes a tile may unzip to: well over any real tile, so a bad one can't exhaust memory.
 const MAX_BODY: u64 = 64 << 20;
 
@@ -145,13 +151,19 @@ impl Tile {
         lon
     }
 
-    /// The tile as it travels.
+    /// The tile as it travels: version 2 when every field is quantised, version 3 when one is kept exact.
     pub fn encode(&self) -> Vec<u8> {
+        let exact: Vec<bool> = self.fields.iter().map(|f| crate::is_exact(&f.name)).collect();
+        let v3 = exact.iter().any(|&e| e);
         let mut b = Vec::with_capacity(4096);
         put_str(&mut b, &self.model);
         b.extend_from_slice(&self.run_ms.to_le_bytes());
         for x in [self.lat0, self.lon0, self.dlat, self.dlon] {
-            b.extend_from_slice(&(x as f32).to_le_bytes());
+            if v3 {
+                b.extend_from_slice(&x.to_le_bytes());
+            } else {
+                b.extend_from_slice(&(x as f32).to_le_bytes());
+            }
         }
         b.extend_from_slice(&(self.nlat as u16).to_le_bytes());
         b.extend_from_slice(&(self.nlon as u16).to_le_bytes());
@@ -165,17 +177,46 @@ impl Tile {
         }
         b.extend_from_slice(&(self.fields.len() as u16).to_le_bytes());
         let quant: Vec<(f32, f32)> = self.fields.iter().map(|f| scale_of(&f.values, crate::precision_of(&f.name))).collect();
-        for (f, (scale, offset)) in self.fields.iter().zip(&quant) {
+        for ((f, (scale, offset)), &ex) in self.fields.iter().zip(&quant).zip(&exact) {
             put_str(&mut b, &f.name);
             put_str(&mut b, &f.unit);
             b.push(f.per_level as u8);
+            if v3 {
+                b.push(if ex { EXACT } else { QUANTISED });
+            }
             b.extend_from_slice(&scale.to_le_bytes());
             b.extend_from_slice(&offset.to_le_bytes());
-            b.push(f.values.iter().any(|v| !v.is_finite()) as u8);
+            // An exact field carries its NaNs in its own bits.
+            b.push((!ex && f.values.iter().any(|v| !v.is_finite())) as u8);
         }
         let plane = self.nlat * self.nlon;
-        for (f, &(scale, offset)) in self.fields.iter().zip(&quant) {
+        for ((f, &(scale, offset)), &ex) in self.fields.iter().zip(&quant).zip(&exact) {
             let n = f.values.len();
+            if ex {
+                // Each value's 32 bits as their difference from the bits before it (the same prediction as below),
+                // zigzagged, then the four bytes of every code apart: a smooth surface's neighbours share their sign,
+                // exponent and top of mantissa, so the high planes are near zero. Decoded bit for bit.
+                let mut bits = vec![0u32; n];
+                let mut codes = Vec::with_capacity(n);
+                for k in 0..n {
+                    let in_plane = k % plane;
+                    let (i, j) = (in_plane / self.nlon, in_plane % self.nlon);
+                    let pred = if j > 0 {
+                        bits[k - 1]
+                    } else if i > 0 {
+                        bits[k - self.nlon]
+                    } else {
+                        0
+                    };
+                    bits[k] = f.values[k].to_bits();
+                    let d = bits[k].wrapping_sub(pred) as i32;
+                    codes.push(((d << 1) ^ (d >> 31)) as u32);
+                }
+                for shift in [0, 8, 16, 24] {
+                    b.extend(codes.iter().map(|c| (c >> shift) as u8));
+                }
+                continue;
+            }
             if f.values.iter().any(|v| !v.is_finite()) {
                 let mut bits = vec![0u8; n.div_ceil(8)];
                 for (k, v) in f.values.iter().enumerate() {
@@ -211,7 +252,7 @@ impl Tile {
         }
         let mut out = Vec::with_capacity(b.len() / 2);
         out.extend_from_slice(MAGIC);
-        out.push(VERSION);
+        out.push(if v3 { VERSION_EXACT } else { VERSION });
         let mut z = flate2::write::DeflateEncoder::new(out, flate2::Compression::new(6));
         z.write_all(&b).expect("writing to memory");
         z.finish().expect("writing to memory")
@@ -222,9 +263,11 @@ impl Tile {
         if bytes.len() < 5 || &bytes[..4] != MAGIC {
             return Err(bad("not a weather tile"));
         }
-        if bytes[4] != VERSION {
-            return Err(bad(format!("tile version {} isn't read here", bytes[4])));
-        }
+        let v3 = match bytes[4] {
+            VERSION => false,
+            VERSION_EXACT => true,
+            v => return Err(bad(format!("tile version {v} isn't read here"))),
+        };
         let mut body = Vec::new();
         flate2::read::DeflateDecoder::new(&bytes[5..])
             .take(MAX_BODY + 1)
@@ -236,10 +279,8 @@ impl Tile {
         let mut r = Reader { b: &body, at: 0 };
         let model = r.str()?;
         let run_ms = i64::from_le_bytes(r.take::<8>()?);
-        let lat0 = r.f32()? as f64;
-        let lon0 = r.f32()? as f64;
-        let dlat = r.f32()? as f64;
-        let dlon = r.f32()? as f64;
+        let mut coord = || if v3 { r.f64() } else { r.f32().map(f64::from) };
+        let (lat0, lon0, dlat, dlon) = (coord()?, coord()?, coord()?, coord()?);
         let nlat = r.u16()? as usize;
         let nlon = r.u16()? as usize;
         let steps = (0..r.u16()?).map(|_| r.u16()).collect::<Result<Vec<_>, _>>()?;
@@ -251,14 +292,39 @@ impl Tile {
             let name = r.str()?;
             let unit = r.str()?;
             let per_level = r.take::<1>()?[0] != 0;
+            let exact = match if v3 { r.take::<1>()?[0] } else { QUANTISED } {
+                QUANTISED => false,
+                EXACT => true,
+                k => return Err(bad(format!("field kind {k} isn't read here"))),
+            };
             let scale = r.f32()?;
             let offset = r.f32()?;
             let has_missing = r.take::<1>()?[0] != 0;
-            heads.push((name, unit, per_level, scale, offset, has_missing));
+            heads.push((name, unit, per_level, exact, scale, offset, has_missing));
         }
         let plane = nlat * nlon;
-        for (name, unit, per_level, scale, offset, has_missing) in heads {
+        for (name, unit, per_level, exact, scale, offset, has_missing) in heads {
             let n = tile.len_of(per_level);
+            if exact {
+                let planes = [r.bytes(n)?, r.bytes(n)?, r.bytes(n)?, r.bytes(n)?];
+                let mut bits = vec![0u32; n];
+                for k in 0..n {
+                    let in_plane = k % plane;
+                    let (i, j) = (in_plane / nlon, in_plane % nlon);
+                    let pred = if j > 0 {
+                        bits[k - 1]
+                    } else if i > 0 {
+                        bits[k - nlon]
+                    } else {
+                        0
+                    };
+                    let c = u32::from(planes[0][k]) | u32::from(planes[1][k]) << 8 | u32::from(planes[2][k]) << 16 | u32::from(planes[3][k]) << 24;
+                    let d = ((c >> 1) as i32) ^ -((c & 1) as i32);
+                    bits[k] = pred.wrapping_add(d as u32);
+                }
+                tile.fields.push(Field { name, unit, per_level, values: bits.into_iter().map(f32::from_bits).collect() });
+                continue;
+            }
             let bits = if has_missing { Some(r.bytes(n.div_ceil(8))?) } else { None };
             let lo = r.bytes(n)?;
             let hi = r.bytes(n)?;
@@ -333,6 +399,9 @@ impl<'a> Reader<'a> {
     fn f32(&mut self) -> Result<f32, TileError> {
         Ok(f32::from_le_bytes(self.take::<4>()?))
     }
+    fn f64(&mut self) -> Result<f64, TileError> {
+        Ok(f64::from_le_bytes(self.take::<8>()?))
+    }
     fn str(&mut self) -> Result<String, TileError> {
         let n = self.take::<1>()?[0] as usize;
         String::from_utf8(self.bytes(n)?.to_vec()).map_err(|_| bad("tile has a bad name"))
@@ -400,6 +469,30 @@ mod tests {
         let mut v9 = bytes.clone();
         v9[4] = 9;
         assert!(Tile::decode(&v9).unwrap_err().0.contains("version 9"));
+    }
+
+    #[test]
+    fn terrain_comes_back_bit_for_bit() {
+        // 1″ posts over an Atlas-like surface: heights with every bit of their mantissa used, below sea level and NaN
+        // included, and the masks' codes.
+        let sp = 1.0 / 3600.0;
+        let mut t = Tile::new(crate::TERRAIN, 0, (31.25, -7.75), (sp, sp), (901, 901), vec![0], vec![]);
+        let n = t.len_of(false);
+        t.field_mut("elev").values =
+            (0..n).map(|k| if k == 5 { f32::NAN } else { 2500.0 + ((k % 901) as f32 * 0.013).sin() * 1700.123 - (k / 901) as f32 * 0.731 - 1800.0 }).collect();
+        t.field_mut("elev_err").values = (0..n).map(|k| 0.5 + (k % 37) as f32 * 0.0731).collect();
+        t.field_mut("flm").values = (0..n).map(|k| (k % 3) as f32).collect();
+        let bytes = t.encode();
+        assert_eq!(bytes[4], VERSION_EXACT);
+        let back = Tile::decode(&bytes).unwrap();
+        assert_eq!((back.lat0, back.lon0, back.dlat, back.dlon), (31.25, -7.75, sp, sp), "coordinates exact");
+        for name in ["elev", "elev_err", "flm"] {
+            let (a, b) = (&t.field(name).unwrap().values, &back.field(name).unwrap().values);
+            assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()), "{name} bit for bit");
+        }
+        assert!(bytes.len() < n * 4 * 2, "{} bytes for {n} posts", bytes.len());
+        // A weather tile is still version 2, as the browser reads it.
+        assert_eq!(sample_tile().encode()[4], VERSION);
     }
 
     #[test]

@@ -1,0 +1,47 @@
+# Future
+
+Things we've decided to do one day but not yet. Not the roadmap: when one is picked up it becomes a roadmap item
+with its own plan, and its entry here is deleted. Newest at the bottom.
+
+## Paid terrain data
+
+*Added 2026-11-12.* For flight close to the ground, a buy only when that becomes real, not for the demo.
+
+Today's terrain is Mapzen's Terrarium tiles (SRTM-era, about rank 10 in the survey). The free step up, Copernicus
+GLO-30, comes first and is not this entry. This one is the paid data after that, from
+[TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md):
+
+- **Lido Surface Data NEXTView** (Lufthansa Systems + Intermap) if we need certified data: 6 m surface model,
+  aviation-certified, with obstacles.
+- Otherwise **Airbus WorldDEM Neo** (5 m) as the base map, with **Vantor Vivid Terrain** (0.5–4 m) for detail on
+  specific routes.
+
+These are the 2026 picks. By the time this is picked up, something better may exist (CO3D, a newer WorldDEM, a
+certified competitor): redo the survey first and buy whatever is best then.
+
+Before buying, ask the seller:
+
+1. Can every node hold the data offline, on the device? Airbus's 2022 terms were online use only.
+2. Is the licence perpetual or yearly?
+3. May we share it between nodes and units?
+4. Are there end-use conditions under Germany's satellite data law (SatDSiG)?
+
+Whatever we buy, we still need obstacle and wire data and onboard terrain sensing. Check that the height reference
+matches ours (geoid or ellipsoid).
+
+## Terrain stored in the mesh
+
+*Added 2026-11-13.* Architecture still open; this records the preference, not a design.
+
+Hold the terrain data inside the mesh instead of fetching it from an outside service each time. Some nodes keep
+large stores of it (not every node: the whole world is 589 GB for GLO-30 alone). Other nodes copy the parts they
+need from those nodes over the mesh, not through outside API calls. Then the mesh still has terrain when it is cut
+off from the internet, and a paid licence is downloaded once.
+
+Open questions:
+
+- Which nodes keep the large stores, and how much does each hold: the whole world, a theatre, a region?
+- How does a node find the nearest node holding the area it needs?
+- What does a vehicle keep on board for its own reach, and when does it fetch more?
+- How are updates spread (a newer dataset, a paid layer over the free one)?
+- Does a paid licence allow copying between nodes? See the seller questions above.

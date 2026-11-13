@@ -1,0 +1,440 @@
+//! The terrain store (TERRAIN_PLAN.md): Copernicus GLO-30's tiles kept on a node's disk as published, the first
+//! small form of a store node. Only a node started with `--terrain-store <dir>` has one; it makes the terrain squares
+//! every other node holds from it. A held region (`held` in the terrain source's file) is downloaded once in full
+//! (step 3); anywhere else a tile is downloaded the first time it's needed and kept under the cap, least recently
+//! used first out. Until store nodes are designed properly, what the store doesn't hold comes from AWS.
+//!
+//! On disk, one folder a tile with its five layers as AWS has them: `<dir>/glo30/N31_00_W008_00/DEM.tif`, `HEM.tif`,
+//! `EDM.tif`, `FLM.tif`, `WBM.tif`, each written to a `.part` file and renamed, so a cut-off download leaves nothing
+//! that looks whole. A tile AWS has no file for is all sea, listed in `<dir>/glo30/sea.txt` so it isn't asked again.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::glo30::{self, Part, Raster, PARTS};
+
+/// GLO-30 on AWS Open Data, public: the default until the terrain source's file says otherwise.
+pub const AWS: &str = "https://copernicus-dem-30m.s3.amazonaws.com/";
+/// How long one file may take: the largest are ~50 MB.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_FILE: usize = 128 << 20;
+/// Tiles kept decoded: one is 5 layers of 3600 × 3600 posts, ~260 MB.
+const KEEP_DECODED: usize = 4;
+
+/// A region held in full: a box of whole degrees, south and west inclusive.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    pub name: String,
+    pub south: f64,
+    pub north: f64,
+    pub west: f64,
+    pub east: f64,
+}
+
+impl Region {
+    /// The 1° tiles it holds, as their south-west corners.
+    pub fn tiles(&self) -> Vec<(i32, i32)> {
+        let mut out = Vec::new();
+        for lat in self.south.floor() as i32..self.north.ceil() as i32 {
+            for lon in self.west.floor() as i32..self.east.ceil() as i32 {
+                out.push((lat, lon));
+            }
+        }
+        out
+    }
+
+    pub fn contains(&self, (lat, lon): (i32, i32)) -> bool {
+        let (s, w) = (self.south.floor() as i32, self.west.floor() as i32);
+        (s..self.north.ceil() as i32).contains(&lat) && (w..self.east.ceil() as i32).contains(&lon)
+    }
+}
+
+/// One tile's layers, as read from its files.
+#[derive(Debug)]
+pub struct Tile {
+    pub layers: HashMap<Part, Raster>,
+}
+
+impl Tile {
+    pub fn layer(&self, p: Part) -> &Raster {
+        &self.layers[&p]
+    }
+}
+
+pub struct Store {
+    dir: PathBuf,
+    /// The tiles' folder on AWS, ending in `/`: the terrain source's `url`.
+    base_url: Mutex<String>,
+    cap_bytes: u64,
+    held: Mutex<Vec<Region>>,
+    decoded: Mutex<VecDeque<((i32, i32), Option<Arc<Tile>>)>>,
+    sea: Mutex<HashSet<(i32, i32)>>,
+    /// One download at a time.
+    fetching: tokio::sync::Mutex<()>,
+}
+
+static STORES: LazyLock<Mutex<HashMap<String, Arc<Store>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Gives a node its store.
+pub fn set(node_id: &str, store: Arc<Store>) {
+    STORES.lock().expect("stores").insert(node_id.to_string(), store);
+}
+
+/// The node's store, if it was started with one.
+pub fn of(node_id: &str) -> Option<Arc<Store>> {
+    STORES.lock().expect("stores").get(node_id).cloned()
+}
+
+impl Store {
+    pub fn open(dir: &Path, base_url: &str, cap_gb: f64) -> Result<Store, String> {
+        let root = dir.join("glo30");
+        std::fs::create_dir_all(&root).map_err(|e| format!("terrain store {}: {e}", root.display()))?;
+        // What a killed download left.
+        for entry in walk(&root) {
+            if entry.extension().is_some_and(|x| x == "part") {
+                let _ = std::fs::remove_file(&entry);
+            }
+        }
+        let sea = std::fs::read_to_string(root.join("sea.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(parse_name)
+            .collect();
+        Ok(Store {
+            dir: root,
+            base_url: Mutex::new(slash(base_url)),
+            cap_bytes: (cap_gb * 1e9) as u64,
+            held: Mutex::new(Vec::new()),
+            decoded: Mutex::new(VecDeque::new()),
+            sea: Mutex::new(sea),
+            fetching: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    /// Where the tiles are fetched from: the terrain source file's `url`.
+    pub fn set_base(&self, url: &str) {
+        *self.base_url.lock().expect("base") = slash(url);
+    }
+
+    pub fn set_held(&self, regions: Vec<Region>) {
+        *self.held.lock().expect("held") = regions;
+    }
+
+    pub fn held(&self) -> Vec<Region> {
+        self.held.lock().expect("held").clone()
+    }
+
+    fn folder(&self, (lat, lon): (i32, i32)) -> PathBuf {
+        self.dir.join(glo30::name(lat, lon))
+    }
+
+    /// Whether every layer of the tile is on disk, or it is known sea.
+    pub fn has(&self, t: (i32, i32)) -> bool {
+        self.sea.lock().expect("sea").contains(&t) || PARTS.iter().all(|p| self.folder(t).join(format!("{}.tif", p.suffix())).exists())
+    }
+
+    pub fn is_sea(&self, t: (i32, i32)) -> bool {
+        self.sea.lock().expect("sea").contains(&t)
+    }
+
+    /// The tile whose south-west corner is (lat, lon): None if it is all sea. Downloaded first if it isn't held.
+    pub async fn get(&self, t: (i32, i32)) -> Result<Option<Arc<Tile>>, String> {
+        if let Some(hit) = self.cached(t) {
+            return Ok(hit);
+        }
+        self.download(t).await?;
+        if self.is_sea(t) {
+            self.remember(t, None);
+            return Ok(None);
+        }
+        let folder = self.folder(t);
+        let tile = tokio::task::spawn_blocking(move || read_tile(&folder)).await.map_err(|e| e.to_string())??;
+        let tile = Arc::new(tile);
+        self.remember(t, Some(tile.clone()));
+        Ok(Some(tile))
+    }
+
+    fn cached(&self, t: (i32, i32)) -> Option<Option<Arc<Tile>>> {
+        let mut d = self.decoded.lock().expect("decoded");
+        let k = d.iter().position(|(k, _)| *k == t)?;
+        let hit = d.remove(k)?;
+        let out = hit.1.clone();
+        d.push_back(hit);
+        Some(out)
+    }
+
+    fn remember(&self, t: (i32, i32), tile: Option<Arc<Tile>>) {
+        let mut d = self.decoded.lock().expect("decoded");
+        d.retain(|(k, _)| *k != t);
+        d.push_back((t, tile));
+        while d.len() > KEEP_DECODED {
+            d.pop_front();
+        }
+    }
+
+    /// Fetches the tile's files that aren't on disk; marks it sea if AWS has none.
+    pub async fn download(&self, t: (i32, i32)) -> Result<(), String> {
+        if self.has(t) {
+            touch(&self.folder(t));
+            return Ok(());
+        }
+        let _one = self.fetching.lock().await;
+        if self.has(t) {
+            return Ok(());
+        }
+        let name = glo30::name(t.0, t.1);
+        let folder = self.folder(t);
+        for part in PARTS {
+            let file = folder.join(format!("{}.tif", part.suffix()));
+            if file.exists() {
+                continue;
+            }
+            let url = format!("{}{}", self.base_url.lock().expect("base"), part.path(&name));
+            let req = crate::sources::http::Request { url: &url, form: None, timeout: FETCH_TIMEOUT, max_bytes: MAX_FILE, range: None };
+            match crate::sources::http::fetch(&req).await {
+                Ok(body) => {
+                    // Read before it is kept: a file the reader refuses is never stored.
+                    let check = body.clone();
+                    tokio::task::spawn_blocking(move || glo30::decode(&check).map(|_| ())).await.map_err(|e| e.to_string())??;
+                    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                    let part_file = file.with_extension("part");
+                    std::fs::write(&part_file, &body).map_err(|e| format!("terrain store: {e}"))?;
+                    std::fs::rename(&part_file, &file).map_err(|e| format!("terrain store: {e}"))?;
+                }
+                Err(e) if part == Part::Dem && e.starts_with("404") => {
+                    self.sea.lock().expect("sea").insert(t);
+                    let mut list: Vec<String> = self.sea.lock().expect("sea").iter().map(|&(a, b)| glo30::name(a, b)).collect();
+                    list.sort();
+                    std::fs::write(self.dir.join("sea.txt"), list.join("\n") + "\n").map_err(|e| format!("terrain store: {e}"))?;
+                    return Ok(());
+                }
+                Err(e) => return Err(format!("GLO-30 {name} {}: {e}", part.suffix())),
+            }
+        }
+        tracing::info!(tile = name, "GLO-30 tile stored");
+        self.trim();
+        Ok(())
+    }
+
+    /// What the store holds: per held region its tiles held / wanted and bytes, then the rest.
+    pub fn account(&self) -> (Vec<(String, u32, u32, u64)>, u32, u64) {
+        let held = self.held();
+        let mut regions: Vec<(String, u32, u32, u64)> = held.iter().map(|r| (r.name.clone(), 0, r.tiles().len() as u32, 0)).collect();
+        let (mut other_tiles, mut other_bytes) = (0u32, 0u64);
+        for (t, bytes) in self.on_disk() {
+            match held.iter().position(|r| r.contains(t)) {
+                Some(k) => {
+                    regions[k].1 += 1;
+                    regions[k].3 += bytes;
+                }
+                None => {
+                    other_tiles += 1;
+                    other_bytes += bytes;
+                }
+            }
+        }
+        // Known sea counts as held: there is nothing to fetch.
+        for &t in self.sea.lock().expect("sea").iter() {
+            if let Some(k) = held.iter().position(|r| r.contains(t)) {
+                regions[k].1 += 1;
+            }
+        }
+        (regions, other_tiles, other_bytes)
+    }
+
+    /// The tiles on disk, whole, with their bytes.
+    fn on_disk(&self) -> Vec<((i32, i32), u64)> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
+        entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let t = parse_name(&e.file_name().to_string_lossy())?;
+                let bytes: u64 = PARTS
+                    .iter()
+                    .map(|p| std::fs::metadata(e.path().join(format!("{}.tif", p.suffix()))).map(|m| m.len()))
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?
+                    .into_iter()
+                    .sum();
+                Some((t, bytes))
+            })
+            .collect()
+    }
+
+    /// Past the cap, the least recently used tiles outside every held region go.
+    fn trim(&self) {
+        let held = self.held();
+        let mut loose: Vec<((i32, i32), u64, std::time::SystemTime)> = self
+            .on_disk()
+            .into_iter()
+            .filter(|(t, _)| !held.iter().any(|r| r.contains(*t)))
+            .map(|(t, b)| {
+                let used = std::fs::metadata(self.folder(t).join("DEM.tif")).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                (t, b, used)
+            })
+            .collect();
+        let mut total: u64 = loose.iter().map(|l| l.1).sum();
+        loose.sort_by_key(|l| l.2);
+        for (t, b, _) in loose {
+            if total <= self.cap_bytes {
+                break;
+            }
+            if std::fs::remove_dir_all(self.folder(t)).is_ok() {
+                total -= b;
+                self.decoded.lock().expect("decoded").retain(|(k, _)| *k != t);
+                tracing::info!(tile = glo30::name(t.0, t.1), "GLO-30 tile let go: over the store's cap");
+            }
+        }
+    }
+}
+
+fn slash(url: &str) -> String {
+    if url.ends_with('/') { url.to_string() } else { format!("{url}/") }
+}
+
+/// Marks a tile used now, for the cap's least-recently-used order.
+fn touch(folder: &Path) {
+    if let Ok(f) = std::fs::File::options().append(true).open(folder.join("DEM.tif")) {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
+fn read_tile(folder: &Path) -> Result<Tile, String> {
+    let mut layers = HashMap::new();
+    for p in PARTS {
+        let bytes = std::fs::read(folder.join(format!("{}.tif", p.suffix()))).map_err(|e| format!("terrain store: {e}"))?;
+        layers.insert(p, glo30::decode(&bytes)?);
+    }
+    let dem = &layers[&Part::Dem];
+    if layers.values().any(|r| (r.width, r.height, r.north, r.west) != (dem.width, dem.height, dem.north, dem.west)) {
+        return Err(format!("terrain store {}: layers don't line up", folder.display()));
+    }
+    Ok(Tile { layers })
+}
+
+/// `N31_00_W008_00` back to (31, -8).
+pub fn parse_name(s: &str) -> Option<(i32, i32)> {
+    let s = s.trim();
+    let b = s.as_bytes();
+    if b.len() != 14 || !s.is_ascii() || &s[3..7] != "_00_" || &s[11..] != "_00" {
+        return None;
+    }
+    let lat: i32 = s[1..3].parse().ok()?;
+    let lon: i32 = s[8..11].parse().ok()?;
+    let lat = match b[0] {
+        b'N' => lat,
+        b'S' => -lat,
+        _ => return None,
+    };
+    let lon = match b[7] {
+        b'E' => lon,
+        b'W' => -lon,
+        _ => return None,
+    };
+    Some((lat, lon))
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_go_both_ways() {
+        for t in [(31, -8), (-1, 0), (0, 179), (-90, -180), (89, 12)] {
+            assert_eq!(parse_name(&glo30::name(t.0, t.1)), Some(t));
+        }
+        assert_eq!(parse_name("N31_00_W008_01"), None);
+    }
+
+    /// A stub of the bucket: tile N31 W008's five layers (4 × 3 posts), 404 for anything else. Counts requests.
+    async fn bucket() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use crate::weather::glo30::test_files::{bytes_at, floats_at};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let heights: Vec<f32> = (0..12).map(|k| 1000.0 + k as f32 * 0.123_456_7).collect();
+        let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+        for p in PARTS {
+            let body = match p {
+                Part::Dem => floats_at(&heights, 4, 3, 32.0, -8.0, 2),
+                Part::Hem => floats_at(&[1.5; 12], 4, 3, 32.0, -8.0, 2),
+                _ => bytes_at(&[1; 12], 4, 3, 32.0, -8.0),
+            };
+            files.insert(format!("/{}", p.path(&glo30::name(31, -8))), body);
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { return };
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = vec![0; 4096];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
+                let reply = match files.get(&path) {
+                    Some(b) => [format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", b.len()).into_bytes(), b.clone()].concat(),
+                    None => b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_vec(),
+                };
+                let _ = s.write_all(&reply).await;
+            }
+        });
+        (url, asked)
+    }
+
+    #[tokio::test]
+    async fn a_tile_is_fetched_whole_kept_and_the_sea_remembered() {
+        let dir = std::env::temp_dir().join(format!("c2-terrain-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (url, asked) = bucket().await;
+        let store = Store::open(&dir, &url, 50.0).unwrap();
+        let tile = store.get((31, -8)).await.unwrap().expect("land");
+        let dem = tile.layer(Part::Dem);
+        assert_eq!((dem.width, dem.height, dem.north, dem.west), (4, 3, 32.0, -8.0));
+        assert_eq!(dem.at(2, 3).to_bits(), (1000.0f32 + 11.0 * 0.123_456_7).to_bits(), "as served, bit for bit");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 5, "five layers");
+        assert!(store.get((30, -20)).await.unwrap().is_none(), "no file: sea");
+        assert!(std::fs::read_to_string(dir.join("glo30/sea.txt")).unwrap().contains("N30_00_W020_00"));
+        // A fresh store on the same folder asks for nothing: both are held. A .part left by a kill is cleared.
+        std::fs::write(dir.join("glo30/N31_00_W008_00/HEM.part"), b"cut").unwrap();
+        let again = Store::open(&dir, &url, 50.0).unwrap();
+        assert!(!dir.join("glo30/N31_00_W008_00/HEM.part").exists());
+        let before = asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(again.get((31, -8)).await.unwrap().is_some() && again.get((30, -20)).await.unwrap().is_none());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), before, "nothing fetched again");
+        // A held region counts what it has.
+        again.set_held(vec![Region { name: "Box".into(), south: 30.0, north: 32.0, west: -20.0, east: -7.0 }]);
+        let (regions, other, _) = again.account();
+        assert_eq!((regions[0].1, regions[0].2, other), (2, 26, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_region_holds_its_whole_degrees() {
+        let r = Region { name: "x".into(), south: 19.0, north: 37.0, west: -17.5, east: 12.0 };
+        assert_eq!(r.tiles().len(), 18 * 30);
+        assert!(r.contains((19, -18)) && r.contains((36, 11)));
+        assert!(!r.contains((37, 0)) && !r.contains((20, 12)));
+    }
+}

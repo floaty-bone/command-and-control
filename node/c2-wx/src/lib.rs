@@ -23,6 +23,13 @@
 //! value is `offset + scale * q`, q an i16. Its prediction is the q before it in its row, or for a row's first
 //! the q above it, or 0 for a plane's first (each step and level is a plane); a missing value's q is its
 //! prediction. `scale` is the field's precision (`FIELDS`) unless its range needs more than 16 bits.
+//!
+//! Version 3 (a tile with an exact field: terrain heights, TERRAIN_PLAN.md) differs in three places: lat0, lon0,
+//! dlat and dlon are f64; each field's head has a kind u8 after per_level (0 quantised as above, 1 exact); and an
+//! exact field's values are its f32 bit patterns, each predicted as above (bits before it in its row, above it for a
+//! row's first, 0 for a plane's first), the u32 difference zigzagged, written as four planes of n bytes, lowest byte
+//! first. An exact field has has_missing 0 (a NaN is in its bits); its scale and offset are unused. A tile with no
+//! exact field is written as version 2.
 
 pub mod derive;
 pub mod sample;
@@ -69,12 +76,23 @@ pub const FIELDS: &[(&str, &str, bool, f32)] = &[
     // model's cloud tops (the highest of its cloud layers' tops) everywhere.
     ("etop", "m", false, 10.0),
     ("ctop", "m", false, 10.0),
-    // Terrain heights (WEATHER_PLAN.md step 3), metres above mean sea level: a terrain tile's only field.
-    ("elev", "m", false, 1.0),
+    // Terrain (TERRAIN_PLAN.md): heights in metres above mean sea level, kept exact (precision 0: every value bit for
+    // bit, never quantised), and with GLO-30 its own uncertainty beside them, as it gives it: the height error map
+    // (`elev_err`, m, exact), and its editing, filling and water body masks (`edm`, `flm`, `wbm`: GLO-30's codes).
+    ("elev", "m", false, 0.0),
+    ("elev_err", "m", false, 0.0),
+    ("edm", "index", false, 1.0),
+    ("flm", "index", false, 1.0),
+    ("wbm", "index", false, 1.0),
 ];
 
-/// A terrain tile's model name: one field, `elev`, one step, no levels.
+/// A terrain tile's model name: one step, no levels; `elev`, and with GLO-30 its masks.
 pub const TERRAIN: &str = "TERRAIN";
+
+/// Whether a field is kept exact (precision 0) rather than quantised.
+pub fn is_exact(name: &str) -> bool {
+    FIELDS.iter().any(|f| f.0 == name && f.3 == 0.0)
+}
 
 /// Whether a field is on every level, by name.
 pub fn per_level(name: &str) -> Option<bool> {

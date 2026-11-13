@@ -1,2 +1,7 @@
 # The side-test mesh build (cargo --target-dir target/side-test)
 /target/
+
+# Too large for git: fetched as geodesy/README.md says (TERRAIN_PLAN.md).
+geodesy/egm2008-1.pgm
+# The terrain store (--terrain-store): GLO-30 tiles as published.
+node/terrain-store/

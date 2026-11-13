@@ -99,8 +99,43 @@ it, delete `node/pki` and the nodes' databases.
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
 | 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | ✅ Done (17/17) |
 | 16 | Fleet coordination: who goes (priced by each asset's own planner), many jobs across a team, our own aircraft kept apart in 4D and in flight, work handed on | [FLEET_PLAN.md](./plans/FLEET_PLAN.md) | 📝 Planned (0/6) |
+| 17 | Terrain: Copernicus GLO-30 for the planner and the map, held by a store node (Morocco and Algeria in full) | [TERRAIN_PLAN.md](./plans/TERRAIN_PLAN.md) | 🟡 1/5 |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
+
+---
+
+## Item 17 — Terrain: Copernicus GLO-30 🟡
+
+Mapzen's SRTM-era terrain (rank 10 in [TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md)) gives way to
+Copernicus GLO-30 (rank 5, the best free one) for everything that decides and for the map, which takes its terrain
+from its node so it shows what the planner uses. A node started with `--terrain-store` keeps the raw tiles: Morocco
+and Algeria in full, elsewhere fetched from AWS when first needed. GLO-30 is never edited (the user, 2026-11-13):
+every 1″ post unrounded, no margins, its error map kept per post beside the heights, the planner on the posts
+themselves and fast through exact indexes. Plan: [TERRAIN_PLAN.md](./plans/TERRAIN_PLAN.md); recommendations taken.
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | GLO-30 read and converted; the store on disk | ✅ | |
+| 2 | Squares made from GLO-30 at 1″; every reader on them | ⬜ | |
+| 3 | The held region downloaded in full; the store shown | ⬜ | |
+| 4 | Map tiles from the node | ⬜ | |
+| 5 | One terrain everywhere: checked end to end; Mapzen gone from deciding | ⬜ | |
+
+**Step 1 done 2026-11-13.** GLO-30 is read as published: `weather/glo30.rs` decodes a tile's five layers (heights,
+height error map, editing, filling and water body masks) with the `tiff` crate, which undoes GLO-30's floating-point
+predictor; on the real Toubkal tile N31 W008 all 64.8 M posts match an independent decoder (zlib and the predictor by
+hand in numpy) bit for bit. The posts are pixel-is-point on whole arc seconds from the tile's north-west corner, so a
+square is a copy of posts, never a resampling. `c2_route::geoid2008` reads GeographicLib's EGM2008 1′ grid with its
+cubic interpolation, ported from `Geoid.cpp` (0.003 m at worst against the model; Timbuktu 28.7881 m, the poles
+14.898 m and −30.150 m); near Toubkal EGM2008 is 1.95 m above EGM96, so the conversion matters. GLO-30's open sea
+reads exactly 0.0 (3.8 M posts off Essaouira), confirming EGM2008 heights; in our EGM96 heights the sea becomes
+N₂₀₀₈ − N₉₆ (−0.6 to +1.9 m here), so the map will take the sea from GLO-30's water mask, not from height 0.
+`weather/store.rs`: `--terrain-store <dir> --egm2008 <pgm>` (`--terrain-store-gb`, 50), one folder a tile, files
+read before they're kept and written through `.part`, 404 remembered as sea, least recently used out past the cap
+except held regions. `c2-wx` format v3 keeps a field exact (Float32 bit patterns, predicted and split into byte
+planes); weather tiles stay v2, which the browser reads.
+
 
 ---
 

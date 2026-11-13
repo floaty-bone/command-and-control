@@ -28,6 +28,7 @@ pub mod compile;
 pub mod divert;
 pub mod geo;
 pub mod geoid;
+pub mod geoid2008;
 pub mod mask;
 pub mod mesh;
 pub mod par;

@@ -79,6 +79,20 @@ struct Args {
     #[arg(long, default_value_t = 500)]
     onboard_mb: u64,
 
+    /// Keep a terrain store here (TERRAIN_PLAN.md): Copernicus GLO-30's tiles as published, held regions in full and
+    /// the rest as needed. Only a node with one makes terrain from GLO-30; others take it from the mesh.
+    #[arg(long, requires = "egm2008")]
+    terrain_store: Option<std::path::PathBuf>,
+
+    /// The most the store keeps outside its held regions, in GB; the least recently used go first.
+    #[arg(long, default_value_t = 50.0)]
+    terrain_store_gb: f64,
+
+    /// GeographicLib's EGM2008 1′ grid (`egm2008-1.pgm`, fetched as geodesy/README.md says), which GLO-30's heights
+    /// are measured from. Needed with --terrain-store.
+    #[arg(long)]
+    egm2008: Option<std::path::PathBuf>,
+
     /// A folder of vehicle performance models (`<vehicle>.toml`, ROUTE_PLANNING_PLAN step 2.1), each over its
     /// built-in placeholder; a figure a file leaves out stays the placeholder. Without it, the placeholders.
     #[arg(long)]
@@ -305,6 +319,21 @@ async fn main() -> std::io::Result<()> {
                 tokio::spawn(c2_node::lattice::run(node.clone(), cfg));
             }
             _ => tracing::warn!("--lattice-url needs LATTICE_TOKEN; not bridging to Lattice"),
+        }
+    }
+    // A store node keeps GLO-30 itself (TERRAIN_PLAN.md); it needs EGM2008 to turn GLO-30 into our heights.
+    if let (Some(dir), Some(grid)) = (&args.terrain_store, &args.egm2008) {
+        let grid = grid.clone();
+        match tokio::task::spawn_blocking(move || c2_route::geoid2008::load(&grid)).await {
+            Ok(Ok(())) => match c2_node::weather::store::Store::open(dir, c2_node::weather::store::AWS, args.terrain_store_gb) {
+                Ok(store) => {
+                    tracing::info!(dir = %dir.display(), cap_gb = args.terrain_store_gb, "terrain store");
+                    c2_node::weather::store::set(&node.node_id, std::sync::Arc::new(store));
+                }
+                Err(why) => tracing::error!(why, "no terrain store"),
+            },
+            Ok(Err(why)) => tracing::error!(why, "no terrain store: the EGM2008 grid can't be read"),
+            Err(e) => tracing::error!(error = %e, "no terrain store"),
         }
     }
     // Any node with internet may fetch (WEATHER_PLAN.md step 3); each source by one node at a time, by lease.

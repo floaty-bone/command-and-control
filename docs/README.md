@@ -6,6 +6,7 @@ Start with [PROGRESS.md](./PROGRESS.md): what's built and what's next.
 | --- | --- |
 | [PROGRESS.md](./PROGRESS.md) | The running log. Updated with every step. |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | The target system: nodes, the mesh, the data model, and where we diverge from Lattice. |
+| [FUTURE.md](./FUTURE.md) | Things to do one day, so they aren't forgotten. |
 
 ## Plans
 
@@ -38,3 +39,4 @@ Source material on Anduril's Lattice, which this app is measured against.
 | [LATTICE_BENCHMARK.md](./reference/LATTICE_BENCHMARK.md) | Feature-by-feature scorecard from Lattice's public developer docs, and the roadmap. |
 | [LATTICE_ARCHITECTURE.md](./reference/LATTICE_ARCHITECTURE.md) | Lattice's tech stack and data flows. |
 | [LATTICE_TECH_STACK.md](./reference/LATTICE_TECH_STACK.md) | Lattice's technology stack compared with its peers. |
+| [TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md) | Elevation datasets ranked for low-level flight at 200 m/s, and what none of them solve. |
