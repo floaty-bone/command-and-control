@@ -415,6 +415,35 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A candidate's bid (FLEET_PLAN step 1): on station in, left, stay, in right-aligned columns; dim when rough. */
+.prop-meta.bid {
+  display: flex;
+  gap: var(--s2);
+}
+.bid__cell {
+  min-width: 38px;
+  text-align: right;
+}
+.bid__lead {
+  margin-right: var(--s2);
+}
+.bid__exposed {
+  color: var(--caution);
+}
+.bid--rough .bid__cell {
+  opacity: 0.6;
+}
+/* The columns' names over the list, at the rows' own right edge. */
+.bid-head {
+  display: flex;
+  height: 16px;
+  align-items: center;
+  padding: 0 var(--s3);
+}
+.bid-head .prop-meta {
+  margin-left: auto;
+}
+
 /* An empty list, said where its rows would be. */
 .prop-empty {
   margin: 0;

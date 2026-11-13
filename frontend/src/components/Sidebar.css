@@ -207,3 +207,36 @@
   background: var(--bg-control-hover);
   color: var(--text);
 }
+
+/* Rows picked together: one dense line with the count and two small tools, quiet until the delete is hovered. */
+.sidebar__picked {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  height: 22px;
+  padding: 0 var(--s3);
+  border-bottom: 1px solid var(--separator);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.sidebar__picked > span {
+  flex: 1;
+}
+.sidebar__picked-tool {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.sidebar__picked-tool:hover {
+  color: var(--text-primary);
+}
+.sidebar__picked-tool--danger:hover {
+  color: var(--red, var(--orange));
+}

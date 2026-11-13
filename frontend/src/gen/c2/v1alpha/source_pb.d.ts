@@ -174,7 +174,7 @@ export declare const SourceSchema: GenMessage<Source>;
  */
 export declare type TerrainSet = Message<"c2.v1alpha.TerrainSet"> & {
   /**
-   * Between two heights, degrees: 1/1200 (3″, about 90 m).
+   * Between two heights, degrees: 1/3600 (1″, about 30 m) from GLO-30.
    *
    * @generated from field: double spacing_deg = 1;
    */
@@ -191,6 +191,28 @@ export declare type TerrainSet = Message<"c2.v1alpha.TerrainSet"> & {
    * @generated from field: uint64 bytes = 3;
    */
   bytes: bigint;
+
+  /**
+   * The terrain store the squares are made from (TERRAIN_PLAN.md step 3), on the node that makes them; unset without.
+   *
+   * @generated from field: c2.v1alpha.TerrainStore store = 4;
+   */
+  store?: TerrainStore | undefined;
+
+  /**
+   * The map's terrain at zoom 0 to 8 (TERRAIN_PLAN.md step 5), made by the store: GLO-30 over its held regions,
+   * Mapzen's kept backdrop elsewhere. Only tiles over a held region or asked for by a map.
+   *
+   * @generated from field: repeated c2.v1alpha.MapTerrainTile map_tiles = 5;
+   */
+  mapTiles: MapTerrainTile[];
+
+  /**
+   * How they were made: tiles of another version are made again.
+   *
+   * @generated from field: uint32 map_version = 6;
+   */
+  mapVersion: number;
 };
 
 /**
@@ -198,6 +220,146 @@ export declare type TerrainSet = Message<"c2.v1alpha.TerrainSet"> & {
  * Use `create(TerrainSetSchema)` to create a new message.
  */
 export declare const TerrainSetSchema: GenMessage<TerrainSet>;
+
+/**
+ * One map terrain tile (Web Mercator, 256 x 256, Terrarium-encoded PNG), an object of type
+ * application/x-c2-terrain-map.
+ *
+ * @generated from message c2.v1alpha.MapTerrainTile
+ */
+export declare type MapTerrainTile = Message<"c2.v1alpha.MapTerrainTile"> & {
+  /**
+   * @generated from field: uint32 z = 1;
+   */
+  z: number;
+
+  /**
+   * @generated from field: uint32 x = 2;
+   */
+  x: number;
+
+  /**
+   * @generated from field: uint32 y = 3;
+   */
+  y: number;
+
+  /**
+   * @generated from field: string object_id = 4;
+   */
+  objectId: string;
+
+  /**
+   * False while part of it is drawn flat at sea level for want of data (the backdrop couldn't be fetched, or a held
+   * 1° tile isn't in yet): it is made again once it can be.
+   *
+   * @generated from field: bool complete = 5;
+   */
+  complete: boolean;
+};
+
+/**
+ * Describes the message c2.v1alpha.MapTerrainTile.
+ * Use `create(MapTerrainTileSchema)` to create a new message.
+ */
+export declare const MapTerrainTileSchema: GenMessage<MapTerrainTile>;
+
+/**
+ * A map tile asked for by its address.
+ *
+ * @generated from message c2.v1alpha.MapTileKey
+ */
+export declare type MapTileKey = Message<"c2.v1alpha.MapTileKey"> & {
+  /**
+   * @generated from field: uint32 z = 1;
+   */
+  z: number;
+
+  /**
+   * @generated from field: uint32 x = 2;
+   */
+  x: number;
+
+  /**
+   * @generated from field: uint32 y = 3;
+   */
+  y: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.MapTileKey.
+ * Use `create(MapTileKeySchema)` to create a new message.
+ */
+export declare const MapTileKeySchema: GenMessage<MapTileKey>;
+
+/**
+ * What a terrain store holds: GLO-30's 1° tiles as published, its held regions downloaded in full, the rest as needed.
+ *
+ * @generated from message c2.v1alpha.TerrainStore
+ */
+export declare type TerrainStore = Message<"c2.v1alpha.TerrainStore"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.StoreRegion regions = 1;
+   */
+  regions: StoreRegion[];
+
+  /**
+   * Tiles outside every held region, kept under the cap, and their bytes.
+   *
+   * @generated from field: uint32 other_tiles = 2;
+   */
+  otherTiles: number;
+
+  /**
+   * @generated from field: uint64 other_bytes = 3;
+   */
+  otherBytes: bigint;
+
+  /**
+   * The most those may take.
+   *
+   * @generated from field: uint64 cap_bytes = 4;
+   */
+  capBytes: bigint;
+};
+
+/**
+ * Describes the message c2.v1alpha.TerrainStore.
+ * Use `create(TerrainStoreSchema)` to create a new message.
+ */
+export declare const TerrainStoreSchema: GenMessage<TerrainStore>;
+
+/**
+ * A region held in full: its 1° tiles held (known sea included) out of all of them, and the bytes on disk.
+ *
+ * @generated from message c2.v1alpha.StoreRegion
+ */
+export declare type StoreRegion = Message<"c2.v1alpha.StoreRegion"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: uint32 held = 2;
+   */
+  held: number;
+
+  /**
+   * @generated from field: uint32 wanted = 3;
+   */
+  wanted: number;
+
+  /**
+   * @generated from field: uint64 bytes = 4;
+   */
+  bytes: bigint;
+};
+
+/**
+ * Describes the message c2.v1alpha.StoreRegion.
+ * Use `create(StoreRegionSchema)` to create a new message.
+ */
+export declare const StoreRegionSchema: GenMessage<StoreRegion>;
 
 /**
  * What a node holds on board (WEATHER_PLAN.md step 3), on its TEMPLATE_NODE entity.
@@ -369,6 +531,31 @@ export declare type WeatherWanted = Message<"c2.v1alpha.WeatherWanted"> & {
  * Use `create(WeatherWantedSchema)` to create a new message.
  */
 export declare const WeatherWantedSchema: GenMessage<WeatherWanted>;
+
+/**
+ * Terrain squares a node's map wants and doesn't hold, each a box of one square (its south-west corner and size).
+ *
+ * @generated from message c2.v1alpha.TerrainWanted
+ */
+export declare type TerrainWanted = Message<"c2.v1alpha.TerrainWanted"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.WeatherBox squares = 1;
+   */
+  squares: WeatherBox[];
+
+  /**
+   * Map tiles at zoom 0 to 8 the store hasn't made (TERRAIN_PLAN.md step 5).
+   *
+   * @generated from field: repeated c2.v1alpha.MapTileKey map_tiles = 2;
+   */
+  mapTiles: MapTileKey[];
+};
+
+/**
+ * Describes the message c2.v1alpha.TerrainWanted.
+ * Use `create(TerrainWantedSchema)` to create a new message.
+ */
+export declare const TerrainWantedSchema: GenMessage<TerrainWanted>;
 
 /**
  * One model run, cut into tiles at the gateway: what every node fetches the part of it needs.

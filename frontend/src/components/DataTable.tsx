@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { keepLayout, layout } from '../lib/layout'
+import { clearPicked, getAnchor, setAnchor, setPicked, togglePicked, usePicked } from '../lib/pickStore'
 import './DataTable.css'
 
 export interface Column<T> {
@@ -97,6 +98,30 @@ export default function DataTable<T>({
   rename,
 }: Props<T>) {
   // Folded groups are kept across reloads; a folded row (a team's shares) only while the page is open.
+  // Rows picked together with Ctrl- or Shift-click; a plain click goes back to the one.
+  const picked = usePicked()
+  const table = useRef<HTMLDivElement>(null)
+  useEffect(() => () => clearPicked(), [])
+  const click = (e: React.MouseEvent, r: T, key: string) => {
+    if (e.ctrlKey || e.metaKey) {
+      const was = table.current?.querySelector('.table__row--selected')?.getAttribute('data-key')
+      togglePicked(key, was && was !== key ? [was] : [])
+      return
+    }
+    if (e.shiftKey) {
+      const keys = [...(table.current?.querySelectorAll('[data-key]') ?? [])].map((el) => el.getAttribute('data-key')!)
+      const from = keys.indexOf(getAnchor() ?? table.current?.querySelector('.table__row--selected')?.getAttribute('data-key') ?? key)
+      const to = keys.indexOf(key)
+      if (from >= 0 && to >= 0) {
+        setPicked(keys.slice(Math.min(from, to), Math.max(from, to) + 1))
+        setAnchor(keys[from])
+        return
+      }
+    }
+    clearPicked()
+    setAnchor(key)
+    onSelect(r)
+  }
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(layout().groups?.[id]))
   const [sort, setSortState] = useState<Sort>(() => sorts.get(id) ?? null)
   const setSort = (s: Sort) => {
@@ -168,7 +193,7 @@ export default function DataTable<T>({
           'table__row',
           depth && 'table__row--child',
           kids && 'table__row--parent',
-          isSelected(r) && 'table__row--selected',
+          (picked.size > 1 ? picked.has(key) : isSelected(r)) && 'table__row--selected',
           lit && 'table__row--drop',
           dragged !== null && rowKey(dragged) === key && 'table__row--dragged',
           rowClass?.(r),
@@ -176,7 +201,8 @@ export default function DataTable<T>({
           .filter(Boolean)
           .join(' ')}
         title={rowTitle?.(r)}
-        onClick={() => onSelect(r)}
+        aria-selected={picked.size > 1 ? picked.has(key) : undefined}
+        onClick={(e) => click(e, r, key)}
         onDoubleClick={() => onActivate?.(r)}
         onContextMenu={(e) => {
           e.stopPropagation()
@@ -229,6 +255,8 @@ export default function DataTable<T>({
     <div
       className={['table', (onMenuEmpty || drag) && 'table--fill', dropAt === '' && 'table--drop'].filter(Boolean).join(' ')}
       role="table"
+      ref={table}
+      aria-multiselectable
       style={style}
       onContextMenu={onMenuEmpty}
       onDragOver={(e) => over(e, null)}

@@ -77,10 +77,11 @@ pub fn hazard(e: &Entity) -> Option<Hazard> {
 /// Slower than this a track is taken as standing still, m/s: a parked vehicle's report jitters.
 pub const MOVING_MPS: f64 = 1.0;
 
-/// A track an operator has given a threat range. One that moves (step 3.4) can be anywhere its speed takes it since
-/// it was last heard of, so its ring grows from then at that speed; one that stands is where it was, now.
+/// A track an operator calls a threat and has given a range. Unticking Threat switches it off and keeps the range,
+/// so ticking it again brings it back. One that moves (step 3.4) can be anywhere its speed takes it since it was
+/// last heard of, so its ring grows from then at that speed; one that stands is where it was, now.
 pub fn threat(e: &Entity, now_ms: i64) -> Option<Threat> {
-    let tp = e.target_priority.as_ref().filter(|t| t.threat_range_m > 0.0)?;
+    let tp = e.target_priority.as_ref().filter(|t| t.threat && t.threat_range_m > 0.0)?;
     let (lat, lon) = crate::capable::position(e)?;
     let speed = e.location.as_ref().map_or(0.0, |l| l.speed_mps);
     let moving = speed >= MOVING_MPS;
@@ -156,9 +157,13 @@ mod tests {
         let t = Entity {
             entity_id: "t-1".into(),
             location: Some(Location { position: Some(Position { lat_deg: 31.2, lon_deg: -7.1, alt_hae_m: 0.0 }), ..Default::default() }),
-            target_priority: Some(TargetPriority { threat_range_m: 8000.0, line_of_sight: true, ..Default::default() }),
+            target_priority: Some(TargetPriority { threat: true, threat_range_m: 8000.0, line_of_sight: true, ..Default::default() }),
             ..Default::default()
         };
+        // Threat unticked: switched off, its range kept.
+        let mut off = t.clone();
+        off.target_priority.as_mut().unwrap().threat = false;
+        assert!(threat(&off, 5).is_none(), "unticked is no threat");
         let th = threat(&t, 5).unwrap();
         assert_eq!((th.range_m, th.line_of_sight, th.seen_ms), (8000.0, true, 5));
         assert_eq!(th.speed_mps, 0.0, "standing");

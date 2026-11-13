@@ -28,10 +28,10 @@ pub const K_FACTOR: f64 = 4.0 / 3.0;
 pub const DEFAULT_ANTENNA_M: f64 = 10.0;
 /// A threat that has moved this far (or could have, at its speed) is masked from afresh.
 pub const MOVE_M: f64 = 500.0;
-/// Along a ray, the terrain's own spacing.
+/// Along a ray, the spacing where the ground isn't held as posts; where it is (GLO-30), the posts' own spacing.
 pub const STEP_M: f64 = 90.0;
-/// At most this many samples a ray: past it the step grows.
-pub const MAX_SAMPLES: usize = 6000;
+/// At most this many samples a ray: past it the step grows (at GLO-30's 30 m, past 300 km).
+pub const MAX_SAMPLES: usize = 10_000;
 /// The fan's rays: as many as keep two steps between neighbours at the reach, within these.
 pub const MIN_RAYS: usize = 360;
 pub const MAX_RAYS: usize = 4096;
@@ -115,8 +115,9 @@ impl Viewshed {
     /// A viewshed from an antenna `antenna_m` over the ground at `at`, out to `range_m`; `rays` to fix the fan's
     /// count (a display's), or None for the planner's, which keeps neighbours no more than two steps apart.
     pub fn new(at: LatLon, antenna_m: f64, range_m: f64, ground: SharedGround, rays: Option<usize>, generation: u64) -> Viewshed {
-        let range_m = range_m.max(STEP_M);
-        let step = STEP_M.max(range_m / MAX_SAMPLES as f64);
+        let base = ground.post_spacing_m().unwrap_or(STEP_M);
+        let range_m = range_m.max(base);
+        let step = base.max(range_m / MAX_SAMPLES as f64);
         let n = (range_m / step).ceil() as usize;
         let rays = rays
             .unwrap_or_else(|| (std::f64::consts::TAU * range_m / (2.0 * step)).ceil() as usize)

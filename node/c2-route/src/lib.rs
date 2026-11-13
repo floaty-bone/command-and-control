@@ -25,12 +25,14 @@
 
 pub mod check;
 pub mod compile;
+pub mod dem;
 pub mod divert;
 pub mod geo;
 pub mod geoid;
 pub mod geoid2008;
 pub mod mask;
 pub mod mesh;
+pub mod minco;
 pub mod par;
 pub mod perf;
 pub mod reach;
@@ -38,4 +40,5 @@ pub mod replan;
 pub mod search;
 pub mod settings;
 pub mod shape;
+pub mod tube;
 pub mod view;

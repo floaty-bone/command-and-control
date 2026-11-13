@@ -41,6 +41,11 @@ pub struct Grid {
 
 impl Grid {
     pub fn build(frame: &Frame, area: Bbox, spacing: f64, levels: Vec<f64>, window: Window, wx: &dyn Weather) -> Grid {
+        Grid::build_in(frame, area, &crate::tube::Tube::straight(frame.length, 0.0), spacing, levels, window, wx)
+    }
+
+    /// `build`, reading only the points a bent tube (`tube::Tube::reads`) reaches within a cell: the rest isn't held.
+    pub fn build_in(frame: &Frame, area: Bbox, tube: &crate::tube::Tube, spacing: f64, levels: Vec<f64>, window: Window, wx: &dyn Weather) -> Grid {
         let cell = spacing.max(GRID_M);
         let nx = ((area.s1 - area.s0) / cell).ceil() as usize + 1;
         let ny = ((area.d1 - area.d0) / cell).ceil() as usize + 1;
@@ -49,13 +54,14 @@ impl Grid {
         let mut cells = Vec::with_capacity(nt * levels.len() * nx * ny);
         let points: Vec<_> = (0..ny)
             .flat_map(|y| (0..nx).map(move |x| (x, y)))
-            .map(|(x, y)| frame.to_latlon(Sd::new(area.s0 + x as f64 * cell, area.d0 + y as f64 * cell)))
+            .map(|(x, y)| Sd::new(area.s0 + x as f64 * cell, area.d0 + y as f64 * cell))
+            .map(|p| tube.reads(p, 2.0 * cell).then(|| frame.to_latlon(p)))
             .collect();
         for t in 0..nt {
             let when = t0 + t as i64 * HOUR_MS;
             for &alt in &levels {
                 for &p in &points {
-                    cells.push(wx.at(p, alt, when).map(|w| Cell {
+                    cells.push(p.and_then(|p| wx.at(p, alt, when)).map(|w| Cell {
                         ice: super::ice_of_index(w.icing),
                         turb: super::turb_of_edr(w.edr),
                         wind: w.wind_mps as f32,

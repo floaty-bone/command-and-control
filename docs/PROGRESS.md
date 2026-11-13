@@ -6,7 +6,7 @@ step. Each roadmap item has its own plan with step-by-step detail; this page is 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Roadmap item 15, route planning, is done (2026-11-11): all 17 steps of [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md), through the agent choosing compromises (Qwen3.5 4B: Look in both roles) and the flight controller's monitors. Still off for path-planning development: `weather_constraints` and `fuel_limits` (and the simulator's `FUEL_LIMITS`), to be switched back on. **Item 16, fleet coordination, planned (2026-11-11):** [FLEET_PLAN.md](./plans/FLEET_PLAN.md), six steps designed, the user's choices taken; survey in [FLEET_SURVEY.md](./reference/FLEET_SURVEY.md). Next: step 1 (bids; weather and fuel limits back on).
+**Now:** Roadmap item 15, route planning, is done (2026-11-11): all 17 steps of [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md), through the agent choosing compromises (Qwen3.5 4B: Look in both roles) and the flight controller's monitors. Still off for path-planning development: `weather_constraints` and `fuel_limits` (and the simulator's `FUEL_LIMITS`), to be switched back on. **Item 16, fleet coordination, planned (2026-11-11):** [FLEET_PLAN.md](./plans/FLEET_PLAN.md), six steps designed, the user's choices taken; survey in [FLEET_SURVEY.md](./reference/FLEET_SURVEY.md). Next: step 1 (bids; weather and fuel limits back on). **MINCO refinement added to the planner (2026-11-12):** [MINCO_PLAN.md](./plans/MINCO_PLAN.md). **Item 17, terrain (GLO-30), done (2026-11-13):** the planner and the map read Copernicus GLO-30 from a store node, every zoom of the map from the page's node, so with the internet cut the held region (Morocco) plans and draws as before; `npm run check:terrain` checks they read one terrain. Committed with the uncommitted item 16 and long-route work its files were mixed with.
 
 ### Running it
 
@@ -99,13 +99,28 @@ it, delete `node/pki` and the nodes' databases.
 | 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
 | 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | ✅ Done (17/17) |
 | 16 | Fleet coordination: who goes (priced by each asset's own planner), many jobs across a team, our own aircraft kept apart in 4D and in flight, work handed on | [FLEET_PLAN.md](./plans/FLEET_PLAN.md) | 📝 Planned (0/6) |
-| 17 | Terrain: Copernicus GLO-30 for the planner and the map, held by a store node (Morocco and Algeria in full) | [TERRAIN_PLAN.md](./plans/TERRAIN_PLAN.md) | 🟡 1/5 |
+| 17 | Terrain: Copernicus GLO-30 for the planner and the map, held by a store node (Morocco in full) | [TERRAIN_PLAN.md](./plans/TERRAIN_PLAN.md) | ✅ Done (5/5) |
+| 18 | Data held in the mesh: critical data with the internet cut from every node; same language, a build per role (drone, operator, store, compute); holdings announced, nearest holder, two copies, readiness, compute offload | [MESH_DATA_PLAN.md](./plans/MESH_DATA_PLAN.md) | 📝 Outlined |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
 ---
 
-## Item 17 — Terrain: Copernicus GLO-30 🟡
+## Item 18 — Data held in the mesh 📝
+
+*Outlined 2026-11-13, after item 17; to be planned in full before it starts.* The user: the internet can be cut from
+every node, and critical data (terrain first) must stay available; the mesh mixes drones, operator laptops and
+tablets, and big storage and compute machines, and the dev PC holds only a slice (Morocco) because of its disk. Agreed
+design in [MESH_DATA_PLAN.md](./plans/MESH_DATA_PLAN.md): data sorted by what happens when the internet is cut
+(critical data pre-positioned, perishable data aged, the mesh's own never needing it); every node speaks the same
+language (`c2-core`: protocol, sync, identity, objects) but each kind is its own build (edge, operator, store,
+compute, by Cargo features; the drone build contains no store or gateways, measured); capabilities and holdings
+announced; the nearest holder asked, transfers in pieces; two copies of critical data; readiness per node before an
+operation; heavy work offloaded, never required. First step: the core and role builds.
+
+---
+
+## Item 17 — Terrain: Copernicus GLO-30 ✅
 
 Mapzen's SRTM-era terrain (rank 10 in [TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md)) gives way to
 Copernicus GLO-30 (rank 5, the best free one) for everything that decides and for the map, which takes its terrain
@@ -117,10 +132,10 @@ themselves and fast through exact indexes. Plan: [TERRAIN_PLAN.md](./plans/TERRA
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | GLO-30 read and converted; the store on disk | ✅ | |
-| 2 | Squares made from GLO-30 at 1″; every reader on them | ⬜ | |
-| 3 | The held region downloaded in full; the store shown | ⬜ | |
-| 4 | Map tiles from the node | ⬜ | |
-| 5 | One terrain everywhere: checked end to end; Mapzen gone from deciding | ⬜ | |
+| 2 | Squares made from GLO-30 at 1″; every reader on them | ✅ | with step 5 |
+| 3 | The held region downloaded in full; the store shown | ✅ | with step 5 |
+| 4 | Map tiles from the node | ✅ | with step 5 |
+| 5 | The map's terrain with no internet: every zoom from the node, GLO-30 overviews, the sea from its water mask; one terrain checked | ✅ | |
 
 **Step 1 done 2026-11-13.** GLO-30 is read as published: `weather/glo30.rs` decodes a tile's five layers (heights,
 height error map, editing, filling and water body masks) with the `tiff` crate, which undoes GLO-30's floating-point
@@ -136,6 +151,78 @@ read before they're kept and written through `.part`, 404 remembered as sea, lea
 except held regions. `c2-wx` format v3 keeps a field exact (Float32 bit patterns, predicted and split into byte
 planes); weather tiles stay v2, which the browser reads.
 
+**Step 2 done 2026-11-13, not committed** (its files are mixed with item 16's and the long-route work, uncommitted
+too). A square is GLO-30's own 901 × 901 posts copied, never resampled (`glo30_square`, checked post for post against
+the tile: 0 values differ), with the five layers as published. A square is about 4 MB as it travels, flat or
+mountainous (exact Float32 heights barely compress), so terrain squares have their own object cap (`MAX_TERRAIN_
+OBJECT`, 12 MiB; other objects keep 768 KiB). Until that, every square was made and then silently refused by the
+store, and nothing was ever held; a refused square is now logged. Squares the store can make from tiles on disk are
+made first (nearest first among them), so a download (1.5–3 min a tile on this connection) doesn't hold up the
+squares round the assets; progress is logged every 16. The planner's floor reads the posts (cells of 30 m, each its
+highest post, `dem::Square::highest_in` over a block-maxima index); masking, `TerrainAt` and `TerrainAlong` (30 m
+by default) read the same posts. `TerrainSample` also says GLO-30's height error (the largest of the posts read) and
+its editing, filling and water codes at the nearest post. Plans on GLO-30 over the High Atlas took 0.5–2.5 s (90 m:
+0.4–1.3 s), the routes unchanged and the direct line's floor up to 23 m higher. Checked: `sim:mask` 6/6 on real
+GLO-30, `sim:route` 16/16, c2-node's tests, c2-route's but the jet-stream track-pass test (long-route work).
+Not passing here: `sim:reach` (OurAirports' 12 MB file doesn't come in 60 s on this connection, ~55 KB/s; and its
+reach is 996 squares, ~20 min to make in a debug build) and `sim:check`'s storm-cell warning (`weather_constraints`
+is off). Open: an object is fetched from a peer within 5 s, too short for a 4 MB square over a real radio link.
+
+**Step 3 done 2026-11-13, not committed** (same reason). A store node fills its held regions in the background
+(`weather/terrain.rs` `fill`, `Store::next_missing`): one tile at a time, nearest its assets first (it waits up to a
+minute after starting to hear them), what's on disk already held, so a restart resumes; a tile that fails is tried
+again two minutes on. Every store fills its own, whichever node makes the squares. Squares wanted now wait for at most
+the one tile being fetched. The terrain source says what its store holds (`TerrainSet.store`: per held region tiles
+held / wanted and bytes, the rest, the cap), republished after each tile, and the Sources inspector's Terrain section
+shows it: `Held  Morocco and Algeria · 15 / 540 tiles · 1.2 GB`, `Elsewhere  0 tiles · up to 50 GB` (sizes now go to
+GB). Measured: of the box's 540 one-degree tiles 462 have land (GLO-30's tile list); a stored tile with its five
+layers is 67–94 MB, mean 88 MB, so the region is about **41 GB** on disk (the plan guessed 5–7 GB of heights alone).
+To cut the download the held region is now Morocco north of 27.67°N (27–36°N, 14°W–1°W): 84 land tiles, about 7 GB.
+On this connection a tile took 2–5.5 min, so the whole region is roughly 1–2 days of downloading; D: has 592 GB free.
+Checked: a test with a stub bucket (a region of four tiles, one sea, fetched in full nearest the asset first; a cut
+`.part` cleared on restart and only the two missing tiles fetched), c2-node's tests, and a test mesh with the real
+store: the first tile filled was N32 W007 beside the asset, the count rose on the inspector, seen in headless Chrome.
+
+**Step 4 done 2026-11-13, not committed** (same reason). Every node serves `GET /terrain/{z}/{x}/{y}.png`
+(`weather/maptiles.rs`), zoom 9–14, Terrarium-encoded, made from the planner's squares by the planner's own reading
+between posts (`Square::ground`); pixel p is p/255 of the way across, so neighbouring tiles share their edges, and the
+browser reads samples between pixels for these tiles (`edgeToEdge`). A square not yet made answers 503 and goes into
+`terrainview-<node>` (`Entity.terrain_wanted`, new); the store makes those first and breaks off reach squares when a
+map asks. No terrain, or squares that can't be fetched, answers 404. The browser (`TerrariumTerrainProvider`) takes
+zooms 9–14 from its node and Mapzen below; Cesium doesn't retry a failed terrain tile, so the provider waits out a
+503 (every 2 s, up to a minute), draws Mapzen where the node has nothing, and when the node gives such a tile again
+drops them all and reloads the globe's tiles. The prefetch warms only Mapzen's zooms. Checked on the demo stack:
+every pixel of a zoom-14 tile over Toubkal and a zoom-9 tile (12 squares) equals `Square::ground` on squares made
+straight from the store within 0.002 m (half the encoding's step; `examples/maptile_check.rs`). The map's `heightAt`
+against the planner at 60 points: median 0.1–1.0 m, worst 1.6 m (Toubkal, 9 km up), 4.9 m (the Atlas, 60 km up,
+coarser tiles); on Mapzen it was up to 35 m. A square never made (Tarfaya): 503 four times, made by the store in 3 s,
+the tile 8.4 s after first asked. Store "unreachable" (a proxy refusing `/terrain/`): 64 tiles drawn from Mapzen; let
+through again, all back on GLO-30 21 s later. Land and sea in headless Chrome: Essaouira identical with and without
+the node's tiles (its blocky offshore patches and the lighter box by the island were there before, from the
+coastline), the Atlas's relief finer, the colours unchanged. Seen meanwhile: peers drop and come back on every node
+while headless Chrome software-renders the globe (all cores busy); none dropped while tiles were fetched without it.
+
+**Step 5 done 2026-11-13.** The browser asks nothing but its node for terrain, at every zoom 0–14. Zoom 0–8 are made
+by the store (`weather/overview.rs`): over the held region each pixel is the mean of the GLO-30 posts under it, from
+each 1° tile's share of the zoom-8 pixels worked out once and kept beside the tiles (117 shares, 7 s a tile in a debug
+build; every coarser zoom is exact sums of them); elsewhere Mapzen's tile, fetched by the store and kept for good
+(`backdrop` in `terrain.toml`); with neither, flat at 0 m, served as `x-terrain: partial` and made again by the store
+every 2 minutes until whole. The tiles are objects listed in the terrain source (`TerrainSet.map_tiles`). The sea is
+the node's now, from GLO-30's water mask (an ocean post 0 m, land between −5 and 1 m drawn at 1 m), and the browser's
+coastline masking is gone. A tile the node can't give yet (squares waiting on a download from AWS) fails and Cesium
+draws its parent stretched: a first try drew it flat, and land waiting on its squares (Spain, the Haouz plain) showed
+as sea for a minute. `npm run check:terrain` (new): at 100 seeded points over the High Atlas, TerrainAt, masking and
+the planner floor's 30 m cells read the same posts (Rust, on squares made from the store); a zoom-14 pixel is
+TerrainAt there within 0.002 m; the map's `heightAt` is TerrainAt within its mesh, median 0.09 m, worst 2.87 m; zoom
+0–14 served whole. Internet cut (the test store's outside addresses pointed at a closed port): Morocco from 1,800 km
+and Essaouira identical to the pixel, the Atlas but for the roads; the page asked outside only for OpenFreeMap's names;
+northern Japan, never held, drew coarse, then in full four minutes after the internet came back, in the same page.
+Found and fixed on the way: the store came back only to partial tiles a map was still asking for, and the page asked
+about one fallback tile at random; the Norway run never recovered. Seen, not fixed: thin dark slivers on tile edges
+over flat sea (ISSUES.md). Credits: "Terrain: Copernicus DEM GLO-30 · Mapzen"; the source carries GLO-30's licence.
+Docs: ARCHITECTURE.md §8 (the terrain store), FUTURE.md, TERRAIN_DATA_SURVEY.md, WEATHER_ONBOARD.md. The user's `npm
+run dev` must be restarted to run the new node: until then its browser (already on the new frontend) gets no zoom 0–8
+terrain from the old node.
 
 ---
 
@@ -617,6 +704,7 @@ sim stops draining batteries (`FUEL_LIMITS` in `frontend/src/data/assets.ts`). `
 moved 892 km out has no route with fuel limits on and plans with them off (the exact search spends its budget at that
 length; the greedy retry finds it, about 2 min in all). To be set back to on with the weather's.
 
+
 *The sphere, drawn and flown (2026-11-09).* The user ordered ALPHA-1 across the Atlantic (5,719 km) and saw a straight
 line drawn through the Earth. The planner was already spherical (`geo::Frame`: s along A→B's great circle, d across
 it, heights above the sphere), but the plan never searched: the 500 km corridor's compile (59 s), air (126 s) and
@@ -790,6 +878,32 @@ route). The Atlantic dumps: 12,554 points (was 55,094), routes as cheap or cheap
 the same). `bench:route` (all under 400 km): every route the same. Left: the ci 1.0 option over 900 km (16 s, 155,000
 expansions: time priced high magnifies the bound's wind slack) and the search's rate (~10,000 expansions a second).
 `c2-route` 139 pass.
+
+*MINCO refinement (2026-11-12).* The user asked for MINCO integrated with the path planner: design and results in
+[MINCO_PLAN.md](./plans/MINCO_PLAN.md). The A* stays the planner; every route it describes (the route, options,
+stored routes, bids) is then refined as a minimum-jerk MINCO trajectory (`c2-route/src/minco.rs`: banded system,
+adjoint gradient, L-BFGS) inside GCOPTER-style boxes of clear air round its string-pulled route, for the search's own
+cost (the model's fuel at the energy-height rate, the cost index, level changes and turns) under bank, load factor,
+airspeed, climb and floor penalties (`search/refine.rs`); thinned to points, priced again exactly and taken only where
+flyable and cheaper, else the search's route kept with the reason. Ten `refine*` settings (search group); the note says
+`Refined (MINCO): 1.0% cheaper`. Replayed demo dumps: 0.3–1.4% cheaper on 9 of 11 routes refined (Atlas, 28–176 km),
+0.1% on the 2,055 km route, 0.1–0.5 s a route, every result taken by the 4D check; kept on two (no cheaper; one
+search route at exactly its climb limit couldn't be re-priced). `c2-route` 153, `c2-node` lib 24 (filtered) + api 16
++ mesh 31 pass. Not committed: it shares files with item 16's uncommitted work.
+
+*The track pass (2026-11-12/13).* The user asked for detours the straight corridor can't hold (a jet stream far to
+one side), in the same planning time: [TRACK_PLAN.md](./plans/TRACK_PLAN.md). From 800 km in wind, a greedy search
+across a corridor two fifths of the distance wide at a fiftieth of it (`search/track.rs`); where its route strays
+past half the straight corridor's half-width, the first corridor is a tube along it (`tube.rs`: mesh, compile,
+terrain raster, weather and air grids read only what the tube covers), half as wide. Settings `track`,
+`track_width`, `track_spacing`, `tube_width` (search). Its test had failed since written (the test vehicle wasn't
+endless with fuel limits off, and the stream sat outside the track's corridor); fixed, it rides the stream as cheaply
+as a corridor holding all of it, on under half the points. The track pass now searches greedy from the start (12 s
+→ 1.1 s on the Atlantic, the same track). Measured: 5,866 km with a 20 m/s jet 700 km north, 4.8% cheaper (MINCO a
+further 4.9%); calm, headwind on the line and the GFS archive's 1,107–2,131 km orders the same routes, the track 0.1–
+2.6 s. Not met: where the tube is taken in wind over an ocean crossing the plan takes 160 s against 20 s, because the
+exact search runs out in wind there in any corridor (docs/ISSUES.md). `c2-route` 162 pass. Not committed: it shares
+files with item 16's uncommitted work.
 **Step 4.4, sweeps, cost breakdowns and binding limits (2026-11-10).** In an order's Route section a folded
 *Settings* line holds the order's own grid; right-click a number's name → *Sweep* adds an axis (from, to, steps; two at
 most, 25 points), and the play tool asks the node it is connected to (`Query.plan_sweep`, answered with `Sweep`). The
@@ -1589,7 +1703,7 @@ scorecard update (`603e265`).
   a lower id kept, the next taking over when it lapses and carrying on from the published run (any node's `sources`
   service may write source entities). The node answers `Query`'s `WeatherAt`, `WeatherAlong`, `TerrainAt` and
   `TerrainAlong` from what it holds, each answer with its model and run, `No forecast` past the last hour rather than
-  the last hour stretched ([WEATHER.md](./WEATHER.md)). The asset's inspector has an **On board** section, folded to
+  the last hour stretched ([WEATHER_ONBOARD.md](./reference/WEATHER_ONBOARD.md)). The asset's inspector has an **On board** section, folded to
   one line (`Terrain · GFS 15Z · 270 km`, `Fetching 7 of 12`, a run two behind in the warning colour); the source's,
   who holds it, who fetches it and an **Off** switch (the override `source.onboard_off`, for every node; what is held
   stays to its next run). `sim:weather` checks it on a mesh of its own: an asset node holds every GFS tile and terrain
@@ -1680,3 +1794,12 @@ scorecard update (`603e265`).
   Every start in the fleet was already over its ground. Checked by a test (`a_start_under_the_ground_inside_a_reach_
   still_leaves_it`) and by flying ALPHA-1 south into the massif against the running node (never under 159 m AGL).
   The simulator side takes effect when `npm run dev` restarts.
+- **Threat as a switch; hand-placed tracks deleted (2026-11-11).** Unticking Threat hid the range field but left the
+  range, and the planner, the map's ring and the viewshed read the range alone, so MAN-02 (unticked, 50 km) still
+  closed every way out of A. A track is now a threat to all of them only while Threat is ticked; the range is kept,
+  so ticking it again brings the ring back. A track placed by hand (MAN-xx, published by an operator's screen,
+  `<node>/browser`; the browser now reads those as `Operator`) has a delete tool in its header and takes Del, asked
+  first ("Every operator loses it"); any operator may delete one, not only the screen that placed it, and a mark or
+  signal it was made from is free again. Sensor tracks keep no such tool: their sensor would bring them back.
+  Checked by tests (`inputs`, `tests/delete_track.rs`) and in headless Chrome on the running stack (tool and
+  question shown on MAN-02, not confirmed). The node side takes effect when the nodes restart.

@@ -75,7 +75,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "who_can",
-            description: "The node's judgement of which assets could take an order: those that can first, nearest first, with distance and time to get there, and why the others can't. Investigate and engage need a track, search a zone; move_to and orbit a place (a name, or lat and lon).",
+            description: "The node's judgement of which assets could take an order, each priced by its own node's route planner: best first by the assign weights (soonest on station by default). Each line: on station in (minutes), fuel or charge used and left once there (%), how long it could stay there and still get home with its reserve, seconds exposed to threats on the way; '~' marks a rough figure (a straight line at cruise, when no route could be planned in time). Then why the others can't. Investigate and engage need a track, search a zone; move_to and orbit a place (a name, or lat and lon).",
             schema: json!({"type": "object", "properties": {
                 "order": {"type": "string", "enum": ["move_to", "hold", "orbit", "investigate", "engage", "search", "return_to_base"]},
                 "target": {"type": "string", "description": "A track, zone, asset or other named place, or coordinates as \"31.72, -7.25\"."},
@@ -638,6 +638,7 @@ async fn who_can(link: &Link, input: &Value) -> Result<String, String> {
     };
     let mut w = WhoCan {
         task_type: task_type as i32,
+        priced: true,
         ..Default::default()
     };
     let target = input["target"].as_str().unwrap_or_default().trim();
@@ -680,11 +681,18 @@ async fn who_can(link: &Link, input: &Value) -> Result<String, String> {
         if c.distance_m > 0.0 {
             parts.push(format!("{:.1} km", c.distance_m / 1000.0));
         }
-        if c.eta_s > 0 {
-            parts.push(format!(
-                "{} at cruise",
-                picture::duration(f64::from(c.eta_s))
-            ));
+        match c.bid.as_ref().filter(|b| b.refused.is_empty() && c.why.is_empty()) {
+            Some(b) => {
+                let rough = if b.rough { "~" } else { "" };
+                parts.push(format!("on station in {rough}{}", picture::duration(b.time_s)));
+                parts.push(format!("uses {rough}{:.0}%, {rough}{:.0}% left", b.fuel_used, b.left_after));
+                parts.push(format!("can stay {rough}{}", picture::duration(b.stay_s)));
+                if b.exposed_s >= 0.5 {
+                    parts.push(format!("{:.0} s exposed", b.exposed_s));
+                }
+            }
+            None if c.eta_s > 0 => parts.push(format!("{} at cruise", picture::duration(f64::from(c.eta_s)))),
+            None => {}
         }
         if !c.why.is_empty() {
             parts.push(format!("can't: {}", c.why));

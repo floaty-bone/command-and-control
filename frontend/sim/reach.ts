@@ -43,7 +43,14 @@ async function main() {
   const sources = mkdtempSync(join(tmpdir(), 'c2-reach-src-'))
   for (const f of ['terrain.toml', 'ourairports.toml']) writeFileSync(join(sources, f), readFileSync(`../node/sources/${f}`))
   const mesh = await startMesh([
-    { id: 'ops-r', role: 'operator', port: 7240, zenoh: 7670, args: ['--sources', sources, '--vehicles', '../node/vehicles'] },
+    {
+      id: 'ops-r',
+      role: 'operator',
+      port: 7240,
+      zenoh: 7670,
+      // GLO-30 is made by a node with a terrain store (TERRAIN_PLAN.md).
+      args: ['--sources', sources, '--vehicles', '../node/vehicles', '--terrain-store', '../node/terrain-store', '--egm2008', '../geodesy/egm2008-1.pgm'],
+    },
     { id: 'asset-r', role: 'asset', port: 7241, zenoh: 7671, assets: ['ALPHA-1', 'BRAVO-2'], args: ['--vehicles', '../node/vehicles'] },
   ])
   try {

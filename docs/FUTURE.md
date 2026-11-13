@@ -1,14 +1,15 @@
 # Future
 
 Things we've decided to do one day but not yet. Not the roadmap: when one is picked up it becomes a roadmap item
-with its own plan, and its entry here is deleted. Newest at the bottom.
+with its own plan, and its entry here is deleted. Newest at the bottom. Problems found along the way are in
+[ISSUES.md](./ISSUES.md).
 
 ## Paid terrain data
 
 *Added 2026-11-12.* For flight close to the ground, a buy only when that becomes real, not for the demo.
 
-Today's terrain is Mapzen's Terrarium tiles (SRTM-era, about rank 10 in the survey). The free step up, Copernicus
-GLO-30, comes first and is not this entry. This one is the paid data after that, from
+Today's terrain is Copernicus GLO-30 (rank 5 in the survey, roadmap item 17, done 2026-11-13). This entry is the
+paid data after it, from
 [TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md):
 
 - **Lido Surface Data NEXTView** (Lufthansa Systems + Intermap) if we need certified data: 6 m surface model,
@@ -31,7 +32,11 @@ matches ours (geoid or ellipsoid).
 
 ## Terrain stored in the mesh
 
-*Added 2026-11-13.* Architecture still open; this records the preference, not a design.
+*Added 2026-11-13.* Now roadmap item 18: [MESH_DATA_PLAN.md](./plans/MESH_DATA_PLAN.md) answers most of the
+questions below (regions held per node by configuration, nearest holder by link, readiness before an operation, two
+copies); the licence question stays open. Its first small form is in (TERRAIN_PLAN.md, item 17): one store node
+holds GLO-30 for a region and makes the squares and the map's terrain for every other node, so the planner and the
+map need no internet over the held region.
 
 Hold the terrain data inside the mesh instead of fetching it from an outside service each time. Some nodes keep
 large stores of it (not every node: the whole world is 589 GB for GLO-30 alone). Other nodes copy the parts they

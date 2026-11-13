@@ -179,9 +179,31 @@ pub fn report(plan: &Plan, length_m: f64) -> Vec<String> {
     if let Some(e) = &plan.refused {
         out.push(format!("  Refused a corridor: {e}"));
     }
-    for (i, t) in plan.tries.iter().enumerate() {
+    if let Some(t) = &plan.track {
+        let what = match (&t.skipped, &t.outcome) {
+            (Some(why), _) => format!("skipped: {why}"),
+            (None, Some(o)) if o.found.is_some() => {
+                format!("found, {} off the line at most, {} expanded", km(t.off_m), n(o.stats.expanded))
+            }
+            (None, Some(o)) => o.why_none.clone().unwrap_or_else(|| "no route".into()),
+            (None, None) => "no route".into(),
+        };
         out.push(format!(
-            "  Corridor {} · {} wide · {} in the open, {} near outlines · {} points × {} levels = {} states · compile {} · mesh {} · air {} · estimate {}",
+            "  Track · {} wide · {} · {} points × {} levels · air {} · compile {} · estimate {} · {} in all · {what}",
+            km(t.width_m),
+            km(t.spacing_m),
+            n(t.nodes),
+            t.levels,
+            secs(t.air_ms),
+            secs(t.compile_ms),
+            secs(t.heuristic_ms),
+            secs(t.ms),
+        ));
+    }
+    for (i, t) in plan.tries.iter().enumerate() {
+        let name = if t.bent_m > 0.0 { format!("Tube along the track ({} off the line)", km(t.bent_m)) } else { "Corridor".into() };
+        out.push(format!(
+            "  {name} {} · {} wide · {} in the open, {} near outlines · {} points × {} levels = {} states · compile {} · mesh {} · air {} · estimate {}",
             i + 1,
             km(t.width_m),
             km(t.lateral_m),

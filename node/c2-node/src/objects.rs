@@ -7,6 +7,15 @@ use sha2::{Digest, Sha256};
 
 /// The largest object taken. Under the mesh's message cap, so one fits in a peer's reply with room to spare.
 pub const MAX_OBJECT: usize = 768 * 1024;
+/// The largest terrain square: GLO-30's posts kept exact (TERRAIN_PLAN.md) are about 4 MB a square, flat or not, as
+/// Float32 heights barely compress. An object travels as a reply of its own, not a sealed message, so the mesh's
+/// message cap doesn't bind it; the id, its hash, checks it.
+pub const MAX_TERRAIN_OBJECT: usize = 12 << 20;
+
+/// The largest object of this content type.
+pub fn max_for(content_type: &str) -> usize {
+    if content_type == crate::weather::terrain::TERRAIN_TILE { MAX_TERRAIN_OBJECT } else { MAX_OBJECT }
+}
 
 /// What may be stored: images a browser shows in an `<img>`. Not SVG, which can carry script.
 /// And a reference source's snapshot (`sources::FEATURES`) and a weather tile (`weather::TILE`), which the browser
@@ -19,6 +28,7 @@ pub const CONTENT_TYPES: &[&str] = &[
     crate::weather::TILE,
     crate::weather::RADAR,
     crate::weather::terrain::TERRAIN_TILE,
+    crate::weather::overview::MAP_TILE,
 ];
 
 /// How many objects of one content type a node keeps; the oldest of that type go first.
@@ -58,8 +68,9 @@ pub fn check(data: &[u8], content_type: &str) -> Result<(), String> {
     if data.is_empty() {
         return Err("empty object".into());
     }
-    if data.len() > MAX_OBJECT {
-        return Err(format!("larger than {} KiB", MAX_OBJECT / 1024));
+    let max = max_for(content_type);
+    if data.len() > max {
+        return Err(format!("larger than {} KiB", max / 1024));
     }
     if !CONTENT_TYPES.contains(&content_type) {
         return Err(format!(
@@ -91,5 +102,9 @@ mod tests {
         assert!(check(b"", "image/jpeg").is_err());
         assert!(check(b"<svg/>", "image/svg+xml").is_err());
         assert!(check(&vec![0; MAX_OBJECT + 1], "image/png").is_err());
+        // A terrain square of GLO-30's exact posts (about 4 MB) is taken; past its own cap it isn't.
+        let square = crate::weather::terrain::TERRAIN_TILE;
+        assert!(check(&vec![0; 4 << 20], square).is_ok());
+        assert!(check(&vec![0; MAX_TERRAIN_OBJECT + 1], square).is_err());
     }
 }

@@ -5,6 +5,7 @@ pub mod pb {
 pub mod agent_proc;
 pub mod alerts;
 pub mod backoff;
+pub mod bids;
 pub mod capable;
 pub mod checks;
 pub mod cot;

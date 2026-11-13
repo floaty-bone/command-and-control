@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import type { Candidate } from '../gen/c2/v1alpha/api_pb'
+import BidMeta, { BidHead } from './BidMeta'
+import { bidTitle } from '../data/bids'
 import type { Point } from '../data/points'
 import { ago, type Track } from '../data/tracks'
 import { ellipseText, plusMinus } from '../data/uncertainty'
@@ -76,10 +78,11 @@ export default function PointDetail({ point: p, track, investigating, time, capa
       {/* Who could go and look, nearest first, as the node judges it. */}
       {p.state === 'open' && !track && !p.landingSite && capable.length > 0 && (
         <Section title="Investigate">
+          <BidHead list={capable} />
           {capable.map((c) => (
-            <button key={c.assetId} className="prop-pick" title={`Investigate with ${c.callsign}`} onClick={() => onInvestigate(c.assetId)}>
+            <button key={c.assetId} className="prop-pick" title={`Investigate with ${c.callsign}${bidTitle(c)}`} onClick={() => onInvestigate(c.assetId)}>
               {c.callsign}
-              <span className="prop-meta">{(c.distanceM / 1000).toFixed(1)} km</span>
+              <BidMeta c={c} />
             </button>
           ))}
         </Section>

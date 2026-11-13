@@ -11,7 +11,8 @@ import { idOf, sleep, startMesh, until } from './testMesh'
 
 /**
  * Terrain masking (ROUTE_PLANNING_PLAN step 3.2) on a mesh of its own (ports 7230-7231): `npm run sim:mask`. The
- * operator node fetches the real terrain (Mapzen's Terrarium tiles) for the assets' reach; a radar in the High Atlas
+ * operator node keeps a terrain store (TERRAIN_PLAN.md) and makes the real terrain, Copernicus GLO-30, for the assets'
+ * reach (it needs geodesy/egm2008-1.pgm, and the internet for tiles not yet in node/terrain-store); a radar in the High Atlas
  * is made a line-of-sight threat; its antenna height stands through its publisher's reports; its viewshed names the
  * cover toward GOLF-7 and outlines what it sees at a height, nothing over its ceiling; a second ask uses the kept
  * viewshed. Needs the internet. `KEEP=1` leaves the mesh running to look at (`?node=7230`). `C2_NODE_BIN` uses
@@ -30,7 +31,13 @@ async function main() {
   const sources = mkdtempSync(join(tmpdir(), 'c2-mask-src-'))
   writeFileSync(join(sources, 'terrain.toml'), readFileSync('../node/sources/terrain.toml'))
   const mesh = await startMesh([
-    { id: 'ops-m', role: 'operator', port: 7230, zenoh: 7660, args: ['--sources', sources] },
+    {
+      id: 'ops-m',
+      role: 'operator',
+      port: 7230,
+      zenoh: 7660,
+      args: ['--sources', sources, '--terrain-store', '../node/terrain-store', '--egm2008', '../geodesy/egm2008-1.pgm'],
+    },
     { id: 'asset-m', role: 'asset', port: 7231, zenoh: 7661, assets: ['GOLF-7', 'BRAVO-2'] },
   ])
   const stop = async () => {
@@ -89,11 +96,21 @@ async function main() {
     const toward = { latDeg: golf.latDeg, lonDeg: golf.lonDeg }
     const ask = async (altM: number) => (await ops.query({ body: { case: 'viewshed', value: { trackId: radar.id, altM, toward } } })).viewshed!
     // The terrain comes in square by square: asked until the cover is named and stays the same twice running.
+    // One question at a time: the next goes when the last is answered, so they don't pile up on the node.
     let last: Viewshed | null = null
+    let asking = false
     const shed = await until('the cover named from held terrain', 240_000, () => {
-      void ask(2500).then((v) => (last = v))
+      if (!asking) {
+        asking = true
+        void ask(2500)
+          .then((v) => (last = v))
+          .finally(() => (asking = false))
+      }
       const v = last as Viewshed | null
       return v?.terrainHeld && v.masked.startsWith('Hidden') ? v : undefined
+    }).catch((e: Error) => {
+      const v = last as Viewshed | null
+      throw new Error(`${e.message}; last answer: ${v ? `held ${v.terrainHeld}, "${v.masked}"` : 'none'}`)
     })
     if (!/^Hidden below [\d,]+ m AGL behind the ridge, \d+(\.\d)? km (N|NE|E|SE|S|SW|W|NW)$/.test(shed.masked)) throw new Error(`the line reads "${shed.masked}"`)
     if (shed.antennaM !== 15) throw new Error(`worked out from a ${shed.antennaM} m antenna`)

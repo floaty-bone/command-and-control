@@ -1,13 +1,20 @@
-//! Terrain heights on board (WEATHER_PLAN.md step 3). The map's own terrain, AWS's Terrarium tiles, fetched by a
-//! node with internet at zoom 11 and resampled into 0.25° squares at 3″ (about 90 m: SRTM3's and Copernicus
-//! GLO-90's spacing, finer than a TAWS database's en-route 30″), each a `c2-wx` tile of one field, `elev`, in whole
-//! metres above mean sea level. Sea and bathymetry read 0: Terrarium gives the sea floor, and anything below
-//! −50 m is taken as sea (a dry depression then reads higher than it is, which errs safe for clearance). Terrain
-//! never changes, so a square is made once, for the areas every asset can reach; an asset's node pins the squares
-//! over its own (`onboard`).
+//! Terrain heights on board (WEATHER_PLAN.md step 3, TERRAIN_PLAN.md). 0.25° squares, each a `c2-wx` tile, made
+//! once for the areas every asset can reach; an asset's node pins the squares over its own (`onboard`).
+//!
+//! `format = "glo30"` (TERRAIN_PLAN.md): Copernicus GLO-30 from this node's terrain store, made only by a node with
+//! one. A square is GLO-30's own posts, copied, never resampled: 901 × 901 at 1″ below 50° (GLO-30's posts are wider
+//! apart in longitude further north, and so are the square's). Fields, exact or GLO-30's codes: `elev`, GLO-30's
+//! height converted from EGM2008 to our EGM96 (`c2_route::geoid2008::glo30_to_msl`), its height error map
+//! `elev_err`, and its editing, filling and water body masks `edm`, `flm`, `wbm`. Nothing is added to a value or
+//! taken from it; a post GLO-30 marks as no data (−32767) is missing (NaN). A tile GLO-30 has no file for is open
+//! sea, as GLO-30 has it: height 0 above EGM2008, water body code 1 (ocean), no error or masks.
+//!
+//! `format = "terrarium"`: the map's old terrain, AWS's Terrarium tiles at zoom 11 resampled to 3″, whole metres,
+//! below −50 m read as sea. Kept for tests and for a mesh without a store; the demo doesn't use it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -15,7 +22,10 @@ use serde::Deserialize;
 use c2_wx::Tile;
 
 use crate::node::Node;
-use crate::pb::{Source, SourceRole, SourceShape, SourceState, TerrainSet, WeatherTile};
+use crate::weather::glo30::{self, Part, PARTS};
+use crate::weather::overview;
+use crate::weather::store::{Region, Store};
+use crate::pb::{MapTerrainTile, Source, SourceRole, SourceShape, SourceState, StoreRegion, TerrainSet, TerrainStore, WeatherTile};
 use crate::sources::{entity_of, publish, source_entity_id, timestamp};
 
 /// The content type of a terrain square.
@@ -39,9 +49,9 @@ pub struct TerrainFile {
     pub group: String,
     /// "grid".
     pub shape: String,
-    /// "terrarium".
+    /// "glo30" or "terrarium".
     pub format: String,
-    /// The tiles, with {z}, {x} and {y}.
+    /// GLO-30: the bucket's address. Terrarium: the tiles, with {z}, {x} and {y}.
     pub url: String,
     /// The zoom fetched: 11 (76 m a pixel at the equator) for 3″.
     #[serde(default = "default_zoom")]
@@ -56,6 +66,13 @@ pub struct TerrainFile {
     pub attribution: String,
     #[serde(default)]
     pub onboard: Vec<String>,
+    /// GLO-30: regions the store holds in full (TERRAIN_PLAN.md step 3).
+    #[serde(default)]
+    pub held: Vec<Region>,
+    /// GLO-30: the map's terrain at zoom 0–8 outside the held regions, Terrarium tiles with {z}, {x} and {y}, fetched
+    /// by the store and kept (TERRAIN_PLAN.md step 5). Without it that ground is drawn flat.
+    #[serde(default)]
+    pub backdrop: Option<String>,
 }
 
 fn default_zoom() -> u8 {
@@ -72,11 +89,26 @@ impl TerrainFile {
     pub fn parse(text: &str) -> Result<TerrainFile, String> {
         let f: TerrainFile = toml::from_str(text).map_err(|e| e.to_string().trim().to_string())?;
         crate::sources::check_onboard(&f.onboard)?;
-        if f.shape != "grid" || f.format != "terrarium" {
-            return Err("a terrain file is shape = \"grid\", format = \"terrarium\"".into());
+        if f.shape != "grid" || !(f.format == "terrarium" || f.format == "glo30") {
+            return Err("a terrain file is shape = \"grid\", format = \"glo30\" or \"terrarium\"".into());
         }
-        if !f.url.contains("{z}") || !f.url.contains("{x}") || !f.url.contains("{y}") {
+        if f.format == "glo30" {
+            if !f.url.starts_with("http") {
+                return Err("url: the GLO-30 bucket's address".into());
+            }
+            if f.spacing_arcsec != 1.0 {
+                return Err("spacing_arcsec: GLO-30's posts are 1″ apart".into());
+            }
+            for r in &f.held {
+                let globe = r.south >= -90.0 && r.north <= 90.0 && r.west >= -180.0 && r.east <= 180.0;
+                if !(r.south < r.north && r.west < r.east && globe) {
+                    return Err(format!("held: {} is not a box of the globe", r.name));
+                }
+            }
+        } else if !f.url.contains("{z}") || !f.url.contains("{x}") || !f.url.contains("{y}") {
             return Err("url: a tile address with {z}, {x} and {y}".into());
+        } else if !f.held.is_empty() {
+            return Err("held: only a GLO-30 source holds regions".into());
         }
         if !(1..=15).contains(&f.zoom) {
             return Err("zoom: 1 to 15".into());
@@ -97,34 +129,86 @@ impl TerrainFile {
 pub fn is_terrain(text: &str) -> bool {
     toml::from_str::<toml::Table>(text)
         .ok()
-        .and_then(|t| t.get("format").and_then(|s| s.as_str()).map(|s| s == "terrarium"))
+        .and_then(|t| t.get("format").and_then(|s| s.as_str()).map(|s| s == "terrarium" || s == "glo30"))
         .unwrap_or(false)
 }
 
 /// Makes the squares the picture needs, for as long as the node runs.
 pub async fn keep(node: Arc<Node>, f: TerrainFile) {
+    // Rung by the store's filler after each tile, so what the store holds is said as it fills.
+    let filled = Arc::new(tokio::sync::Notify::new());
+    // GLO-30 comes from a terrain store: a node without one leaves the source to a node with one.
+    let store = if f.format == "glo30" {
+        let Some(store) = crate::weather::store::of(&node.node_id) else {
+            tracing::info!(source = f.id, "no terrain store here: GLO-30's squares are made by a node with one");
+            return;
+        };
+        store.set_base(&f.url);
+        store.set_held(f.held.clone());
+        // Every store fills its own held regions, whichever node makes the squares.
+        tokio::spawn(fill(node.clone(), store.clone(), filled.clone()));
+        Some(store)
+    } else {
+        None
+    };
     crate::sources::lease::turn(&node, &f.id).await;
     tokio::spawn(crate::sources::lease::renew(node.clone(), f.id.clone()));
     let mut tiles = restore(&node, &f).await;
+    // The map's terrain zoomed out (step 5), made by the store that makes the squares; rung when its list changes.
+    let maps: Option<overview::Made> = match &store {
+        Some(store) => {
+            let made = Arc::new(std::sync::Mutex::new(restore_maps(&node, &f).await));
+            tokio::spawn(overview::keep(node.clone(), store.clone(), f.backdrop.clone(), made.clone(), filled.clone()));
+            Some(made)
+        }
+        None => None,
+    };
     let mut state = SourceState::Starting;
     let mut error = String::new();
     let mut fetched_ms = 0;
-    publish(&node, entity_of(&f.id, source_of(&f, &tiles, state, &error, fetched_ms))).await;
+    publish(&node, entity_of(&f.id, source_of(&f, store.as_deref(), maps.as_ref(), &tiles, state, &error, fetched_ms))).await;
     let mut decoded: HashMap<(u32, u32), Arc<Vec<f32>>> = HashMap::new();
+    // Rung when some node's map wants squares (`maptiles`): those are made before anything else.
+    let viewed = Arc::new(tokio::sync::Notify::new());
+    let view_changed = Arc::new(AtomicBool::new(false));
+    tokio::spawn(watch_views(node.clone(), viewed.clone(), view_changed.clone()));
     loop {
         crate::sources::lease::turn(&node, &f.id).await;
-        let wanted = {
+        view_changed.store(false, Ordering::Relaxed);
+        let (reach, in_view) = {
             let st = node.state.lock().await;
             let assets = crate::onboard::assets_held_for(&st, &node.node_id, false);
-            crate::onboard::squares(&crate::onboard::areas(&st, &assets, crate::onboard::TERRAIN), SQUARE, f.max_tiles)
+            let reach = crate::onboard::squares(&crate::onboard::areas(&st, &assets, crate::onboard::TERRAIN), SQUARE, f.max_tiles);
+            (reach, crate::weather::maptiles::wanted_in(&st))
         };
-        let missing: Vec<(f64, f64)> = wanted.into_iter().filter(|o| !tiles.contains_key(&key(*o))).collect();
+        // The map's squares first, newest first (an operator is waiting on them), then the reach's, nearest first.
+        let mut missing: Vec<((f64, f64), bool)> = Vec::new();
+        for (o, view) in in_view.into_iter().map(|o| (o, true)).chain(reach.into_iter().map(|o| (o, false))) {
+            if !tiles.contains_key(&key(o)) && !missing.iter().any(|(m, _)| key(*m) == key(o)) {
+                missing.push((o, view));
+            }
+        }
+        // Squares the store can make from what's on disk first, in that order still; then those that wait on a
+        // download (a minute or more each), so one far tile doesn't hold up the squares round the assets.
+        if let Some(store) = &store {
+            missing.sort_by_key(|&((la, lo), _)| !square_on_disk(store, la, lo));
+        }
         if !missing.is_empty() {
             tracing::info!(source = f.id, squares = missing.len(), "making terrain squares");
         }
         let mut made = 0;
-        for (lat0, lon0) in missing {
-            match square(&f, lat0, lon0, &mut decoded).await {
+        let (of, began) = (missing.len(), std::time::Instant::now());
+        let mut said = std::time::Instant::now();
+        for ((lat0, lon0), view) in missing {
+            // A map wants others now: start again with those.
+            if view_changed.swap(false, Ordering::Relaxed) {
+                break;
+            }
+            let square = match &store {
+                Some(store) => glo30_square(store, lat0, lon0).await,
+                None => square(&f, lat0, lon0, &mut decoded).await,
+            };
+            match square {
                 Ok(tile) => {
                     let bytes = tile.encode();
                     match node.put_object(&bytes, TERRAIN_TILE).await {
@@ -137,7 +221,10 @@ pub async fn keep(node: Arc<Node>, f: TerrainFile) {
                             state = SourceState::Ok;
                             fetched_ms = Node::now_ms();
                         }
-                        Err(why) => error = why,
+                        Err(why) => {
+                            tracing::warn!(source = f.id, lat0, lon0, why, "a terrain square wasn't stored");
+                            error = why;
+                        }
                     }
                 }
                 Err(why) => {
@@ -149,16 +236,80 @@ pub async fn keep(node: Arc<Node>, f: TerrainFile) {
                 }
             }
             made += 1;
-            // Said as it fills, so a node can start pinning the first ones.
-            if made % 16 == 0 {
-                publish(&node, entity_of(&f.id, source_of(&f, &tiles, state, &error, fetched_ms))).await;
+            // Said as it fills, so a node can start pinning the first ones, and a map drawing the ones it asked for
+            // (every 2 s at most: the source lists every square, and goes to every node).
+            if made % 16 == 0 || (view && said.elapsed() >= Duration::from_secs(2)) {
+                said = std::time::Instant::now();
+                tracing::info!(source = f.id, made, of, secs = began.elapsed().as_secs(), "terrain squares");
+                publish(&node, entity_of(&f.id, source_of(&f, store.as_deref(), maps.as_ref(), &tiles, state, &error, fetched_ms))).await;
             }
         }
         if state == SourceState::Starting && !tiles.is_empty() {
             state = SourceState::Ok;
         }
-        publish(&node, entity_of(&f.id, source_of(&f, &tiles, state, &error, fetched_ms))).await;
-        tokio::time::sleep(check_every()).await;
+        publish(&node, entity_of(&f.id, source_of(&f, store.as_deref(), maps.as_ref(), &tiles, state, &error, fetched_ms))).await;
+        if view_changed.load(Ordering::Relaxed) {
+            continue;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(check_every()) => {}
+            _ = filled.notified() => {}
+            _ = viewed.notified() => {}
+        }
+    }
+}
+
+/// Rings `viewed` and sets `changed` whenever a node's map says which squares it wants.
+async fn watch_views(node: Arc<Node>, viewed: Arc<tokio::sync::Notify>, changed: Arc<AtomicBool>) {
+    let mut rx = node.events.subscribe();
+    loop {
+        match rx.recv().await {
+            Ok(event) => {
+                if let crate::node::Event::Entity(c) = &*event
+                    && c.entity.terrain_wanted.is_some()
+                {
+                    changed.store(true, Ordering::Relaxed);
+                    viewed.notify_one();
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// How long the filler waits after a tile that wouldn't come, and once every held region is whole.
+const FILL_RETRY: Duration = Duration::from_secs(120);
+
+/// Downloads the store's held regions in full (TERRAIN_PLAN.md step 3), one tile at a time, nearest this node's
+/// assets first; what's on disk is held already, so a restart carries on. A tile squares need now waits for at most
+/// the one being fetched (the store fetches one at a time, in turn).
+async fn fill(node: Arc<Node>, store: Arc<Store>, filled: Arc<tokio::sync::Notify>) {
+    let near_now = || async {
+        let st = node.state.lock().await;
+        let assets = crate::onboard::assets_held_for(&st, &node.node_id, false);
+        crate::onboard::areas(&st, &assets, crate::onboard::TERRAIN).iter().map(|d| (d.lat, d.lon)).collect::<Vec<(f64, f64)>>()
+    };
+    // Just started, the node hasn't heard its assets yet: up to a minute for them, so the first tile is near them.
+    for _ in 0..12 {
+        if !near_now().await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    loop {
+        let near = near_now().await;
+        let Some(t) = store.next_missing(&near) else {
+            tokio::time::sleep(FILL_RETRY).await;
+            continue;
+        };
+        match store.download(t).await {
+            Ok(()) => filled.notify_one(),
+            Err(why) => {
+                tracing::warn!(tile = glo30::name(t.0, t.1), why, "a held GLO-30 tile didn't come; tried again later");
+                tokio::time::sleep(FILL_RETRY).await;
+            }
+        }
     }
 }
 
@@ -173,16 +324,37 @@ fn key((lat, lon): (f64, f64)) -> (i64, i64) {
     ((lat * 1e4).round() as i64, (c2_wx::wrap_lon(lon) * 1e4).round() as i64)
 }
 
-/// What the last fetcher published, so a restart (or a node taking over) carries on from it.
+/// What the last fetcher published, so a restart (or a node taking over) carries on from it: only squares of the same
+/// format and spacing (a change of source makes every square again).
 async fn restore(node: &Node, f: &TerrainFile) -> BTreeMap<(i64, i64), WeatherTile> {
     let held = node.state.lock().await.store.get(&source_entity_id(&f.id));
     held.and_then(|e| e.source)
+        .filter(|s| s.format == f.format)
         .and_then(|s| s.terrain)
+        .filter(|t| (t.spacing_deg - f.spacing_deg()).abs() < 1e-12)
         .map(|t| t.tiles.into_iter().map(|t| (key((t.lat0, t.lon0)), t)).collect())
         .unwrap_or_default()
 }
 
-fn source_of(f: &TerrainFile, tiles: &BTreeMap<(i64, i64), WeatherTile>, state: SourceState, error: &str, fetched_ms: i64) -> Source {
+/// The map tiles the last fetcher published, made the same way (`overview::VERSION`).
+async fn restore_maps(node: &Node, f: &TerrainFile) -> BTreeMap<(u8, u32, u32), MapTerrainTile> {
+    let held = node.state.lock().await.store.get(&source_entity_id(&f.id));
+    held.and_then(|e| e.source)
+        .and_then(|s| s.terrain)
+        .filter(|t| t.map_version == overview::VERSION)
+        .map(|t| t.map_tiles.into_iter().map(|m| ((m.z as u8, m.x, m.y), m)).collect())
+        .unwrap_or_default()
+}
+
+fn source_of(
+    f: &TerrainFile,
+    store: Option<&Store>,
+    maps: Option<&overview::Made>,
+    tiles: &BTreeMap<(i64, i64), WeatherTile>,
+    state: SourceState,
+    error: &str,
+    fetched_ms: i64,
+) -> Source {
     Source {
         name: f.name.clone(),
         group: f.group.clone(),
@@ -201,9 +373,137 @@ fn source_of(f: &TerrainFile, tiles: &BTreeMap<(i64, i64), WeatherTile>, state: 
             spacing_deg: f.spacing_deg(),
             bytes: tiles.values().map(|t| u64::from(t.bytes)).sum(),
             tiles: tiles.values().cloned().collect(),
+            store: store.map(|s| {
+                let (regions, other_tiles, other_bytes) = s.account();
+                TerrainStore {
+                    regions: regions.into_iter().map(|(name, held, wanted, bytes)| StoreRegion { name, held, wanted, bytes }).collect(),
+                    other_tiles,
+                    other_bytes,
+                    cap_bytes: s.cap_bytes(),
+                }
+            }),
+            map_tiles: maps.map(|m| m.lock().expect("map tiles").values().cloned().collect()).unwrap_or_default(),
+            map_version: if maps.is_some() { overview::VERSION } else { 0 },
         }),
         ..Default::default()
     }
+}
+
+/// GLO-30's no-data value.
+const NO_DATA: f32 = -32767.0;
+
+/// GLO-30's posts per degree of longitude in a tile, by the latitude of its south edge (the product handbook's bands;
+/// a tile read whose width differs is refused).
+pub fn glo30_width(tile_lat: i32) -> u32 {
+    match tile_lat {
+        -50..=49 => 3600,
+        -60..=-51 | 50..=59 => 2400,
+        -70..=-61 | 60..=69 => 1800,
+        -80..=-71 | 70..=79 => 1200,
+        -85..=-81 | 80..=84 => 720,
+        _ => 360,
+    }
+}
+
+/// Where a post is: its tile's south-west corner, its row from the tile's north edge, and its column from the west
+/// edge (None if it isn't on that tile's posts: a square's edge row from a band of another width). In arc seconds:
+/// `la` whole, `lo` a multiple of the square's own spacing.
+fn post_of(la: i64, lo: f64) -> ((i32, i32), usize, Option<usize>) {
+    let tlat = ((la + 3599).div_euclid(3600) - 1) as i32;
+    let tlon = (lo / 3600.0).floor() as i32;
+    let row = (i64::from(tlat + 1) * 3600 - la) as usize;
+    let col = (lo - f64::from(tlon) * 3600.0) * f64::from(glo30_width(tlat)) / 3600.0;
+    let on = (col - col.round()).abs() < 1e-6;
+    ((tlat, (tlon + 180).rem_euclid(360) - 180), row, on.then_some(col.round() as usize))
+}
+
+/// One square of GLO-30's own posts from the store (see the module's comment). Its south row and east column are the
+/// neighbouring tiles' first ones when they fall on a whole degree.
+/// A square's posts: (south row and west column in arc seconds, its rows, its columns, the spacing across in arc
+/// seconds), and the GLO-30 tiles its corners lie in (its edge rows and columns may come from a neighbour).
+fn square_posts(lat0: f64, lon0: f64) -> ((i64, f64, usize, usize, f64), Vec<(i32, i32)>) {
+    let la0 = (lat0 * 3600.0).round() as i64;
+    let lo0 = (lon0 * 3600.0).round() as f64;
+    let side = (SQUARE * 3600.0).round() as i64;
+    // The square's own spacing is its inside's: the tile holding its middle.
+    let width = glo30_width(((la0 + side / 2).div_euclid(3600)) as i32);
+    let step = 3600.0 / f64::from(width);
+    let (nlat, nlon) = (side as usize + 1, (side as f64 / step).round() as usize + 1);
+    let mut tiles = Vec::new();
+    for la in [la0, la0 + side] {
+        for lo in [lo0, lo0 + (nlon - 1) as f64 * step] {
+            let t = post_of(la, lo).0;
+            if !tiles.contains(&t) {
+                tiles.push(t);
+            }
+        }
+    }
+    ((la0, lo0, nlat, nlon, step), tiles)
+}
+
+/// Whether the store can make this square without downloading.
+fn square_on_disk(store: &Store, lat0: f64, lon0: f64) -> bool {
+    square_posts(lat0, lon0).1.into_iter().all(|t| store.has(t))
+}
+
+pub async fn glo30_square(store: &Store, lat0: f64, lon0: f64) -> Result<Tile, String> {
+    let ((la0, lo0, nlat, nlon, step), corners) = square_posts(lat0, lon0);
+    let mut tiles: HashMap<(i32, i32), Option<Arc<crate::weather::store::Tile>>> = HashMap::new();
+    for t in corners {
+        let tile = store.get(t).await?;
+        if let Some(tile) = &tile {
+            let w = tile.layer(Part::Dem).width as u32;
+            if w != glo30_width(t.0) {
+                return Err(format!("GLO-30 {}: {w} posts across, not {}", glo30::name(t.0, t.1), glo30_width(t.0)));
+            }
+        }
+        tiles.insert(t, tile);
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut out = Tile::new(c2_wx::TERRAIN, 0, (lat0, lon0), (1.0 / 3600.0, step / 3600.0), (nlat, nlon), vec![0], Vec::new());
+        let n = nlat * nlon;
+        let mut fields: Vec<Vec<f32>> = PARTS.iter().map(|_| vec![f32::NAN; n]).collect();
+        for i in 0..nlat {
+            let la = la0 + i as i64;
+            let lat = la as f64 / 3600.0;
+            for j in 0..nlon {
+                let lo = lo0 + j as f64 * step;
+                let lon = lo / 3600.0;
+                let (t, row, col) = post_of(la, lo);
+                let k = i * nlon + j;
+                // Off the neighbour's posts (a band edge): not held rather than made up.
+                let Some(col) = col else { continue };
+                match tiles.get(&t).and_then(Option::as_ref) {
+                    Some(tile) => {
+                        for (f, p) in fields.iter_mut().zip(PARTS) {
+                            let r = tile.layer(p);
+                            if row >= r.height || col >= r.width {
+                                continue;
+                            }
+                            let v = r.at(row, col);
+                            f[k] = match p {
+                                Part::Dem if v == NO_DATA || v.is_nan() => f32::NAN,
+                                Part::Dem => c2_route::geoid2008::glo30_to_msl(lat, lon, f64::from(v)).map_or(f32::NAN, |h| h as f32),
+                                Part::Hem if v == NO_DATA => f32::NAN,
+                                _ => v,
+                            };
+                        }
+                    }
+                    // No file: open sea, as GLO-30 has it.
+                    None => {
+                        fields[0][k] = c2_route::geoid2008::glo30_to_msl(lat, lon, 0.0).map_or(f32::NAN, |h| h as f32);
+                        fields[4][k] = 1.0;
+                    }
+                }
+            }
+        }
+        for (f, p) in fields.into_iter().zip(PARTS) {
+            out.field_mut(p.field()).values = f;
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Web Mercator: a point's pixel at zoom `z`, 256 pixels a tile.
@@ -262,8 +562,13 @@ async fn heights(f: &TerrainFile, z: u8, x: u32, y: u32, decoded: &mut HashMap<(
     Ok(h)
 }
 
-/// Terrarium's encoding: height = R × 256 + G + B / 256 − 32768 metres.
+/// Terrarium's encoding: height = R × 256 + G + B / 256 − 32768 metres; below `SEA_BELOW_M` read as sea.
 pub fn decode_terrarium(png_bytes: &[u8]) -> Result<Vec<f32>, String> {
+    Ok(decode_terrarium_raw(png_bytes)?.into_iter().map(|h| if h < SEA_BELOW_M { 0.0 } else { h }).collect())
+}
+
+/// A Terrarium tile's heights as encoded, 256 × 256, rows north first.
+pub fn decode_terrarium_raw(png_bytes: &[u8]) -> Result<Vec<f32>, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(|e| format!("terrain tile: {e}"))?;
@@ -280,8 +585,7 @@ pub fn decode_terrarium(png_bytes: &[u8]) -> Result<Vec<f32>, String> {
     Ok((0..256 * 256)
         .map(|k| {
             let p = &buf[k * step..k * step + 3];
-            let h = f32::from(p[0]) * 256.0 + f32::from(p[1]) + f32::from(p[2]) / 256.0 - 32768.0;
-            if h < SEA_BELOW_M { 0.0 } else { h }
+            f32::from(p[0]) * 256.0 + f32::from(p[1]) + f32::from(p[2]) / 256.0 - 32768.0
         })
         .collect())
 }
@@ -343,5 +647,41 @@ onboard = ["asset", "operator"]
         assert!(TerrainFile::parse(&ok.replace("{y}", "y")).is_err());
         assert!(TerrainFile::parse(&ok.replace("\"asset\", ", "\"pilot\", ")).is_err());
         assert!(is_terrain(ok));
+        let glo30 = r#"
+id = "terrain"
+name = "Terrain"
+group = "Terrain"
+shape = "grid"
+format = "glo30"
+url = "https://copernicus-dem-30m.s3.amazonaws.com/"
+spacing_arcsec = 1.0
+licence = "x"
+attribution = "x"
+onboard = ["asset", "operator"]
+held = [{ name = "Morocco and Algeria", south = 19.0, north = 37.0, west = -17.5, east = 12.0 }]
+"#;
+        let f = TerrainFile::parse(glo30).unwrap();
+        assert_eq!(f.held.len(), 1);
+        assert!(is_terrain(glo30));
+        assert!(TerrainFile::parse(&glo30.replace("1.0\n", "3.0\n")).unwrap_err().contains("1″"));
+        assert!(TerrainFile::parse(&glo30.replace("north = 37.0", "north = 17.0")).is_err());
+        assert!(TerrainFile::parse(&ok.replace("onboard = [", "held = [{ name = \"x\", south = 1.0, north = 2.0, west = 1.0, east = 2.0 }]\nonboard = [")).is_err());
+    }
+
+    #[test]
+    fn a_post_is_found_in_its_tile() {
+        // N31 W008 holds latitudes (31, 32] and longitudes [−8, −7): its first post is 32°N 8°W.
+        assert_eq!(post_of(32 * 3600, -8.0 * 3600.0), ((31, -8), 0, Some(0)));
+        assert_eq!(post_of(31 * 3600 + 1, -8.0 * 3600.0 + 1.0), ((31, -8), 3599, Some(1)));
+        // 31°N on the dot is the next tile south's first row; −7° the next tile east's first column.
+        assert_eq!(post_of(31 * 3600, -7.0 * 3600.0), ((30, -7), 0, Some(0)));
+        // South of the equator and east of the antimeridian.
+        assert_eq!(post_of(-3600 / 2, 179.5 * 3600.0), ((-1, 179), 1800, Some(1800)));
+        assert_eq!(post_of(10 * 3600, 180.0 * 3600.0).0, (9, -180));
+        // Past 50°N posts are 1.5″ apart in longitude: a 1″ position between them is not a post.
+        assert_eq!(post_of(51 * 3600, 3.0).2, Some(2));
+        assert_eq!(post_of(51 * 3600, 1.0).2, None);
+        assert_eq!(glo30_width(31), 3600);
+        assert_eq!(glo30_width(-51), 2400);
     }
 }

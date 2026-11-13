@@ -31,7 +31,9 @@ fn within(body: &Body) -> Duration {
     use c2_node::pb::query::Body as Q;
     match body {
         Body::CreateTask(_) => PLANNED_WITHIN,
-        Body::Query(q) if matches!(q.body, Some(Q::PlanRoute(_) | Q::PlanSweep(_) | Q::Reach(_))) => PLANNED_WITHIN,
+        Body::Query(q) if matches!(q.body, Some(Q::PlanRoute(_) | Q::PlanSweep(_) | Q::Reach(_) | Q::PriceOrder(_))) => PLANNED_WITHIN,
+        // Priced: each candidate's node plans its bid (FLEET_PLAN step 1).
+        Body::Query(q) if matches!(&q.body, Some(Q::WhoCan(w)) if w.priced) => PLANNED_WITHIN,
         _ => ANSWER_WITHIN,
     }
 }

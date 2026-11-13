@@ -20,7 +20,7 @@ export interface MaskFor {
  * it; at the highest point of its live order's route still ahead, or where it is.
  */
 export function maskFor(track: Track | null, assets: Asset[], tasks: Task[], lastAssetId: string | null): MaskFor | null {
-  if (!track?.lineOfSight || !track.threatRangeM) return null
+  if (!track?.threat || !track.lineOfSight || !track.threatRangeM) return null
   const air = assets.filter((a) => a.kind === 'air' && !a.source)
   const asset =
     air.find((a) => a.id === lastAssetId) ??
@@ -43,7 +43,7 @@ export function plannedAltM(asset: Asset, tasks: Task[]): number {
 export function useViewshed(client: NodeClient | null, track: Track | null, mask: MaskFor | null): Viewshed | null {
   const [shed, setShed] = useState<{ key: string; v: Viewshed } | null>(null)
   const [tick, setTick] = useState(0)
-  const on = !!track?.lineOfSight && !!track.threatRangeM
+  const on = !!track?.threat && !!track.lineOfSight && !!track.threatRangeM
   // Asked again when what it depends on moves enough to matter: 25 m of height, about a kilometre of the asset.
   const altM = mask ? Math.max(1, Math.round(mask.altM / 25) * 25) : 0
   const toward = mask ? { latDeg: Math.round(mask.asset.lat * 100) / 100, lonDeg: Math.round(mask.asset.lon * 100) / 100 } : undefined

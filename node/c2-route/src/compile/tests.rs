@@ -740,3 +740,26 @@ fn the_clearance_radius_is_measured_on_the_ground_far_off_the_line() {
         }
     }
 }
+
+#[test]
+fn a_bent_tube_compiles_the_ground_only_along_it() {
+    struct Plain;
+    impl Ground for Plain {
+        fn ground_msl(&self, _: LatLon) -> Option<f64> {
+            Some(100.0)
+        }
+    }
+    let f = frame();
+    let spine = vec![at(0.0, 0.0), at(50.0, -60.0), at(100.0, 0.0)];
+    let tube = crate::tube::Tube::along(spine, f.length, 20.0 * KM, 3.0 * KM);
+    let inputs = Inputs { ground: Some(&Plain), ..Default::default() };
+    let c = Constraints::compile_tube(f.clone(), tube, params(0, &[]), window(), inputs);
+    // Its box holds the bend; along the spine the ground is held, far off it (the straight line's middle) not.
+    assert!(c.area.d0 <= -70.0 * KM + 1.0 && c.area.d1 >= 10.0 * KM - 1.0);
+    assert!(c.in_corridor(at(50.0, -60.0)) && !c.in_corridor(at(50.0, 0.0)));
+    assert!(c.floor(at(50.0, -60.0)).is_some() && c.floor(at(25.0, -30.0)).is_some());
+    assert_eq!(c.floor(at(50.0, -5.0)), None);
+    // Straight, every point of its box is held, as before.
+    let s = Constraints::compile(f, 20.0 * KM, params(0, &[]), window(), inputs);
+    assert!(s.floor(at(50.0, 0.0)).is_some() && s.in_corridor(at(50.0, 9.0)));
+}

@@ -38,13 +38,14 @@ function run(request: DistributiveOmit<WorkerRequest, 'id'>) {
   })
 }
 
+/** A Terrarium tile's heights, and whether the node says part of it is drawn flat for want of data. */
 export async function loadHeights(
   url: string,
   samples: number,
-  tile: { x: number; y: number; z: number; coastline?: string },
-): Promise<Float32Array> {
+  tile: { edgeToEdge?: boolean },
+): Promise<{ heights: Float32Array; partial: boolean }> {
   const r = await run({ kind: 'terrain', url, samples, ...tile })
-  if ('heights' in r) return r.heights
+  if ('heights' in r) return { heights: r.heights, partial: r.partial }
   throw new Error('error' in r ? r.error : 'terrain failed')
 }
 

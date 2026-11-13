@@ -132,10 +132,7 @@ export const STATUS_LABEL: Record<AssetStatus, string> = { active: 'Active', idl
  */
 export const LOW_BATTERY = 25
 
-/**
- * Whether flying draws the battery or tank down. Off for now (2026-11-09), for testing long routes, with the node's
- * `fuel_limits` setting off: on again with it.
- */
+/** Whether flying draws the battery or tank down; the simulator's twin of the node's `fuel_limits` (dev switch: off). */
 export const FUEL_LIMITS = false
 
 /** Stores it still carries, as the node counts them: its payload, one at most, a one-way attack not. */

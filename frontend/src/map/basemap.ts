@@ -3,6 +3,8 @@
  * everything provider-specific lives in this file, so switching to a
  * self-hosted tile pipeline later means adding one entry here.
  */
+import { nodeHttp } from '../lib/useNodePicture'
+
 /**
  * terrain: the ground drawn in one grey by the globe's own shader (map/ground.ts), with no imagery
  * at all, so it is sharp at every zoom and has nothing to load. satellite: real imagery.
@@ -26,8 +28,12 @@ export interface StyleLayers {
 export interface Basemap {
   id: string
   styles: Record<MapStyle, StyleLayers>
-  /** Optional Terrarium-encoded elevation tiles for 3D topography. */
-  terrain?: { tileUrl: string; maxZoom: number; credit: string }
+  /**
+   * Terrarium-encoded elevation tiles for 3D topography, from the page's node at every zoom (TERRAIN_PLAN.md steps 4
+   * and 5): the terrain the planner decides on from `edgeToEdgeFrom` (pixels are heights at points, edge to edge),
+   * the terrain store's overviews above it. Nothing else is asked for terrain, so it draws with the internet cut.
+   */
+  terrain?: { tileUrl: string; maxZoom: number; credit: string; edgeToEdgeFrom: number }
   /** OpenMapTiles-schema vector tiles (TileJSON) that the terrain style's place names come from. */
   places?: { tileJson: string; credit: string }
   /**
@@ -64,9 +70,12 @@ const SOURCES: Record<string, () => Basemap | null> = {
       satellite: { layers: [DAY_IMAGERY, PLACES] },
     },
     terrain: {
-      tileUrl: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
-      maxZoom: 15,
-      credit: 'Terrain © Mapzen, AWS Open Data',
+      // The version names the dataset: a new one is a new address, so the browser never draws an old tile for it.
+      tileUrl: `${nodeHttp}/terrain/{z}/{x}/{y}.png?v=glo30-2`,
+      maxZoom: 14,
+      // Outside the store's held region the zoomed-out ground is Mapzen's, kept by the store.
+      credit: 'Terrain: Copernicus DEM GLO-30 · Mapzen',
+      edgeToEdgeFrom: 9,
     },
     places: { tileJson: OPENFREEMAP, credit: OSM_CREDIT },
     // Overture's buildings: OpenStreetMap's, plus machine-detected footprints where it has none.

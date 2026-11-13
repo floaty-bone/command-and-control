@@ -10,6 +10,7 @@ import type { Point } from '../data/points'
 import type { Zone } from '../data/zones'
 import type { MenuTarget } from '../lib/menus'
 import type { RailTab } from './IconRail'
+import { clearPicked, usePicked } from '../lib/pickStore'
 import { agentLabel, modesFor, shownMode, type AgentState } from '../lib/useAgent'
 import AgentPanel from './AgentPanel'
 import Select from './Select'
@@ -41,6 +42,8 @@ interface Props {
   time: number
   selectedId: string | null
   onSelect: (id: string) => void
+  /** Delete what Ctrl- and Shift-click picked together; the app asks once and says what goes. */
+  onDeleteMany: (keys: string[]) => void
   onAcknowledge: (alertId: string) => void
   onAcknowledgeAll: () => void
   drawing: boolean
@@ -103,6 +106,7 @@ export default function Sidebar({
   time,
   selectedId,
   onSelect,
+  onDeleteMany,
   onAcknowledge,
   onAcknowledgeAll,
   drawing,
@@ -136,6 +140,7 @@ export default function Sidebar({
   // A team is listed while any of its members is.
   const shownTeams = teams.filter((t) => t.memberIds.some((id) => shown.assets.some((a) => a.id === id)) || (!terms.length && !t.memberIds.length))
   const searchable = SEARCHABLE.includes(tab)
+  const picked = usePicked()
   const filtering = searchable && terms.length > 0
   const total = searchable ? { assets, tracks, zones, tasks }[tab as keyof typeof shown].length : 0
   const found = searchable ? shown[tab as keyof typeof shown].length : 0
@@ -273,6 +278,21 @@ export default function Sidebar({
               </svg>
             </button>
           )}
+        </div>
+      )}
+      {picked.size > 1 && (
+        <div className="sidebar__picked" role="status">
+          <span>{picked.size} selected</span>
+          <button className="sidebar__picked-tool sidebar__picked-tool--danger" title="Delete the selected (Delete)" aria-label="Delete the selected" onClick={() => onDeleteMany([...picked])}>
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path d="M1.5 2.5h7M4 2.5V1.5h2v1M2.5 2.5l.4 6h4.2l.4-6" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <button className="sidebar__picked-tool" title="Clear the selection" aria-label="Clear the selection" onClick={clearPicked}>
+            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+              <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          </button>
         </div>
       )}
       {filtering && found === 0 ? (

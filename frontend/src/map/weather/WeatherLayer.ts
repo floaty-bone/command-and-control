@@ -2,6 +2,7 @@ import * as Cesium from 'cesium'
 import { Cartesian2, Cartesian3, Cartesian4, Cartographic, Color, Math as CesiumMath, SceneTransforms, type Material, type Viewer } from 'cesium'
 import type { WeatherRun } from '../../data/sources'
 import { objectUrl } from '../../lib/useNodePicture'
+import { busy } from '../../lib/busy'
 import { fieldsRead } from './wxData'
 import { ask, tell } from './wxEngine'
 import { classOf, fieldById, LEVELS, rampAt, scaled, WIND_READS, type FieldDef, type FieldId } from './wxFields'
@@ -319,6 +320,16 @@ export class WeatherLayer {
     el.style.transform = `translate(${left}px, ${top}px)`
   }
 
+  /** Held from the moment weather is asked for until its picture is on the globe: the page's loading ring. */
+  private waiting: (() => void) | null = null
+  private wait() {
+    this.waiting ??= busy('weather')
+  }
+  private settled() {
+    this.waiting?.()
+    this.waiting = null
+  }
+
   private get active(): boolean {
     return !!this.shown && !!this.shown.run && (this.shown.wind || !!this.shown.field)
   }
@@ -332,6 +343,7 @@ export class WeatherLayer {
     if (!shown.probe) this.probe.hidden = true
     const wasActive = !!before && !!before.run && (before.wind || !!before.field)
     if (!this.active) {
+      this.settled()
       if (wasActive) {
         this.generation++
         this.frame = null
@@ -352,6 +364,9 @@ export class WeatherLayer {
     const needFrame = runKey !== this.runKey
     if (needFrame) {
       this.runKey = runKey
+      // Only what the operator changed (a field, wind, level, time, model) is waited on; new data arriving is not.
+      const asked = !before || before.field !== shown.field || before.wind !== shown.wind || before.levelM !== shown.levelM || before.timeMs !== shown.timeMs || before.run?.model !== shown.run?.model || !wasActive
+      if (asked) this.wait()
       const gen = ++this.generation
       const timeMs = shown.timeMs
       const was = this.frame
@@ -366,7 +381,8 @@ export class WeatherLayer {
         keep: was ? [was.id] : [],
       })
       void answer.then(({ info, error }) => {
-        if (gen !== this.generation || error) return
+        if (gen !== this.generation) return
+        if (error) return this.settled()
         performance.mark('wx-frame')
         this.frame = info ? { ...info, id: seq } : null
         this.onFrame?.(this.frame)
@@ -381,7 +397,10 @@ export class WeatherLayer {
           const times = PREPARE_H.map((dh) => timeMs + dh * 3_600_000)
           tell({ kind: 'prepare', run, times, overlays: hazards, names: [...names], field, levelM: this.shown!.levelM, pictures })
         }
-        if (!fieldById(shown.field)) this.prefetchNow([])
+        if (!fieldById(shown.field)) {
+          this.settled()
+          this.prefetchNow([])
+        }
       })
     } else {
       const drape = before?.levelM !== shown.levelM || before?.field !== shown.field || before?.ground !== shown.ground
@@ -412,6 +431,7 @@ export class WeatherLayer {
   // ---- The field ----
 
   private removeDrape() {
+    this.settled()
     for (const m of this.drawing) m.uniforms.wxOn = 0
     this.drawing.clear()
     const globe = this.viewer.scene.globe
@@ -522,6 +542,7 @@ export class WeatherLayer {
     this.viewer.scene.requestRender()
     // What the checks time a layer by: from asking for it to its picture on the globe.
     performance.mark('wx-drawn')
+    this.settled()
   }
 
   /** A picture as a texture, ready this render; the material holding it destroys it when given the next. */
@@ -778,6 +799,7 @@ export class WeatherLayer {
   }
 
   destroy() {
+    this.settled()
     this.generation++
     this.stopWind()
     this.removeDrape()

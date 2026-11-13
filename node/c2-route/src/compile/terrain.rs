@@ -1,15 +1,21 @@
-//! The terrain floor on a raster in the planner's frame: each cell's highest ground (the most of its corners'),
-//! then the highest within `terrain_clearance_radius` by a square max filter (the square holds the circle, so it
-//! errs high), plus `terrain_clearance`, or the ground plus `floor` where that is higher.
+//! The terrain floor on a raster in the planner's frame: each cell's highest ground, then the highest within
+//! `terrain_clearance_radius` by a square max filter (the square holds the circle, so it errs high), plus
+//! `terrain_clearance`, or the ground plus `floor` where that is higher.
+//!
+//! A cell's highest ground: where the ground is held as posts (GLO-30, TERRAIN_PLAN.md), the highest post in or round
+//! the cell's box of latitude and longitude, read from the posts themselves (`Ground::highest_in`), cells as small as
+//! the posts are apart; otherwise the most of samples at its corners and between them.
 
-use crate::geo::{Frame, Sd};
+use crate::geo::{Frame, LatLon, Sd};
 use crate::shape::{Bbox, Metric};
 
 use super::Ground;
 
-/// The terrain's own spacing (3″ ≈ 90 m): the raster is no coarser unless it would pass `MAX_CELLS`.
+/// The spacing sampled where the ground isn't held as posts (3″ ≈ 90 m, the old terrain's): the raster is no coarser
+/// unless it would pass `MAX_CELLS`.
 pub const TERRAIN_CELL_M: f64 = 90.0;
-pub const MAX_CELLS: usize = 16_000_000;
+/// Enough for a 250 km reach, or a 1,000 km corridor 30 km wide, at GLO-30's 1″ (30 m) cells.
+pub const MAX_CELLS: usize = 40_000_000;
 /// The side of the blocks of cells the raster asks `Ground::may_hold` about, in cells.
 const BLOCK: usize = 32;
 
@@ -73,11 +79,30 @@ impl Raster {
         radius: f64,
         sample: f64,
     ) -> Raster {
+        let tube = crate::tube::Tube::straight(frame.length, 0.0);
+        Raster::build_in(frame, area, &tube, ground, floor_agl, clearance, radius, sample)
+    }
+
+    /// `build`, reading only the blocks a bent tube (`tube::Tube::reads`) reaches with the radius: the rest of the box
+    /// isn't held. A straight tube reads its whole box, as `build`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_in(
+        frame: &Frame,
+        area: Bbox,
+        tube: &crate::tube::Tube,
+        ground: &dyn Ground,
+        floor_agl: f64,
+        clearance: f64,
+        radius: f64,
+        sample: f64,
+    ) -> Raster {
         let area = area.grow(radius);
         let (w, h) = (area.s1 - area.s0, area.d1 - area.d0);
-        // The ground is read every `sample` metres: the terrain's own spacing for a route, coarser for a quick look
-        // over a wide disc (the reach), which may then miss a peak between samples.
-        let sample = sample.max(TERRAIN_CELL_M);
+        // Cells of `sample` metres: the terrain's own spacing for a route, coarser for a quick look over a wide disc
+        // (the reach). Held as posts, a cell of any size is the highest post in it; sampled, a coarse cell may miss a
+        // peak between samples.
+        let posts = ground.post_spacing_m();
+        let sample = sample.max(posts.unwrap_or(TERRAIN_CELL_M));
         let mut cell = sample;
         if (w / cell).ceil() * (h / cell).ceil() > MAX_CELLS as f64 {
             cell = (w * h / MAX_CELLS as f64).sqrt().ceil();
@@ -94,7 +119,7 @@ impl Raster {
         let held = crate::par::map(bx * by, |b| {
             let (i, j) = (b % bx, b / bx);
             let centre = Sd::new(area.s0 + (i as f64 + 0.5) * BLOCK as f64 * cell, area.d0 + (j as f64 + 0.5) * BLOCK as f64 * cell);
-            ground.may_hold(frame.to_latlon(centre), reach)
+            tube.reads(centre, reach + radius) && ground.may_hold(frame.to_latlon(centre), reach)
         });
         let row = |k: usize| -> Vec<f32> {
             let d = area.d0 + k as f64 * step;
@@ -109,9 +134,59 @@ impl Raster {
                 })
                 .collect()
         };
+        // Each cell's corners on the ground, a row of them: every eighth exactly (the frame's geodesic), those between
+        // along the straight line in latitude and longitude between them (over 8 cells, ~250 m, within micrometres of
+        // exact: only where a cell's box falls, never a height).
+        const EXACT_EVERY: usize = 8;
+        let corners = |y: usize| -> Vec<LatLon> {
+            let d = area.d0 + y as f64 * cell;
+            let at = |x: usize| frame.to_latlon(Sd::new(area.s0 + x as f64 * cell, d));
+            let mut out = Vec::with_capacity(nx + 1);
+            let mut x0 = 0;
+            let mut p0 = at(0);
+            out.push(p0);
+            while x0 < nx {
+                let x1 = (x0 + EXACT_EVERY).min(nx);
+                let p1 = at(x1);
+                let dlon = (p1.lon - p0.lon + 180.0).rem_euclid(360.0) - 180.0;
+                for x in x0 + 1..x1 {
+                    let f = (x - x0) as f64 / (x1 - x0) as f64;
+                    out.push(LatLon::new(p0.lat + (p1.lat - p0.lat) * f, p0.lon + dlon * f));
+                }
+                out.push(p1);
+                (x0, p0) = (x1, p1);
+            }
+            out
+        };
+        let by_posts = |ys: std::ops::Range<usize>| -> Vec<f32> {
+            let mut out = Vec::with_capacity(ys.len() * nx);
+            let mut below = corners(ys.start);
+            for y in ys {
+                let above = corners(y + 1);
+                let held_row = &held[(y / BLOCK) * bx..][..bx];
+                for x in 0..nx {
+                    if !held_row[x / BLOCK] {
+                        out.push(f32::NAN);
+                        continue;
+                    }
+                    // The cell's box of latitude and longitude: its four corners', longitudes taken round to the
+                    // first's side of the antimeridian.
+                    let c = [below[x], below[x + 1], above[x], above[x + 1]];
+                    let lon = |p: LatLon| c[0].lon + (p.lon - c[0].lon + 180.0).rem_euclid(360.0) - 180.0;
+                    let (mut s, mut n, mut w, mut e) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+                    for p in c {
+                        (s, n) = (s.min(p.lat), n.max(p.lat));
+                        (w, e) = (w.min(lon(p)), e.max(lon(p)));
+                    }
+                    out.push(ground.highest_in(s, n, w, e).map_or(f32::NAN, |g| g as f32));
+                }
+                below = above;
+            }
+            out
+        };
         // Row by row on every core (a 5,700 km corridor reads ~400 M samples): each run of rows reads the sample row
         // under its first again, which its neighbour below also read.
-        let highest: Vec<f32> = crate::par::chunks(ny, |ys| {
+        let highest: Vec<f32> = if posts.is_some() { crate::par::chunks(ny, by_posts) } else { crate::par::chunks(ny, |ys| {
             let mut out = Vec::with_capacity(ys.len() * nx);
             let mut below = row(ys.start * sub);
             for y in ys {
@@ -134,7 +209,7 @@ impl Raster {
                 out.extend_from_slice(&best);
             }
             out
-        });
+        }) };
         // The radius in cells, as far as it reaches on the ground (GEODESY_PLAN step 6): a sheet metre is less than a
         // true one off the line (the cross-track cosine) and where the sphere's metres are longer than WGS-84's, so
         // each row's along-track radius is taken at the least scale along it (its start, middle and end), and the
@@ -170,19 +245,18 @@ impl Raster {
             }
             out
         });
-        let dilated: Vec<f32> = (0..nx * ny).map(|k| cols[(k % nx) * ny + k / nx]).collect();
-        let floor = highest
-            .iter()
-            .zip(&dilated)
-            .map(|(&g, &m)| {
-                // f32::max takes the number over a NaN: not held must stay not held.
-                if g.is_nan() || m.is_nan() {
-                    f32::NAN
-                } else {
-                    (m + clearance as f32).max(g + floor_agl as f32)
+        // Back row by row, and the floor, on every core (at GLO-30's 30 m cells a corridor is millions of them).
+        let floor: Vec<f32> = crate::par::chunks(ny, |ys| {
+            let mut out = Vec::with_capacity(ys.len() * nx);
+            for y in ys {
+                for x in 0..nx {
+                    let (g, m) = (highest[y * nx + x], cols[x * ny + y]);
+                    // f32::max takes the number over a NaN: not held must stay not held.
+                    out.push(if g.is_nan() || m.is_nan() { f32::NAN } else { (m + clearance as f32).max(g + floor_agl as f32) });
                 }
-            })
-            .collect();
+            }
+            out
+        });
         Raster {
             s0: area.s0,
             d0: area.d0,

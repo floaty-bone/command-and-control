@@ -3,6 +3,8 @@ use std::collections::VecDeque;
 use super::*;
 use crate::geo::{destination, LatLon};
 use crate::settings::resolve;
+use crate::shape::segment_dist;
+use crate::tube::Tube;
 
 fn spec(width: f64) -> Spec {
     Spec {
@@ -11,6 +13,7 @@ fn spec(width: f64) -> Spec {
         fine_radius: 10_000.0,
         open: 2000.0,
         width,
+        tube: None,
         max_nodes: MAX_NODES,
     }
 }
@@ -213,4 +216,27 @@ fn auto_spacing_grows_with_the_distance() {
     set.insert("lateral_spacing", crate::settings::Value::Num(2000.0));
     let s = Spec::from_settings(&set, 225_000.0, 900_000.0);
     assert_eq!((s.lateral, s.fine), (2000.0, 500.0));
+}
+
+#[test]
+fn a_straight_tube_is_the_corridor_and_a_bent_one_follows_its_spine() {
+    let f = line(200.0);
+    let s = spec(40_000.0);
+    let plain = Mesh::build(f.clone(), &s, &[]).unwrap();
+    let straight = Spec { tube: Some(Tube::straight(f.length, 40_000.0)), ..s.clone() };
+    let same = Mesh::build(f.clone(), &straight, &[]).unwrap();
+    assert_eq!(plain.nodes, same.nodes);
+    // Bent 60 km to the left at the middle: every point within 20 km of the spine, the middle of the line not held,
+    // the spine's corner held, and A and B joined.
+    let spine = vec![Sd::new(0.0, 0.0), Sd::new(f.length / 2.0, -60_000.0), Sd::new(f.length, 0.0)];
+    let bent = Spec { tube: Some(Tube::along(spine, f.length, 40_000.0, 4_000.0)), ..s };
+    let m = Mesh::build(f.clone(), &bent, &[]).unwrap();
+    let t = bent.tube.as_ref().unwrap();
+    assert!(m.nodes.iter().all(|n| t.holds(n.at, 1e-6)));
+    assert!(m.nodes.iter().all(|n| n.at.dist(Sd::new(f.length / 2.0, 0.0)) > 20_000.0));
+    assert!(m.nodes.iter().any(|n| n.at.dist(Sd::new(f.length / 2.0, -60_000.0)) < 2_000.0));
+    assert!(connected(&m));
+    // About as many points as the straight one: a band has the same area whichever way it bends.
+    let ratio = m.len() as f64 / plain.len() as f64;
+    assert!((0.9..1.25).contains(&ratio), "{} against {}", m.len(), plain.len());
 }

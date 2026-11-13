@@ -109,6 +109,31 @@ mod wx {
     }
 }
 
+/// A synthetic jet stream (`C2_REPLAY_JET=off_km,mps,half_km`): a band of wind along A→B, a tailwind for `mps` > 0
+/// and a headwind below, its core `off_km` left of the line (negative is right), falling evenly to nothing `half_km`
+/// either side; the same at every height and hour. For long routes where no forecast is held.
+struct Jet {
+    frame: Frame,
+    off_m: f64,
+    mps: f64,
+    half_m: f64,
+}
+
+impl c2_route::reach::Winds for Jet {
+    fn aloft(&self, at: LatLon, _: f64, _: i64) -> Option<c2_route::reach::Aloft> {
+        let p = self.frame.to_sd(at);
+        let speed = self.mps * (1.0 - ((-p.d) - self.off_m).abs() / self.half_m).max(0.0);
+        // Along the frame's own axis there: the course from this point to one a kilometre on in s.
+        let ahead = self.frame.to_latlon(Sd::new(p.s + 1000.0, p.d));
+        let course = c2_route::geo::bearing_deg(at, ahead).to_radians();
+        Some(c2_route::reach::Aloft {
+            wind: c2_route::perf::Wind { east_mps: speed * course.sin(), north_mps: speed * course.cos() },
+            temp_c: None,
+            gust_mps: None,
+        })
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (sets, pos): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.contains('='));
@@ -171,9 +196,15 @@ fn main() {
         depart = h.run_ms + 6 * 3_600_000;
         println!("Wind: {} run of {} h after the epoch, departing 6 h in", h.model, h.run_ms / 3_600_000);
     }
-    let winds: &dyn c2_route::reach::Winds = match &archive {
-        Some(h) => h,
-        None => &Calm,
+    let jet = std::env::var("C2_REPLAY_JET").ok().map(|s| {
+        let v: Vec<f64> = s.split(',').map(|x| x.trim().parse().expect("C2_REPLAY_JET=off_km,mps,half_km")).collect();
+        println!("Wind: a synthetic jet, {} m/s along A→B, its core {} km left of the line, {} km either side", v[1], v[0], v[2]);
+        Jet { frame: frame.clone(), off_m: v[0] * 1000.0, mps: v[1], half_m: v[2] * 1000.0 }
+    });
+    let winds: &dyn c2_route::reach::Winds = match (&archive, &jet) {
+        (Some(h), _) => h,
+        (None, Some(j)) => j,
+        (None, None) => &Calm,
     };
     let r = Request {
         a,
@@ -211,17 +242,24 @@ fn main() {
         o.route.as_ref().map_or_else(|| o.why_none.clone().unwrap_or_default(), said),
         o.options.iter().map(said).collect::<Vec<_>>().join(" | "),
     );
+    // What the MINCO refinement did with each route.
+    for d in o.route.iter().chain(o.options.iter()) {
+        if !d.refine.is_empty() {
+            println!("REFINE {}: {}", d.label, d.refine);
+        }
+    }
     // The route checked as the node checks a new order before taking it: a hard finding refuses it.
     if let Some(route) = &o.route {
         let wps: Vec<Waypoint> =
             route.points.iter().map(|p| Waypoint { at: p.at, alt_m: p.alt_m, airspeed_mps: p.airspeed_mps }).collect();
-        let off = route.points.iter().map(|p| frame.to_sd(p.at).d.abs()).fold(0.0, f64::max);
         let vehicle = Vehicle { ceiling_m: m.limits.ceiling_m, wind_limit_mps: m.limits.wind_mps, gust_limit_mps: m.limits.gust_mps, rcs_m2: m.nav.rcs_m2 };
         let params = Params::from_settings(&e, &vehicle);
-        let width = 2.0 * (off + params.terrain_radius) + 4_000.0;
+        // As the node's check: the straight corridor, or a tube along a route far off the line.
+        let along: Vec<Sd> = route.points.iter().map(|p| frame.to_sd(p.at)).collect();
+        let tube = c2_route::tube::Tube::holding(&along, frame.length, params.terrain_radius + 2_000.0);
         let window = Window { from_ms: depart, to_ms: depart + 24 * 3_600_000 };
         let inputs = Inputs { zones: &zones, ground: Some(&ground), ..Default::default() };
-        let c = Constraints::compile(frame.clone(), width, params, window, inputs);
+        let c = Constraints::compile_tube(frame.clone(), tube, params, window, inputs);
         let lim = |v: f64| Limit { value: v, hard: true };
         let w = Walk {
             constraints: &c,

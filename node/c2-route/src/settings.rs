@@ -20,6 +20,8 @@ pub enum Group {
     Search,
     /// When a better route is worth a change.
     Replan,
+    /// Who goes (FLEET_PLAN): how candidates' bids are weighed.
+    Assign,
 }
 
 impl Group {
@@ -29,6 +31,7 @@ impl Group {
             Group::Limits => "limits",
             Group::Search => "search",
             Group::Replan => "replan",
+            Group::Assign => "assign",
         }
     }
 }
@@ -609,7 +612,7 @@ pub static TABLE: &[Setting] = &[
         &["on", "off"],
         Tighter::Options,
         Agent::Tighten,
-        // Off for now (2026-11-09), the user testing path planning past a storm over Morocco; on again later.
+        // Off for path-planning development (dev switch, with `fuel_limits` and the sim's `FUEL_LIMITS`).
         same(Text("off")),
         "Whether storm cells, pilot reports and the forecast's icing, turbulence, wind and gust close or cost the route",
     ),
@@ -619,7 +622,7 @@ pub static TABLE: &[Setting] = &[
         &["on", "off"],
         Tighter::Options,
         Agent::Tighten,
-        // Off for now (2026-11-09), the user testing long routes; on again later, with `weather_constraints`.
+        // Off for long-route development (dev switch, with `weather_constraints` and the sim's `FUEL_LIMITS`).
         same(Text("off")),
         "Whether fuel or charge limits the route: off, it never runs down and keeps no reserve",
     ),
@@ -814,6 +817,44 @@ pub static TABLE: &[Setting] = &[
         Def::None,
         "Auto widens until a route exists or the reach is spent",
     ),
+    // The track pass (TRACK_PLAN, 2026-11-12): on a long route in wind, a wide coarse search first, and the corridor
+    // bent along its route where it strays far from the line (`search::track`).
+    choice(
+        "track",
+        Group::Search,
+        &["auto", "off"],
+        Tighter::No,
+        Agent::Free,
+        same(Text("auto")),
+        "On routes over 800 km in wind, a quick wide search finds the track first (round or riding the wind), and the corridor follows it",
+    ),
+    search(
+        "track_width",
+        "km",
+        100.0,
+        4000.0,
+        "auto",
+        Def::None,
+        "Width of the track search. Auto: two fifths of the distance",
+    ),
+    search(
+        "track_spacing",
+        "km",
+        4.0,
+        128.0,
+        "auto",
+        Def::None,
+        "Mesh spacing of the track search. Auto: about a fiftieth of the distance, at most 64 km",
+    ),
+    search(
+        "tube_width",
+        "km",
+        10.0,
+        500.0,
+        "auto",
+        Def::None,
+        "Width of the corridor along the track. Auto: half the straight corridor's",
+    ),
     search(
         "budget",
         "ms",
@@ -873,6 +914,74 @@ pub static TABLE: &[Setting] = &[
         Num(10.0),
         "Least spacing between options, so they differ",
     ),
+    // The refinement after the search (ROUTE_PLANNING_NEXT §3, `search::refine`): MINCO in space and time together.
+    choice(
+        "refine",
+        Group::Search,
+        &["minco", "off"],
+        Tighter::No,
+        Agent::Free,
+        same(Text("minco")),
+        "After the search, the route refined as a smooth trajectory (MINCO); kept only where flyable and cheaper",
+    ),
+    choice(
+        "refine_order",
+        Group::Search,
+        &["jerk", "snap"],
+        Tighter::No,
+        Agent::Free,
+        same(Text("jerk")),
+        "What the refinement keeps smooth: jerk, or snap for a gentler trajectory",
+    ),
+    search(
+        "refine_smoothness",
+        "",
+        0.0,
+        1.0,
+        "",
+        Num(0.01),
+        "Smoothness against cost: at 0.01 the first guess's jerk is worth 1% of the route's cost",
+    ),
+    search("refine_budget", "ms", 0.0, 60000.0, "", Num(3000.0), "Refinement time a route; past it the search's route is kept"),
+    search("refine_iterations", "", 1.0, 2000.0, "", Num(500.0), "The most quasi-Newton iterations a try"),
+    search(
+        "refine_piece",
+        "m",
+        200.0,
+        100000.0,
+        "",
+        Num(5000.0),
+        "A trajectory piece's length; longer on a long route, at most 160 pieces",
+    ),
+    search(
+        "refine_lateral",
+        "m",
+        0.0,
+        50000.0,
+        "",
+        Num(3000.0),
+        "How far either side of the search's route the refinement may move it, where clear",
+    ),
+    search(
+        "refine_vertical",
+        "m",
+        0.0,
+        10000.0,
+        "",
+        Num(1500.0),
+        "How far above or below the search's heights it may move it, where clear",
+    ),
+    search("refine_tolerance", "m", 1.0, 500.0, "", Num(20.0), "How closely the points flown follow the smooth trajectory"),
+    search(
+        "refine_accept",
+        "%",
+        0.0,
+        50.0,
+        "",
+        Num(3.0),
+        "The most a smooth route may cost over the search's, whose corners are priced as turned on the spot",
+    ),
+    search("refine_accel", "m/s²", 0.1, 20.0, "", Num(2.0), "The most speed or climb rate it gains or loses a second"),
     // Re-planning: when a better route is worth a change. The thresholds are the agent's; adopting is a person's.
     replan(
         "check_every",
@@ -933,7 +1042,105 @@ pub static TABLE: &[Setting] = &[
         same(Text("auto")),
         "A re-plan forced by a limit the route would break. A person's to set",
     ),
+    // Assign: who goes (FLEET_PLAN). Each candidate's bid is scored Σ weight × term, lower better.
+    choice(
+        "assign_by",
+        Group::Assign,
+        ASSIGN_BY,
+        Tighter::No,
+        Agent::Free,
+        same(Text("soonest")),
+        "Who goes: soonest on station, cheapest in fuel, most left after, or custom (the weights below)",
+    ),
+    assign("assign_weight.time", "/min", 0.0, 10.0, 1.0, "A minute later on station. Used with assign_by custom"),
+    assign("assign_weight.fuel", "/%", 0.0, 10.0, 0.1, "A percent of fuel or charge used getting there. Used with assign_by custom"),
+    assign(
+        "assign_weight.left",
+        "/%",
+        0.0,
+        10.0,
+        0.1,
+        "A percent less left once there: what the asset is still good for. Used with assign_by custom",
+    ),
+    assign("assign_weight.exposure", "/s", 0.0, 100.0, 2.0, "A second inside a threat's reach on the way"),
+    assign("assign_weight.busy", "", 0.0, 100.0, 5.0, "Taking an asset off the order it is on"),
+    assign(
+        "assign_weight.expendable",
+        "",
+        0.0,
+        100.0,
+        10.0,
+        "Taken off an expendable asset's score for an Engage: the cheap one first where there is risk",
+    ),
+    assign("assign_min_margin", "%", 0.0, 50.0, 10.0, "Below this margin over the runner-up a choice is close, and says so"),
+    assign("bid_budget_s", "s", 2.0, 120.0, 10.0, "How long bids are waited for; one late or missing is priced rough"),
+    choice(
+        "bid_mode",
+        Group::Assign,
+        &["quick", "full"],
+        Tighter::No,
+        Agent::Free,
+        same(Text("quick")),
+        "Quick: each bid's route without its options; full: planned as an order would be",
+    ),
 ];
+
+/// `assign_by`'s options. Each but custom is a set of weights (`assign_weights`).
+pub const ASSIGN_BY: &[&str] = &["soonest", "cheapest", "most_left", "custom"];
+
+const fn assign(key: &'static str, unit: &'static str, min: f64, max: f64, default: f64, meaning: &'static str) -> Setting {
+    Setting {
+        key,
+        group: Group::Assign,
+        unit,
+        kind: Kind::Number,
+        min,
+        max,
+        none: "",
+        tighter: Tighter::No,
+        agent: Agent::Free,
+        meaning,
+        defaults: same(Num(default)),
+    }
+}
+
+/// What a bid's score weighs (FLEET_PLAN step 1): a minute to station, a percent used, a percent less left, a second
+/// exposed, being taken off another order, and the bonus an expendable asset has for an Engage.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AssignWeights {
+    pub time: f64,
+    pub fuel: f64,
+    pub left: f64,
+    pub exposure: f64,
+    pub busy: f64,
+    pub expendable: f64,
+}
+
+/// The weights `assign_by` names, or the settings' own with custom.
+pub fn assign_weights(e: &Effective) -> AssignWeights {
+    let n = |k: &str, d: f64| match e.get(k) {
+        Some(Value::Num(x)) => *x,
+        _ => d,
+    };
+    let custom = AssignWeights {
+        time: n("assign_weight.time", 1.0),
+        fuel: n("assign_weight.fuel", 0.1),
+        left: n("assign_weight.left", 0.1),
+        exposure: n("assign_weight.exposure", 2.0),
+        busy: n("assign_weight.busy", 5.0),
+        expendable: n("assign_weight.expendable", 10.0),
+    };
+    let by = match e.get("assign_by") {
+        Some(Value::Text(t)) => t.as_str(),
+        _ => "soonest",
+    };
+    match by {
+        "custom" => custom,
+        "cheapest" => AssignWeights { time: 0.2, fuel: 1.0, left: 0.1, ..custom },
+        "most_left" => AssignWeights { time: 0.2, fuel: 0.1, left: 1.0, ..custom },
+        _ => AssignWeights { time: 1.0, fuel: 0.1, left: 0.1, ..custom },
+    }
+}
 
 pub fn find(key: &str) -> Option<&'static Setting> {
     TABLE.iter().find(|s| s.key == key)

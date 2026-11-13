@@ -49,7 +49,24 @@ pub struct AirGrid {
 impl AirGrid {
     /// Samples `winds` over `area` (the compile's corridor box) from sea level to `ceiling`, over `window`.
     pub fn build(frame: &Frame, area: Bbox, winds: &dyn Winds, ceiling: f64, alt_step: f64, window: Window) -> AirGrid {
-        let cell = CELL_M;
+        let tube = crate::tube::Tube::straight(frame.length, 0.0);
+        AirGrid::build_in(frame, area, &tube, winds, ceiling, alt_step, window, CELL_M)
+    }
+
+    /// `build`, every `cell` metres, asking the forecast only at points a bent tube (`tube::Tube::reads`) reaches
+    /// within two cells: the rest are not held (NaN), which every read already passes over. A straight tube is
+    /// sampled over its whole box, as `build`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_in(
+        frame: &Frame,
+        area: Bbox,
+        tube: &crate::tube::Tube,
+        winds: &dyn Winds,
+        ceiling: f64,
+        alt_step: f64,
+        window: Window,
+        cell: f64,
+    ) -> AirGrid {
         let nx = ((area.s1 - area.s0) / cell).ceil().max(1.0) as usize + 1;
         let ny = ((area.d1 - area.d0) / cell).ceil().max(1.0) as usize + 1;
         let alt_step = alt_step.max(100.0);
@@ -58,7 +75,8 @@ impl AirGrid {
         let nt = ((window.to_ms - t0).max(0) as f64 / HOUR_MS as f64).ceil() as usize + 1;
         let points: Vec<_> = (0..ny)
             .flat_map(|y| (0..nx).map(move |x| (x, y)))
-            .map(|(x, y)| frame.to_latlon(Sd::new(area.s0 + x as f64 * cell, area.d0 + y as f64 * cell)))
+            .map(|(x, y)| Sd::new(area.s0 + x as f64 * cell, area.d0 + y as f64 * cell))
+            .map(|p| tube.reads(p, 2.0 * cell).then(|| frame.to_latlon(p)))
             .collect();
         // Every hour and height on its own core (a 5,700 km corridor over 48 hours asks the forecast ~40 M times).
         let slices = crate::par::map(nt * nz, |tz| {
@@ -68,7 +86,7 @@ impl AirGrid {
             let (mut max_wind, mut lo, mut hi, mut held) = (0.0f64, f64::INFINITY, f64::NEG_INFINITY, false);
             let mut cells = Vec::with_capacity(points.len());
             for &p in &points {
-                match winds.wind_and_temp(p, alt, when) {
+                match p.and_then(|p| winds.wind_and_temp(p, alt, when)) {
                     Some(a) => {
                         held = true;
                         max_wind = max_wind.max(a.wind.speed());

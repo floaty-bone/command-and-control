@@ -6,7 +6,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { LatLon, Point4, Position, Provenance } from "./common_pb";
-import type { Feature, HeldData, Source, WeatherWanted } from "./source_pb";
+import type { Feature, HeldData, Source, TerrainWanted, WeatherWanted } from "./source_pb";
 import type { TaskType } from "./task_pb";
 
 /**
@@ -282,6 +282,14 @@ export declare type Entity = Message<"c2.v1alpha.Entity"> & {
    * @generated from field: c2.v1alpha.RouteCheck route_check = 43;
    */
   routeCheck?: RouteCheck | undefined;
+
+  /**
+   * The terrain squares a node's map tiles asked for and found missing (TERRAIN_PLAN.md step 4), published by that
+   * node as `terrainview-<node>` for a terrain store to make first; it expires a quarter of an hour after the last.
+   *
+   * @generated from field: c2.v1alpha.TerrainWanted terrain_wanted = 44;
+   */
+  terrainWanted?: TerrainWanted | undefined;
 };
 
 /**

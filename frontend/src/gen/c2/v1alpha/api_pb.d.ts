@@ -1774,6 +1774,15 @@ export declare type Query = Message<"c2.v1alpha.Query"> & {
      */
     value: PlanRoute;
     case: "planRoute";
+  } | {
+    /**
+     * What an order would cost an asset (FLEET_PLAN step 1), asked of the asset's own node; answered with QueryReply's
+     * `bid`. A node asking for its candidates' bids sends it to each one's home.
+     *
+     * @generated from field: c2.v1alpha.PriceOrder price_order = 13;
+     */
+    value: PriceOrder;
+    case: "priceOrder";
   } | { case: undefined; value?: undefined };
 };
 
@@ -2651,7 +2660,7 @@ export declare type RouteSetting = Message<"c2.v1alpha.RouteSetting"> & {
   key: string;
 
   /**
-   * "objective", "limits", "search", "replan".
+   * "objective", "limits", "search", "replan", "assign".
    *
    * @generated from field: string group = 2;
    */
@@ -2929,6 +2938,31 @@ export declare type TerrainSample = Message<"c2.v1alpha.TerrainSample"> & {
    * @generated from field: double along_m = 4;
    */
   alongM: number;
+
+  /**
+   * From Copernicus GLO-30 (TERRAIN_PLAN.md), as it publishes them; 0 where the terrain isn't GLO-30 or isn't held.
+   * The height error map (HEM), metres: the largest of the posts `elevation_m` is read between.
+   *
+   * @generated from field: double elevation_err_m = 5;
+   */
+  elevationErrM: number;
+
+  /**
+   * At the nearest post, GLO-30's codes: editing (EDM), filling (FLM: which data filled a void) and water body (WBM).
+   *
+   * @generated from field: uint32 edit_code = 6;
+   */
+  editCode: number;
+
+  /**
+   * @generated from field: uint32 fill_code = 7;
+   */
+  fillCode: number;
+
+  /**
+   * @generated from field: uint32 water_code = 8;
+   */
+  waterCode: number;
 };
 
 /**
@@ -2963,6 +2997,21 @@ export declare type WhoCan = Message<"c2.v1alpha.WhoCan"> & {
    * @generated from field: c2.v1alpha.LatLon point = 4;
    */
   point?: LatLon | undefined;
+
+  /**
+   * Each that can take it priced by its own node (FLEET_PLAN step 1): its `bid` and `score`, the list ordered by score.
+   * Waits up to the plan's `bid_budget_s` for the bids; one that doesn't come in time is priced rough here.
+   *
+   * @generated from field: bool priced = 5;
+   */
+  priced: boolean;
+
+  /**
+   * What the bids are planned and scored with: the route settings and the assign weights. Unset is Auto.
+   *
+   * @generated from field: c2.v1alpha.PlanRequest plan = 6;
+   */
+  plan?: PlanRequest | undefined;
 };
 
 /**
@@ -2970,6 +3019,139 @@ export declare type WhoCan = Message<"c2.v1alpha.WhoCan"> & {
  * Use `create(WhoCanSchema)` to create a new message.
  */
 export declare const WhoCanSchema: GenMessage<WhoCan>;
+
+/**
+ * What an order would cost one asset, asked of the asset's own node (FLEET_PLAN step 1): its route planned to where the
+ * order sends it, without giving the order. Answered with QueryReply's `bid`.
+ *
+ * @generated from message c2.v1alpha.PriceOrder
+ */
+export declare type PriceOrder = Message<"c2.v1alpha.PriceOrder"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * @generated from field: c2.v1alpha.TaskSpec spec = 2;
+   */
+  spec?: TaskSpec | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.PlanRequest plan = 3;
+   */
+  plan?: PlanRequest | undefined;
+
+  /**
+   * Where the order sends it, as the asker holds it: what the bid is priced to when the asset's node doesn't hold the
+   * track or zone the order names. The asker has judged the order's target already; the asset's node judges the asset.
+   *
+   * @generated from field: c2.v1alpha.LatLon at = 4;
+   */
+  at?: LatLon | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.PriceOrder.
+ * Use `create(PriceOrderSchema)` to create a new message.
+ */
+export declare const PriceOrderSchema: GenMessage<PriceOrder>;
+
+/**
+ * What an order would cost an asset, from its own planner or, marked rough, from its catalog in still air.
+ *
+ * @generated from message c2.v1alpha.Bid
+ */
+export declare type Bid = Message<"c2.v1alpha.Bid"> & {
+  /**
+   * @generated from field: string asset_id = 1;
+   */
+  assetId: string;
+
+  /**
+   * From its catalog and power in still air, a straight line at cruise: no route could be planned, or none came in time.
+   *
+   * @generated from field: bool rough = 2;
+   */
+  rough: boolean;
+
+  /**
+   * @generated from field: string why_rough = 3;
+   */
+  whyRough: string;
+
+  /**
+   * When it would get there, ms since the epoch, and how long that takes.
+   *
+   * @generated from field: int64 on_station_ms = 4;
+   */
+  onStationMs: bigint;
+
+  /**
+   * @generated from field: double time_s = 5;
+   */
+  timeS: number;
+
+  /**
+   * Percent of a full load used getting there, and left once there.
+   *
+   * @generated from field: double fuel_used = 6;
+   */
+  fuelUsed: number;
+
+  /**
+   * @generated from field: double left_after = 7;
+   */
+  leftAfter: number;
+
+  /**
+   * How long it could stay there and still get home with its reserve, s; 0 where it can't stay at all.
+   *
+   * @generated from field: double stay_s = 8;
+   */
+  stayS: number;
+
+  /**
+   * Seconds inside a threat's reach on the way.
+   *
+   * @generated from field: double exposed_s = 9;
+   */
+  exposedS: number;
+
+  /**
+   * The limits the route presses against, by setting name.
+   *
+   * @generated from field: repeated string binding = 10;
+   */
+  binding: string[];
+
+  /**
+   * Why it can't take the order; empty when it can.
+   *
+   * @generated from field: string refused = 11;
+   */
+  refused: string;
+
+  /**
+   * The performance model's source, as Route.model_source.
+   *
+   * @generated from field: string model = 12;
+   */
+  model: string;
+
+  /**
+   * The order it is on now, which this one would replace; empty when free.
+   *
+   * @generated from field: string busy_with = 13;
+   */
+  busyWith: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Bid.
+ * Use `create(BidSchema)` to create a new message.
+ */
+export declare const BidSchema: GenMessage<Bid>;
 
 /**
  * @generated from message c2.v1alpha.QueryReply
@@ -3031,6 +3213,11 @@ export declare type QueryReply = Message<"c2.v1alpha.QueryReply"> & {
    * @generated from field: c2.v1alpha.Route route = 11;
    */
   route?: Route | undefined;
+
+  /**
+   * @generated from field: c2.v1alpha.Bid bid = 12;
+   */
+  bid?: Bid | undefined;
 };
 
 /**
@@ -3101,6 +3288,19 @@ export declare type Candidate = Message<"c2.v1alpha.Candidate"> & {
    * @generated from field: bool one_way = 9;
    */
   oneWay: boolean;
+
+  /**
+   * Asked with WhoCan.priced (FLEET_PLAN step 1): what the order would cost it, and its score by the assign weights,
+   * lower better; 0 with no bid (it can't take it).
+   *
+   * @generated from field: c2.v1alpha.Bid bid = 10;
+   */
+  bid?: Bid | undefined;
+
+  /**
+   * @generated from field: double score = 11;
+   */
+  score: number;
 };
 
 /**

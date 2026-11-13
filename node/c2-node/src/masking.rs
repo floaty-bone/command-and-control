@@ -61,8 +61,8 @@ pub async fn viewshed(node: &Node, q: &ViewshedQuery) -> Result<Viewshed, String
         let e = st.store.get(&q.track_id).ok_or("No such track")?;
         let (lat, lon) = crate::capable::position(&e).ok_or("No position")?;
         let tp = e.target_priority.unwrap_or_default();
-        if tp.threat_range_m <= 0.0 {
-            return Err("No threat range".into());
+        if !tp.threat || tp.threat_range_m <= 0.0 {
+            return Err("Not a threat with a range".into());
         }
         let antenna = if tp.threat_antenna_m > 0.0 { tp.threat_antenna_m } else { DEFAULT_ANTENNA_M };
         let agl = tp.threat_ceiling_ref() == crate::pb::AltRef::Agl;

@@ -129,6 +129,50 @@ impl Store {
         self.held.lock().expect("held").clone()
     }
 
+    pub fn cap_bytes(&self) -> u64 {
+        self.cap_bytes
+    }
+
+    /// The store's folder (`<dir>/glo30`): what is made from its tiles is kept beside them.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Some of a held tile's layers, read from disk (not kept decoded: for work done once per tile).
+    pub async fn read_layers(&self, t: (i32, i32), parts: &[Part]) -> Result<HashMap<Part, Raster>, String> {
+        let folder = self.folder(t);
+        let parts = parts.to_vec();
+        tokio::task::spawn_blocking(move || {
+            let mut layers = HashMap::new();
+            for p in parts {
+                let bytes = std::fs::read(folder.join(format!("{}.tif", p.suffix()))).map_err(|e| format!("terrain store: {e}"))?;
+                layers.insert(p, glo30::decode(&bytes)?);
+            }
+            Ok(layers)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    /// The held regions' next tile to download (step 3): not on disk nor known sea, the nearest to any of `near`
+    /// (lat, lon: the assets) first, or the regions' own order with none. What's on disk is held, so a restart resumes.
+    pub fn next_missing(&self, near: &[(f64, f64)]) -> Option<(i32, i32)> {
+        let away = |&(lat, lon): &(i32, i32)| {
+            let (clat, clon) = (f64::from(lat) + 0.5, f64::from(lon) + 0.5);
+            near.iter()
+                .map(|&(a, b)| {
+                    let dx = (clon - b) * a.to_radians().cos();
+                    (clat - a).powi(2) + dx * dx
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        self.held()
+            .iter()
+            .flat_map(Region::tiles)
+            .filter(|&t| !self.has(t))
+            .min_by(|a, b| away(a).total_cmp(&away(b)))
+    }
+
     fn folder(&self, (lat, lon): (i32, i32)) -> PathBuf {
         self.dir.join(glo30::name(lat, lon))
     }
@@ -369,17 +413,25 @@ mod tests {
 
     /// A stub of the bucket: tile N31 W008's five layers (4 × 3 posts), 404 for anything else. Counts requests.
     async fn bucket() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        bucket_of(&[(31, -8)]).await
+    }
+
+    /// A stub of the bucket holding these land tiles, each five layers of 4 × 3 posts; 404 for anything else.
+    async fn bucket_of(land: &[(i32, i32)]) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         use crate::weather::glo30::test_files::{bytes_at, floats_at};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let heights: Vec<f32> = (0..12).map(|k| 1000.0 + k as f32 * 0.123_456_7).collect();
         let mut files: HashMap<String, Vec<u8>> = HashMap::new();
-        for p in PARTS {
-            let body = match p {
-                Part::Dem => floats_at(&heights, 4, 3, 32.0, -8.0, 2),
-                Part::Hem => floats_at(&[1.5; 12], 4, 3, 32.0, -8.0, 2),
-                _ => bytes_at(&[1; 12], 4, 3, 32.0, -8.0),
-            };
-            files.insert(format!("/{}", p.path(&glo30::name(31, -8))), body);
+        for &(lat, lon) in land {
+            let (north, west) = (f64::from(lat) + 1.0, f64::from(lon));
+            for p in PARTS {
+                let body = match p {
+                    Part::Dem => floats_at(&heights, 4, 3, north, west, 2),
+                    Part::Hem => floats_at(&[1.5; 12], 4, 3, north, west, 2),
+                    _ => bytes_at(&[1; 12], 4, 3, north, west),
+                };
+                files.insert(format!("/{}", p.path(&glo30::name(lat, lon))), body);
+            }
         }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -427,6 +479,45 @@ mod tests {
         again.set_held(vec![Region { name: "Box".into(), south: 30.0, north: 32.0, west: -20.0, east: -7.0 }]);
         let (regions, other, _) = again.account();
         assert_eq!((regions[0].1, regions[0].2, other), (2, 26, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_held_region_is_fetched_in_full_nearest_first_and_a_restart_resumes() {
+        let dir = std::env::temp_dir().join(format!("c2-terrain-fill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Four tiles: three land, one sea (no file on the bucket).
+        let (url, asked) = bucket_of(&[(31, -8), (31, -7), (30, -8)]).await;
+        let region = Region { name: "Box".into(), south: 30.0, north: 32.0, west: -8.0, east: -6.0 };
+        let store = Store::open(&dir, &url, 50.0).unwrap();
+        store.set_held(vec![region.clone()]);
+        // Nearest the asset first: an asset over N30 W007 (the sea tile) asks for it, then its neighbours.
+        let near = [(30.5, -6.5)];
+        assert_eq!(store.next_missing(&near), Some((30, -7)));
+        store.download((30, -7)).await.unwrap();
+        assert!(store.is_sea((30, -7)));
+        let first = store.next_missing(&near).unwrap();
+        assert!(first == (31, -7) || first == (30, -8), "a neighbour of the asset's tile: {first:?}");
+        store.download(first).await.unwrap();
+        // Killed mid-download: a .part left behind, the store opened again, the rest fetched and nothing twice.
+        let left = store.next_missing(&near).unwrap();
+        std::fs::create_dir_all(dir.join(format!("glo30/{}", glo30::name(left.0, left.1)))).unwrap();
+        std::fs::write(dir.join(format!("glo30/{}/DEM.part", glo30::name(left.0, left.1))), b"cut").unwrap();
+        let before = asked.load(std::sync::atomic::Ordering::SeqCst);
+        let again = Store::open(&dir, &url, 50.0).unwrap();
+        again.set_held(vec![region]);
+        assert!(!dir.join(format!("glo30/{}/DEM.part", glo30::name(left.0, left.1))).exists(), "the cut file is gone");
+        let mut fetched = Vec::new();
+        while let Some(t) = again.next_missing(&near) {
+            again.download(t).await.unwrap();
+            assert!(again.has(t));
+            fetched.push(t);
+        }
+        assert_eq!(fetched.len(), 2, "only what was missing: {fetched:?}");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst) - before, 10, "two tiles, five layers each");
+        let (regions, other, _) = again.account();
+        assert_eq!((regions[0].1, regions[0].2, other), (4, 4, 0), "all four held, the sea among them");
+        assert!(regions[0].3 > 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

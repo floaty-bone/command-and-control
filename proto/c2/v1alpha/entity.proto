@@ -84,6 +84,9 @@ message Entity {
   PerformanceFit performance_fit = 42;
   // What a TEMPLATE_ROUTE_CHECK entity is: the 4D check of an asset's orders (ROUTE_PLANNING_PLAN step 3.4).
   RouteCheck route_check = 43;
+  // The terrain squares a node's map tiles asked for and found missing (TERRAIN_PLAN.md step 4), published by that
+  // node as `terrainview-<node>` for a terrain store to make first; it expires a quarter of an hour after the last.
+  TerrainWanted terrain_wanted = 44;
 }
 
 // The 4D check of an asset's live and queued orders (ROUTE_PLANNING_PLAN step 3.4): each route walked from where the

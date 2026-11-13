@@ -82,6 +82,11 @@ pub struct Described {
     pub proven: bool,
     /// The limits it is at or within 10% of (step 4.4, `explain`).
     pub binding: Vec<super::explain::Binding>,
+    /// What the MINCO refinement (`refine`) did: "MINCO: 2.3% cheaper (…)", or why the search's route was kept;
+    /// empty with `refine` off.
+    pub refine: String,
+    /// The share of the search's route's cost the refinement saved, where it was taken.
+    pub refined_saving: Option<f64>,
 }
 
 /// A plan's answer: the route, or why there is none; its options; and what it says about the arrival time.
@@ -156,11 +161,107 @@ fn named(c: &Constraints, b: &Block) -> String {
     .to_string()
 }
 
-/// The route found, as points with times, what is left and why: `waypoints`' turns and level points, each placed in
-/// time and fuel by how far along the search's own states it lies.
+/// The route found, described (`describe_with`) under the request's own settings.
 pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described {
-    let c = &k.c;
+    describe_with(f, k, r, &Settings::from_settings(r.settings, r.model), label)
+}
+
+/// The route found under search settings `set`, refined by MINCO where that is flyable and cheaper
+/// (`refine::refine`), as points with times, what is left and why.
+pub fn describe_with(f: &Found, k: &Corridor, r: &Request, set: &Settings, label: &str) -> Described {
     let wps = super::waypoints(f);
+    let at = timeline(f, &wps);
+    match super::refine::refine(&wps, &at, k, r, set, f.cost.total) {
+        Ok(rf) => described_refined(f, k, r, rf, label),
+        Err(why) => {
+            let mut d = described(f, k, r, wps, label);
+            if why != "off" {
+                d.refine = format!("MINCO kept the search's route: {why}");
+            }
+            d
+        }
+    }
+}
+
+/// A refined route described: its points flown and priced by `refine::price`, and why each is there.
+fn described_refined(f: &Found, k: &Corridor, r: &Request, rf: super::refine::Refined, label: &str) -> Described {
+    let c = &k.c;
+    let floor_level = f.visits.iter().any(|v| v.level == Level::Floor);
+    let mut out: Vec<Point> = rf
+        .waypoints
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let t = rf.t_ms[i];
+            let here = c.at(c.frame.to_sd(w.at), w.alt_m, t);
+            Point {
+                at: w.at,
+                alt_m: w.alt_m,
+                t_ms: t,
+                airspeed_mps: w.airspeed_mps,
+                left: rf.left[i],
+                min_safe_alt_m: here.floor.unwrap_or(0.0),
+                exposed: here.exposed > 0,
+                visible: here.visible,
+                why: String::new(),
+            }
+        })
+        .collect();
+    for i in 1..out.len() {
+        out[i].left = out[i].left.min(out[i - 1].left);
+    }
+    let said = why_smooth(&out, k, floor_level);
+    for (p, w) in out.iter_mut().zip(said) {
+        p.why = w;
+    }
+    let hidden_share = threat_states(&mut out, c);
+    let full = r.model.left(&r.model.full(0));
+    let left_b = rf.left.last().copied().unwrap_or(0.0);
+    // The search's terms, each moved by what the refinement changed across the ground (its ends are the search's).
+    let fc = &f.cost;
+    let (b, a) = (&rf.before, &rf.after);
+    let fuel = fc.fuel + a.fuel - b.fuel;
+    let soft = fc.soft + a.soft - b.soft;
+    let exposure = (fc.exposure + a.exposure - b.exposure).max(0.0);
+    let seen = fc.seen + a.seen - b.seen;
+    let levels = fc.levels + a.levels - b.levels;
+    let turns = fc.turns + a.turns - b.turns;
+    let total = fc.total + a.total - b.total;
+    let time = total - fuel - soft - exposure - seen - levels - turns;
+    Described {
+        label: label.to_string(),
+        note: String::new(),
+        settings: Vec::new(),
+        points: out,
+        cost: Costs {
+            total,
+            terms: vec![
+                ("fuel", fuel),
+                ("time", time.max(0.0)),
+                ("hazards", soft),
+                ("exposure", exposure),
+                ("visibility", seen),
+                ("level_changes", levels),
+                ("turns", turns),
+            ],
+            time_s: fc.time_s + a.time_s - b.time_s,
+            fuel_used: fuel,
+            reserve_at_b: if full > 0.0 { 100.0 * left_b / full } else { 0.0 },
+            exposed_s: (fc.exposed_s + a.exposed_s - b.exposed_s).max(0.0),
+            visible_s: (fc.visible_s + a.visible_s - b.visible_s).max(0.0),
+            hidden_share,
+        },
+        proven: f.proven,
+        binding: Vec::new(),
+        refine: rf.said(),
+        refined_saving: Some(rf.saving),
+    }
+    .explained(c, r)
+}
+
+/// When the search's route is at each of its waypoints and what it has left there: each placed in time and fuel by
+/// how far along the search's own states it lies.
+fn timeline(f: &Found, wps: &[crate::check::Waypoint]) -> Vec<(i64, f64)> {
     // How far along each state is, and its time and what is left.
     let mut along_v = Vec::with_capacity(f.visits.len());
     let mut x = 0.0;
@@ -185,20 +286,34 @@ pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described 
         let f = if span > 1e-6 { ((x - along_v[k - 1]) / span).clamp(0.0, 1.0) } else { 1.0 };
         (a.t_ms + ((b.t_ms - a.t_ms) as f64 * f).round() as i64, a.left + (b.left - a.left) * f)
     };
+    let n = wps.len();
+    let mut x = 0.0;
+    wps.iter()
+        .enumerate()
+        .map(|(i, w)| {
+            if i > 0 {
+                x += distance_m(wps[i - 1].at, w.at);
+            }
+            if i + 1 == n {
+                let l = f.visits.last().expect("a visit");
+                (l.t_ms, l.left)
+            } else {
+                at_along(x)
+            }
+        })
+        .collect()
+}
+
+/// The search's own route described: `waypoints`' turns and level points, each placed in time and fuel by how far
+/// along the search's own states it lies.
+fn described(f: &Found, k: &Corridor, r: &Request, wps: Vec<crate::check::Waypoint>, label: &str) -> Described {
+    let c = &k.c;
+    let at = timeline(f, &wps);
     let floor_level = f.visits.iter().any(|v| v.level == Level::Floor);
     let n = wps.len();
     let mut out: Vec<Point> = Vec::with_capacity(n);
-    let mut x = 0.0;
     for (i, w) in wps.iter().enumerate() {
-        if i > 0 {
-            x += distance_m(wps[i - 1].at, w.at);
-        }
-        let (t, left) = if i + 1 == n {
-            let l = f.visits.last().expect("a visit");
-            (l.t_ms, l.left)
-        } else {
-            at_along(x)
-        };
+        let (t, left) = at[i];
         let sd = c.frame.to_sd(w.at);
         let here = c.at(sd, w.alt_m, t);
         out.push(Point {
@@ -258,6 +373,8 @@ pub fn describe(f: &Found, k: &Corridor, r: &Request, label: &str) -> Described 
         },
         proven: f.proven,
         binding: Vec::new(),
+        refine: String::new(),
+        refined_saving: None,
     }
     .explained(c, r)
 }
@@ -396,6 +513,90 @@ fn why(p: &[Point], i: usize, k: &Corridor, floor_level: bool) -> String {
     if parts.is_empty() { "Changes speed".to_string() } else { parts.join(" · ") }
 }
 
+/// Why each point of a smooth (refined) route is there. Its points follow curves and climbs a little at a time, so
+/// they are read as manoeuvres: a curve (a run of points that each turn) is explained once from where it starts to
+/// where it ends, as `why` explains one turn, and every point of it says so; a climb or descent says where it is
+/// going, and its last point why (as `why`); a point that only changes speed says that.
+fn why_smooth(p: &[Point], k: &Corridor, floor_level: bool) -> Vec<String> {
+    let n = p.len();
+    let mut out = vec![String::new(); n];
+    if n == 0 {
+        return out;
+    }
+    out[0] = "From here".into();
+    if n == 1 {
+        return out;
+    }
+    out[n - 1] = "Arrives".into();
+    let bend = |i: usize| -> f64 {
+        if distance_m(p[i - 1].at, p[i].at) <= 1.0 || distance_m(p[i].at, p[i + 1].at) <= 1.0 {
+            return 0.0;
+        }
+        let (a, b) = (bearing_deg(p[i - 1].at, p[i].at), bearing_deg(p[i].at, p[i + 1].at));
+        ((b - a + 540.0).rem_euclid(360.0) - 180.0).abs()
+    };
+    // Curves: runs of points that each turn at least a little.
+    let mut i = 1;
+    while i + 1 < n {
+        if bend(i) < 0.5 {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 2 < n && bend(j + 1) >= 0.5 {
+            j += 1;
+        }
+        let total: f64 = (i..=j).map(bend).sum();
+        if total >= TURN_DEG {
+            // The curve as one turn: from the point before it, through its sharpest, to the point after it.
+            let apex = (i..=j).max_by(|&x, &y| bend(x).total_cmp(&bend(y))).unwrap_or(i);
+            let view = [p[i - 1].clone(), Point { alt_m: p[i - 1].alt_m, ..p[apex].clone() }, p[j + 1].clone()];
+            let reason = why(&view, 1, k, floor_level);
+            for w in &mut out[i..=j] {
+                *w = reason.clone();
+            }
+        }
+        i = j + 1;
+    }
+    // Climbs and descents: each run says where it goes; its last point says why.
+    let dir = |a: &Point, b: &Point| {
+        let dh = b.alt_m - a.alt_m;
+        if dh.abs() < 1.0 { 0 } else if dh > 0.0 { 1 } else { -1 }
+    };
+    let mut i = 1;
+    while i < n {
+        let d = dir(&p[i - 1], &p[i]);
+        if d == 0 {
+            i += 1;
+            continue;
+        }
+        let start = i - 1;
+        let mut j = i;
+        while j + 1 < n && dir(&p[j], &p[j + 1]) == d {
+            j += 1;
+        }
+        if (p[j].alt_m - p[start].alt_m).abs() >= LEVEL_M && j + 1 < n {
+            let verb = if d > 0 { "Climbs" } else { "Descends" };
+            for w in out.iter_mut().take(j).skip(start + 1) {
+                if w.is_empty() {
+                    *w = format!("{verb} to {} m", grouped(p[j].alt_m));
+                }
+            }
+            let view = [Point { at: p[start].at, ..p[start].clone() }, Point { at: p[j].at, ..p[j].clone() }, p[j + 1].clone()];
+            let level = why(&view, 1, k, floor_level);
+            let level = level.split(" · ").next().unwrap_or_default().to_string();
+            out[j] = if out[j].is_empty() { level } else if level.starts_with("Climbs") || level.starts_with("Descends") { format!("{level} · {}", out[j]) } else { out[j].clone() };
+        }
+        i = j + 1;
+    }
+    for w in out.iter_mut().take(n - 1).skip(1) {
+        if w.is_empty() {
+            *w = "Changes speed".into();
+        }
+    }
+    out
+}
+
 /// The search's settings at another cost index (the setting's unit).
 fn at_ci(base: &Settings, r: &Request, ci: f64) -> Settings {
     Settings { cost_index: ci * tables::ci_unit(r.model), ..base.clone() }
@@ -443,8 +644,17 @@ pub fn options(r: &Request) -> Options {
     options_kept(r).0
 }
 
+/// The route alone, without its options (a bid's, FLEET_PLAN step 1): what it costs, quickly.
+pub fn route_only(r: &Request) -> Options {
+    options_with(r, false).0
+}
+
 /// `options`, and the corridor the route was searched in (for the development mesh viewer, `crate::view`).
 pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
+    options_with(r, true)
+}
+
+fn options_with(r: &Request, with_options: bool) -> (Options, Option<Corridor>) {
     let base = Settings::from_settings(r.settings, r.model);
     let unit = tables::ci_unit(r.model);
     let own_ci = base.cost_index / unit;
@@ -475,7 +685,7 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
         }
         return (out, Some(k));
     };
-    let mut route = describe(&f, &k, r, "Best");
+    let mut route = describe_with(&f, &k, r, &base, "Best");
     let mut ci = own_ci;
     // Other cost indices with the settings otherwise the plan's: within the horizon the route found gives at each
     // (`Corridor::horizon_for`). Not the direct line (its own corridor) nor another exposure mode.
@@ -484,8 +694,9 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
     if let Some(due) = num(r.settings, "arrive_at").filter(|t| *t > 0.0) {
         let tol_ms = num(r.settings, "arrival_tolerance").unwrap_or(60.0) * 1000.0;
         let run = |ci: f64| -> Option<Described> {
-            let (_, _, o) = k.search(r, &timed(ci));
-            found(&o).map(|f| describe(f, &k, r, "On time"))
+            let st = timed(ci);
+            let (_, _, o) = k.search(r, &st);
+            found(&o).map(|f| describe_with(f, &k, r, &st, "On time"))
         };
         let arrive = |d: &Described| d.points.last().map_or(0, |p| p.t_ms) as f64;
         let ends: Vec<(f64, Option<Described>)> =
@@ -559,6 +770,19 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
         let line = format!("{said}: {:.0} s exposed", route.cost.exposed_s);
         out.note = if out.note.is_empty() { line } else { format!("{} · {line}", out.note) };
     }
+    let refined_note = match route.refined_saving {
+        Some(saved) => Some(format!("Smoothed (MINCO): {}", super::refine::saving_said(saved))),
+        None if route.refine.contains("refine_accept") => Some("Not smoothed (MINCO): costs more than refine_accept allows".into()),
+        None if !route.refine.is_empty() => Some("Not smoothed (MINCO): no flyable smooth route found".into()),
+        None => None,
+    };
+    if let Some(line) = refined_note {
+        out.note = if out.note.is_empty() { line } else { format!("{} · {line}", out.note) };
+    }
+    if !with_options {
+        out.route = Some(route.explained(&k.c, r));
+        return (out, Some(k));
+    }
     // The options: other cost indices on the same corridor, and the direct line, side by side.
     let cis: Vec<f64> = OPTION_CIS.iter().copied().filter(|x| (x - ci).abs() > 0.05).take(MAX_OPTIONS).collect();
     let (variants, direct) = std::thread::scope(|s| {
@@ -570,7 +794,7 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
                 s.spawn(move || {
                     let (_, _, o) = k.search(r, &st);
                     found(&o).map(|f| {
-                        let mut d = describe(f, k, r, &format!("ci {}", fmt_ci(x)));
+                        let mut d = describe_with(f, k, r, &st, &format!("ci {}", fmt_ci(x)));
                         d.settings = vec![("cost_index", x)];
                         d
                     })
@@ -579,9 +803,10 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
             .collect();
         let d = s.spawn(|| {
             let (k1, _) = Corridor::build(r, 1.0).ok()?;
-            let (_, _, o) = k1.search(r, &at_ci(&base, r, ci));
+            let st = at_ci(&base, r, ci);
+            let (_, _, o) = k1.search(r, &st);
             Some(match found(&o) {
-                Some(f) => describe(f, &k1, r, "Direct"),
+                Some(f) => describe_with(f, &k1, r, &st, "Direct"),
                 // Listed all the same, with what closes it.
                 None => Described {
                     label: "Direct".into(),
@@ -591,6 +816,8 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
                     cost: Costs::default(),
                     proven: false,
                     binding: Vec::new(),
+                    refine: String::new(),
+                    refined_saving: None,
                 },
             })
         });
@@ -602,7 +829,7 @@ pub fn options_kept(r: &Request) -> (Options, Option<Corridor>) {
             s.spawn(move || {
                 let (_, _, o) = k.search(r, &st);
                 found(&o).map(|f| {
-                    let mut d = describe(f, k, r, &format!("allow {secs:.0} s"));
+                    let mut d = describe_with(f, k, r, &st, &format!("allow {secs:.0} s"));
                     d.settings = vec![("exposure_allowance_s", secs)];
                     d
                 })

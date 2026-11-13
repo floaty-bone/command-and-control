@@ -64,6 +64,9 @@ pub fn keep_dump(asset: &str, order_id: &str) {
     }
 }
 
+/// Plans for orders waiting on the worker: a bid lets each of them go first.
+static ORDERS_WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn worker() -> &'static tokio::sync::Mutex<()> {
     static W: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     W.get_or_init(Default::default)
@@ -147,7 +150,13 @@ fn option_pb(d: &Described) -> RouteOption {
 
 /// The route planned for a new order, or why none can be found; None where this node doesn't plan it.
 pub async fn plan_order(node: &Node, c: &CreateTask) -> Option<Result<Route, String>> {
-    plan_for(node, c, true).await
+    plan_for(node, c, true, false).await
+}
+
+/// A bid's route (FLEET_PLAN step 1): planned as an order's would be from what this node holds, the route alone (no
+/// options, no ways out from B, no mesh dump), or with its options when `full`. None where this node can't plan it.
+pub async fn plan_bid(node: &Node, c: &CreateTask, full: bool) -> Option<Result<Route, String>> {
+    plan_for(node, c, false, !full).await
 }
 
 /// A route asked for without an order (ROUTE_PLANNING_PLAN step 5.2): planned on the node it is asked of, from what it
@@ -165,13 +174,14 @@ pub async fn plan_route(node: &Node, q: crate::pb::PlanRoute) -> Result<Route, S
         plan: Some(plan),
         ..Default::default()
     };
-    plan_for(node, &c, false)
+    plan_for(node, &c, false, false)
         .await
         .unwrap_or_else(|| Err("Nothing to plan: already there, or no position or performance model for it".into()))
 }
 
-/// The route for `c`; `own`: an order of an asset this node is home to, with its ways out from B.
-async fn plan_for(node: &Node, c: &CreateTask, own: bool) -> Option<Result<Route, String>> {
+/// The route for `c`; `own`: an order of an asset this node is home to, with its ways out from B; `quick`: the route
+/// alone, without its options or a mesh dump (a bid's).
+async fn plan_for(node: &Node, c: &CreateTask, own: bool, quick: bool) -> Option<Result<Route, String>> {
     if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
         return None;
     }
@@ -224,7 +234,32 @@ async fn plan_for(node: &Node, c: &CreateTask, own: bool) -> Option<Result<Route
         tracing::info!(asset = %c.assignee_id, km = (distance_m(a.a, a.b) / 1000.0).round(), "route refused: {why}");
         return Some(Err(why));
     }
-    let _one = worker().lock().await;
+    // A bid plans within its budget, and waits behind every order: a give always goes first.
+    if quick {
+        let cap = match a.used.get("bid_budget_s") {
+            Some(Value::Num(s)) => *s * 1000.0,
+            _ => 10_000.0,
+        };
+        let budget = match a.used.get("budget") {
+            Some(Value::Num(ms)) => ms.min(cap),
+            _ => cap,
+        };
+        a.used.insert("budget", Value::Num(budget));
+    }
+    let _one = loop {
+        if !quick {
+            ORDERS_WAITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let held = worker().lock().await;
+            ORDERS_WAITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            break held;
+        }
+        let held = worker().lock().await;
+        if ORDERS_WAITING.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            break held;
+        }
+        drop(held);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
     let began = std::time::Instant::now();
     let length = distance_m(a.a, a.b);
     let centre = Ll::new((a.a.lat + a.b.lat) / 2.0, (a.a.lon + a.b.lon) / 2.0);
@@ -276,6 +311,7 @@ async fn plan_for(node: &Node, c: &CreateTask, own: bool) -> Option<Result<Route
             settings: &a.used,
         };
         let o = match dump_dir() {
+            _ if quick => search::route_only(&r),
             Some(dir) => {
                 let (o, kept) = search::options_kept(&r);
                 if let Some(k) = &kept {
@@ -305,7 +341,7 @@ async fn plan_for(node: &Node, c: &CreateTask, own: bool) -> Option<Result<Route
             None => search::options(&r),
         };
         let report = search::report(&o.plan, length);
-        if let Some(dir) = dump_dir() {
+        if let Some(dir) = dump_dir().filter(|_| !quick) {
             let _ = std::fs::create_dir_all(dir);
             let _ = std::fs::write(dir.join(format!("last-{}.txt", file_safe(&asset))), report.join("\n") + "\n");
         }

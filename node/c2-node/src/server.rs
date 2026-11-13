@@ -32,7 +32,57 @@ pub fn router(node: Arc<Node>) -> Router {
     Router::new()
         .route("/api", get(upgrade))
         .route("/objects/{id}", get(object))
+        .route("/terrain/{z}/{x}/{y}", get(terrain_tile))
         .with_state(node)
+}
+
+/// A map terrain tile, `/terrain/{z}/{x}/{y}.png` (TERRAIN_PLAN.md step 4): 404 where this node has no terrain to
+/// give, 503 while its squares are made. A made tile never changes for its dataset (the browser's URL names it).
+async fn terrain_tile(
+    Path((z, x, y)): Path<(u8, u32, String)>,
+    State(node): State<Arc<Node>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    use crate::weather::maptiles::{NoTile, tile};
+    let Some(y) = y.strip_suffix(".png").and_then(|y| y.parse::<u32>().ok()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = match tile(&node, z, x, y).await {
+        Ok((png, true)) => (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            png,
+        )
+            .into_response(),
+        // Part of it drawn flat for want of data (TERRAIN_PLAN.md step 5): said, and never kept, so it is asked again.
+        Ok((png, false)) => (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::HeaderName::from_static("x-terrain"), "partial"),
+                (header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-terrain"),
+            ],
+            png,
+        )
+            .into_response(),
+        Err(why) => {
+            let status = if why == NoTile::Wait { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::NOT_FOUND };
+            (status, [(header::CACHE_CONTROL, "no-store")]).into_response()
+        }
+    };
+    allow_local(&mut response, &headers);
+    response
+}
+
+/// Lets a page on this machine (the web app on its own port) read the answer by script; a page from anywhere else
+/// may not.
+fn allow_local(response: &mut Response, headers: &axum::http::HeaderMap) {
+    if let Some(origin) = headers.get(header::ORIGIN).filter(|o| local_origin(o.as_bytes())) {
+        response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+        response.headers_mut().insert(header::VARY, header::HeaderValue::from_static("Origin"));
+    }
 }
 
 /// An object by id. Its bytes never change, so the browser may keep it for good.
@@ -55,19 +105,8 @@ async fn object(
                 data,
             )
                 .into_response();
-            // A source's snapshot is read by script, so a page on this machine (the web app on its own port) may
-            // read it; a page from anywhere else may not.
-            if let Some(origin) = headers
-                .get(header::ORIGIN)
-                .filter(|o| local_origin(o.as_bytes()))
-            {
-                response
-                    .headers_mut()
-                    .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
-                response
-                    .headers_mut()
-                    .insert(header::VARY, header::HeaderValue::from_static("Origin"));
-            }
+            // A source's snapshot is read by script.
+            allow_local(&mut response, &headers);
             response
         }
         None => StatusCode::NOT_FOUND.into_response(),

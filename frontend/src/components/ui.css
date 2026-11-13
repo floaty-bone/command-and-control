@@ -727,3 +727,13 @@ button.layers-menu__group:disabled {
   padding: 6px 10px;
   color: var(--text-tertiary);
 }
+
+/* Something asked for and not yet answered: the same quiet text or lamp, slowly fading, so it reads as coming. */
+.busy {
+  animation: busy-pulse 1.6s ease-in-out infinite;
+}
+@keyframes busy-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}

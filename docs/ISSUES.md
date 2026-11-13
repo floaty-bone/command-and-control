@@ -1,0 +1,73 @@
+# Open issues
+
+Problems found along the way and left for later: what's wrong, where it showed, and what fixing it involves. Not
+features (those are [FUTURE.md](./FUTURE.md)) and not the roadmap. When one is fixed, its entry is deleted and the fix
+is recorded in [PROGRESS.md](./PROGRESS.md). Newest at the bottom.
+
+## A terrain square is fetched from a peer within 5 s
+
+*Found 2026-11-13, terrain step 2.* A node gets an object from another node (`Mesh::fetch_object`,
+`node/c2-node/src/mesh.rs`) within `COMMAND_TIMEOUT`, 5 s. A GLO-30 square is about 4 MB (exact heights barely
+compress), which takes well over 5 s on a real radio link, so a node off the store would never get its squares.
+Instant on this PC's mesh, so no test catches it.
+
+Fixing it: a timeout for objects of their own, sized to the object (or to the link), or squares sent in pieces. Part
+of the store-node design in FUTURE.md's *Terrain stored in the mesh*.
+
+## `sim:reach` can't pass on a slow connection
+
+*Found 2026-11-13, terrain step 2.* Its operator node fetches OurAirports' `airports.csv` (about 12 MB), which must
+arrive within the source fetcher's 60 s; on this connection (about 55 KB/s that day) it never did, so the divert
+table never lists an airfield and the test times out. Its reach also needs 996 terrain squares, about 20 minutes to
+make in a debug build, longer than the test waits.
+
+Fixing it: let a large snapshot take longer than 60 s (a timeout per source), and give the test a smaller reach or a
+release build. The code under test may well be fine: it wasn't seen to fail, it couldn't run.
+
+## `sim:check` fails while the weather dev switch is off
+
+*Found 2026-11-13.* Its storm-cell warning on a live route isn't raised because `weather_constraints` is off
+(`node/c2-route/src/settings.rs`, a development switch for path planning). Expected while the switch is off; it
+should pass again once weather is switched back on. Check it then.
+
+## The exact search runs out in wind over ocean-crossing routes
+
+*Found 2026-11-13, TRACK_PLAN step 5.* Over the 5,866 km synthetic Atlantic with a 20 m/s jet, the exact search
+(inflation 1) runs out of its budget in any corridor that holds the wind (the straight one with a headwind on the line,
+the tube along a tailwind jet) and the greedy retry answers, unproven: 150–160 s a plan where calm air takes 18 s. The
+report reads "the cost estimate isn't steering it": 2.6 labels a state, every level filled near the front. The
+heuristic bounds the tailwind by the most the window gives anywhere, which far from the jet is loose. It is why the
+track pass, which finds a 4.8% cheaper route, takes 8 times as long where it bends the corridor.
+
+Fixing it: a tighter bound in wind (per region of the corridor rather than its most, or a coarse backward search
+through the real winds as the heuristic: the track pass already has one on its own mesh), or inflation on very long
+routes by default. Measure with `replay` and `C2_REPLAY_JET=700,20,300` on `atlantic_synthetic.json`.
+
+## `bench:route` has no references
+
+*Found 2026-11-13.* `npm run bench:route` plans the dumps with a reference in `frontend/dev/meshes/bench/`, and that
+folder is gone (untracked, like the Atlantic dumps lost before it), so it plans nothing. Fixing it: `--all --accept`
+on the dumps there now to store new references, and keep them somewhere tracked.
+
+## The browser reaches the internet for the rest of the map
+
+*Found 2026-11-13, terrain step 5's design.* The rule (the user): the internet can be cut, and only a node beside a
+server reaches outside. The browser still fetches place names, roads and rivers and the coastline (OpenFreeMap),
+buildings (Overture on AWS) and the satellite imagery (Esri) itself, so with the internet cut those go blank even
+where the mesh could hold them. Terrain is fixed by TERRAIN_PLAN step 5.
+
+Fixing it: the basemap held in the mesh as terrain is: a store keeps the vector tiles (OpenMapTiles schema, one
+PMTiles archive for the region) and imagery for its region, fetched while the internet is up; every node serves them
+to its browser. Its own roadmap item.
+
+## Dark slivers on tile edges over the sea
+
+*Found 2026-11-13, terrain step 5.* Thin dark dashes along some tile edges over open sea at mid zooms (the Atlantic
+west of Morocco from 1,800 km, the Alboran Sea from 300–900 km, northern Japan), where tiles of different levels meet.
+The heights there are exactly 0 m on both sides (checked tile by tile); the ground shader (`map/ground.ts`) draws sea
+only where the ground is flat at 0 m, and the skirts Cesium hangs below each tile's edges to close cracks between
+levels are neither, so where they show through they are drawn as land. Not checked whether they were there before
+step 5 (the old frontend's sea came from the coastline, also flat at 0 m, so probably).
+
+Fixing it: let the shader draw a skirt as whatever is above it (skirt vertices are marked in Cesium's terrain
+encoding), or give tiles no skirts where their neighbours are at the same level. The colours stay as they are.

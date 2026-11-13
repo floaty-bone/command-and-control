@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import BusyCursor from './components/BusyCursor'
 
 const App = lazy(() => import('./App.tsx'))
 const TelemetryWindow = lazy(() => import('./TelemetryWindow.tsx'))
@@ -11,5 +12,10 @@ const TelemetryWindow = lazy(() => import('./TelemetryWindow.tsx'))
 export default function Root() {
   const params = new URLSearchParams(location.search)
   const asset = params.get('asset')
-  return <Suspense>{params.get('view') === 'telemetry' && asset ? <TelemetryWindow assetId={asset} /> : <App />}</Suspense>
+  return (
+    <>
+      <BusyCursor />
+      <Suspense>{params.get('view') === 'telemetry' && asset ? <TelemetryWindow assetId={asset} /> : <App />}</Suspense>
+    </>
+  )
 }

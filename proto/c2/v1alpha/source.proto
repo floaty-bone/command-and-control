@@ -62,11 +62,55 @@ message Source {
 
 // Terrain heights cut into squares, made once (terrain doesn't change).
 message TerrainSet {
-  // Between two heights, degrees: 1/1200 (3″, about 90 m).
+  // Between two heights, degrees: 1/3600 (1″, about 30 m) from GLO-30.
   double spacing_deg = 1;
   repeated WeatherTile tiles = 2;
   // All the squares' size together.
   uint64 bytes = 3;
+  // The terrain store the squares are made from (TERRAIN_PLAN.md step 3), on the node that makes them; unset without.
+  TerrainStore store = 4;
+  // The map's terrain at zoom 0 to 8 (TERRAIN_PLAN.md step 5), made by the store: GLO-30 over its held regions,
+  // Mapzen's kept backdrop elsewhere. Only tiles over a held region or asked for by a map.
+  repeated MapTerrainTile map_tiles = 5;
+  // How they were made: tiles of another version are made again.
+  uint32 map_version = 6;
+}
+
+// One map terrain tile (Web Mercator, 256 x 256, Terrarium-encoded PNG), an object of type
+// application/x-c2-terrain-map.
+message MapTerrainTile {
+  uint32 z = 1;
+  uint32 x = 2;
+  uint32 y = 3;
+  string object_id = 4;
+  // False while part of it is drawn flat at sea level for want of data (the backdrop couldn't be fetched, or a held
+  // 1° tile isn't in yet): it is made again once it can be.
+  bool complete = 5;
+}
+
+// A map tile asked for by its address.
+message MapTileKey {
+  uint32 z = 1;
+  uint32 x = 2;
+  uint32 y = 3;
+}
+
+// What a terrain store holds: GLO-30's 1° tiles as published, its held regions downloaded in full, the rest as needed.
+message TerrainStore {
+  repeated StoreRegion regions = 1;
+  // Tiles outside every held region, kept under the cap, and their bytes.
+  uint32 other_tiles = 2;
+  uint64 other_bytes = 3;
+  // The most those may take.
+  uint64 cap_bytes = 4;
+}
+
+// A region held in full: its 1° tiles held (known sea included) out of all of them, and the bytes on disk.
+message StoreRegion {
+  string name = 1;
+  uint32 held = 2;
+  uint32 wanted = 3;
+  uint64 bytes = 4;
 }
 
 // What a node holds on board (WEATHER_PLAN.md step 3), on its TEMPLATE_NODE entity.
@@ -113,6 +157,13 @@ message WeatherBox {
 // these boxes for the run it holds, for as long as the entity carrying them lives.
 message WeatherWanted {
   repeated WeatherBox boxes = 1;
+}
+
+// Terrain squares a node's map wants and doesn't hold, each a box of one square (its south-west corner and size).
+message TerrainWanted {
+  repeated WeatherBox squares = 1;
+  // Map tiles at zoom 0 to 8 the store hasn't made (TERRAIN_PLAN.md step 5).
+  repeated MapTileKey map_tiles = 2;
 }
 
 // One model run, cut into tiles at the gateway: what every node fetches the part of it needs.

@@ -27,7 +27,7 @@ use std::sync::Arc;
 use crate::geo::{Frame, LatLon, Sd};
 use crate::mask::{Masks, SharedGround, Viewshed, DEFAULT_ANTENNA_M, MOVE_M};
 use crate::settings::{Effective, Value};
-use crate::shape::{segment_dist, Bbox, Metric, Shape};
+use crate::shape::{Bbox, Metric, Shape};
 
 /// A keep-out's buffer above and below is its `zone_buffer`, up to this: airspace is stacked closer vertically
 /// than across (about 500 ft).
@@ -178,6 +178,19 @@ pub trait Ground: Sync {
     fn may_hold(&self, _at: LatLon, _radius_m: f64) -> bool {
         true
     }
+
+    /// The distance between the ground's own posts, m, where it is held as posts (GLO-30's, TERRAIN_PLAN.md): the
+    /// terrain raster then reads each cell's highest post (`highest_in`) at that spacing, instead of sampling. None,
+    /// by default: a surface known only by `ground_msl`, sampled every `TERRAIN_CELL_M`.
+    fn post_spacing_m(&self) -> Option<f64> {
+        None
+    }
+
+    /// The highest post in or round a box of latitude and longitude (degrees, `west` ≤ `east`, which may pass 180),
+    /// m MSL; None if any post it needs isn't held. Only asked where `post_spacing_m` is Some.
+    fn highest_in(&self, _south: f64, _north: f64, _west: f64, _east: f64) -> Option<f64> {
+        None
+    }
 }
 
 /// What the forecast says at a point, height and time.
@@ -275,8 +288,8 @@ pub struct Params {
     pub rcs_m2: [f64; 3],
     pub fine_spacing: f64,
     pub lateral_spacing: f64,
-    /// How far apart the ground is read for the terrain floor, metres: the terrain's own 90 m for a route; a quick
-    /// look over a wide disc (the reach, step 3.3) reads it coarser.
+    /// The terrain floor's cells, metres: 0 for the terrain's own spacing (GLO-30's posts, ~30 m) on a route; a
+    /// quick look over a wide disc (the reach, step 3.3) asks coarser, and a coarse cell is still the highest post in it.
     pub terrain_sample: f64,
     pub costs: Costs,
 }
@@ -337,7 +350,8 @@ impl Params {
             rcs_m2: v.rcs_m2,
             fine_spacing: n("fine_spacing", 500.0),
             lateral_spacing: n("lateral_spacing", 2000.0),
-            terrain_sample: terrain::TERRAIN_CELL_M,
+            // The ground's own spacing: its posts where it is held as posts, else TERRAIN_CELL_M.
+            terrain_sample: 0.0,
             costs: Costs {
                 zone: n("zone_soft_cost", 0.5),
                 icing: n("hazard_cost.icing", 1.0),
@@ -633,6 +647,8 @@ pub struct Constraints {
     pub window: Window,
     /// The corridor's box in the frame.
     pub area: Bbox,
+    /// The band the corridor is (`tube`): the straight one round A–B, or one bent along the track pass's route.
+    pub tube: crate::tube::Tube,
     /// The cruise levels, m MSL, lowest first.
     pub levels: Vec<f64>,
     /// Whether the route may also fly at the floor itself (no `bands` set): the terrain-following level that low
@@ -691,13 +707,14 @@ pub struct Profile {
 impl Constraints {
     /// Compiles everything over the corridor round A–B (`frame`), `width` metres wide, for flights within `window`.
     pub fn compile(frame: Frame, width: f64, params: Params, window: Window, inputs: Inputs) -> Constraints {
-        let hw = width / 2.0;
-        let area = Bbox {
-            s0: -hw,
-            d0: -hw,
-            s1: frame.length + hw,
-            d1: hw,
-        };
+        let tube = crate::tube::Tube::straight(frame.length, width);
+        Constraints::compile_tube(frame, tube, params, window, inputs)
+    }
+
+    /// `compile` over a band round a spine (`tube`): its area the band's box, and where the band bends, the terrain
+    /// and the weather built only within it and its margin (the rest of the box isn't held).
+    pub fn compile_tube(frame: Frame, tube: crate::tube::Tube, params: Params, window: Window, inputs: Inputs) -> Constraints {
+        let area = tube.bbox();
         let p = &params;
         let span = (window.to_ms - window.from_ms).max(0);
         let mut vols: Vec<Vol> = Vec::new();
@@ -851,7 +868,7 @@ impl Constraints {
         let keep_ins = (0..vols.len() as u32).filter(|&k| vols[k as usize].rule == Rule::KeepIn).collect();
         let index = Index::build(area, p.lateral_spacing.max(1000.0), &boxes);
         let terrain = inputs.ground.map(|g| {
-            terrain::Raster::build(&frame, area, g, p.floor_agl, p.terrain_clearance, p.terrain_radius, p.terrain_sample)
+            terrain::Raster::build_in(&frame, area, &tube, g, p.floor_agl, p.terrain_clearance, p.terrain_radius, p.terrain_sample)
         });
         let lowest = terrain.as_ref().and_then(|r| r.min_floor()).unwrap_or(p.floor_agl);
         let step = p.band_step.max(1.0);
@@ -877,7 +894,7 @@ impl Constraints {
                 wl.push(a);
                 a += step;
             }
-            weather::Grid::build(&frame, area, p.lateral_spacing, wl, window, w)
+            weather::Grid::build_in(&frame, area, &tube, p.lateral_spacing, wl, window, w)
         });
         // Half the fine spacing, and no more than the clearance radius, so no ground inside the radius of the leg
         // falls between two samples' dilated cells.
@@ -887,6 +904,7 @@ impl Constraints {
             params,
             window,
             area,
+            tube,
             levels,
             floor_level,
             step: leg_step,
@@ -1546,7 +1564,7 @@ impl Constraints {
 
     /// Whether a point is in the corridor.
     pub fn in_corridor(&self, p: Sd) -> bool {
-        segment_dist(p, Sd::new(0.0, 0.0), Sd::new(self.frame.length, 0.0)) <= (self.area.d1 - self.area.d0) / 2.0
+        self.tube.holds(p, 0.0)
     }
 }
 

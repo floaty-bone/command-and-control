@@ -61,9 +61,9 @@ export function groundMaterial(exaggeration: number) {
           color = mix(color, line.rgb, 0.1 * contours * contour(h, 50.0, 1.0));
           color = mix(color, line.rgb, 0.28 * contours * contour(h, 250.0, 1.0));
 
-          // The sea: its lighter grey is the 0 m contour covering the flat sea. The terrain
-          // decoder sets the sea to exactly 0 m from the OpenStreetMap coastline and keeps all
-          // land, below sea level too, at least 1 m away from 0 (tileWorker.ts). So the sea is
+          // The sea: its lighter grey is the 0 m contour covering the flat sea. The node sets the
+          // sea to exactly 0 m from GLO-30's water mask and keeps all land, below sea level too,
+          // at least 1 m away from 0 (weather/maptiles.rs, overview.rs). So the sea is
           // only what sits within SEA_M of 0, lit as flat ground, with one crisp antialiased
           // shore. Height alone can't tell: it put false islands offshore, flooded low towns, and
           // would drown every inland basin below sea level.

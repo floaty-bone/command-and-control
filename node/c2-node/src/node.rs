@@ -619,8 +619,14 @@ impl Node {
             Some(Body::PlanRoute(q)) => {
                 return Ok(QueryReply { route: Some(crate::plans::plan_route(self, q).await?), ..Default::default() });
             }
+            Some(Body::PriceOrder(q)) => {
+                return Ok(QueryReply { bid: Some(crate::bids::price(self, q).await?), ..Default::default() });
+            }
             None => return Err("empty query".into()),
         };
+        if w.priced {
+            return Ok(QueryReply { candidates: self.who_can_priced(w).await?, ..Default::default() });
+        }
         let st = self.state.lock().await;
         let held = |id: &str, what: &str| st.store.get(id).ok_or_else(|| format!("No such {what}"));
         let track = (!w.track_id.is_empty())
@@ -647,6 +653,54 @@ impl Node {
             candidates: capable::candidates(&assets, w.task_type(), target, busy),
             ..Default::default()
         })
+    }
+
+    /// Who can take an order, each priced by its own node (FLEET_PLAN step 1), ranked by score.
+    async fn who_can_priced(&self, w: crate::pb::WhoCan) -> Result<Vec<crate::pb::Candidate>, String> {
+        use crate::pb::{task_spec::Spec, TaskSpec, TaskType};
+        let t = w.task_type();
+        let spec = TaskSpec {
+            spec: Some(match t {
+                TaskType::MoveTo => Spec::MoveTo(crate::pb::MoveTo { point: w.point.clone() }),
+                TaskType::Orbit => Spec::Orbit(crate::pb::Orbit { center: w.point.clone(), ..Default::default() }),
+                TaskType::Investigate => {
+                    Spec::Investigate(crate::pb::Investigate { track_id: w.track_id.clone(), ..Default::default() })
+                }
+                TaskType::Engage => Spec::Engage(crate::pb::Engage { track_id: w.track_id.clone(), ..Default::default() }),
+                TaskType::Search => Spec::Search(crate::pb::Search { zone_id: w.zone_id.clone(), ..Default::default() }),
+                TaskType::ReturnToBase => Spec::ReturnToBase(Default::default()),
+                TaskType::Hold => Spec::Hold(Default::default()),
+                _ => return Err("Only an order can be priced".into()),
+            }),
+        };
+        let (candidates, homes, assets) = {
+            let st = self.state.lock().await;
+            let held = |id: &str, what: &str| st.store.get(id).ok_or_else(|| format!("No such {what}"));
+            let track = (!w.track_id.is_empty()).then(|| held(&w.track_id, "track")).transpose()?;
+            let zone = (!w.zone_id.is_empty()).then(|| held(&w.zone_id, "zone")).transpose()?;
+            let target = match (&track, &zone, &w.point) {
+                (Some(t), _, _) => capable::Target::Track(t),
+                (_, Some(z), _) => capable::Target::Zone(z),
+                (_, _, Some(p)) => capable::Target::Point(p),
+                _ => capable::Target::None,
+            };
+            let mut assets: Vec<Entity> = st.store.snapshot().into_iter().filter(capable::is_asset).collect();
+            let busy = |id: &str| st.tasks.live_for(id).is_some();
+            let candidates = capable::candidates(&assets, t, target, busy);
+            let homes = candidates.iter().map(|c| st.entity_home(&self.node_id, &c.asset_id)).collect();
+            assets.extend(track.into_iter().chain(zone));
+            (candidates, homes, assets)
+        };
+        let plan = w.plan.clone().unwrap_or_default();
+        Ok(crate::bids::priced(self, candidates, homes, spec, plan, assets).await)
+    }
+
+    /// A bid asked of the asset's home node (FLEET_PLAN step 1).
+    pub async fn price_remote(&self, home: &str, q: crate::pb::PriceOrder) -> Result<crate::pb::Bid, String> {
+        let mesh = self.mesh.get().ok_or_else(|| unreachable(home))?;
+        let owner = format!("{}/bids", self.node_id);
+        let query = Query { body: Some(crate::pb::query::Body::PriceOrder(q)) };
+        mesh.query(home, &owner, query).await?.bid.ok_or_else(|| "No bid in the answer".into())
     }
 
     /// The agent serving this node, as clients and peers see it.
@@ -1173,6 +1227,8 @@ impl Node {
                 });
                 gave.then_some(()).ok_or_else(not)
             }
+            // A bid is a read: any asset's node may ask one, as a team's lead deciding who goes (FLEET_PLAN).
+            Request::Query(q) if matches!(q.body, Some(crate::pb::query::Body::PriceOrder(_))) => Ok(()),
             _ => Err(not()),
         }
     }
@@ -2618,15 +2674,21 @@ impl State {
                 Ok(self.apply_team(doc, true))
             }
             Request::DeleteEntity(d) => {
+                // A track an operator placed by hand is any operator's to remove, not only the screen's that
+                // placed it: it goes as its publisher's. Anything else only its publisher removes.
+                let holder = match self.store.published(&d.entity_id) {
+                    Some((by, e)) if operator && placed_by_operator(e) => by.to_string(),
+                    _ => owner.to_string(),
+                };
+                let change = self
+                    .store
+                    .delete(&holder, &d.entity_id)
+                    .map_err(|e| e.to_string())?;
                 // A track gone from the picture has left every zone.
                 let left = self.rules.forget(&d.entity_id);
                 let stranded = self.clear_stranded(&left, &d.entity_id);
                 self.keep_fired();
-                let change = self
-                    .store
-                    .delete(owner, &d.entity_id)
-                    .map_err(|e| e.to_string())?;
-                self.share_entity(owner, &change);
+                self.share_entity(&holder, &change);
                 let mut events = vec![Event::Entity(change)];
                 // Gone, it no longer answers anything.
                 events.extend(self.judge_identity(&d.entity_id));
@@ -4101,6 +4163,13 @@ const EMERGENCY_ALERT: &str = "emg-";
 
 fn stranded_id(rule_id: &str, track_id: &str) -> String {
     format!("rule:{rule_id}:{track_id}")
+}
+
+/// A track an operator placed by hand (a MAN-xx): the store stamps its publisher, and an operator's screen
+/// (`<node>/browser`) publishes no other tracks.
+fn placed_by_operator(e: &Entity) -> bool {
+    e.ontology.as_ref().is_some_and(|o| o.template() == Template::Track)
+        && e.provenance.as_ref().is_some_and(|p| p.integration_name.rsplit('/').next() == Some("browser"))
 }
 
 /// Whether the node's agent may fly a plan (ROUTE_PLANNING_PLAN steps 1.2 and 5.2): judged against its job's plan and

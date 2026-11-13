@@ -22,7 +22,7 @@ Mapzen in Morocco is SRTM (2000, ~90 m, LE90 5.6–9 m): rank 10 in the survey.
 
 1. **GLO-30 replaces Mapzen** for everything that decides: the planner, the checks, masking, queries.
 2. **A store node holds GLO-30 itself.** A node started with `--terrain-store <dir>` keeps the raw 1° tiles on disk:
-   a held region (Morocco and Algeria) downloaded once in full, anywhere else downloaded the first time it's needed
+   a held region (Morocco; Morocco and Algeria at first) downloaded once in full, anywhere else downloaded the first time it's needed
    and kept under a cap. This is the first, small form of "server-type nodes" from FUTURE.md: only nodes started with
    the flag hold the store; every other node gets squares from the mesh, as today. Until store nodes are designed
    properly, the store reaches AWS for what it doesn't hold (the "temporary API pull").
@@ -92,10 +92,10 @@ the planner reads the data (exact indexes over it), never from coarser data.
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | GLO-30 read and converted; the store on disk | ✅ | |
-| 2 | Squares made from GLO-30 at 1″; every reader on them | ⬜ | |
-| 3 | The held region downloaded in full; the store shown | ⬜ | |
-| 4 | Map tiles from the node | ⬜ | |
-| 5 | One terrain everywhere: checked end to end; Mapzen gone from deciding | ⬜ | |
+| 2 | Squares made from GLO-30 at 1″; every reader on them | ✅ | |
+| 3 | The held region downloaded in full; the store shown | ✅ | |
+| 4 | Map tiles from the node | ✅ | |
+| 5 | The map's terrain with no internet: every zoom from the node, GLO-30 overviews, the sea from its water mask; one terrain checked | ✅ | |
 
 ### Step 1 — GLO-30 read and converted; the store on disk
 
@@ -144,7 +144,7 @@ max_tiles = 20000
 licence = "<the Copernicus DEM licence's required notice, copied word for word in this step>"
 attribution = "Terrain: Copernicus DEM GLO-30"
 onboard = ["asset", "operator"]
-held = [{ name = "Morocco and Algeria", south = 19.0, north = 37.0, west = -17.5, east = 12.0 }]
+held = [{ name = "Morocco", south = 27.0, north = 36.0, west = -14.0, east = -1.0 }]
 ```
 
 `format = "terrarium"` still parses (tests, the stub in `sim/weather.ts`, a node without a store). A `glo30` source is
@@ -154,11 +154,12 @@ fetched only by a node with a store: the lease is taken only by such a node, so 
 **Squares** are copied post for post from the store's 1° tiles (a square lies inside one tile: 0.25° divides 1°; its
 shared edge row comes from the neighbouring tile). If GLO-30's posts turn out not to sit on whole arc seconds (read
 from the tags in step 1), the squares are laid on GLO-30's own posts instead of being resampled: `Tile` already takes
-any origin. Three fields: `elev` (m above sea level, EGM96, unrounded), `elev_err` (HEM, m) and `filled` (0/1).
+any origin. Five fields, as GLO-30 publishes them: `elev` (m above sea level, EGM96, unrounded), `elev_err` (HEM, m)
+and the editing, filling and water body masks `edm`, `flm`, `wbm` (GLO-30's codes, not reduced to a flag).
 
 **Lossless tiles (`c2-wx` format v3):** a field may be `exact`, stored as its Float32 values, byte planes split and
 zstd-compressed, decoded bit for bit. Weather fields stay quantised as now; v2 tiles still decode. A unit test round-
-trips a real square and compares every bit. Square sizes are measured here and written into WEATHER.md.
+trips a real square and compares every bit. Square sizes are measured here and written into reference/WEATHER_ONBOARD.md.
 
 **On board:** squares this size are many times today's. `--onboard-mb` default goes from 500 to 4,000 and
 `onboard.rs`' decoded cache (`CACHE_BYTES`) from 768 MB to 3 GB; the demo's reach (assets near Marrakesh, 250 km) is
@@ -171,7 +172,8 @@ cap can't hold the reach, the node says so as a problem rather than holding less
   `MAX_CELLS` raised to fit a 250 km reach at 30 m; past it, a cell is still the highest post in it, and the route's
   report says the cell size used.
 - `mask.rs` (viewshed) steps rays at the posts; `TerrainAt`/`TerrainAlong` answer from the posts, bilinear between
-  them, and also say `elev_err` and `filled` (new fields on `TerrainSample`); `TerrainAlong` defaults to 30 m.
+  them, and also say `elevation_err_m` (the largest of the posts read) and the nearest post's `edit_code`, `fill_code`
+  and `water_code` (new fields on `TerrainSample`); `TerrainAlong` defaults to 30 m.
 - **No fallback to Mapzen anywhere that decides.** Where no GLO-30 square is held, the ground is "not held", as
   today, and the planner and checks treat it as they do now.
 
@@ -183,9 +185,10 @@ cap can't hold the reach, the node says so as a problem rather than holding less
 ### Step 3 — The held region downloaded in full; the store shown
 
 The store node downloads every tile of each `held` region once, in the background, nearest the assets first, one at
-a time, resumed after a restart from what's on disk. Morocco and Algeria's box (19–37°N, 17.5°W–12°E) is 522 squares
-of 1°, of which the land ones are measured here (expected ~350; ~5–7 GB of heights, about twice that with the
-error map and masks).
+a time, resumed after a restart from what's on disk. Morocco and Algeria's box (19–37°N, 17.5°W–12°E) is 540 squares
+of 1°, of which 462 have land (measured: GLO-30's tile list); a stored tile with its five layers is 67–94 MB, so about 41 GB.
+To cut the download the user narrowed it to Morocco north of 27.67°N (2026-11-13): 27–36°N, 14°W–1°W, 117 tiles of
+which 84 have land, about 7 GB.
 
 **The source entity says it** (`TerrainSet` gains `store`: per held region name, tiles held / wanted, bytes; and the
 store's total and cap). The Sources inspector's existing source row shows, for the terrain source, one more line in
@@ -205,10 +208,14 @@ zoom 14, one or two).
 Squares come from what the node holds, else from the mesh (`node.object`), and are kept in a small cache.
 
 When a square doesn't exist yet, the node asks for it: it keeps the squares its tiles asked for in the last
-15 minutes (at most 400) and publishes them as `terrainview-<node>`, as `wxview-<node>` does for weather; the store
-node makes them first, before reach squares. The tile answers 503 meanwhile; the browser's provider treats that as a
-failed load, and Cesium asks again later (what it already does when the coastline fails). Made tiles are kept by the
-browser (`Cache-Control: max-age` a day; the URL carries the source's version, so a new dataset is a new URL).
+15 minutes (at most 400) and publishes them as `terrainview-<node>` (`Entity.terrain_wanted`), as `wxview-<node>`
+does for weather; the store node makes them first, before reach squares, and breaks off a batch of reach squares when
+a map asks. The tile answers 503 meanwhile. *As built:* Cesium never asks again for a failed terrain tile (it
+upsamples the parent for good), so the browser's provider waits itself: a 503 is asked again every 2 s for up to a
+minute; after that, or on 404 or the node unreachable, the tile is drawn from Mapzen, and every 30 s the provider asks
+the node for one of those; once the node gives it, every Mapzen tile in the node's zooms is dropped and the globe
+loads its tiles again. Made tiles are kept by the browser (`Cache-Control: max-age` a day; the URL carries the
+dataset, `?v=glo30`, so a new dataset is a new URL).
 
 **Browser:** `basemap.ts`' terrain gains `node: { from: 9, to: 14 }`: `TerrariumTerrainProvider` takes the node's
 tiles at those zooms, Mapzen's below 9 and where the node answers 404 (no data and no store reachable). The
@@ -219,20 +226,85 @@ the screen, never on the node). `maxLevel` becomes 14; `heightAt` reads the same
 locked), and zoomed-in crops of the Atlas and Essaouira's coast looked at in headless Chrome.
 
 **Checked:** a zoom-14 tile over Toubkal decodes to the square's posts (within the encoding's 1/256 m); the map's
-`heightAt` at 20 inland points equals the node's `TerrainAt` within 0.01 m; with the store node down the map still
-draws (Mapzen), and comes back to GLO-30 when it returns.
+`heightAt` at 20 inland points against the node's ground (*as built:* equal only at the mesh's samples, every
+~16 m at zoom 14; between them the mesh is read linearly where the posts are, so a few metres on steep ground; see
+PROGRESS); with the store node down the map still draws (Mapzen), and comes back to GLO-30 when it returns.
 
-### Step 5 — One terrain everywhere
+### Step 5 — The map's terrain with no internet
 
-- `check:terrain`: TerrainAt, the planner's floor, the masking ray and the map's `heightAt` read the same height at
-  100 seeded points in the Atlas.
-- Mapzen is left only in `basemap.ts` (zoomed-out globe, fallback) and the terrarium parser (tests). The terrain source
-  says GLO-30's licence and attribution; the map's credit says "Terrain: Copernicus DEM GLO-30" when node tiles are
-  drawn.
-- Docs: WEATHER.md's source table and spacing, TERRAIN_DATA_SURVEY.md's "where we stand", the store in
-  ARCHITECTURE.md (a paragraph: store nodes, what's held, the temporary pull), FUTURE.md's mesh entry updated with
-  what this item built and what's still open.
-- The demo re-run in the user's `npm run dev` (restart needed: gw-1 gets the store flag).
+*Added 2026-11-13, the user's rule:* the internet can be cut, and only a node beside a server reaches outside; every
+other node and every browser is served from the mesh. After step 4 the browser still reached outside for terrain in
+three ways: Mapzen below zoom 9, Mapzen where the node has no tile, and OpenFreeMap's coastline, without which a tile
+near the sea fails outright. This step ends all three. With the internet cut, the map over the held region draws
+exactly as with it.
+
+- **Every zoom from the node.** `/terrain/{z}/{x}/{y}.png` answers zoom 0–14; the browser asks nothing else for
+  terrain.
+- **Overviews from GLO-30 over the held region (zoom 0–8).** The store makes them from the tiles on its disk once a
+  1° tile is held, each pixel the mean of the posts under it (the honest way to draw ground smaller: taking every
+  n-th post shimmers, taking the highest exaggerates), and keeps them (tens of MB for Morocco). For the screen only:
+  nothing that decides reads a map tile, and the planner keeps the posts as published.
+- **Outside the held region: the backdrop kept by the store.** Mapzen's tiles at zoom 0–8 are fetched by the store,
+  never the browser, the first time a node asks for one while the internet is up, and kept (Mapzen's world to zoom 6
+  is about 5,500 tiles, a few hundred MB). Zoom 9–14 outside the region stays GLO-30 squares, fetched by the store as
+  today. With the internet cut and nothing kept there, the node answers flat ground at sea level and says so in the
+  answer, so the browser draws something and asks again later.
+- **The sea from GLO-30's water mask, on the node.** Posts GLO-30 marks as ocean (`wbm` 1) are drawn at exactly 0 m
+  and land within a metre of 0 lifted to 1 m, the job the browser's coastline did (only on the map: the squares keep
+  the heights). The browser's coastline masking goes. Locked colours: land and sea compared with step 4's views
+  (Essaouira, the Atlas, Toubkal), zoomed in.
+- **One terrain, checked.** `check:terrain`: TerrainAt, the planner's floor, the masking ray and the map's `heightAt`
+  read the same ground at 100 seeded points in the Atlas (the map within its mesh, as step 4 measured).
+- Mapzen is left only as the store's backdrop source outside the held region and in the Terrarium parser's tests. The
+  terrain source says GLO-30's licence and attribution; the map's credit says "Terrain: Copernicus DEM GLO-30".
+- Docs: reference/WEATHER_ONBOARD.md's source table and spacing, TERRAIN_DATA_SURVEY.md's "where we stand", the store
+  in ARCHITECTURE.md (store nodes, what's held, the temporary pull), FUTURE.md's mesh entry updated.
+- **Checked with the internet cut** (the store's outside fetches refused, as the browser's): the three views draw
+  the same; a view outside everything held draws flat and comes back when the internet does.
+- The demo re-run in the user's `npm run dev`.
+
+The rest of the map (names, roads, buildings, imagery) still comes from the internet in the browser: not terrain, so
+not this item; recorded in ISSUES.md as the basemap held in the mesh.
+
+*As built (2026-11-13):*
+
+- **Overviews** (`weather/overview.rs`). Each held 1° tile's share of the zoom-8 pixels it touches is worked out once
+  (per pixel: the sum of its posts' heights above sea level, how many, how many GLO-30 marks as ocean; posts with no
+  height left out) and kept beside the tiles (`glo30/overview8/<tile>.bin`, 117 for Morocco, 7 s a tile in a debug
+  build). A pixel at zoom z < 8 is exactly 4^(8−z) zoom-8 pixels, so every zoom is a sum of shares, exact. The store
+  makes the tiles over its held regions (about 120) and any a map asks for, as Terrarium PNG objects of their own
+  type (`application/x-c2-terrain-map`), and lists them in the terrain source (`TerrainSet.map_tiles`, with
+  `map_version`: tiles made another way are made again). A known-sea tile's height above sea level is the two geoids'
+  difference at each pixel's middle, not at each post (millimetres; it is drawn at 0 m anyway).
+- **Pixels the held tiles don't cover** take Mapzen's tile (`backdrop` in `terrain.toml`), fetched by the store and
+  kept on its disk for good (`glo30/backdrop/z/x/y.png`); with neither, flat at 0 m and the tile listed incomplete.
+  The node serves an incomplete tile with `x-terrain: partial` and `no-store`. The store comes back to every incomplete
+  tile every 2 minutes (a node serving one doesn't ask for it again); once a backdrop fetch fails in a round, it
+  doesn't wait on the rest.
+- **Not as planned:** the node doesn't answer flat ground for zoom 9–14 where it has nothing; the tile fails, and
+  Cesium draws its parent stretched (the zoomed-out tile, which has Mapzen's backdrop), until the node gives it. A
+  first try drew a failed tile flat at sea level: over Spain and the Haouz plain, land waiting on its squares was drawn
+  as sea for a minute.
+- **The sea** at zoom 9–14: a pixel whose nearest post GLO-30 codes as ocean (`wbm` 1) is 0 m, land between −5 m and
+  1 m is drawn at 1 m (the browser's old rule, now on the node); at zoom 0–8 a pixel most of whose posts are ocean is
+  0 m; Mapzen's backdrop, which has no water mask, is sea at or below 0 m. The browser's coastline masking is gone
+  (`tileWorker.ts`): it asks nothing but its node for terrain. The browser's URL became `?v=glo30-2`, so no tile with
+  the old sea is drawn from its cache.
+- **`npm run check:terrain`**: `examples/terrain_check.rs` (on squares made from the store, at 100 seeded points
+  over the High Atlas, TerrainAt's and masking's `ground_msl` equal `Square::ground`; the planner floor's 30 m cell
+  is its highest post by brute force, never under the ground), then `sim/terrainCheck.ts` (on a node of its own, or
+  `C2_TERRAIN_PORT`): zoom 0–14 over the Atlas served whole; a zoom-14 pixel is TerrainAt there within 0.002 m; the
+  map's `heightAt` is TerrainAt within its mesh, median 0.09 m, worst 2.87 m.
+- **With the internet cut** (the test store's AWS and backdrop addresses pointed at a closed port): Morocco from
+  1,800 km and Essaouira identical to the pixel to the connected run, the Atlas identical but for the roads (draped
+  as they arrive); the page asked outside only OpenFreeMap's names. Northern Japan (never held nor asked for) drew
+  coarse, from the zoomed-out tiles the store had made while connected, and flat beyond; with the internet back the
+  same page drew it in full within four minutes, with no reload. A first try, over Norway, didn't come back: the store
+  went back only to tiles a map was asking for (a node serving a partial tile doesn't ask again), and the page asked
+  the node about one tile at random each time; now the store goes back to every partial tile and the page asks about
+  all of them, a few at once.
+- **Seen, not fixed** (ISSUES.md): thin dark slivers along tile edges over flat sea at mid zooms, where tiles at
+  different levels meet.
 
 ## Choices for the user
 

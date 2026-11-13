@@ -173,6 +173,8 @@ struct Shape {
     spec: Spec,
     window: (i64, i64),
     width: Option<f64>,
+    /// The track pass's settings: the corridor may bend along its route.
+    track: [Option<Value>; 4],
 }
 
 fn shape_of(e: &Effective, r: &Request) -> Shape {
@@ -182,6 +184,7 @@ fn shape_of(e: &Effective, r: &Request) -> Shape {
         spec: Spec::from_settings(e, 0.0, crate::geo::Frame::new(r.a, r.b).length),
         window: (w.from_ms, w.to_ms),
         width: corridor_width(e),
+        track: ["track", "track_width", "track_spacing", "tube_width"].map(|k| e.get(k).cloned()),
     }
 }
 
@@ -308,7 +311,8 @@ mod tests {
     #[test]
     fn sweeping_the_cost_index_gives_a_monotone_time_fuel_frontier_on_one_corridor() {
         let (m, t) = jet();
-        let e = resolve(0, &[&changes(&[], &[("bands", "3000")])]);
+        // The search's own frontier: the MINCO refinement moves each point by its own fraction of a percent.
+        let e = resolve(0, &[&changes(&[], &[("bands", "3000"), ("refine", "off")])]);
         let r = request(&m, &t, 150.0, &e);
         let s = sweep(&r, &[Axis { key: "cost_index".into(), from: 0.0, to: 5.0, steps: 6 }]).expect("a sweep");
         assert_eq!(s.points.len(), 6);
@@ -368,6 +372,7 @@ mod tests {
             "floor", "ceiling", "terrain_clearance", "terrain_clearance_radius", "wind_limit", "gust_limit", "convective_standoff",
             "convective_soft_band", "zone_buffer", "zone_soft_band", "zone_soft_cost", "threat_buffer", "detection_ratio",
             "max_flight_time", "lateral_spacing", "fine_spacing", "fine_radius", "band_step", "corridor_width",
+            "track_width", "track_spacing", "tube_width",
             "hazard_cost.icing", "hazard_cost.turbulence", "hazard_cost.convection", "hazard_cost.precipitation", "hazard_cost.gust",
         ];
         for s in TABLE.iter().filter(|s| s.kind == Kind::Number) {

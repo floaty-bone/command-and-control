@@ -5,7 +5,7 @@
 //! in the node's store, fetched by the nodes whose reach it covers. Everything here is plain arithmetic with no
 //! I/O, so a planner on the companion computer links this crate and reads the same numbers the node does.
 //!
-//! The format (`docs/WEATHER.md` describes it for other languages), little-endian:
+//! The format (`docs/reference/WEATHER_ONBOARD.md` describes it for other languages), little-endian:
 //!
 //! ```text
 //! "C2WX" · version u8 = 2 · deflate(body)

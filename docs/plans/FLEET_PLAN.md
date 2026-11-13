@@ -75,8 +75,8 @@ There are two new groups. *Default* is the value with no preset. Bounds hold the
 | ------- | ---- | ------- | ------ | -------------- |
 | `assign_by` | | soonest | soonest, cheapest, most_left, custom | Preset of the weights below |
 | `assign_weight.time` | per min | 1 | 0–10 | A minute later on station |
-| `assign_weight.fuel` | per % | 0.2 | 0–10 | A percent of fuel or energy used |
-| `assign_weight.left` | per % | 0.3 | 0–10 | A percent less left after the job (what the asset is still good for) |
+| `assign_weight.fuel` | per % | 0.1 | 0–10 | A percent of fuel or energy used |
+| `assign_weight.left` | per % | 0.1 | 0–10 | A percent less left after the job (what the asset is still good for) |
 | `assign_weight.exposure` | per s | 2 | 0–100 | A second inside a threat's reach on the way |
 | `assign_weight.busy` | flat | 5 | 0–100 | Taking an asset off another order (what that order loses is added on top, step 3) |
 | `assign_weight.expendable` | flat | −10 | −100–0 | For Engage and risky jobs: the cheap asset first (today's rule, now a weight) |
@@ -175,6 +175,28 @@ within the budget, and the menu shows the straight-line list until they come.
 - Browser: the menu's columns at 11 px, rough bids dim.
 
 **Out of scope.** Giving anything (step 2).
+
+**As built (2026-11-11).**
+- **Where the bids show.** The inspector's Investigate and Engage lists (track and point) show the bids, with **On ·
+  Left · Stay** over the columns, the row's title giving the whole bid in words. The map's right-click menu stays
+  the quick straight-line list, because a menu can't wait seconds for bids.
+- **How often.** The quick list is asked every 2 s; the bids on selecting and then every 30 s, since each plans a
+  route on its asset's node.
+- **Where the bid is priced to.** `PriceOrder.at` carries where the order sends the asset, as the asker holds it. An
+  asset's node that doesn't hold the track yet still prices the asset: the asker judged the target, and the asset's
+  node judges the asset (power, rearming, reach there and back).
+- **Who may ask.** A bid is a read, so any asset's node may ask one (a team's lead, step 5).
+- **Order before bid.** A bid's plan waits behind every order's on the node's one planner, and is cut to
+  `bid_budget_s`.
+- **The weights.** "Soonest" first weighed a percent left at 0.3, so 10% of battery was worth 3 minutes and a quad
+  4 min out beat a helicopter 1 min out. *Soonest* is now time 1, fuel 0.1, left 0.1; *cheapest* is fuel 1; *most
+  left* is left 1.
+- **Checked.** `sim:fleet`, five checks:
+  - bids from all six assets' own nodes in under a second in still air
+  - each aircraft's bid matches `PlanRoute` for the same asset
+  - ground robots priced rough
+  - the list is in score order, and *soonest* picks the soonest
+  - a point 1,000 km away is refused for every rotorcraft now that fuel limits are on
 
 ---
 

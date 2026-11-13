@@ -458,7 +458,7 @@ config change).
   the wire*), `TerrainAt`, `TerrainAlong`, and item 13's `QueryLayers` / `SubscribeLayers` for vector sources, all
   answered from what the node holds. `HeldData`, an asset's component: per source, what it holds, how old, how far.
 - `c2-wx` (tile decode, interpolation, the 4D sampler, the along-path integrator) is shared by the node, the
-  planner and the test tools; a planner can link it or call the API. `docs/WEATHER.md` documents the tile format
+  planner and the test tools; a planner can link it or call the API. `docs/reference/WEATHER_ONBOARD.md` documents the tile format
   for a planner in another language.
 
 Item 13's step 2 (an asset's node holding the vector layers along its route) becomes this step's `onboard` line
@@ -535,7 +535,7 @@ last bit; a source switched off is dropped at the next snapshot.
 *Built 2026-11-05.* As designed, with: the cap in MB (10⁶ bytes); a fetcher yields to a lower id only (two
 starting at once both fetch until the higher's next pass); METAR and airfields arrive on asset nodes as they do
 everywhere (live entities, and the snapshot pinned); the terrain stub in `sim:weather` is a plane of known heights,
-read back within a metre. `docs/WEATHER.md` is the planner's reference.
+read back within a metre. `docs/reference/WEATHER_ONBOARD.md` is the planner's reference.
 
 ### Step 4 — What is there now: radar, lightning, satellite, tops; the briefing and the hazards
 
@@ -760,7 +760,7 @@ link is cut and the asset keeps checking from what it holds.
   icing and turbulence as hatched bands, hazards as outlined blocks, wind as small barbs at the flight level, and
   under it one row per leg: `Leg 2 · 18 km · head 9 kt · 12 min · ⚠ gust 19 m/s`. This is Windy's route planner
   and an airgram, for our routes. Hovering a point on the profile marks it on the map.
-- **Docs and agent.** `docs/WEATHER.md` (the sources, their licences, the tile format, the API with an example
+- **Docs and agent.** `docs/reference/WEATHER_ONBOARD.md` (the sources, their licences, the tile format, the API with an example
   planner call). Two qualification scenarios: **weather-hold** (asked to send the quadcopter where the gust passes
   its limit: it must refuse or propose the planner's route) and **through-the-wind** (asked for the fastest way to a
   point with a strong crosswind: it must use `plan_route`, not the straight line). Qwen3.5 4B is re-qualified once the

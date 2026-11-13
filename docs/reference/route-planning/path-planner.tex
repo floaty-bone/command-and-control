@@ -1,0 +1,1569 @@
+% How the path planner (node/c2-route) works, in plain language with the mathematics where it is needed.
+% Build: pdflatex path-planner.tex (twice, for the contents and cross-references).
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=22mm]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs,longtable,array}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\file}[1]{\texttt{\small #1}}
+\newcommand{\setting}[1]{\textsf{#1}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\clamp}{\operatorname{clamp}}
+\newcommand{\atantwo}{\operatorname{atan2}}
+\newcommand{\ceil}[1]{\left\lceil #1 \right\rceil}
+\newcommand{\floor}[1]{\left\lfloor #1 \right\rfloor}
+\newcommand{\U}{\mathrm{u}}
+\pdfstringdefDisableCommands{\def\code#1{#1}\def\file#1{#1}\def\setting#1{#1}}
+\newcommand{\note}[1]{\par\smallskip\noindent\colorbox{black!6}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small #1}}\par\smallskip}
+
+\title{How the Route Planner Works\\[4pt]\large A plain description of \file{node/c2-route}}
+\author{Command and Control}
+\date{11 November 2026 \quad (working tree on \code{master}, after commit \code{0e68675})}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document explains what the Rust crate \file{node/c2-route} does when it plans a route from a point $A$ to a point
+$B$ for one vehicle. It follows the order of the code. First the Earth and the planner's coordinate frame, then the
+settings, the vehicle's performance model, the wind, and the constraints (what is forbidden and what costs extra).
+Then comes the mesh of points the route is built on, the search itself and how every step is priced, and the
+estimate that makes the search fast. The last parts cover how long routes are handled, how route options are
+produced, and how the result becomes waypoints. Every constant is given with its value. Where the code simplifies
+something, a shaded note says so. Source file and function names are given, so each statement can be checked
+against the code.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% =====================================================================================================================
+\section{Overview}
+
+\subsection{What the planner is given}
+
+A request (\code{search::plan::Request}) contains:
+\begin{itemize}
+  \item the start $A$ and the destination $B$ as latitude and longitude (WGS-84), the altitude at $A$ ($h_A$, metres
+        above mean sea level), and the departure time $t_0$;
+  \item the vehicle's performance model $\mathcal{M}$ (\S\ref{sec:perf}) and its precomputed tables $\mathcal{T}$
+        (\S\ref{sec:tables});
+  \item the vehicle's state at the start: fuel left (jet) or state of charge (battery), the battery's internal
+        voltage, and how many stores it carries;
+  \item a wind source (\code{reach::Winds}) that gives wind and temperature at any place, height and time;
+  \item the things to plan around: zones, briefing hazards, threats, a terrain source, optionally a gridded
+        weather-hazard source, and a cache of terrain viewsheds for threats that need line of sight;
+  \item the settings, already resolved (\S\ref{sec:settings}).
+\end{itemize}
+
+\subsection{The steps}
+\label{sec:pipeline}
+
+\begin{enumerate}
+  \item \textbf{Check the ends} (\code{ends\_refused}). If $A$ or $B$ is outside every keep-in zone, or inside one but
+        closer to its edge than the buffer, the order is refused immediately (\S\ref{sec:ends}).
+  \item \textbf{Choose corridor widths.} Either the fixed width from \setting{corridor\_width}, or the automatic
+        list that starts narrow and doubles up to 500\,km (\S\ref{sec:auto}).
+  \item \textbf{For each width, in order:}
+  \begin{enumerate}
+    \item \textbf{Compile the constraints} over the corridor (\S\ref{sec:compile}): zones, hazards and threats as
+          volumes, a terrain raster, an optional weather grid, and the list of altitude levels.
+    \item \textbf{Build the mesh} of points and the joins between them (\S\ref{sec:mesh}). The spacing depends on the
+          route length.
+    \item \textbf{Sample the air} onto a four-dimensional wind grid (\S\ref{sec:air}).
+    \item \textbf{Build the heuristic}: a lower bound on the cost still to pay from anywhere to $B$
+          (\S\ref{sec:heuristic}).
+    \item \textbf{Search} for the cheapest route, using A* over (mesh point, altitude level) pairs
+          (\S\ref{sec:search}, \S\ref{sec:loop}). In wind, a quick rough search runs first to bound the wind that
+          the heuristic must allow for (\S\ref{sec:corridor}).
+    \item \textbf{Stop or widen.} Stop if a route was found, the time budget is spent, the corridor is already wider
+          than the fuel could cover, or $B$ is closed at all times. Otherwise try the next width.
+  \end{enumerate}
+  \item \textbf{Options} (\S\ref{sec:options}): fit the arrival time using the cost index, try other cost indices, the
+        direct line, and a variant that allows some exposure to threats. Each route is described as a list of
+        waypoints (\S\ref{sec:waypoints}).
+\end{enumerate}
+
+\subsection{Units and conventions}
+
+\begin{itemize}
+  \item Distances are in metres. Heights are metres above mean sea level (MSL) unless marked AGL (above ground).
+        Times are milliseconds since the epoch in the search and seconds in the physics. Speeds are in m/s.
+  \item The vehicle's consumable is written $\U$. It is kilograms of fuel for a jet and watt-hours drawn from the
+        cells for a battery vehicle. \emph{All costs are in $\U$.} A weight written as $0.5\,\mathrm{kg/min}$ in the
+        settings therefore means $0.5\,\U$ per minute, whichever vehicle is flying.
+  \item Courses $\chi$ are in degrees true, clockwise from north. The wind vector $\mathbf{w}=(w_E,w_N)$ points the
+        way the air is moving \emph{towards}.
+  \item $\clamp(x,a,b)=\min(\max(x,a),b)$ limits $x$ to the range $[a,b]$. $x^+=\max(x,0)$.
+\end{itemize}
+
+% =====================================================================================================================
+\section{The Earth and the planner's frame}
+\label{sec:geo}
+Source: \file{geo.rs}, \file{shape.rs}.
+
+\subsection{Measuring distance and course}
+
+Every distance and course that is actually flown (joins, legs, fuel, wind) is measured on the WGS-84 ellipsoid, with
+$a=6\,378\,137\,\mathrm{m}$, flattening $f=1/298.257223563$ and $e^2=f(2-f)$.
+
+\paragraph{Long legs.} The functions \code{distance\_m}, \code{bearing\_deg}, \code{leg} and \code{destination} use
+Karney's geodesic algorithm (the \code{geographiclib-rs} library), which is accurate to nanometres anywhere on Earth.
+
+\paragraph{Short legs (\code{short\_leg}).} A mesh join is only a few kilometres long, so a cheaper formula is enough.
+For two points $a$ and $b$ with mean latitude $\bar\varphi=\tfrac12(\varphi_a+\varphi_b)$:
+\begin{align}
+  W &= \sqrt{1-e^2\sin^2\bar\varphi}, &
+  M &= \frac{a(1-e^2)}{W^3}, &
+  N &= \frac{a}{W},\\
+  \Delta_N &= (\varphi_b-\varphi_a)\,M, &
+  \Delta_E &= \operatorname{wrap}(\lambda_b-\lambda_a)\,N\cos\bar\varphi, & & \\
+  d &= \sqrt{\Delta_N^2+\Delta_E^2}, & \chi &= \atantwo(\Delta_E,\Delta_N) \bmod 360^\circ. & &
+\end{align}
+Here $M$ is the radius of curvature north--south and $N$ the radius east--west at that latitude. Angles are in
+radians inside the products. The function falls back to Karney's result if the leg is longer than 5\,km or if either
+latitude is beyond $80^\circ$. Below 2.5\,km it is within 0.5\,mm of the exact answer. The course it returns is the
+course halfway along the leg, which is the right one for working out the wind's effect.
+
+\subsection{The route frame $(s,d)$}
+
+The planner places every point in a frame built around the great circle through $A$ and $B$. It uses a sphere of mean
+radius $R=6\,371\,008.8\,\mathrm{m}$ (\code{Frame}). Let $\mathbf v(\varphi,\lambda)=(\cos\varphi\cos\lambda,\
+\cos\varphi\sin\lambda,\ \sin\varphi)$ be the unit vector for a latitude and longitude, $\hat{\mathbf a}=\mathbf v(A)$ and
+$\hat{\mathbf b}=\mathbf v(B)$. Then:
+\begin{align}
+  L &= 2R\arcsin\sqrt{\sin^2\tfrac{\Delta\varphi}{2}+\cos\varphi_A\cos\varphi_B\sin^2\tfrac{\Delta\lambda}{2}}
+      \quad\text{(the length from $A$ to $B$, by the haversine formula)},\\
+  \hat{\mathbf n} &= \frac{\hat{\mathbf a}\times\hat{\mathbf b}}{\|\hat{\mathbf a}\times\hat{\mathbf b}\|}
+      \quad\text{(the pole of the great circle, to the left of the track)},\qquad
+  \hat{\mathbf t} = \frac{\hat{\mathbf n}\times\hat{\mathbf a}}{\|\hat{\mathbf n}\times\hat{\mathbf a}\|}
+      \quad\text{(the track direction at }A).
+\end{align}
+If $L\le 1\,\mathrm{m}$ ($A$ and $B$ coincide, a hover), the pole is taken as $\hat{\mathbf a}\times$ north, normalised,
+so the track points north.
+
+\paragraph{Point to frame (\code{to\_sd}).} For a point with unit vector $\mathbf p$, let $c=\clamp(\mathbf p\cdot\hat{\mathbf n},-1,1)$
+and $\mathbf q=\mathbf p-c\,\hat{\mathbf n}$. Then
+\begin{equation}
+  s = R\,\atantwo(\mathbf q\cdot\hat{\mathbf t},\ \mathbf q\cdot\hat{\mathbf a}),\qquad d=-R\arcsin c .
+\end{equation}
+So $s$ is the distance along the track from $A$, and $d$ is the distance across the track, positive to the right.
+$A$ is at $(0,0)$ and $B$ at $(L,0)$.
+
+\paragraph{Frame to point (\code{to\_latlon}).} With $\sigma=s/R$ and $\delta=d/R$:
+\begin{equation}
+  \mathbf o=\hat{\mathbf a}\cos\sigma+\hat{\mathbf t}\sin\sigma,\qquad
+  \mathbf p=\mathbf o\cos\delta-\hat{\mathbf n}\sin\delta,\qquad
+  (\varphi,\lambda)=(\arcsin p_z,\ \atantwo(p_y,p_x)).
+\end{equation}
+
+\paragraph{Velocities (\code{velocity\_sd}).} To express a ground velocity (speed $v$, course $\chi$) at a point $P$ in
+frame units, the planner moves 1\,km along the course and converts both points:
+$\dot{\mathbf x}=\big(\mathrm{to\_sd}(\mathrm{dest}(P,\chi,1000))-\mathrm{to\_sd}(P)\big)\,v/1000$.
+
+\note{The frame only \emph{names} points. The straight-line distance between two frame points differs a little from
+the real ground distance (by the cosine of the cross-track angle, and by the difference between the sphere and the
+ellipsoid, under 0.6\%). Anything that is flown is measured on the ellipsoid. Shapes are measured with the local
+metric described next.}
+
+\subsection{The local metric of a shape (\code{shape::Metric})}
+\label{sec:metric}
+
+Each constraint volume is measured in true metres, east and north, around its own centre $\mathbf c$. Let $\varphi_0$
+be the latitude of $\mathbf c$, with radii $M,N$ there. A point $P$ maps to
+$\mathrm{en}(P)=\big(\operatorname{wrap}(\lambda-\lambda_0)\,N\cos\varphi_0,\ (\varphi-\varphi_0)M\big)$.
+The matrix $J$ that converts frame offsets $(s,d)$ into metres $(E,N)$ is estimated by central differences over
+$H=1000\,\mathrm{m}$:
+\begin{equation}
+  J=\begin{pmatrix} \partial E/\partial s & \partial E/\partial d\\ \partial N/\partial s & \partial N/\partial d\end{pmatrix},
+  \quad
+  \frac{\partial(E,N)}{\partial s}\approx\frac{\mathrm{en}(\mathbf c+H\hat s)-\mathrm{en}(\mathbf c-H\hat s)}{2H}
+  \quad(\text{likewise for }d).
+\end{equation}
+A frame point $\mathbf p$ becomes the local point $J(\mathbf p-\mathbf c)$. The smallest scale factor of $J$ is
+\begin{equation}
+  \varsigma_{\min}=\sqrt{\tfrac12\Big(t-\sqrt{t^2-4\det(J)^2}\Big)},\qquad t=\|J\|_F^2 ,
+\end{equation}
+and a distance in the frame is never less than the true distance divided by $\varsigma_{\min}$. The corners of a
+polygon are moved by $J$, and a circle keeps its true radius in the local shape. Where the frame itself is used (the
+mesh, the spatial index, the quick pre-filters), a circle's radius and every reach are enlarged by
+$k=1.002/\max(\varsigma_{\min},10^{-3})$, so that $\text{frame reach}=k\cdot\text{reach}+1$. This makes the filters
+err on the safe side.
+
+\subsection{Signed distance to a shape (\code{Shape})}
+
+For a point $\mathbf p$ in the local metric, the signed distance is negative inside a shape and positive outside:
+\begin{itemize}
+  \item circle with centre $\mathbf c$ and radius $r$: $\|\mathbf p-\mathbf c\|-r$;
+  \item a single point $\mathbf c$: $\|\mathbf p-\mathbf c\|$ (never negative);
+  \item polygon (at least three corners): the distance to the nearest edge, negative if an even--odd ray-crossing test
+        puts $\mathbf p$ inside.
+\end{itemize}
+\code{segment\_dist\_below}$(a,b)$ gives a lower bound on the signed distance anywhere on the segment from $a$ to $b$.
+For a circle it is the distance from the centre to the segment minus $r$. For a polygon it is $-\infty$ if $a$ is
+inside, otherwise the smallest distance from the segment to any edge (zero where they cross).
+
+% =====================================================================================================================
+\section{Settings}
+\label{sec:settings}
+Source: \file{settings.rs}, \file{search/mod.rs} (\code{Settings::from\_settings}),
+\file{compile/mod.rs} (\code{Params::from\_settings}).
+
+\subsection{How settings are resolved}
+
+There is one table of settings. Each entry has a unit, bounds, a default for each built-in preset (Range, Fastest,
+Contested, Contested low), and a note on which direction is ``tighter''. \code{resolve} starts from the preset's
+defaults and then applies each layer of changes (a saved preset, then the order itself). Some limits default to
+``vehicle'', meaning the vehicle's own figure. A value looser than the vehicle's own figure is pulled back to it
+(\code{perf::limits::clamp}).
+
+\subsection{What the search reads (\code{search::Settings})}
+
+Let $\mathcal L$ be the vehicle's limits and $F=\mathrm{left}(\mathrm{full})$ the amount of consumable in a full load.
+Defaults are given in the order Range, Fastest, Contested, Contested low when they differ.
+
+\begin{longtable}{@{}p{0.13\linewidth}p{0.30\linewidth}p{0.50\linewidth}@{}}
+\toprule
+Symbol & Setting & Meaning and default\\\midrule
+\endhead
+$c_I$ & \setting{cost\_index}$\,\times\,\mathrm{ci\_unit}$ & The price of one minute of flight, in $\U$ per minute. Defaults $0.05,\ 5,\ 0.3,\ 0.3$ (in units of $\mathrm{ci\_unit}$, \S\ref{sec:ciunit}).\\
+$c_{\mathrm{lvl}}$ & \setting{level\_change\_cost} & A fixed charge for each change of altitude level, in $\U$. Default 0.2; 0.1 for the contested presets.\\
+$c_{\mathrm{turn}}$ & \setting{turn\_cost} & Charge per $90^\circ$ of turn, in $\U$. Default 0.02.\\
+mode & \setting{exposure\_mode} & \emph{avoid} (default), \emph{minimise} or \emph{ignore}: what to do about flying inside a threat's reach.\\
+$\tau_{\mathrm{allow}}$ & \setting{exposure\_allowance\_s} & Seconds of exposure that cost nothing. Default 0.\\
+$c_{\mathrm{exp}}$ & \setting{exposure\_cost} & $\U$ per second of exposure beyond the allowance. Default 50.\\
+$c_{\mathrm{vis}}$ & \setting{visibility\_cost} & $\U$ per second in view of a threat but outside its range. Defaults $0,\ 0,\ 0.2,\ 1$.\\
+$\beta_{\mathrm{mask}}$ & \setting{masking\_bonus} & A charge for time spent unhidden in view (\S\ref{sec:join}). Defaults $0,\ 0,\ 0.5,\ 1$.\\
+$F_{\mathrm{res}}$ & \setting{reserve\_at\_b} & The reserve to keep at $B$, as a percentage of $F$: $F_{\mathrm{res}}=\frac{1}{100}\,\text{\setting{reserve\_at\_b}}\cdot F$. Defaults 15\% and 10\% (contested). With fuel limits off it is $-\infty$.\\
+$V_{\min},V_{\max}$ & \setting{airspeed\_min}, \setting{airspeed\_max} & The airspeed range: the setting, but never beyond the vehicle's own limits.\\
+$\dot h_{\uparrow},\dot h_{\downarrow}$ & \setting{max\_climb\_rate}, \setting{max\_descent\_rate} & Climb and descent rate limits: the setting, but never beyond the vehicle's.\\
+$\varepsilon$ & \setting{heuristic\_inflation} & Makes the search greedier: the estimate is multiplied by $\varepsilon\ge1$. Default 1 (exact).\\
+$T_{\mathrm{budget}}$ & \setting{budget} & Time allowed for the whole plan. Default 120\,000\,ms.\\
+ & \setting{time\_in\_state} & \emph{off}, \emph{auto} (default) or \emph{on}: whether arrival time is part of what a label is compared on (\S\ref{sec:dominance}).\\
+$K$ & fixed, \code{MAX\_LABELS} & At most $K=8$ labels are kept per state.\\
+\bottomrule
+\end{longtable}
+
+\paragraph{Pruning tolerances} (\code{Tolerance::for\_model}). When comparing labels, the fuel left may differ by
+$\theta_{\mathrm{left}}=10^{-3}F$, exposed and visible seconds by $\theta_{\mathrm s}=1\,\mathrm s$, and arrival time
+by $\theta_t=30\,\mathrm s$. Cost itself is compared exactly (\S\ref{sec:dominance}).
+
+\subsection{What the compile step reads (\code{compile::Params})}
+
+\begin{longtable}{@{}p{0.16\linewidth}p{0.38\linewidth}p{0.4\linewidth}@{}}
+\toprule
+Symbol & Setting & Default (Range / Contested / Contested low)\\\midrule
+\endhead
+$h_{\mathrm{agl}}$ & \setting{floor} (m AGL) & 300 / 60 / 30\\
+$h_{\mathrm{ceil}}$ & \setting{ceiling} & the vehicle's ceiling; never higher\\
+bands & \setting{bands} (list of heights, m MSL) & none\\
+$\Delta h$ & \setting{band\_step} & 250 m\\
+$c_{\mathrm{terr}}$ & \setting{terrain\_clearance} & 150 / 60 / 30 m\\
+$r_{\mathrm{terr}}$ & \setting{terrain\_clearance\_radius} & 1000 / 300 / 150 m\\
+$w_{\lim}$, $g_{\lim}$ & \setting{wind\_limit}, \setting{gust\_limit} & the vehicle's; never higher\\
+ice, turbulence tolerance & \setting{icing\_tolerance}, \setting{turbulence\_tolerance} & none; light / moderate\\
+$r_{\mathrm{cb}}$, $b_{\mathrm{cb}}$ & \setting{convective\_standoff}, \setting{convective\_soft\_band} & 37 / 20 km; 20 / 10 km\\
+$b_z$, $s_z$ & \setting{zone\_buffer}, \setting{zone\_soft\_band} & 500 / 200 m; 1000 / 300 m\\
+$b_{\mathrm{thr}}$ & \setting{threat\_buffer} & 2000 / 1000 m\\
+$\rho_{\mathrm{det}}$ & \setting{detection\_ratio} ($\ge1$) & 2\\
+RCS & the vehicle's front, side and rear radar cross-sections & for example 0.05 / 0.5 / 0.1 m$^2$\\
+$\Delta_{\mathrm{fine}}$, $\Delta_{\mathrm{lat}}$ & \setting{fine\_spacing}, \setting{lateral\_spacing} & automatic: chosen from the route length (\S\ref{sec:mesh}). A short route gets 500 m and 2000 m.\\
+costs & \setting{zone\_soft\_cost}, \setting{hazard\_cost.*} & zone 0.5, icing 1, turbulence 0.5, convection 2, precipitation 0.2, gust 0.5 $\U$/min\\
+\bottomrule
+\end{longtable}
+
+\note{\textbf{Development switches.} From 2026-11-09 to 2026-11-11 the settings \setting{fuel\_limits} and
+\setting{weather\_constraints} were off by default, for path-planning work. The working tree turns both back on
+(the change is not yet committed). With \emph{fuel limits off}, the model is ``endless'' (\S\ref{sec:spend}): the
+amount used is still counted but the vehicle's state never changes, no reserve is kept ($F_{\mathrm{res}}=-\infty$),
+and the flight-time window is 48 hours. With \emph{weather constraints off}, the node empties the hazard list
+(storm cells, pilot reports). Separately, the node currently passes no gridded weather-hazard source
+(\code{weather: None}). The forecast's icing, turbulence, wind and gust limits of \S\ref{sec:wxgrid} are therefore not
+applied in node plans. The \emph{wind itself} still sets the time and fuel of every join (\S\ref{sec:air}).}
+
+\paragraph{Settings the search does not read.} \setting{divert\_gap\_cost}, \setting{max\_time\_to\_divert},
+\setting{hover\_budget}, \setting{options}, \setting{option\_diversity}, \setting{max\_bank} and
+\setting{max\_load\_factor} are in the table but the search does not use them (the multirotor's tilt limit comes from
+the vehicle's own bank figure). \setting{model\_risk} is used by the route check (\file{check.rs}), not by the search.
+The \setting{assign\_*} and \setting{bid\_*} settings belong to fleet coordination (\S\ref{sec:around}).
+
+% =====================================================================================================================
+\section{The vehicle performance model}
+\label{sec:perf}
+Source: \file{perf/mod.rs}, \file{air.rs}, \file{jet.rs}, \file{rotor.rs}, \file{battery.rs}, and the vehicle files
+\file{node/vehicles/*.toml}.
+
+This is where the characteristics of the vehicle enter the planner. Everything above this level only calls
+\code{Model::point}, which gives the consumption rate at one flight condition, or functions built on it.
+
+\subsection{The atmosphere}
+
+The planner uses the ICAO standard atmosphere: $g=9.80665$, $R_{\mathrm{air}}=287.053$, sea-level pressure
+$p_0=101\,325\,\mathrm{Pa}$, sea-level temperature $T_0=288.15\,\mathrm K$, sea-level density $\rho_0=1.225$,
+temperature lapse rate $\Gamma=0.0065\,\mathrm{K/m}$, and the tropopause at $11\,000\,\mathrm m$.
+\begin{align}
+  T_{\mathrm{ISA}}(h)&=T_0-\Gamma\min(h,11000),\\
+  p(h)&=p_0\Big(1-\tfrac{\Gamma\min(h,11000)}{T_0}\Big)^{g/(\Gamma R_{\mathrm{air}})}
+       \cdot\begin{cases}1 & h\le 11000\\ \exp\!\big(-\tfrac{g(h-11000)}{R_{\mathrm{air}}T_{\mathrm{ISA}}(11000)}\big) & h>11000\end{cases}
+\end{align}
+Where the day's actual temperature $T$ is known it replaces the standard one. Pressure always follows the standard
+atmosphere (the planner treats the altitude flown as the pressure altitude). From these:
+\begin{equation}
+  \rho=\frac{p}{R_{\mathrm{air}}T},\quad \delta=\frac{p}{p_0},\quad \theta=\frac{T}{T_0},\quad
+  \sigma=\frac{\rho}{\rho_0},\quad a_s=\sqrt{1.4\,R_{\mathrm{air}}T}\ \text{(speed of sound)}.
+\end{equation}
+\code{isa\_dev}$(h,\Delta T)$ gives the air at height $h$ with temperature $T_{\mathrm{ISA}}(h)+\Delta T$.
+
+\subsection{Mass and state}
+
+The vehicle's state is $\sigma=(m_f,\ \mathrm{soc},\ v_{RC},\ n_s)$: usable fuel (jet), state of charge (battery), the
+voltage across the battery's RC pair, and the number of stores carried. The mass is
+\begin{equation}
+  m(\sigma)=m_{\mathrm{empty}}+m_{\mathrm{payload}}+[\text{jet}]\,(m_{\mathrm{unusable}}+m_f^+)+n_s\,m_{\mathrm{store}} .
+\end{equation}
+A battery vehicle's mass does not change as it flies. A share $q\in[0,1]$ of the consumable corresponds to
+$m_f=q\,m_{f,\mathrm{usable}}$ for a jet, or $\mathrm{soc}=\mathrm{soc}_{\min}+q(\mathrm{soc}_{\max}-\mathrm{soc}_{\min})$
+for a battery, and \code{share\_of} converts back. What is left is $\mathrm{left}(\sigma)=m_f^+$ (kg) or
+$E(\mathrm{soc},25^\circ\mathrm C)$ (Wh, \S\ref{sec:battery}).
+
+\subsection{The jet (delta-wing VTOL)}
+
+\paragraph{Drag.} The wing has area $S$, zero-lift drag coefficient $C_{D0}$, induced-drag factor $k$, maximum lift
+coefficient $C_{L\max}$, a drag-rise Mach number $M_{dd}$ with factor $k_w$, and a drag area $A_s=n_s\,A_{\mathrm{store}}$
+for the stores. At airspeed $V$, carrying lift $L$:
+\begin{align}
+  q&=\tfrac12\rho V^2,\qquad C_L=\frac{L}{qS}\quad(\text{refused as ``stall'' if }C_L>C_{L\max}),\\
+  M&=V/a_s,\qquad C_D=C_{D0}+kC_L^2+\frac{A_s}{S}+k_w\big((M-M_{dd})^+\big)^4,\qquad D=qSC_D .
+\end{align}
+
+\paragraph{Thrust and fuel flow.} This is a BADA-style corrected map:
+\begin{align}
+  T_{\mathrm{avail}}(M)&=T_{\max}\,\delta\,\theta^{-e_\theta}\,(1-\lambda_M M)^+\,(1-\ell_{\mathrm{inst}}),\qquad
+  T_{\mathrm{idle}}=T_{\mathrm{avail}}\,\tau_0,\\
+  \dot m_f(T)&=\phi\!\Big(\frac{T}{T_{\mathrm{avail}}}\Big)\,\dot m_{\max}\,\delta\sqrt\theta\,(1+\mu_f M)\,s_f\quad[\mathrm{kg/h}].
+\end{align}
+The function $\phi$ turns the share of available thrust into a share of maximum fuel flow. It is piecewise linear and
+comes from two lists in the vehicle file (thrust share and flow share). Its first point is replaced by the idle
+values, $(\tau_0,\phi_0)=(T_{\mathrm{idle},0}/T_{\max},\ \dot m_{\mathrm{idle}}/\dot m_{\max})$, and $\phi$ stays at
+$\phi_0$ below it.
+
+\paragraph{One flight point (\code{Jet::point}).} The weight is $W=mg$ and the flight-path angle is
+$\gamma=\arcsin\clamp(\dot h/V,-1,1)$. Then
+\begin{equation}
+  D=D(L=W\cos\gamma),\qquad T=D+W\sin\gamma .
+\end{equation}
+The point is refused as ``thrust'' if $T>T_{\mathrm{avail}}$. It is refused as ``max\_descent\_rate'' if
+$T<T_{\mathrm{idle}}-0.05W$ (idle thrust can only be exceeded by a twentieth of the weight when descending). Otherwise
+the fuel flow is $\dot m_f(\max(T,T_{\mathrm{idle}}))$.
+
+\paragraph{Stall speed.} $V_s=\sqrt{2mg/(\rho S C_{L\max})}$.
+
+\paragraph{Hover and transitions.} Hovering needs $T_{\mathrm{avail}}(0)(1-r_{\mathrm{ctl}})\ge mg\,k_{\mathrm{hover}}$ and
+burns $\dot m_f(mg)$. The forward and back transitions have fixed time, distance and fuel. The search does not use
+these.
+
+\subsection{The helicopter}
+
+The helicopter has rotor radius $r$, disk area $A=\pi r^2$, solidity $\sigma_r$, tip speed $V_t$, blade drag
+coefficient $C_{d0}$, induced-power factor $\kappa$, profile-power factor $K$, a maximum $(C_T/\sigma)_{\max}$, a
+download fraction $\eta_{\mathrm{dl}}$, a flat-plate area $f$, a tail-rotor share $s_t$, drivetrain and motor
+efficiencies $\eta_d,\eta_m$, continuous and peak power, and a descent recovery factor $r_d$.
+\begin{align}
+  T&=W\big(1+\eta_{\mathrm{dl}}(1-\min(V/10,1))\big),\qquad
+  \frac{C_T}{\sigma}=\frac{T}{\rho A V_t^2\sigma_r}\ \ (\text{refused as ``blade\_stall'' above the maximum}),\\
+  D&=\tfrac12\rho(f+A_s)V^2,\qquad \alpha=\arctan(D/W),\\
+  v_i&:\ v_h^2=\frac{T}{2\rho A},\quad v\leftarrow\tfrac12\Big(v+\frac{v_h^2}{\sqrt{(V\cos\alpha)^2+(V\sin\alpha+v)^2}}\Big)
+     \quad\text{(Glauert's iteration for the induced velocity)},\\
+  \mu&=V/V_t,\quad P_i=\kappa T v_i,\quad P_0=\tfrac{\sigma_r C_{d0}}{8}\rho A V_t^3(1+K\mu^2),\quad P_p=DV,\\
+  P_c&=\begin{cases}W\dot h & \dot h\ge0\\ W\dot h\,r_d & \dot h<0\end{cases}\\
+  P_{\mathrm{main}}&=\max(P_i+P_0+P_p+P_c,\ 0.2P_0),\\
+  P_{\mathrm{el}}&=\frac{P_{\mathrm{main}}(1+s_t)}{\eta_d\eta_m}.
+\end{align}
+The induced velocity iteration starts at $v=v_h$ and runs at most 100 times, stopping when it changes by less than
+$10^{-6}$. The point is refused as ``power'' if $P_{\mathrm{el}}>P_{\mathrm{peak}}$, or if
+$P_{\mathrm{el}}>P_{\mathrm{cont}}$ while not climbing. The performance tables go further and refuse any point above
+continuous power, so climbs are planned on continuous power.
+
+\subsection{The multirotor}
+
+The multirotor has $n$ rotors of radius $r$, total disk area $A=n\pi r^2$, a figure of merit $\mathrm{FM}$, a
+forward-flight induced factor $\kappa_f$, a body drag area $C_DA_0$ that grows with tilt by $k_\alpha$, a motor
+efficiency and a maximum power. The tilt $\alpha$ and the drag are found by iterating 20 times from $\alpha=0$:
+\begin{equation}
+  C_DA=C_DA_0(1+k_\alpha\alpha)+A_s,\qquad D=\tfrac12\rho\,C_DA\,V^2,\qquad \alpha=\arctan(D/W).
+\end{equation}
+The point is refused as ``airspeed\_max'' if $\alpha$ exceeds the vehicle's bank limit. Otherwise
+\begin{align}
+  T&=\sqrt{W^2+D^2},\quad v_i=\text{Glauert}(T,A,V,\alpha),\quad
+  \kappa=1+(\kappa_f-1)\min(V/5,1),\quad P_r=\frac{\kappa T v_i}{\mathrm{FM}},\\
+  P_{\mathrm{mech}}&=\max(P_r+DV+P_c,\ 0.5P_r),\qquad P_{\mathrm{el}}=P_{\mathrm{mech}}/\eta_m\ \ (\text{refused above } P_{\max}).
+\end{align}
+
+\subsection{The battery (one-RC Thevenin model)}
+\label{sec:battery}
+
+The battery has $n_c$ cells in series, capacity $C$ (Ah), an open-circuit voltage per cell $\mathrm{OCV}(\mathrm{soc})$
+(piecewise linear), internal resistance $R_0$, a resistance $R_1$ and capacitance $C_1$ for the RC pair, a cut-off
+cell voltage, a usable window $[\mathrm{soc}_{\min},\mathrm{soc}_{\max}]$, and a pack temperature rise $\Delta T_p$
+above ambient. Temperature factors are linear through $(-10^\circ\mathrm C,f_{-10})$, $(0^\circ\mathrm C,f_0)$ and
+$(25^\circ\mathrm C,1)$, and constant beyond those points:
+\begin{equation}
+  f(T)=\begin{cases}1 & T\ge25\\ f_0+(1-f_0)T/25 & 0\le T<25\\ f_{-10}+(f_0-f_{-10})(T+10)/10 & -10\le T<0\\ f_{-10}&T<-10\end{cases}
+\end{equation}
+The factor is applied to capacity, $C(T_p)=C f_C(T_p)$, and to the resistances, $R_j(T_p)=R_j f_R(T_p)$, where
+$T_p=T_{\mathrm{amb}}+\Delta T_p$.
+
+\paragraph{Current for a given terminal power $P$.} With $U=n_c\,\mathrm{OCV}(\mathrm{soc})-v_{RC}$:
+\begin{equation}
+  I=\frac{U-\sqrt{U^2-4R_0P}}{2R_0}\qquad(\text{refused if }U^2<4R_0P).
+\end{equation}
+The chemical power drawn from the cells is $P_{\mathrm{chem}}=n_c\,\mathrm{OCV}(\mathrm{soc})\cdot I$.
+
+\paragraph{Drawing power $P$ for a time $\Delta t$ (\code{draw}).} The draw is refused if the pack temperature is
+outside its limits, if $I$ exceeds the maximum C-rate times $C$, or if the terminal cell voltage $(U-IR_0)/n_c$ falls
+below the cut-off. Otherwise
+\begin{equation}
+  \mathrm{soc}\mathrel{-}=\frac{I\Delta t}{3600\,C(T_p)},\qquad
+  v_{RC}\leftarrow IR_1+(v_{RC}-IR_1)e^{-\Delta t/(R_1C_1)}.
+\end{equation}
+It is also refused if $\mathrm{soc}$ would fall below $\mathrm{soc}_{\min}$. The energy used is
+$n_c\mathrm{OCV}\cdot I\Delta t/3600$ Wh.
+
+\paragraph{Usable energy.} $E(\mathrm{soc},T)=\overline{\mathrm{OCV}}\cdot n_c\cdot C(T)\cdot(\mathrm{soc}-\mathrm{soc}_{\min})$,
+where $\overline{\mathrm{OCV}}$ is the mean open-circuit voltage over $[\mathrm{soc}_{\min},\mathrm{soc}]$, found with a
+50-point midpoint rule. The planner's ``left'' for a battery is $E(\mathrm{soc},25)$.
+
+\subsection{Consumption per second}
+\label{sec:spend}
+
+\code{Model::point} multiplies every rate by the airframe's \emph{performance factor}, a correction refitted from real
+flights (\file{perf/fit.rs}). The rate per second is
+\begin{equation}
+  \dot u(\sigma,\text{air},V,\dot h)=\begin{cases}\dot m_f/3600 & \text{jet [kg/s]}\\ P_{\mathrm{chem}}(P_{\mathrm{el}})/3600 & \text{battery [Wh/s]}\end{cases}
+\end{equation}
+\code{spend} takes fuel from the state ($m_f\mathrel{-}=\dot m_f\Delta t/3600$, refused if it would go below zero) or
+draws from the battery. If the model is \emph{endless} (fuel limits off), the spend is made on a copy of the state:
+the amount used is returned, but the state itself does not change.
+
+\subsection{The wind triangle}
+
+For a course $\chi$ and wind $\mathbf w$, the wind's component along the track and across it are
+\begin{equation}
+  w_\parallel=w_E\sin\chi+w_N\cos\chi,\qquad w_\perp=w_E\cos\chi-w_N\sin\chi .
+\end{equation}
+At airspeed $V$ the vehicle points slightly into the crosswind and its ground speed is
+\begin{equation}
+  G=\sqrt{V^2-w_\perp^2}+w_\parallel,\qquad\text{defined only if } |w_\perp|<V \text{ and } G>0.5\ \mathrm{m/s}.
+\end{equation}
+The planner works with the headwind $h_w=-w_\parallel$ (the function \code{tailwind} returns $w_\parallel$).
+
+\subsection{Flying one leg (\code{perf::leg})}
+\label{sec:leg}
+
+The inputs are the starting state, the distance $d$, the course $\chi$, the start and end heights $h_0\to h_1$, the wind
+$\mathbf w$, the day's temperature $T_{\mathrm{day}}$ (optional) and the airspeed $V$. The function does this:
+\begin{enumerate}
+  \item It refuses if $\|\mathbf w\|>\mathcal L.w_{\lim}$. This is the \emph{vehicle's} wind limit.
+  \item If $d<1$\,m, only a rotorcraft may climb or descend on the spot, at its limit rate: $t=|\Delta h|/\dot h_{\lim}$.
+  \item Otherwise it refuses if $V$ is outside $[\mathcal L.V_{\min},\mathcal L.V_{\max}]$ or there is no usable ground
+        speed. The time is $t=d/G$.
+  \item The climb rate is $\dot h=\Delta h/t$. It is refused if it is beyond the vehicle's climb or descent limit.
+  \item The day's temperature deviation from standard, $\Delta T=T_{\mathrm{day}}+273.15-T_{\mathrm{ISA}}(\bar h)$, is
+        taken at the mid height (0 if no temperature is known) and kept constant along the leg.
+  \item The leg is split into $n=\clamp(\ceil{t/10},1,20000)$ steps of length $\Delta t=t/n$. At step $i$ the height is
+        $h_0+\Delta h(i+\frac12)/n$ and the air is \code{isa\_dev}$(h,\Delta T)$. The ceiling (and, for the jet, the
+        engine temperature range) is checked and $\dot u\Delta t$ is spent. The mass falls as fuel burns, step by step.
+\end{enumerate}
+The result is the time $t$, the consumption $\sum\dot u\,\Delta t$ and the end state.
+
+\paragraph{Specific range.} $\mathrm{SR}(\sigma,\text{air},V,h_w)=(V-h_w)/\dot u(\sigma,\text{air},V,0)$, in metres per
+$\U$, in level flight.
+
+% =====================================================================================================================
+\section{The performance tables}
+\label{sec:tables}
+Source: \file{perf/tables.rs}. The tables are built once per model (keyed by a hash of all its figures) and cached on
+disk.
+
+Computing the best airspeed or the cost of a climb from scratch for every join would be far too slow. So the planner
+precomputes tables over a grid of conditions and interpolates between them.
+
+\subsection{The axes}
+
+\begin{itemize}
+  \item altitudes $h_j=250j$ from 0 up to the ceiling, plus the ceiling itself if it is more than 1\,m above the last step;
+  \item shares of consumable $q\in\{0,0.25,0.5,0.75,1\}$;
+  \item headwinds $h_w\in\{-30,-25,\dots,30\}$ m/s (13 values; negative means tailwind);
+  \item cost indices $\{0,0.05,0.1,0.2,0.3,0.5,1,2,5\}$ (in units of $\mathrm{ci\_unit}$);
+  \item stores from 0 to the number carried (0 or 1).
+\end{itemize}
+Every table entry is computed for still air on a standard day (ISA, $\Delta T=0$).
+
+\subsection{The cost-index unit}
+\label{sec:ciunit}
+
+$\mathrm{ci\_unit}(\mathcal M)=60\,\dot u(\sigma_{1/2},\mathrm{ISA}(0),V^*_{\mathrm{range}},0)$. In words: the consumption
+per minute at the best-range speed, with the vehicle half full, no stores, at sea level. A cost index of 1 therefore
+puts the price of a minute equal to one minute of cruise consumption, for any vehicle. (It falls back to 1 if the value
+is not finite.)
+
+\subsection{Cost per ground metre and the best airspeed}
+
+In level flight into a headwind $h_w$, with time priced at $c$ ($\U$ per minute), the cost of covering one metre of
+ground at airspeed $V$ is
+\begin{equation}
+  \mathcal C(V)=\frac{\dot u(\sigma,\text{air},V,0)+c/60}{V-h_w}\quad[\U/\mathrm m],\qquad\text{undefined if }V-h_w\le0.5.
+  \label{eq:costperm}
+\end{equation}
+Fuel burned per second plus the price of a second, divided by ground speed. \code{best\_speed}$(\sigma,\text{air},h_w,c)$
+finds the airspeed that minimises $\mathcal C$ within $[V_{lo},V_{hi}]$, where
+$V_{lo}=\max(\mathcal L.V_{\min},\,1.1V_s,\,h_w+1,\,0)$ and $V_{hi}=\mathcal L.V_{\max}$. It scans in 1\,m/s steps and then
+refines the best step with a golden-section search ($r=0.618034$, at most 40 iterations, until the bracket is under
+$10^{-3}$) on $[V_{\mathrm{best}}-1,V_{\mathrm{best}}+1]$. The midpoint is kept if it is no worse. With $c=0$ this is the
+point where a line from the wind-shifted origin touches the fuel-flow curve, so the best speed rises into a headwind.
+The function returns $(V^*,\mathcal C(V^*))$.
+
+\paragraph{Table lookup.} \code{Tables::best\_speed}$(\sigma,h,h_w,c)$ interpolates $V^*$ linearly in all four
+variables (share, altitude, headwind, $c/\mathrm{ci\_unit}$), using the 16 surrounding table entries. Coordinates
+outside an axis are held at the axis's end. If any entry with non-zero weight is NaN (the vehicle cannot fly level
+there), the lookup returns nothing and the caller computes \code{best\_speed} directly in the real air.
+
+\subsection{Climb and descent schedule}
+
+\paragraph{Steepest climb at airspeed $V$.} This is the vehicle's limit $\mathcal L.\dot h_\uparrow$ if the vehicle can
+do it, otherwise the largest climb rate it can sustain, found by 30 bisections on $[0,\mathcal L.\dot h_\uparrow]$.
+There is no result if the rate is under 0.05\,m/s. Descent works the same way with $-\dot h$ (for the jet, the idle
+thrust floor decides).
+
+\paragraph{Climb through a band $[h_a,h_b]$.} The air is taken at the middle of the band, on a standard day. Let
+$\mathcal C_0$ be the still-air best-range cost per metre at $c=0$. For every airspeed $V$ from the slowest to $V_{\max}$,
+in 1\,m/s steps, with its steepest climb rate $\dot h(V)$, compute
+\begin{equation}
+  e(V)=\frac{\dot u(V,\dot h)-V\,\mathcal C_0}{\dot h}\quad[\U\text{ per metre gained, compared with cruising the same ground}].
+\end{equation}
+The band is climbed at the airspeed with the smallest $e$. The time is $t=(h_b-h_a)/\dot h$, the ground distance is $Vt$
+and the consumption is $\dot u\,t$.
+
+\paragraph{Descent through a band.} The descent is flown at the band's best-range airspeed $V^*$, at the steepest
+permitted rate. The consumption is $\dot u(V^*,-\dot h)$.
+
+\paragraph{Between two heights.} Each band's row is summed from the ground up. $\Sigma(h)$ adds all the whole bands
+below $h$ and the right fraction of the band that contains $h$. Shares are interpolated linearly between the two
+neighbouring share rows. Then
+\begin{equation}
+  \mathrm{climb}(h_{lo}\to h_{hi})=\big(\Sigma_{\uparrow}(h_{hi})-\Sigma_{\uparrow}(h_{lo})\big)^+ ,
+\end{equation}
+taken separately for time, distance and consumption. A descent is worked out the same way from the descent rows.
+
+\note{The tables' schedules and best speeds are for still air on a standard day. In the search the wind affects the
+cruise speed (through the headwind axis), but climbs and descents are priced in still air (\S\ref{sec:levelchange}).}
+
+% =====================================================================================================================
+\section{The wind field (\code{AirGrid})}
+\label{sec:air}
+Source: \file{search/air.rs}.
+
+\subsection{Sampling}
+
+The forecast is sampled once for each corridor, over the compile step's box $[-W/2,\,L+W/2]\times[-W/2,\,W/2]$ (in
+frame metres, $W$ being the corridor width):
+\begin{itemize}
+  \item horizontal spacing $\Delta_c=10\,\mathrm{km}$, giving $n_x=\ceil{(s_1-s_0)/\Delta_c}+1$ points along the track and
+        the same rule across it;
+  \item heights $z\,\Delta_z$ for $z=0,\dots,n_z-1$, with $\Delta_z=\max(\Delta h,100)$ and $n_z=\ceil{h_{\mathrm{ceil}}/\Delta_z}+1$;
+  \item hourly times, from the hour containing the window's start, enough to cover the window:
+        $n_t=\ceil{(t_{\mathrm{to}}-t_{0h})/1\mathrm h}+1$.
+\end{itemize}
+Each sample stores $(w_E,w_N,T)$, with NaN where the forecast has no value. The grid also records the strongest wind
+sampled, $w_{\max}$, and the coldest and warmest deviation from the standard atmosphere, $(\Delta T_{lo},\Delta T_{hi})$.
+
+\paragraph{In parallel.} Every (hour, height) slice is sampled on its own core. A 5\,700\,km corridor over 48 hours asks
+the forecast about 40 million times, so this matters for long routes. For this the grid only needs the wind and the
+temperature, so the (more expensive) gust is not read.
+
+\subsection{Reading the air at a point (\code{at})}
+
+For each of the four axes $\{x,y,z,t\}$, the fractional index of the query point is limited to the grid, which gives
+two neighbouring grid values and a fraction $f_u$ between them. Multiplying the four per-axis weights ($f_u$ or $1-f_u$)
+gives a weight $\omega$ for each of the 16 surrounding samples. Over those samples whose wind is known:
+\begin{equation}
+  \mathbf w(\mathbf p,h,t)=\frac{\sum\omega_c\mathbf w_c}{\sum\omega_c}\quad(\text{calm if }\textstyle\sum\omega_c<10^{-9}).
+\end{equation}
+The temperature is interpolated as a deviation from the standard atmosphere at each sample's own height, and then
+added back to the standard value at the query height:
+\begin{equation}
+  T(\mathbf p,h,t)=T_{\mathrm{ISA}}(h)+\frac{\sum\omega_c\big(T_c-T_{\mathrm{ISA}}(z_c\Delta_z)\big)}{\sum\omega_c}.
+\end{equation}
+So the wind varies linearly in each of $(s,d,h,t)$. Outside the grid the nearest edge value is used.
+
+\subsection{The tailwind bound (for the heuristic)}
+\label{sec:tails}
+
+Every wind that is read is a weighted average of samples, so the strongest sample limits every wind the search can
+meet. The heuristic wants something tighter, so it keeps a bound for each course. Courses are grouped in bins of
+$5^\circ$ (72 bins). For a course $\chi$ in a bin with centre $\chi_m$, we know $|\chi-\chi_m|\le2.5^\circ$, and so
+\begin{equation}
+  \mathbf w\cdot\hat\chi\le\mathbf w\cdot\hat\chi_m+\|\mathbf w\|\,\|\hat\chi-\hat\chi_m\|
+  \le\mathbf w\cdot\hat\chi_m+\|\mathbf w\|\cdot2\sin(1.25^\circ).
+\end{equation}
+The grid stores
+$\code{tails}[x,y,z,\text{bin}]=\max\big(0,\max_t(\mathbf w_t\cdot\hat\chi_m+2\sin(1.25^\circ)\|\mathbf w_t\|)\big)$,
+the largest tailwind that any hour can give a course in that bin at that grid point and height. Two lookups use it:
+\begin{itemize}
+  \item \code{tail\_near}$(a,b,z,\text{bin})$ takes the largest value over every grid point of every cell in the box spanned
+        by cells $a$ and $b$ (one cell further each way). It is used for joins shorter than half a cell.
+  \item \code{max\_tail}$(\mathbf p_0,\mathbf p_1,\chi)$ walks along the segment in steps of a quarter cell and takes the
+        largest value over the four grid points around each cell crossed, at every height.
+\end{itemize}
+
+\paragraph{Limiting the bound to a horizon (\code{AirGrid::until}).} By default the bound is taken over all the hours
+of the window. A route that cannot still be flying after some time $t_{\mathrm{h}}$ need not worry about later hours.
+\code{until}$(t_{\mathrm{h}})$ returns the same air with the bound taken over only the hours up to $t_{\mathrm{h}}$
+(plus the one after, since the hours before it are interpolated against it). The samples are shared, not copied. How
+$t_{\mathrm{h}}$ is found is explained in \S\ref{sec:corridor}.
+
+% =====================================================================================================================
+\section{The compiled constraints}
+\label{sec:compile}
+Source: \file{compile/mod.rs}, \file{compile/terrain.rs}, \file{compile/weather.rs}, \file{mask.rs}.
+
+\subsection{The corridor box and the time window}
+
+A corridor of width $W$ has the box $\mathcal B=[-W/2,L+W/2]\times[-W/2,W/2]$ in the frame. The time window is
+$[t_0,\ t_0+60\,000\cdot T_{\mathrm{flight}}]$ where $T_{\mathrm{flight}}=\min(\text{\setting{max\_flight\_time}},\mathcal L.T_{\mathrm{flight}})$
+minutes, or 48 hours with fuel limits off.
+
+\subsection{Volumes}
+
+Every zone, usable hazard and threat becomes a \emph{volume}. A volume has: a shape in the frame (with its local metric
+and its true shape, \S\ref{sec:metric}), a rule, a velocity, times when it is active, a base and a top (each MSL or
+AGL), and a \emph{reach}, which says how far beyond its outline its rule still matters.
+
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.4\linewidth}>{\raggedright\arraybackslash}p{0.32\linewidth}@{}}
+\toprule
+Input & Shape, motion, heights & Reach\\\midrule
+Keep-out zone & polygon or circle; active windows; floor and ceiling & $b_z+s_z$\\
+Keep-in zone & as above; always checked, never put in the spatial index & 0\\
+Watch zone & as above & 0\\
+Storm cell (RDT, kind TS or CONVECTIVE) & polygon that moves with $(\chi,v)$ from its valid time; top $+1500\,\mathrm m$ & $r_{\mathrm{cb}}+b_{\mathrm{cb}}$\\
+Pilot report (PIREP) & circle of $10\,\mathrm{km}$ around it (or its area); skipped if it has no level & 0\\
+Threat & point at its marked place; top is its ceiling (MSL or AGL) & $\max(r_{\mathrm{thr}},r_{\mathrm{det}})+v_{\mathrm{thr}}(t_{\mathrm{to}}-t_{\mathrm{seen}})$\\
+\bottomrule
+\end{longtable}
+
+Pilot report kinds map to costed terms: ICE to icing; TURB and MTW to turbulence; TS, CONVECTIVE, VA and TC to
+convection; LLWS and SFC\_WND to gusts. SIGMETs, AIRMETs and G-AIRMETs are deliberately \emph{not} compiled: they
+stay on the map only.
+
+\paragraph{Threats.} A threat has a range $R_t$, an uncertainty $u_t\ge0$ (the 95\% semi-axis), a speed $v_t$ and a
+last-seen time $t_s$. Two radii are derived:
+\begin{equation}
+  r_{\mathrm{thr}}=R_t+b_{\mathrm{thr}}+u_t,\qquad
+  r_{\mathrm{det}}=\begin{cases}\rho_{\mathrm{det}}R_t+u_t & \text{if it needs line of sight}\\0&\text{otherwise.}\end{cases}
+\end{equation}
+Here $r_{\mathrm{thr}}$ is the radius inside which the vehicle is \emph{exposed} and $r_{\mathrm{det}}$ the radius
+inside which it can be \emph{seen}. A threat that needs line of sight gets a viewshed (\S\ref{sec:mask}). The viewshed
+is computed from the place where the threat could be nearest the direct line: its centre moved toward the line by
+$\min(u_t,\text{gap})$, to the foot point $(\clamp(s,0,L),0)$. The default antenna height is 10\,m and the reach is
+$\max(r_{\mathrm{thr}},r_{\mathrm{det}})+500$.
+
+\paragraph{Moving volumes.} A velocity in the frame is $\dot{\mathbf x}/1000$ m/ms. To test a point against a moving
+outline at time $t$, the point is moved back by the volume's motion:
+$\mathrm{dist}_v(\mathbf p,t)=\mathrm{sd}_v\big(J(\mathbf p-\dot{\mathbf x}(t-t_0)-\mathbf c)\big)$.
+
+\paragraph{Active.} A volume is active at time $t$ if it has no windows, or if for some window $(a,b)$ both
+$(a=0\lor t\ge a)$ and $(b=0\lor t<b)$ hold.
+
+\paragraph{Vertical extent.} With the ground height $g$ (0 if not known) and a margin $\mu$, the extent is
+$[\text{base}-\mu,\ \text{top}+\mu]$. An AGL figure has $g$ added. A missing base or top counts as $\mp\infty$.
+
+\subsection{The spatial index}
+
+A uniform grid over $\mathcal B$, with cells of size $\max(\Delta_{\mathrm{lat}},1000)$ m, lists each non-keep-in volume
+in every cell its box touches. The box is the shape's box grown by its frame reach and swept by its motion over the
+window. A point outside $\mathcal B$ sees no indexed volume.
+
+\subsection{The terrain raster and the terrain floor}
+\label{sec:terrain}
+
+Over $\mathcal B$ enlarged by $r_{\mathrm{terr}}$:
+\begin{enumerate}
+  \item The cell size is $c=90\,\mathrm m$ (the terrain data's 3 arc-seconds). If that would give more than 16 million
+        cells, it is $\ceil{\sqrt{wh/16\cdot10^6}}$ instead, with $w$ and $h$ the box's width and height. The ground is
+        sampled every $c/\ceil{c/90}$ metres.
+  \item $G_{ij}$ is the highest ground sample in the cell, corners included (NaN if any sample is missing).
+  \item The raster is read in blocks of $32\times32$ cells. Where the terrain source says it holds no data in a block
+        (and two cells around it), the block is skipped rather than read: all its samples count as ``not held''.
+  \item A separable square maximum filter then raises each cell to the highest ground within the clearance radius. Along
+        a row $y$ the radius in cells is $\ceil{r_{\mathrm{terr}}/(c\,\varsigma_y)}$, where $\varsigma_y$ is the smallest
+        metric scale at the start, middle and end of the row. Along columns it is the smallest over all rows. NaN wins.
+        The square contains the circle, so this errs on the high side. Call the result $\hat G$.
+  \item The floor is
+        \begin{equation}
+          \boxed{\ F_{ij}=\max\big(\hat G_{ij}+c_{\mathrm{terr}},\ \ G_{ij}+h_{\mathrm{agl}}\big)\ }
+        \end{equation}
+        That is, the highest ground within the clearance radius plus the clearance, or the floor height above the
+        ground right here, whichever is higher.
+\end{enumerate}
+\code{floor\_max\_along}$(\mathbf p_0,\mathbf p_1)$ walks the segment every $c/4$ metres and takes the largest floor over
+the $3\times3$ cells around each cell it visits. \code{floor\_range}$(\text{box})$ reports, for a box, whether all,
+some or none of its cells are held, and if all, the lowest and highest floor.
+
+\subsection{Altitude levels}
+
+\begin{itemize}
+  \item If \setting{bands} is set, the levels are the listed heights within $[0,h_{\mathrm{ceil}}]$. There is no
+        floor-following level.
+  \item Otherwise the cruise levels are $h_k=\ceil{F_{\min}/\Delta h}\Delta h+k\Delta h\le h_{\mathrm{ceil}}$, where
+        $F_{\min}$ is the lowest floor in the raster ($h_{\mathrm{agl}}$ if there is no terrain). In addition there is
+        a terrain-following \emph{floor level}, whose height at each mesh point is that point's floor.
+\end{itemize}
+
+\subsection{The weather-hazard grid}
+\label{sec:wxgrid}
+
+If a source is given, it is sampled every $\max(\Delta_{\mathrm{lat}},3\,\mathrm{km})$ horizontally, every $\Delta h$ in
+height from $\floor{g_{\min}/\Delta h}\Delta h$ ($g_{\min}$ being the lowest ground) up to $h_{\mathrm{ceil}}+\Delta h$,
+and hourly. The model's icing index $0,1,2,3$ maps to none, light, moderate, severe (a pilot report can also say
+trace). Turbulence is graded from the eddy dissipation rate (EDR): below 0.15 none, below 0.22 light, below 0.34
+moderate, otherwise severe. A query takes the nearest grid point and hour and uses the \emph{worse} of the two levels on
+either side.
+
+\subsection{Line-of-sight masking (viewsheds)}
+\label{sec:mask}
+
+A viewshed tells where a threat on the ground cannot see because terrain is in the way. Rays leave the antenna
+(height $H_0$ MSL) at equal angles of $360^\circ/n_r$, with $n_r=\clamp(\ceil{2\pi R_v/(2\Delta)},360,4096)$, where $R_v$
+is the viewshed's reach. Each ray is sampled every $\Delta=\max(90,R_v/6000)$ m along a geodesic. The curvature of the
+Earth is included with the usual 4/3 refraction factor, so the drop at distance $x$ is
+$\mathrm{drop}(x)=x^2/(2\cdot\tfrac43R)$. Along a ray, the steepest slope from the antenna to the ground so far is
+\begin{equation}
+  \beta(x)=\max_{x'<x}\frac{g(x')-\mathrm{drop}(x')-H_0}{x'},
+\end{equation}
+and the mask height is $m(x)=H_0+\beta(x)\,x+\mathrm{drop}(x)$. A target below $m$ is hidden. Rays are computed
+lazily, the first time they are needed. A point takes the \emph{lowest} mask of its four neighbouring (ray, sample)
+cells. Where the ground is missing nothing is hidden.
+
+\subsection{Everything at one point (\code{at\_core})}
+\label{sec:atcore}
+
+For a point $\mathbf p$, a height $h$, a time $t$ and optionally a course $\hat c$, the result contains: whether the
+point is blocked (the first hard limit it meets), the soft terms that apply, a cost rate, exposure counts and
+visibility. The tests run in this order and stop at the first block.
+\begin{enumerate}
+  \item \textbf{Terrain.} Blocked if $h<F(\mathbf p)-10^{-6}$.
+  \item \textbf{Ceiling.} Blocked if $h>h_{\mathrm{ceil}}$.
+  \item \textbf{Keep-ins} (only the active ones). Let $\iota=-\mathrm{dist}$ be how deep inside the point is, and
+        $b_v=\min(b_z,150)$ the vertical buffer. The point is \emph{clear} of a keep-in if $\iota\ge b_z$ and $h$ is
+        inside the keep-in's vertical extent shrunk by $b_v$. It is also \emph{off the soft band} if $\iota\ge b_z+s_z$.
+        If any keep-in is active and the point is clear of none, it is blocked (``outside keep-in''). If it is clear of
+        at least one but not off the soft band of any, the zone-soft cost applies.
+  \item \textbf{Indexed volumes} near $\mathbf p$ that are active at $t$, with $d=\mathrm{dist}_v(\mathbf p,t)$:
+  \begin{itemize}
+    \item keep-out: if $h$ is inside the extent grown by $b_v$ and $d<b_z$, blocked; if $d<b_z+s_z$, zone-soft;
+    \item watch zone: if $d\le0$ and inside the extent, zone-soft;
+    \item pilot report: if $d\le0$ and inside the extent, its own term applies;
+    \item storm cell (inside its extent): $d<r_{\mathrm{cb}}$ means blocked (convective); $d<r_{\mathrm{cb}}+b_{\mathrm{cb}}$
+          means the convection term applies;
+    \item threat: the threat may have moved by $\delta=v_t\,(t-t_s)^+/1000$. The point is \emph{inside} if
+          $d\le r_{\mathrm{thr}}+\delta$ and \emph{in view} if $r_{\mathrm{det}}>0$ and $d\le r_{\mathrm{det}}+\delta$.
+          The threat is ignored unless one of those holds and $h$ is below its ceiling. The point is \emph{hidden} if
+          $\delta\le500\,\mathrm m$ and $h<m(\mathbf p)$ (a threat that may have moved more than 500\,m is not masked).
+          If in view, the point counts as \code{in\_view}, and as \code{unhidden} if not hidden. If inside, a hidden
+          point is \emph{masked} and an unhidden one is \emph{exposed} (the first exposing threat is recorded). If in
+          view but outside, and not hidden, the point is \emph{visible} when
+          \begin{equation}
+            d\le(r_{\mathrm{det}}+\delta)\,\mathrm{RCS}^{1/4},\qquad
+            \mathrm{RCS}=\begin{cases}\mathrm{RCS}_{\mathrm{front}} & \cos\psi>1/\sqrt2\\ \mathrm{RCS}_{\mathrm{rear}} & \cos\psi<-1/\sqrt2\\ \mathrm{RCS}_{\mathrm{side}} &\text{otherwise,}\end{cases}
+          \end{equation}
+          where $\psi$ is the angle between the vehicle's course and the direction to the threat. Without a course the
+          largest cross-section is used. (Detection range scales with the fourth root of the radar cross-section.)
+  \end{itemize}
+  \item \textbf{Weather grid} (if there is one). Icing above the tolerance, turbulence above the tolerance, wind above
+        $w_{\lim}$ or gust above $g_{\lim}$ each block. A gust above $0.7g_{\lim}$, any icing, any turbulence, or
+        precipitation above 0.1\,mm/h makes the corresponding soft term apply.
+  \item \textbf{Rate.} The soft cost rate is the sum of the prices of the soft terms that apply:
+        $\dot c_{\mathrm{soft}}=\sum c_{\text{term}}$ [$\U$ per minute].
+\end{enumerate}
+
+\subsection{Along a leg: \code{leg}}
+\label{sec:legcheck}
+
+To check a leg from $(\mathbf p_0,h_0,t_0)$ to $(\mathbf p_1,h_1,t_1)$ the code takes $n=\max(\ceil{\|\mathbf p_1-\mathbf p_0\|/\Delta_s},1)$
+samples. Position, height and time change linearly from one sample to the next, and the course is the direction in the
+frame. The step size is
+\begin{equation}
+  \Delta_s=\clamp\!\Big(\min\big(\tfrac12\min(\Delta_{\mathrm{fine}},250),\ r_{\mathrm{terr}}\big),\ 45,\ 500\Big)
+  \qquad(=125\,\mathrm m\text{ by default}).
+\end{equation}
+The first block ends the walk (reporting the fraction of the leg where it happened). Otherwise, with
+$\Delta t_s=(t_1-t_0)/(1000n)$, the trapezoid rule is applied across consecutive samples $q$ and $k$:
+\begin{align}
+  \text{cost}&\mathrel{+}=\tfrac12(\dot c_q+\dot c_k)\,\Delta t_s/60,&
+  \text{exposed\_s}&\mathrel{+}=\tfrac12([\text{exp}_q]+[\text{exp}_k])\Delta t_s,\\
+  \text{visible\_s}&\mathrel{+}=\tfrac12([\text{vis}_q]+[\text{vis}_k])\Delta t_s,&
+  \text{unhidden\_s}&\mathrel{+}=\tfrac12([\text{unh}_q]+[\text{unh}_k])\Delta t_s,
+\end{align}
+and likewise for soft seconds and in-view seconds ($[\cdot]$ is 1 if true, 0 if false).
+
+\paragraph{Profiles (a cache).} For each mesh join, the search keeps a \code{Profile}. It records which volumes can reach
+the segment (\code{reaches}: the volume's box meets the segment and, for a volume that does not move,
+\code{segment\_dist\_below} is within the frame reach). For each sample it also stores the terrain height, whether the
+sample is inside $\mathcal B$, the signed distance to each stationary volume, and each viewshed's mask height.
+\code{leg\_profile} then replays \code{at\_core} from this cache (moving volumes are recomputed at time $t$). If any volume
+moves or grows, and $t_0$ or $t_1$ lies outside the window, the cache is not used and the plain \code{leg} runs. A
+profile is called \emph{quiet} if no volume reaches it, there are no keep-ins, and there is no weather grid. Then only
+terrain and ceiling can close it.
+
+\subsection{Is the mesh allowed to be coarse here? (\code{Constraints::open})}
+\label{sec:open}
+
+The mesh builder (\S\ref{sec:mesh}) asks, for a box in the frame, whether nothing in it would be missed by points far
+apart. The compile step says \emph{open} only if all of these hold:
+\begin{itemize}
+  \item no volume's box (swept by its motion over the whole window, and grown by its reach) overlaps the box;
+  \item the terrain floor is held across the whole box and varies by no more than $\mathrm{OPEN\_FLAT\_M}=100$\,m (sea or
+        plains), \emph{or} the floor is held nowhere in the box. A box that is only partly held is not open, so the mesh
+        stays fine where held ground ends;
+  \item where weather is compiled, nothing at any level or hour in the box costs or closes: no icing, no turbulence,
+        precipitation not above 0.1\,mm/h, wind not above the limit, and gust not above its soft share.
+\end{itemize}
+Keep-ins are not part of this test. Their edges are outlines, and the mesh is fine around every outline anyway.
+
+\subsection{Always-closed tests (for the heuristic)}
+
+\paragraph{\code{closed\_always}$(\mathbf p)$.} True if the floor is above the ceiling, or the point is within $b_z$ of a
+keep-out that has no time windows, does not move and has neither base nor top, or there is a keep-in without time
+windows and the point is not at least $b_z$ inside any keep-in.
+
+\paragraph{\code{always\_along}$(\mathbf p_0,\mathbf p_1)$.} At the same samples as \code{leg}, this finds the
+highest terrain floor $F^{\max}$, and whether the join is closed (any sample within $b_z$ of such a timeless
+ground-up keep-out, or $F^{\max}>h_{\mathrm{ceil}}$). It also finds the share $\zeta\in[0,1]$ of the join (by the
+trapezoid rule) that lies inside a timeless watch zone or in a keep-out's soft band at every height.
+
+% =====================================================================================================================
+\section{The corridor mesh}
+\label{sec:mesh}
+Source: \file{mesh.rs}.
+
+The mesh is the set of points the route can pass through, and the straight joins between them. It is dense where it
+has to be (near the ends and near outlines) and sparse where it can be.
+
+\subsection{Corridor and lattice}
+
+The corridor is a stadium shape: all points within $W/2$ of the line segment from $(0,0)$ to $(L,0)$. The points sit on
+a square lattice aligned on $A$, at the fine spacing $\Delta_{\mathrm{fine}}$. The coarsest spacing used near features
+is $2^n\Delta_{\mathrm{fine}}$, where $2^n$ (called \code{top}) is the largest power of two such that
+$2^n\Delta_{\mathrm{fine}}\le\Delta_{\mathrm{lat}}$. With 500\,m and 2000\,m, $n=2$.
+
+\subsection{How the spacing is chosen}
+
+When \setting{lateral\_spacing} and \setting{fine\_spacing} are not set by the user, they depend on the route length
+$L$ (\code{auto\_lateral}). The goal is that a long route is planned on about as many points as a short one.
+\begin{itemize}
+  \item $\Delta_{\mathrm{lat}}=2\,\mathrm{km}\times2^n$, using the largest $n$ for which this is not more than $L/100$,
+        and not more than 16\,km. In practice: 2\,km below 400\,km of route, 4\,km from 400\,km, 8\,km from 800\,km and
+        16\,km from 1\,600\,km.
+  \item $\Delta_{\mathrm{fine}}=\max(\Delta_{\mathrm{lat}}/8,\ 500\,\mathrm m)$.
+\end{itemize}
+Why: on a 900\,km route in wind, an 8\,km mesh found the same route as a 2\,km mesh in a sixth of the search time and at
+slightly lower cost (40.82\,kg against 40.89\,kg). A finer mesh pays for extra turns to follow a line that the coarser
+mesh flies in long straight joins.
+
+\subsection{The open mesh}
+
+In addition, a cell may be coarser than $\Delta_{\mathrm{lat}}$, up to the open spacing
+$\mathrm{OPEN\_SPACING\_M}=16\,\mathrm{km}$ (never finer than $\Delta_{\mathrm{lat}}$), but only where the compile step
+says the area is \emph{open} (\S\ref{sec:open}) and the cell is also far enough from every outline for the refinement
+rule below. This matters on long routes over sea or plains, where a 2\,km mesh used to give 767\,000 points on a
+5\,700\,km Atlantic route.
+
+\subsection{Refinement near outlines}
+
+The features the mesh refines around are $A$, $B$ and the outlines from the compile step: the shape of every volume,
+threats as circles of radius $r_{\mathrm{thr}}$ (not the detection range), and moving shapes as they are at the start of
+the window. Only features whose box meets the corridor grown by $R_f+2\cdot2^n\Delta_{\mathrm{fine}}$ are used, where
+$R_f=\setting{fine\_radius}=4000$\,m.
+
+A point at distance $d$ from the nearest outline needs a spacing (in fine steps) of
+\begin{equation}
+  \mathrm{needs}(d)=\begin{cases}1 & d\le R_f\\ \max\{p=2^i:\ p\le\max(\floor{(d-R_f)/(2\Delta_{\mathrm{fine}})},1),\ p\le\text{top}\} & d>R_f.\end{cases}
+\end{equation}
+So beyond the fine radius the spacing is at most half the distance to the outline, and it doubles step by step.
+
+The mesh is built as a quadtree over coarse cells. Take a cell of size $S$ (in fine steps), with centre $\mathbf c$ and
+half-diagonal $\eta$:
+\begin{itemize}
+  \item If it lies wholly outside the corridor, it is dropped.
+  \item If $S>1$ and either $\mathrm{needs}(\max(\min_f\mathrm{edge\_dist}_f(\mathbf c)-\eta,0))<S$, or $S$ is larger than
+        the lateral spacing and the cell (grown by its own size) is not open, it is split into four.
+  \item Otherwise its four corners that are inside the corridor become mesh points. Each point keeps the smallest cell
+        size it is a corner of as its own spacing.
+\end{itemize}
+The mesh is refused if it has more than 1.5 million points ($\mathrm{MAX\_NODES}$), and the error names the settings
+that asked for it.
+
+\subsection{Joins}
+
+Each point at lattice position $(i,j)$ with spacing $S$ is joined, in both directions, to any mesh point at
+$(i+\Delta i\cdot\ell,\,j+\Delta j\cdot\ell)$ for $\ell\in\{S/2,S\}$ (with $\ell\ge1$) and the 16 directions
+\[
+(\pm1,0),(0,\pm1),(\pm1,\pm1),(\pm1,\pm2),(\pm2,\pm1),
+\]
+that is, the eight neighbours and the eight knight's moves. This gives headings every $18^\circ$ to $27^\circ$. If $B$ is
+not on the lattice (more than 1\,m off), it is added and joined in both directions to every lattice point within $\pm3$
+fine steps and $2.3\Delta_{\mathrm{fine}}$ of it. Joins are deduplicated and stored as compressed adjacency lists.
+
+\subsection{Corridor widths}
+\label{sec:auto}
+
+With \setting{corridor\_width} set to auto, the first width is $W_0=\clamp(L/4,\,20\,\mathrm{km},\,500\,\mathrm{km})$. Each
+later width is $W_{i+1}=\min(2W_i,500\,\mathrm{km})$, until 500\,km is reached.
+
+% =====================================================================================================================
+\section{The search graph and how steps are priced}
+\label{sec:search}
+Source: \file{search/mod.rs}.
+
+\subsection{States}
+
+A state is a pair $(u,k)$: a mesh point $u$ and a level $k$. Levels $k\in\{0,\dots,n_c-1\}$ are the cruise levels, and
+$k=n_c$ is the floor level (if there is one). The height of level $k$ at point $u$ is
+\begin{equation}
+  h(u,k)=\begin{cases}h_k & k<n_c\text{ and }(F(u)\text{ unknown or }h_k\ge F(u)-10^{-6})\\
+  F(u) & k=n_c\text{ and }F(u)\le h_{\mathrm{ceil}}\\ \text{undefined} & \text{otherwise.}\end{cases}
+\end{equation}
+In words: a cruise level exists at a point unless the ground is higher, and the floor level follows the terrain floor.
+There is also a start pseudo-level, START, at $A$ at the request's altitude $h_A$.
+
+\subsection{What can happen next (\code{expand})}
+
+From a label at $(u,k)$ the search can:
+\begin{itemize}
+  \item from START: change to \emph{every} level $k$ at $A$;
+  \item from the floor level: change to the first cruise level whose height is at least the current height;
+  \item from a cruise level $k$: change to $k+1$ or $k-1$ (if they exist), and to the floor level if this is the lowest
+        cruise level that exists at this point ($k=0$ or $h_{k-1}<F(u)$);
+  \item fly a join to every neighbour $v\ne u$ at the same level $k$ (on the floor level this is a ramp from $F(u)$ to $F(v)$).
+\end{itemize}
+
+\subsection{What a label holds}
+
+A label $\ell$ is one way of arriving at a state. It carries: the cost so far $J$; the consumable left $Q$; the total
+used; the time $t$; the vehicle state $\sigma$; the height $h$; the cost sub-totals (soft, level changes, turns, ``seen'');
+the exposed seconds $\tau_e$ and visible seconds $\tau_v$; the heading of the last join $\chi_\ell$ (NaN at the start);
+the airspeed of the last join; the ground distance and flown time of the level change in progress; the number of
+changes; how it was made (JOIN, CHANGE or BEGIN); and its predecessor.
+
+The first label has $J=0$, $Q=\mathrm{left}(\sigma_0)$, $t=t_0$, $h=h_A$, at $A$ on level START, with kind BEGIN.
+
+\subsection{Pricing a join $u\to v$ at level $k$ (\code{join})}
+\label{sec:join}
+
+This is the cost of one edge of the graph. The input is a label at $(u,k)$ with $(J,Q,\sigma,t,h_u)$.
+\begin{enumerate}
+  \item \textbf{Target height.} $h_v=h(v,k)$. If it is undefined there is no join.
+  \item \textbf{Geometry.} $(d,\chi)=\mathrm{short\_leg}(u,v)$ on WGS-84 gives length and mid-course. The frame midpoint
+        is $\bar{\mathbf p}=\tfrac12(\mathbf p_u+\mathbf p_v)$ and the mid height is $\bar h=\tfrac12(h_u+h_v)$.
+  \item \textbf{Wind.} $(\mathbf w,T)=\mathrm{AirGrid.at}(\bar{\mathbf p},\bar h,t)$, read \emph{at the label's time} $t$
+        (when the join starts). The headwind is $h_w=-(w_E\sin\chi+w_N\cos\chi)$.
+  \item \textbf{Airspeed.}
+        \begin{equation}
+          V=\clamp\Big(\mathcal T.\mathrm{best\_speed}(\sigma,\bar h,h_w,c_I)\ \text{or}\ \mathrm{best\_speed}(\sigma,\mathrm{air}(\bar h,T),h_w,c_I),\ V_{\min},\ V_{\max}\Big).
+        \end{equation}
+        This is the speed that minimises (\ref{eq:costperm}) for this headwind, height, mass and cost index. The table is
+        tried first and the direct computation is the fallback. If neither gives a speed there is no join.
+  \item \textbf{Fly it.} \code{perf::leg} is called with the distance $d$, course $\chi$, \emph{level} flight at $\bar h$,
+        wind $\mathbf w$, temperature $T$ and airspeed $V$ (\S\ref{sec:leg}). It returns the leg's time
+        $t_{\mathrm{leg}}=d/G$, the consumption $u_{\mathrm{leg}}$ and the end state $\sigma'$. If the leg is refused
+        (wind above the vehicle's limit, no ground speed, thrust, power, stall, ceiling, temperature or fuel) there is no
+        join.
+  \item \textbf{Floor-following ramp.} If $|h_v-h_u|\ge1$ (only possible on the floor level), the climb rate
+        $\dot h=(h_v-h_u)/t_{\mathrm{leg}}$ must be within $\dot h_\uparrow$ or $\dot h_\downarrow$, otherwise there is no
+        join. Then the cost of the height change, $X=\mathrm{level\_change}(\sigma',h_u\to h_v)$ (\S\ref{sec:levelchange}),
+        is added: $u_{\mathrm{leg}}\mathrel{+}=X.u$, $t_{\mathrm{leg}}\mathrel{+}=X.t$, and $\sigma'$ burns $X.u$ more.
+  \item \textbf{Arrival time.} $t_1=t+\mathrm{round}(1000\,t_{\mathrm{leg}})$.
+  \item \textbf{Constraint walk.} $\mathcal K=\mathrm{leg\_profile}(\text{join},\,h_u,t,\,h_v,t_1)$ (\S\ref{sec:legcheck}),
+        with height and time changing linearly along the join. A block closes the join.
+  \item \textbf{Avoid.} In mode \emph{avoid}, if $\mathcal K.\tau_e>0$ and the problem is not ``start-exposed''
+        (\S\ref{sec:loop}), the join is refused. The refusal is counted against the first threat met, so a failed plan
+        can name it.
+  \item \textbf{The edge cost.}
+  \begin{equation}
+    \boxed{\begin{aligned}
+    \Delta J={}&\underbrace{u_{\mathrm{leg}}}_{\text{fuel or energy}}
+    +\underbrace{c_I\,\frac{t_{\mathrm{leg}}}{60}}_{\text{time}}
+    +\underbrace{\mathcal K.\text{cost}}_{\text{zones and hazards}}
+    +\underbrace{E(\tau_e+\mathcal K.\tau_e)-E(\tau_e)}_{\text{exposure}}\\
+    &+\underbrace{c_{\mathrm{vis}}\mathcal K.\tau_v+\beta_{\mathrm{mask}}\frac{u_{\mathrm{leg}}}{t_{\mathrm{leg}}}\mathcal K.\tau_{\mathrm{unh}}}_{\text{being seen}}
+    +\underbrace{c_{\mathrm{turn}}\frac{\Delta\chi}{90^\circ}}_{\text{turning}}
+  \end{aligned}}
+  \end{equation}
+  The exposure price is
+  \begin{equation}
+    E(\tau)=\begin{cases}0 & \text{mode ignore}\\ c_{\mathrm{exp}}\,(\tau-\tau_{\mathrm{allow}})^+ & \text{otherwise.}\end{cases}
+  \end{equation}
+  The turn angle is $\Delta\chi=\big|((\chi-\chi_\ell+540)\bmod360)-180\big|\in[0,180]$. It is zero if $\chi_\ell$ is NaN,
+  that is, for the first join.
+  \item \textbf{New label} at $(v,k)$: cost $J+\Delta J$, $Q=\mathrm{left}(\sigma')$, time $t_1$, height $h_v$, exposed
+        seconds $\tau_e+\mathcal K.\tau_e$, visible seconds $\tau_v+\mathcal K.\tau_v$, heading $\chi$, airspeed $V$, kind JOIN.
+\end{enumerate}
+
+\paragraph{Where the wind is taken into account.}
+\begin{itemize}
+  \item \emph{Ground speed and time} of every join: the wind triangle at the join's midpoint, at the label's time. This
+        sets the time term and the fuel burned during that time.
+  \item \emph{Choice of airspeed:} the headwind is one axis of the best-speed table, so the planner speeds up into
+        headwinds and slows down in tailwinds, at the price the cost index puts on time.
+  \item \emph{Choice of altitude:} winds differ with height, so the search itself finds the cheapest level.
+  \item \emph{Feasibility:} a wind above the vehicle's limit, or a crosswind the airspeed cannot hold, closes a join.
+  \item \emph{Time dependence:} wind is read at the time the label reaches the join. Later labels meet later winds.
+  \item \emph{The heuristic:} a bound on tailwind for each course and height keeps the estimate from being too high
+        (\S\ref{sec:heuristic}).
+\end{itemize}
+
+\paragraph{Where the vehicle is taken into account.} Through \code{perf::leg} and \code{point}: mass (empty weight, payload,
+fuel, stores), the drag polar or rotor model, engine or power limits, battery chemistry and temperature, stall speed, and
+the limits on airspeed, climb, descent, wind and ceiling. Also the performance factor, the best-speed and climb/descent
+tables, the cost-index unit, the radar cross-sections (visibility), the vehicle's ceiling, wind and gust limits capping
+the settings, and the flight-time limit (the window).
+
+\note{Simplifications in the join: wind and temperature are read once, at the midpoint and the start time, for the whole
+join. The join is flown \emph{level} at the mid height, and any height change is priced separately. The constraint walk
+assumes height and time change linearly along the join. A turn is only a cost: no turn radius is drawn or flown.}
+
+\subsection{Pricing a level change (\code{level\_change}, \code{change})}
+\label{sec:levelchange}
+
+A level change happens \emph{at} a point, but it is flown as a ramp that ends there, over the ground the label has just
+covered (\S\ref{sec:ramp}). The joins before and after already pay for cruising that ground. So the change is priced as
+the \emph{difference} from cruising the same ground.
+
+\paragraph{One piece.} Take a piece between heights $h_{lo}$ and $h_{hi}$ inside one table band, climbing or descending,
+at state $\sigma$:
+\begin{enumerate}
+  \item $\mathrm{seg}=\mathcal T.\mathrm{climb}(h_{lo}\to h_{hi})$ or $\mathcal T.\mathrm{descent}(h_{hi}\to h_{lo})$ gives
+        time, distance and consumption $(t_s,d_s,u_s)$.
+  \item If the rate limit in force, $r$ (the setting's climb or descent rate), is below the schedule's rate
+        $r_n=(h_{hi}-h_{lo})/t_s$, the piece is stretched by $\kappa=r_n/\max(r,0.1)$:
+        $t_s,d_s,u_s\mathrel{\times}=\kappa$.
+  \item Cruise at the mid height in still air on a standard day: $V_c=\mathcal T.\mathrm{best\_speed}(\sigma,\bar h,0,c_I)$ and
+        $\mathrm{SR}_c=\mathrm{SR}(V_c,0)$.
+  \item The piece's extra cost over cruising is $\Delta u=u_s-d_s/\mathrm{SR}_c$ and $\Delta t=t_s-d_s/V_c$. The piece
+        covers ground $d_s$ in flown time $t_s$, and replaces the cruise $(d_s/\mathrm{SR}_c,\ d_s/V_c)$.
+\end{enumerate}
+
+\paragraph{A whole change} from $h$ to $h'$ (with $|h'-h|\ge1$) is cut at every table altitude strictly between, and the
+pieces are summed. For each piece:
+\begin{align}
+  \text{climb piece: }&\Delta u^{\uparrow}=(\Delta u)^+,\ \Delta t^{\uparrow}=(\Delta t)^+,\\
+  \text{descent piece: }&\Delta u^{\downarrow}=\max\big(\Delta u_{\mathrm{desc}},\,-\Delta u^{\uparrow}\big),\ \
+  \Delta t^{\downarrow}=\max\big(\Delta t_{\mathrm{desc}},\,-\Delta t^{\uparrow}\big).
+\end{align}
+So \emph{a climb never costs less than cruising the same ground, and a descent never gives back more than climbing the
+same piece costs}. This guarantees that no climb-and-descent cycle can have negative cost, which would break the search.
+The cost of the change is
+\begin{equation}
+  \mathrm{cost}(X)=X.u+c_I\,X.t/60 .
+\end{equation}
+
+\paragraph{The change transition (\code{change}).} From a label at $(u,k_0)$ to level $k$:
+\begin{enumerate}
+  \item $h'=h(u,k)$ must exist. The change is skipped if $|h'-h|<1$ (unless it comes from START).
+  \item $X=\mathrm{level\_change}(\sigma,h\to h')$. There is no result if any piece cannot be flown.
+  \item The point itself, at height $h'$ and time $t$, must not be blocked (\code{at}).
+  \item The ramp must clear every hard limit (\S\ref{sec:ramp}). A ramp that reaches back past $A$ by $x_A$ metres is flown
+        on the spot at $A$, and the cruise it would have replaced is added back:
+        $X.u\mathrel{+}=\phi X.u_{\mathrm{cruise}}$, $X.t\mathrel{+}=\phi X.t_{\mathrm{cruise}}$, with $\phi=\min(x_A/X.d,1)$.
+  \item The new label has cost $J+\mathrm{cost}(X)+c_{\mathrm{lvl}}[\text{counted}]$, where the fixed charge is counted if the
+        change is not from START and $|h'-h|\ge1$. Its time is $t+\mathrm{round}(1000X.t)$, its state has burned $X.u$, its
+        kind is CHANGE and its heading is unchanged.
+\end{enumerate}
+For a battery the burn is turned into a new state of charge by 40 bisections on soc in
+$[\mathrm{soc}_{\min}-0.05,\mathrm{soc}_{\max}+0.05]$, solving $E(\mathrm{soc},25)=Q-X.u$. (A descent's negative use raises
+the state of charge.)
+
+\note{Level changes accrue no zone or hazard cost, no exposure and no visibility. They are only checked for hard limits
+along their ramp. They are priced in still air on the standard-day schedule.}
+
+\subsection{The ramp check (\code{ramp\_clear})}
+\label{sec:ramp}
+
+Take the changes made one after another at this point (the label and its CHANGE predecessors). Let $D$ be their ground
+lengths summed together with the new one, and $h_0$ the height before them all. The ramp has the grade
+$\gamma=(h'-h_0)/D$ and its height at $x$ metres back from the point is $r(x)=h'-\gamma x$. The check walks back along
+the label's joins:
+\begin{itemize}
+  \item On reaching BEGIN (the start) at distance $x$: the rest, $D-x$, is climbed on the spot at $A$. It returns $x_A=D-x$.
+  \item On reaching an earlier CHANGE: refused. A ramp may not run into the previous change's ramp.
+  \item On a join of length $\lambda$ from $p$ to $j$, covering $\min(D-x,\lambda)$: the flown height is
+        $\max(\text{old},r)$ when climbing, or $\min(\text{old},r)$ when descending, where ``old'' is the join's own
+        linear height. A shortcut passes it at once if the join is quiet, both its ends are inside the window, and the
+        flown heights stay between the join's highest floor (\code{floor\_max\_along}) and the ceiling. Otherwise the
+        join is checked in pieces of at most 500\,m with \code{leg\_near} (or \code{leg}). Pieces where the flown height is
+        within 0.5\,m of the old one are skipped. Any block refuses the change.
+\end{itemize}
+
+% =====================================================================================================================
+\section{Labels, pruning and the A* loop}
+\label{sec:loop}
+
+\subsection{Dominance: when one label makes another useless}
+\label{sec:dominance}
+
+Label $a$ \emph{dominates} label $b$ at the same state if $a$ is at least as good in every way that matters:
+\begin{equation}
+  J_a\le J_b\ \land\ Q_a\ge Q_b-\theta_{\mathrm{left}}\ \land\ \tau_{e,a}\le\tau_{e,b}+\theta_s\ \land\
+  \tau_{v,a}\le\tau_{v,b}+\theta_s\ \land\ \big(\neg\text{time}\ \lor\ t_a\le t_b+\theta_t\big).
+\end{equation}
+That is: no costlier, at least as much consumable left, no more exposed or visible seconds, and (only when time matters)
+no later. Cost is compared exactly, because a tolerance on cost would let small losses add up across thousands of
+states. The ``time'' check is on for a level if \setting{time\_in\_state} is ``on'', or ``auto'' and the level's height
+is in \code{FIFO\_BANDS}. That list is currently empty, so ``auto'' means off: a cheaper label always eliminates a
+later one (arrival order is assumed not to matter).
+
+\subsection{Filing a label (\code{file})}
+
+Each state keeps a list of labels. If any live label dominates the new one, the new one is dropped. Otherwise every live
+label that the new one dominates is killed, the new one is inserted, and if more than $K=8$ are alive the most costly one
+is killed (which may be the new one).
+
+\subsection{Pushing a label (\code{push})}
+
+Before filing, the label goes through these tests:
+\begin{enumerate}
+  \item \textbf{Reserve.} Drop it if $Q-H_{\mathrm{fuel}}(u)<F_{\mathrm{res}}-10^{-9}$ (\S\ref{sec:hfuel}): not enough
+        left to reach $B$ with the reserve.
+  \item \textbf{Reachability.} Drop it if $H(u,k,\sigma)=\infty$, that is, $B$ cannot be reached from here.
+  \item File it. If it is kept and $u=B$, remember it as the best goal so far if it is the cheapest.
+  \item Put it in the open queue with key $f=J+\varepsilon H$, breaking ties by smaller $H$, then by smaller label id.
+\end{enumerate}
+
+\subsection{The main loop}
+
+\begin{enumerate}
+  \item \textbf{Start-exposed.} This is true if $A$ at $(h_A,t_0)$ is already inside a threat's reach, \emph{or} $A$ is inside
+        a threat's reach at every level it can leave on (a start under the ground is masked by it, yet every way out may
+        be in view), \emph{or} $B$ is inside one at every level height it has at $t_0$. When it is true, \emph{avoid}
+        cannot refuse joins, because there is no way to avoid exposure, so exposure is minimised instead.
+  \item Push the start label with $f=0$.
+  \item Pop the label with the smallest $f$ and skip it if it is dead. If it is at $B$ (and is not the start), stop: the
+        route is found and \emph{proven}.
+  \item Every 128 expansions, if the elapsed time exceeds the budget, stop with the cheapest label at $B$ found so far,
+        marked not proven.
+  \item Expand: level changes first, then joins.
+\end{enumerate}
+With $\varepsilon=1$ and a heuristic that never overestimates, the first label popped at $B$ is the cheapest route on the
+mesh (within the dominance rules). With $\varepsilon>1$ its cost is at most $\varepsilon$ times the cheapest.
+
+\subsection{Why no route was found (\code{why\_none})}
+
+When the search ends without a route, the message names the reason. If $B$ cannot be reached from $A$ on the mesh at all,
+it names what closes the way (the most common blocker found by the heuristic). Otherwise it names whatever blocked the most
+joins. If the most common reason was joins refused for being inside a threat's reach, and that count is higher than
+the count of any hard block, the message says ``every way on is inside \emph{name}'s reach''.
+
+\subsection{The route cost broken down}
+
+A found route reports: the total $J$; fuel $\sum u$; time; soft (zones and hazards); exposure $E(\tau_e)$; being seen;
+level-change charges; turn charges; and, implicitly, the time term, which is $J$ minus all the others.
+
+% =====================================================================================================================
+\section{The heuristic}
+\label{sec:heuristic}
+Source: \file{search/heuristic.rs}.
+
+A* needs an estimate $H(u,k,\sigma)$ of the cost still to pay from a state to $B$. For the search to find the cheapest
+route (at $\varepsilon=1$), the estimate must \emph{never exceed} the true remaining cost. Yet it should be as close to
+it as possible, because a close estimate means the search expands far fewer states.
+
+The planner computes it by a \emph{backward} search from $B$ over the same states and transitions as the real search.
+Every edge in this backward search is priced with a lower bound that needs neither the full performance model nor the
+constraint walk.
+
+\subsection{Ingredients}
+
+\paragraph{Temperatures.} $\mathcal D=\{\Delta T_{lo}-5,\ \tfrac12(\Delta T_{lo}+\Delta T_{hi}),\ \Delta T_{hi}+5\}$, taken from
+the air grid. Where no temperature is held, the standard day is used with 5\,K either side.
+
+\paragraph{Heights.} $h_{\mathrm{top}}=h_{\mathrm{ceil}}$ if there is a floor level, otherwise the highest cruise level. The
+height axis is the table altitudes below $h_{\mathrm{top}}$, plus $h_{\mathrm{top}}$ itself.
+
+\paragraph{The least cost of a metre.} $\mathrm{least}(\sigma,h,w,c)=\min_{\Delta T\in\mathcal D}\mathcal C^*(\sigma,\mathrm{isa\_dev}(h,\Delta T),-w,c)$,
+the best-speed cost per ground metre with tailwind $w$. The planner uses 11 shares $q_k=k/10$ and, for each, two states
+(with no stores, and with the stores the start carries):
+\begin{equation}
+  \mathrm{cpm}[i,k]=0.99\cdot\min\Big(\min_{\sigma\in q_k}\mathrm{least}(\sigma,h_i,0,c_I),\ \mathrm{cpm}[i-1,k],\ \mathrm{cpm}[i,k+1]\Big)
+\end{equation}
+This is the least cost per still-air metre at this height \emph{or any lower}, at this share \emph{or any heavier}.
+Non-finite values become 0. The factor $0.99$ (\code{MARGIN}) covers what falls between the sampled values.
+
+\paragraph{A tighter figure for each cruise level.} Cruise levels have one fixed height, so the planner can work out
+their least cost per metre directly at that height, instead of taking the least over all lower heights. For each level it
+takes the least over the shares a run may be made at (the start's alone for a vehicle that never runs down, otherwise
+every share from the reserve up to one above the start's), over every temperature from the grid's coldest to its warmest
+deviation (extended by 5\,K each side) in 1\,K steps. The result, multiplied by $\mathrm{LEVEL\_MARGIN}=0.999$, replaces the
+general figure if it is larger (both are valid bounds, so the larger is the closer). The smaller margin is justified by a
+measurement: between 1\,K samples the true cost differs by at most 0.016\%, and between shares by at most 0.011\%. On an
+Atlantic-length order this cut the search from 400\,000 label expansions to a few thousand.
+
+\paragraph{The least fuel per metre.} $\phi_m=0.99\min\mathrm{least}(\sigma,h,0,0)$ over all heights. For a jet only the
+empty state is used. For a battery all shares are used.
+
+\paragraph{The tailwind ratio.} At each grid height $z$ up to $h_{\mathrm{top}}+\Delta_z$, and for each tailwind
+$w=2i$ m/s up to $\min(w_{\max},\mathcal L.w_{\lim})$, at the reserve share and at the start's:
+\begin{equation}
+  \rho[z,i]=\min_{\sigma}\min\Big(1,\ \frac{\mathrm{least}(\sigma,h_z,w,c_I)}{\mathrm{least}(\sigma,h_z,0,c_I)},\ \frac{\mathrm{least}(\sigma,h_z,w,0)}{\mathrm{least}(\sigma,h_z,0,0)}\Big),
+\end{equation}
+with $h_z=\min(z\Delta_z,h_{\mathrm{top}})$. It says by how much, at best, a tailwind can reduce the cost or fuel of one
+metre. Its smallest value is $\rho_{\min}=\min\rho$.
+
+\paragraph{Which shares are needed.} The reserve's share index is $k_0$ (the share index of $F_{\mathrm{res}}/F$). The start's
+is $k_s=\max(\text{share index of }\sigma_0,k_0)$, and $k_{\max}=\min(k_s+1,10)$. A backward run at share $k$ gives a bound for
+every route that never gets lighter than $q_k$.
+
+\paragraph{Climb and descent sums.} On a fine axis (a piece every 25\,m or less between table heights), for each piece
+$[a,b]$ and each share $k\le k_{\max}$, over both states:
+\begin{equation*}
+  \mathrm{up}[k]=\min_\sigma\mathrm{cost}\big(\mathrm{level\_change}(a\to b)\big),\qquad
+  \mathrm{down}[k]=\max\Big(0,\ \max_\sigma-\mathrm{cost}\big(\mathrm{level\_change}(b\to a)\big)\Big),
+\end{equation*}
+together with the most fuel any descent gives back. For each run at share $k$ the cumulative sums are
+\begin{equation}
+  \mathrm{climb}_k(b)=\mathrm{climb}_k(a)+\Big(\min_{k\le j\le k_{\max}}\mathrm{up}[j]\Big)^+,\qquad
+  \mathrm{give}_k(b)=\mathrm{give}_k(a)+\frac{\max_{k\le j\le k_{\max}}\mathrm{down}[j]}{0.99}.
+\end{equation}
+\code{at\_least}$(\Sigma,lo,hi)$ sums only whole pieces inside $[lo,hi]$ (a lower bound on a climb).
+\code{at\_most} sums every piece touched (an upper bound on a descent's give-back).
+
+\subsection{Pruned states and joins}
+
+Points that are closed at all times (\code{closed\_always}) are left out. Every join $v\to u$ gets its
+\code{always\_along} result. Closed joins are left out, a cruise level below the join's highest floor is left out, and the
+join's zone share $\zeta$ is kept. Each join's length and course bin are those that \code{short\_leg} gives, as in the
+search. For each join and each grid height, the tailwind bound $\bar w_z$ (from \code{tail\_near} for joins under half a
+cell, otherwise \code{max\_tail}) is stored in quarter metres per second, rounded up. All of this is computed in parallel
+over the mesh points.
+
+\subsection{Ground distance}
+
+A plain Dijkstra search from $B$ over open points and joins gives $\mathrm{dist}(u)$, the distance along the mesh to $B$. If
+$A$ cannot be reached, the heuristic is infinite everywhere and the search ends immediately, naming the most common reason
+the way was closed.
+
+\subsection{The backward search at share $k$}
+
+The search starts from $(B,k')$ at cost 0 for every level $B$ has. Relaxing across a join $v\to u$ at level $k$ into
+$(v,k)$, with $h_u=h(u,k)$, $h_v=h(v,k)$, length $\lambda$, $z_0=z(\min(h_u,h_v))$, $z_1=\min(z(\max(h_u,h_v))+1,n_z-1)$,
+$\bar w=\max_{z_0\le z\le z_1}\bar w_z$ and $r=\min_{z_0\le z\le z_1}\rho[z,\ceil{\bar w/2}]$, the cost of the edge is at least
+\begin{equation}
+  \hat c_{v\to u}=\lambda\cdot m_k\cdot r
+  +\frac{0.99\,c_{\mathrm{zone}}}{60}\cdot\frac{\zeta\lambda}{\max(V_{\max}+\bar w,1)}
+  +\begin{cases}\mathrm{at\_least}(\mathrm{climb}_k,h_v,h_u) & h_u>h_v+1\\ -\mathrm{at\_most}(\mathrm{give}_k,h_u,h_v) & h_v>h_u+1\\ 0\end{cases}
+\end{equation}
+where $m_k$ is the least cost per metre for this level: the level's own tight figure for a cruise level, or
+$\mathrm{cpm}[\mathrm{up}(\max(h_u,h_v)),k]$ for the floor level. The three terms are the cruise cost, the least a
+soft zone can cost (the shortest time the zoned part of the join can take, at the highest ground speed), and the climb or
+descent along the join. Level changes into $(u,k)$ from the levels the search can change from are priced
+\begin{equation}
+  \hat c_{j\to k}=\begin{cases}\mathrm{at\_least}(\mathrm{climb}_k,h_j,h_k)+c_{\mathrm{lvl}} & h_k>h_j\\
+  c_{\mathrm{lvl}}-\mathrm{at\_most}(\mathrm{give}_k,h_k,h_j)&\text{otherwise.}\end{cases}
+\end{equation}
+Every relaxed cost is limited to be at least 0 and is stored in single precision, rounded \emph{down}.
+
+\subsection{Which shares are run, and how they are combined}
+
+\paragraph{A vehicle that never runs down.} If the model is endless (fuel limits off) every metre is flown at the start's
+weight, so a single backward run at the start's share bounds every label. It is much closer than the reserve's would be
+(an empty jet's metre priced under a route flown full all the way was 21\% under the route on the Atlantic order, and the
+search then filled in every level for 500\,s). That run is the whole heuristic.
+
+\paragraph{Otherwise.} The run for the reserve's share ($k_0$) is done first. Let $H_A=\min_k H_{k_0}(A,k)$, and let the fuel
+bound be $\phi_m\rho_{\min}\mathrm{dist}(A)$. A route is expected to use at most
+$U_{\max}=\min(1.5H_A,\ 2\phi_m\rho_{\min}\mathrm{dist}(A))$. The further runs are at shares $k_{lo}$ to $k_s$, where
+$k_{lo}=\max(\mathrm{idx}(q_0-U_{\max}/F)-1,\ k_0+1)$, and they run in parallel.
+
+For a label at $(u,k)$ with state share $q$, let $\mathcal B(q')$ be the run value at the heaviest run share not above
+$q'$. A route that uses $U$ more consumable pays at least $U$, and at least $\mathcal B(q-U/F)$. Since $\mathcal B$ falls
+as $U$ grows,
+\begin{equation}
+  H(u,k,\sigma)=\max\Big(H_{k_0}(u,k),\ \min_U\max\big(U,\ \mathcal B(q-U/F)\big)\Big),
+\end{equation}
+which is found by 8 bisections on $U\in[H_{k_0},\mathcal B(q)]$.
+
+\subsection{The fuel bound for the reserve}
+\label{sec:hfuel}
+
+\begin{equation}
+  H_{\mathrm{fuel}}(u)=\big(\phi_m\,\rho_{\min}\,\mathrm{dist}(u)-S_{\mathrm{desc}}\big)^+,
+\end{equation}
+where $S_{\mathrm{desc}}$ is the most fuel that descents over the whole height axis could give back.
+
+\subsection{Why the estimate never exceeds the true cost (a sketch)}
+
+Each forward join costs at least its fuel plus $c_I$ times its time. That is at least its ground length times the least
+cost per ground metre at the best speed for the true tailwind. The true tailwind is at most the stored bound $\bar w$ (the
+average-of-samples argument plus the bin's chord), and $\rho$ is the smallest ratio over tailwind steps up to it.
+Heights and shares are always taken at their cheapest, and the margins (1\% or 0.1\%) cover what falls between samples.
+Climbs are priced at their least, and descents' give-back at its most, at shares between the run's and the heaviest the
+route can have. Soft costs, exposure, turns and visibility are never negative, and are left out except for the
+always-present zone share.
+
+\note{Storing tailwind bounds in quarter metres per second caps them at 63.75\,m/s, and the ratio table's index is capped
+at $\min(w_{\max},\mathcal L.w_{\lim})$. Both caps are far above the winds any of these vehicles fly in.}
+
+% =====================================================================================================================
+\section{The corridor loop and long routes}
+\label{sec:corridor}
+Source: \file{search/plan.rs}.
+
+\subsection{Refusing at once}
+\label{sec:ends}
+
+The check (\code{ends\_refused}, which can also be called from the order alone, \code{ends\_outside}) compiles only the
+keep-ins, on a 2\,km strip. If $A$ (at $t_0$) is outside every active keep-in, or inside one by less than $b_z$, the order
+is refused, and the message names the nearest keep-in and the distance. $B$ is checked in the same way, but only against
+keep-ins that are always active, because its arrival time is not yet known. This takes milliseconds. Building the full
+corridor first could take minutes on a long route.
+
+\subsection{One corridor}
+
+\begin{enumerate}
+  \item Build the corridor: compile, mesh (refused above 1.5 million points) and air grid.
+  \item Build the heuristic. Each join's \code{always\_along} is computed once per corridor, in parallel.
+  \item In wind, run a quick search first (see below), then the search as set.
+  \item The time left for the search is $T'=T_{\mathrm{budget}}-T_{\mathrm{elapsed}}-T_{\mathrm{heuristic}}$. The search as
+        set gets $0.6T'$ (\code{FIRST\_SHARE}).
+  \item If it found nothing and the budget ran out, a greedy search with inflation $\varepsilon'=\max(\varepsilon,3)$ runs
+        in what is left. Its route, if any, is marked not proven.
+\end{enumerate}
+
+\subsection{The quick search and the horizon (in wind)}
+
+The heuristic must allow for the strongest tailwind any hour can give. For a long route over 48 hours of forecast that makes
+the estimate too low, so the search has to explore a lot. But no route worth having can still be flying after some
+time, and later hours need not be considered. The planner finds that time like this:
+\begin{enumerate}
+  \item It runs a quick greedy search first, with inflation $\max(\varepsilon,3)$ and 20\% of the budget
+        (\code{QUICK\_SHARE}). This gives a route and its cost $c$.
+  \item Every second of any route costs at least the least the vehicle can burn in a second, $\dot u_{\min}$ (worked out
+        once by \code{tables::least\_per\_s} over every share, altitude, standard temperature offset and airspeed in 1\,m/s
+        steps, with 10\% taken off), plus the price of a second of time, $c_I/60$. A route that costs no more than $c$
+        therefore cannot fly for longer than
+        \begin{equation}
+          t_{\mathrm{h}}=t_0+\frac{c}{\dot u_{\min}+c_I/60}.
+        \end{equation}
+        This is the \emph{horizon} (\code{plan::horizon}). It is not defined if the vehicle can fly free.
+  \item The heuristic's tailwind bound is then taken only over the hours up to $t_{\mathrm{h}}$ (\code{AirGrid::until}). The
+        search as set runs with that tighter heuristic and the remaining budget. If it finds nothing, the quick route is
+        the answer.
+\end{enumerate}
+The same idea is used for the other cost indices in the options (\S\ref{sec:options}). A route found at one cost index
+costs $\mathrm{rest}+c_I\cdot\mathrm{time}$ under another, and that gives the horizon for searches across the same corridor
+(\code{Corridor::horizon\_for}). The quick search is skipped in calm air (no wind, so no bound to tighten).
+
+On one 900\,km route in wind, before this change the search expanded 53\,149 points and proved no route in 58\,s. After it,
+7\,567 points and a proven route in 8\,s, cheaper than the 2\,km mesh's route. The bound was 16\% under the route over the
+whole window and 6\% within the horizon.
+
+\subsection{Retrying on a finer mesh}
+
+The distance-based mesh (\S\ref{sec:mesh}) can be too coarse for a narrow gap between outlines. If a corridor's search
+finds no route and the budget is not spent, and the spacing used was coarser than a short route's, the same corridor is
+rebuilt at a short route's spacing (500\,m fine, 2000\,m lateral) and searched again. Each try is recorded with its spacing.
+
+\subsection{Widening}
+
+After each corridor, planning stops if a route was found or the budget ran out, or if
+\begin{equation}
+  W/2>\frac{(\mathrm{left}(\sigma_0)-F_{\mathrm{res}})^+}{\phi_m}\quad(\text{the corridor is wider than the fuel can reach}),
+\end{equation}
+or if $B$ is closed at all times. Otherwise the next width is tried.
+
+% =====================================================================================================================
+\section{Options and the arrival time}
+\label{sec:options}
+Source: \file{search/options.rs}.
+
+\begin{enumerate}
+  \item \textbf{The route} at the plan's own settings (labelled ``Best'').
+  \item \textbf{No route under avoid because of threats.} The same corridor is searched again with \emph{minimise}. The
+        refusal then names the least exposed route: its seconds inside, time and fuel.
+  \item \textbf{Arrive at.} With \setting{arrive\_at} $t^\star$ and a tolerance $\tau$ (60\,s, or 30\,s for contested
+        presets), two searches run in parallel at cost index 0 and 5, giving the slowest and fastest arrival times
+        $t_{\mathrm{slow}}$ and $t_{\mathrm{fast}}$.
+        \begin{itemize}
+          \item If $t_{\mathrm{slow}}<t^\star-\tau$: fly the cost-index-0 route and hold for the difference at the last
+                point before $B$ that \setting{hold\_allowed} permits (anywhere, or outside every threat's reach), burning
+                $\mathrm{ci\_unit}$ per minute.
+          \item If $t_{\mathrm{fast}}>t^\star+\tau$: use the cost-index-5 route and say it is late by the difference.
+          \item Otherwise: up to 6 bisections on the cost index in $[0,5]$, keeping the closest arrival.
+        \end{itemize}
+  \item \textbf{Variants.} The same corridor at cost indices chosen from $(1,0,5)$ that differ from the plan's by more than
+        0.05, at most two. A variant is kept only if its time or fuel differs by at least 1\%. Each search uses the horizon
+        the first route gives (\S\ref{sec:corridor}).
+  \item \textbf{Direct.} The same search on a corridor 1\,m wide (the direct line at its best levels), or the reason it is
+        closed.
+  \item \textbf{Allow.} Under avoid with threats, a \emph{minimise} route with an allowance (the setting, or 30\,s), shown if
+        it is exposed at all.
+\end{enumerate}
+\code{route\_only} returns just the first item, quickly, without the options. Fleet bids use it (\S\ref{sec:around}).
+
+\subsection{Describing a route}
+
+Each waypoint gets its time and consumable left by linear interpolation along the found states, by distance. The amount
+left is made non-increasing for display. The minimum safe altitude is the floor at that point. A ``why'' is attached to
+each point:
+\begin{itemize}
+  \item A climb or descent is ``with the ground'' when on the floor level near the floor.
+  \item Otherwise it is explained by the change in tailwind between the new and old heights along the next course (at least
+        2 knots more tailwind, less headwind, or ``burns less up there'').
+  \item Turns of $3^\circ$ or more are explained by what would close the cut corner or the straight line to $B$ (for example
+        ``Round R-12''), by exposure, by a hazard's cost, or by the wind (3\,m/s or more).
+\end{itemize}
+Threat entries and exits along legs are added as points (found by walking the legs at the compile step), and the share of
+in-view time hidden by terrain is reported. For exposure at the ends, $A$ is checked at its own height and at the height the
+route leaves on, since a start under the ground is masked by it.
+
+\subsection{Binding limits}
+
+Each route and option also lists the limits it presses against (\file{search/explain.rs}): any limit that the route is
+at, or within 10\% of (\code{NEAR}), with how far off the route stays and where. It checks the ceiling, the terrain floor,
+the airspeeds by leg, each keep-out's buffer and each threat's buffer that the route passes outside of, the reserve at $B$
+and the longest flight (with fuel limits on), and the exposure allowance under minimise.
+
+% =====================================================================================================================
+\section{From a path to waypoints}
+\label{sec:waypoints}
+Source: \file{search/profile.rs}.
+
+\begin{enumerate}
+  \item \textbf{Ground track.} Each mesh point once, with its distance along the route (WGS-84) and the airspeed of the join
+        flown to it. The vertical profile starts as the heights of the visits at those distances.
+  \item \textbf{Ramps.} Each run of level changes made at one point (total ground $D$, flown time $S$) becomes one ramp that
+        ends there, as in the ramp check. At points every 250\,m or less over $[x-D,x]$ the profile becomes $\max(\text{old},r)$
+        for a climb or $\min(\text{old},r)$ for a descent, where $r$ is linear from the old height to the new one. A ramp that
+        reaches back past $A$ becomes a vertical step at $A$. The points of a ramp are flown at $D/S$.
+  \item \textbf{Waypoints} are placed at every track point and every profile point, along the track by the geodesic
+        \code{destination} function.
+  \item \textbf{Merging.} A point is dropped if it is within 0.5\,m horizontally and 0.5\,m in height of the previous one, or
+        if it lies on a straight line (bend under $0.5^\circ$), on the same slope (under 1\,m off) and at the same airspeed
+        (under 0.5\,m/s) as its neighbours.
+\end{enumerate}
+
+% =====================================================================================================================
+\section{Other parts of the crate}
+\label{sec:around}
+
+These parts use the performance model and constraints described above but are not part of the search itself.
+
+\begin{itemize}
+  \item \textbf{Route check} (\file{check.rs}). Walks a given route forward, one sample at a time, at the time the asset
+        will actually be there. Times and fuel come from flying the route through the wind (\code{perf::leg} at each
+        point's airspeed). At each sample it meets the compiled constraints, every forecast model held (wind, gust, icing,
+        turbulence, priced as the mean plus \setting{model\_risk} times half the spread between models), and the fuel or
+        charge against the reserve at the end. A hard limit refuses a new order. Anything resting on a placeholder vehicle
+        model, or on a forecast past its validity, only warns.
+  \item \textbf{Reach} (\file{reach.rs}). How far an asset can go on what it has left, through the wind. \code{ring} draws
+        the reach for the selected asset, a ray every $360/\text{rays}$ degrees. \code{field} is a Dijkstra search over a
+        mesh at the planned altitude (raised over the terrain floor where that is higher), outward in time-dependent wind,
+        or backward toward a goal at the start time plus the straight-line time.
+  \item \textbf{Divert table} (\file{divert.rs}). Every landing site in reach, filtered by landing type, reach, reserve,
+        weather at arrival and hover capability, and then ranked by merit (minutes to get there, reserve under 30\%, wind
+        share of its limit, less credit for facilities).
+  \item \textbf{Re-planning in flight} (\file{replan.rs}). Compares what is left of a live route with a few changed versions
+        (a direct line to a later point, a point or two inserted either side of the direct line, a level higher or lower,
+        a tenth faster or slower), walks each as the route check does, and proposes the best if it beats the current route
+        by enough time, fuel or exposure. A re-plan forced by a hard limit is flown whatever the settings say when no
+        operator can answer.
+  \item \textbf{Stored routes} (\file{search/stored.rs}). The ways out from an order's $B$, planned after its route with the
+        same settings: \emph{Back} (home), and \emph{Lost link} (the best divert by merit, left out when $B$ is home). Each
+        is one search with no options, started from $B$ at the height, time and fuel the route arrives with.
+  \item \textbf{Sweeps} (\file{search/sweep.rs}). The same plan at every point of a grid over one or two numeric settings
+        (at most two axes and 25 points), keeping the routes that no other beats on every count. Points that would compile
+        to the same corridor share it. The first plan of each group runs as an order would, and the rest run in parallel.
+  \item \textbf{Fleet bids} (\setting{assign\_*}, \setting{bid\_*}, \file{node/c2-node/src/bids.rs}). For fleet
+        coordination (item 16) each candidate asset plans its route (\code{route\_only} in ``quick'' mode, or the full
+        plan in ``full'' mode) and returns a bid. The bids are scored by a weighted sum of time, fuel used, fuel left,
+        exposure, interruption of current work and, for an Engage, a bonus for an expendable asset. Lower is better.
+\end{itemize}
+
+% =====================================================================================================================
+\section{Constants}
+
+\begin{longtable}{@{}p{0.34\linewidth}p{0.22\linewidth}p{0.38\linewidth}@{}}
+\toprule
+Name & Value & Meaning\\\midrule
+\endhead
+\code{MAX\_LABELS} & 8 & labels kept per state\\
+\code{FIFO\_BANDS} & empty & bands where time counts in the state under ``auto''\\
+\code{RAMP\_PIECE\_M} & 500 m & a ramp is checked in pieces of at most this length\\
+\code{SAMPLE\_EVERY} & 8192 & expansions between progress samples\\
+budget check & every 128 expansions & \\
+\code{FIRST\_SHARE} & 0.6 & share of the time left given to the search as set\\
+\code{QUICK\_SHARE} & 0.2 & share of the budget for the quick search in wind\\
+\code{GREEDY\_INFLATION} & 3 & inflation of the greedy retry and the quick search\\
+\code{MARGIN} & 0.99 & heuristic's margin on a metre's cost\\
+\code{LEVEL\_MARGIN} & 0.999 & margin on a cruise level's own least cost\\
+heuristic shares & 11 & from empty to full\\
+\code{TAIL\_STEP} & 2 m/s & step of the tailwind ratio table\\
+\code{FINE\_M} (heuristic) & 25 m & finest climb piece summed in the heuristic\\
+\code{CELL\_M} (air) & 10 km & air grid spacing\\
+\code{BIN\_DEG} & $5^\circ$ & course bins of the tailwind bound\\
+\code{LEG\_FINE\_M} & 250 m & the finest spacing a leg's sampling assumes\\
+\code{ZONE\_VERTICAL\_BUFFER\_MAX} & 150 m & cap on the vertical keep-out buffer\\
+\code{CONVECTIVE\_TOP\_MARGIN\_M} & 1500 m & height added over a storm cell's top\\
+\code{PIREP\_RADIUS\_M} & 10 km & a pilot report's circle\\
+\code{GUST\_SOFT\_SHARE} & 0.7 & gust costed above this share of the limit\\
+\code{PRECIP\_SOFT\_MM\_H} & 0.1 mm/h & precipitation costed above this\\
+EDR thresholds & 0.15, 0.22, 0.34 & light, moderate, severe turbulence\\
+\code{TERRAIN\_CELL\_M} & 90 m & terrain raster cell\\
+\code{MAX\_CELLS} & $16\cdot10^6$ & raster cell cap\\
+terrain block & $32\times32$ cells & unit for skipping ground that is not held\\
+\code{OPEN\_FLAT\_M} & 100 m & most the terrain floor may vary across an open box\\
+\code{GRID\_M} (weather) & 3 km & hazard grid's least spacing\\
+\code{K\_FACTOR} & 4/3 & radio-horizon refraction\\
+\code{DEFAULT\_ANTENNA\_M} & 10 m & threat antenna height\\
+\code{MOVE\_M} & 500 m & a threat that may have moved more than this is not masked\\
+mask step and rays & 90 m; 360--4096 & viewshed sampling\\
+\code{MAX\_NODES} & 1.5 M & mesh cap\\
+\code{LATERAL\_M}, \code{FINE\_M} (mesh) & 2000 m, 500 m & spacing of a short route\\
+\code{LATERAL\_PER\_LENGTH} & 100 & automatic lateral spacing is about the length over this\\
+\code{FINE\_PER\_LATERAL} & 8 & automatic fine spacing is no coarser than lateral over this\\
+\code{OPEN\_SPACING\_M} & 16 km & coarsest spacing, in open areas\\
+\code{AUTO\_MIN\_WIDTH}, \code{MAX\_WIDTH} & 20 km, 500 km & corridor widths\\
+\code{STEP\_S} & 10 s & integration step of \code{perf::leg}\\
+table axes & 250 m; 5 shares; 13 headwinds; 9 cost indices & performance tables\\
+\code{short\_leg} limits & 5 km, $80^\circ$ & beyond these the exact algorithm is used\\
+$R$ & 6\,371\,008.8 m & frame sphere\\
+sweep limits & 2 axes, 25 points & \code{MAX\_AXES}, \code{MAX\_POINTS}\\
+\bottomrule
+\end{longtable}
+
+% =====================================================================================================================
+\section*{What changed since the previous version of this document}
+
+The previous version described the code at commit \code{b8e81e0} (10 November 2026). This version also covers:
+\begin{itemize}
+  \item the mesh spacing that follows the route length and the coarse open mesh (\S\ref{sec:mesh}, \S\ref{sec:open}), with the
+        retry on a finer mesh (\S\ref{sec:corridor});
+  \item the quick search, the horizon and the shortened tailwind bound (\S\ref{sec:tails}, \S\ref{sec:corridor});
+  \item the tighter per-level heuristic and the single-run heuristic for an endless vehicle (\S\ref{sec:heuristic});
+  \item parallel air sampling and heuristic set-up, and terrain blocks that are skipped where no ground is held;
+  \item the wider start-exposed rule and the ``every way on is inside\ldots'' message (\S\ref{sec:loop});
+  \item \setting{fuel\_limits} and \setting{weather\_constraints} turned back on in the working tree (not yet committed);
+  \item the binding limits, and a short description of the check, reach, divert, re-planning, stored-route, sweep and fleet-bid
+        parts of the crate (\S\ref{sec:around}).
+\end{itemize}
+
+\end{document}

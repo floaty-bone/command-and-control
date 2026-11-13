@@ -52,7 +52,7 @@ export default function SettingsGrid({ plan, table, saved, onChange, vehicle, ve
   return (
     <div className={`settings-grid${popover ? ' settings-grid--popover' : ''}`}>
       {menu && onSweep && <ContextMenu x={menu.x} y={menu.y} items={[{ label: `Sweep ${menu.s.key.replace(/_/g, ' ')}`, onSelect: () => onSweep(menu.s) }]} onClose={() => setMenu(null)} />}
-      {(['objective', 'limits', 'search', 'replan'] as const).map((g) => (
+      {(['objective', 'limits', 'search', 'replan', 'assign'] as const).map((g) => (
         <div key={g} className="settings-grid__group">
           <div className="settings-grid__group-label">{GROUP_LABEL[g]}</div>
           {table.settings

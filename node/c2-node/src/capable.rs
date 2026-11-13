@@ -241,6 +241,7 @@ pub fn candidates<'a>(
                     String::new()
                 },
                 one_way: t == TaskType::Engage && munition_for(e).is_some_and(|m| m.one_way),
+                ..Default::default()
             }
         })
         .collect();

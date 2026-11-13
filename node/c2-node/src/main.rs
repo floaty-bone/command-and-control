@@ -75,8 +75,8 @@ struct Args {
     sources: Option<std::path::PathBuf>,
 
     /// The most this node holds on board of the sources it keeps for its assets' reach, in MB (WEATHER_PLAN.md
-    /// step 3): the farthest and latest go first.
-    #[arg(long, default_value_t = 500)]
+    /// step 3): the farthest and latest go first. GLO-30's squares are ~4 MB each in mountains (TERRAIN_PLAN.md).
+    #[arg(long, default_value_t = 4000)]
     onboard_mb: u64,
 
     /// Keep a terrain store here (TERRAIN_PLAN.md): Copernicus GLO-30's tiles as published, held regions in full and

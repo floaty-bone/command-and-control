@@ -582,7 +582,8 @@ fn cruise_alt(d: &Described) -> f64 {
 #[test]
 fn with_the_wind_changing_with_height_it_cruises_at_the_band_the_arithmetic_picks() {
     let (m, t) = jet();
-    let e = resolve(0, &[&changes(&[], &[("bands", "1500,4500")])]);
+    // The search's band arithmetic: the MINCO refinement is free to fly between the bands.
+    let e = resolve(0, &[&changes(&[], &[("bands", "1500,4500"), ("refine", "off")])]);
     let shear = Shear { from_m: 3000.0, mps: 25.0 };
     let a = LatLon::new(31.0, -8.0);
     for course in [90.0, 270.0] {
@@ -667,7 +668,7 @@ fn it_arrives_when_asked_by_its_cost_index_then_by_a_hold() {
     let due = (slow + fast) / 2;
     let (t, o) = arrive(&[("arrive_at", due as f64), ("arrival_tolerance", 30.0)]);
     assert!((t - due).abs() <= 30_000, "{} s off: {}", (t - due) / 1000, o.note);
-    assert!(o.note.is_empty(), "{}", o.note);
+    assert!(!o.note.contains("late") && !o.note.contains("early"), "{}", o.note);
     assert!(o.cost_index > 0.0 && o.cost_index < 5.0);
     // Ten minutes after its slowest: a hold makes it up.
     let due = slow + 600_000;
@@ -677,7 +678,7 @@ fn it_arrives_when_asked_by_its_cost_index_then_by_a_hold() {
     assert!(o.route.unwrap().points.iter().any(|p| p.why.starts_with("Holds")));
     // Before its fastest: it says how late.
     let (_, o) = arrive(&[("arrive_at", (fast - 600_000) as f64)]);
-    assert!(o.note.ends_with("late at the top cost index"), "{}", o.note);
+    assert!(o.note.contains("late at the top cost index"), "{}", o.note);
 }
 
 
@@ -1030,4 +1031,86 @@ fn a_start_under_the_ground_inside_a_reach_still_leaves_it() {
     let d = o.route.unwrap_or_else(|| panic!("{:?}", o.why_none));
     assert!(d.cost.exposed_s > 0.0);
     assert!(o.note.starts_with("Starts inside MAN-02's reach: "), "{}", o.note);
+}
+
+/// TRACK_PLAN step 4: a jet stream too far to one side for the straight corridor to reach, on a route long enough
+/// for the track pass. With it, the plan rides the stream in a tube along the track, and costs less.
+#[test]
+fn the_track_pass_finds_a_jet_stream_the_straight_corridor_cannot_reach() {
+    let (m, t) = jet();
+    // Fuel limits as the settings say (off while path planning is developed): the node makes the model endless then,
+    // and the delta wing can't fly 1,000 km on its charge.
+    let mut m = m.clone();
+    m.endless = !crate::settings::fuel_on(&resolve(0, &[]));
+    let m = &m;
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 1_000.0 * KM);
+    // The straight corridor is 250 km wide (±125 km) and the track pass's 400 km (±200 km); the stream blows east
+    // 130–230 km north of the line, past the one and within the other.
+    let band = Band { frame: Frame::new(a, b), core_m: 180.0 * KM, half_m: 50.0 * KM, mps: 30.0 };
+    let plan_of = |track: &str, width: Option<f64>| {
+        let mut nums = vec![("cost_index", 0.17), ("budget", 60_000.0)];
+        nums.extend(width.map(|w| ("corridor_width", w)));
+        let e = resolve(0, &[&changes(&nums, &[("bands", "3000"), ("track", track), ("refine", "off")])]);
+        plan(&request(m, t, a, b, 3000.0, 0.9, &band, &e))
+    };
+    // Today's corridor, the track pass, and for reference one straight corridor wide enough to hold the whole stream.
+    let (off, on, wide) = (plan_of("off", None), plan_of("auto", None), plan_of("off", Some(500.0)));
+    assert!(off.track.is_none());
+    let track = on.track.as_ref().expect("the track pass ran");
+    assert!(track.off_m > 150.0 * KM, "the track goes into the stream: {:.0} km", track.off_m / KM);
+    let tube = &on.tries[0];
+    assert!(tube.bent_m > 150.0 * KM, "the first corridor is the tube along it");
+    let found = |p: &Plan| p.outcome().and_then(|o| o.found.clone()).expect("a route");
+    let (f_off, f_on, f_wide) = (found(&off), found(&on), found(&wide));
+    assert!(f_on.proven && f_wide.proven);
+    let north = f_on.visits.iter().map(|v| -v.sd.d).fold(f64::NEG_INFINITY, f64::max);
+    assert!(north > 140.0 * KM, "rides the stream: {:.0} km north", north / KM);
+    // Cheaper than the straight corridor's route, and as cheap as the wide corridor's.
+    assert!(f_on.cost.total < 0.99 * f_off.cost.total, "{:.3} against {:.3}", f_on.cost.total, f_off.cost.total);
+    assert!(f_on.cost.total <= 1.001 * f_wide.cost.total, "{:.3} against the wide {:.3}", f_on.cost.total, f_wide.cost.total);
+    // No bigger than the straight corridor (the tube is half its width), and far smaller than the wide one.
+    assert!(tube.nodes <= off.tries[0].nodes, "{} points against {}", tube.nodes, off.tries[0].nodes);
+    assert!(tube.nodes < wide.tries[0].nodes / 2, "{} points against the wide {}", tube.nodes, wide.tries[0].nodes);
+}
+
+/// TRACK_PLAN step 4: a long route with the stream on the line. The track pass runs and stays near the line, so no
+/// tube is taken and the plan is today's, route for route.
+#[test]
+fn with_the_stream_on_the_line_the_plan_is_the_straight_one() {
+    let (m, t) = jet();
+    let mut m = m.clone();
+    m.endless = !crate::settings::fuel_on(&resolve(0, &[]));
+    let m = &m;
+    let a = LatLon::new(31.0, -8.0);
+    let b = destination(a, 90.0, 1_000.0 * KM);
+    let band = Band { frame: Frame::new(a, b), core_m: 0.0, half_m: 60.0 * KM, mps: 20.0 };
+    let plan_of = |track: &str| {
+        let e = resolve(0, &[&changes(&[("cost_index", 0.17), ("budget", 60_000.0)], &[("bands", "3000"), ("track", track), ("refine", "off")])]);
+        plan(&request(m, t, a, b, 3000.0, 0.9, &band, &e))
+    };
+    let (off, on) = (plan_of("off"), plan_of("auto"));
+    let track = on.track.as_ref().expect("the track pass ran");
+    assert!(track.skipped.is_none() && track.spine.is_some(), "it found a track");
+    assert!(on.tries.iter().all(|t| t.bent_m == 0.0), "no tube: the track stays {:.0} km off", track.off_m / KM);
+    let route = |p: &Plan| p.outcome().and_then(|o| o.found.clone()).expect("a route");
+    let (f_off, f_on) = (route(&off), route(&on));
+    assert_eq!(f_on.cost.total, f_off.cost.total);
+    assert_eq!(f_on.visits.iter().map(|v| v.sd).collect::<Vec<_>>(), f_off.visits.iter().map(|v| v.sd).collect::<Vec<_>>());
+}
+
+#[test]
+fn in_calm_air_or_on_a_short_route_the_plan_is_the_straight_one() {
+    let (m, t) = jet();
+    let a = LatLon::new(31.0, -8.0);
+    let e = resolve(0, &[&changes(&[("budget", 60_000.0)], &[("bands", "3000"), ("refine", "off")])]);
+    // Calm and long: the track pass looks at the air and stops.
+    let b = destination(a, 90.0, 1_000.0 * KM);
+    let p = plan(&request(m, t, a, b, 3000.0, 0.9, &Calm, &e));
+    assert_eq!(p.track.as_ref().and_then(|t| t.skipped.clone()).as_deref(), Some("calm"));
+    assert!(p.tries.iter().all(|t| t.bent_m == 0.0));
+    // Short: it doesn't run.
+    let b = destination(a, 90.0, 300.0 * KM);
+    let band = Band { frame: Frame::new(a, b), core_m: 60.0 * KM, half_m: 30.0 * KM, mps: 20.0 };
+    assert!(plan(&request(m, t, a, b, 3000.0, 0.9, &band, &e)).track.is_none());
 }

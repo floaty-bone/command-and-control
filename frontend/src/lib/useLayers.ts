@@ -1,3 +1,4 @@
+import { track } from './busy'
 import { useEffect, useMemo, useState } from 'react'
 import { fromBinary } from '@bufbuild/protobuf'
 import { FeatureSetSchema } from '../gen/c2/v1alpha/source_pb'
@@ -23,7 +24,7 @@ function loadPart(id: string): Promise<LayerItem[]> {
   if (held) return Promise.resolve(held)
   let p = fetching.get(id)
   if (!p) {
-    p = fetch(objectUrl(id))
+    p = track(fetch(objectUrl(id)), 'layer')
       .then((r) => {
         if (!r.ok) throw new Error(`${r.status}`)
         return r.arrayBuffer()

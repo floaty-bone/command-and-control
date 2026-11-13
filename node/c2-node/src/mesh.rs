@@ -636,6 +636,15 @@ impl Mesh {
         }
     }
 
+    /// Asks `home` a question only it can answer (a bid for its asset, FLEET_PLAN step 1), as `owner`.
+    pub async fn query(&self, home: &str, owner: &str, q: crate::pb::Query) -> Result<crate::pb::QueryReply, String> {
+        match self.ask(home, owner, Request::Query(q)).await? {
+            server_message::Body::QueryReply(r) => Ok(r),
+            server_message::Body::Rejected(r) => Err(r.reason),
+            _ => Err("garbled answer".into()),
+        }
+    }
+
     /// Asks a gateway this node can reach where an entity has been, as `owner`. A gateway it
     /// links to directly is asked first.
     pub async fn query_history(
@@ -761,6 +770,20 @@ impl Mesh {
                     Err(reason) => server_message::Body::Rejected(Rejected {
                         request_id: String::new(),
                         reason,
+                    }),
+                };
+                return ServerMessage { body: Some(body) };
+            }
+            // A bid for one of this node's assets (FLEET_PLAN step 1): a read, answered with the bid.
+            Ok((_, Request::Query(q))) => {
+                let body = match q.body {
+                    Some(crate::pb::query::Body::PriceOrder(_)) => match self.node.query(q).await {
+                        Ok(reply) => server_message::Body::QueryReply(reply),
+                        Err(reason) => server_message::Body::Rejected(Rejected { request_id: String::new(), reason }),
+                    },
+                    _ => server_message::Body::Rejected(Rejected {
+                        request_id: String::new(),
+                        reason: "Only a bid is asked of a peer".into(),
                     }),
                 };
                 return ServerMessage { body: Some(body) };

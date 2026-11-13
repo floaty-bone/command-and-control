@@ -60,6 +60,22 @@ export function SourceDetail({
             <span className="prop-meta">{`${Math.round(s.terrain.spacingDeg * 3600)}″ · ${Math.round(s.terrain.spacingDeg * 111_000)} m`}</span>
           </Prop>
           <Prop label="Size">{sizeText(s.terrain.bytes)}</Prop>
+          {s.terrain.store?.regions.map((r) => (
+            <Prop key={r.name} label="Held" wrap>
+              <span className="prop-text">{r.name}</span>
+              <span className="prop-meta">{`${r.held.toLocaleString()} / ${r.wanted.toLocaleString()} tiles · ${sizeText(r.bytes)}`}</span>
+            </Prop>
+          ))}
+          {s.terrain.store && (
+            <Prop label="Elsewhere">
+              {`${s.terrain.store.otherTiles.toLocaleString()} tiles`}
+              <span className="prop-meta">
+                {s.terrain.store.otherTiles > 0
+                  ? `${sizeText(s.terrain.store.otherBytes)} of ${sizeText(s.terrain.store.capBytes)}`
+                  : `up to ${sizeText(s.terrain.store.capBytes)}`}
+              </span>
+            </Prop>
+          )}
         </Section>
       )}
       <OnBoardSection source={s} held={held} onOnboard={onOnboard} />

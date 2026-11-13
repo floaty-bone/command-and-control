@@ -1,16 +1,24 @@
-# The ground's height, from the map's own terrain: Mapzen's Terrarium tiles on AWS Open Data (SRTM, GMTED, ETOPO1
-# and national surveys), fetched at zoom 11 and resampled into 0.25° squares at 3 arc seconds, about 90 m (the
-# spacing of SRTM3 and Copernicus GLO-90). Made once for every asset's reach and held on board, for terrain
-# clearance, height above ground and line of sight (WEATHER_PLAN.md step 3). Sea reads 0.
-# https://registry.opendata.aws/terrain-tiles/
+# The ground's height: Copernicus DEM GLO-30, a surface model (treetops and roofs included) at 1″ (~30 m), from AWS
+# Open Data, kept as published by a terrain store node (--terrain-store, TERRAIN_PLAN.md) and made into 0.25° squares
+# of its own posts for every asset's reach: heights converted from EGM2008 to our EGM96 and otherwise unchanged, with
+# GLO-30's height error map and its editing, filling and water body masks beside them. Held on board for terrain
+# clearance, height above ground and line of sight. Only a node with a store makes them; others take them from it.
+# https://registry.opendata.aws/copernicus-dem/
 id = "terrain"
 name = "Terrain heights"
 group = "Terrain"
 shape = "grid"
-format = "terrarium"
-url = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-zoom = 11
-spacing_arcsec = 3.0
-licence = "Open data (Mapzen terrain tiles; SRTM, GMTED2010, ETOPO1: public domain)"
-attribution = "Terrain © Mapzen, AWS Open Data"
+format = "glo30"
+url = "https://copernicus-dem-30m.s3.amazonaws.com/"
+spacing_arcsec = 1.0
+max_tiles = 20000
+# The licence's notice for adapted data (Article 6b; heights moved to EGM96) and its liability sentence (6c).
+licence = "Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30."
+attribution = "Terrain: Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA"
 onboard = ["asset", "operator"]
+# The map's ground at zoom 0-8 outside the held region (TERRAIN_PLAN.md step 5): Mapzen's Terrarium tiles, fetched by
+# the store while the internet is up and kept for good, so no browser reaches outside for terrain.
+backdrop = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+# Held in full by the store (step 3): Morocco north of 27.67°N in whole degrees, 84 land tiles, about 7 GB (the user,
+# 2026-11-13, to cut the download; Morocco and Algeria, 19–37°N 17.5°W–12°E, was 462 tiles, about 41 GB).
+held = [{ name = "Morocco", south = 27.0, north = 36.0, west = -14.0, east = -1.0 }]

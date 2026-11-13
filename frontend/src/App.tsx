@@ -26,6 +26,7 @@ import { keepLayout, layout } from './lib/layout'
 import OrderDetail from './components/OrderDetail'
 import { useWhoCan } from './lib/useWhoCan'
 import { usePerformance } from './lib/usePerformance'
+import { clearPicked, usePicked } from './lib/pickStore'
 import { maskFor, plannedAltM, useViewshed } from './lib/useViewshed'
 import { useReach } from './lib/useReach'
 import { useAgent } from './lib/useAgent'
@@ -83,7 +84,7 @@ const NO_SAMPLES: readonly Sample[] = []
 
 export default function App() {
   // The picture is the node's; everything the operator does is a request to it.
-  const { time, assets, tasks: nodeTasks, tracks: sensed, signals, points, zones, teams, rules, presets, alerts, nodeOffline, peers, link, client, sources, features, held, checks } = useNodePicture()
+  const { time, assets, tasks: nodeTasks, tracks: sensed, signals, points, zones, teams, rules, presets, alerts, nodeOffline, ready, peers, link, client, sources, features, held, checks } = useNodePicture()
   // Every airfield's latest report, for the weather probe's nearest METAR (WEATHER_PLAN.md step 4).
   const stations = useMemo(() => features.filter((f) => f.layer === 'src-metar/metar'), [features])
   // Outside layers (DATA_SOURCES_PLAN.md): none drawn until the operator ticks one.
@@ -870,6 +871,27 @@ export default function App() {
           },
         })
       }
+      // A track placed by hand goes for every operator; a mark or signal it was made from is free again.
+      const track = tracks.find((t) => t.id === id && t.source === 'Operator')
+      if (track) {
+        const remove = () => {
+          for (const p of points.filter((x) => x.trackId === id)) {
+            act({ case: 'overrideEntity', value: { entityId: p.id, fieldPath: POINT_TRACK_PATH, value: create(EntitySchema, { pointOfInterest: { trackId: '' } }) } })
+            act({ case: 'overrideEntity', value: { entityId: p.id, fieldPath: POINT_STATE_PATH, value: create(EntitySchema, { pointOfInterest: { state: PointState.OPEN } }) } })
+          }
+          for (const s of signals.filter((x) => x.trackId === id)) {
+            act({ case: 'overrideEntity', value: { entityId: s.id, fieldPath: SIGNAL_TRACK_PATH, value: create(EntitySchema, { signal: { trackId: '' } }) } })
+          }
+          act({ case: 'deleteEntity', value: { entityId: id } })
+          if (selectedId === id) setSelectedId(null)
+        }
+        const text = (
+          <>
+            Delete <strong>{track.name}</strong>? Every operator loses it.
+          </>
+        )
+        return setConfirm({ ...(at ?? where()), text, verb: 'Delete', onConfirm: remove })
+      }
       const zone = zones.find((z) => z.id === id)
       if (zone) {
         const n = rules.filter((r) => r.zoneId === id).length
@@ -881,7 +903,46 @@ export default function App() {
         setConfirm({ ...(at ?? where()), text, verb: 'Delete', onConfirm: () => removeZone(id) })
       }
     },
-    [teams, zones, presets, assets, rules, ordersOfTeams, act, selectedId, setSelectedId, removeZone],
+    [teams, zones, presets, tracks, points, signals, assets, rules, ordersOfTeams, act, selectedId, setSelectedId, removeZone],
+  )
+  // Several rows picked in the left list (Ctrl- or Shift-click) go at once, after one question that says what goes.
+  const picked = usePicked()
+  const askRemoveMany = useCallback(
+    (keys: string[]) => {
+      const gone = {
+        teams: teams.filter((t) => keys.includes(t.id)),
+        zones: zones.filter((z) => keys.includes(z.id)),
+        presets: presets.filter((p) => keys.includes(p.id)),
+      }
+      const n = gone.teams.length + gone.zones.length + gone.presets.length
+      if (n === 0) return
+      if (n === 1) return askRemove((gone.teams[0] ?? gone.zones[0] ?? gone.presets[0]).id)
+      const parts = [
+        gone.zones.length && `${gone.zones.length} ${gone.zones.length === 1 ? 'zone' : 'zones'}`,
+        gone.teams.length && `${gone.teams.length} ${gone.teams.length === 1 ? 'team' : 'teams'}`,
+        gone.presets.length && `${gone.presets.length} ${gone.presets.length === 1 ? 'preset' : 'presets'}`,
+      ].filter(Boolean)
+      const row = document.querySelector('.overlay--left .table__row--selected')?.getBoundingClientRect()
+      const at = row?.width ? { x: row.left + 24, y: row.bottom + 2 } : { x: window.innerWidth / 2 - 110, y: window.innerHeight / 3 }
+      const zoneRules = rules.filter((r) => gone.zones.some((z) => z.id === r.zoneId)).length
+      setConfirm({
+        ...at,
+        text: (
+          <>
+            Delete <strong>{parts.join(', ')}</strong>?{zoneRules > 0 && ` ${zoneRules === 1 ? 'A rule goes' : `${zoneRules} rules go`} with the zones.`}
+            {gone.teams.length > 0 && ' Teams disband: their assets go back to the list.'}
+          </>
+        ),
+        verb: 'Delete',
+        onConfirm: () => {
+          for (const z of gone.zones) removeZone(z.id)
+          for (const x of [...gone.teams, ...gone.presets]) act({ case: 'deleteEntity', value: { entityId: x.id } })
+          if (selectedId && keys.includes(selectedId)) setSelectedId(null)
+          clearPicked()
+        },
+      })
+    },
+    [teams, zones, presets, rules, askRemove, removeZone, act, selectedId, setSelectedId],
   )
   // Renaming a team or a zone happens where its name is read: in its row, when the left list shows it,
   // or else in the right panel's header.
@@ -927,17 +988,23 @@ export default function App() {
       if (e.key !== 'Delete' && e.key !== 'Backspace' && e.key !== 'F2') return
       const t = e.target
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable)) return
-      if (drawing || confirm || menu || !selectedId) return
+      if (drawing || confirm || menu) return
+      if (picked.size > 1 && e.key !== 'F2') {
+        e.preventDefault()
+        return askRemoveMany([...picked])
+      }
+      if (!selectedId) return
       const preset = presets.some((x) => x.id === selectedId)
-      if (!teams.some((x) => x.id === selectedId) && !zones.some((x) => x.id === selectedId) && !preset) return
-      if (preset && e.key === 'F2') return
+      const placed = tracks.some((x) => x.id === selectedId && x.source === 'Operator')
+      if (!teams.some((x) => x.id === selectedId) && !zones.some((x) => x.id === selectedId) && !preset && !placed) return
+      if ((preset || placed) && e.key === 'F2') return
       e.preventDefault()
       if (e.key === 'F2') renameRef.current(selectedId)
       else askRemove(selectedId)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drawing, confirm, menu, selectedId, teams, zones, presets, askRemove])
+  }, [drawing, confirm, menu, selectedId, teams, zones, presets, tracks, askRemove, picked, askRemoveMany])
 
   // Right-click menus. Each names the same calls the panels use, aimed at an id rather than at
   // whatever happens to be selected. A zone's or a team's rename opens its panel with the name to type.
@@ -1156,13 +1223,6 @@ export default function App() {
   const selectedTeam = teams.find((t) => t.id === selectedId) ?? null
   // An order selected in the Tasks table opens in the inspector; one the node has since dropped says so.
   const selectedTask = tasks.find((t) => t.id === selectedId) ?? null
-  // A route proposal (step 6.1), drawn while its order or its asset is selected.
-  const proposed = (selectedTask ?? tasks.find((t) => t.assetId === selectedId && t.proposal))?.proposal
-  const shownProposal = useMemo(
-    () => (proposed ? { points: proposed.route.points, saving: proposed.saving } : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [proposed?.id],
-  )
   const selectedTeamOrder = ordersOfTeams.find((o) => o.id === selectedId) ?? null
   const ordersSeen = useRef(new Set<string>())
   for (const t of tasks) ordersSeen.current.add(t.id)
@@ -1215,6 +1275,7 @@ export default function App() {
         alertLevel={attentionLevel}
         linksDown={linksDown(assets)}
         nodeOffline={nodeOffline}
+        connecting={!ready}
         peers={peers}
         link={link}
         onSetLink={(impairment, node) => act({ case: 'setLinkImpairment', value: { impairment, node } })}
@@ -1244,7 +1305,6 @@ export default function App() {
             trail={mapTrail}
             previews={previews}
             storedRoute={shownStored}
-            proposal={shownProposal}
             onSelect={select}
             onContextMenu={openMapMenu}
             onHover={onHover}
@@ -1333,6 +1393,7 @@ export default function App() {
             time={time}
             selectedId={selectedId}
             onSelect={select}
+            onDeleteMany={askRemoveMany}
             onNewTeam={() => newTeam(selected?.id ?? null)}
             onSetTeam={setTeam}
             renaming={renaming}
@@ -1549,6 +1610,7 @@ export default function App() {
               onAcceptSuggestion={() => acceptSuggestion(selectedTrack.id)}
               onOrder={orderOnSelectedTrack}
               capable={capableOnTrack}
+              onDelete={selectedTrack.source === 'Operator' ? (x, y) => askRemove(selectedTrack.id, { x, y }) : null}
             />
           ) : (
             <DetailPanel

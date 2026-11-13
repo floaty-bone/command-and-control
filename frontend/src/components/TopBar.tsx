@@ -17,6 +17,8 @@ interface Props {
   linksDown: number
   /** The link to the node is down: what is shown is the last picture received. */
   nodeOffline: boolean
+  /** No snapshot yet: the node is being reached, or its picture is on its way. */
+  connecting?: boolean
   /** Other nodes in the mesh. */
   peers: Peer[]
   link: Link
@@ -28,7 +30,7 @@ interface Props {
   exercise: boolean
 }
 
-export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, peers, link, onSetLink, onOpenAlerts, simulated, exercise }: Props) {
+export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, connecting, peers, link, onSetLink, onOpenAlerts, simulated, exercise }: Props) {
   const [linkOpen, setLinkOpen] = useState(false)
   // A revoked node is out on purpose, not unreachable.
   const unreachable = peers.filter((p) => !p.up && !p.revoked)
@@ -101,6 +103,11 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
           <span className="topbar__cell">
             <span className="topbar__led topbar__led--pending" />
             Node offline
+          </span>
+        ) : connecting ? (
+          <span className="topbar__cell">
+            <span className="topbar__led topbar__led--pending topbar__led--busy" />
+            Connecting…
           </span>
         ) : linksDown > 0 ? (
           <span className="topbar__cell">

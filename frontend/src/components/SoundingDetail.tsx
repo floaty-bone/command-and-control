@@ -211,7 +211,7 @@ export default function SoundingDetail({
         {failed ? (
           <p className="sounding__note">{failed}</p>
         ) : !column ? (
-          <p className="sounding__note">Reading…</p>
+          <p className="sounding__note busy">Reading…</p>
         ) : why ? (
           <p className="sounding__note">{why}</p>
         ) : (

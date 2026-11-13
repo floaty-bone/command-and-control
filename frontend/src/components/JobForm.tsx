@@ -120,7 +120,7 @@ export default function JobForm({ assetId, agent, zones, onGive, onClose }: Prop
           Cancel
         </button>
         <button className="btn prop-button prop-button--primary" disabled={!text.trim() || !!problem || giving} onClick={give}>
-          Give
+          {giving ? <span className="busy">Giving…</span> : 'Give'}
         </button>
       </div>
     </div>

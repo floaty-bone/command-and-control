@@ -108,10 +108,19 @@ fn ahead_of(route: &[Waypoint], here: Ll, alt: f64) -> Vec<Waypoint> {
     };
     let next = (1..route.len()).fold(1, |best, k| if off(k) <= off(best) + 1.0 { k } else { best });
     let mut out = vec![Waypoint { at: here, alt_m: alt, airspeed_mps: route[next].airspeed_mps }];
-    // Where it is the leg's own start (a climb on the spot, as the planner flies one at A), that point is kept: the
-    // climb is flown there, not stretched over the leg after.
-    if next >= 2 && distance_m(here, route[next - 1].at) < ON_THE_SPOT_M {
-        out.push(route[next - 1]);
+    // The route's height alongside it.
+    let (a, b) = (route[next - 1], route[next]);
+    let f = Frame::new(a.at, b.at);
+    let along = if f.length > 1.0 { (f.to_sd(here).s / f.length).clamp(0.0, 1.0) } else { 1.0 };
+    let route_alt = a.alt_m + (b.alt_m - a.alt_m) * along;
+    if alt < route_alt - 1.0 {
+        // Under the route: it climbs back to it where it is, on the spot, as the planner plans a climb from under the
+        // floor at A. Stretched over the legs ahead instead, the climb would cut under the floor the route clears.
+        out.push(Waypoint { at: here, alt_m: route_alt, airspeed_mps: b.airspeed_mps });
+    } else if next >= 2 && distance_m(here, a.at) < ON_THE_SPOT_M {
+        // Where it is the leg's own start (a change on the spot, as the planner flies one at A), that point is kept:
+        // the change is flown there, not stretched over the leg after.
+        out.push(a);
     }
     out.extend_from_slice(&route[next..]);
     out
@@ -246,9 +255,10 @@ async fn walk_order(node: &Node, a: &Ask, o: &Order, now: i64) -> Result<Walked,
         let first = o.route[0].at;
         let last = o.route.last().expect("two points").at;
         let frame = Frame::new(first, last);
-        // Wide enough for every point, and the clearance's radius either side.
-        let off = o.route.iter().map(|w| frame.to_sd(w.at).d.abs()).fold(0.0, f64::max);
-        let width = 2.0 * (off + params.terrain_radius) + 4_000.0;
+        // Every point, and the clearance's radius either side: the straight corridor, or along a route far off the
+        // line (the track pass's, `search::track`) a tube round it.
+        let along: Vec<_> = o.route.iter().map(|w| frame.to_sd(w.at)).collect();
+        let tube = c2_route::tube::Tube::holding(&along, frame.length, params.terrain_radius + 2_000.0);
         let lims = limits(&a, &o.settings, &params);
         let inputs = Inputs {
             zones: &zones,
@@ -258,7 +268,7 @@ async fn walk_order(node: &Node, a: &Ask, o: &Order, now: i64) -> Result<Walked,
             weather: None,
             masking: Some(Masking { masks: masks(), ground: &ground, generation }),
         };
-        let c = Constraints::compile(frame, width, params, window, inputs);
+        let c = Constraints::compile_tube(frame, tube, params, window, inputs);
         let held = models;
         // With the weather's constraints off, the forecasts only time the walk through their wind.
         let forecasts: Vec<Forecast> = held
@@ -492,6 +502,20 @@ mod tests {
         let a = ahead_of(&route, Ll::new(31.0, -8.0), 1000.0);
         assert_eq!(a.iter().map(|w| w.alt_m).collect::<Vec<_>>(), [1000.0, 3750.0, 3750.0]);
         assert_eq!(a[1].at, up.at);
+    }
+
+    #[test]
+    fn under_the_route_it_climbs_where_it_is_not_over_the_legs_ahead() {
+        // Planned from under the floor (a climb on the spot at A); the asset has since flown on 300 m, still climbing.
+        let up = Waypoint { alt_m: 1250.0, ..wp(31.0, -8.0) };
+        let route = [wp(31.0, -8.0), up, Waypoint { alt_m: 1250.0, ..wp(31.25, -8.0) }];
+        let here = Ll::new(31.0027, -8.0);
+        let a = ahead_of(&route, here, 1100.0);
+        assert_eq!(a.iter().map(|w| w.alt_m).collect::<Vec<_>>(), [1100.0, 1250.0, 1250.0]);
+        assert_eq!((a[0].at, a[1].at), (here, here));
+        // Over the route, it is left to come down along the way.
+        let b = ahead_of(&route, here, 1400.0);
+        assert_eq!(b.iter().map(|w| w.alt_m).collect::<Vec<_>>(), [1400.0, 1250.0]);
     }
 
     #[test]

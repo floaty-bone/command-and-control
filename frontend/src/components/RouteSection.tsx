@@ -313,7 +313,7 @@ export default function RouteSection({ route, unit, zones, threats, client, time
           </details>
         )}
         {axes.length > 0 && <SweepAxes axes={axes} table={table} running={running} onChange={setAxes} onRun={run} onClear={clearSweep} />}
-        {running && <div className="route__note">Sweeping {axes.reduce((n, a) => n * a.steps, 1)} points…</div>}
+        {running && <div className="route__note busy">Sweeping {axes.reduce((n, a) => n * a.steps, 1)} points…</div>}
         {sweepError && <div className="route__note route__note--warn">{sweepError}</div>}
         {sweep && !running && (
           <SweepView

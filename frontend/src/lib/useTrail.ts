@@ -29,15 +29,22 @@ export function useTrail(client: NodeClient | null, id: string | null, here: { l
     if (!client || !id) return
     let current = true
     let retry: ReturnType<typeof setTimeout> | undefined
+    // A trail once shown stays shown: a refresh that fails or comes back empty (its gateway out of reach for a
+    // moment) keeps it rather than wiping it until the next minute's answer.
+    let shown = false
     const ask = () =>
       client.history(id, Date.now() - TRAIL_MS).then(
-        (points) => current && setAnswer({ id, trail: { points, available: true } }),
+        (points) => {
+          if (!current || (shown && points.length < 2)) return
+          shown = points.length >= 2
+          setAnswer({ id, trail: { points, available: true } })
+        },
         (e: unknown) => {
           if (!current) return
-          // Only the node saying so means there is no history. A dropped connection keeps what
-          // is shown and asks again shortly.
-          if (e instanceof Error && e.message === 'History unavailable') setAnswer({ id, trail: { points: [], available: false } })
-          else retry = setTimeout(ask, RETRY_MS)
+          // Only the node saying so, before anything was shown, means there is no history. A dropped connection
+          // keeps what is shown and asks again shortly.
+          if (!shown && e instanceof Error && e.message === 'History unavailable') setAnswer({ id, trail: { points: [], available: false } })
+          else if (!shown) retry = setTimeout(ask, RETRY_MS)
         },
       )
     ask()

@@ -7,6 +7,7 @@ Start with [PROGRESS.md](./PROGRESS.md): what's built and what's next.
 | [PROGRESS.md](./PROGRESS.md) | The running log. Updated with every step. |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | The target system: nodes, the mesh, the data model, and where we diverge from Lattice. |
 | [FUTURE.md](./FUTURE.md) | Things to do one day, so they aren't forgotten. |
+| [ISSUES.md](./ISSUES.md) | Known problems left for later; deleted when fixed. |
 
 ## Plans
 
@@ -32,7 +33,7 @@ One per roadmap item, with step-by-step detail. Status lives in [PROGRESS.md](./
 
 ## Reference
 
-Source material on Anduril's Lattice, which this app is measured against.
+Source material and technical references: Lattice (which this app is measured against), surveys, and formats.
 
 | | |
 | --- | --- |
@@ -40,3 +41,7 @@ Source material on Anduril's Lattice, which this app is measured against.
 | [LATTICE_ARCHITECTURE.md](./reference/LATTICE_ARCHITECTURE.md) | Lattice's tech stack and data flows. |
 | [LATTICE_TECH_STACK.md](./reference/LATTICE_TECH_STACK.md) | Lattice's technology stack compared with its peers. |
 | [TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md) | Elevation datasets ranked for low-level flight at 200 m/s, and what none of them solve. |
+| [WEATHER_ONBOARD.md](./reference/WEATHER_ONBOARD.md) | What a node holds of weather and terrain for a planner: sources, file format, how to read it. |
+| [ROUTE_PLANNING_SURVEY.md](./reference/ROUTE_PLANNING_SURVEY.md) | Route-planning literature survey; [route-planning/](./reference/route-planning/README.md) holds the notes and the paper. |
+| [FLEET_SURVEY.md](./reference/FLEET_SURVEY.md) | Fleet coordination survey. |
+| [MCU_CONTRACT.md](./reference/MCU_CONTRACT.md) | The contract with the vehicle microcontroller. |

@@ -4,11 +4,13 @@ Elevation datasets ranked for low-level flight at about 200 m/s. Researched 2026
 
 ## Where we stand
 
-The app and nodes use Mapzen's Terrarium tiles (AWS Open Data: SRTM, GMTED, ETOPO1; `terrain.toml`, see
-[WEATHER.md](../WEATHER.md)), with heights referred to the EGM96 geoid (`c2_route::geoid`). That puts us at
-rank 10 below: fine for the demo and route-level planning, not for real low-level flight. The free upgrade is
-Copernicus GLO-30 (rank 5): the whole world is 26,450 height tiles, 589 GB (1,384 GB with its masks and previews),
-measured from the public `copernicus-dem-30m` AWS bucket on 2026-11-12.
+Since 2026-11-13 (TERRAIN_PLAN.md, roadmap item 17) the nodes and the map use **Copernicus GLO-30** (rank 5 below,
+the best free one), kept as published by a terrain store node and converted only from EGM2008 to our EGM96 geoid
+(`c2_route::geoid`): every 1″ post unrounded, its height error map and masks kept beside the heights. The map draws
+the same squares the planner reads, and the zoomed-out map is GLO-30 too over the held region; Mapzen's Terrarium
+tiles (SRTM-era, rank 10) are left only as the store's backdrop outside it. The whole world is 26,450 height tiles,
+589 GB (1,384 GB with its masks and previews), measured from the public `copernicus-dem-30m` AWS bucket on
+2026-11-12; Morocco north of 27°N, held in full, is 84 land tiles, 7 GB with their layers.
 
 ## What changes at low level and high speed
 

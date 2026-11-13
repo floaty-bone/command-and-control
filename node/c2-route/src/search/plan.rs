@@ -20,6 +20,7 @@ use crate::perf::tables::{self, Tables};
 use crate::perf::{Model, State};
 use crate::reach::Winds;
 use crate::settings::{Effective, Value};
+use crate::tube::Tube;
 
 /// Everything a plan is made from.
 pub struct Request<'a> {
@@ -41,6 +42,9 @@ pub struct Request<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Try {
     pub width_m: f64,
+    /// How far its corridor's spine strays from the line A–B, metres: 0 for the straight corridor, more for a tube
+    /// along the track pass's route (`track`).
+    pub bent_m: f64,
     /// The mesh's spacing in the open and near outlines, metres (`lateral_spacing`, `fine_spacing`).
     pub lateral_m: f64,
     pub fine_m: f64,
@@ -62,6 +66,8 @@ pub struct Plan {
     pub tries: Vec<Try>,
     /// The mesh error, where one was refused (too many points).
     pub refused: Option<String>,
+    /// The track pass, where it ran (`track`).
+    pub track: Option<super::track::Track>,
 }
 
 impl Plan {
@@ -168,29 +174,38 @@ impl Corridor {
     /// Builds one, `width` metres wide: with the time each part took (compile, mesh, air), or the mesh's refusal.
     pub fn build(r: &Request, width: f64) -> Result<(Corridor, [f64; 3]), String> {
         let frame = Frame::new(r.a, r.b);
-        Corridor::build_with(r, width, &Spec::from_settings(r.settings, width, frame.length))
+        Corridor::build_with(r, &Tube::straight(frame.length, width), &Spec::from_settings(r.settings, width, frame.length))
     }
 
-    /// `build`, its mesh to `spec`.
-    fn build_with(r: &Request, width: f64, spec: &Spec) -> Result<(Corridor, [f64; 3]), String> {
+    /// One from parts already built (the track pass's, `track`).
+    pub(super) fn from_parts(width_m: f64, c: Constraints, mesh: Mesh, air: AirGrid) -> Corridor {
+        Corridor { width_m, c, mesh, air, always: Default::default(), known: None, flow: 0.0 }
+    }
+
+    /// `build`, round `tube` (straight, or bent along the track pass's route), its mesh to `spec`.
+    fn build_with(r: &Request, tube: &Tube, spec: &Spec) -> Result<(Corridor, [f64; 3]), String> {
         let frame = Frame::new(r.a, r.b);
         let params = Params::from_settings(r.settings, &vehicle(r.model));
         let win = window(r.settings, r.model, r.depart_ms);
+        let width = 2.0 * tube.half;
         let t = Instant::now();
-        let c = Constraints::compile(frame.clone(), width, params, win, r.inputs);
+        let c = Constraints::compile_tube(frame.clone(), tube.clone(), params, win, r.inputs);
         let compile_ms = ms(t);
         let t = Instant::now();
-        let mesh = Mesh::build_open(frame.clone(), spec, &c.outlines(), Some(&c))?;
+        let spec = Spec { width, tube: (!tube.is_straight()).then(|| tube.clone()), ..spec.clone() };
+        let mesh = Mesh::build_open(frame.clone(), &spec, &c.outlines(), Some(&c))?;
         let mesh_ms = ms(t);
         let t = Instant::now();
-        let air = AirGrid::build(&frame, c.area, r.winds, c.params.ceiling, c.params.band_step, win);
+        let air = AirGrid::build_in(&frame, c.area, &c.tube, r.winds, c.params.ceiling, c.params.band_step, win, super::air::CELL_M);
         Ok((Corridor { width_m: width, c, mesh, air, always: Default::default(), known: None, flow: 0.0 }, [compile_ms, mesh_ms, ms(t)]))
     }
 
     /// Its mesh rebuilt to `spec` (ms).
     fn remesh(&mut self, spec: &Spec) -> Result<f64, String> {
         let t = Instant::now();
-        self.mesh = Mesh::build_open(self.mesh.frame.clone(), spec, &self.c.outlines(), Some(&self.c))?;
+        let tube = &self.c.tube;
+        let spec = Spec { width: 2.0 * tube.half, tube: (!tube.is_straight()).then(|| tube.clone()), ..spec.clone() };
+        self.mesh = Mesh::build_open(self.mesh.frame.clone(), &spec, &self.c.outlines(), Some(&self.c))?;
         self.always = Default::default();
         Ok(ms(t))
     }
@@ -271,7 +286,7 @@ pub fn plan_with(r: &Request, settings: &Settings) -> (Plan, Option<Corridor>) {
         Some(w) => vec![w],
         None => mesh::auto_widths(frame.length),
     };
-    let mut out = Plan { tries: Vec::new(), refused: None };
+    let mut out = Plan { tries: Vec::new(), refused: None, track: None };
     if let Some(why) = ends_refused(r) {
         out.refused = Some(why);
         return (out, None);
@@ -279,12 +294,25 @@ pub fn plan_with(r: &Request, settings: &Settings) -> (Plan, Option<Corridor>) {
     let mut last = None;
     // The least the vehicle burns a second, for the horizon: worked out once, the first time wind needs it.
     let flow = std::cell::LazyCell::new(|| tables::least_per_s(r.model, &r.tables.alts));
-    'widths: for width in widths {
+    // The corridors to try in turn: the straight ones, and first, where the track pass (`track`) found a route
+    // straying far from the line, a tube along it.
+    let mut corridors: Vec<Tube> = widths.iter().map(|&w| Tube::straight(frame.length, w)).collect();
+    if super::track::wanted(r.settings, frame.length) {
+        let t = super::track::run(r, settings, budget * super::track::TRACK_SHARE);
+        let reach = Spec::from_settings(r.settings, 0.0, frame.length);
+        if let Some(tube) = super::track::tube_for(&t, r.settings, frame.length, reach.open.max(reach.lateral)) {
+            corridors.insert(0, tube);
+        }
+        out.track = Some(t);
+    }
+    'widths: for tube in corridors {
+        let width = 2.0 * tube.half;
+        let bent = !tube.is_straight();
         // The spacing for the distance (auto), and where that is coarser than a short route's and finds no route
         // (a gap narrower than its points round an outline), the same corridor again at a short route's.
         let set = Spec::from_settings(r.settings, width, frame.length);
         let short = Spec::from_settings(r.settings, width, 0.0);
-        let (mut k, [mut compile_ms, mut mesh_ms, mut air_ms]) = match Corridor::build_with(r, width, &set) {
+        let (mut k, [mut compile_ms, mut mesh_ms, mut air_ms]) = match Corridor::build_with(r, &tube, &set) {
             Ok(k) => k,
             Err(e) => {
                 out.refused = Some(e);
@@ -311,6 +339,7 @@ pub fn plan_with(r: &Request, settings: &Settings) -> (Plan, Option<Corridor>) {
             };
             out.tries.push(Try {
                 width_m: width,
+                bent_m: if bent { tube.off_line() } else { 0.0 },
                 lateral_m: spec.lateral,
                 fine_m: spec.fine,
                 nodes: k.mesh.len(),
@@ -340,7 +369,8 @@ pub fn plan_with(r: &Request, settings: &Settings) -> (Plan, Option<Corridor>) {
         // B itself closed at every time: no corridor gets there.
         let b_closed = k.c.closed_always(crate::geo::Sd::new(frame.length, 0.0)).is_some();
         last = Some(k);
-        if done || width / 2.0 > reach || b_closed {
+        // A tube that holds no route: on to the straight corridors, as without it.
+        if done || b_closed || (!bent && width / 2.0 > reach) {
             break;
         }
     }

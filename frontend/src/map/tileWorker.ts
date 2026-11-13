@@ -9,11 +9,11 @@ export interface TerrainRequest {
   id: number
   url: string
   samples: number
-  x: number
-  y: number
-  z: number
-  /** TileJSON of OpenMapTiles-schema vector tiles to take the coastline from, if any. */
-  coastline?: string
+  /**
+   * The tile's pixels are heights at points, edge to edge (pixel p at p/255 of the way across, the node's tiles):
+   * each sample is read between them. Otherwise the nearest pixel is taken.
+   */
+  edgeToEdge?: boolean
 }
 
 /** Names, roads, rivers, built-up areas and buildings from a set of vector tiles (see map/features.ts). */
@@ -26,7 +26,7 @@ export interface FeaturesRequest {
 export type WorkerRequest = TerrainRequest | FeaturesRequest
 
 export type WorkerResponse =
-  | { id: number; heights: Float32Array }
+  | { id: number; heights: Float32Array; partial: boolean }
   | { id: number; features: MapFeatures }
   | { id: number; error: string }
 
@@ -35,108 +35,57 @@ const TIMEOUT_MS = 15_000 // a stalled fetch must not hold a worker slot forever
 const scope = self as unknown as Worker
 let decodeCanvas: OffscreenCanvas | null = null
 
-/** RGBA pixels of an image tile, with encoded values kept exact (no colour management). */
+/**
+ * RGBA pixels of an image tile, with encoded values kept exact (no colour management), and whether the server says
+ * part of it is drawn flat for want of data (`x-terrain: partial`, the node's terrain).
+ */
 async function loadPixels(url: string) {
   const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
   if (!res.ok) throw new Error(`${res.status} ${url}`)
+  const partial = res.headers.get('x-terrain') === 'partial'
   const bitmap = await createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
   decodeCanvas ??= new OffscreenCanvas(TILE, TILE)
   const ctx = decodeCanvas.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(bitmap, 0, 0, TILE, TILE)
   bitmap.close()
-  return ctx.getImageData(0, 0, TILE, TILE).data
+  return { px: ctx.getImageData(0, 0, TILE, TILE).data, partial }
 }
 
 /**
- * Elevations (metres) of a whole Terrarium tile: height = R*256 + G + B/256 - 32768. Kept as they
- * are, below sea level included: plenty of dry land lies below it. Only the coastline (below)
- * decides what is sea.
+ * Elevations (metres) of a whole Terrarium tile: height = R*256 + G + B/256 - 32768, kept as they are. The node has
+ * already set the sea to exactly 0 m from GLO-30's water mask and kept land off it (TERRAIN_PLAN.md step 5), so the
+ * ground shader, which draws flat 0 m ground as sea, needs nothing more here.
  */
-async function decodeElevation(url: string) {
-  const px = await loadPixels(url)
+async function terrain(req: TerrainRequest) {
+  const { px, partial } = await loadPixels(req.url)
   const dem = new Float32Array(TILE * TILE)
   for (let i = 0; i < dem.length; i++) dem[i] = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768
-  return dem
-}
-
-const COAST_MAX_ZOOM = 14 // the vector tiles' deepest zoom; deeper terrain reads its ancestor
-/** Land is kept at least this far above 0 m, so only the sea sits at exactly 0. */
-const LAND_GAP_M = 1
-/**
- * Land between this and 0 m is noise around sea level (Essaouira's streets read -1 to 1 m) and is
- * lifted to LAND_GAP_M; left alone it drew rings of 0 m contour all over low towns. Real basins
- * below sea level (Sebkha Tah, -63 m) are far deeper and keep their height.
- */
-const NOISE_BELOW_M = -5
-/** Heights below this, somewhere in the tile, mean it may touch the sea: look the coast up. */
-const LOW_M = 20
-let coastTemplate: Promise<string> | null = null
-let maskCanvas: OffscreenCanvas | null = null
-
-/**
- * Which pixels of terrain tile x/y/z are ocean, from the OpenStreetMap coastline, or null if
- * it couldn't be read. The elevation data alone can't say: a low coastal town (Essaouira's streets
- * read 0-1 m) is as flat as the sea beside it, and there is metres of noise just offshore.
- */
-async function oceanMask(tileJson: string, x: number, y: number, z: number) {
-  coastTemplate ??= fetch(tileJson)
-    .then((r) => r.json() as Promise<{ tiles: string[] }>)
-    .then((j) => j.tiles[0])
-  coastTemplate.catch(() => (coastTemplate = null)) // try again on a later tile
-  const vz = Math.min(z, COAST_MAX_ZOOM)
-  const scale = 2 ** (z - vz)
-  const vx = Math.floor(x / scale)
-  const vy = Math.floor(y / scale)
-  const url = (await coastTemplate).replace('{z}', String(vz)).replace('{x}', String(vx)).replace('{y}', String(vy))
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
-  if (!res.ok) return null
-  const layer = new VectorTile(new PbfReader(await res.arrayBuffer())).layers.water
-  maskCanvas ??= new OffscreenCanvas(TILE, TILE)
-  const ctx = maskCanvas.getContext('2d', { willReadFrequently: true })!
-  ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.clearRect(0, 0, TILE, TILE)
-  // Vector-tile coordinates (0..extent across the tile) to this terrain tile's pixels.
-  const k = (TILE * scale) / (layer?.extent ?? 4096)
-  ctx.setTransform(k, 0, 0, k, -(x - vx * scale) * TILE, -(y - vy * scale) * TILE)
-  ctx.beginPath()
-  for (let i = 0; i < (layer?.length ?? 0); i++) {
-    const f = layer!.feature(i)
-    if (f.type !== 3 || f.properties.class !== 'ocean') continue
-    for (const ring of f.loadGeometry()) {
-      ring.forEach((p, j) => (j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
-      ctx.closePath()
-    }
-  }
-  ctx.fillStyle = '#000'
-  ctx.fill('evenodd')
-  const px = ctx.getImageData(0, 0, TILE, TILE).data
-  const ocean = new Uint8Array(TILE * TILE)
-  for (let i = 0; i < ocean.length; i++) ocean[i] = px[i * 4 + 3] >= 128 ? 1 : 0
-  return ocean
-}
-
-async function terrain(req: TerrainRequest) {
-  const dem = await decodeElevation(req.url)
-  // The sea is wherever OpenStreetMap's ocean is, and only there: flat at exactly 0 m. Land never
-  // sits flat at 0 (see NOISE_BELOW_M), so the ground shader, which draws flat 0 m ground as sea,
-  // never takes a low town or a basin below sea level for sea. A coastline that fails to load
-  // fails the tile, and Cesium asks for it again, rather than leaving the seabed showing.
-  if (req.coastline && dem.some((h) => h < LOW_M)) {
-    const ocean = await oceanMask(req.coastline, req.x, req.y, req.z)
-    for (let i = 0; i < dem.length; i++) {
-      const h = dem[i]
-      dem[i] = ocean?.[i] ? 0 : h > NOISE_BELOW_M && h < LAND_GAP_M ? LAND_GAP_M : h
-    }
-  }
   const n = req.samples
   const heights = new Float32Array(n * n)
   const step = (TILE - 1) / (n - 1)
+  if (req.edgeToEdge) {
+    for (let row = 0; row < n; row++) {
+      const fy = row * step
+      const r0 = Math.min(TILE - 2, Math.floor(fy))
+      const v = fy - r0
+      for (let col = 0; col < n; col++) {
+        const fx = col * step
+        const c0 = Math.min(TILE - 2, Math.floor(fx))
+        const u = fx - c0
+        const i = r0 * TILE + c0
+        const top = dem[i] + (dem[i + 1] - dem[i]) * u
+        const bottom = dem[i + TILE] + (dem[i + TILE + 1] - dem[i + TILE]) * u
+        heights[row * n + col] = top + (bottom - top) * v
+      }
+    }
+    return { heights, partial }
+  }
   for (let row = 0; row < n; row++) {
     for (let col = 0; col < n; col++) {
       heights[row * n + col] = dem[Math.round(row * step) * TILE + Math.round(col * step)]
     }
   }
-  return heights
+  return { heights, partial }
 }
 
 /** A name an operator can read: the Latin-script one where the data has it. */
@@ -303,8 +252,8 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   const req = e.data
   try {
     if (req.kind === 'terrain') {
-      const heights = await terrain(req)
-      scope.postMessage({ id: req.id, heights } satisfies WorkerResponse, [heights.buffer])
+      const { heights, partial } = await terrain(req)
+      scope.postMessage({ id: req.id, heights, partial } satisfies WorkerResponse, [heights.buffer])
     } else {
       scope.postMessage({ id: req.id, features: await features(req) } satisfies WorkerResponse)
     }

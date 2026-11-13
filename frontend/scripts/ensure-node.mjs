@@ -14,7 +14,10 @@
 // Restarts a node that stops, after 10 s. Stays alive either way so `concurrently -k` doesn't tear down sim/web.
 import { createConnection } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { agentModel } from './model.mjs'
+
+const EXE = process.platform === 'win32' ? '.exe' : ''
 
 const NODES = [
   // Flies BRAVO-2 through the flight controller ensure-mcu.mjs starts, which must run quadcopter's firmware; its home
@@ -24,7 +27,7 @@ const NODES = [
   { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447], agent: true },
   // A squad leader's view: positions within 1 km of the western valley only.
   { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
-  { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true, cot: 8087, sources: true },
+  { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true, cot: 8087, sources: true, terrainStore: true },
   // A node per vehicle that can carry a model (NODE_AGENT_PLAN step 3), each with its agent: GOLF-7, the helicopter,
   // and ALPHA-1, the delta wing. The simulator publishes them there (`HOME` in vehicles/fleet.ts). The small ones
   // stay together on asset-1, with no agent.
@@ -45,7 +48,13 @@ for (const n of NODES) {
   else toStart.push(n)
 }
 
-if (toStart.length > 0) {
+// While other nodes run they hold c2-node.exe open, and Windows won't let cargo replace it ("Access is
+// denied"), so start the missing ones from the binary they already run. Stop them all to pick up a rebuild.
+const inUse = toStart.length < NODES.length && existsSync('../node/target/debug/c2-node' + EXE)
+if (inUse && toStart.length > 0)
+  console.log(`${toStart.map((n) => n.id).join(', ')}: starting from the running nodes' binary, not rebuilding`)
+
+if (toStart.length > 0 && !inUse) {
   const build = spawnSync('cargo', ['build', '-q', '-j', '2', '--manifest-path', '../node/Cargo.toml'], {
     stdio: 'inherit',
     shell: true,
@@ -73,6 +82,11 @@ function start(n) {
   if (n.cot) args.push('--cot-tcp', n.cot)
   // Outside data (DATA_SOURCES_PLAN.md): every source file in node/sources, fetched by the gateway.
   if (n.sources) args.push('--sources', '../node/sources')
+  // The terrain store (TERRAIN_PLAN.md): Copernicus GLO-30 kept as published, Morocco and Algeria in full. It needs
+  // EGM2008 (geodesy/README.md says how to fetch it); without the grid the gateway runs without a store.
+  if (n.terrainStore && existsSync('../geodesy/egm2008-1.pgm')) {
+    args.push('--terrain-store', '../node/terrain-store', '--egm2008', '../geodesy/egm2008-1.pgm')
+  }
   if (n.agent && MODEL) args.push('--agent', MODEL)
   if (n.role === 'gateway' && process.env.LATTICE_URL) args.push('--lattice-url', process.env.LATTICE_URL)
   if (n.scope) args.push('--scope-km', n.scope[0], '--scope-center', n.scope[1])

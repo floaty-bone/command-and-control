@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use c2_route::dem::{Highest, Square};
 use c2_wx::Tile;
 
 use crate::node::{Node, State};
@@ -43,8 +44,8 @@ const CACHE_BYTES: usize = 768 << 20;
 /// The most samples one query answers.
 const MAX_WEATHER: usize = 2_000;
 const MAX_TERRAIN: usize = 10_000;
-/// The terrain's own spacing, the default along a path.
-const TERRAIN_SPACING_M: f64 = 90.0;
+/// The terrain's own spacing, the default along a path: GLO-30's 1″ (TERRAIN_PLAN.md).
+const TERRAIN_SPACING_M: f64 = 30.0;
 
 /// A disk of the globe: centre and radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -551,9 +552,10 @@ pub async fn terrain_along(node: &Node, path: &[LatLon], spacing_m: f64) -> Vec<
     out
 }
 
-/// The ground held over a disk, decoded, for work that reads it point by point without waiting (terrain masking).
+/// The ground held over a disk, its heights and their index (`c2_route::dem::Square`), for work that reads it point by
+/// point without waiting: the planner's terrain floor, masking, the route check.
 pub struct HeldGround {
-    tiles: Vec<(WeatherTile, Arc<Tile>)>,
+    tiles: Vec<(WeatherTile, Arc<Square>)>,
     /// The tiles by their square, at the size of the first: a point is looked up, not searched for.
     size: f64,
     by_square: HashMap<(i64, i64), Vec<usize>>,
@@ -561,8 +563,51 @@ pub struct HeldGround {
     uniform: bool,
 }
 
+/// Metres in a degree of latitude, at least (at the equator): the posts' spacing is never taken shorter than it is.
+const M_PER_DEG_LAT: f64 = 110_574.0;
+
+/// The heights of terrain squares, with their index, kept for the planner: about 4.3 MB a GLO-30 square.
+const SQUARE_CACHE_BYTES: usize = 3 << 30;
+
+type SquareCache = Mutex<HashMap<String, (Arc<Square>, u64)>>;
+
+fn squares_cache() -> &'static SquareCache {
+    static C: std::sync::OnceLock<SquareCache> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// A terrain square's heights and index: held here, or fetched from a peer while the link allows. Only `elev` is
+/// kept; the error map and masks are read when asked for (`terrain_at`).
+pub async fn square(node: &Node, id: &str) -> Option<Arc<Square>> {
+    static USE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Some((s, used)) = squares_cache().lock().expect("square cache").get_mut(id) {
+        *used = n;
+        return Some(s.clone());
+    }
+    let (_, bytes) = node.object(id).await?;
+    let s = tokio::task::spawn_blocking(move || {
+        let mut t = Tile::decode(&bytes).ok()?;
+        let i = t.fields.iter().position(|f| f.name == "elev")?;
+        let elev = t.fields.swap_remove(i).values;
+        Some(Arc::new(Square::new(t.lat0, t.lon0, t.dlat, t.dlon, t.nlat, t.nlon, elev)))
+    })
+    .await
+    .ok()??;
+    let mut c = squares_cache().lock().expect("square cache");
+    let mut held: usize = c.values().map(|(s, _)| s.bytes()).sum();
+    while held + s.bytes() > SQUARE_CACHE_BYTES
+        && let Some(oldest) = c.iter().min_by_key(|(_, (_, u))| *u).map(|(k, _)| k.clone())
+    {
+        held -= c.remove(&oldest).map_or(0, |(s, _)| s.bytes());
+    }
+    c.insert(id.to_string(), (s.clone(), n));
+    Some(s)
+}
+
 impl HeldGround {
-    fn new(tiles: Vec<(WeatherTile, Arc<Tile>)>) -> HeldGround {
+    /// Over these squares (the node builds it with `held_ground`; the examples from a store).
+    pub fn new(tiles: Vec<(WeatherTile, Arc<Square>)>) -> HeldGround {
         let size = tiles.first().map_or(0.0, |(t, _)| t.size_deg);
         let mut by_square: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
         let mut uniform = true;
@@ -585,7 +630,7 @@ impl c2_route::compile::Ground for HeldGround {
     fn ground_msl(&self, at: c2_route::geo::LatLon) -> Option<f64> {
         if self.size > 0.0 {
             let found = self.by_square.get(&square_key(at.lat, at.lon, self.size)).and_then(|ks| {
-                ks.iter().map(|&k| &self.tiles[k]).find_map(|(_, tile)| c2_wx::ground(tile, at.lat, at.lon))
+                ks.iter().map(|&k| &self.tiles[k]).find_map(|(_, sq)| sq.ground(at.lat, at.lon))
             });
             if found.is_some() || self.uniform {
                 return found;
@@ -595,7 +640,45 @@ impl c2_route::compile::Ground for HeldGround {
         self.tiles
             .iter()
             .filter(|(t, _)| in_square(t, at.lat, at.lon))
-            .find_map(|(_, tile)| c2_wx::ground(tile, at.lat, at.lon))
+            .find_map(|(_, sq)| sq.ground(at.lat, at.lon))
+    }
+
+    /// The posts' spacing in latitude, the widest held: a cell is never smaller than the posts are apart.
+    fn post_spacing_m(&self) -> Option<f64> {
+        self.tiles.iter().map(|(_, sq)| sq.dlat * M_PER_DEG_LAT).reduce(f64::max)
+    }
+
+    /// The highest post over the box, from every square it meets; None if any part of it isn't held.
+    fn highest_in(&self, south: f64, north: f64, west: f64, east: f64) -> Option<f64> {
+        if !self.uniform || self.size <= 0.0 {
+            return None;
+        }
+        let size = self.size;
+        // A box ending on a square's edge needs only the square below it: its edge row is the square's own.
+        let (i0, i1) = (((south + 90.0) / size).floor() as i64, ((north + 90.0) / size - 1e-9).floor() as i64);
+        let (j0, j1) = (((west + 180.0) / size).floor() as i64, ((east + 180.0) / size - 1e-9).floor() as i64);
+        let per_turn = (360.0 / size).round() as i64;
+        let mut best = f32::NEG_INFINITY;
+        for i in i0..=i1 {
+            for j in j0..=j1 {
+                let ks = self.by_square.get(&(i, j.rem_euclid(per_turn)))?;
+                let mut found = false;
+                for &k in ks {
+                    match self.tiles[k].1.highest_in(south, north, west, east) {
+                        Highest::Max(v) => {
+                            best = best.max(v);
+                            found = true;
+                        }
+                        Highest::Missing => return None,
+                        Highest::Outside => {}
+                    }
+                }
+                if !found {
+                    return None;
+                }
+            }
+        }
+        best.is_finite().then_some(f64::from(best))
     }
 
     /// Whether any tile held meets the box of latitude and longitude round the disc (a degree of latitude at least
@@ -633,9 +716,9 @@ pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
         if !sq.iter().any(same) {
             continue;
         }
-        if let Some(tile) = tile(node, &t.object_id).await {
+        if let Some(sq) = square(node, &t.object_id).await {
             ids.push(t.object_id.clone());
-            tiles.push((t, tile));
+            tiles.push((t, sq));
         }
     }
     ids.sort();
@@ -794,15 +877,36 @@ async fn held_run(node: &Node, run: &crate::pb::WeatherRun, disc: Disc, from_ms:
 async fn ground(node: &Node, squares: &[WeatherTile], lat: f64, lon: f64, along_m: f64) -> TerrainSample {
     let mut out = TerrainSample { at: Some(LatLon { lat_deg: lat, lon_deg: lon }), along_m, ..Default::default() };
     for t in squares.iter().filter(|t| in_square(t, lat, lon)) {
-        if let Some(tile) = tile(node, &t.object_id).await
-            && let Some(h) = c2_wx::ground(&tile, lat, lon)
+        // The same posts and the same reading between them as the planner's (`HeldGround`).
+        if let Some(sq) = square(node, &t.object_id).await
+            && let Some(h) = sq.ground(lat, lon)
         {
             out.elevation_m = h;
             out.held = true;
+            if let Some((i, j, ty, tx)) = sq.cell(lat, lon)
+                && let Some(full) = tile(node, &t.object_id).await
+            {
+                glo30_codes(&mut out, &full, i, j, ty, tx);
+            }
             break;
         }
     }
     out
+}
+
+/// GLO-30's height error and codes round the posts `Square::ground` read (south-west post `i`, `j`), as published:
+/// the error the largest of the four, the codes the nearest post's. A square without them (Terrarium) leaves 0.
+fn glo30_codes(out: &mut TerrainSample, t: &Tile, i: usize, j: usize, ty: f64, tx: f64) {
+    let at = |name: &str, i: usize, j: usize| {
+        t.fields.iter().find(|f| f.name == name).and_then(|f| f.values.get(i * t.nlon + j).copied()).filter(|v| !v.is_nan())
+    };
+    let four = [(i, j), (i, j + 1), (i + 1, j), (i + 1, j + 1)];
+    out.elevation_err_m = four.iter().filter_map(|&(a, b)| at("elev_err", a, b)).fold(0.0, |m, e| m.max(f64::from(e)));
+    let near = (i + usize::from(ty >= 0.5), j + usize::from(tx >= 0.5));
+    let code = |name: &str| at(name, near.0, near.1).map_or(0, |v| v as u32);
+    out.edit_code = code("edm");
+    out.fill_code = code("flm");
+    out.water_code = code("wbm");
 }
 
 #[cfg(test)]

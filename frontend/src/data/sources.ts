@@ -7,6 +7,14 @@
 export type SourceState = 'ok' | 'stale' | 'unreachable' | 'needsKey' | 'refused' | 'starting'
 export type LayerStyle = 'point' | 'line' | 'area'
 
+/** A terrain store (TERRAIN_PLAN.md step 3): each held region's 1° tiles held of all, and the rest under the cap. */
+export interface TerrainStore {
+  regions: { name: string; held: number; wanted: number; bytes: number }[]
+  otherTiles: number
+  otherBytes: number
+  capBytes: number
+}
+
 export interface SourceLayer {
   /** "<source entity id>/<layer id>": unique across sources, the key a tick is kept under. */
   key: string
@@ -45,8 +53,8 @@ export interface Source {
   onboardOff: boolean
   /** The node fetching it, while its lease holds. */
   fetcher: string
-  /** A terrain source's squares: how many, how big, the spacing in degrees. */
-  terrain?: { squares: number; bytes: number; spacingDeg: number }
+  /** A terrain source's squares: how many, how big, the spacing in degrees; and the store they're made from. */
+  terrain?: { squares: number; bytes: number; spacingDeg: number; store?: TerrainStore }
 }
 
 /** One model run as the gateway holds it, cut into tiles a node fetches for its reach. */
@@ -82,7 +90,8 @@ export const runName = (runMs: number) => `${String(new Date(runMs).getUTCHours(
 /** "1.2 MB". */
 export function sizeText(bytes: number): string {
   if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`
-  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`
+  if (bytes < 1e9) return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`
+  return `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`
 }
 
 /** One item of a source, live or from a snapshot: what the map draws and the inspector shows. */

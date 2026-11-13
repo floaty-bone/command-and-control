@@ -14,8 +14,10 @@ pub mod file;
 pub mod glo30;
 pub mod grib;
 pub mod models;
+pub mod overview;
 pub mod radar;
 pub mod store;
+pub mod maptiles;
 pub mod terrain;
 pub mod view;
 

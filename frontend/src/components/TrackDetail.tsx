@@ -8,13 +8,15 @@ import { CLASSIFY_OPTIONS, DISPOSITION_LABEL, type Disposition } from '../data/d
 import FrameIcon from './FrameIcon'
 import Stills from './Stills'
 import type { Candidate } from '../gen/c2/v1alpha/api_pb'
+import BidMeta, { BidHead } from './BidMeta'
+import { bidTitle } from '../data/bids'
 import { metresBetween } from '../data/geo'
 import { ago, decidedText, distanceText, FLAG_LABEL, isHeld, mergeCandidates, MAX_QUALITY, TRACK_FLAGS, uncertaintyAt, type Track, type TrackFlag } from '../data/tracks'
 import { ellipseText, plusMinus } from '../data/uncertainty'
 import { frequencyText, type Signal } from '../data/signals'
 import type { Viewshed } from '../gen/c2/v1alpha/api_pb'
 import { DISPOSITION_COLOR, hex } from '../lib/tokens'
-import { Flip, InspectorHead, NumberField, Prop, RowButton, Section } from './Inspector'
+import { Flip, InspectorHead, NumberField, Prop, RowButton, Section, Tool, TrashIcon } from './Inspector'
 import { useState } from 'react'
 import './FlagMark.css'
 
@@ -55,10 +57,12 @@ interface Props {
   onOrder: (type: 'investigate' | 'engage', assetId: string) => void
   /** The assets the node says could investigate it, and engage it, nearest first. */
   capable: { investigate: Candidate[]; engage: Candidate[] }
+  /** Delete it, asked where the tool is; null for a sensor's track, which its sensor would only bring back. */
+  onDelete: ((x: number, y: number) => void) | null
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, onThreatCeiling, onLineOfSight, onThreatAntenna, viewshed, maskedFor, fromSignal, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, onThreatCeiling, onLineOfSight, onThreatAntenna, viewshed, maskedFor, fromSignal, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable, onDelete }: Props) {
   // The suggestion has its own strip above; it isn't offered twice.
   const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
   // The assets that could go and look, nearest first, as the node judges it: nothing is offered
@@ -80,7 +84,20 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         icon={<NatoIcon sidc={trackSidc(t)} color={hex(DISPOSITION_COLOR[t.disposition])} />}
         name={t.name}
         sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}${t.flags?.exercise ? ' · Exercise' : ''}${t.flags?.simulated ? ' · Sim' : ''}`}
-      />
+      >
+        {onDelete && (
+          <Tool
+            label="Delete track (Del)"
+            danger
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              onDelete(r.right - 220, r.bottom + 4)
+            }}
+          >
+            <TrashIcon />
+          </Tool>
+        )}
+      </InspectorHead>
       {/* The one thing the app thinks the operator should look at, above everything else. */}
       {suggested && (
         <div className="inspector__strip inspector__strip--hint">
@@ -259,11 +276,12 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
 
       {sections.map((s) => (
         <Section key={s.type} title={s.label}>
+          <BidHead list={s.capable} />
           {s.capable.map((c) => (
-            <button key={c.assetId} className="prop-pick" title={`${s.label} with ${c.callsign}`} onClick={() => onOrder(s.type, c.assetId)}>
+            <button key={c.assetId} className="prop-pick" title={`${s.label} with ${c.callsign}${bidTitle(c)}`} onClick={() => onOrder(s.type, c.assetId)}>
               {c.callsign}
               {/* For Engage, what it would fire: the cheap come first, and a one-way attack says so. */}
-              <span className="prop-meta">{[c.munition, `${(c.distanceM / 1000).toFixed(1)} km`].filter(Boolean).join(' · ')}</span>
+              <BidMeta c={c} lead={c.munition} />
             </button>
           ))}
         </Section>

@@ -39,7 +39,9 @@ mod heuristic;
 mod options;
 mod plan;
 mod profile;
+pub mod refine;
 mod report;
+pub mod track;
 pub mod stored;
 pub mod explain;
 pub mod sweep;
@@ -47,7 +49,7 @@ pub mod sweep;
 pub use air::AirGrid;
 pub use report::report;
 pub use heuristic::Heuristic;
-pub use options::{describe, fmt_ci, options, options_kept, Costs, Described, Options, Point};
+pub use options::{describe, describe_with, fmt_ci, options, options_kept, route_only, Costs, Described, Options, Point};
 pub use plan::{ends_outside, ends_refused, plan, plan_with, vehicle, window, Corridor, Plan, Request, Try};
 pub use profile::waypoints;
 

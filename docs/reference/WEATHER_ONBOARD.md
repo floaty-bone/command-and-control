@@ -1,6 +1,6 @@
 # Weather and terrain on board: for a planner
 
-What a node holds to decide with ([WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) step 3), and how a planner on the
+What a node holds to decide with ([WEATHER_PLAN.md](../plans/WEATHER_PLAN.md) step 3), and how a planner on the
 companion computer, the agent or an operator reads it. Everything here is answered from what the node holds, so it
 keeps working cut off; each answer says the run it came from.
 
@@ -16,7 +16,7 @@ stands by and takes over when the lease lapses, carrying on from the run already
 | --- | --- | --- | --- |
 | GFS 0.25° | `wx-gfs.toml` | Public domain (NOAA) | assets, operators |
 | ECMWF IFS 0.25° | `wx-ecmwf.toml` | CC BY 4.0 (© ECMWF) | assets, operators |
-| Terrain heights, 3″ | `terrain.toml` | Mapzen / AWS Open Data (SRTM, GMTED, ETOPO1) | assets, operators |
+| Terrain heights, Copernicus GLO-30, 1″ (~30 m), squares of 0.25° of GLO-30's own posts, made by the terrain store node | `terrain.toml` | Copernicus DEM licence (© DLR, Airbus; AWS Open Data) | assets, operators |
 | HRRR 3 km (US, to +18 h) | `wx-hrrr.toml` | Public domain (NOAA) | assets, operators |
 | RTMA 2.5 km analysis (US) | `wx-rtma.toml` | Public domain (NOAA) | assets, operators |
 | METAR | `metar.toml` | Public domain (NOAA AWC) | assets, operators |
@@ -41,14 +41,16 @@ epoch (0 for now); heights are metres above mean sea level.
 | `WeatherAt { points: [Point4], model }` | `weather`: one `WeatherSample` per point per model held (or only `model`: "GFS", "ECMWF") |
 | `WeatherAlong { path: [Point4], spacing_m, model }` | the same every `spacing_m` along each leg, height and time interpolated, `along_m` from the start; at most 2,000 |
 | `TerrainAt { points: [LatLon] }` | `terrain`: one `TerrainSample` per point |
-| `TerrainAlong { path: [LatLon], spacing_m }` | every `spacing_m` (90 m by default), at most 10,000 |
+| `TerrainAlong { path: [LatLon], spacing_m }` | every `spacing_m` (30 m by default), at most 10,000 |
 
 A `WeatherSample` carries `model`, `run_time` and `values` by field name (`u`, `v` m/s; `t` K; `rh`, `cc` %; `gh` m;
 `w` Pa/s; `ice` index; `edr` m²ᐟ³/s; and the surface fields `u10`, `v10`, `gust`, `t2`, `vis`, `ceil`, `cape`,
 `prate`, `pmsl`, `frz`, `ts`, `dbz`, the cloud tops `ctop` and, over the US from MRMS, `etop`: the full list with units is `FIELDS` in `node/c2-wx/src/lib.rs`). Wind is the
 direction the air moves to (u east, v north). Where nothing answers, `values` is empty and `why` says
 `No forecast` (past the last hour held or before the run: never the last hour stretched) or `Not held`. A
-`TerrainSample` carries `elevation_m` and `held`; sea reads 0.
+`TerrainSample` carries `elevation_m` and `held`; sea reads 0. From GLO-30 it also carries, as GLO-30 publishes them,
+`elevation_err_m` (its height error map, the largest of the posts the height is read between) and, at the nearest
+post, `edit_code`, `fill_code` and `water_code` (its editing, filling and water body masks).
 
 From TypeScript (`frontend/src/lib/nodeClient.ts`):
 

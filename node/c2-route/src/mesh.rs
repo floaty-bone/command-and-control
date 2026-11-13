@@ -20,7 +20,8 @@ use std::collections::HashMap;
 
 use crate::geo::{Frame, LatLon, Sd};
 use crate::settings::{Effective, Value};
-use crate::shape::{segment_dist, Bbox, Shape};
+use crate::shape::{Bbox, Shape};
+use crate::tube::Tube;
 
 /// What the mesh is built to.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +37,8 @@ pub struct Spec {
     pub open: f64,
     /// The corridor's full width, metres.
     pub width: f64,
+    /// The band it is round, where it bends (`tube`, TRACK_PLAN step 2): None, the straight corridor round A–B.
+    pub tube: Option<Tube>,
     /// Past this many points the mesh is refused: settings that ask for it are named in the error.
     pub max_nodes: usize,
 }
@@ -98,6 +101,7 @@ impl Spec {
             fine_radius: num(e, "fine_radius").unwrap_or(4_000.0),
             open: OPEN_SPACING_M,
             width: width_m,
+            tube: None,
             max_nodes: MAX_NODES,
         }
     }
@@ -170,8 +174,7 @@ struct Builder<'a> {
     /// The largest cell outside the open, in fine steps.
     lateral_top: i64,
     open: Option<&'a dyn Open>,
-    length: f64,
-    half_width: f64,
+    tube: Tube,
     max_nodes: usize,
     features: &'a [Shape],
     found: HashMap<(i64, i64), i64>,
@@ -192,7 +195,7 @@ impl Builder<'_> {
     }
 
     fn inside(&self, p: Sd) -> bool {
-        segment_dist(p, Sd::new(0.0, 0.0), Sd::new(self.length, 0.0)) <= self.half_width + 1e-6
+        self.tube.holds(p, 1e-6)
     }
 
     fn at(&self, i: i64, j: i64) -> Sd {
@@ -203,9 +206,7 @@ impl Builder<'_> {
         let half = size as f64 * self.fine / 2.0;
         let centre = Sd::new(i0 as f64 * self.fine + half, j0 as f64 * self.fine + half);
         let half_diag = half * std::f64::consts::SQRT_2;
-        if !self.inside(centre)
-            && segment_dist(centre, Sd::new(0.0, 0.0), Sd::new(self.length, 0.0)) - half_diag > self.half_width
-        {
+        if !self.inside(centre) && self.tube.dist(centre) - half_diag > self.tube.half {
             return Ok(());
         }
         if size > 1 {
@@ -274,14 +275,9 @@ impl Mesh {
             None => lateral_top,
         };
         let length = frame.length;
-        let half_width = spec.width / 2.0;
+        let tube = spec.tube.clone().unwrap_or_else(|| Tube::straight(length, spec.width));
         let mut all: Vec<Shape> = vec![Shape::Point(Sd::new(0.0, 0.0)), Shape::Point(Sd::new(length, 0.0))];
-        let corridor = Bbox {
-            s0: -half_width,
-            d0: -half_width,
-            s1: length + half_width,
-            d1: half_width,
-        };
+        let corridor = tube.bbox();
         let reach = spec.fine_radius + 2.0 * top as f64 * fine;
         all.extend(
             features
@@ -295,8 +291,7 @@ impl Mesh {
             top,
             lateral_top,
             open,
-            length,
-            half_width,
+            tube,
             max_nodes: spec.max_nodes,
             features: &all,
             found: HashMap::new(),

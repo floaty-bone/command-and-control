@@ -623,7 +623,9 @@ export function entityToTrack(e: Entity): Track {
       : {}),
     // Brought in by a gateway's Lattice adapter, as "<gateway>/lattice".
     ...(e.provenance?.integrationName.split('/').pop() === 'lattice' ? { source: 'Lattice' } : {}),
-    ...(e.provenance?.integrationName.split('/').pop() === 'operator' ? { source: 'Operator' } : {}),
+    // Placed by hand: the node stamps its publisher, "<node>/browser" for an operator's screen (which publishes no
+    // other tracks); "operator" is what such a track says of itself before a node has it.
+    ...(['operator', 'browser'].includes(e.provenance?.integrationName.split('/').pop() ?? '') ? { source: 'Operator' } : {}),
     ...identityOf(e),
   }
 }
@@ -1072,7 +1074,25 @@ export function entityToSource(e: Entity): Source {
     onboard: [...(s?.onboard ?? [])],
     onboardOff: s?.onboardOff ?? false,
     fetcher: s?.fetcher ?? '',
-    ...(s?.terrain ? { terrain: { squares: s.terrain.tiles.length, bytes: Number(s.terrain.bytes), spacingDeg: s.terrain.spacingDeg } } : {}),
+    ...(s?.terrain
+      ? {
+          terrain: {
+            squares: s.terrain.tiles.length,
+            bytes: Number(s.terrain.bytes),
+            spacingDeg: s.terrain.spacingDeg,
+            ...(s.terrain.store
+              ? {
+                  store: {
+                    regions: s.terrain.store.regions.map((r) => ({ name: r.name, held: r.held, wanted: r.wanted, bytes: Number(r.bytes) })),
+                    otherTiles: s.terrain.store.otherTiles,
+                    otherBytes: Number(s.terrain.store.otherBytes),
+                    capBytes: Number(s.terrain.store.capBytes),
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
     layers: (s?.layers ?? []).map((l) => ({
       key: `${e.entityId}/${l.id}`,
       id: l.id,

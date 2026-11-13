@@ -81,6 +81,11 @@ is the airliner's in-flight optimisation.
 
 ## 3. A continuous refinement pass
 
+**Built 2026-11-12 as MINCO** ([MINCO_PLAN.md](./MINCO_PLAN.md)): the search's route refined in space and time by a
+minimum-jerk MINCO trajectory in a safe corridor of boxes, priced by the vehicle's model at its energy-height rate,
+kept only where it is flyable and cheaper. It also takes in §5's speed changes and turn limits. The design below was
+the first sketch (direct collocation); MINCO replaced it.
+
 After the A*, a trajectory optimiser starting from its route: path, height and speed as continuous variables
 (direct collocation or multiple shooting, solved as a sparse nonlinear program), the same point-mass physics as the
 dynamics, the compiled constraints as inequalities, the same cost. It removes the mesh's error (the corner-cutting
@@ -190,6 +195,16 @@ The Atlantic dumps: 12,554 points (was 55,094), their routes as cheap or cheaper
 same). The benchmark (all under 400 km): every route the same. Left: the ci 1.0 option over 900 km (16 s, 155,000
 expansions: time priced high magnifies the bound's wind slack, the 5° course bins and the 2 × 2 cells), and the
 search's own rate (~10,000 expansions a second in wind).
+
+### The track pass (2026-11-12/13)
+
+The straight corridor is a quarter of the distance and widens only when no route is found, so it can't reach a jet
+stream far to one side. [TRACK_PLAN.md](./TRACK_PLAN.md): from 800 km in wind, a greedy search across two fifths of
+the distance at a fiftieth of it (64 km on the Atlantic) finds the track; where it strays past half the straight
+corridor's half-width, the corridor is a tube along it, half as wide. Over 5,866 km with a 20 m/s jet 700 km north it
+rides the jet, 4.8% cheaper; on real GFS (1,107–2,131 km) every route is the same, for 2–3 s. Left: in wind over an
+ocean crossing the exact search runs out in any corridor (§8, docs/ISSUES.md), so where the tube is taken the plan
+takes 160 s against 20 s.
 
 ## 9. The battery model calibrated
 

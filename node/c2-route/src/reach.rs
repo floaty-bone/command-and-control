@@ -396,6 +396,7 @@ pub fn disc_spec(radius_m: f64) -> Spec {
         fine_radius: lateral * 2.0,
         open: lateral,
         width: 2.0 * radius_m.min(MAX_DISC_M),
+        tube: None,
         max_nodes: MAX_NODES,
     }
 }

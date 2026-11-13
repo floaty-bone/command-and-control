@@ -32,6 +32,7 @@ import { msl } from '../data/geoid'
  */
 
 /** What a request can carry: the `body` of a ClientMessage without Hello and Subscribe. */
+
 export type Request = NonNullable<MessageInitShape<typeof ClientMessageSchema>['body']>
 
 /** One kept position: when, in ms since the epoch, and where. */

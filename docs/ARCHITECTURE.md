@@ -305,8 +305,17 @@ What we add for real links:
 | Every node | **SQLite** with the **R\*Tree** module | Live entities, overrides, tasks, outbox; spatial queries (what's inside this zone, what's within sensor range) |
 | Every node | Content-addressed blob dir | Objects, with TTL |
 | Gateway | **Parquet** files queried by **DuckDB** | Long history, replay, training data |
+| A terrain store node (`--terrain-store`) | Copernicus GLO-30's 1° tiles as published, on disk | Its held regions in full, the rest as asked under a cap; the map's zoomed-out terrain made from them, and Mapzen's backdrop kept |
 
 Asset storage is encrypted at rest and bounded. On an asset, eviction is by age and by need-to-know scope.
+
+**Terrain is held in the mesh** (TERRAIN_PLAN.md, the first small form of store nodes, MESH_DATA_PLAN.md item 18).
+A node started with a terrain store keeps GLO-30 for its held regions (today Morocco north of 27°N, 7 GB on this PC)
+and makes from it the 0.25° squares every other node fetches as objects, and the map's terrain tiles at zoom 0–8.
+Every node serves the browser `/terrain/{z}/{x}/{y}.png` at zoom 0–14 from those, so neither the planner nor the map
+reaches outside for terrain: with the internet cut, the held region draws and plans exactly as before. What the store
+doesn't hold it still fetches from AWS while it can (the "temporary pull"), and a map tile it can't complete is said
+to be partial and made again later.
 
 ---
 

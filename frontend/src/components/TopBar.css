@@ -101,6 +101,7 @@
 }
 .topbar__led--active { background: var(--green); }
 .topbar__led--pending { background: var(--orange); }
+.topbar__led--busy { animation: busy-pulse 1.6s ease-in-out infinite; }
 
 /* A hairline inside a cell, between Live and the node count. */
 .topbar__sep {

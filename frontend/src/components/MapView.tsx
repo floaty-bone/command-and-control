@@ -180,8 +180,6 @@ interface Props {
   reach?: { assetId: string; returns: boolean; points: { lat: number; lon: number }[]; oneWay: { lat: number; lon: number }[] } | null
   /** The selected order's stored route pointed at in its Route section, drawn dashed (ROUTE_PLANNING_PLAN step 4.3c). */
   storedRoute?: { points: { lat: number; lon: number; altM: number }[] } | null
-  /** The selected order's route proposal (step 6.1), drawn dashed as the agent's proposals are, its saving beside it. */
-  proposal?: { points: { lat: number; lon: number; altM: number }[]; saving: string } | null
   ref?: Ref<MapHandle>
 }
 
@@ -340,7 +338,6 @@ export default function MapView({
   viewshed = null,
   reach = null,
   storedRoute = null,
-  proposal = null,
   ref,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -538,9 +535,17 @@ export default function MapView({
     scene.globe.dynamicAtmosphereLighting = false
     scene.verticalExaggeration = EXAGGERATION
     const terrain = basemap?.terrain
-      ? new TerrariumTerrainProvider(basemap.terrain.tileUrl, basemap.terrain.maxZoom, basemap.terrain.credit, basemap.places?.tileJson)
+      ? new TerrariumTerrainProvider(basemap.terrain.tileUrl, basemap.terrain.maxZoom, basemap.terrain.credit, basemap.terrain.edgeToEdgeFrom)
       : null
-    if (terrain) scene.terrainProvider = terrain as unknown as TerrainProvider
+    if (terrain) {
+      scene.terrainProvider = terrain as unknown as TerrainProvider
+      // The node has the planner's terrain again where the fallback was drawn: the globe loads its tiles again (those
+      // still cached come straight back).
+      terrain.onRecovered = () => {
+        ;(scene.globe as unknown as { _surface: { invalidateAllTiles(): void } })._surface.invalidateAllTiles()
+        scene.requestRender()
+      }
+    }
     /**
      * Height of the ground as drawn (exaggerated) at a point, or undefined until its tile has
      * streamed in. Everything placed on the ground goes through this, never `globe.getHeight`:
@@ -894,7 +899,7 @@ export default function MapView({
         }
       }
       for (const t of tracks) {
-        if (!t.threatRangeM) continue
+        if (!t.threat || !t.threatRangeM) continue
         const e = uncertaintyAt(t, time)
         const grown = e && t.uncertainty ? e.semiMajorM - t.uncertainty.semiMajorM : 0
         const selected = t.id === selectedId
@@ -1048,24 +1053,68 @@ export default function MapView({
     // A static shape on the terrain (an orbit ring) is rebuilt only then, not on every tick.
     let terrainEpoch = 0
     // The selected order's turn and level points: small lit rings, each a hover target saying why it is there.
-    const routeMarks = new Map<string, Entity[]>()
+    // Whole pixels only, so the ring falls on one pixel instead of smearing over two: a 3 px dark centre in a 1 px
+    // ring, 5 px across.
+    const routeMarks = new Map<string, { entity: Entity; at: Cartesian3 }[]>()
     const setRoutePoints = (taskId: string, points: { id: string; at: Cartesian3 }[]) => {
-      for (const e of routeMarks.get(taskId) ?? []) viewer.entities.remove(e)
-      routeMarks.delete(taskId)
+      // A point keeps its entity while its id and place hold: the route is re-sent as the aircraft moves, and a
+      // point rebuilt each time would blink out for a frame.
+      const kept = new Map((routeMarks.get(taskId) ?? []).map((m) => [m.entity.id, m]))
+      const marks = points.map((p) => {
+        const old = kept.get(p.id)
+        if (old && Cartesian3.equals(old.at, p.at)) {
+          kept.delete(p.id)
+          return old
+        }
+        if (old) {
+          viewer.entities.remove(old.entity)
+          kept.delete(p.id)
+        }
+        const entity = viewer.entities.add({
+          id: p.id,
+          position: p.at,
+          // Hidden until thinned below, so a point that would be thinned out is never drawn for a frame.
+          show: false,
+          point: { pixelSize: 3, color: Color.fromCssColorString('#19191b'), outlineColor: OBJECTIVE_COLOR, outlineWidth: 1, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+        })
+        return { entity, at: p.at }
+      })
+      for (const m of kept.values()) viewer.entities.remove(m.entity)
+      if (marks.length) routeMarks.set(taskId, marks)
+      else routeMarks.delete(taskId)
       routeTargets.current = routeTargets.current.filter((t) => !t.id.startsWith(`routept:${taskId}:`))
-      if (!points.length) return
-      routeMarks.set(
-        taskId,
-        points.map((p) =>
-          viewer.entities.add({
-            id: p.id,
-            position: p.at,
-            point: { pixelSize: 5, color: Color.fromCssColorString('#19191b'), outlineColor: OBJECTIVE_COLOR, outlineWidth: 1.5, disableDepthTestDistance: Number.POSITIVE_INFINITY },
-          }),
-        ),
-      )
       routeTargets.current.push(...points)
+      thinRoutePoints()
     }
+    // A descent's level points can fall a pixel apart on screen and pile into a blob: a point within
+    // ROUTE_POINT_GAP px of the last one shown is hidden, until the camera spreads them out. Each stays a hover
+    // target. Counted from the route's far end, which stays put: counted from the near end, every point the
+    // aircraft passed would shift which of the rest are shown, and close points (curves) would flicker.
+    const ROUTE_POINT_GAP = 9
+    const routeWindow = new Cartesian2()
+    const thinRoutePoints = () => {
+      let changed = false
+      for (const marks of routeMarks.values()) {
+        let lastX = Number.NaN
+        let lastY = Number.NaN
+        for (let i = marks.length - 1; i >= 0; i--) {
+          const { entity, at } = marks[i]
+          const w = SceneTransforms.worldToWindowCoordinates(scene, at, routeWindow)
+          // A shown point holds on until 3 px closer, so a zoom resting on the gap does not toggle it.
+          const show = !!w && !(Math.hypot(w.x - lastX, w.y - lastY) < (entity.show ? ROUTE_POINT_GAP - 3 : ROUTE_POINT_GAP))
+          if (show) {
+            lastX = w.x
+            lastY = w.y
+          }
+          if (entity.show !== show) {
+            entity.show = show
+            changed = true
+          }
+        }
+      }
+      if (changed) scene.requestRender()
+    }
+    const removeRouteDeclutter = scene.preRender.addEventListener(thinRoutePoints)
     /** Returns whether anything was actually drawn differently, so an idle fleet costs no frame. */
     const syncTasks = () => {
       const seen = new Set<string>()
@@ -1247,7 +1296,7 @@ export default function MapView({
           parts = runs.map((r, i) =>
             viewer.entities.add({
               id: `objective-leg-${task.id}-${i}`,
-              polyline: { positions: new CallbackProperty(() => follow.parts[i] ?? [], false), width: 1.5, material: runMaterial(r.state), arcType: ArcType.NONE },
+              polyline: { positions: new CallbackProperty(() => follow.parts[i] ?? [], false), width: 1, material: runMaterial(r.state), arcType: ArcType.NONE },
             }),
           )
         }
@@ -1275,7 +1324,8 @@ export default function MapView({
             show: parts.length === 0,
             polyline: {
               positions: new CallbackProperty(() => follow.leg, false),
-              width: 1.5,
+              // Whole pixels: a 1.5 px line smears over two.
+              width: 1,
               material: legMaterial,
               arcType: ArcType.NONE,
             },
@@ -2361,6 +2411,7 @@ export default function MapView({
       scene.globe.tileLoadProgressEvent.removeEventListener(refreshWatchers)
       removePostUpdate()
       removePreRender()
+      removeRouteDeclutter()
       drawOverlay.current = null
       syncAltitude.current = null
       drawer.current?.stop()
@@ -2375,6 +2426,7 @@ export default function MapView({
       layerOverlayRef.current = null
       weatherRef.current?.destroy()
       weatherRef.current = null
+      terrain?.destroy()
       viewer.destroy()
       viewerRef.current = null
     }
@@ -2410,7 +2462,8 @@ export default function MapView({
     // Pull this style's tiles onto disk so exploring the area does not wait on the network.
     const stopWarming = warmTileCache({
       layers: style.layers,
-      terrain: basemap.terrain,
+      // The node's zoomed-out tiles: those deeper are made as they're asked for, and the browser keeps them as they come.
+      terrain: basemap.terrain && { ...basemap.terrain, maxZoom: basemap.terrain.edgeToEdgeFrom - 1 },
       regions: PREFETCH_REGIONS,
     })
 
@@ -2462,12 +2515,17 @@ export default function MapView({
 
   // The selected asset's or track's trail: a hairline in its colour, faint, so it reads as where it
   // has been rather than as a route. Ground trails follow the terrain as sampled now.
+  // One line for the life of the view, its points read through a callback and its material kept: a polyline given new
+  // fixed points (or a new material) is rebuilt in the background, and blinked out, or showed old and new at once,
+  // each time the trail grew.
+  const trailLine = useRef<{ positions: Cartesian3[]; material: PolylineGlowMaterialProperty; color: number } | null>(null)
   useEffect(() => {
     const viewer = viewerRef.current
     if (!viewer) return
     const existing = viewer.entities.getById('trail')
     if (!trail || trail.points.length < 2) {
       if (existing) viewer.entities.remove(existing)
+      trailLine.current = null
       viewer.scene.requestRender()
       return
     }
@@ -2477,15 +2535,22 @@ export default function MapView({
       const height = ground !== undefined ? ground + TRAIL_LIFT_M * EXAGGERATION : p.alt * EXAGGERATION
       return Cartesian3.fromDegrees(p.lon, p.lat, height)
     })
-    // A thin lit line in a soft glow, like the marks it leads to.
-    const material = new PolylineGlowMaterialProperty({ color: cesiumColor(trail.color).withAlpha(0.5), glowPower: 0.3 })
-    if (existing?.polyline) {
-      existing.polyline.positions = positions as never
-      existing.polyline.material = material
+    const line = trailLine.current
+    if (existing && line) {
+      line.positions = positions
+      if (line.color !== trail.color) {
+        line.material.color = cesiumColor(trail.color).withAlpha(0.5) as never
+        line.color = trail.color
+      }
     } else {
+      if (existing) viewer.entities.remove(existing)
+      // A thin lit line in a soft glow, like the marks it leads to.
+      const material = new PolylineGlowMaterialProperty({ color: cesiumColor(trail.color).withAlpha(0.5), glowPower: 0.3 })
+      const state = { positions, material, color: trail.color }
+      trailLine.current = state
       viewer.entities.add({
         id: 'trail',
-        polyline: { positions, width: 3, material, arcType: ArcType.NONE, ...NO_DEPTH_TEST },
+        polyline: { positions: new CallbackProperty(() => state.positions, false), width: 3, material, arcType: ArcType.NONE, ...NO_DEPTH_TEST },
       })
     }
     viewer.scene.requestRender()
@@ -2512,7 +2577,7 @@ export default function MapView({
         id: 'stored-route',
         polyline: {
           positions,
-          width: 1.5,
+          width: 1,
           arcType: ArcType.NONE,
           material: new PolylineDashMaterialProperty({ color: Color.fromCssColorString(OBJECTIVE_CSS), dashLength: 10 }),
           ...NO_DEPTH_TEST,
@@ -2521,56 +2586,6 @@ export default function MapView({
     }
     viewer.scene.requestRender()
   }, [storedRoute])
-
-  // The selected order's route proposal (step 6.1): dashed in the agent's proposals' white at its heights, along each
-  // leg's geodesic, its saving in one line over its middle point.
-  useEffect(() => {
-    const viewer = viewerRef.current
-    if (!viewer) return
-    for (const id of ['route-proposal', 'route-proposal-saving']) {
-      const existing = viewer.entities.getById(id)
-      if (existing) viewer.entities.remove(existing)
-    }
-    const pts = proposal?.points ?? []
-    if (pts.length > 1) {
-      const at = (lat: number, lon: number, altM: number) => Cartesian3.fromDegrees(lon, lat, altM * EXAGGERATION)
-      const positions = [
-        at(pts[0].lat, pts[0].lon, pts[0].altM),
-        ...pts.slice(1).flatMap((b, i) => {
-          const a = pts[i]
-          return alongGeodesic(a, b, 20_000).map((q) => at(q.lat, q.lon, a.altM + (b.altM - a.altM) * q.f))
-        }),
-      ]
-      const color = Color.fromCssColorString('#f5f5f7').withAlpha(0.95)
-      viewer.entities.add({
-        id: 'route-proposal',
-        polyline: { positions, width: 1.5, arcType: ArcType.NONE, material: new PolylineDashMaterialProperty({ color, dashLength: 10 }), ...NO_DEPTH_TEST },
-      })
-      const mid = positions[Math.floor(positions.length / 2)]
-      // As every map label: drawn at four times its size and scaled down, for crisp text.
-      const TEXT_SCALE = 4
-      const px = (css: number) => Math.round(css * window.devicePixelRatio * TEXT_SCALE)
-      viewer.entities.add({
-        id: 'route-proposal-saving',
-        position: mid,
-        label: {
-          text: proposal!.saving,
-          font: `${MAP_WEIGHT} ${px(8)}px ${MAP_FONT}`,
-          style: LabelStyle.FILL_AND_OUTLINE,
-          outlineWidth: px(1),
-          outlineColor: Color.fromCssColorString('#3e3e43').withAlpha(0.9),
-          fillColor: color,
-          // Beside the line, not across it.
-          verticalOrigin: VerticalOrigin.BOTTOM,
-          horizontalOrigin: HorizontalOrigin.LEFT,
-          pixelOffset: new Cartesian2(Math.round(6 * window.devicePixelRatio), -Math.round(6 * window.devicePixelRatio)),
-          scale: 1 / TEXT_SCALE,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
-        },
-      })
-    }
-    viewer.scene.requestRender()
-  }, [proposal])
 
   // Start or end drawing with the mode; switching shape starts the draft over.
   useEffect(() => {

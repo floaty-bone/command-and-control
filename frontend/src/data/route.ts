@@ -7,7 +7,7 @@
 /** One setting, as the node's table gives it. */
 export interface RouteSetting {
   key: string
-  group: 'objective' | 'limits' | 'search' | 'replan'
+  group: 'objective' | 'limits' | 'search' | 'replan' | 'assign'
   unit: string
   kind: 'number' | 'choice' | 'list' | 'time'
   min: number
@@ -231,6 +231,7 @@ export const GROUP_LABEL: Record<RouteSetting['group'], string> = {
   limits: 'Limits',
   search: 'Search',
   replan: 'Re-plan',
+  assign: 'Assign',
 }
 
 /** How the preset reads in the order header: "Auto", "Contested", "Night low". */
