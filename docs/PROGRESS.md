@@ -3,6 +3,9 @@
 The running log of what's been built against the [Lattice benchmark](./reference/LATTICE_BENCHMARK.md). Updated with every
 step. Each roadmap item has its own plan with step-by-step detail; this page is the one-glance status.
 
+**System map (the architecture as the code stands):** https://claude.ai/artifact/V3ieDWnKMgidjcUptfNmjV — a snapshot
+as of commit cfbb87c (2026-11-14); ask Claude to refresh it when the code moves on (same link).
+
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
