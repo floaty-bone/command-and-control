@@ -18,6 +18,16 @@ was checked, the fixes along the way). Plan files keep their names, so `ROUTE_PL
 comment still finds its file. [general/](./items/general/LOG.md) holds work outside the items (the map, the demo) and
 things to know when working on the code.
 
+**Changing earlier work.** A plan records intent at the time it was written; the code is the truth and
+[ARCHITECTURE.md](./ARCHITECTURE.md) the current picture. When an item changes what an earlier item built:
+
+1. The new plan has a **Changes earlier work** section, filled by searching the code and older plans: what item N
+   built, what changes, why. Where the old behaviour was the user's choice, it is put to them, never overridden silently.
+2. When the step ships, the old plan gets one line at the affected spot: *Superseded by item M step K (date): what
+   changed, see NEW_PLAN.* The old text and its LOG stay as history.
+3. Code comments citing the old plan for that behaviour cite the new one, in the same commit; ARCHITECTURE.md is
+   updated if the architecture moved.
+
 | Item | Folder | Holds |
 | --- | --- | --- |
 | 1. Adversary picture | [01-adversary-picture](./items/01-adversary-picture/) | ADVERSARY_PICTURE_PLAN |
