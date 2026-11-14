@@ -158,6 +158,9 @@ message CreateTask {
   // The route its asset's node planned for it (step 4.2), filled there before the order is taken. Whatever a client
   // puts here is replaced.
   Route route = 11;
+  // Given anyway, by an operator, although its asset doesn't hold its critical data along the route
+  // (MESH_DATA_PLAN.md step 1): without it such an order is refused "Not ready: ...".
+  bool confirm_not_ready = 12;
 }
 
 // Ask the assignee to stop. It may accept or refuse, and answers through UpdateTask.

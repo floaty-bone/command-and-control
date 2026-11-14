@@ -915,9 +915,16 @@ impl Mesh {
                 return Err("Already carried out".into());
             }
         }
-        let body = cmd.request.and_then(|r| r.body).ok_or_else(garbled)?;
+        let mut body = cmd.request.and_then(|r| r.body).ok_or_else(garbled)?;
         if role == "asset" {
             self.node.from_lead(issuer, &body).await?;
+        }
+        // Only a person gives an order short of its data anyway (MESH_DATA_PLAN.md step 1): from an operator's
+        // node, never from an asset's (a team's lead).
+        if role != "operator"
+            && let crate::pb::client_message::Body::CreateTask(c) = &mut body
+        {
+            c.confirm_not_ready = false;
         }
         Ok((cmd.owner, body))
     }

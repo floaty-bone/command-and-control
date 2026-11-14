@@ -571,6 +571,14 @@ export declare type CreateTask = Message<"c2.v1alpha.CreateTask"> & {
    * @generated from field: c2.v1alpha.Route route = 11;
    */
   route?: Route | undefined;
+
+  /**
+   * Given anyway, by an operator, although its asset doesn't hold its critical data along the route
+   * (MESH_DATA_PLAN.md step 1): without it such an order is refused "Not ready: ...".
+   *
+   * @generated from field: bool confirm_not_ready = 12;
+   */
+  confirmNotReady: boolean;
 };
 
 /**

@@ -115,3 +115,14 @@ where their vehicles can fly, or giving them vehicles that fly that high; the pl
 time plus its tier's age (`Rules::item_until`, `sources/tier.rs`), so the expectation in `frontend/sim/sources.ts`
 predates it. Every other check in the sim passes. Fixing it: the expectation from the stub's observation time and
 the file's `max_age`, not a fixed 15 minutes.
+
+## The planner flies through ground it doesn't hold
+
+*Found 2026-11-14, item 18 step 1.* Where a terrain square isn't held (not loaded yet, or a tile GLO-30 withholds,
+read as no data), the planner takes the floor as none (`search/mod.rs`: `floor_max_along(..).unwrap_or(NEG_INFINITY)`)
+and plans straight through it; the route check only cautions "Terrain not held". So a route can cross the Armenian
+highlands, or ground an asset hasn't loaded, as if it were flat. Item 18 step 1 asks the operator to confirm an order
+whose critical squares aren't held, but a withheld tile's square is held (all `NaN`) and passes. Earlier docs said the
+planner refuses unknown ground; it doesn't (corrected in MESH_DATA_PLAN.md step 1). Fixing it: unknown ground as
+no-go in the compile (DATA_STRATEGY.md principle 2), with a node that holds no terrain source at all told apart from
+one that holds it and lacks a square; and readiness counting a square whose posts are all missing as not held.

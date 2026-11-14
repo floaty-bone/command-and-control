@@ -6,7 +6,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { LatLon, Point4, Position, Provenance } from "./common_pb";
-import type { Feature, HeldData, Source, TerrainWanted, WeatherWanted } from "./source_pb";
+import type { Feature, HeldData, ReadyLine, Source, TerrainWanted, WeatherWanted } from "./source_pb";
 import type { TaskType } from "./task_pb";
 
 /**
@@ -367,6 +367,14 @@ export declare type OrderCheck = Message<"c2.v1alpha.OrderCheck"> & {
    * @generated from field: repeated c2.v1alpha.RouteFinding findings = 3;
    */
   findings: RouteFinding[];
+
+  /**
+   * How the asset stands with its data along this order's route (MESH_DATA_PLAN.md step 1): each critical source, and
+   * each forecast held.
+   *
+   * @generated from field: repeated c2.v1alpha.ReadyLine ready = 4;
+   */
+  ready: ReadyLine[];
 };
 
 /**

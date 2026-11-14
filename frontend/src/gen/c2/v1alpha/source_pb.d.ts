@@ -189,6 +189,14 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
    * @generated from field: repeated c2.v1alpha.SignedEdition editions = 27;
    */
   editions: SignedEdition[];
+
+  /**
+   * A wrong value could put a drone into the ground (DATA_STRATEGY.md section 2): terrain, later obstacles. An order
+   * whose asset doesn't hold such a source along its route asks the operator to confirm (MESH_DATA_PLAN.md step 1).
+   *
+   * @generated from field: bool critical = 28;
+   */
+  critical: boolean;
 };
 
 /**
@@ -742,6 +750,13 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: c2.v1alpha.SourceTier tier = 15;
    */
   tier: SourceTier;
+
+  /**
+   * The source is critical (Source.critical): the asset's Data column reads these.
+   *
+   * @generated from field: bool critical = 16;
+   */
+  critical: boolean;
 };
 
 /**
@@ -749,6 +764,65 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
  * Use `create(HeldSourceSchema)` to create a new message.
  */
 export declare const HeldSourceSchema: GenMessage<HeldSource>;
+
+/**
+ * How an order's asset stands with one source along the order's route (MESH_DATA_PLAN.md step 1).
+ *
+ * @generated from message c2.v1alpha.ReadyLine
+ */
+export declare type ReadyLine = Message<"c2.v1alpha.ReadyLine"> & {
+  /**
+   * @generated from field: string source_id = 1;
+   */
+  sourceId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * A critical source's parts the route needs, and how many of them its asset's node holds whole.
+   *
+   * @generated from field: uint32 held = 3;
+   */
+  held: number;
+
+  /**
+   * @generated from field: uint32 wanted = 4;
+   */
+  wanted: number;
+
+  /**
+   * @generated from field: c2.v1alpha.ReadyState state = 5;
+   */
+  state: ReadyState;
+
+  /**
+   * @generated from field: bool critical = 6;
+   */
+  critical: boolean;
+
+  /**
+   * A forecast's run, or when the newest held was made: its age is shown.
+   *
+   * @generated from field: google.protobuf.Timestamp made_time = 7;
+   */
+  madeTime?: Timestamp | undefined;
+
+  /**
+   * A model's name: "GFS". Empty for the rest.
+   *
+   * @generated from field: string model = 8;
+   */
+  model: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.ReadyLine.
+ * Use `create(ReadyLineSchema)` to create a new message.
+ */
+export declare const ReadyLineSchema: GenMessage<ReadyLine>;
 
 /**
  * A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).
@@ -1239,6 +1313,49 @@ export declare type Shape = Message<"c2.v1alpha.Shape"> & {
  * Use `create(ShapeSchema)` to create a new message.
  */
 export declare const ShapeSchema: GenMessage<Shape>;
+
+/**
+ * @generated from enum c2.v1alpha.ReadyState
+ */
+export enum ReadyState {
+  /**
+   * @generated from enum value: READY_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Held whole, checked, in force; or a forecast within its limit.
+   *
+   * @generated from enum value: READY_STATE_OK = 1;
+   */
+  OK = 1,
+
+  /**
+   * Parts the route needs aren't held.
+   *
+   * @generated from enum value: READY_STATE_SHORT = 2;
+   */
+  SHORT = 2,
+
+  /**
+   * Past its tier's limit: a forecast too old, a cycled edition ended.
+   *
+   * @generated from enum value: READY_STATE_OLD = 3;
+   */
+  OLD = 3,
+
+  /**
+   * Short because held parts failed their check.
+   *
+   * @generated from enum value: READY_STATE_BAD = 4;
+   */
+  BAD = 4,
+}
+
+/**
+ * Describes the enum c2.v1alpha.ReadyState.
+ */
+export declare const ReadyStateSchema: GenEnum<ReadyState>;
 
 /**
  * @generated from enum c2.v1alpha.SourceShape

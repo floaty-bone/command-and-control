@@ -16,7 +16,7 @@ async fn main() -> Result<(), String> {
     };
     let (lat0, lon0): (f64, f64) = (lat0.parse().map_err(|_| "lat0")?, lon0.parse().map_err(|_| "lon0")?);
     c2_route::geoid2008::load(std::path::Path::new(grid))?;
-    let st = store::Store::open(std::path::Path::new(dir), store::AWS, 50.0)?;
+    let st = store::Store::open(std::path::Path::new(dir), store::AWS)?;
     let t = std::time::Instant::now();
     let sq = terrain::glo30_square(&st, lat0, lon0).await?;
     let made_ms = t.elapsed().as_millis();

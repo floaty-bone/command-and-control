@@ -667,6 +667,7 @@ fn source_of(f: &SourceFile, s: &Status) -> Source {
         url: f.url.clone(),
         key_env: f.key_env.clone(),
         onboard: f.onboard.clone(),
+        critical: f.critical,
         ..tier::base(f.rules())
     }
 }

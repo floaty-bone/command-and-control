@@ -7,6 +7,7 @@ import type { Entity } from '../gen/c2/v1alpha/entity_pb'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { fromTime } from '../proto/convert'
 import { ageText, runName, sizeText, type SourceTier } from './sources'
+import type { ReadyLine } from './route'
 
 export interface HeldSource {
   /** The source's entity id, "src-wx-gfs". */
@@ -34,6 +35,8 @@ export interface HeldSource {
   failed: number
   /** Its source's tier; null from a node that doesn't say. */
   tier: SourceTier | null
+  /** A wrong value could put a drone into the ground (terrain): what an asset's Data column reads. */
+  critical: boolean
 }
 
 export interface HeldData {
@@ -43,7 +46,6 @@ export interface HeldData {
   sources: HeldSource[]
   reachM: number
   bytes: number
-  capBytes: number
   assetIds: string[]
 }
 
@@ -70,10 +72,10 @@ export function entityToHeld(e: Entity): HeldData | null {
       verifiedAt: s.verifiedTime ? fromTime(s.verifiedTime) : 0,
       failed: s.failed,
       tier: TIERS[s.tier] ?? null,
+      critical: s.critical,
     })),
     reachM: h.reachM,
     bytes: Number(h.bytes),
-    capBytes: Number(h.capBytes),
     assetIds: [...h.assetIds],
   }
 }
@@ -122,7 +124,13 @@ export function onboardLine(h: HeldData, time: number): { text: string; warn: bo
   const on = h.sources.filter((s) => !s.off && (s.live || s.wanted > 0))
   const missing = on.filter((s) => !s.live && s.held < s.wanted)
   const old = on.find((s) => heldText(s, time).warn)
-  if (old) return { text: `${shortName(old)} ${heldText(old, time).meta}`, warn: true }
+  // A versioned source short of its reach says how much it holds ("Terrain 16%"), and a failed check if any; the
+  // rest say their age.
+  if (old) {
+    const t = heldText(old, time)
+    const text = old.edition ? `${shortName(old)} ${t.text}${old.failed > 0 ? ` · ${t.meta}` : ''}` : `${shortName(old)} ${t.meta}`
+    return { text, warn: true }
+  }
   if (missing.length) {
     const held = missing.reduce((n, s) => n + s.held, 0)
     const wanted = missing.reduce((n, s) => n + s.wanted, 0)
@@ -131,4 +139,49 @@ export function onboardLine(h: HeldData, time: number): { text: string; warn: bo
   if (!on.length) return { text: 'Nothing held', warn: false }
   const names = on.map((s) => (s.model && s.runMs ? `${s.model} ${runName(s.runMs)}` : shortName(s)))
   return { text: `${names.join(' · ')}${h.reachM > 0 ? ` · ${Math.round(h.reachM / 1000)} km` : ''}`, warn: false }
+}
+
+/**
+ * An asset's Data column (MESH_DATA_PLAN.md step 1): how its node holds the critical sources over the asset's area.
+ * `✓` all held and checked, the percentage held when short, `!` when held data failed its check; `—` when its node
+ * holds no critical source or doesn't say.
+ */
+export function dataMark(h: HeldData | null | undefined): { text: string; warn: boolean; title: string } {
+  const critical = (h?.sources ?? []).filter((s) => s.critical && !s.off)
+  if (!critical.length) return { text: '—', warn: false, title: 'No critical data held here' }
+  const failed = critical.find((s) => s.failed > 0 && s.held < s.wanted)
+  if (failed) return { text: '!', warn: true, title: `${shortName(failed)}: held data failed its check` }
+  const held = critical.reduce((n, s) => n + s.held, 0)
+  const wanted = critical.reduce((n, s) => n + s.wanted, 0)
+  if (held < wanted) {
+    const pct = Math.floor((100 * held) / Math.max(wanted, 1))
+    return { text: `${pct}%`, warn: true, title: critical.map((s) => `${shortName(s)} ${s.held.toLocaleString()} of ${s.wanted.toLocaleString()}`).join(' · ') }
+  }
+  return { text: '✓', warn: false, title: critical.map((s) => `${shortName(s)} held and checked`).join(' · ') }
+}
+
+/**
+ * The live order's line in On board (MESH_DATA_PLAN.md step 1): each critical source along its route, then each
+ * forecast's run and age. "Terrain ✓ · GFS 12Z 2 h ✓"; "Terrain 82%" when short, "Terrain !" when held data failed
+ * its check; a forecast past its limit "old".
+ */
+export function orderReadyText(lines: ReadyLine[], time: number): { text: string; warn: boolean; title: string } {
+  const short = (l: ReadyLine) => (l.sourceId === 'src-terrain' ? 'Terrain' : l.model || l.name)
+  const parts = lines.map((l) => {
+    if (l.critical) {
+      if (l.state === 'ok') return `${short(l)} ✓`
+      if (l.state === 'bad') return `${short(l)} !`
+      if (l.state === 'old') return `${short(l)} out of date`
+      return `${short(l)} ${Math.floor((100 * l.held) / Math.max(l.wanted, 1))}%`
+    }
+    const run = l.madeMs ? ` ${runName(l.madeMs)}` : ''
+    const age = l.madeAt > 0 ? ` ${Math.round((time - l.madeAt) / 3600)} h` : ''
+    return `${short(l)}${run}${age} ${l.state === 'old' ? 'old' : '✓'}`
+  })
+  const warn = lines.some((l) => l.state !== 'ok')
+  const title = lines
+    .filter((l) => l.critical)
+    .map((l) => `${l.name}: ${l.held.toLocaleString()} of ${l.wanted.toLocaleString()} squares along the route held`)
+    .join(' · ')
+  return { text: parts.join(' · '), warn, title }
 }

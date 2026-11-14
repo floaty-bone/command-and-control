@@ -87,11 +87,7 @@ export function SourceDetail({
           {s.terrain.store && (
             <Prop label="Elsewhere">
               {`${s.terrain.store.otherTiles.toLocaleString()} tiles`}
-              <span className="prop-meta">
-                {s.terrain.store.otherTiles > 0
-                  ? `${sizeText(s.terrain.store.otherBytes)} of ${sizeText(s.terrain.store.capBytes)}`
-                  : `up to ${sizeText(s.terrain.store.capBytes)}`}
-              </span>
+              {s.terrain.store.otherTiles > 0 && <span className="prop-meta">{sizeText(s.terrain.store.otherBytes)}</span>}
             </Prop>
           )}
         </Section>

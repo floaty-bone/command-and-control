@@ -21,6 +21,7 @@ import TrackPanel from './TrackPanel'
 import ZonePanel from './ZonePanel'
 import PresetPanel from './PresetPanel'
 import type { RouteTable, SavedPreset } from '../data/route'
+import type { HeldData } from '../data/onboard'
 import './Sidebar.css'
 
 interface Props {
@@ -64,6 +65,8 @@ interface Props {
   onMenu: (e: React.MouseEvent, target: MenuTarget) => void
   /** Stars or unstars an asset or track (IDENTITY_PLAN step 4). */
   onStar: (id: string, on: boolean) => void
+  /** What each node holds, by node: the assets' Data column (MESH_DATA_PLAN.md step 1). */
+  held: Map<string, HeldData>
   /** What's typed in the open tab's search field. */
   query: string
   onQuery: (query: string) => void
@@ -121,6 +124,7 @@ export default function Sidebar({
   teamOrders,
   onMenu,
   onStar,
+  held,
   query,
   onQuery,
   agent,
@@ -299,7 +303,7 @@ export default function Sidebar({
         <p className="sidebar__empty">Nothing matches “{query.trim()}”.</p>
       ) : (
         <>
-          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} agents={agentsByNode} onStar={onStar} />}
+          {tab === 'assets' && <AssetPanel assets={shown.assets} teams={shownTeams} selectedId={selectedId} onSelect={onSelect} onMenu={onMenu} onSetTeam={onSetTeam} renaming={renaming} onRenamed={onRenamed} agents={agentsByNode} onStar={onStar} held={held} />}
           {tab === 'tracks' && (
             <TrackPanel
               tracks={shown.tracks}

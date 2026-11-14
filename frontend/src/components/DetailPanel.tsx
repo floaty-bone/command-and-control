@@ -22,12 +22,12 @@ import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
 import { InspectorHead, Prop, RowButton, Section, Tool } from './Inspector'
 import TaskGlyph from './TaskGlyph'
-import { heldText, onboardLine, shortName, TIER_ORDER, type HeldData, type HeldSource } from '../data/onboard'
+import { heldText, onboardLine, orderReadyText, shortName, TIER_ORDER, type HeldData, type HeldSource } from '../data/onboard'
 import { sizeText, type SourceTier } from '../data/sources'
 import VideoTile from './VideoTile'
 import WhenTool from './WhenTool'
 import RouteTool from './RouteTool'
-import type { Plan, RouteTable, SavedPreset } from '../data/route'
+import type { OrderCheck, Plan, ReadyLine, RouteTable, SavedPreset } from '../data/route'
 import type { Divert, Performance, Reach } from '../gen/c2/v1alpha/api_pb'
 import PerformanceSection from './PerformanceSection'
 
@@ -83,6 +83,8 @@ interface Props {
   onGiveJob: (spec: Extract<TaskSpec, { type: 'job' }>, untilMs: number) => Promise<unknown>
   /** What its node holds on board for it (WEATHER_PLAN.md step 3), if its node says. */
   held: HeldData | null
+  /** The live order's route check: its data along the route shows in On board (MESH_DATA_PLAN.md step 1). */
+  orderCheck?: OrderCheck
   /** What the next order's route is planned for (ROUTE_PLANNING_PLAN step 1.2). */
   route: RouteToolProps
   /** Its vehicle's performance model as its node works it out now (step 2.1); null without one, undefined while asked. */
@@ -333,7 +335,7 @@ export default function DetailPanel(props: Props) {
             props.performance === undefined && <Pending title="Performance" />
           )}
 
-          {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} />}
+          {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} order={props.orderCheck?.ready ?? []} />}
 
           <Identity transponder={asset.transponder} altIds={asset.altIds} emergency={emergencyOf(asset)} />
 
@@ -509,10 +511,17 @@ function Diverts({ reach }: { reach: Reach }) {
  * What its node holds on board to decide with (WEATHER_PLAN.md step 3): folded to one quiet line in its header,
  * opened, one line per source. A run two behind is said in the warning colour, folded or not.
  */
-function OnBoard({ held, time, onSelect }: { held: HeldData; time: number; onSelect: (id: string) => void }) {
+function OnBoard({ held, time, onSelect, order }: { held: HeldData; time: number; onSelect: (id: string) => void; order: ReadyLine[] }) {
   const line = onboardLine(held, time)
+  const ready = order.length ? orderReadyText(order, time) : null
   return (
     <Section title="On board" closed tools={<span className={`section-note${line.warn ? ' section-note--warn' : ''}`}>{line.text}</span>}>
+      {ready && (
+        // The live order's data along its route, as this node holds it (MESH_DATA_PLAN.md step 1).
+        <Prop label="Order" tone={ready.warn ? 'warn' : undefined}>
+          <span title={ready.title}>{ready.text}</span>
+        </Prop>
+      )}
       {byTier(held.sources).map(({ s, first }) => {
         const t = heldText(s, time)
         // One line per source under its tier (CRITICAL_DATA_PLAN.md step 5): the tier said on its first.
@@ -526,7 +535,7 @@ function OnBoard({ held, time, onSelect }: { held: HeldData; time: number; onSel
         )
       })}
       <Prop label="Held">
-        <span title={`On ${held.node}`}>{`${sizeText(held.bytes)} / ${sizeText(held.capBytes)}`}</span>
+        <span title={`On ${held.node}`}>{sizeText(held.bytes)}</span>
       </Prop>
     </Section>
   )

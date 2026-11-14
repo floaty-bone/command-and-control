@@ -47,7 +47,7 @@ async fn main() -> Result<(), String> {
     };
     let n: usize = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(100);
     c2_route::geoid2008::load(std::path::Path::new(&grid))?;
-    let st = store::Store::open(std::path::Path::new(&dir), store::AWS, 50.0)?;
+    let st = store::Store::open(std::path::Path::new(&dir), store::AWS)?;
     let pts = points(n);
     // The squares under the points, made from the store as a store node makes them.
     let mut squares: HashMap<(i64, i64), Arc<Square>> = HashMap::new();

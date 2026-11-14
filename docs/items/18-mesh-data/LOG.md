@@ -8,7 +8,7 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | Ready for the order: critical data along the route, the operator confirms when short | 🟡 in progress | |
+| 1 | Ready for the order: critical data along the route, the operator confirms when short | ✅ | |
 | 2 | Transfers in pieces | | |
 | 3 | Links by class, and the load over a wire | | |
 | 4 | Holdings announced, the nearest holder asked | | |
@@ -46,3 +46,15 @@ Then decided the same day, on the no-centre principle: **every operator laptop s
 group gets cut off can't be foreseen, and a designated standby is a small centre; the cost (a weather-signing key on
 each laptop) stays small with rights per source, perishable only, named makers and the disagreement alarm.
 `--no-standby` opts a laptop out.
+
+**Step 1 done 2026-11-14.** An order is checked, on its asset's own node and only against what that node holds,
+for every critical source (`critical = true` in its file: terrain) along its route: the squares within 10 km of it
+and round its end, held, named by the edition in force, not short for a failed check (`readiness.rs`). Short, it
+is refused "Not ready: ALPHA-1 · Terrain heights 4 of 8 squares along the route (50%)", and the browser's notice
+offers **Give anyway**, which only a person may use (never an agent, a rule or a team's lead; `--order-gate refuse`
+stops it too). A given order says "Data short" on its route check until the data arrives, and its readiness lines
+show in the inspector's On board as an *Order* line. The Assets table has a **Data** column (✓, %, !). Found on the
+way: the planner flies through ground it doesn't hold (ISSUES.md), so withheld tiles aren't safe yet, which I had
+told the user they were. Committed together with the other session's removal of every storage cap (the user's
+request): assets hold their whole reach with no MB limit, and `sim:ready` was reworked for it. Details and checks
+in the plan's *As built*.

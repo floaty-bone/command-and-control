@@ -40,7 +40,7 @@ async fn main() -> Result<(), String> {
         return Err("usage: glo30_plan <store dir> <egm2008-1.pgm> [setting=value…]".into());
     };
     c2_route::geoid2008::load(std::path::Path::new(grid))?;
-    let st = store::Store::open(std::path::Path::new(dir), store::AWS, 50.0)?;
+    let st = store::Store::open(std::path::Path::new(dir), store::AWS)?;
     let t0 = Instant::now();
     let mut squares = Vec::new();
     let mut lat = 30.75;

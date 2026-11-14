@@ -107,6 +107,10 @@ pub struct SourceFile {
     pub max_age: Option<String>,
     #[serde(default)]
     pub onboard: Vec<String>,
+    /// A wrong value could put a drone into the ground (DATA_STRATEGY.md section 2): an order whose asset doesn't
+    /// hold it along its route asks the operator to confirm (MESH_DATA_PLAN.md step 1).
+    #[serde(default)]
+    pub critical: bool,
 }
 
 fn default_every() -> String {

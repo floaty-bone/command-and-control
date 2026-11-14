@@ -425,7 +425,24 @@ async fn pass(node: &Arc<Node>, kept: &mut Kept) {
                 Ok(w) => {
                     out.forecast = w.forecast;
                     out.note = w.note;
-                    out.orders.push(OrderCheck { task_id: o.task_id.clone(), live: o.live, findings: w.findings.iter().map(finding_pb).collect() });
+                    let mut findings: Vec<RouteFinding> = w.findings.iter().map(finding_pb).collect();
+                    // Its critical data along the route, as this node holds it (MESH_DATA_PLAN.md step 1): an order
+                    // given anyway says so until the data arrives, and one whose data was lost since says it.
+                    let points: Vec<(f64, f64)> = o.route.iter().map(|w| (w.at.lat, w.at.lon)).collect();
+                    let ready = crate::readiness::of_route(node, &points).await;
+                    if !ready.ready()
+                        && let Some(first) = o.route.first()
+                    {
+                        findings.push(RouteFinding {
+                            id: "data".into(),
+                            hard: false,
+                            what: "Data short".into(),
+                            detail: ready.short(),
+                            at: Some(Point4 { lat_deg: first.at.lat, lon_deg: first.at.lon, alt_m: first.alt_m, time_ms: o.t0 }),
+                            along_m: 0.0,
+                        });
+                    }
+                    out.orders.push(OrderCheck { task_id: o.task_id.clone(), live: o.live, findings, ready: ready.lines });
                 }
                 Err(why) => tracing::warn!(asset = %a.asset_id, why, "route check failed"),
             }
@@ -523,8 +540,8 @@ mod tests {
         let f = |id: &str, hard: bool| RouteFinding { id: id.into(), hard, what: id.into(), ..Default::default() };
         let r = RouteCheck {
             orders: vec![
-                OrderCheck { task_id: "t1".into(), live: true, findings: vec![f("zone-z", true), f("exposure-t", false)] },
-                OrderCheck { task_id: "t2".into(), live: false, findings: vec![f("gust", true)] },
+                OrderCheck { task_id: "t1".into(), live: true, findings: vec![f("zone-z", true), f("exposure-t", false)], ..Default::default() },
+                OrderCheck { task_id: "t2".into(), live: false, findings: vec![f("gust", true)], ..Default::default() },
             ],
             ..Default::default()
         };

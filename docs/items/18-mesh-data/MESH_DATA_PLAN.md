@@ -17,7 +17,7 @@ whatever link is up; the drone's own sensors win in the moment (DATA_STRATEGY.md
 
 - **Held for reach (item 14, `onboard.rs`).** Every 20 s each node works out the discs round its assets (where each
   is, its home, its live order's target, as far as it can reach plus a margin) and pins every object of every
-  `onboard` source over them, nearest first, under `--onboard-mb` (500 MB). Its `HeldData` (per source: held,
+  `onboard` source over them, nearest first, with no cap on size (the user, 2026-11-14: the area is the bound; each asset's storage sizes it later). Its `HeldData` (per source: held,
   wanted, bytes, run) goes on its node entity, so every node sees what every other holds.
 - **Readiness shown, not enforced (item 19 step 5).** The inspector's *On board* section lists what an asset's node
   holds by tier. A versioned source not fully held over the reach raises a Caution problem on the asset,
@@ -85,8 +85,9 @@ New, beside the existing link settings; defaults shown, each the user's to chang
 - **Perishable:** the run or observation held is within its tier's limit. Out of date never refuses (it widens
   margins later): it shows, and warns.
 - **Event:** nothing to check; items in force are held.
-- **Unknown ground** (a withheld tile, `NaN`) counts as held, but the planner already refuses to route over it
-  ("Terrain not held"). The gate adds nothing there.
+- **Unknown ground** (a withheld tile, `NaN`) counts as held. *Corrected 2026-11-14:* the planner does **not**
+  refuse to route over it: it plans through ground it doesn't hold with no floor, and the route check only cautions
+  "Terrain not held" (ISSUES.md). The gate doesn't catch it either.
 
 **Wire.**
 - `Readiness { ready: bool, lines: [ReadyLine { source_id, name, held, wanted, state }] }`, where `state` is one of
@@ -124,6 +125,36 @@ order beyond its authority, and never confirms one itself. `who_can` marks an as
 - Browser: the Data column and the On board line at 11 px.
 
 **Out of scope.** How the data gets there (steps 2–4).
+
+**As built (2026-11-14).** ✅
+- **Gated on criticality, not tier.** A source's file says `critical = true` (terrain only today); readiness reads
+  only those. OurAirports is versioned but not critical (no asset uses airports), obstacles will be "updated" but
+  critical (DATA_STRATEGY.md principle 3). `Source.critical` and `HeldSource.critical` carry it.
+- **What the route needs:** the squares within `CORRIDOR_M` (10 km) of the route and round its end, not the reach
+  discs round its end, divert and home: those are the asset's area, which the Data column reads. Every square is
+  counted, none cut short (the user's no-cap rule, 2026-11-14).
+- **Confirming.** A refusal starts `Not ready:` (`readiness::NOT_READY`); the browser's notice offers **Give anyway**
+  (beside *Fly exposed*), which resends with `CreateTask.confirm_not_ready`. Honoured only from a person: an
+  operator client, never "<agent> for <operator>" (an agent's change is made with the operator's role, so the
+  confirmation is stripped there), never a command from an asset's node (a team's lead). `--order-gate refuse`
+  ignores it.
+- **An order with no person to confirm it is refused, not queued.** A rule or a team's lead gets the refusal with
+  why; it does not wait and go once the data is held, as planned. Left for later.
+- **The route check** says the shortfall as a caution finding, `Data short`, on each live and queued order, and
+  publishes the per-order lines in `OrderCheck.ready`; the inspector's On board shows them as an *Order* line. The
+  asset's problem lines carry the finding.
+- **The Data column** reads the asset's node's `HeldData` for its critical sources: `✓`, the percentage, `!` for a
+  failed check. The folded On board line now says a short versioned source by its percentage ("Terrain 16%"), not
+  the time of its last check.
+- **`who_can` doesn't mark an asset not ready** yet. Left for later.
+- **Checked.** Unit tests (only critical sources decide; the corridor; only a person gives one anyway); an
+  integration test on a node (squares pinned one by one, a known-empty square counts as held, a route off the
+  edition holds nothing); all c2-node tests; `sim:ready` (new, six checks): the whole reach held and the Data
+  column ✓; an order 3 km off taken; one 60 km off refused "Not ready: ALPHA-1 · Terrain heights 4 of 8 squares
+  along the route (50%)"; given anyway, "Data short" on its route check; once ALPHA-1's node had loaded toward it,
+  cleared at 8 of 8. Seen in the browser: the Data column, the problem line, the On board note.
+  `sim:offline` passes; `sim:check` fails only at its known storm-cell check (weather off, ISSUES.md). Not checked:
+  a square corrupted on disk turning the column `!` (the scrub's own tests cover the failure count).
 
 ---
 
@@ -177,8 +208,6 @@ as rejected (as today). A manifest naming a piece no holder has: the object stay
   never a radio (the user, 2026-11-14).
 - **Bulk is held back at the answer.** Zenoh routes for us, so a node can't pick the link a reply leaves by; instead
   it answers a piece request at once over a cable link, and holds it back (answering "later") over any other.
-- **Budgets per tier on board:** `--onboard-mb` is shared by tier, critical first, so weather can never push out
-  terrain.
 
 **Edge cases.** A node with only radio links never loads bulk; its readiness says so (step 1) before any order. A
 link whose class changes mid-load stops at the next piece and resumes when a cable returns.
@@ -315,7 +344,7 @@ builds; every sim passes.
 | Earlier | What it built | What changes | Why |
 | ------- | ------------- | ------------ | --- |
 | Item 19 step 5 | Readiness shown (On board by tier, `reach_short` problem), never enforced | Step 1 checks it per order and asks the operator to confirm when short (the user, 2026-11-14). The problem stays for the area | Drones decide alone under jamming: an order without its data is unsafe (DATA_STRATEGY.md) |
-| Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); the cap shared by tier, critical first | A radio can't carry terrain; weather must not push out terrain |
+| Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); no size cap (removed 2026-11-14) | A radio can't carry terrain; a cap set before each asset's storage is known only cuts data |
 | Item 17 step 2, `Mesh::fetch_object` | Whole objects, 5 s | Pieces, resumable, timed by the link (step 2) | ISSUES.md: a square never arrives over a radio |
 | `impair.rs` | Four priorities, one link | `Tier::Bulk`; a class per link with budgets (steps 2, 3) | DATA_STRATEGY.md §4.4 |
 | Item 14 step 3, `sources/lease.rs` | One fetcher per source, the lowest id holding the lease | The lowest `(fetch_rank, id)`; standby laptops (step 6) | A laptop with a lower id than the store would take weather from it; a cut group needs its own fetcher |
@@ -349,6 +378,8 @@ Each its own item, from DATA_STRATEGY.md:
 - **The planner using uncertainty:** GLO-30's error, age margins, escape-manoeuvre look-ahead.
 - **Encryption at rest and the wipe rules.**
 - **Compute offload.**
+- **Storage per asset:** sized from each asset's real capacity, generous on some, tighter on others; where it binds,
+  critical data first. No cap until then (the user, 2026-11-14).
 
 ## Sizes (why "regions held", never "everything")
 

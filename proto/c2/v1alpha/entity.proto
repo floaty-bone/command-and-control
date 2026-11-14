@@ -110,6 +110,9 @@ message OrderCheck {
   bool live = 2;
   // The worst first: hard limits, then cautions, each by when it is met.
   repeated RouteFinding findings = 3;
+  // How the asset stands with its data along this order's route (MESH_DATA_PLAN.md step 1): each critical source, and
+  // each forecast held.
+  repeated ReadyLine ready = 4;
 }
 
 // One thing a route meets: a hard limit (never flown past, and a new order meeting one is refused) or a caution.

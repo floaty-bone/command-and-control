@@ -53,6 +53,9 @@ export interface Plan {
 
 /** How the node's refusal starts when no route can fly clear of a threat's reach (`options::NO_AVOIDING_ROUTE`). */
 export const NO_AVOIDING_ROUTE = 'No route avoids'
+/** How the node's refusal starts when the asset doesn't hold its critical data along the route (`readiness::NOT_READY`,
+ *  MESH_DATA_PLAN.md step 1): an operator may give it anyway. */
+export const NOT_READY = 'Not ready:'
 
 export const AUTO = 'auto'
 /** A built-in preset's id in the rail's Settings (step 5.1): kept apart from every entity's, so selecting one never selects anything else. */
@@ -234,6 +237,23 @@ export interface OrderCheck {
   note: string
   /** "GFS 06Z · ECMWF 00Z". */
   forecast: string
+  /** How its asset stands with its data along this order's route (MESH_DATA_PLAN.md step 1). */
+  ready: ReadyLine[]
+}
+
+/** One source along an order's route, as the asset's node holds it. */
+export interface ReadyLine {
+  sourceId: string
+  name: string
+  held: number
+  wanted: number
+  state: 'ok' | 'short' | 'old' | 'bad'
+  critical: boolean
+  /** A model's: "GFS"; empty for the rest. */
+  model: string
+  /** When the held run or edition was made: milliseconds since 1970, and seconds on the node's clock; 0 unknown. */
+  madeMs: number
+  madeAt: number
 }
 
 export const GROUP_LABEL: Record<RouteSetting['group'], string> = {

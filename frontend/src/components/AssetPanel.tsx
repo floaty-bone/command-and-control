@@ -9,6 +9,7 @@ import Star from './Star'
 import { emergencyOf } from '../data/identity'
 import DataTable, { type Column } from './DataTable'
 import { PowerBar } from './Telemetry'
+import { dataMark, type HeldData } from '../data/onboard'
 
 interface Props {
   assets: Asset[]
@@ -27,6 +28,8 @@ interface Props {
   agents: Map<string, AgentPresence>
   /** Stars or unstars one (IDENTITY_PLAN step 4). */
   onStar: (id: string, on: boolean) => void
+  /** What each node holds, by node: an asset's Data column reads its own node's (MESH_DATA_PLAN.md step 1). */
+  held: Map<string, HeldData>
 }
 
 /** A line in the list: a team, with its members under it, or an asset. */
@@ -46,7 +49,11 @@ function AgentMark({ agent }: { agent: AgentPresence }) {
   )
 }
 
-const columnsFor = (agents: Map<string, AgentPresence>, onStar: (id: string, on: boolean) => void): Column<Row>[] => [
+const dataOf = (held: Map<string, HeldData>, r: Row) => ('asset' in r && r.asset.node ? dataMark(held.get(r.asset.node)) : null)
+/** Short or failed first when sorted, then held. */
+const DATA_RANK = (d: ReturnType<typeof dataOf>) => (!d ? 3 : d.text === '!' ? 0 : d.text === '✓' ? 2 : d.text === '—' ? 3 : 1)
+
+const columnsFor = (agents: Map<string, AgentPresence>, onStar: (id: string, on: boolean) => void, held: Map<string, HeldData>): Column<Row>[] => [
   // An asset in an emergency is red whatever its components say (IDENTITY_PLAN step 4).
   { label: '', width: '6px', cell: (r) => <span className={`dot dot--${'asset' in r && emergencyOf(r.asset) ? HEALTH_DOT.fail : HEALTH_DOT[healthOfRow(r)]}`} /> },
   { label: '', width: '10px', cell: (r) => ('asset' in r ? <Star on={!!r.asset.flags?.starred} onToggle={(on) => onStar(r.asset.id, on)} /> : null) },
@@ -112,6 +119,22 @@ const columnsFor = (agents: Map<string, AgentPresence>, onStar: (id: string, on:
     cell: (r) => ('team' in r || healthOf(r.asset) === 'offline' ? '—' : `${Math.round(r.asset.speed)} kn`),
     sort: (a, b) => ('asset' in a ? a.asset.speed : -1) - ('asset' in b ? b.asset.speed : -1),
   },
+  {
+    // Its critical data over its area, as its own node holds it (MESH_DATA_PLAN.md step 1).
+    label: 'Data',
+    width: '34px',
+    align: 'right',
+    cell: (r) => {
+      const d = dataOf(held, r)
+      if (!d) return '—'
+      return (
+        <span className={d.warn ? 'table__warn' : 'table__quiet'} title={d.title}>
+          {d.text}
+        </span>
+      )
+    },
+    sort: (a, b) => DATA_RANK(dataOf(held, a)) - DATA_RANK(dataOf(held, b)),
+  },
 ]
 
 /**
@@ -119,8 +142,8 @@ const columnsFor = (agents: Map<string, AgentPresence>, onStar: (id: string, on:
  * onto any of its members, to put it in that team; onto the assets in no team, or the space under the
  * list, to take it out. A right-click under the list makes a team.
  */
-export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu, onSetTeam, renaming, onRenamed, agents, onStar }: Props) {
-  const columns = useMemo(() => columnsFor(agents, onStar), [agents, onStar])
+export default function AssetPanel({ assets, teams, selectedId, onSelect, onMenu, onSetTeam, renaming, onRenamed, agents, onStar, held }: Props) {
+  const columns = useMemo(() => columnsFor(agents, onStar, held), [agents, onStar, held])
   const teamed = new Set(teams.flatMap((t) => t.memberIds))
   const rows: Row[] = [
     ...teams.map((team) => ({ team, members: membersOf(team, assets) })),

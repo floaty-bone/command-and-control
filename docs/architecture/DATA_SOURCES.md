@@ -120,6 +120,12 @@ audit and for the agent.
 
 ## Readiness and running without the internet
 
+- **Ready for the order** (item 18 step 1, `readiness.rs`). A source file may say `critical = true` (terrain). An
+  order whose asset's own node doesn't hold such a source along its route (the squares within 10 km of it, held,
+  named by the edition in force) is refused `Not ready: …`; only a person may give it anyway
+  (`CreateTask.confirm_not_ready`; `--order-gate refuse` forbids it). Its route check then says `Data short` until
+  the data arrives. The Assets table's Data column reads the asset's critical sources over its area: ✓, %, !.
+  Nodes hold their whole reach: there is no cap on what they hold (the user, 2026-11-14).
 - **At a glance.** The asset inspector's *On board* section lists what its node holds, grouped by tier. A versioned
   source's line gives how much of the reach is held and when it was last checked. If an asset's reach isn't fully held
   by a versioned source, every node shows it as an asset problem: `Data  Terrain heights 82% of reach held`

@@ -1114,7 +1114,11 @@ impl Node {
         }
         let by = format!("{agent} for {asker}");
         match body {
-            Request::CreateTask(c) => self.order(ClientRole::Operator, &by, c).await,
+            // An agent never gives an order short of its data anyway: it asks the operator (MESH_DATA_PLAN.md step 1).
+            Request::CreateTask(mut c) => {
+                c.confirm_not_ready = false;
+                self.order(ClientRole::Operator, &by, c).await
+            }
             Request::RescheduleTask(r) => self
                 .reschedule(ClientRole::Operator, &by, r)
                 .await
@@ -2081,6 +2085,18 @@ impl Node {
             if let Some(why) = crate::checks::refusal(self, c).await {
                 return Err(why);
             }
+            // Ready for the order (MESH_DATA_PLAN.md step 1): its critical data held along the route, here, on the
+            // asset's own node. Short, an operator may give it anyway; nobody else may.
+            if let Some(route) = &c.route
+                && !crate::readiness::may_give_anyway(role, owner, c.confirm_not_ready)
+            {
+                let points: Vec<(f64, f64)> = route.points.iter().filter_map(|p| p.at.as_ref()).map(|a| (a.lat_deg, a.lon_deg)).collect();
+                let ready = crate::readiness::of_route(self, &points).await;
+                if !ready.ready() {
+                    let name = self.state.lock().await.store.get(&c.assignee_id).and_then(|e| e.aliases).map_or(c.assignee_id.clone(), |a| a.name);
+                    return Err(crate::readiness::refusal(&name, &ready));
+                }
+            }
         }
         let asset = match &body {
             Request::CreateTask(c) if c.route.is_some() => Some(c.assignee_id.clone()),
@@ -2327,6 +2343,8 @@ impl Node {
                 leave_out: Vec::new(),
                 plan: task.plan.clone(),
                 route: None,
+                // Held while its asset's node was out of reach, it was never judged ready: judged now, on arrival.
+                confirm_not_ready: false,
             };
             let owner = owner_key(&self.node_id, &by.integration_name);
             match mesh

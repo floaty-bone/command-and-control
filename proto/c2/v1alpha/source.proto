@@ -69,6 +69,9 @@ message Source {
   // A versioned source's editions as their makers signed them (CRITICAL_DATA_PLAN.md step 2): the current one, and
   // from step 4 the next beside it. A node keeps only those that check out.
   repeated SignedEdition editions = 27;
+  // A wrong value could put a drone into the ground (DATA_STRATEGY.md section 2): terrain, later obstacles. An order
+  // whose asset doesn't hold such a source along its route asks the operator to confirm (MESH_DATA_PLAN.md step 1).
+  bool critical = 28;
 }
 
 // One edition of a versioned source (static, cycled, updated tiers; CRITICAL_DATA_PLAN.md step 2).
@@ -165,10 +168,10 @@ message MapTileKey {
 // What a terrain store holds: GLO-30's 1° tiles as published, its held regions downloaded in full, the rest as needed.
 message TerrainStore {
   repeated StoreRegion regions = 1;
-  // Tiles outside every held region, kept under the cap, and their bytes.
+  // Tiles outside every held region, and their bytes.
   uint32 other_tiles = 2;
   uint64 other_bytes = 3;
-  // The most those may take.
+  // No longer set (2026-11-14): there is no cap on what a store holds for now.
   uint64 cap_bytes = 4;
 }
 
@@ -187,8 +190,9 @@ message HeldData {
   repeated HeldSource sources = 2;
   // The farthest it holds for, from any of its assets: the largest area's radius.
   double reach_m = 3;
-  // What it holds on board, and the most it may.
+  // What it holds on board.
   uint64 bytes = 4;
+  // No longer set (2026-11-14): there is no cap on what a node holds for now; each asset's storage sizes it later.
   uint64 cap_bytes = 5;
   // The assets it holds for.
   repeated string asset_ids = 6;
@@ -221,6 +225,35 @@ message HeldSource {
   uint32 next_percent = 14;
   // The source's tier, so a node's holdings read by tier (CRITICAL_DATA_PLAN.md step 5).
   SourceTier tier = 15;
+  // The source is critical (Source.critical): the asset's Data column reads these.
+  bool critical = 16;
+}
+
+// How an order's asset stands with one source along the order's route (MESH_DATA_PLAN.md step 1).
+message ReadyLine {
+  string source_id = 1;
+  string name = 2;
+  // A critical source's parts the route needs, and how many of them its asset's node holds whole.
+  uint32 held = 3;
+  uint32 wanted = 4;
+  ReadyState state = 5;
+  bool critical = 6;
+  // A forecast's run, or when the newest held was made: its age is shown.
+  google.protobuf.Timestamp made_time = 7;
+  // A model's name: "GFS". Empty for the rest.
+  string model = 8;
+}
+
+enum ReadyState {
+  READY_STATE_UNSPECIFIED = 0;
+  // Held whole, checked, in force; or a forecast within its limit.
+  READY_STATE_OK = 1;
+  // Parts the route needs aren't held.
+  READY_STATE_SHORT = 2;
+  // Past its tier's limit: a forecast too old, a cycled edition ended.
+  READY_STATE_OLD = 3;
+  // Short because held parts failed their check.
+  READY_STATE_BAD = 4;
 }
 
 // A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).

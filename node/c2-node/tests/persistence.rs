@@ -96,6 +96,7 @@ fn order() -> Body {
         assignee_id: "a1".into(),
         spec: Some(hold()),
         route: None,
+        confirm_not_ready: false,
     })
 }
 

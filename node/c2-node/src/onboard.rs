@@ -6,8 +6,8 @@
 //! a margin; on an operator or gateway node, every asset's), lists the objects of each such source over them in
 //! priority order (the forecast hours holding now first, nearest an asset first), fetches what it lacks from
 //! whichever peer holds it, one at a time, and pins it: a pinned object is never pushed out by its type's budget.
-//! What falls outside is let go and ages out as any other object. Pinned bytes are capped, the far and late cut
-//! first. The node says what it holds on its own entity (`node-<id>`, `HeldData`), and answers the weather and the
+//! What falls outside is let go and ages out as any other object. There is no cap on what is held: the area is
+//! the bound, and each asset's own storage the limit (sized later). The node says what it holds on its own entity (`node-<id>`, `HeldData`), and answers the weather and the
 //! ground at any point or along any path from what it holds (`Query`'s `WeatherAt`, `WeatherAlong`, `TerrainAt`,
 //! `TerrainAlong`).
 
@@ -158,7 +158,7 @@ pub fn geodesic_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 }
 
 /// The role a source names for this node: asset nodes hold what assets do; operators and gateways what operators do.
-fn role_key(node: &Node) -> &'static str {
+pub(crate) fn role_key(node: &Node) -> &'static str {
     if node.is_asset_node() { "asset" } else { "operator" }
 }
 
@@ -167,7 +167,6 @@ fn role_key(node: &Node) -> &'static str {
 struct Want {
     id: String,
     source: String,
-    bytes: u64,
     /// Lower first: (class, then rank within it).
     order: (u8, i64, usize),
 }
@@ -201,44 +200,42 @@ fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64
             } else {
                 (4, now_h - last)
             };
-            out.push(Want { id: t.object_id.clone(), source: source_id.into(), bytes: t.bytes.into(), order: (class, rank, near) });
+            out.push(Want { id: t.object_id.clone(), source: source_id.into(), order: (class, rank, near) });
         }
     }
     if let Some(set) = &s.terrain {
         match editions {
             // The editions' sheets first: without them no square is used (CRITICAL_DATA_PLAN.md steps 3, 4).
             Some(ed) => {
-                let bytes: HashMap<&str, u32> = set.tiles.iter().map(|t| (t.object_id.as_str(), t.bytes)).collect();
                 for sheet in &ed.sheets {
-                    out.push(Want { id: sheet.clone(), source: source_id.into(), bytes: 0, order: (0, 0, 0) });
+                    out.push(Want { id: sheet.clone(), source: source_id.into(), order: (0, 0, 0) });
                 }
                 for p in &ed.parts {
                     let t = WeatherTile { lat0: p.lat0, lon0: p.lon0, size_deg: p.size_deg, ..Default::default() };
                     let Some(near) = rank_of(terrain, &t) else { continue };
-                    let b = bytes.get(p.object_id.as_str()).copied().unwrap_or(0);
-                    out.push(Want { id: p.object_id.clone(), source: source_id.into(), bytes: b.into(), order: (0, 0, near) });
+                    out.push(Want { id: p.object_id.clone(), source: source_id.into(), order: (0, 0, near) });
                 }
             }
             None => {
                 for t in &set.tiles {
                     let Some(near) = rank_of(terrain, t) else { continue };
-                    out.push(Want { id: t.object_id.clone(), source: source_id.into(), bytes: t.bytes.into(), order: (0, 0, near) });
+                    out.push(Want { id: t.object_id.clone(), source: source_id.into(), order: (0, 0, near) });
                 }
             }
         }
     }
     for (k, part) in s.layers.iter().flat_map(|l| l.snapshot_parts.iter()).enumerate() {
-        out.push(Want { id: part.clone(), source: source_id.into(), bytes: 0, order: (2, 0, k) });
+        out.push(Want { id: part.clone(), source: source_id.into(), order: (2, 0, k) });
     }
     out
 }
 
 /// Runs for as long as the node does.
-pub async fn run(node: Arc<Node>, cap: u64) {
+pub async fn run(node: Arc<Node>) {
     let mut last: Option<(HeldData, i64)> = None;
     loop {
         tokio::time::sleep(every()).await;
-        let held = pass(&node, cap).await;
+        let held = pass(&node).await;
         let now = Node::now_ms();
         if last.as_ref().is_none_or(|(h, at)| *h != held || now - at >= REPUBLISH_MS) {
             publish(&node, held.clone()).await;
@@ -247,15 +244,16 @@ pub async fn run(node: Arc<Node>, cap: u64) {
     }
 }
 
-/// One look: what is wanted, fetched in order up to the cap, the rest let go. Returns what is held.
-async fn pass(node: &Node, cap: u64) -> HeldData {
+/// One look: everything wanted over the reach, fetched in order (nearest and latest first), the rest let go. No cap
+/// on what is held: a node holds its assets' whole reach. Returns what is held.
+async fn pass(node: &Node) -> HeldData {
     let role = role_key(node);
     let now = Node::now_ms();
     let (sources, assets, weather, terrain, pinned) = {
         let st = node.state.lock().await;
         let assets = assets_held_for(&st, &node.node_id, node.is_asset_node());
-        let weather = squares(&areas(&st, &assets, WEATHER), crate::weather::SIZE, 400);
-        let terrain = squares(&areas(&st, &assets, TERRAIN), crate::weather::terrain::SQUARE, 20_000);
+        let weather = squares(&areas(&st, &assets, WEATHER), crate::weather::SIZE, usize::MAX);
+        let terrain = squares(&areas(&st, &assets, TERRAIN), crate::weather::terrain::SQUARE, usize::MAX);
         let reach = areas(&st, &assets, WEATHER).iter().map(|d| d.r_m).fold(0.0, f64::max);
         let sources: Vec<(String, Source)> = st
             .store
@@ -304,19 +302,8 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
         }
     }
     wanted.sort_by_key(|w| w.order);
-    // The cap, in order: what comes after it is the far and the late.
-    let mut total = 0u64;
-    let mut kept: Vec<Want> = Vec::new();
-    for mut w in wanted {
-        if let Some((_, b)) = pinned.get(&w.id) {
-            w.bytes = *b;
-        }
-        if total + w.bytes > cap && !kept.is_empty() {
-            continue;
-        }
-        total += w.bytes;
-        kept.push(w);
-    }
+    // All of it is kept: there is no cap on what a node holds.
+    let kept = wanted;
     let keep_ids: BTreeSet<&str> = kept.iter().map(|w| w.id.as_str()).collect();
     // Let go what isn't wanted any more.
     {
@@ -372,6 +359,7 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
                 next_edition: chosen.get(id).and_then(|c| c.next.as_ref()).map(|(e, _)| edition_name(e)).unwrap_or_default(),
                 next_percent: chosen.get(id).and_then(|c| c.next.as_ref()).map_or(0, |(_, p)| *p),
                 tier: s.tier,
+                critical: s.critical,
             }
         })
         .collect();
@@ -380,7 +368,7 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
         sources: held_sources,
         reach_m: reach,
         bytes: pinned.values().map(|(_, b)| b).sum(),
-        cap_bytes: cap,
+        cap_bytes: 0,
         asset_ids,
     }
 }

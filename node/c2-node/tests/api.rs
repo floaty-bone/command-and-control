@@ -249,6 +249,7 @@ async fn orders_reach_the_agent_and_stale_updates_are_refused() {
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
             route: None,
+            confirm_not_ready: false,
         }))
         .await
         .unwrap();
@@ -316,6 +317,7 @@ async fn workloads_cannot_give_orders_or_acknowledge() {
             assignee_id: "a1".into(),
             spec: Some(hold_spec()),
             route: None,
+            confirm_not_ready: false,
         }))
         .await;
     assert!(order.is_err());

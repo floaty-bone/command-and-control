@@ -75,6 +75,10 @@ pub struct TerrainFile {
     pub held: Vec<Region>,
     /// GLO-30: the map's terrain at zoom 0–8 outside the held regions, Terrarium tiles with {z}, {x} and {y}, fetched
     /// by the store and kept (TERRAIN_PLAN.md step 5). Without it that ground is drawn flat.
+    /// A wrong value could put a drone into the ground (DATA_STRATEGY.md section 2): an order whose asset doesn't
+    /// hold it along its route asks the operator to confirm (MESH_DATA_PLAN.md step 1).
+    #[serde(default)]
+    pub critical: bool,
     /// Its tier and the tier's limit (CRITICAL_DATA_PLAN.md step 1): `tier` is required.
     #[serde(default)]
     pub tier: Option<crate::sources::tier::Tier>,
@@ -563,12 +567,13 @@ fn source_of(
                     regions: regions.into_iter().map(|(name, held, wanted, bytes)| StoreRegion { name, held, wanted, bytes }).collect(),
                     other_tiles,
                     other_bytes,
-                    cap_bytes: s.cap_bytes(),
+                    cap_bytes: 0,
                 }
             }),
             map_tiles: maps.map(|m| m.lock().expect("map tiles").values().cloned().collect()).unwrap_or_default(),
             map_version: if maps.is_some() { overview::VERSION } else { 0 },
         }),
+        critical: f.critical,
         ..crate::sources::tier::base(f.rules())
     }
 }

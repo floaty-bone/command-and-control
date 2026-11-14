@@ -43,7 +43,7 @@ import { useTrail } from './lib/useTrail'
 import { useMergeSuggestions } from './lib/useMergeSuggestions'
 import { DISPOSITION_COLOR, OFFLINE_COLOR } from './lib/tokens'
 import { isAirborne } from './data/contacts'
-import { AUTO_PLAN, baseOf, BUILTIN, duplicate, NO_AVOIDING_ROUTE, planStanding, type FlightPoint, type Plan, type RouteTable, type SavedPreset, type StoredRoute } from './data/route'
+import { AUTO_PLAN, baseOf, BUILTIN, duplicate, NO_AVOIDING_ROUTE, NOT_READY, planStanding, type FlightPoint, type Plan, type RouteTable, type SavedPreset, type StoredRoute } from './data/route'
 import PresetDetail from './components/PresetDetail'
 import { CONTINGENCY, CORRELATION_PATH, dispositionToProto, DISPOSITION_PATH, HIGH_VALUE_PATH, specToProto, ruleToEntity, TASK_TYPE, teamToEntity, SIGNAL_TRACK_PATH, POINT_STATE_PATH, POINT_TRACK_PATH, planToProto, pointToEntity, presetToEntity, routeTableFromProto, THREAT_PATH, THREAT_RANGE_PATH, THREAT_CEILING_PATH, LINE_OF_SIGHT_PATH, THREAT_ANTENNA_PATH, trackToEntity, zoneToEntity, epoch } from './proto/convert'
 import { membersOf, nextTeamName, teamOf, type Team } from './data/teams'
@@ -126,6 +126,8 @@ export default function App() {
   // A refusal no route can fly clear of a threat's reach (ROUTE_PLANNING_PLAN step 4.3): the same order again with
   // exposure minimised, for the operator to give from the notice. Shown only while that notice is.
   const [exposedRetry, setExposedRetry] = useState<{ why: string; assetId: string; spec: TaskSpec; w: When; plan: Plan } | null>(null)
+  // An order refused for want of its critical data (MESH_DATA_PLAN.md step 1), kept so the operator can give it anyway.
+  const [notReadyRetry, setNotReadyRetry] = useState<{ why: string; assetId: string; spec: TaskSpec; w: When; plan: Plan } | null>(null)
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null)
   // The point whose sounding is shown, if one is selected (WEATHER_PLAN.md step 6), and what was selected before it.
   const sounding = soundingAt(selectedId)
@@ -323,11 +325,11 @@ export default function App() {
   )
   const presetSelected = !!selectedId && !!routeTable && (selectedId.startsWith(BUILTIN) || savedShown.some((p) => p.id === selectedId))
   const send = useCallback(
-    (assetId: string, spec: TaskSpec, w: When = NOW, given: Plan = plan) => {
+    (assetId: string, spec: TaskSpec, w: When = NOW, given: Plan = plan, confirmNotReady = false) => {
       showOrders()
       setPlan(AUTO_PLAN)
       if (!client) return
-      const body = { case: 'createTask' as const, value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w), plan: planToProto(given) } }
+      const body = { case: 'createTask' as const, value: { assigneeId: assetId, spec: { spec: specToProto(spec) }, ...timing(w), plan: planToProto(given), confirmNotReady } }
       // Seen at once, until the node's own order replaces it; an order for later waits on its node, no plan yet.
       const key = `sending-${Date.now().toString(36)}-${assetId}`
       const later = !!body.value.startTime
@@ -350,6 +352,7 @@ export default function App() {
           // Flying it exposed is a person's setting: the same order, exposure minimised.
           const exposed: Plan = { ...given, choices: { ...given.choices, exposure_mode: 'minimise' } }
           setExposedRetry(why.startsWith(NO_AVOIDING_ROUTE) ? { why, assetId, spec, w, plan: exposed } : null)
+          setNotReadyRetry(why.startsWith(NOT_READY) ? { why, assetId, spec, w, plan: given } : null)
         })
     },
     [client, timing, showOrders, plan],
@@ -1408,6 +1411,7 @@ export default function App() {
             teamOrders={ordersOfTeams}
             onMenu={openRowMenu}
             onStar={(id, on) => setFlag(id, 'starred', on)}
+            held={held}
             query={queries[railTab] ?? ''}
             onQuery={(q) => setQueries((all) => ({ ...all, [railTab]: q }))}
             agent={agent}
@@ -1432,6 +1436,18 @@ export default function App() {
                   }}
                 >
                   Fly exposed
+                </button>
+              )}
+              {notReadyRetry?.why === notice && (
+                <button
+                  className="btn btn--quiet app__notice-action"
+                  title="Give the same order now: it says the data it is short of until that arrives"
+                  onClick={() => {
+                    setNotice(null)
+                    send(notReadyRetry.assetId, notReadyRetry.spec, notReadyRetry.w, notReadyRetry.plan, true)
+                  }}
+                >
+                  Give anyway
                 </button>
               )}
             </p>
@@ -1618,6 +1634,10 @@ export default function App() {
               key={selected?.id ?? 'none'}
               asset={selected}
               held={(selected?.node && held.get(selected.node)) || null}
+              orderCheck={(() => {
+                const t = taskFor(tasks, selectedId)
+                return t ? checks.get(t.id) : undefined
+              })()}
               performance={performance}
               reach={reach}
               onDecideFit={decideFit}

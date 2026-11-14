@@ -1116,7 +1116,6 @@ export function entityToSource(e: Entity): Source {
                     regions: s.terrain.store.regions.map((r) => ({ name: r.name, held: r.held, wanted: r.wanted, bytes: Number(r.bytes) })),
                     otherTiles: s.terrain.store.otherTiles,
                     otherBytes: Number(s.terrain.store.otherBytes),
-                    capBytes: Number(s.terrain.store.capBytes),
                   },
                 }
               : {}),
@@ -1371,6 +1370,9 @@ export function presetToEntity(p: SavedPreset): Entity {
 }
 
 /** An asset's `check-` entity as one check per order (ROUTE_PLANNING_PLAN step 3.4). */
+/** `ReadyState` by its number on the wire. */
+const READY_STATES: ('ok' | 'short' | 'old' | 'bad')[] = ['ok', 'ok', 'short', 'old', 'bad']
+
 export function entityToChecks(e: Entity): OrderCheck[] {
   const r = e.routeCheck
   if (!r) return []
@@ -1380,6 +1382,17 @@ export function entityToChecks(e: Entity): OrderCheck[] {
     findings: o.findings.map((f) => ({ id: f.id, hard: f.hard, what: f.what, detail: f.detail })),
     note: r.note,
     forecast: r.forecast,
+    ready: o.ready.map((l) => ({
+      sourceId: l.sourceId,
+      name: l.name,
+      held: l.held,
+      wanted: l.wanted,
+      state: READY_STATES[l.state] ?? 'ok',
+      critical: l.critical,
+      model: l.model,
+      madeMs: l.madeTime ? timestampMs(l.madeTime) : 0,
+      madeAt: fromTime(l.madeTime),
+    })),
   }))
 }
 

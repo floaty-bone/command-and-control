@@ -1,8 +1,8 @@
 //! The terrain store (TERRAIN_PLAN.md): Copernicus GLO-30's tiles kept on a node's disk as published, the first
 //! small form of a store node. Only a node started with `--terrain-store <dir>` has one; it makes the terrain squares
 //! every other node holds from it. A held region (`held` in the terrain source's file) is downloaded once in full
-//! (step 3); anywhere else a tile is downloaded the first time it's needed and kept under the cap, least recently
-//! used first out. Until store nodes are designed properly, what the store doesn't hold comes from AWS.
+//! (step 3); anywhere else a tile is downloaded the first time it's needed and kept: there is no cap on what the
+//! store holds (its disk is the limit, sized later). Until store nodes are designed properly, what the store doesn't hold comes from AWS.
 //!
 //! On disk, one folder a tile with its five layers as AWS has them: `<dir>/glo30/N31_00_W008_00/DEM.tif`, `HEM.tif`,
 //! `EDM.tif`, `FLM.tif`, `WBM.tif`, each written to a `.part` file and renamed, so a cut-off download leaves nothing
@@ -81,7 +81,6 @@ pub struct Store {
     dir: PathBuf,
     /// The tiles' folder on AWS, ending in `/`: the terrain source's `url`.
     base_url: Mutex<String>,
-    cap_bytes: u64,
     held: Mutex<Vec<Region>>,
     decoded: Mutex<VecDeque<((i32, i32), Option<Arc<Tile>>)>>,
     sea: Mutex<HashSet<(i32, i32)>>,
@@ -108,7 +107,7 @@ pub fn of(node_id: &str) -> Option<Arc<Store>> {
 }
 
 impl Store {
-    pub fn open(dir: &Path, base_url: &str, cap_gb: f64) -> Result<Store, String> {
+    pub fn open(dir: &Path, base_url: &str) -> Result<Store, String> {
         let root = dir.join("glo30");
         std::fs::create_dir_all(&root).map_err(|e| format!("terrain store {}: {e}", root.display()))?;
         // What a killed download left.
@@ -123,7 +122,6 @@ impl Store {
         let (sea, withheld) = (read_set("sea.txt"), read_set("withheld.txt"));
         let store = Store {
             base_url: Mutex::new(slash(base_url)),
-            cap_bytes: (cap_gb * 1e9) as u64,
             held: Mutex::new(Vec::new()),
             decoded: Mutex::new(VecDeque::new()),
             sea: Mutex::new(sea),
@@ -202,10 +200,6 @@ impl Store {
 
     pub fn held(&self) -> Vec<Region> {
         self.held.lock().expect("held").clone()
-    }
-
-    pub fn cap_bytes(&self) -> u64 {
-        self.cap_bytes
     }
 
     /// The store's folder (`<dir>/glo30`): what is made from its tiles is kept beside them.
@@ -309,7 +303,6 @@ impl Store {
     /// say so. A missing file is never taken as sea.
     pub async fn download(&self, t: (i32, i32)) -> Result<(), String> {
         if self.has(t) {
-            touch(&self.folder(t));
             return Ok(());
         }
         let _one = self.fetching.lock().await;
@@ -352,7 +345,6 @@ impl Store {
             }
         }
         tracing::info!(tile = name, "GLO-30 tile stored");
-        self.trim();
         Ok(())
     }
 
@@ -475,31 +467,6 @@ impl Store {
             .collect()
     }
 
-    /// Past the cap, the least recently used tiles outside every held region go.
-    fn trim(&self) {
-        let held = self.held();
-        let mut loose: Vec<((i32, i32), u64, std::time::SystemTime)> = self
-            .on_disk()
-            .into_iter()
-            .filter(|(t, _)| !held.iter().any(|r| r.contains(*t)))
-            .map(|(t, b)| {
-                let used = std::fs::metadata(self.folder(t).join("DEM.tif")).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-                (t, b, used)
-            })
-            .collect();
-        let mut total: u64 = loose.iter().map(|l| l.1).sum();
-        loose.sort_by_key(|l| l.2);
-        for (t, b, _) in loose {
-            if total <= self.cap_bytes {
-                break;
-            }
-            if std::fs::remove_dir_all(self.folder(t)).is_ok() {
-                total -= b;
-                self.decoded.lock().expect("decoded").retain(|(k, _)| *k != t);
-                tracing::info!(tile = glo30::name(t.0, t.1), "GLO-30 tile let go: over the store's cap");
-            }
-        }
-    }
 }
 
 /// A file's MD5, in lowercase hex, read in pieces.
@@ -577,13 +544,6 @@ fn slash(url: &str) -> String {
     if url.ends_with('/') { url.to_string() } else { format!("{url}/") }
 }
 
-/// Marks a tile used now, for the cap's least-recently-used order.
-fn touch(folder: &Path) {
-    if let Ok(f) = std::fs::File::options().append(true).open(folder.join("DEM.tif")) {
-        let _ = f.set_modified(std::time::SystemTime::now());
-    }
-}
-
 fn read_tile(folder: &Path) -> Result<Tile, String> {
     let mut layers = HashMap::new();
     for p in PARTS {
@@ -644,7 +604,7 @@ mod tests {
     #[test]
     fn a_raw_file_is_named_with_its_md5_and_found_when_it_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path(), AWS, 1.0).unwrap();
+        let store = Store::open(dir.path(), AWS).unwrap();
         let folder = store.folder((31, -8));
         std::fs::create_dir_all(&folder).unwrap();
         for p in PARTS {
@@ -727,7 +687,7 @@ mod tests {
 
     /// A store on `dir` fetching from the stub at `url`, GLO-90's list included.
     fn stub_store(dir: &Path, url: &str) -> Store {
-        let store = Store::open(dir, url, 50.0).unwrap();
+        let store = Store::open(dir, url).unwrap();
         store.set_land_list(&format!("{url}glo90/tileList.txt"));
         store
     }
@@ -826,7 +786,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("c2-terrain-nolists-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // No lists to be had (a closed port): an unknown tile is an error, not sea.
-        let store = Store::open(&dir, "http://127.0.0.1:9/", 50.0).unwrap();
+        let store = Store::open(&dir, "http://127.0.0.1:9/").unwrap();
         store.set_land_list("http://127.0.0.1:9/glo90/tileList.txt");
         let err = store.download((40, 44)).await.unwrap_err();
         assert!(err.contains("tile lists"), "{err}");
@@ -843,7 +803,7 @@ mod tests {
         assert_eq!(kept.trim(), "N30_00_W020_00");
         // A store opened on lists already on disk checks at once, with no internet.
         std::fs::write(dir.join("glo30/sea.txt"), "N40_00_E044_00\n").unwrap();
-        let offline = Store::open(&dir, "http://127.0.0.1:9/", 50.0).unwrap();
+        let offline = Store::open(&dir, "http://127.0.0.1:9/").unwrap();
         assert!(!offline.is_sea((40, 44)));
         let _ = std::fs::remove_dir_all(&dir);
     }

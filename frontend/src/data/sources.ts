@@ -9,12 +9,11 @@ export type SourceState = 'ok' | 'stale' | 'unreachable' | 'needsKey' | 'refused
 export type SourceTier = 'static' | 'cycled' | 'updated' | 'event' | 'perishable'
 export type LayerStyle = 'point' | 'line' | 'area'
 
-/** A terrain store (TERRAIN_PLAN.md step 3): each held region's 1° tiles held of all, and the rest under the cap. */
+/** A terrain store (TERRAIN_PLAN.md step 3): each held region's 1° tiles held of all, and the rest as needed. */
 export interface TerrainStore {
   regions: { name: string; held: number; wanted: number; bytes: number }[]
   otherTiles: number
   otherBytes: number
-  capBytes: number
 }
 
 export interface SourceLayer {

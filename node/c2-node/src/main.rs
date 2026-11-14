@@ -77,20 +77,15 @@ struct Args {
     /// holds, what its peers hold, and what a data file brought.
     #[arg(long)]
     no_internet: bool,
-
-    /// The most this node holds on board of the sources it keeps for its assets' reach, in MB (WEATHER_PLAN.md
-    /// step 3): the farthest and latest go first. GLO-30's squares are ~4 MB each in mountains (TERRAIN_PLAN.md).
-    #[arg(long, default_value_t = 4000)]
-    onboard_mb: u64,
+    /// An order whose asset doesn't hold its critical data along the route (MESH_DATA_PLAN.md step 1): `warn`, the
+    /// operator may give it anyway; or `refuse`, it is never given.
+    #[arg(long, default_value = "warn", value_parser = ["warn", "refuse"])]
+    order_gate: String,
 
     /// Keep a terrain store here (TERRAIN_PLAN.md): Copernicus GLO-30's tiles as published, held regions in full and
     /// the rest as needed. Only a node with one makes terrain from GLO-30; others take it from the mesh.
     #[arg(long, requires = "egm2008")]
     terrain_store: Option<std::path::PathBuf>,
-
-    /// The most the store keeps outside its held regions, in GB; the least recently used go first.
-    #[arg(long, default_value_t = 50.0)]
-    terrain_store_gb: f64,
 
     /// GeographicLib's EGM2008 1′ grid (`egm2008-1.pgm`, fetched as geodesy/README.md says), which GLO-30's heights
     /// are measured from. Needed with --terrain-store.
@@ -305,6 +300,7 @@ async fn main() -> std::io::Result<()> {
         }
         return Ok(());
     }
+    c2_node::readiness::set_refuse(args.order_gate == "refuse");
     if args.no_internet {
         c2_node::sources::http::set_no_internet(true);
         tracing::info!("no internet: every outside fetch is refused");
@@ -399,9 +395,9 @@ async fn main() -> std::io::Result<()> {
     if let (Some(dir), Some(grid)) = (&args.terrain_store, &args.egm2008) {
         let grid = grid.clone();
         match tokio::task::spawn_blocking(move || c2_route::geoid2008::load(&grid)).await {
-            Ok(Ok(())) => match c2_node::weather::store::Store::open(dir, c2_node::weather::store::AWS, args.terrain_store_gb) {
+            Ok(Ok(())) => match c2_node::weather::store::Store::open(dir, c2_node::weather::store::AWS) {
                 Ok(store) => {
-                    tracing::info!(dir = %dir.display(), cap_gb = args.terrain_store_gb, "terrain store");
+                    tracing::info!(dir = %dir.display(), "terrain store");
                     c2_node::weather::store::set(&node.node_id, std::sync::Arc::new(store));
                 }
                 Err(why) => tracing::error!(why, "no terrain store"),
@@ -415,11 +411,10 @@ async fn main() -> std::io::Result<()> {
         let node = node.clone();
         tokio::spawn(async move { c2_node::sources::run(node, &dir).await });
     }
-    // Every node holds on board what its assets decide with, for their reach.
+    // Every node holds on board what its assets decide with, for their whole reach: no cap on what it holds.
     {
         let node = node.clone();
-        let cap = args.onboard_mb.saturating_mul(1_000_000);
-        tokio::spawn(async move { c2_node::onboard::run(node, cap).await });
+        tokio::spawn(async move { c2_node::onboard::run(node).await });
     }
     // What it holds of versioned sources, checked again now and then (CRITICAL_DATA_PLAN.md step 3).
     tokio::spawn(c2_node::scrub::run(node.clone()));

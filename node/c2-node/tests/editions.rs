@@ -197,6 +197,55 @@ async fn an_edition_vouches_only_for_the_source_it_names() {
     assert!(ops.state.lock().await.store.get("src-wx-gfs").is_none());
 }
 
+/// MESH_DATA_PLAN.md step 1: an order's route is ready when every square of a critical source within the corridor
+/// is held here, by the edition in force; a square the edition holds as known empty (sea) counts as held.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_route_is_ready_only_when_its_critical_squares_are_held_here() {
+    use c2_node::onboard::squares;
+    use c2_node::pb::{SheetList, SheetPart};
+    use c2_node::readiness::{corridor, of_route};
+    let gw_id = identity("gw", "gateway", &[pki::DATA]);
+    let (gw, _m) = node(gw_id.clone(), 17714, &[]).await;
+    let route = [(31.1, -7.95), (31.1, -7.85)];
+    let need = squares(&corridor(&route), 0.25, 100);
+    assert!(need.len() >= 2, "{need:?}");
+    // Every square but the last is a real object; the last is known empty, as all sea.
+    let mut parts = Vec::new();
+    for (k, &(lat0, lon0)) in need.iter().enumerate() {
+        let id = if k + 1 == need.len() { String::new() } else { gw.put_object(format!("square {k}").as_bytes(), c2_node::weather::terrain::TERRAIN_TILE).await.unwrap() };
+        parts.push(SheetPart { lat0, lon0, size_deg: 0.25, object_id: id });
+    }
+    let list = SheetList { parts: parts.clone() };
+    let sheet = gw.put_object(&list.encode_to_vec(), editions::EDITION_SHEET).await.unwrap();
+    let e = Edition { sheets: vec![editions::sheet((30.0, -10.0), &list, sheet)], ..edition(1) };
+    let mut source = terrain(vec![editions::sign(&gw_id, "gw", e)]);
+    let s = source.source.as_mut().unwrap();
+    s.critical = true;
+    s.onboard = vec!["asset".into(), "operator".into()];
+    publish(&gw, source).await;
+
+    // Nothing pinned: short by every real square.
+    let r = of_route(&gw, &route).await;
+    assert!(!r.ready());
+    let l = &r.lines[0];
+    assert_eq!((l.held, l.wanted), (1, need.len() as u32), "only the known-empty one counts: {r:?}");
+    assert!(r.short().starts_with("Terrain heights 1 of"), "{}", r.short());
+    // All but one pinned: still short, by one.
+    for p in &parts[1..parts.len() - 1] {
+        gw.state.lock().await.db.pin(&p.object_id, "src-terrain", 10).unwrap();
+    }
+    let r = of_route(&gw, &route).await;
+    assert_eq!(r.lines[0].held, need.len() as u32 - 1);
+    assert!(!r.ready());
+    // The last real one: ready.
+    gw.state.lock().await.db.pin(&parts[0].object_id, "src-terrain", 10).unwrap();
+    let r = of_route(&gw, &route).await;
+    assert!(r.ready(), "{r:?}");
+    // A route the edition doesn't cover at all: short, wanted all, held none.
+    let far = of_route(&gw, &[(40.1, 44.1), (40.1, 44.2)]).await;
+    assert!(!far.ready() && far.lines[0].held == 0);
+}
+
 /// One square in its own sheet, stored on `node`: the edition naming it, and the square's id.
 async fn one_square(node: &Node, version: &str, effective_from_ms: Option<i64>, bytes: &[u8]) -> (Edition, String) {
     use c2_node::pb::{SheetList, SheetPart};

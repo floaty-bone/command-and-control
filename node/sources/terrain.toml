@@ -10,6 +10,9 @@ group = "Terrain"
 shape = "grid"
 # How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
 tier = "static"
+# A wrong height could put a drone into the ground: an order whose asset doesn't hold it along the route asks the
+# operator to confirm (MESH_DATA_PLAN.md step 1).
+critical = true
 format = "glo30"
 url = "https://copernicus-dem-30m.s3.amazonaws.com/"
 spacing_arcsec = 1.0

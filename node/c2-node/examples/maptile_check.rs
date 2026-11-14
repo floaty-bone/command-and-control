@@ -19,7 +19,7 @@ async fn main() -> Result<(), String> {
     };
     let (z, x, y): (u8, u32, u32) = (z.parse().map_err(|_| "z")?, x.parse().map_err(|_| "x")?, y.parse().map_err(|_| "y")?);
     c2_route::geoid2008::load(std::path::Path::new(grid))?;
-    let st = store::Store::open(std::path::Path::new(dir), store::AWS, 50.0)?;
+    let st = store::Store::open(std::path::Path::new(dir), store::AWS)?;
     let bytes = std::fs::read(png_path).map_err(|e| e.to_string())?;
     let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().map_err(|e| e.to_string())?;
     let mut rgb = vec![0u8; reader.output_buffer_size()];
@@ -52,7 +52,7 @@ async fn main() -> Result<(), String> {
 
 async fn points(dir: &str, grid: &str, file: &str) -> Result<(), String> {
     c2_route::geoid2008::load(std::path::Path::new(grid))?;
-    let st = store::Store::open(std::path::Path::new(dir), store::AWS, 50.0)?;
+    let st = store::Store::open(std::path::Path::new(dir), store::AWS)?;
     let views: std::collections::BTreeMap<String, Vec<(f64, f64, Option<f64>)>> =
         serde_json::from_str(&std::fs::read_to_string(file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     for (view, pts) in views {
