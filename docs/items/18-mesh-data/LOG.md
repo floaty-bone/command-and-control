@@ -12,3 +12,8 @@ language (`c2-core`: protocol, sync, identity, objects) but each kind is its own
 compute, by Cargo features; the drone build contains no store or gateways, measured); capabilities and holdings
 announced; the nearest holder asked, transfers in pieces; two copies of critical data; readiness per node before an
 operation; heavy work offloaded, never required. First step: the core and role builds.
+
+*Planned in full 2026-11-14.* After the data strategy ([DATA_STRATEGY.md](DATA_STRATEGY.md)) and its two safety fixes
+(item 17's and item 19's logs), the plan was reordered by risk with the user: 1 ready for the order (the gate),
+2 transfers in pieces, 3 links by class and the load over a wire, 4 holdings announced and the nearest holder,
+5 two copies of critical data, 6 a build per role. Compute offload and the in-flight updates per route went to Later.

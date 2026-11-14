@@ -1,109 +1,276 @@
-# Data held in the mesh: node roles, storage and compute
+# Data held in the mesh: loaded before it is needed, moved without starving the link
 
-*Outlined 2026-11-13. Roadmap item 18, after item 17 (terrain).* This records the design agreed with the user; it is
-planned in full (every step designed, choices for the user) before work starts, like every item.
+*Outlined 2026-11-13. Planned in full 2026-11-14, after the data strategy ([DATA_STRATEGY.md](DATA_STRATEGY.md)) and
+its two safety fixes (missing tiles read as sea; sources taken unsigned). Roadmap item 18.* The steps were reordered
+by risk with the user (2026-11-14): first what keeps a drone flying when its links are jammed (data held before the
+order, loaded over a cable, moved in pieces, links used by class), then copies and holders, the builds per role last.
 
 ## The rule
 
-The internet can be cut from **every** node. Nodes use it while it's there (weather and other outside data that
-matters), but critical data, terrain first, must stay available without it. The mesh mixes very different machines:
-drones, operator laptops and tablets, and big machines (servers, even supercomputers). Some are storage and compute
-nodes: they hold data for everyone and do heavy work for others. What one holds is a matter of configuration: this
-dev PC holds Morocco (about 7 GB of GLO-30) because of its disk and connection, and the same code holds a theatre or
-the world on a machine that can.
+The internet can be cut from **every** node, and datalinks are often jammed. Our assets decide alone (the user,
+2026-11-14), so each must hold everything it decides with for its area **before** it needs it. Nothing that keeps a
+drone safe depends on what arrives in flight. Big, slow data is loaded over a wire; small, fast data goes over
+whatever link is up; the drone's own sensors win in the moment (DATA_STRATEGY.md §1).
 
-## 1. Data, by what happens when the internet is cut
+## What's there today
 
-| Kind | Examples | With the internet cut |
-| ---- | -------- | --------------------- |
-| Critical, slow to change | terrain, coastline and basemap, airfields, obstacles, zones, vehicle models | Must already be inside the mesh: it can't be fetched after the cut. A pre-positioning problem, not a storage one. |
-| Perishable, from outside | weather, NOTAMs, lightning, AIS | The last copy kept and its age shown; a forecast stays useful for hours, less and less; the drones' own measurements (wind) become the source; the planner's margins widen with age. |
-| Made by the mesh | tracks, orders, routes, alerts | Never needed the internet. |
+- **Held for reach (item 14, `onboard.rs`).** Every 20 s each node works out the discs round its assets (where each
+  is, its home, its live order's target, as far as it can reach plus a margin) and pins every object of every
+  `onboard` source over them, nearest first, under `--onboard-mb` (500 MB). Its `HeldData` (per source: held,
+  wanted, bytes, run) goes on its node entity, so every node sees what every other holds.
+- **Readiness shown, not enforced (item 19 step 5).** The inspector's *On board* section lists what an asset's node
+  holds by tier. A versioned source not fully held over the reach raises a Caution problem on the asset,
+  `Data  Terrain heights 82% of reach held` (`problems::reach_short`). Nothing stops an order.
+- **Signed, checked data (item 19, and 2026-11-14).** Terrain arrives as signed editions; every source only from a
+  node with the right for it; objects named by their hash, checked on arrival and while held (`scrub.rs`).
+- **Objects fetched whole in 5 s (`Mesh::fetch_object`).** One query to every peer, the first good reply taken,
+  `COMMAND_TIMEOUT` 5 s. A 4 MB terrain square never arrives over a real radio link (ISSUES.md).
+- **One link, four priorities (`impair.rs`).** The outbox drains Command, Alert, Durable, Ephemeral (latest position
+  only) under a byte-rate cap. The test harness sets loss, latency, rate and cut per node or per link
+  (`LinkImpairment`, `NodeLink`, the link popover). There is no notion of what kind of link it is.
+- **One program made different by flags** (`--sources`, `--terrain-store`, `--history`, gateways, the agent).
+- **Data on a file** (`c2-node data export/import`), checked byte for byte like the mesh.
 
-## 2. Same language, different software per role
+## Principles
 
-Every node speaks the same language; each kind of node is its own build.
+- **The order is the gate, not the launch.** There is no "on the ground" state in the system, and a re-task in
+  flight needs the same check as a first launch. So an order is checked against the data its route needs: held,
+  checked, in force. Launch is the first order.
+- **Bulk travels by wire.** Terrain, imagery, model runs go over a cable link (cable, LAN, Wi-Fi at the ground
+  station). Over a radio only what is small and urgent goes. A node always knows which kind each of its links is.
+- **Nothing starves a command.** Big transfers go in pieces, at the lowest priority, resumable, each piece timed by
+  the link it crosses.
+- **Ask the nearest holder.** Nodes say what they hold and what they are (disk, power, internet, links); a node asks
+  holders over its best link first.
+- **Critical data in two places at least**, on different nodes.
+- **Same language, different software.** One core every node shares; a build per role, the drone's smallest.
 
-**Shared, in one core crate (`c2-core`)**, because it must be identical for nodes to understand and trust each other:
-the wire protocol and data model (the proto files), identity and trust (keys, certificates, revocation), how nodes
-sync and fetch from each other, and how data is named and checked (object ids). Two copies of this would drift and
-break the mesh in subtle ways.
+## Settings
 
-**Not shared: the jobs.**
+New, beside the existing link settings; defaults shown, each the user's to change (choices below).
 
-| | Drone (edge) | Operator laptop / tablet | Store / compute |
-| - | ------------ | ------------------------ | --------------- |
-| Priority | Never fail, predictable, small | Responsive, shows everything | Throughput, capacity |
-| Memory and disk | Fixed, bounded | Moderate | Terabytes, grows |
-| Holds | What its reach needs, at full precision | The operation's area and its overviews | Whole regions in full |
-| Contains | Own state, reach data, planner, guard, link | The operator's picture, the browser's API, planning on request | Bulk data, history, heavy jobs, outside fetchers |
-| Must not contain | Storage server, history, TAK / Lattice gateways, outside fetchers | Region storage (by default) | Flight logic |
-| Certification, attack surface | Matters most: every line on board must be justified and defended | Medium | Behind the mesh |
+| Setting | Default | What |
+| ------- | ------- | ---- |
+| `order_gate` | `refuse` | An order whose asset doesn't hold its critical data over the route: `refuse`, or `warn` (the operator confirms) |
+| `piece_kb` | 64 | Size of one piece of a large object |
+| `piece_over_kb` | 256 | Objects larger than this travel in pieces |
+| Link class budgets | cable: none · radio: 2 KB/s for data · satcom: 200 B/s · cellular: 20 KB/s | Bytes per second a class may spend on data (not commands), per link |
+| `bulk_on_radio` | `never` | Bulk over a radio: `never`, or `idle` (only while nothing else waits) |
+| `copies` | 2 | Whole copies of each critical edition the mesh keeps |
 
-A role build takes only the modules it needs, chosen at compile time (Cargo features), not runtime flags: the drone
-build physically doesn't contain the store or the gateways. Store and compute speak the protocol at their edge and
-inside may be whatever suits the job (a real database, an object store, several machines behind one node identity).
+---
 
-The drone already has the right layering: the flight controller's firmware on the microcontroller (safety-critical,
-separate code), the node on the companion computer, the agent beside it (optional).
+## Step 1: Ready for the order
 
-*Today:* `c2-node` is one program made different by flags (`--terrain-store`, `--history`, `--cot-tcp`, the
-gateway lease, the agent). Fine for building fast; this item ends it.
+**What the operator sees.**
+- An order whose asset doesn't hold its critical data along the route is **refused with why**, the way an order no
+  route can be found for is refused today: `BRAVO-2 not ready: Terrain heights 1,204 of 1,468 squares along the
+  route (82%)`. With `order_gate = warn`, the order flow shows the same line and asks to confirm.
+- The **Assets table gains a Data column**: `✓` when everything the asset's area needs is held and checked, the
+  percentage held when short, `!` when something held failed its check or is out of date. 11 px, dim when ✓.
+- The inspector's **On board** section gains a first line for the live order: `For this order: Terrain ✓ ·
+  Obstacles — · GFS 12Z 2 h ✓`. A source the asset doesn't need shows `—`.
+- A live order whose data falls short later (an edition recalled, a square failing its check) gets a route-check
+  finding, `Data: terrain along leg 3 no longer held`, and the re-plan treats that ground as unknown.
 
-## 3. Nodes announce what they can do and hold
+**What "ready" means.** For each `onboard` source the asset's role holds:
+- **Static, cycled, updated (versioned):** every part the route needs is held whole on the asset's node, checked (on
+  arrival or by the scrub) and named by the edition in force. "The route needs" is the squares within the terrain
+  clearance radius of the route, plus the reach discs round its end, its divert and its home (today's discs).
+- **Perishable:** the run or observation held is within its tier's limit. Out of date never refuses (it widens
+  margins later): it shows, and warns.
+- **Event:** nothing to check; items in force are held.
+- **Unknown ground** (a withheld tile, `NaN`) counts as held, but the planner already refuses to route over it
+  ("Terrain not held"). The gate adds nothing there.
 
-Each node publishes its capabilities: storage (how much, which regions and datasets it holds), compute (cores, GPU,
-model), links (to which peers, how good; whether it has internet now), power (mains or battery). Roles follow from
-that; nothing is hard-wired to a node's name. The terrain store's `TerrainStore` (regions held / wanted) is the first
-piece of this.
+**Wire.**
+- `Readiness { ready: bool, lines: [ReadyLine { source_id, name, held, wanted, state }] }`, where `state` is one of
+  `ok`, `short`, `old`, `bad`. On `Task` (with the route check) and, for the asset's whole area, on the asset's
+  entity beside its problems.
+- `CreateTask` refusal text as above.
 
-## 4. Data moves down the tiers, like a cache
+**Node.**
+- `readiness.rs`: given an asset's node state, its sources and a route (or none, for the area), returns `Readiness`.
+  It reads what `onboard.rs` already tracks (pinned, held, checked); no new bookkeeping.
+- `plans.rs`: after a route is planned on the asset's node, readiness is checked before the order is taken. Refused,
+  or flagged for `warn`.
+- `checks.rs`: the walk ahead re-checks readiness for live and queued orders, and raises the finding.
+- `problems::reach_short` stays for the asset's area as a whole; the Data column reads the asset's `Readiness`.
 
-Drone ← operator laptop ← store ← internet. A node needing something asks the nearest holder, by link quality not
-distance; the internet only fills the stores.
+**Agent.** Its `give_order` result carries the refusal; `who_can` marks an asset not ready.
 
-- **At least two copies of critical data**, on different nodes: losing the store node doesn't take the terrain.
-- **Big transfers never starve commands**: in pieces, resumable, at low priority, timed by the link (the 5 s object
-  fetch in ISSUES.md).
+**Edge cases.** An asset whose node is offline is judged from its last `HeldData`, marked stale. A team order checks
+each member; members not ready are left out with why, as members that can't go are today.
 
-## 5. Readiness before an operation
+**Checks.**
+- Unit tests: readiness over a route with squares missing, a part failing its check, an edition not yet in force, an
+  old forecast.
+- `npm run sim:ready` (new, test mesh 7340–7342: ops, asset, store): an order to a place whose squares the asset
+  doesn't hold is refused with the count; once loaded it is taken; a square corrupted on disk turns the Data column
+  `!` and raises the route finding.
+- Browser: the Data column and the On board line at 11 px.
 
-Before an operation the system works out what each node will need (the operation's area and margins, each drone's
-reach, its diverts), loads it ahead (like an airline's navigation database loaded before flight), and shows the
-operator a check per node: `BRAVO-2  terrain ✓ · airfields ✓ · weather 2 h old`. "Will this still work if the
-internet is cut?" is seen before launch, not found out after.
+**Out of scope.** How the data gets there (steps 2–4).
 
-## 6. Compute nodes, bounded
+---
 
-Heavy jobs go to a capable node (250 km reach fields, route sweeps, overviews, decoding forecasts); results come back
-as objects, kept and reused. Every node keeps a simpler answer of its own: a drone's planner and guard never depend on
-a compute node, any more than on the internet. The big machine makes things better; it is never required.
+## Step 2: Transfers in pieces
+
+**What the operator sees.** On board lines that are loading show progress and rate: `Terrain heights loading 40% ·
+12 of 30 MB · 6 KB/s · ~50 min`. Over a slow link, commands and positions keep flowing while it loads.
+
+**Wire.**
+- An object over `piece_over_kb` is stored as its **pieces** (each `piece_kb`, each an object named by its hash) and a
+  small **manifest** object listing them, named by the hash of the whole. Every reader asks for the whole by its id,
+  as today; the node assembles it and checks the whole against its id.
+- `Tier::Bulk` in the outbox, below `Ephemeral`: pieces leave only when nothing else waits.
+
+**Node.**
+- `pieces.rs`: split on `put_object`, assemble on `get`. A piece fetched is kept, so a cut transfer resumes where it
+  stopped. Pieces of a pinned object are pinned with it.
+- `fetch_object` asks for pieces, several in flight, each with a timeout sized to the link's rate (a piece at 2 KB/s
+  waits 32 s plus latency, never 5 s); a piece that times out is asked of another holder.
+- A whole object already held is served whole to an old peer (mixed versions during the change).
+
+**Edge cases.** A piece whose bytes don't match its hash is dropped and asked of another holder, the sender counted
+as rejected (as today). A manifest naming a piece no holder has: the object stays loading and says so.
+
+**Checks.**
+- Unit tests: split and assemble, resume from half the pieces, a wrong piece refused.
+- `sim:ready` adds: a 4 MB square crosses a link capped at 6 KB/s; a Move order given meanwhile reaches the asset in
+  the same time as on an idle link (within 1 s); the link cut at half and restored, only the missing pieces cross.
+- The ISSUES.md entry *A terrain square is fetched from a peer within 5 s* is closed.
+
+**Out of scope.** Which link carries the pieces (step 3).
+
+---
+
+## Step 3: Links by class, and the load over a wire
+
+**What the operator sees.**
+- Each link in the link popover and the asset's inspector shows its **class**: `cable`, `radio`, `satcom`,
+  `cellular`. In the test harness the class is set there, like loss and rate.
+- On a radio, an asset's On board says what waits for a wire: `Bulk held back: 1.3 GB to load on cable`.
+- On a cable, it loads at the link's speed: `loading over cable 38 MB/s`, and the Data column turns ✓.
+- Satcom and cellular show as *outside network* (someone else's), dimmed.
+
+**Wire.** `LinkImpairment` gains `class`. A node's presence lists its links with their class.
+
+**Node.**
+- A link's class comes from configuration: `--connect tcp/10.0.0.2:7447#radio` (cable when not said, so today's
+  demo stays as it is), or from the harness.
+- **Priorities by class** (DATA_STRATEGY.md §4.4): commands and recalls, then hazards, tracks and telemetry, own
+  measurements, routine data, bulk. Each class has a budget for everything below commands; bulk goes only on a cable
+  (or a radio while idle, if `bulk_on_radio = idle`).
+- **Bulk is held back at the answer.** Zenoh routes for us, so a node can't pick the link a reply leaves by; instead
+  it answers a piece request at once over a cable link, and holds it back (answering "later") over any other.
+- **Budgets per tier on board:** `--onboard-mb` is shared by tier, critical first, so weather can never push out
+  terrain.
+
+**Edge cases.** A node with only radio links never loads bulk; its readiness says so (step 1) before any order. A
+link whose class changes mid-load stops at the next piece and resumes when a cable returns.
+
+**Checks.**
+- `sim:ready` adds: the asset on a radio link loads nothing bulk while its positions and orders flow; switched to
+  cable, it loads its area and turns ready; switched back mid-load, it stops; switched again, it finishes without
+  fetching a piece twice.
+- `sim:check` and `sim:offline` still pass (cable by default).
+
+**Out of scope.** Choosing which holder to ask (step 4); the in-flight updates for each route (Later).
+
+---
+
+## Step 4: Holdings announced, the nearest holder asked
+
+**What the operator sees.**
+- A node's inspector says what it is and holds: `gw-1 · store · disk 1.2 TB free · mains · internet up · Terrain
+  Morocco 84 tiles 7.1 GB · GFS 12Z`.
+- An asset's On board line says where it loads from: `from gw-1 over cable`.
+
+**Wire.** `HeldData` gains, per versioned source, the sheets held whole (their ids), and the node's capabilities:
+disk total and free, power (mains or battery), internet (up, down, cut by `--no-internet`), links and their class.
+
+**Node.** `fetch_object` asks the nodes announcing the object's sheet first, best link first (cable, then radio,
+then satcom), and only then every peer, as today.
+
+**Checks.** `sim:ready` adds a second holder behind a slow link: the asset loads from the near one; the near one cut,
+it loads the rest from the far one.
+
+---
+
+## Step 5: Two copies of critical data
+
+**What the operator sees.** Each critical source says how many whole copies the mesh holds for each region: `Terrain
+heights · 2 copies (gw-1, store-2)`. Fewer than `copies` raises a Caution problem on the source: `one copy left
+(gw-1)`.
+
+**Node.**
+- A **store** is a node started with `--store` (choice 4): it holds every critical edition whole for its configured
+  regions, copying from another store over cable at bulk priority.
+- Every node counts whole copies from the holdings announced (step 4).
+
+**Checks.** `sim:ready` with two stores: the second fills from the first; the first stopped, the problem is raised
+and an asset still loads its area from the second.
+
+---
+
+## Step 6: A build per role
+
+**What changes.** `c2-core` (protocol, sync, identity and trust, objects and pieces) is split out of `c2-node`; the
+jobs become Cargo features: `edge` (drone: own state, planner, guard, link; no store, no gateways, no source
+fetchers, no history), `operator`, `store`, `compute`. A build contains only its features.
+
+**What the operator sees.** Nothing new on screen. `c2-node --version` names its role build.
+
+**Checks.** The drone build's binary size and memory measured and written down; the demo's nodes run on their role
+builds; every sim passes.
+
+---
+
+## Changes earlier work
+
+| Earlier | What it built | What changes | Why |
+| ------- | ------------- | ------------ | --- |
+| Item 19 step 5 | Readiness shown (On board by tier, `reach_short` problem), never enforced | Step 1 enforces it per order, by default refusing (choice 1). The problem stays for the area | Drones decide alone under jamming: an order without its data is unsafe (DATA_STRATEGY.md) |
+| Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); the cap shared by tier, critical first | A radio can't carry terrain; weather must not push out terrain |
+| Item 17 step 2, `Mesh::fetch_object` | Whole objects, 5 s | Pieces, resumable, timed by the link (step 2) | ISSUES.md: a square never arrives over a radio |
+| `impair.rs` | Four priorities, one link | `Tier::Bulk`; a class per link with budgets (steps 2, 3) | DATA_STRATEGY.md §4.4 |
+| This plan's outline (2026-11-13) | Role builds first; compute offload as step 7 | Role builds last; compute offload to Later | Reordered by risk with the user (2026-11-14) |
+
+On ship, each old plan gets its *Superseded by item 18 step K* line, and ARCHITECTURE.md §5.3 (the outbox) and
+DATA_SOURCES.md are updated.
+
+## Choices
+
+1. **The order gate:** refuse an order whose critical data isn't held (recommended), or warn and let the operator
+   confirm. Old weather only warns either way.
+2. **Bulk over a radio:** never (recommended), or while the radio is idle.
+3. **Where a link's class comes from:** configuration per connection, and the harness for tests (recommended).
+4. **What makes a store:** the `--store` flag now, capabilities later (recommended); or chosen from capabilities
+   now.
+5. **Compute offload** (heavy work to a capable node, never required) moves to Later (recommended): nothing in this
+   item needs it.
+
+## Later
+
+Each its own item, from DATA_STRATEGY.md:
+- **Updates in flight for each route:** hazards touching a route as shapes, wind along the corridor when it changes,
+  drones' measured wind up. Best after weather is back on in the planner (item 16 step 1).
+- **Trusting what nodes say:** keys in hardware, rights per kind of message, the cautious-first rule, quarantine.
+- **Obstacles and wires.**
+- **Decision layers on board:** basemap, buildings, imagery.
+- **Intake:** quarantine, the expected list, the second source.
+- **The planner using uncertainty:** GLO-30's error, age margins, escape-manoeuvre look-ahead.
+- **Encryption at rest and the wipe rules.**
+- **Compute offload.**
 
 ## Sizes (why "regions held", never "everything")
 
 GLO-30's heights alone are 589 GB for the world; with the error map and masks kept (88 MB a tile measured, 26,450
 tiles) about 2.3 TB. Even a 500 GB laptop holds regions. The design is always "which regions does this node hold".
 
-## Testable on one PC
-
-- A **no-internet switch** on every node, refusing outside fetches, so the cut is tested at will.
-- **Test meshes with different caps** (a laptop of 2 GB, a store with everything) show the tiers on one machine.
-- **Morocco stands in for everything**: the full set later is configuration, not new code.
-
-## Steps (outline; designed in full when planned)
-
-1. **Core and role builds**: `c2-core` (protocol, sync, identity, objects) split out; edge, operator, store and compute
-   builds by Cargo features; the drone build's size and memory measured to prove the line holds; the demo's nodes on
-   their role builds.
-2. **Capabilities and holdings announced**; the no-internet switch.
-3. **Finding the nearest holder; transfers in pieces**, resumable, low priority, timed by the link.
-4. **Two copies of critical data**; a store lost and the mesh still holding everything.
-5. **Readiness**: what each node needs for an operation, loaded ahead, the check per node.
-6. **Perishable data aged**: weather kept and its age carried into the planner's margins; drones' measurements.
-7. **Compute offload**: heavy jobs to a capable node, a simpler local answer always kept.
-
 ## Related
 
-[TERRAIN_PLAN.md](../17-terrain/TERRAIN_PLAN.md) (the store node, step 5: the map's terrain with no internet),
-[FUTURE.md](../../FUTURE.md) (*Terrain stored in the mesh*), [ISSUES.md](../../ISSUES.md) (object fetch timeout; the rest of
-the map from the internet).
+[DATA_STRATEGY.md](DATA_STRATEGY.md) (the strategy this item starts), [CRITICAL_DATA_PLAN.md](../19-critical-data/CRITICAL_DATA_PLAN.md)
+(tiers, editions, readiness shown), [TERRAIN_PLAN.md](../17-terrain/TERRAIN_PLAN.md) (the store node),
+[ISSUES.md](../../ISSUES.md) (the 5 s object fetch).
