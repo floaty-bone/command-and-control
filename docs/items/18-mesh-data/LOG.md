@@ -9,7 +9,7 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Ready for the order: critical data along the route, the operator confirms when short | ✅ | 23508e2 |
-| 2 | Transfers in pieces | | |
+| 2 | Transfers in pieces | ✅ | (this commit) |
 | 3 | Links by class, and the load over a wire | | |
 | 4 | Holdings announced, the nearest holder asked | | |
 | 5 | Two copies of critical data | | |
@@ -58,3 +58,27 @@ way: the planner flies through ground it doesn't hold (ISSUES.md), so withheld t
 told the user they were. Committed together with the other session's removal of every storage cap (the user's
 request): assets hold their whole reach with no MB limit, and `sim:ready` was reworked for it. Details and checks
 in the plan's *As built*.
+
+**Step 2 done 2026-11-14.** Objects over 256 KiB travel between nodes in 64 KiB pieces: the asker gets each holder's
+manifest (every piece's hash), asks for the pieces four at a time, checks each, and keeps them in a `pieces` table
+until the whole is in and matches its id, so a cut transfer resumes (a restart too). Each piece waits as long as the
+slower link needs, never the old 5 s. Pieces spend airtime at the lowest priority at both ends, a tenth of a second
+at a time, so commands and positions go first. Loading runs beside the on-board pass, and the On board line says it:
+`Terrain 44% · 34 KB/s · ~40 min`, the sizes in its title. ISSUES.md's *A terrain square is fetched from a peer
+within 5 s* is closed.
+Notes, found on a link capped at 64 KB/s in `sim:ready`:
+- **A new edition let go every square held.** The store signs a revision each time it adds squares and publishes only
+  the newest; with its sheets still on their way it named no parts, counted as whole, went into force, and the pass
+  unpinned everything (Held 1 KB). An edition with a sheet not yet in is no longer whole, nothing of its source is let
+  go meanwhile, and sheets get 20 s rather than 5. A bug since item 19, hidden while sheets arrived at once.
+- **Plans waited 5 s a square.** The planner reads squares on demand one by one; on the slow link each read ran out
+  its 5 s (108 s for a 60 km route). A read out of time, or a load still going after 5 s, now makes reads on demand
+  use only what is held for 30 s.
+- **The check's own mistakes:** the line's 30 s rate still counted the reach loaded uncapped before the cap, so the
+  cap is measured from bytes received over 20 s; the busy orders are now the same 3 km order as the idle ones, so
+  only the link differs, and the middle of three is compared each way, as one order's time on the asset's node varies
+  (3.0 to 10.3 s idle in one run); the cut waits until a megabyte of a square is in, as the first version cut between squares and
+  tested no resume.
+- **Left for step 4:** the asset's radio also serves the operator node's loads, so it takes in 13 to 74 KB/s of its
+  64 KB/s. A holder behind a slower link should be asked only for what faster ones lack (in step 4's design).
+

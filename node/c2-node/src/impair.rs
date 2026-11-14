@@ -23,6 +23,16 @@ pub enum Tier {
     Durable = 2,
     /// Positions and health: only the latest per entity is kept.
     Ephemeral = 3,
+    /// Objects served and taken in (MESH_DATA_PLAN.md step 2): airtime only, spent when nothing else waits.
+    Bulk = 4,
+}
+
+/// What leaves next.
+pub enum Popped {
+    /// A message, and whether it is a position (which the impairment may lose).
+    Message(bool, Outgoing),
+    /// A slice of a bulk transfer's airtime, in bytes.
+    Bulk(usize),
 }
 
 /// The widest the position interval gets: an entity's position goes out at least this often.
@@ -47,6 +57,8 @@ struct Queue {
     interval: Duration,
     /// Bytes sent since the last `adapt`, to tell how busy the link is.
     sent_bytes: usize,
+    /// Bulk transfers waiting for airtime: the bytes left of each, and who to tell when it is spent.
+    bulk: VecDeque<(usize, Option<tokio::sync::oneshot::Sender<()>>)>,
 }
 
 #[derive(Default)]
@@ -78,18 +90,42 @@ impl Outbox {
                     q.keys.push_back(key);
                 }
             }
+            Tier::Bulk => {}
             t => q.ordered[t as usize].push_back((key, bytes)),
+        }
+    }
+
+    /// Queues `bytes` of a bulk transfer's airtime; the receiver hears once it is spent. Without a rate cap and with
+    /// nothing waiting it is spent at once.
+    pub fn reserve(&self, bytes: usize) -> tokio::sync::oneshot::Receiver<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut q = self.queue.lock().expect("queue lock");
+        if self.impairment().rate_bytes_per_s == 0 && q.bulk.is_empty() {
+            let _ = tx.send(());
+        } else {
+            q.bulk.push_back((bytes, Some(tx)));
+        }
+        rx
+    }
+
+    /// The bytes of bulk airtime one slice takes: a tenth of a second at the capped rate, so a command queued behind
+    /// a transfer waits at most that long; the whole of it without a cap.
+    fn slice(&self) -> usize {
+        match self.impairment().rate_bytes_per_s {
+            0 => usize::MAX,
+            rate => (rate as usize / 10).max(256),
         }
     }
 
     /// The next message to send, highest tier first, and whether it is a position (which the
     /// impairment may lose; everything else is delivered reliably, as Zenoh's reliable channel).
-    pub fn pop(&self) -> Option<(bool, Outgoing)> {
+    pub fn pop(&self) -> Option<Popped> {
+        let slice = self.slice();
         let mut q = self.queue.lock().expect("queue lock");
         for tier in 0..3 {
             if let Some(m) = q.ordered[tier].pop_front() {
                 q.sent_bytes += m.1.len();
-                return Some((false, m));
+                return Some(Popped::Message(false, m));
             }
         }
         // The first position whose entity hasn't been sent within the interval. The others wait,
@@ -98,13 +134,30 @@ impl Outbox {
         let ready = q
             .keys
             .iter()
-            .position(|k| q.sent.get(k).is_none_or(|last| last.elapsed() >= interval))?;
+            .position(|k| q.sent.get(k).is_none_or(|last| last.elapsed() >= interval));
+        let Some(ready) = ready else {
+            // A transfer whose asker stopped waiting spends nothing more.
+            while q.bulk.front().is_some_and(|(_, tx)| tx.as_ref().is_none_or(|t| t.is_closed())) {
+                q.bulk.pop_front();
+            }
+            // Nothing else may leave now: a slice of the oldest bulk transfer does.
+            let (left, _) = q.bulk.front_mut()?;
+            let n = (*left).min(slice);
+            *left -= n;
+            if *left == 0
+                && let Some((_, Some(tx))) = q.bulk.pop_front()
+            {
+                let _ = tx.send(());
+            }
+            q.sent_bytes += n;
+            return Some(Popped::Bulk(n));
+        };
         let key = q.keys.remove(ready)?;
         let bytes = q.latest.remove(&key)?;
         q.since.remove(&key);
         q.sent_bytes += bytes.len();
         q.sent.insert(key.clone(), Instant::now());
-        Some((true, (key, bytes)))
+        Some(Popped::Message(true, (key, bytes)))
     }
 
     /// Widens the position interval while positions wait longer than it allows (the link can't
@@ -155,7 +208,7 @@ impl Outbox {
 
     pub fn len(&self) -> usize {
         let q = self.queue.lock().expect("queue lock");
-        q.ordered.iter().map(VecDeque::len).sum::<usize>() + q.keys.len()
+        q.ordered.iter().map(VecDeque::len).sum::<usize>() + q.keys.len() + q.bulk.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -202,7 +255,10 @@ mod tests {
 
     fn out(o: &Outbox) -> Vec<String> {
         std::iter::from_fn(|| o.pop())
-            .map(|(_, (k, b))| format!("{k}:{}", b[0]))
+            .map(|p| match p {
+                Popped::Message(_, (k, b)) => format!("{k}:{}", b[0]),
+                Popped::Bulk(n) => format!("bulk:{n}"),
+            })
             .collect()
     }
 
@@ -250,7 +306,7 @@ mod tests {
         assert!(o.pop().is_some());
         o.push(Tier::Ephemeral, "eph/a".into(), vec![1]);
         o.push(Tier::Ephemeral, "eph/b".into(), vec![1]);
-        assert_eq!(o.pop().unwrap().1.0, "eph/b");
+        assert!(matches!(o.pop(), Some(Popped::Message(_, (k, _))) if k == "eph/b"));
         assert!(o.pop().is_none());
         assert_eq!(o.len(), 1);
 
@@ -264,6 +320,28 @@ mod tests {
         o.adapt();
         assert_eq!(o.interval(), Duration::ZERO);
         assert!(o.pop().is_some());
+    }
+
+    #[tokio::test]
+    async fn bulk_leaves_in_slices_behind_everything_else() {
+        let o = Outbox::new();
+        // No cap and nothing waiting: spent at once.
+        assert!(o.reserve(65_536).await.is_ok());
+        o.set_impairment(LinkImpairment { rate_bytes_per_s: 10_000, ..Default::default() });
+        let mut done = o.reserve(2_500);
+        o.push(Tier::Durable, "dur/z".into(), vec![1]);
+        // A command queued while the transfer is under way goes before its next slice.
+        assert!(matches!(o.pop(), Some(Popped::Message(false, (k, _))) if k == "dur/z"));
+        assert!(matches!(o.pop(), Some(Popped::Bulk(1000))));
+        assert!(done.try_recv().is_err(), "1,500 bytes still to go");
+        o.push(Tier::Command, "dur/task".into(), vec![1]);
+        assert_eq!(out(&o), ["dur/task:1", "bulk:1000", "bulk:500"]);
+        assert!(done.try_recv().is_ok());
+        assert!(o.is_empty());
+        // One given up on before it is sent spends no airtime.
+        drop(o.reserve(5_000));
+        assert!(o.pop().is_none());
+        assert!(o.is_empty());
     }
 
     #[test]

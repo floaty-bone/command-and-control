@@ -156,3 +156,16 @@ message NodeLink {
   string node = 1;
   LinkImpairment impairment = 2;
 }
+
+// An object as its holder splits it to send in pieces (MESH_DATA_PLAN.md step 2), the reply to `man/<id>`. The
+// object is still named by the SHA-256 of the whole; each piece by its own, so a wrong one is caught on arrival.
+message ObjectManifest {
+  string content_type = 1;
+  // The whole object's size, and each piece's but the last.
+  uint64 size = 2;
+  uint32 piece_size = 3;
+  // Each piece's SHA-256, 32 bytes, in order.
+  repeated bytes pieces = 4;
+  // The whole object, for one at or under the holder's `--piece-over-kb`: then there are no pieces.
+  bytes whole = 5;
+}

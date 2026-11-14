@@ -254,6 +254,12 @@ Each link gets a budget (bytes/s), and the replication service fills it in prior
 
 When a link degrades, the low tiers starve first. The operator sees older positions, never a lost order.
 
+Objects are the bulk tier (`impair.rs`, `pieces.rs`; MESH_DATA_PLAN.md step 2). One over 256 KiB travels as 64 KiB
+pieces: the asker gets each holder's manifest (every piece's SHA-256), asks the holders for the pieces, four in
+flight, checks each, and keeps them until the whole is in and matches its id, so a cut transfer resumes. Both ends
+spend a piece's airtime in the outbox below positions, in slices of a tenth of a second, so a command waits at most
+that long behind a transfer.
+
 ### 5.4 Acoustic links
 
 Underwater acoustic links run at hundreds of bits per second, so no general middleware fits. A dedicated link adapter

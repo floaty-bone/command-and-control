@@ -187,6 +187,8 @@ cap can't hold the reach, the node says so as a problem rather than holding less
 (closer to the ground in valleys); each changed route is looked at against the terrain. `sim:route`, `sim:check`,
 `sim:mask`, `sim:reach` pass. The terrarium stub source still works.
 
+*Superseded by item 18 step 2 (2026-11-14): squares no longer come from a peer whole within 5 s, but in pieces, resumable, each timed by the link; see [MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md).*
+
 ### Step 3 — The held region downloaded in full; the store shown
 
 The store node downloads every tile of each `held` region once, in the background, nearest the assets first, one at

@@ -253,6 +253,11 @@ past its age said.
 - **The test clock** is a mesh test with a real clock (`tests/editions.rs`: an edition effective 4 s later switches in
   at that time), and unit tests for the rest.
 
+*Superseded in part by item 18 step 2 (2026-11-14): an edition whose sheets aren't all in yet is never whole, and
+nothing of a source is let go until its editions' sheets are in. A new revision named no parts while its sheets were
+on their way, so over a slow link it went into force and every square held was let go; see
+[MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md).*
+
 ## Step 5 — Readiness and carried data
 
 **At a glance.** The asset inspector's Held data section: one line per tier that holds anything for its reach,

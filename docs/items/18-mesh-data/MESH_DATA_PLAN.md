@@ -164,28 +164,86 @@ order beyond its authority, and never confirms one itself. `who_can` marks an as
 12 of 30 MB · 6 KB/s · ~50 min`. Over a slow link, commands and positions keep flowing while it loads.
 
 **Wire.**
-- An object over `piece_over_kb` is stored as its **pieces** (each `piece_kb`, each an object named by its hash) and a
-  small **manifest** object listing them, named by the hash of the whole. Every reader asks for the whole by its id,
-  as today; the node assembles it and checks the whole against its id.
-- `Tier::Bulk` in the outbox, below `Ephemeral`: pieces leave only when nothing else waits.
+- Every object is still named by the hash of the whole and asked for by it. An object over `piece_over_kb` travels as
+  `piece_kb` **pieces**: the asker asks every peer for its **manifest** (`man/<id>`: content type, size, piece size,
+  each piece's SHA-256; an object at or under `piece_over_kb` comes whole in the reply instead), then asks the holders
+  that answered for the pieces one by one (`piece/<holder>/<id>/<n>`), several in flight. It checks each piece
+  against the manifest and the whole against its id. A lying manifest fails at assembly: its pieces are dropped, its
+  sender counted as rejected, and another holder's manifest used.
+- Old peers still ask `obj/<id>` and are answered whole (mixed versions during the change).
+- `Tier::Bulk` in the outbox, below `Ephemeral`: whatever the object store serves, whole or a piece, waits there,
+  and so does what a node takes in (a radio carries both ways). It leaves only when nothing else waits, in slices of
+  a tenth of a second of the link's rate, so a command queued behind a piece waits at most that long.
 
 **Node.**
-- `pieces.rs`: split on `put_object`, assemble on `get`. A piece fetched is kept, so a cut transfer resumes where it
-  stopped. Pieces of a pinned object are pinned with it.
-- `fetch_object` asks for pieces, several in flight, each with a timeout sized to the link's rate (a piece at 2 KB/s
-  waits 32 s plus latency, never 5 s); a piece that times out is asked of another holder.
-- A whole object already held is served whole to an old peer (mixed versions during the change).
+- `pieces.rs`. Objects are **stored whole** as today, and the manifest is worked out when first served (kept in
+  memory): no change to the store or to every reader, and a holder that predates this serves too. Pieces received
+  are kept in a `pieces` table until the whole assembles, so a cut transfer resumes where it stopped (a restart
+  too); then they go. Pieces of an object no longer wanted on board go when the next pass lets it go.
+- **Loading runs beside the pass.** The onboard pass sets what is wanted, nearest first, and a loader works through
+  it, so what is held and loading is said every pass while a square takes minutes to arrive. One object at a time,
+  four pieces in flight.
+- Each piece waits for a time sized to the link's rate (the slower of this node's and the holder's as the harness
+  sets them): four pieces at 2 KB/s wait 128 s plus latency, never 5 s. A piece that times out, or whose bytes are
+  wrong, is asked of the next holder; the one that sent wrong bytes is counted as rejected. With no holder answering,
+  the object waits for the next pass.
+- A read on demand (a route check, an order's acceptance, the browser) loads the same way but gives up after 5 s,
+  as a command does (`pieces::ON_DEMAND`); what it got stays for the loader, which carries on.
+- `piece_kb` and `piece_over_kb` are `--piece-kb` and `--piece-over-kb`. The holder's split is in the manifest, so
+  nodes set differently still trade.
+
+**Wire, held data.** `HeldSource` gains `wanted_bytes` (the sizes the sheets and runs give), `loading_bytes` (pieces
+of objects not yet whole) and `rate_bytes_per_s` (what arrived over the last 30 s). `HeldData` gains
+`received_bytes`: every piece and whole object taken in since the node started.
 
 **Edge cases.** A piece whose bytes don't match its hash is dropped and asked of another holder, the sender counted
-as rejected (as today). A manifest naming a piece no holder has: the object stays loading and says so.
+as rejected (as today). A manifest naming a piece no holder answers for: the object stays loading and says so. A node
+or its peer cut: no piece is asked or answered; on heal the loader resumes from the pieces held.
 
 **Checks.**
-- Unit tests: split and assemble, resume from half the pieces, a wrong piece refused.
-- `sim:ready` adds: a 4 MB square crosses a link capped at 6 KB/s; a Move order given meanwhile reaches the asset in
-  the same time as on an idle link (within 1 s); the link cut at half and restored, only the missing pieces cross.
+- Unit tests: split and assemble, resume from half the pieces, a wrong piece refused, a lying manifest; the outbox
+  draining bulk in slices behind every other tier.
+- `sim:ready` adds, after the order given anyway: ALPHA-1's node capped at 64 KB/s (a 4 MB square in about a
+  minute, so the run stays short; the plan's 6 KB/s is the same arithmetic); its On board loading line with a rate; a
+  Move order's record reaching the operator node within 1 s of an idle link's; the link cut mid-square and restored,
+  the load finishing with no more bytes received than the objects' sizes plus one round of pieces in flight.
 - The ISSUES.md entry *A terrain square is fetched from a peer within 5 s* is closed.
 
-**Out of scope.** Which link carries the pieces (step 3).
+**Out of scope.** Which link carries the pieces (step 3); asking the nearest holder first (step 4); serving pieces of
+an object not yet whole.
+
+**As built (2026-11-14).** ✅
+- **As designed:** `pieces.rs` (manifest worked out when first served, four recent ones kept in memory; pieces
+  checked one by one, the whole against its id), `man/<id>/<holder>` and `piece/<holder>/<id>/<n>` queryables beside
+  `obj/<id>`, a `pieces` table that survives a restart, `Tier::Bulk` spending airtime in tenths of a second at both
+  ends, the loader beside the pass (one object at a time, four pieces in flight, each timed by the slower link), the
+  held-data fields, `--piece-kb` / `--piece-over-kb`.
+- **Reads on demand wait 5 s, as a command does**, not 30 s (`pieces::ON_DEMAND`); what came stays for the loader.
+- **Too slow for reads on demand.** Planning a 60 km route on the capped link took 108 s: the planner reads squares
+  one at a time and each waited its 5 s. Now a read that runs out of time, or a load still going after 5 s, makes
+  reads on demand take only what is held for 30 s (`pieces::TOO_SLOW`); the loader carries on. The order then took as
+  long as on an idle link.
+- **Sheets wait 20 s.** An edition's sheets are small and everything else is judged by them, so the pass waits for
+  one longer than a read on demand (`editions::SHEET_WAIT`).
+- **An edition with a sheet not yet in is never whole, and nothing of its source is let go meanwhile.** Found on
+  the capped link: the store signs a new revision each time it adds squares, and publishes only the newest. Its
+  sheets on their way, it named no parts, so it counted as whole (0 of 0), went into force, and the pass let go of
+  every square held (Held 1 KB, the order 0 of 9). Item 19's choice of edition is changed (Changes earlier work).
+- **The On board line** reads `Terrain 44%` with `34 KB/s · ~40 min` beside it and the sizes in its title
+  (`267 of 548 MB loaded`), one line in the inspector: the planned `loading 40% · 12 of 30 MB · …` wrapped to three.
+  An inspector link and its figure no longer wrap; the figure is cut short instead.
+- **The line's rate** averages the last 30 s, so for half a minute after a link slows it still counts what came
+  before (2.2 MB/s just after the cap). Left as planned.
+- **Checked.** Unit tests: split and assemble, a small object whole, resume from part of the pieces, a wrong piece,
+  a lying manifest, a manifest not adding up, the timeout by link, bulk leaving in slices behind every tier (276
+  c2-node unit tests, the integration tests). `sim:ready` (nine checks): over a 64 KB/s link the asset takes in no
+  more than the cap; its line `Terrain 66% · 1.4 MB/s · ~47 s (128 of 191 MB loaded)`; the same 3 km order heard in
+  3.4 s while loading, 4.2 s idle (the middle of three each way; single orders took 3.0 to 10.3 s); the link cut with
+  2.2 MB of a square in and restored, the square finished from
+  its kept pieces (`resumed=17` of 65 in the node's log on an earlier run), 189.2 MB crossed for 189.2 MB missing.
+  In the browser on a capped link for a minute of new revisions: Held stayed 255 to 271 MB, the line one line.
+  How much of the cap the asset gets varies (13 to 74 KB/s) while its link also serves the operator node's loads;
+  step 4.
 
 ---
 
@@ -233,7 +291,10 @@ link whose class changes mid-load stops at the next piece and resumes when a cab
 disk total and free, power (mains or battery), internet (up, down, cut by `--no-internet`), links and their class.
 
 **Node.** `fetch_object` asks the nodes announcing the object's sheet first, best link first (cable, then radio,
-then satcom), and only then every peer, as today.
+then satcom), and only then every peer, as today. Found in step 2: a loader spreads its pieces over every holder
+that answers, so a node on a slow radio spends its own airtime serving a peer that could have asked a store over a
+wire (`sim:ready`'s asset took in 13 to 74 KB/s of its 64 KB/s while the operator node loaded from it too). A holder
+behind a slower link than another's is asked only for what the faster ones lack.
 
 **Checks.** `sim:ready` adds a second holder behind a slow link: the asset loads from the near one; the near one cut,
 it loads the rest from the far one. Then the store is cut off from the operator and the asset: an asset given a new
@@ -346,6 +407,7 @@ builds; every sim passes.
 | Item 19 step 5 | Readiness shown (On board by tier, `reach_short` problem), never enforced | Step 1 checks it per order and asks the operator to confirm when short (the user, 2026-11-14). The problem stays for the area | Drones decide alone under jamming: an order without its data is unsafe (DATA_STRATEGY.md) |
 | Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); no size cap (removed 2026-11-14) | A radio can't carry terrain; a cap set before each asset's storage is known only cuts data |
 | Item 17 step 2, `Mesh::fetch_object` | Whole objects, 5 s | Pieces, resumable, timed by the link (step 2) | ISSUES.md: a square never arrives over a radio |
+| Item 19 step 4, `onboard::choose` | The newest edition whole over the reach in force; what it doesn't name let go | An edition with a sheet not yet in is never whole; nothing of the source let go until its sheets are in (step 2) | Over a slow link a new revision named no parts while its sheets came, and every square held was let go |
 | `impair.rs` | Four priorities, one link | `Tier::Bulk`; a class per link with budgets (steps 2, 3) | DATA_STRATEGY.md §4.4 |
 | Item 14 step 3, `sources/lease.rs` | One fetcher per source, the lowest id holding the lease | The lowest `(fetch_rank, id)`; standby laptops (step 6) | A laptop with a lower id than the store would take weather from it; a cut group needs its own fetcher |
 | Item 19 step 2, `editions.rs` | One maker's `revision` counter replaces a lower one | Editions of one version from any rightful maker held as a union; different bytes for the same name an alarm (step 6) | Two stores in a split would both make "r8"; no central counter (DATA_STRATEGY.md §4.3) |

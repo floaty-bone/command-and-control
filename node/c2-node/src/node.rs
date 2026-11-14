@@ -268,6 +268,16 @@ pub struct Node {
     pub in_force: std::sync::Mutex<HashMap<String, crate::pb::Edition>>,
     /// Sources this node has said are old or out of date, so each is said once.
     pub said_old: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// What this node has taken in from peers (MESH_DATA_PLAN.md step 2).
+    pub received: crate::pieces::Received,
+    /// Objects on their way, one fetch each: a second asker waits for the first.
+    pub loading: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// What the on-board pass wants loaded and isn't held, in order, by (object, source); and the loader's wake.
+    pub load_list: std::sync::Mutex<Vec<(String, String)>>,
+    pub load_wake: tokio::sync::Notify,
+    /// When a read on demand last ran out of time, or a transfer last went on longer than one may wait: for
+    /// `pieces::TOO_SLOW` after it, reads on demand take only what is held, as the link can't bring an object in time.
+    pub too_slow: std::sync::Mutex<Option<std::time::Instant>>,
     /// The agents serving peers, as their presence last said, by node (NODE_AGENT_PLAN step 2).
     pub peer_agents: std::sync::Mutex<BTreeMap<String, crate::pb::AgentPresence>>,
     /// The last word from another node's agent on an asker's jobs here, by (that node, asker).
@@ -390,6 +400,11 @@ impl Node {
             scrub: Default::default(),
             in_force: Default::default(),
             said_old: Default::default(),
+            received: Default::default(),
+            loading: Default::default(),
+            load_list: Default::default(),
+            load_wake: Default::default(),
+            too_slow: Default::default(),
             peer_agents: std::sync::Mutex::new(BTreeMap::new()),
             remote_jobs: std::sync::Mutex::new(HashMap::new()),
             jobs_running: std::sync::Mutex::new(HashSet::new()),
@@ -1899,12 +1914,54 @@ impl Node {
         Ok(id)
     }
 
-    /// An object by id: this node's copy, or else one fetched from a peer, checked and kept.
+    /// An object by id: this node's copy, or else one fetched from a peer, checked and kept. Read on demand (a
+    /// route check, an order's acceptance, the browser), so it waits at most `pieces::ON_DEMAND`, as long as a
+    /// command, and then stops: the pieces that came are kept, and the link goes back to what the node holds on
+    /// board. One read out of time, or a transfer running longer, says the link can't bring objects on demand: for
+    /// `pieces::TOO_SLOW` the reads take only what is held, so a plan reading many squares doesn't wait once a
+    /// square. What decides uses what is held.
     pub async fn object(&self, id: &str) -> Option<(String, Vec<u8>)> {
         if let Some(held) = self.local_object(id).await {
             return Some(held);
         }
-        let (content_type, data) = self.mesh.get()?.fetch_object(id).await?;
+        if self.too_slow.lock().expect("too slow").is_some_and(|at| at.elapsed() < crate::pieces::TOO_SLOW) {
+            return None;
+        }
+        match tokio::time::timeout(crate::pieces::ON_DEMAND, self.load(id)).await {
+            Ok(got) => got,
+            Err(_) => {
+                tracing::info!(id, "an object didn't come in time: reads on demand take what is held for a while");
+                *self.too_slow.lock().expect("too slow") = Some(std::time::Instant::now());
+                None
+            }
+        }
+    }
+
+    /// An object by id, as `object`, for as long as it takes while holders answer: the on-board loader's.
+    pub async fn load(&self, id: &str) -> Option<(String, Vec<u8>)> {
+        if let Some(held) = self.local_object(id).await {
+            return Some(held);
+        }
+        let mesh = self.mesh.get()?.clone();
+        // One fetch of an object at a time: a second asker waits, then finds it held.
+        let gate = self.loading.lock().expect("loading").entry(id.to_string()).or_default().clone();
+        let got = {
+            let _one = gate.lock().await;
+            match self.local_object(id).await {
+                Some(held) => Err(held),
+                None => Ok(mesh.load_object(id).await),
+            }
+        };
+        {
+            let mut loading = self.loading.lock().expect("loading");
+            if Arc::strong_count(&gate) <= 2 {
+                loading.remove(id);
+            }
+        }
+        let (content_type, data) = match got {
+            Err(held) => return Some(held),
+            Ok(got) => got?,
+        };
         // Checked against its id by the fetch; kept, so the next asker here is answered at once.
         {
             let st = self.state.lock().await;

@@ -298,7 +298,9 @@
 }
 /* A value that leads somewhere: the name of a thing to select. */
 .prop-link {
+  flex-shrink: 0;
   padding: 0;
+  white-space: nowrap;
   border: 0;
   background: none;
   color: var(--text-value);
@@ -310,9 +312,13 @@
 .prop-link:hover {
   text-decoration-color: var(--text);
 }
-/* A secondary figure after a value, such as a distance. */
+/* A secondary figure after a value, such as a distance: cut short before it wraps, even in a warning line. */
 .prop-meta {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-tertiary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Controls in a row, sized to it. Doubled classes: ui.css loads after this file. A text field is a

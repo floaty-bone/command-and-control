@@ -141,26 +141,34 @@ pub fn next(editions: &[SignedEdition], in_force: Option<&Edition>) -> Option<Ed
     }
 }
 
+/// How long a sheet is waited for when it isn't held.
+const SHEET_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// A sheet's list of parts: decoded once, from this node's copy or any holder's (its id is its hash).
 pub async fn sheet_list(node: &crate::node::Node, id: &str) -> Option<std::sync::Arc<SheetList>> {
     if let Some(hit) = node.sheets.lock().expect("sheets").get(id) {
         return Some(hit.clone());
     }
-    let (_, bytes) = node.object(id).await?;
+    // A sheet is small and names what everything else is judged by, so it is waited for longer than a read on demand
+    // (MESH_DATA_PLAN.md step 2): behind a square's pieces on a slow link it still comes in seconds.
+    let (_, bytes) = tokio::time::timeout(SHEET_WAIT, node.load(id)).await.ok()??;
     let list = std::sync::Arc::new(SheetList::decode(&bytes[..]).ok()?);
     node.sheets.lock().expect("sheets").insert(id.to_string(), list.clone());
     Some(list)
 }
 
-/// Every part an edition's sheets name, its sheets fetched by their hashes. A sheet that can't be had names none.
-pub async fn parts(node: &crate::node::Node, edition: &Edition) -> Vec<SheetPart> {
+/// Every part an edition's sheets name, its sheets fetched by their hashes; and whether every sheet was had. An edition
+/// with a sheet not yet had can't be judged whole: its parts are only partly known.
+pub async fn parts(node: &crate::node::Node, edition: &Edition) -> (Vec<SheetPart>, bool) {
     let mut out = Vec::new();
+    let mut all = true;
     for sheet in &edition.sheets {
-        if let Some(list) = sheet_list(node, &sheet.object_id).await {
-            out.extend(list.parts.iter().filter(|p| !p.object_id.is_empty()).cloned());
+        match sheet_list(node, &sheet.object_id).await {
+            Some(list) => out.extend(list.parts.iter().filter(|p| !p.object_id.is_empty()).cloned()),
+            None => all = false,
         }
     }
-    out
+    (out, all)
 }
 
 /// The edition in force on this node for a source: as its on-board pass chose it (whole for its reach), or, before
@@ -186,6 +194,7 @@ pub async fn named_tiles(node: &crate::node::Node, source_id: &str, source: &cra
     let Some(edition) = in_force_here(node, source_id, source) else { return Vec::new() };
     parts(node, &edition)
         .await
+        .0
         .into_iter()
         .map(|p| crate::pb::WeatherTile { lat0: p.lat0, lon0: p.lon0, size_deg: p.size_deg, object_id: p.object_id, ..Default::default() })
         .collect()

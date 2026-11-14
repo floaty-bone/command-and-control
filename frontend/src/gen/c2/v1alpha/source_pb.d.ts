@@ -543,7 +543,7 @@ export declare type TerrainStore = Message<"c2.v1alpha.TerrainStore"> & {
   regions: StoreRegion[];
 
   /**
-   * Tiles outside every held region, kept under the cap, and their bytes.
+   * Tiles outside every held region, and their bytes.
    *
    * @generated from field: uint32 other_tiles = 2;
    */
@@ -555,7 +555,7 @@ export declare type TerrainStore = Message<"c2.v1alpha.TerrainStore"> & {
   otherBytes: bigint;
 
   /**
-   * The most those may take.
+   * No longer set (2026-11-14): there is no cap on what a store holds for now.
    *
    * @generated from field: uint64 cap_bytes = 4;
    */
@@ -627,13 +627,15 @@ export declare type HeldData = Message<"c2.v1alpha.HeldData"> & {
   reachM: number;
 
   /**
-   * What it holds on board, and the most it may.
+   * What it holds on board.
    *
    * @generated from field: uint64 bytes = 4;
    */
   bytes: bigint;
 
   /**
+   * No longer set (2026-11-14): there is no cap on what a node holds for now; each asset's storage sizes it later.
+   *
    * @generated from field: uint64 cap_bytes = 5;
    */
   capBytes: bigint;
@@ -644,6 +646,13 @@ export declare type HeldData = Message<"c2.v1alpha.HeldData"> & {
    * @generated from field: repeated string asset_ids = 6;
    */
   assetIds: string[];
+
+  /**
+   * Everything taken in from peers since the node started, pieces and whole objects (MESH_DATA_PLAN.md step 2).
+   *
+   * @generated from field: uint64 received_bytes = 7;
+   */
+  receivedBytes: bigint;
 };
 
 /**
@@ -757,6 +766,24 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: bool critical = 16;
    */
   critical: boolean;
+
+  /**
+   * While it loads (MESH_DATA_PLAN.md step 2): the size of all it wants, the pieces in of objects not yet whole, and
+   * the rate they arrived at over the last 30 s.
+   *
+   * @generated from field: uint64 wanted_bytes = 17;
+   */
+  wantedBytes: bigint;
+
+  /**
+   * @generated from field: uint64 loading_bytes = 18;
+   */
+  loadingBytes: bigint;
+
+  /**
+   * @generated from field: uint32 rate_bytes_per_s = 19;
+   */
+  rateBytesPerS: number;
 };
 
 /**

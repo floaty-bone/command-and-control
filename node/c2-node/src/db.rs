@@ -73,6 +73,9 @@ CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY, content_type TEXT NOT NU
 CREATE INDEX IF NOT EXISTS objects_by_kind ON objects(content_type, stored);
 CREATE INDEX IF NOT EXISTS objects_by_stored ON objects(stored);
 CREATE TABLE IF NOT EXISTS onboard(id TEXT PRIMARY KEY, source TEXT NOT NULL, bytes INTEGER NOT NULL);
+-- Pieces of objects on their way (MESH_DATA_PLAN.md step 2), until the whole is in.
+CREATE TABLE IF NOT EXISTS pieces(object_id TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL,
+    PRIMARY KEY(object_id, n));
 ";
 
 impl Db {
@@ -286,6 +289,35 @@ impl Db {
             "SELECT p.id, p.source, p.bytes FROM onboard p JOIN objects o ON o.id = p.id ORDER BY p.id",
         )?;
         let rows = q.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64)))?;
+        rows.collect()
+    }
+
+    /// Keeps piece `n` of an object on its way.
+    pub fn put_piece(&self, id: &str, n: usize, bytes: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO pieces(object_id, n, bytes) VALUES(?1, ?2, ?3)",
+            params![id, n as i64, bytes],
+        )?;
+        Ok(())
+    }
+
+    /// The pieces held of an object on its way, by number.
+    pub fn pieces(&self, id: &str) -> Result<Vec<(usize, Vec<u8>)>> {
+        let mut q = self.conn.prepare("SELECT n, bytes FROM pieces WHERE object_id = ?1 ORDER BY n")?;
+        let rows = q.query_map([id], |row| Ok((row.get::<_, i64>(0)? as usize, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// Lets the pieces of an object go: it is whole, or they were wrong.
+    pub fn drop_pieces(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM pieces WHERE object_id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// The bytes of pieces held, by object.
+    pub fn pieces_held(&self) -> Result<Vec<(String, u64)>> {
+        let mut q = self.conn.prepare("SELECT object_id, SUM(LENGTH(bytes)) FROM pieces GROUP BY object_id")?;
+        let rows = q.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?;
         rows.collect()
     }
 

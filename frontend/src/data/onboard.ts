@@ -37,6 +37,11 @@ export interface HeldSource {
   tier: SourceTier | null
   /** A wrong value could put a drone into the ground (terrain): what an asset's Data column reads. */
   critical: boolean
+  /** While it loads (MESH_DATA_PLAN.md step 2): the size of all it wants, the pieces in of objects not yet whole,
+   *  and the rate they arrived at over the last 30 s. */
+  wantedBytes: number
+  loadingBytes: number
+  rate: number
 }
 
 export interface HeldData {
@@ -47,6 +52,8 @@ export interface HeldData {
   reachM: number
   bytes: number
   assetIds: string[]
+  /** Everything taken in from peers since the node started (MESH_DATA_PLAN.md step 2). */
+  receivedBytes: number
 }
 
 export function entityToHeld(e: Entity): HeldData | null {
@@ -73,10 +80,14 @@ export function entityToHeld(e: Entity): HeldData | null {
       failed: s.failed,
       tier: TIERS[s.tier] ?? null,
       critical: s.critical,
+      wantedBytes: Number(s.wantedBytes),
+      loadingBytes: Number(s.loadingBytes),
+      rate: s.rateBytesPerS,
     })),
     reachM: h.reachM,
     bytes: Number(h.bytes),
     assetIds: [...h.assetIds],
+    receivedBytes: Number(h.receivedBytes),
   }
 }
 
@@ -96,14 +107,35 @@ export function shortName(s: HeldSource): string {
   return known[s.sourceId] ?? s.name
 }
 
+/**
+ * A source on its way (MESH_DATA_PLAN.md step 2): "40%", "6 KB/s · ~50 min", the sizes in its title ("12 of 30 MB
+ * loaded"), so the line stays one line in the inspector; null when it is all held or nothing of it is arriving or
+ * part-arrived.
+ */
+export function loadingText(s: HeldSource): { text: string; meta: string; title: string } | null {
+  if (s.live || s.held >= s.wanted || (s.loadingBytes === 0 && s.rate === 0)) return null
+  const done = s.bytes + s.loadingBytes
+  const total = Math.max(s.wantedBytes, done, 1)
+  const pct = Math.min(99, Math.floor((100 * done) / total))
+  const [n, unit] = sizeText(done).split(' ')
+  const of = sizeText(total)
+  const size = of.endsWith(` ${unit}`) ? `${n} of ${of}` : `${sizeText(done)} of ${of}`
+  const left = (total - done) / Math.max(s.rate, 1)
+  const eta = left < 90 ? `~${Math.max(1, Math.round(left))} s` : left < 5400 ? `~${Math.round(left / 60)} min` : `~${Math.round(left / 3600)} h`
+  return { text: `${pct}%`, meta: s.rate > 0 ? `${sizeText(s.rate)}/s · ${eta}` : 'nothing arriving', title: `${size} loaded` }
+}
+
 /** One source, as its line says it: "06Z · 12 of 12 · 3.4 MB", "Off · kept to its next run". */
-export function heldText(s: HeldSource, time: number): { text: string; meta: string; warn: boolean } {
+export function heldText(s: HeldSource, time: number): { text: string; meta: string; warn: boolean; title?: string } {
+  const loading = loadingText(s)
   // A versioned source (CRITICAL_DATA_PLAN.md step 5): its edition in force, how much of its reach is held, checked.
   if (s.edition) {
     const pct = s.wanted > 0 ? Math.floor((100 * s.held) / s.wanted) : 100
+    if (loading) return { ...loading, warn: true }
     const checked = s.failed > 0 ? `${s.failed} failed check` : s.verifiedAt > 0 ? `✓ ${ageText(time - s.verifiedAt)}` : ''
     return { text: `${pct}%`, meta: checked, warn: pct < 100 || s.failed > 0 }
   }
+  if (loading) return { ...loading, warn: false }
   const old = s.model !== '' && s.runAt > 0 && time - s.runAt > OLD_RUN_S
   const age = s.runAt > 0 ? `${Math.round((time - s.runAt) / 3600)} h old` : ''
   if (s.live) return { text: `${s.held.toLocaleString()} live`, meta: s.off ? 'Off' : '', warn: false }

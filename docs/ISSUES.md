@@ -4,16 +4,6 @@ Problems found along the way and left for later: what's wrong, where it showed, 
 features (those are [FUTURE.md](./FUTURE.md)) and not the roadmap. When one is fixed, its entry is deleted and the fix
 is recorded in its item's log (`items/<item>/LOG.md`). Newest at the bottom.
 
-## A terrain square is fetched from a peer within 5 s
-
-*Found 2026-11-13, terrain step 2.* A node gets an object from another node (`Mesh::fetch_object`,
-`node/c2-node/src/mesh.rs`) within `COMMAND_TIMEOUT`, 5 s. A GLO-30 square is about 4 MB (exact heights barely
-compress), which takes well over 5 s on a real radio link, so a node off the store would never get its squares.
-Instant on this PC's mesh, so no test catches it.
-
-Fixing it: a timeout for objects of their own, sized to the object (or to the link), or squares sent in pieces. Part
-of the store-node design in FUTURE.md's *Terrain stored in the mesh*.
-
 ## `sim:reach` can't pass on a slow connection
 
 *Found 2026-11-13, terrain step 2.* Its operator node fetches OurAirports' `airports.csv` (about 12 MB), which must

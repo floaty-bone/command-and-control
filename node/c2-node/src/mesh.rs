@@ -15,7 +15,8 @@ use prost::Message as _;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, Notify};
 
-use crate::impair::{Outbox, Tier};
+use crate::impair::{Outbox, Popped, Tier};
+use crate::pb::ObjectManifest;
 use crate::node::{Event, NO_HISTORY, Node, PeerInfo};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
@@ -93,6 +94,29 @@ impl Peer {
     }
 }
 
+/// An object served in pieces: its bytes and the manifest it is split by.
+struct Served {
+    data: Vec<u8>,
+    manifest: ObjectManifest,
+}
+
+/// How many objects a node keeps ready to serve pieces of.
+const SERVING: usize = 4;
+
+/// How a load of pieces ended.
+enum Loaded {
+    Whole(Vec<u8>),
+    /// Every piece in, and the whole not its id: the manifest lied.
+    Wrong,
+    /// Cut off, out of time, or no holder answering: what came is kept.
+    Stopped,
+}
+
+/// Who asked a query, as it says (`?from=`): for the harness's cuts only, as it isn't signed.
+fn reply_from(query: &zenoh::query::Query) -> String {
+    query.parameters().get("from").unwrap_or_default().to_string()
+}
+
 pub struct Mesh {
     node: Arc<Node>,
     session: zenoh::Session,
@@ -101,6 +125,8 @@ pub struct Mesh {
     closed: AtomicBool,
     /// What waits to be sent, and the link's impairment.
     outbox: Outbox,
+    /// Objects lately served in pieces, with their manifests, newest first (MESH_DATA_PLAN.md step 2).
+    serving: std::sync::Mutex<VecDeque<(String, Arc<Served>)>>,
     /// Wakes the sender when something is queued.
     wake: Notify,
     /// The Zenoh ids this node has a direct session with, as of the last announcement.
@@ -236,6 +262,13 @@ impl Mesh {
         let objects = session
             .declare_queryable(format!("c2/{}/obj/*", config.group))
             .await?;
+        // The same, in pieces (MESH_DATA_PLAN.md step 2): a manifest asked of every holder, then each piece of one.
+        let manifests = session
+            .declare_queryable(format!("c2/{}/man/*/{}", config.group, node.node_id))
+            .await?;
+        let pieces = session
+            .declare_queryable(format!("c2/{}/piece/{}/*/*", config.group, node.node_id))
+            .await?;
         let revoked = {
             let st = node.state.lock().await;
             st.revocations
@@ -253,6 +286,7 @@ impl Mesh {
             peers: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
             outbox: Outbox::new(),
+            serving: Default::default(),
             wake: Notify::new(),
             direct: Mutex::new(HashSet::new()),
             cut_nodes: Mutex::new(HashSet::new()),
@@ -298,9 +332,53 @@ impl Mesh {
                         return;
                     };
                     let reply = PutObject { data, content_type }.encode_to_vec();
+                    if !m.bulk_out(&reply_from(&query), reply.len()).await {
+                        return;
+                    }
                     let key = query.key_expr().clone();
                     if let Err(e) = query.reply(key, reply).await {
                         tracing::warn!(error = %e, "could not answer an object query");
+                    }
+                });
+            }
+        });
+        let m = mesh.clone();
+        tokio::spawn(async move {
+            while let Ok(query) = manifests.recv_async().await {
+                let m = m.clone();
+                tokio::spawn(async move {
+                    let mut parts = query.key_expr().as_str().rsplit('/');
+                    let (_, id) = (parts.next(), parts.next().unwrap_or_default());
+                    let Some(served) = m.served(id).await else { return };
+                    let reply = served.manifest.encode_to_vec();
+                    if !m.bulk_out(&reply_from(&query), reply.len()).await {
+                        return;
+                    }
+                    let key = query.key_expr().clone();
+                    if let Err(e) = query.reply(key, reply).await {
+                        tracing::warn!(error = %e, "could not answer a manifest query");
+                    }
+                });
+            }
+        });
+        let m = mesh.clone();
+        tokio::spawn(async move {
+            while let Ok(query) = pieces.recv_async().await {
+                let m = m.clone();
+                tokio::spawn(async move {
+                    let mut parts = query.key_expr().as_str().rsplit('/');
+                    let n: Option<usize> = parts.next().and_then(|n| n.parse().ok());
+                    let id = parts.next().unwrap_or_default();
+                    let Some(n) = n else { return };
+                    let Some(served) = m.served(id).await else { return };
+                    let Some(piece) = crate::pieces::piece(&served.data, &served.manifest, n) else { return };
+                    let piece = piece.to_vec();
+                    if !m.bulk_out(&reply_from(&query), piece.len()).await {
+                        return;
+                    }
+                    let key = query.key_expr().clone();
+                    if let Err(e) = query.reply(key, piece).await {
+                        tracing::warn!(error = %e, "could not answer a piece query");
                     }
                 });
             }
@@ -651,7 +729,7 @@ impl Mesh {
     /// Sends what is queued, highest priority first, through the link's impairment.
     async fn drain(self: Arc<Self>) {
         while !self.closed.load(Ordering::Relaxed) {
-            let Some((position, (key, bytes))) = self.outbox.pop() else {
+            let Some(popped) = self.outbox.pop() else {
                 if self.outbox.is_empty() {
                     self.wake.notified().await;
                 } else {
@@ -662,6 +740,14 @@ impl Mesh {
                     }
                 }
                 continue;
+            };
+            let (position, (key, bytes)) = match popped {
+                Popped::Message(position, m) => (position, m),
+                // A slice of a transfer's airtime: the bytes go as a query's reply, once it is all spent.
+                Popped::Bulk(n) => {
+                    tokio::time::sleep(self.outbox.airtime(n)).await;
+                    continue;
+                }
             };
             let link = self.outbox.impairment();
             let airtime = self.outbox.airtime(bytes.len());
@@ -759,6 +845,238 @@ impl Mesh {
             self.reject("object not matching its id");
         }
         None
+    }
+
+    /// Spends a reply's airtime on this node's link at bulk priority, behind everything else waiting
+    /// (MESH_DATA_PLAN.md step 2), then its one-way latency. False when this node, or the asker, is cut off: then
+    /// nothing is sent.
+    async fn bulk_out(&self, asker: &str, bytes: usize) -> bool {
+        if self.cut_from(asker).await {
+            return false;
+        }
+        let spent = self.outbox.reserve(bytes);
+        self.wake.notify_one();
+        let _ = spent.await;
+        let latency = self.outbox.impairment().latency_ms;
+        if latency > 0 {
+            tokio::time::sleep(Duration::from_millis(u64::from(latency))).await;
+        }
+        !self.cut_from(asker).await
+    }
+
+    /// Spends the airtime of what this node takes in: a radio carries both ways.
+    async fn bulk_in(&self, bytes: usize) {
+        let spent = self.outbox.reserve(bytes);
+        self.wake.notify_one();
+        let _ = spent.await;
+    }
+
+    /// Whether nothing passes between this node and `peer` now, by the harness's link settings.
+    async fn cut_from(&self, peer: &str) -> bool {
+        self.outbox.impairment().cut
+            || self.closed.load(Ordering::Relaxed)
+            || (!peer.is_empty() && self.cut_nodes.lock().await.contains(peer))
+    }
+
+    /// An object this node holds, with the manifest it serves it with, kept for the next pieces asked.
+    async fn served(&self, id: &str) -> Option<Arc<Served>> {
+        if let Some((_, s)) = self.serving.lock().expect("serving").iter().find(|(i, _)| i == id) {
+            return Some(s.clone());
+        }
+        let (content_type, data) = self.node.local_object(id).await?;
+        let served = tokio::task::spawn_blocking(move || {
+            let manifest = crate::pieces::manifest(&data, &content_type);
+            Served { data, manifest }
+        })
+        .await
+        .ok()?;
+        let served = Arc::new(served);
+        let mut serving = self.serving.lock().expect("serving");
+        serving.push_front((id.to_string(), served.clone()));
+        serving.truncate(SERVING);
+        Some(served)
+    }
+
+    /// Gets an object from the nodes holding it (MESH_DATA_PLAN.md step 2): whole if it is small, else in pieces,
+    /// several in flight, each checked, kept until the whole is in and checked against `id`. Stops when no holder
+    /// answers for a piece, with what came kept for the next try. Falls back to asking for it whole when no holder
+    /// answers in pieces (a node from before them).
+    pub async fn load_object(self: &Arc<Self>, id: &str) -> Option<(String, Vec<u8>)> {
+        if self.cut_from("").await {
+            return None;
+        }
+        let manifests = self.manifests(id).await;
+        if manifests.is_empty() {
+            let got = self.fetch_object(id).await;
+            if let Some((_, data)) = &got {
+                self.node.received.add(id, data.len());
+            }
+            return got;
+        }
+        // The same manifest from most holders first.
+        let mut groups: Vec<(ObjectManifest, Vec<String>)> = Vec::new();
+        for (holder, m) in manifests {
+            if !m.whole.is_empty() {
+                if crate::objects::id_of(&m.whole) == id && crate::objects::check(&m.whole, &m.content_type).is_ok() {
+                    self.bulk_in(m.whole.len()).await;
+                    self.node.received.add(id, m.whole.len());
+                    return Some((m.content_type, m.whole));
+                }
+                self.reject("object not matching its id");
+                continue;
+            }
+            if !crate::pieces::sane(&m) || !crate::objects::CONTENT_TYPES.contains(&m.content_type.as_str()) {
+                self.reject("a manifest not adding up");
+                continue;
+            }
+            match groups.iter_mut().find(|(g, _)| crate::pieces::same(g, &m)) {
+                Some((_, holders)) => holders.push(holder),
+                None => groups.push((m, vec![holder])),
+            }
+        }
+        groups.sort_by_key(|(_, h)| std::cmp::Reverse(h.len()));
+        for (m, holders) in groups {
+            match self.load_pieces(id, &m, &holders).await {
+                Loaded::Whole(data) => return Some((m.content_type, data)),
+                Loaded::Stopped => return None,
+                Loaded::Wrong => {
+                    // Every piece matched its manifest and the whole didn't match its id: the manifest lied.
+                    for _ in &holders {
+                        self.reject("a manifest not matching its object");
+                    }
+                    let st = self.node.state.lock().await;
+                    let _ = st.db.drop_pieces(id);
+                }
+            }
+        }
+        None
+    }
+
+    /// Every manifest of `id` its holders answer with, by holder.
+    async fn manifests(&self, id: &str) -> Vec<(String, ObjectManifest)> {
+        let Ok(replies) = self
+            .session
+            .get(format!("{}?from={}", self.key(&format!("man/{id}/*")), self.node.node_id))
+            .target(zenoh::query::QueryTarget::All)
+            .consolidation(zenoh::query::ConsolidationMode::None)
+            .timeout(COMMAND_TIMEOUT)
+            .await
+        else {
+            return Vec::new();
+        };
+        let cut = self.cut_nodes.lock().await.clone();
+        let mut out = Vec::new();
+        while let Ok(reply) = replies.recv_async().await {
+            let Ok(sample) = reply.result() else { continue };
+            let holder = sample.key_expr().as_str().rsplit('/').next().unwrap_or_default().to_string();
+            if holder == self.node.node_id || cut.contains(&holder) {
+                continue;
+            }
+            match ObjectManifest::decode(&sample.payload().to_bytes()[..]) {
+                Ok(m) => out.push((holder, m)),
+                Err(_) => self.reject("garbled manifest"),
+            }
+        }
+        out
+    }
+
+    /// Takes the pieces of `id` that `m` lists from `holders`, resuming from those already held.
+    async fn load_pieces(self: &Arc<Self>, id: &str, m: &ObjectManifest, holders: &[String]) -> Loaded {
+        let count = m.pieces.len();
+        let mut have: Vec<Option<Vec<u8>>> = vec![None; count];
+        {
+            let st = self.node.state.lock().await;
+            for (n, bytes) in st.db.pieces(id).unwrap_or_default() {
+                if crate::pieces::piece_ok(m, n, &bytes) {
+                    have[n] = Some(bytes);
+                }
+            }
+        }
+        let mut missing: VecDeque<usize> = (0..count).filter(|&n| have[n].is_none()).collect();
+        let (started, resumed) = (Instant::now(), count - missing.len());
+        let mut tries = vec![0usize; count];
+        let mut asked = tokio::task::JoinSet::new();
+        loop {
+            while asked.len() < crate::pieces::IN_FLIGHT
+                && let Some(n) = missing.pop_front()
+            {
+                let holder = holders[(n + tries[n]) % holders.len()].clone();
+                let size = (m.size as usize - n * m.piece_size as usize).min(m.piece_size as usize);
+                let me = self.clone();
+                let id = id.to_string();
+                asked.spawn(async move {
+                    let got = me.ask_piece(&holder, &id, n, size).await;
+                    (n, holder, got)
+                });
+            }
+            let Some(Ok((n, holder, got))) = asked.join_next().await else { break };
+            match got {
+                Some(bytes) if crate::pieces::piece_ok(m, n, &bytes) => {
+                    self.node.received.add(id, bytes.len());
+                    // Still coming after longer than a read on demand may wait: reads on demand take what is held
+                    // meanwhile, rather than each finding that out by waiting.
+                    if started.elapsed() > crate::pieces::ON_DEMAND {
+                        *self.node.too_slow.lock().expect("too slow") = Some(Instant::now());
+                    }
+                    let st = self.node.state.lock().await;
+                    if let Err(e) = st.db.put_piece(id, n, &bytes) {
+                        tracing::warn!(error = %e, "couldn't keep a piece");
+                    }
+                    have[n] = Some(bytes);
+                }
+                got => {
+                    if got.is_some() {
+                        self.reject("a piece not matching its hash");
+                    }
+                    tracing::debug!(id, n, holder, "a piece didn't come; asking the next holder");
+                    tries[n] += 1;
+                    if tries[n] >= holders.len().max(2) || self.cut_from("").await {
+                        // No holder answers for it now: the next pass tries again, from what is held.
+                        return Loaded::Stopped;
+                    }
+                    missing.push_back(n);
+                }
+            }
+        }
+        let pieces: Option<Vec<Vec<u8>>> = have.into_iter().collect();
+        let Some(pieces) = pieces else { return Loaded::Stopped };
+        let whole = {
+            let id = id.to_string();
+            tokio::task::spawn_blocking(move || crate::pieces::assemble(&id, &pieces)).await.ok().flatten()
+        };
+        match whole {
+            Some(data) => {
+                tracing::info!(id, pieces = count, resumed, secs = started.elapsed().as_secs(), "object loaded in pieces");
+                let st = self.node.state.lock().await;
+                let _ = st.db.drop_pieces(id);
+                Loaded::Whole(data)
+            }
+            None => Loaded::Wrong,
+        }
+    }
+
+    /// Asks `holder` for piece `n` of `id`, after spending its airtime on this node's link, and waits for it as long
+    /// as the slower of the two links needs.
+    async fn ask_piece(&self, holder: &str, id: &str, n: usize, size: usize) -> Option<Vec<u8>> {
+        self.bulk_in(size).await;
+        if self.cut_from(holder).await {
+            return None;
+        }
+        let (rate, latency) = {
+            let st = self.node.state.lock().await;
+            let (mine, theirs) = (st.link_for(&self.node.node_id), st.link_for(holder));
+            let rate = [mine.rate_bytes_per_s, theirs.rate_bytes_per_s].into_iter().filter(|&r| r > 0).min().unwrap_or(0);
+            (rate, mine.latency_ms + theirs.latency_ms)
+        };
+        let replies = self
+            .session
+            .get(format!("{}?from={}", self.key(&format!("piece/{holder}/{id}/{n}")), self.node.node_id))
+            .timeout(crate::pieces::piece_timeout(size, rate, latency))
+            .await
+            .ok()?;
+        let reply = replies.recv_async().await.ok()?;
+        let sample = reply.result().ok()?;
+        Some(sample.payload().to_bytes().to_vec())
     }
 
     /// Sends a request to `home` as a signed command and returns its answer.

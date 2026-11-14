@@ -36,8 +36,6 @@ fn every() -> Duration {
 
 /// The node's own entity is published again at least this often, and lives three times as long.
 const REPUBLISH_MS: i64 = 5 * 60_000;
-/// The most objects fetched in one pass, so what it holds is said as it fills.
-const PER_PASS: usize = 24;
 /// Decoded tiles kept in memory for queries, by their size: a 250 km reach reads some 335 terrain tiles (about
 /// 0.4 MB each) and 25 of a model's (about 3 MB), and the route checks read every model's for every asset's reach.
 const CACHE_BYTES: usize = 768 << 20;
@@ -169,6 +167,8 @@ struct Want {
     source: String,
     /// Lower first: (class, then rank within it).
     order: (u8, i64, usize),
+    /// Its size where the source says it; 0 where not.
+    bytes: u64,
 }
 
 /// A versioned source's parts this node holds (CRITICAL_DATA_PLAN.md step 4): the sheets and parts of the edition in
@@ -200,7 +200,7 @@ fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64
             } else {
                 (4, now_h - last)
             };
-            out.push(Want { id: t.object_id.clone(), source: source_id.into(), order: (class, rank, near) });
+            out.push(Want { id: t.object_id.clone(), source: source_id.into(), order: (class, rank, near), bytes: u64::from(t.bytes) });
         }
     }
     if let Some(set) = &s.terrain {
@@ -208,30 +208,32 @@ fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64
             // The editions' sheets first: without them no square is used (CRITICAL_DATA_PLAN.md steps 3, 4).
             Some(ed) => {
                 for sheet in &ed.sheets {
-                    out.push(Want { id: sheet.clone(), source: source_id.into(), order: (0, 0, 0) });
+                    out.push(Want { id: sheet.clone(), source: source_id.into(), order: (0, 0, 0), bytes: 0 });
                 }
                 for p in &ed.parts {
                     let t = WeatherTile { lat0: p.lat0, lon0: p.lon0, size_deg: p.size_deg, ..Default::default() };
                     let Some(near) = rank_of(terrain, &t) else { continue };
-                    out.push(Want { id: p.object_id.clone(), source: source_id.into(), order: (0, 0, near) });
+                    let bytes = set.tiles.iter().find(|t| t.object_id == p.object_id).map_or(0, |t| u64::from(t.bytes));
+                    out.push(Want { id: p.object_id.clone(), source: source_id.into(), order: (0, 0, near), bytes });
                 }
             }
             None => {
                 for t in &set.tiles {
                     let Some(near) = rank_of(terrain, t) else { continue };
-                    out.push(Want { id: t.object_id.clone(), source: source_id.into(), order: (0, 0, near) });
+                    out.push(Want { id: t.object_id.clone(), source: source_id.into(), order: (0, 0, near), bytes: u64::from(t.bytes) });
                 }
             }
         }
     }
     for (k, part) in s.layers.iter().flat_map(|l| l.snapshot_parts.iter()).enumerate() {
-        out.push(Want { id: part.clone(), source: source_id.into(), order: (2, 0, k) });
+        out.push(Want { id: part.clone(), source: source_id.into(), order: (2, 0, k), bytes: 0 });
     }
     out
 }
 
 /// Runs for as long as the node does.
 pub async fn run(node: Arc<Node>) {
+    tokio::spawn(load(node.clone()));
     let mut last: Option<(HeldData, i64)> = None;
     loop {
         tokio::time::sleep(every()).await;
@@ -244,8 +246,36 @@ pub async fn run(node: Arc<Node>) {
     }
 }
 
-/// One look: everything wanted over the reach, fetched in order (nearest and latest first), the rest let go. No cap
-/// on what is held: a node holds its assets' whole reach. Returns what is held.
+/// Loads what the last pass wants and isn't held, in its order (MESH_DATA_PLAN.md step 2), beside the passes, so
+/// what is held and loading is said every pass while a square takes minutes to arrive. One that doesn't come is
+/// tried again once the list is worked through and a pass has run.
+async fn load(node: Arc<Node>) {
+    let mut failed: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let next = node.load_list.lock().expect("load list").iter().find(|(id, _)| !failed.contains(id)).cloned();
+        let Some((id, source)) = next else {
+            node.load_wake.notified().await;
+            failed.clear();
+            continue;
+        };
+        match node.load(&id).await {
+            Some((_, bytes)) => {
+                let st = node.state.lock().await;
+                // Still wanted: a pass may have let it go meanwhile.
+                if node.load_list.lock().expect("load list").iter().any(|(i, _)| *i == id) {
+                    let _ = st.db.pin(&id, &source, bytes.len() as u64);
+                }
+                node.load_list.lock().expect("load list").retain(|(i, _)| *i != id);
+            }
+            None => {
+                failed.insert(id);
+            }
+        }
+    }
+}
+
+/// One look: everything wanted over the reach, handed to the loader in order (nearest and latest first), the rest
+/// let go. No cap on what is held: a node holds its assets' whole reach. Returns what is held and loading.
 async fn pass(node: &Node) -> HeldData {
     let role = role_key(node);
     let now = Node::now_ms();
@@ -305,21 +335,29 @@ async fn pass(node: &Node) -> HeldData {
     // All of it is kept: there is no cap on what a node holds.
     let kept = wanted;
     let keep_ids: BTreeSet<&str> = kept.iter().map(|w| w.id.as_str()).collect();
-    // Let go what isn't wanted any more.
-    {
+    // Let go what isn't wanted any more, and the pieces of what was on its way; nothing of a source whose editions'
+    // sheets aren't all in yet.
+    let unsure: BTreeSet<&str> = chosen.iter().filter(|(_, c)| !c.known).map(|(id, _)| id.as_str()).collect();
+    let loading: BTreeMap<String, u64> = {
         let st = node.state.lock().await;
-        for id in pinned.keys().filter(|id| !keep_ids.contains(id.as_str())) {
+        for (id, _) in pinned.iter().filter(|(id, (src, _))| !keep_ids.contains(id.as_str()) && !unsure.contains(src.as_str())) {
             let _ = st.db.unpin(id);
         }
-    }
-    // Fetch what is missing, in order, a few a pass.
-    for w in kept.iter().filter(|w| !pinned.contains_key(&w.id)).take(PER_PASS) {
-        let got = node.object(&w.id).await;
-        if let Some((_, bytes)) = got {
-            let st = node.state.lock().await;
-            let _ = st.db.pin(&w.id, &w.source, bytes.len() as u64);
+        let mut loading = BTreeMap::new();
+        for (id, b) in st.db.pieces_held().unwrap_or_default() {
+            if keep_ids.contains(id.as_str()) {
+                loading.insert(id, b);
+            } else if unsure.is_empty() {
+                let _ = st.db.drop_pieces(&id);
+            }
         }
-    }
+        loading
+    };
+    // What is missing goes to the loader, in order.
+    *node.load_list.lock().expect("load list") =
+        kept.iter().filter(|w| !pinned.contains_key(&w.id)).map(|w| (w.id.clone(), w.source.clone())).collect();
+    node.load_wake.notify_one();
+    let rates = node.received.rates();
     say_old(node, &sources, now).await;
     // What is held now, by source.
     let pinned: BTreeMap<String, (String, u64)> = {
@@ -327,13 +365,23 @@ async fn pass(node: &Node) -> HeldData {
         st.db.pinned().unwrap_or_default().into_iter().map(|(id, src, b)| (id, (src, b))).collect()
     };
     let mut by_source: BTreeMap<&str, (u32, u32, u64)> = BTreeMap::new();
+    // While loading: the sizes wanted (known, and how many aren't), the pieces in, the rate.
+    let mut sizes: BTreeMap<&str, (u64, u32, u64, f64)> = BTreeMap::new();
     for w in &kept {
         let e = by_source.entry(w.source.as_str()).or_default();
         e.1 += 1;
-        if let Some((_, b)) = pinned.get(&w.id) {
-            e.0 += 1;
-            e.2 += b;
+        let z = sizes.entry(w.source.as_str()).or_default();
+        match pinned.get(&w.id) {
+            Some((_, b)) => {
+                e.0 += 1;
+                e.2 += b;
+                z.0 += b;
+            }
+            None if w.bytes > 0 => z.0 += w.bytes,
+            None => z.1 += 1,
         }
+        z.2 += loading.get(&w.id).copied().unwrap_or(0);
+        z.3 += rates.get(&w.id).copied().unwrap_or(0.0);
     }
     // What the held-data checks found (CRITICAL_DATA_PLAN.md step 3).
     let tally = node.scrub.lock().expect("scrub").clone();
@@ -342,6 +390,10 @@ async fn pass(node: &Node) -> HeldData {
         .filter(|(_, s)| s.fetcher != node.node_id)
         .map(|(id, s)| {
             let (held, wanted, bytes) = by_source.get(id.as_str()).copied().unwrap_or_default();
+            let (known, unknown, loading_bytes, rate) = sizes.get(id.as_str()).copied().unwrap_or_default();
+            // A size the source doesn't give is taken as the average of those it does.
+            let known_count = u64::from(wanted - unknown);
+            let wanted_bytes = known + if known_count > 0 { known / known_count * u64::from(unknown) } else { 0 };
             let live = s.shape == crate::pb::SourceShape::Live as i32;
             HeldSource {
                 source_id: id.clone(),
@@ -360,6 +412,9 @@ async fn pass(node: &Node) -> HeldData {
                 next_percent: chosen.get(id).and_then(|c| c.next.as_ref()).map_or(0, |(_, p)| *p),
                 tier: s.tier,
                 critical: s.critical,
+                wanted_bytes: if live { 0 } else { wanted_bytes },
+                loading_bytes,
+                rate_bytes_per_s: rate.round() as u32,
             }
         })
         .collect();
@@ -370,12 +425,17 @@ async fn pass(node: &Node) -> HeldData {
         bytes: pinned.values().map(|(_, b)| b).sum(),
         cap_bytes: 0,
         asset_ids,
+        received_bytes: node.received.total(),
     }
 }
 
 /// A versioned source's editions as this node stands with them.
 struct Chosen {
     in_force: Option<crate::pb::Edition>,
+    /// The sheets of the editions in force and next are all had, so what they name is known. Until they are, nothing
+    /// of the source is let go (MESH_DATA_PLAN.md step 2): a new edition whose sheets are still on their way names no
+    /// parts, and over a slow link that would let go every square held.
+    known: bool,
     /// The next, and how much of it within this node's reach is held, percent.
     next: Option<(crate::pb::Edition, u32)>,
     wants: EditionWants,
@@ -392,24 +452,30 @@ async fn choose(node: &Node, s: &Source, terrain: &[(f64, f64)], pinned: &BTreeM
     let in_reach = |p: &crate::pb::SheetPart| {
         terrain.iter().any(|&(la, lo)| (la - p.lat0).abs() < 1e-6 && (c2_wx::wrap_lon(lo) - c2_wx::wrap_lon(p.lon0)).abs() < 1e-6)
     };
-    // Each edition's parts within reach, and how many are held.
-    let mut by: Vec<(crate::pb::Edition, Vec<crate::pb::SheetPart>, usize)> = Vec::new();
+    // Each edition's parts within reach, how many are held, and whether its sheets were all had: one whose sheets
+    // aren't in yet is never whole, or a new edition would go into force over the one held (MESH_DATA_PLAN.md step 2).
+    let mut by: Vec<(crate::pb::Edition, Vec<crate::pb::SheetPart>, usize, bool)> = Vec::new();
     for signed in &s.editions {
         let Some(e) = crate::editions::read(signed) else { continue };
-        let parts: Vec<_> = crate::editions::parts(node, &e).await.into_iter().filter(in_reach).collect();
+        let (parts, sheets) = crate::editions::parts(node, &e).await;
+        let parts: Vec<_> = parts.into_iter().filter(in_reach).collect();
         let held = parts.iter().filter(|p| pinned.contains_key(&p.object_id)).count();
-        by.push((e, parts, held));
+        by.push((e, parts, held, sheets));
     }
     let whole = |e: &crate::pb::Edition| {
-        by.iter().any(|(x, parts, held)| x.version == e.version && x.revision == e.revision && x.made_by == e.made_by && *held == parts.len())
+        by.iter().any(|(x, parts, held, sheets)| {
+            x.version == e.version && x.revision == e.revision && x.made_by == e.made_by && *sheets && *held == parts.len()
+        })
     };
     let in_force = crate::editions::in_force(&s.editions, now, whole);
     let next = crate::editions::next(&s.editions, in_force.as_ref());
     let mut wants = EditionWants::default();
     let mut next_out = None;
-    for (e, parts, held) in &by {
+    let mut known = true;
+    for (e, parts, held, sheets) in &by {
         let is = |o: &Option<crate::pb::Edition>| o.as_ref().is_some_and(|x| x.version == e.version && x.revision == e.revision && x.made_by == e.made_by);
         if is(&in_force) || is(&next) {
+            known &= *sheets;
             wants.sheets.extend(e.sheets.iter().map(|s| s.object_id.clone()));
             wants.parts.extend(parts.iter().cloned());
         }
@@ -418,7 +484,7 @@ async fn choose(node: &Node, s: &Source, terrain: &[(f64, f64)], pinned: &BTreeM
             next_out = Some((e.clone(), pct));
         }
     }
-    Chosen { in_force, next: next_out, wants }
+    Chosen { in_force, known, next: next_out, wants }
 }
 
 /// Says once on this node, as an alert, each source it holds whose data is past its tier's limit (CRITICAL_DATA_PLAN.md

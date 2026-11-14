@@ -81,6 +81,12 @@ struct Args {
     /// operator may give it anyway; or `refuse`, it is never given.
     #[arg(long, default_value = "warn", value_parser = ["warn", "refuse"])]
     order_gate: String,
+    /// One piece of a large object sent between nodes, KiB (MESH_DATA_PLAN.md step 2).
+    #[arg(long, default_value_t = 64)]
+    piece_kb: usize,
+    /// Objects larger than this, KiB, travel in pieces; smaller ones whole.
+    #[arg(long, default_value_t = 256)]
+    piece_over_kb: usize,
 
     /// Keep a terrain store here (TERRAIN_PLAN.md): Copernicus GLO-30's tiles as published, held regions in full and
     /// the rest as needed. Only a node with one makes terrain from GLO-30; others take it from the mesh.
@@ -301,6 +307,7 @@ async fn main() -> std::io::Result<()> {
         return Ok(());
     }
     c2_node::readiness::set_refuse(args.order_gate == "refuse");
+    c2_node::pieces::set_sizes(args.piece_kb, args.piece_over_kb);
     if args.no_internet {
         c2_node::sources::http::set_no_internet(true);
         tracing::info!("no internet: every outside fetch is refused");

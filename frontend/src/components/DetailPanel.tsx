@@ -527,7 +527,7 @@ function OnBoard({ held, time, onSelect, order }: { held: HeldData; time: number
         // One line per source under its tier (CRITICAL_DATA_PLAN.md step 5): the tier said on its first.
         return (
           <Prop key={s.sourceId} label={first && s.tier ? TIER_LABEL[s.tier] : ''} tone={t.warn ? 'warn' : undefined}>
-            <button className="prop-link" title={`${s.name}${s.edition ? `, ${s.edition}` : ''}: source details`} onClick={() => onSelect(s.sourceId)}>
+            <button className="prop-link" title={`${s.name}${s.edition ? `, ${s.edition}` : ''}${t.title ? `, ${t.title}` : ''}: source details`} onClick={() => onSelect(s.sourceId)}>
               {`${shortName(s)} ${t.text}`}
             </button>
             {t.meta && <span className="prop-meta">{t.meta}</span>}

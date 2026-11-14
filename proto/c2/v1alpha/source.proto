@@ -196,6 +196,8 @@ message HeldData {
   uint64 cap_bytes = 5;
   // The assets it holds for.
   repeated string asset_ids = 6;
+  // Everything taken in from peers since the node started, pieces and whole objects (MESH_DATA_PLAN.md step 2).
+  uint64 received_bytes = 7;
 }
 
 message HeldSource {
@@ -227,6 +229,11 @@ message HeldSource {
   SourceTier tier = 15;
   // The source is critical (Source.critical): the asset's Data column reads these.
   bool critical = 16;
+  // While it loads (MESH_DATA_PLAN.md step 2): the size of all it wants, the pieces in of objects not yet whole, and
+  // the rate they arrived at over the last 30 s.
+  uint64 wanted_bytes = 17;
+  uint64 loading_bytes = 18;
+  uint32 rate_bytes_per_s = 19;
 }
 
 // How an order's asset stands with one source along the order's route (MESH_DATA_PLAN.md step 1).

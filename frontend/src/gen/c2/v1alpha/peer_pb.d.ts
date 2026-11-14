@@ -494,6 +494,51 @@ export declare type NodeLink = Message<"c2.v1alpha.NodeLink"> & {
 export declare const NodeLinkSchema: GenMessage<NodeLink>;
 
 /**
+ * An object as its holder splits it to send in pieces (MESH_DATA_PLAN.md step 2), the reply to `man/<id>`. The
+ * object is still named by the SHA-256 of the whole; each piece by its own, so a wrong one is caught on arrival.
+ *
+ * @generated from message c2.v1alpha.ObjectManifest
+ */
+export declare type ObjectManifest = Message<"c2.v1alpha.ObjectManifest"> & {
+  /**
+   * @generated from field: string content_type = 1;
+   */
+  contentType: string;
+
+  /**
+   * The whole object's size, and each piece's but the last.
+   *
+   * @generated from field: uint64 size = 2;
+   */
+  size: bigint;
+
+  /**
+   * @generated from field: uint32 piece_size = 3;
+   */
+  pieceSize: number;
+
+  /**
+   * Each piece's SHA-256, 32 bytes, in order.
+   *
+   * @generated from field: repeated bytes pieces = 4;
+   */
+  pieces: Uint8Array[];
+
+  /**
+   * The whole object, for one at or under the holder's `--piece-over-kb`: then there are no pieces.
+   *
+   * @generated from field: bytes whole = 5;
+   */
+  whole: Uint8Array;
+};
+
+/**
+ * Describes the message c2.v1alpha.ObjectManifest.
+ * Use `create(ObjectManifestSchema)` to create a new message.
+ */
+export declare const ObjectManifestSchema: GenMessage<ObjectManifest>;
+
+/**
  * A kind of durable record, as anti-entropy exchanges them.
  *
  * @generated from enum c2.v1alpha.RecordKind
