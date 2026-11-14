@@ -51,11 +51,10 @@ New, beside the existing link settings; defaults shown, each the user's to chang
 
 | Setting | Default | What |
 | ------- | ------- | ---- |
-| `order_gate` | `refuse` | An order whose asset doesn't hold its critical data over the route: `refuse`, or `warn` (the operator confirms) |
+| `order_gate` | `warn` | An order whose asset doesn't hold its critical data over the route: `warn` (the operator confirms, the user's choice), or `refuse` |
 | `piece_kb` | 64 | Size of one piece of a large object |
 | `piece_over_kb` | 256 | Objects larger than this travel in pieces |
 | Link class budgets | cable: none · radio: 2 KB/s for data · satcom: 200 B/s · cellular: 20 KB/s | Bytes per second a class may spend on data (not commands), per link |
-| `bulk_on_radio` | `never` | Bulk over a radio: `never`, or `idle` (only while nothing else waits) |
 | `copies` | 2 | Whole copies of each critical edition the mesh keeps |
 
 ---
@@ -63,9 +62,10 @@ New, beside the existing link settings; defaults shown, each the user's to chang
 ## Step 1: Ready for the order
 
 **What the operator sees.**
-- An order whose asset doesn't hold its critical data along the route is **refused with why**, the way an order no
-  route can be found for is refused today: `BRAVO-2 not ready: Terrain heights 1,204 of 1,468 squares along the
-  route (82%)`. With `order_gate = warn`, the order flow shows the same line and asks to confirm.
+- An order whose asset doesn't hold its critical data along the route **asks the operator to confirm**, with why:
+  `BRAVO-2 not ready: Terrain heights 1,204 of 1,468 squares along the route (82%) · Give anyway`. Confirmed, it is
+  given and carries the shortfall as a route finding until the data arrives. With `order_gate = refuse` it is refused
+  instead, the way an order no route can be found for is.
 - The **Assets table gains a Data column**: `✓` when everything the asset's area needs is held and checked, the
   percentage held when short, `!` when something held failed its check or is out of date. 11 px, dim when ✓.
 - The inspector's **On board** section gains a first line for the live order: `For this order: Terrain ✓ ·
@@ -92,21 +92,27 @@ New, beside the existing link settings; defaults shown, each the user's to chang
 **Node.**
 - `readiness.rs`: given an asset's node state, its sources and a route (or none, for the area), returns `Readiness`.
   It reads what `onboard.rs` already tracks (pinned, held, checked); no new bookkeeping.
-- `plans.rs`: after a route is planned on the asset's node, readiness is checked before the order is taken. Refused,
-  or flagged for `warn`.
+- `plans.rs`: after a route is planned on the asset's node, readiness is checked before the order is taken. Short,
+  the order comes back *needs confirming* with the readiness lines; `CreateTask` gains `confirm_not_ready` to give it
+  anyway.
 - `checks.rs`: the walk ahead re-checks readiness for live and queued orders, and raises the finding.
 - `problems::reach_short` stays for the asset's area as a whole; the Data column reads the asset's `Readiness`.
 
-**Agent.** Its `give_order` result carries the refusal; `who_can` marks an asset not ready.
+**Agent.** Its `give_order` result says the asset isn't ready and why; the agent asks the operator, as for any
+order beyond its authority, and never confirms one itself. `who_can` marks an asset not ready.
 
-**Edge cases.** An asset whose node is offline is judged from its last `HeldData`, marked stale. A team order checks
-each member; members not ready are left out with why, as members that can't go are today.
+**Edge cases.**
+- An order with no operator to confirm it (a rule, a team's lead while cut off, the agent acting alone) is not given
+  while its asset isn't ready: it waits, said, and goes once the data is held.
+- An asset whose node is offline is judged from its last `HeldData`, marked stale.
+- A team order checks each member; members not ready are left out with why, as members that can't go are today.
 
 **Checks.**
 - Unit tests: readiness over a route with squares missing, a part failing its check, an edition not yet in force, an
   old forecast.
 - `npm run sim:ready` (new, test mesh 7340–7342: ops, asset, store): an order to a place whose squares the asset
-  doesn't hold is refused with the count; once loaded it is taken; a square corrupted on disk turns the Data column
+  doesn't hold comes back needing confirmation with the count; confirmed, it is given with the finding; once loaded
+  the finding clears and a new order is taken at once; a square corrupted on disk turns the Data column
   `!` and raises the route finding.
 - Browser: the Data column and the On board line at 11 px.
 
@@ -160,8 +166,8 @@ as rejected (as today). A manifest naming a piece no holder has: the object stay
 - A link's class comes from configuration: `--connect tcp/10.0.0.2:7447#radio` (cable when not said, so today's
   demo stays as it is), or from the harness.
 - **Priorities by class** (DATA_STRATEGY.md §4.4): commands and recalls, then hazards, tracks and telemetry, own
-  measurements, routine data, bulk. Each class has a budget for everything below commands; bulk goes only on a cable
-  (or a radio while idle, if `bulk_on_radio = idle`).
+  measurements, routine data, bulk. Each class has a budget for everything below commands; bulk goes only on a cable,
+  never a radio (the user, 2026-11-14).
 - **Bulk is held back at the answer.** Zenoh routes for us, so a node can't pick the link a reply leaves by; instead
   it answers a piece request at once over a cable link, and holds it back (answering "later") over any other.
 - **Budgets per tier on board:** `--onboard-mb` is shared by tier, critical first, so weather can never push out
@@ -231,7 +237,7 @@ builds; every sim passes.
 
 | Earlier | What it built | What changes | Why |
 | ------- | ------------- | ------------ | --- |
-| Item 19 step 5 | Readiness shown (On board by tier, `reach_short` problem), never enforced | Step 1 enforces it per order, by default refusing (choice 1). The problem stays for the area | Drones decide alone under jamming: an order without its data is unsafe (DATA_STRATEGY.md) |
+| Item 19 step 5 | Readiness shown (On board by tier, `reach_short` problem), never enforced | Step 1 checks it per order and asks the operator to confirm when short (the user, 2026-11-14). The problem stays for the area | Drones decide alone under jamming: an order without its data is unsafe (DATA_STRATEGY.md) |
 | Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); the cap shared by tier, critical first | A radio can't carry terrain; weather must not push out terrain |
 | Item 17 step 2, `Mesh::fetch_object` | Whole objects, 5 s | Pieces, resumable, timed by the link (step 2) | ISSUES.md: a square never arrives over a radio |
 | `impair.rs` | Four priorities, one link | `Tier::Bulk`; a class per link with budgets (steps 2, 3) | DATA_STRATEGY.md §4.4 |
@@ -240,16 +246,13 @@ builds; every sim passes.
 On ship, each old plan gets its *Superseded by item 18 step K* line, and ARCHITECTURE.md §5.3 (the outbox) and
 DATA_SOURCES.md are updated.
 
-## Choices
+## Decided (the user, 2026-11-14)
 
-1. **The order gate:** refuse an order whose critical data isn't held (recommended), or warn and let the operator
-   confirm. Old weather only warns either way.
-2. **Bulk over a radio:** never (recommended), or while the radio is idle.
-3. **Where a link's class comes from:** configuration per connection, and the harness for tests (recommended).
-4. **What makes a store:** the `--store` flag now, capabilities later (recommended); or chosen from capabilities
-   now.
-5. **Compute offload** (heavy work to a capable node, never required) moves to Later (recommended): nothing in this
-   item needs it.
+1. **The order gate warns**, and the operator confirms; an order no operator can confirm waits for its data.
+2. **Bulk never crosses a radio.**
+3. A link's class comes from configuration per connection, and from the harness in tests.
+4. **A store is a node started with `--store`**; chosen from capabilities later.
+5. **Compute offload goes to Later.**
 
 ## Later
 
