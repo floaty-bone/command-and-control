@@ -5,8 +5,7 @@ step. This page is the one-glance status; each roadmap item's folder in [items/]
 (what was built, how it was checked, the fixes along the way). How to run it all: [RUNNING.md](./RUNNING.md).
 
 **How it is built:** [architecture/](./architecture/README.md) holds the diagrams (the five architecture views and
-the system map, as of commit 2f7f953, also at https://claude.ai/artifact/ALybV9L5L4ndRCsKZY6mzM and
-https://claude.ai/artifact/V3ieDWnKMgidjcUptfNmjV), [ARCHITECTURE.md](./architecture/ARCHITECTURE.md) (the target
+the system map, as of commit 2f7f953), [ARCHITECTURE.md](./architecture/ARCHITECTURE.md) (the target
 design; node core phases 1–6 have built it on the PC, phase 7 waits for the board) and
 [DATA_SOURCES.md](./architecture/DATA_SOURCES.md).
 
