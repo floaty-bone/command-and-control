@@ -75,7 +75,9 @@ export async function startMesh(nodes: MeshNode[]): Promise<Mesh> {
   }
   const dir = mkdtempSync(join(tmpdir(), 'c2-mesh-'))
   const children: ChildProcess[] = []
-  const pki = spawnSync(NODE_BIN, ['pki', '--dir', join(dir, 'pki'), ...nodes.flatMap((n) => ['--node', `${n.id}:${n.role}`])], { stdio: 'ignore' })
+  // A gateway, or any node given sources or a terrain store, signs their editions (CRITICAL_DATA_PLAN.md step 2).
+  const signs = (n: MeshNode) => n.role === 'gateway' || (n.args ?? []).some((a) => a === '--sources' || a === '--terrain-store')
+  const pki = spawnSync(NODE_BIN, ['pki', '--dir', join(dir, 'pki'), ...nodes.flatMap((n) => ['--node', `${n.id}:${n.role}${signs(n) ? ':data' : ''}`])], { stdio: 'ignore' })
   if (pki.status !== 0) throw new Error('no certificates')
   const byId = new Map<string, ChildProcess>()
   const run = (n: MeshNode) => {

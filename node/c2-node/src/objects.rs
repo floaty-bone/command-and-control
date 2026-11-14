@@ -29,6 +29,7 @@ pub const CONTENT_TYPES: &[&str] = &[
     crate::weather::RADAR,
     crate::weather::terrain::TERRAIN_TILE,
     crate::weather::overview::MAP_TILE,
+    crate::editions::EDITION_SHEET,
 ];
 
 /// How many objects of one content type a node keeps; the oldest of that type go first.

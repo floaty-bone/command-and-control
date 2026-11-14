@@ -59,6 +59,8 @@ export interface Source {
   tier: SourceTier | null
   staleAfterS: number
   maxAgeS: number
+  /** A versioned source's edition in force, as its maker signed it (CRITICAL_DATA_PLAN.md step 2). */
+  edition?: { version: string; revision: number; madeBy: string; madeMs: number; sheets: number; inputs: number }
   /** A terrain source's squares: how many, how big, the spacing in degrees; and the store they're made from. */
   terrain?: { squares: number; bytes: number; spacingDeg: number; store?: TerrainStore }
 }

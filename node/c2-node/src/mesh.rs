@@ -243,6 +243,7 @@ impl Mesh {
                 .unwrap_or_default()
         };
         let _ = node.role.set(config.identity.role());
+        let _ = node.identity.set(config.identity.clone());
         let mesh = Arc::new(Mesh {
             node,
             session,
@@ -578,6 +579,43 @@ impl Mesh {
                 None
             }
         }
+    }
+
+    /// Why a record's editions don't check out, if they don't.
+    async fn bad_edition(&self, body: &PeerBody) -> Option<String> {
+        let PeerBody::Entity(e) = body else { return None };
+        let source = e.entity.as_ref()?.source.as_ref()?;
+        let editions = &source.editions;
+        if editions.is_empty() {
+            // Terrain is static data every node decides with: its squares come in an edition or not at all.
+            let squares = source.terrain.as_ref().is_some_and(|t| !t.tiles.is_empty());
+            return squares.then(|| "terrain squares without a signed edition".to_string());
+        }
+        let revoked = self.revoked.lock().await.clone();
+        editions.iter().find_map(|signed| {
+            crate::editions::check(signed, &self.config.identity.ca, &self.config.group, |n| revoked.contains(n)).err()
+        })
+    }
+
+    /// Refuses a record for its edition, and raises it once per source until a good one comes.
+    async fn refuse_edition(&self, origin: &str, body: &PeerBody, why: &str) {
+        self.reject(why);
+        let PeerBody::Entity(e) = body else { return };
+        let Some(entity) = e.entity.as_ref() else { return };
+        let name = entity.source.as_ref().map(|s| s.name.clone()).filter(|n| !n.is_empty()).unwrap_or(entity.entity_id.clone());
+        tracing::warn!(peer = %origin, source = entity.entity_id, why, "an edition was refused");
+        self.node
+            .raise_alert(crate::pb::Alert {
+                alert_id: format!("edition-{}", entity.entity_id),
+                level: crate::pb::AlertLevel::Warning as i32,
+                subject_id: entity.entity_id.clone(),
+                subject_name: name.clone(),
+                rule: "Edition refused".into(),
+                detail: format!("{name} from {origin} refused: {why}. The edition held is kept."),
+                raised_time: Some(crate::tasks::timestamp(Node::now_ms())),
+                ..Default::default()
+            })
+            .await;
     }
 
     fn reject(&self, why: &str) {
@@ -1170,6 +1208,17 @@ impl Mesh {
                 if !Self::permitted(role, &body) {
                     self.reject("not permitted for its role");
                     return;
+                }
+                // Data every node decides with comes signed (CRITICAL_DATA_PLAN.md step 2): a source whose
+                // editions don't all check out is refused whole, keeping what this node held, and said.
+                if let Some(why) = self.bad_edition(&body).await {
+                    self.refuse_edition(&origin, &body, &why).await;
+                    return;
+                }
+                if let PeerBody::Entity(e) = &body
+                    && let Some(entity) = e.entity.as_ref().filter(|e| e.source.as_ref().is_some_and(|s| !s.editions.is_empty()))
+                {
+                    self.node.clear_raised_alert(&format!("edition-{}", entity.entity_id)).await;
                 }
                 // Keep the owner's seal to pass the record on. Zones are anyone's, so they go
                 // out signed by whoever passes them on.

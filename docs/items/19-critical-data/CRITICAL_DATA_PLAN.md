@@ -45,7 +45,7 @@ Every source file in `node/sources/` names its tier; today's 21 files are assign
 | Step | What ships | Status |
 | ---- | ---------- | ------ |
 | 1 | Tiers: every source names its tier; each tier's rules in one place; the tier and an old age shown | ✅ |
-| 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ⬜ |
+| 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ✅ |
 | 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ⬜ |
 | 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ⬜ |
 | 5 | Readiness and carried data: each node's data per tier at a glance; an edition exported to a file and loaded with no network; a no-internet switch | ⬜ |
@@ -159,6 +159,24 @@ the Sources inspector. A store without the right publishes nothing and says why 
 **Verify.** Unit tests for signing, the chain, revisions, the right; `check:terrain` passes; `sim:editions`
 (mesh 7330-7331): a forged edition (no right, revoked, bytes changed after signing) refused with an alert, a real one
 taken; browser: the edition line, the Data line.
+
+*As built (2026-11-14):*
+
+- **Version.** GLO-30's bucket names no release (its files are dated 2022-05; checked against AWS), so the version
+  is `GLO-30 · EGM96 v1`, and `inputs` pin the files exactly: `N31_00_W008_00/DEM.tif md5:…`, the MD5 worked out
+  once per file and kept beside it (`md5.txt`). It equals the S3 ETag (checked on N31 W008's DEM).
+- **Where it is checked.** At the mesh's door (`Mesh::receive`), which holds the CA, the group and the revocations:
+  a peer's record whose editions don't all check out is refused whole, the node keeping what it held, and raised as
+  a Warning alert on the source (`Edition refused`), cleared when a good one comes. Terrain squares with no edition
+  at all are refused the same way, or a drone could publish squares without signing anything.
+- **Without the right** the store publishes its source with no squares, refused, saying why on the source (not on
+  the node entity: the source's inspector is where the operator looks for its data).
+- **Test meshes:** a gateway, or any node given `--sources` or `--terrain-store`, gets the right (`testMesh.ts`,
+  `ensure-node.mjs`).
+- **`sim:editions` became a Rust test on an in-process mesh** (`c2-node/tests/editions.rs`, ports 17701-17703), as
+  `tests/mesh.rs` does: it needs to sign with keys that have and lack the right, which a browser-side sim can't.
+  Revoked signers are covered by the unit tests.
+- **Routes:** an in-flight re-plan keeps the order's `data_used` (it re-plans on the same held terrain).
 
 ## Step 3 — Verified where held
 

@@ -60,7 +60,9 @@ if (toStart.length > 0 && !inUse) {
     shell: true,
   })
   if (build.status !== 0) process.exit(build.status ?? 1)
-  const pki = ['pki', '--dir', '../node/pki', ...NODES.flatMap((n) => ['--node', `${n.id}:${n.role}`])]
+  // gw-1 runs the sources and the terrain store, so it signs their editions (CRITICAL_DATA_PLAN.md step 2): its
+  // certificate carries the data right, and is issued again if it doesn't yet.
+  const pki = ['pki', '--dir', '../node/pki', ...NODES.flatMap((n) => ['--node', `${n.id}:${n.role}${n.sources || n.terrainStore ? ':data' : ''}`])]
   const keys = spawnSync('../node/target/debug/c2-node', pki, { stdio: 'inherit' })
   if (keys.status !== 0) process.exit(keys.status ?? 1)
 }

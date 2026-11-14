@@ -2,7 +2,10 @@ import { inflateSync } from 'node:zlib'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fromBinary } from '@bufbuild/protobuf'
 import { ClientRole } from '../src/gen/c2/v1alpha/api_pb'
+import type { Entity } from '../src/gen/c2/v1alpha/entity_pb'
+import { EditionSchema, SheetListSchema } from '../src/gen/c2/v1alpha/source_pb'
 import { NodeClient } from '../src/lib/nodeClient'
 import { sleep, startMesh } from './testMesh'
 
@@ -15,6 +18,9 @@ import { sleep, startMesh } from './testMesh'
  * - the map's `heightAt` (the tile resampled to Cesium's 129 samples as the browser's worker does, then read between
  *   them) is TerrainAt at the point within its mesh: the mesh's vertices are every ~16 m at zoom 14, read linearly
  *   between, so a few metres on steep ground (TERRAIN_PLAN step 4 measured 1.6 m at worst).
+ *
+ * And the terrain is signed (CRITICAL_DATA_PLAN.md step 2): the source carries an edition its node signed, whose
+ * sheets, fetched by their hashes, list exactly the squares served, made from GLO-30 files named with their MD5.
  *
  * On a node of its own with the terrain store (port 7240; needs geodesy/egm2008-1.pgm and node/terrain-store), or on a
  * running one with `C2_TERRAIN_PORT=7070`. `C2_NODE_BIN` uses another build.
@@ -116,15 +122,23 @@ async function main() {
   }
   try {
     const client = new NodeClient(`ws://localhost:${port}/api`, { role: ClientRole.OPERATOR, name: 'terrain-check' })
+    let terrain: Entity | undefined
+    client.onEntity = (_, e) => {
+      if (e.entityId === 'src-terrain') terrain = e
+    }
     await client.connect()
+    await client.subscribe({ templates: [], rateLimitMs: 0 })
     const http = `http://localhost:${port}/terrain`
+    const startedAt = Date.now()
     /** A tile, waited for while the node makes it (503); its pixels and whether it is whole. */
     const tile = async (z: number, x: number, y: number) => {
       const began = Date.now()
       for (;;) {
         const r = await fetch(`${http}/${z}/${x}/${y}.png?check=${Date.now()}`)
         if (r.ok) return { px: decodePng(new Uint8Array(await r.arrayBuffer())), whole: r.headers.get('x-terrain') !== 'partial' }
-        if (r.status !== 503 || Date.now() - began > 600_000) throw new Error(`${r.status} for ${z}/${x}/${y}`)
+        // 404 until the node's terrain source is up: a source starts 10 s after its node (the lease's settle).
+        const waiting = r.status === 503 || (r.status === 404 && Date.now() - startedAt < 60_000)
+        if (!waiting || Date.now() - began > 600_000) throw new Error(`${r.status} for ${z}/${x}/${y}`)
         await sleep(2_000)
       }
     }
@@ -197,6 +211,31 @@ async function main() {
       `the map's heightAt is TerrainAt within its mesh at 100 points (≤ ${MESH_M} m)`,
       `median ${diffs[50].toFixed(2)} m, worst ${diffs[diffs.length - 1].toFixed(2)} m`,
     )
+
+    // The terrain served came in an edition (CRITICAL_DATA_PLAN.md step 2).
+    const end = Date.now() + 30_000
+    const squares = () => terrain?.source?.terrain?.tiles.length ?? 0
+    while (Date.now() < end && !(terrain?.source?.editions.length && squares() > 0)) await sleep(500)
+    const signed = terrain?.source?.editions[0]
+    if (!signed) check(false, 'the terrain source carries a signed edition')
+    else {
+      const e = fromBinary(EditionSchema, signed.edition)
+      const listed: string[] = []
+      for (const sheet of e.sheets) {
+        const r = await fetch(`http://localhost:${port}/objects/${sheet.objectId}`, { headers: { origin: 'http://localhost:5173' } })
+        const list = fromBinary(SheetListSchema, new Uint8Array(await r.arrayBuffer()))
+        if (list.parts.length !== sheet.parts) listed.push('a sheet with another count')
+        listed.push(...list.parts.map((p) => p.objectId))
+      }
+      const served = new Set(terrain!.source!.terrain!.tiles.map((t) => t.objectId))
+      const same = listed.length === served.size && listed.every((id) => served.has(id))
+      const md5 = e.inputs.filter((i) => /\/DEM\.tif md5:[0-9a-f]{32}$/.test(i))
+      check(
+        e.madeBy === (own ? 'ops-c' : e.madeBy) && same && md5.length > 0,
+        'the terrain is signed: its edition lists every square served, from GLO-30 files named with their MD5',
+        `${e.version} r${e.revision} by ${e.madeBy}: ${e.sheets.length} sheets, ${listed.length} squares (${served.size} served), ${md5.length} DEM files`,
+      )
+    }
     client.close()
   } finally {
     await stop()

@@ -255,6 +255,9 @@ pub struct Node {
     pub agent: std::sync::Mutex<Option<AgentSeat>>,
     /// This node's role, as its certificate gives it; set once the mesh is up.
     pub role: OnceLock<String>,
+    /// This node's key and certificate, set once the mesh is up: what it signs editions with (CRITICAL_DATA_PLAN.md
+    /// step 2).
+    pub identity: OnceLock<crate::pki::Identity>,
     /// The agents serving peers, as their presence last said, by node (NODE_AGENT_PLAN step 2).
     pub peer_agents: std::sync::Mutex<BTreeMap<String, crate::pb::AgentPresence>>,
     /// The last word from another node's agent on an asker's jobs here, by (that node, asker).
@@ -371,6 +374,7 @@ impl Node {
             bridge_rejected: AtomicU32::new(0),
             agent: std::sync::Mutex::new(None),
             role: OnceLock::new(),
+            identity: OnceLock::new(),
             peer_agents: std::sync::Mutex::new(BTreeMap::new()),
             remote_jobs: std::sync::Mutex::new(HashMap::new()),
             jobs_running: std::sync::Mutex::new(HashSet::new()),

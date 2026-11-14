@@ -265,6 +265,42 @@ impl Store {
         Ok(())
     }
 
+    /// The publisher's files the tiles were made from, each with its MD5 (CRITICAL_DATA_PLAN.md step 2): GLO-30's
+    /// S3 ETag is the MD5 of a file sent whole, so the two can be compared. Worked out once per file and kept beside
+    /// it (`md5.txt`); a tile known to be sea says so. Reads every byte the first time: call it off the runtime.
+    pub fn inputs(&self, tiles: &[(i32, i32)]) -> Vec<String> {
+        let mut out = Vec::new();
+        for &t in tiles {
+            let name = glo30::name(t.0, t.1);
+            if self.is_sea(t) {
+                out.push(format!("{name} sea: no file"));
+                continue;
+            }
+            let folder = self.folder(t);
+            let kept = std::fs::read_to_string(folder.join("md5.txt")).unwrap_or_default();
+            let mut sums: Vec<(String, String)> = kept
+                .lines()
+                .filter_map(|l| l.split_once(' ').map(|(f, h)| (f.to_string(), h.to_string())))
+                .collect();
+            let mut changed = false;
+            for p in PARTS {
+                let file = format!("{}.tif", p.suffix());
+                if sums.iter().any(|(f, _)| *f == file) {
+                    continue;
+                }
+                let Ok(sum) = md5_of(&folder.join(&file)) else { continue };
+                sums.push((file, sum));
+                changed = true;
+            }
+            if changed {
+                let text: String = sums.iter().map(|(f, h)| format!("{f} {h}\n")).collect();
+                let _ = std::fs::write(folder.join("md5.txt"), text);
+            }
+            out.extend(sums.iter().map(|(f, h)| format!("{name}/{f} md5:{h}")));
+        }
+        out
+    }
+
     /// What the store holds: per held region its tiles held / wanted and bytes, then the rest.
     pub fn account(&self) -> (Vec<(String, u32, u32, u64)>, u32, u64) {
         let held = self.held();
@@ -335,6 +371,23 @@ impl Store {
             }
         }
     }
+}
+
+/// A file's MD5, in lowercase hex, read in pieces.
+fn md5_of(path: &Path) -> std::io::Result<String> {
+    use md5::Digest;
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = md5::Md5::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn slash(url: &str) -> String {

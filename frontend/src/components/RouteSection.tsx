@@ -408,6 +408,11 @@ export default function RouteSection({ route, unit, zones, threats, client, time
         <div className="route__source">
           {[route.forecastRun || 'Still air', route.modelSource].filter(Boolean).join(' · ')}
         </div>
+        {route.dataUsed && route.dataUsed.length > 0 && (
+          <div className="route__source" title={route.dataUsed.map((d) => `${d.version}, revision ${d.revision}, signed by ${d.madeBy}`).join(' / ')}>
+            {`Data  ${route.dataUsed.map((d) => `${d.version} r${d.revision}`).join(' · ')}`}
+          </div>
+        )}
       </div>
     </Section>
   )

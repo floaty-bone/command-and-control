@@ -58,6 +58,14 @@ export declare type NodeCertificate = Message<"c2.v1alpha.NodeCertificate"> & {
    * @generated from field: uint64 serial = 7;
    */
   serial: bigint;
+
+  /**
+   * What else the node may do, beyond its role (CRITICAL_DATA_PLAN.md step 2): "data", sign editions of the
+   * sources every node decides with.
+   *
+   * @generated from field: repeated string rights = 8;
+   */
+  rights: string[];
 };
 
 /**

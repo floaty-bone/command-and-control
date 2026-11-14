@@ -25,7 +25,10 @@ use crate::node::Node;
 use crate::weather::glo30::{self, Part, PARTS};
 use crate::weather::overview;
 use crate::weather::store::{Region, Store};
-use crate::pb::{MapTerrainTile, Source, SourceRole, SourceShape, SourceState, StoreRegion, TerrainSet, TerrainStore, WeatherTile};
+use crate::pb::{
+    Edition, MapTerrainTile, SheetPart, SignedEdition, Source, SourceRole, SourceShape, SourceState, StoreRegion, TerrainSet,
+    TerrainStore, WeatherTile,
+};
 use crate::sources::{entity_of, publish, source_entity_id, timestamp};
 
 /// The content type of a terrain square.
@@ -168,6 +171,7 @@ pub async fn keep(node: Arc<Node>, f: TerrainFile) {
     crate::sources::lease::turn(&node, &f.id).await;
     tokio::spawn(crate::sources::lease::renew(node.clone(), f.id.clone()));
     let mut tiles = restore(&node, &f).await;
+    let mut signing = restore_signing(&node, &f).await;
     // The map's terrain zoomed out (step 5), made by the store that makes the squares; rung when its list changes.
     let maps: Option<overview::Made> = match &store {
         Some(store) => {
@@ -180,7 +184,7 @@ pub async fn keep(node: Arc<Node>, f: TerrainFile) {
     let mut state = SourceState::Starting;
     let mut error = String::new();
     let mut fetched_ms = 0;
-    publish(&node, entity_of(&f.id, source_of(&f, store.as_deref(), maps.as_ref(), &tiles, state, &error, fetched_ms))).await;
+    say(&node, &f, store.as_ref(), maps.as_ref(), &tiles, state, &error, fetched_ms, &mut signing).await;
     let mut decoded: HashMap<(u32, u32), Arc<Vec<f32>>> = HashMap::new();
     // Rung when some node's map wants squares (`maptiles`): those are made before anything else.
     let viewed = Arc::new(tokio::sync::Notify::new());
@@ -255,13 +259,13 @@ pub async fn keep(node: Arc<Node>, f: TerrainFile) {
             if made % 16 == 0 || (view && said.elapsed() >= Duration::from_secs(2)) {
                 said = std::time::Instant::now();
                 tracing::info!(source = f.id, made, of, secs = began.elapsed().as_secs(), "terrain squares");
-                publish(&node, entity_of(&f.id, source_of(&f, store.as_deref(), maps.as_ref(), &tiles, state, &error, fetched_ms))).await;
+                say(&node, &f, store.as_ref(), maps.as_ref(), &tiles, state, &error, fetched_ms, &mut signing).await;
             }
         }
         if state == SourceState::Starting && !tiles.is_empty() {
             state = SourceState::Ok;
         }
-        publish(&node, entity_of(&f.id, source_of(&f, store.as_deref(), maps.as_ref(), &tiles, state, &error, fetched_ms))).await;
+        say(&node, &f, store.as_ref(), maps.as_ref(), &tiles, state, &error, fetched_ms, &mut signing).await;
         if view_changed.load(Ordering::Relaxed) {
             continue;
         }
@@ -348,6 +352,132 @@ async fn restore(node: &Node, f: &TerrainFile) -> BTreeMap<(i64, i64), WeatherTi
         .filter(|t| (t.spacing_deg - f.spacing_deg()).abs() < 1e-12)
         .map(|t| t.tiles.into_iter().map(|t| (key((t.lat0, t.lon0)), t)).collect())
         .unwrap_or_default()
+}
+
+/// Where the terrain's edition stands (CRITICAL_DATA_PLAN.md step 2): the last one this node signed, its revision,
+/// and how many squares it lists, so a new one is signed only when squares are added.
+#[derive(Default)]
+struct Signing {
+    revision: u32,
+    signed: Option<SignedEdition>,
+    squares: usize,
+    /// Why this node can't sign one: then it publishes no squares.
+    refused: Option<String>,
+}
+
+/// Our conversion of the publisher's data: a change of how squares are made is a new version. GLO-30's bucket names
+/// no release (its files are dated 2022-05); the inputs' checksums pin the files exactly.
+pub const CONVERSION: &str = "EGM96 v1";
+
+fn version_of(f: &TerrainFile) -> String {
+    match f.format.as_str() {
+        "glo30" => format!("GLO-30 · {CONVERSION}"),
+        _ => format!("Terrarium · {CONVERSION}"),
+    }
+}
+
+/// The edition this node signed last, if it is the one held: a restart carries on from its revision.
+async fn restore_signing(node: &Node, f: &TerrainFile) -> Signing {
+    let held = node.state.lock().await.store.get(&source_entity_id(&f.id));
+    let Some(signed) = held.and_then(|e| e.source).and_then(|s| s.editions.into_iter().next()) else {
+        return Signing::default();
+    };
+    match crate::editions::read(&signed) {
+        Some(e) if e.made_by == node.node_id && e.version == version_of(f) => {
+            Signing { revision: e.revision, squares: e.sheets.iter().map(|s| s.parts as usize).sum(), signed: Some(signed), refused: None }
+        }
+        _ => Signing::default(),
+    }
+}
+
+/// Signs a new revision of the edition if squares were added since the last: every square in its 5° sheet, each
+/// sheet stored as an object, and the publisher's files it was made from.
+async fn sign(node: &Node, f: &TerrainFile, store: Option<&Arc<Store>>, tiles: &BTreeMap<(i64, i64), WeatherTile>, s: &mut Signing) {
+    if s.signed.is_some() && s.squares == tiles.len() {
+        return;
+    }
+    let Some(identity) = node.identity.get() else {
+        s.refused = (!tiles.is_empty()).then(|| "Not on a mesh yet: nothing to sign its terrain with".into());
+        return;
+    };
+    if !crate::editions::may_sign(identity) {
+        s.refused = Some(format!(
+            "{} hasn't the data right, so its terrain isn't published (c2-node pki --node {}:gateway:data)",
+            node.node_id, node.node_id
+        ));
+        return;
+    }
+    s.refused = None;
+    if tiles.is_empty() {
+        return;
+    }
+    let parts = tiles.values().map(|t| SheetPart { lat0: t.lat0, lon0: t.lon0, size_deg: t.size_deg, object_id: t.object_id.clone() });
+    let mut sheets = Vec::new();
+    for (corner, list) in crate::editions::sheets(parts) {
+        use prost::Message as _;
+        match node.put_object(&list.encode_to_vec(), crate::editions::EDITION_SHEET).await {
+            Ok(id) => sheets.push(crate::editions::sheet(corner, &list, id)),
+            Err(why) => {
+                tracing::warn!(source = f.id, why, "an edition sheet wasn't stored; signed later");
+                return;
+            }
+        }
+    }
+    let inputs = match store {
+        Some(store) => {
+            let mut raw: Vec<(i32, i32)> = tiles.values().map(|t| (t.lat0.floor() as i32, t.lon0.floor() as i32)).collect();
+            raw.sort_unstable();
+            raw.dedup();
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || store.inputs(&raw)).await.unwrap_or_default()
+        }
+        None => vec![f.url.clone()],
+    };
+    s.revision += 1;
+    let edition = Edition {
+        source_id: source_entity_id(&f.id),
+        version: version_of(f),
+        revision: s.revision,
+        made_time: Some(timestamp(Node::now_ms())),
+        vertical: "EGM96 m".into(),
+        licence: f.licence.clone(),
+        inputs,
+        sheets,
+        ..Default::default()
+    };
+    s.signed = Some(crate::editions::sign(identity, &node.node_id, edition));
+    s.squares = tiles.len();
+    tracing::info!(source = f.id, revision = s.revision, squares = s.squares, "terrain edition signed");
+}
+
+/// Signs what is new, then publishes the source as it stands.
+#[allow(clippy::too_many_arguments)]
+async fn say(
+    node: &Node,
+    f: &TerrainFile,
+    store: Option<&Arc<Store>>,
+    maps: Option<&overview::Made>,
+    tiles: &BTreeMap<(i64, i64), WeatherTile>,
+    state: SourceState,
+    error: &str,
+    fetched_ms: i64,
+    signing: &mut Signing,
+) {
+    sign(node, f, store, tiles, signing).await;
+    let mut source = source_of(f, store.map(|s| &**s), maps, tiles, state, error, fetched_ms);
+    match &signing.refused {
+        // Nothing unsigned goes out: no squares, and why.
+        Some(why) => {
+            if let Some(t) = source.terrain.as_mut() {
+                t.tiles.clear();
+            }
+            source.item_count = 0;
+            source.state = SourceState::Refused as i32;
+            source.error = why.clone();
+        }
+        None => source.editions = signing.signed.iter().cloned().collect(),
+    }
+    publish(node, entity_of(&f.id, source)).await;
 }
 
 /// The map tiles the last fetcher published, made the same way (`overview::VERSION`).

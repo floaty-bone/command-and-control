@@ -37,6 +37,14 @@ export function SourceDetail({
             {tier.rule && <span className="prop-meta">{tier.rule}</span>}
           </Prop>
         )}
+        {s.edition && (
+          <Prop label="Edition">
+            <span className="prop-text" title={`Revision ${s.edition.revision}, signed by ${s.edition.madeBy}: ${s.edition.sheets} sheets, made from ${s.edition.inputs} published files`}>
+              {s.edition.version}
+            </span>
+            <span className="prop-meta">{`r${s.edition.revision} · signed ${s.edition.madeBy}`}</span>
+          </Prop>
+        )}
         <Prop label="State" tone={st === 'ok' && !old ? undefined : 'warn'}>
           {state}
           {made > 0 && <span className="prop-meta">{ageText(time - made) === 'now' ? 'now' : `${ageText(time - made)} ago`}</span>}

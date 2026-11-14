@@ -388,6 +388,7 @@ async fn plan_for(node: &Node, c: &CreateTask, own: bool, quick: bool) -> Option
             note,
             stored: Vec::new(),
             authority: String::new(),
+            data_used: Vec::new(),
         })
         })();
         (routed, report, tables)
@@ -411,6 +412,10 @@ async fn plan_for(node: &Node, c: &CreateTask, own: bool, quick: bool) -> Option
         found = out.is_ok(),
         "route planned"
     );
+    // What it was planned on (CRITICAL_DATA_PLAN.md step 2): each versioned source's edition held now.
+    if let Ok(route) = &mut out {
+        route.data_used = crate::editions::used(node).await;
+    }
     // The ways out from B, planned (not the direct line a plan out of time keeps).
     if own
         && let Ok(route) = &mut out

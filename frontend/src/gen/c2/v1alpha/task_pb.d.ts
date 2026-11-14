@@ -398,6 +398,14 @@ export declare type Route = Message<"c2.v1alpha.Route"> & {
    * @generated from field: string authority = 12;
    */
   authority: string;
+
+  /**
+   * Each versioned source's edition the planner read (CRITICAL_DATA_PLAN.md step 2), for audit and the agent; the
+   * forecast run is `forecast_run`.
+   *
+   * @generated from field: repeated c2.v1alpha.DataUsed data_used = 13;
+   */
+  dataUsed: DataUsed[];
 };
 
 /**
@@ -405,6 +413,45 @@ export declare type Route = Message<"c2.v1alpha.Route"> & {
  * Use `create(RouteSchema)` to create a new message.
  */
 export declare const RouteSchema: GenMessage<Route>;
+
+/**
+ * One source's edition as a plan read it.
+ *
+ * @generated from message c2.v1alpha.DataUsed
+ */
+export declare type DataUsed = Message<"c2.v1alpha.DataUsed"> & {
+  /**
+   * "src-terrain".
+   *
+   * @generated from field: string source_id = 1;
+   */
+  sourceId: string;
+
+  /**
+   * "GLO-30 · EGM96 v1".
+   *
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * @generated from field: uint32 revision = 3;
+   */
+  revision: number;
+
+  /**
+   * Who signed it: "gw-1".
+   *
+   * @generated from field: string made_by = 4;
+   */
+  madeBy: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.DataUsed.
+ * Use `create(DataUsedSchema)` to create a new message.
+ */
+export declare const DataUsedSchema: GenMessage<DataUsed>;
 
 /**
  * A route stored on an order, from its B: where to if sent home, or if the link is lost.

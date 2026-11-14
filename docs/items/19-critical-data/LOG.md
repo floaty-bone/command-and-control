@@ -9,8 +9,8 @@ during this item (the user, 2026-11-14).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | Tiers: every source names its tier; each tier's rules in one place | ✅ | |
-| 2 | Editions: signed terrain; routes say what they were planned on | ⬜ | |
+| 1 | Tiers: every source names its tier; each tier's rules in one place | ✅ | ccdb2ab |
+| 2 | Editions: signed terrain; routes say what they were planned on | ✅ | |
 | 3 | Verified where held | ⬜ | |
 | 4 | Over time | ⬜ | |
 | 5 | Readiness and carried data | ⬜ | |
@@ -37,3 +37,37 @@ and limit the plan gives it; `cargo test -p c2-node --lib -- sources weather` (8
 `max_age` set to 1 min): PIREP's age reads in the warning colour in the Layers menu after a minute and the others
 don't; its inspector reads `Tier  Perishable · old after 1 min`, `State  Old · 1 min ago`; airfields read
 `Updated · out of date after 30 d`.
+
+**Step 2 done 2026-11-14.** `editions.rs`: an `Edition` (version, revision, made time, vertical datum, licence, the
+publisher's files, its 5° sheets, its maker) is signed whole by its maker's key; each sheet is an object
+(`application/x-c2-edition-sheet`) listing its parts by hash, so one signature vouches for every byte. A certificate
+carries rights beyond its role (`NodeCertificate.rights`); `c2-node pki --node gw-1:gateway:data` issues `data`, and
+a certificate with other rights than asked for is issued again. `ensure-node.mjs` gives it to gw-1, `testMesh.ts` to
+a gateway or any node with `--sources` or `--terrain-store`. The node keeps its identity (`Node::identity`) to sign
+with. The terrain source signs a new revision whenever squares are added (restored across a restart), its inputs each
+raw GLO-30 file with its MD5 (worked out once, kept in `md5.txt`; it equals the S3 ETag); without the right it
+publishes no squares and says why. The mesh checks every edition a peer's record carries (certificate from the CA,
+the group, not expired, not revoked, the `data` right, the signature over exactly its bytes, the maker named):
+one that fails, or terrain squares with no edition, refuses the record whole, keeping what was held, and raises
+`Edition refused` on the source until a good one comes. A planned route records `data_used` (terrain's version,
+revision and signer). The browser: the source inspector's **Edition** line (`GLO-30 · EGM96 v1  r17 · signed
+ops-m`) and the Route section's `Data` line.
+
+*Differences from the plan* (recorded in it): no GLO-30 release name exists to quote, so the version is
+`GLO-30 · EGM96 v1` and the inputs' MD5s pin the files; the check sits at the mesh's door; without the right the
+refusal is said on the source; `sim:editions` is a Rust test on an in-process mesh.
+
+*Checked:* unit tests for signing, refusals (no right, revoked, another CA or group, bytes changed, another maker
+named), revisions, sheets, and rights issued and taken away; `tests/editions.rs` on a three-node mesh: gw's edition
+taken, a drone's refused and said, terrain squares with no edition refused, gw's own edition with its revision
+changed after signing refused, each time keeping revision 1, then revision 3 taken and the alert cleared, and what a
+route records (`editions::used`). `check:terrain` passes both halves, with a new check that its terrain came signed:
+`GLO-30 · EGM96 v1 r5 by ops-c: 1 sheets, 12 squares (12 served), 4 DEM files`. `sim:mask` passes (6 checks) on
+signed terrain, its asset node holding the store node's edition r6 with 96 squares and no alert. In a headless
+browser on that mesh, the terrain source's inspector shows the Edition line. *Not seen in a browser:* the Route
+section's Data line. No route could be planned on that mesh, its assets being high in the Atlas (an open issue,
+recorded); the line is covered by the schema round trip and `editions::used`.
+
+*Fixed along the way:* `check:terrain` on a node of its own failed at once with "404 for 0/0/0": a source starts
+10 s after its node (the lease's settle, since item 14), and the check took the first 404 as final. It now waits up
+to a minute for the source.

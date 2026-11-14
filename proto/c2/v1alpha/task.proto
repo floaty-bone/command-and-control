@@ -120,6 +120,20 @@ message Route {
   // Planned for an agent (ROUTE_PLANNING_PLAN step 5.2): why only a person may give it, a setting past the agent's
   // authority named ("exposure_mode is a person's to set"); empty when the agent may. Never set on an order's route.
   string authority = 12;
+  // Each versioned source's edition the planner read (CRITICAL_DATA_PLAN.md step 2), for audit and the agent; the
+  // forecast run is `forecast_run`.
+  repeated DataUsed data_used = 13;
+}
+
+// One source's edition as a plan read it.
+message DataUsed {
+  // "src-terrain".
+  string source_id = 1;
+  // "GLO-30 · EGM96 v1".
+  string version = 2;
+  uint32 revision = 3;
+  // Who signed it: "gw-1".
+  string made_by = 4;
 }
 
 // A route stored on an order, from its B: where to if sent home, or if the link is lost.

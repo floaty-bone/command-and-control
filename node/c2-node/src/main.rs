@@ -151,7 +151,8 @@ enum Command {
         dir: std::path::PathBuf,
         #[arg(long, default_value = "demo")]
         group: String,
-        /// A node to issue for, as "<node-id>:<role>" (role "asset", "operator" or "gateway"). Repeatable.
+        /// A node to issue for, as "<node-id>:<role>" (role "asset", "operator" or "gateway"), with any rights after
+        /// it: "gw-1:gateway:data" may sign data editions (CRITICAL_DATA_PLAN.md step 2). Repeatable.
         #[arg(long = "node", value_parser = parse_node)]
         nodes: Vec<(String, String)>,
         /// A node to add to the CA's revocation list, `revoked.bin`. Repeatable.
@@ -160,10 +161,15 @@ enum Command {
     },
 }
 
+/// "<node-id>:<role>", or "<node-id>:<role>:<right>,..." with rights beyond the role ("gw-1:gateway:data").
 fn parse_node(s: &str) -> Result<(String, String), String> {
     let (id, role) = s.split_once(':').ok_or("expected <node-id>:<role>")?;
-    if !matches!(role, "asset" | "operator" | "gateway") {
-        return Err(format!("unknown role {role}"));
+    let (bare, rights) = pki::split_rights(role);
+    if !matches!(bare.as_str(), "asset" | "operator" | "gateway") {
+        return Err(format!("unknown role {bare}"));
+    }
+    if let Some(r) = rights.iter().find(|r| !pki::RIGHTS.contains(&r.as_str())) {
+        return Err(format!("unknown right {r} (known: {})", pki::RIGHTS.join(", ")));
     }
     Ok((id.to_string(), role.to_string()))
 }

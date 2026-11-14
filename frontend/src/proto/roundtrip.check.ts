@@ -289,6 +289,8 @@ console.log(`All ${statuses.length} task statuses round-trip`)
     ],
     note: 'Holds 4 min to arrive on time',
     forecastRun: 'GFS 06Z',
+    // CRITICAL_DATA_PLAN.md step 2: the edition it was planned on.
+    dataUsed: [{ sourceId: 'src-terrain', version: 'GLO-30 · EGM96 v1', revision: 3, madeBy: 'gw-1' }],
     plannedAt: 120,
     settingsUsed: { cost_index: 0.05, floor: 120 },
     // Step 4.3c: its ways out from B, one found and one not.

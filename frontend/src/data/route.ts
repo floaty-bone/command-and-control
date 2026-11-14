@@ -167,6 +167,14 @@ export interface StoredRoute {
 }
 
 /** The route an order is flown along, from its node: the preset it was planned with (Auto resolved) and its points. */
+/** One source's edition a plan read: "GLO-30 · EGM96 v1", revision 3, signed by gw-1. */
+export interface DataUsed {
+  sourceId: string
+  version: string
+  revision: number
+  madeBy: string
+}
+
 export interface FlightRoute {
   preset: string
   points: FlightPoint[]
@@ -176,6 +184,8 @@ export interface FlightRoute {
   options?: FlightOption[]
   note?: string
   forecastRun?: string
+  /** Each versioned source's edition it was planned on (CRITICAL_DATA_PLAN.md step 2): terrain's. */
+  dataUsed?: DataUsed[]
   /** When it was planned, seconds on the node's clock. */
   plannedAt?: number
   /** The numeric settings it was planned with. */

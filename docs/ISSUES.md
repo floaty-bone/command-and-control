@@ -98,3 +98,12 @@ the page and was backed out; it is `stash@{0}` ("wip: overture buildings, street
 Found on the old Terrarium terrain; not re-checked on GLO-30 (item 17).
 
 Fixing it: merge the sea into a few primitives, not hundreds; check first whether GLO-30 still shows it.
+
+## No route for GOLF-7 or BRAVO-2 in the High Atlas on a test mesh
+
+Seen 2026-11-14 (item 19 step 2) on `sim:mask`'s mesh (`KEEP=1`, ports 7230-7231): every move order for BRAVO-2
+(delta VTOL, 5,300 m over 3,792 m of ground, ceiling 6,000 m) was refused "No route: under the terrain floor", to
+points 4 km to 60 km away, with the order's ceiling set to 6,000 m too. GOLF-7 (helicopter, ceiling 3,000 m) can't be
+routed there at all: it hovers at 4,600 m over ground higher than its ceiling. Terrain was held and read the same on
+both nodes (TerrainAt), so it is the planner's terrain floor against these starts, not the data. Not looked into:
+what floor the search applies at the start, and whether the demo's own positions over Toubkal can be planned from.

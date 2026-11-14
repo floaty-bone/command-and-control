@@ -4,13 +4,14 @@
 
 import { enumDesc, fileDesc, messageDesc, tsEnum } from "@bufbuild/protobuf/codegenv2";
 import { file_c2_v1alpha_common } from "./common_pb";
+import { file_c2_v1alpha_security } from "./security_pb";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 
 /**
  * Describes the file c2/v1alpha/source.proto.
  */
 export const file_c2_v1alpha_source = /*@__PURE__*/
-  fileDesc("ChdjMi92MWFscGhhL3NvdXJjZS5wcm90bxIKYzIudjFhbHBoYSKdBQoGU291cmNlEgwKBG5hbWUYASABKAkSDQoFZ3JvdXAYAiABKAkSJgoFc2hhcGUYAyABKA4yFy5jMi52MWFscGhhLlNvdXJjZVNoYXBlEiYKBXN0YXRlGAQgASgOMhcuYzIudjFhbHBoYS5Tb3VyY2VTdGF0ZRINCgVlcnJvchgFIAEoCRIwCgxmZXRjaGVkX3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCml0ZW1fY291bnQYByABKA0SDwoHbGljZW5jZRgIIAEoCRITCgthdHRyaWJ1dGlvbhgJIAEoCRIkCgRyb2xlGAogASgOMhYuYzIudjFhbHBoYS5Tb3VyY2VSb2xlEicKBmxheWVycxgLIAMoCzIXLmMyLnYxYWxwaGEuU291cmNlTGF5ZXISDwoHZXZlcnlfcxgNIAEoDRIOCgZmb3JtYXQYDiABKAkSCwoDdXJsGA8gASgJEg8KB2tleV9lbnYYECABKAkSJwoHd2VhdGhlchgRIAEoCzIWLmMyLnYxYWxwaGEuV2VhdGhlclJ1bhIPCgdvbmJvYXJkGBIgAygJEhMKC29uYm9hcmRfb2ZmGBMgASgIEg8KB2ZldGNoZXIYFCABKAkSLwoLbGVhc2VfdW50aWwYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEicKB3RlcnJhaW4YFiABKAsyFi5jMi52MWFscGhhLlRlcnJhaW5TZXQSJAoEdGllchgYIAEoDjIWLmMyLnYxYWxwaGEuU291cmNlVGllchIVCg1zdGFsZV9hZnRlcl9zGBkgASgNEhEKCW1heF9hZ2VfcxgaIAEoDUoECAwQDUoECBcQGFIHaW1hZ2VyeSLFAQoKVGVycmFpblNldBITCgtzcGFjaW5nX2RlZxgBIAEoARImCgV0aWxlcxgCIAMoCzIXLmMyLnYxYWxwaGEuV2VhdGhlclRpbGUSDQoFYnl0ZXMYAyABKAQSJwoFc3RvcmUYBCABKAsyGC5jMi52MWFscGhhLlRlcnJhaW5TdG9yZRItCgltYXBfdGlsZXMYBSADKAsyGi5jMi52MWFscGhhLk1hcFRlcnJhaW5UaWxlEhMKC21hcF92ZXJzaW9uGAYgASgNIlYKDk1hcFRlcnJhaW5UaWxlEgkKAXoYASABKA0SCQoBeBgCIAEoDRIJCgF5GAMgASgNEhEKCW9iamVjdF9pZBgEIAEoCRIQCghjb21wbGV0ZRgFIAEoCCItCgpNYXBUaWxlS2V5EgkKAXoYASABKA0SCQoBeBgCIAEoDRIJCgF5GAMgASgNInUKDFRlcnJhaW5TdG9yZRIoCgdyZWdpb25zGAEgAygLMhcuYzIudjFhbHBoYS5TdG9yZVJlZ2lvbhITCgtvdGhlcl90aWxlcxgCIAEoDRITCgtvdGhlcl9ieXRlcxgDIAEoBBIRCgljYXBfYnl0ZXMYBCABKAQiSAoLU3RvcmVSZWdpb24SDAoEbmFtZRgBIAEoCRIMCgRoZWxkGAIgASgNEg4KBndhbnRlZBgDIAEoDRINCgVieXRlcxgEIAEoBCKHAQoISGVsZERhdGESDAoEcm9sZRgBIAEoCRInCgdzb3VyY2VzGAIgAygLMhYuYzIudjFhbHBoYS5IZWxkU291cmNlEg8KB3JlYWNoX20YAyABKAESDQoFYnl0ZXMYBCABKAQSEQoJY2FwX2J5dGVzGAUgASgEEhEKCWFzc2V0X2lkcxgGIAMoCSKyAQoKSGVsZFNvdXJjZRIRCglzb3VyY2VfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRoZWxkGAMgASgNEg4KBndhbnRlZBgEIAEoDRINCgVieXRlcxgFIAEoBBIsCghydW5fdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCwoDb2ZmGAcgASgIEgwKBGxpdmUYCCABKAgSDQoFbW9kZWwYCSABKAkiRgoKV2VhdGhlckJveBINCgVzb3V0aBgBIAEoARIMCgR3ZXN0GAIgASgBEg0KBW5vcnRoGAMgASgBEgwKBGVhc3QYBCABKAEiNgoNV2VhdGhlcldhbnRlZBIlCgVib3hlcxgBIAMoCzIWLmMyLnYxYWxwaGEuV2VhdGhlckJveCJjCg1UZXJyYWluV2FudGVkEicKB3NxdWFyZXMYASADKAsyFi5jMi52MWFscGhhLldlYXRoZXJCb3gSKQoJbWFwX3RpbGVzGAIgAygLMhYuYzIudjFhbHBoYS5NYXBUaWxlS2V5IoYCCgpXZWF0aGVyUnVuEg0KBW1vZGVsGAEgASgJEiwKCHJ1bl90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpzdGVwX2hvdXJzGAMgAygNEg4KBmZpZWxkcxgEIAMoCRISCgpsZXZlbHNfaHBhGAUgAygNEiYKBXRpbGVzGAYgAygLMhcuYzIudjFhbHBoYS5XZWF0aGVyVGlsZRINCgVieXRlcxgHIAEoBBIVCg1zdGVwc19wZW5kaW5nGAggASgNEjUKEXByZXZpb3VzX3J1bl90aW1lGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKWAQoLV2VhdGhlclRpbGUSDAoEbGF0MBgBIAEoARIMCgRsb24wGAIgASgBEhAKCHNpemVfZGVnGAMgASgBEhIKCmZpcnN0X2hvdXIYBCABKA0SEQoJbGFzdF9ob3VyGAUgASgNEhEKCW9iamVjdF9pZBgGIAEoCRINCgVieXRlcxgHIAEoDRIQCghvdmVydmlldxgIIAEoCCJ1CgtTb3VyY2VMYXllchIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEiUKBXN0eWxlGAMgASgOMhYuYzIudjFhbHBoYS5MYXllclN0eWxlEg0KBWNvdW50GAQgASgNEhYKDnNuYXBzaG90X3BhcnRzGAUgAygJIscBCgdGZWF0dXJlEhEKCXNvdXJjZV9pZBgBIAEoCRIQCghsYXllcl9pZBgCIAEoCRIMCgRraW5kGAMgASgJEh0KBHRhZ3MYBCADKAsyDy5jMi52MWFscGhhLlRhZxIxCg1vYnNlcnZlZF90aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCgltYWduaXR1ZGUYBiABKAESJAoGaGF6YXJkGAcgASgLMhQuYzIudjFhbHBoYS5XeEhhemFyZCKUAgoIV3hIYXphcmQSDAoEa2luZBgBIAEoCRIQCghzZXZlcml0eRgCIAEoCRIOCgZiYXNlX20YAyABKAESDQoFdG9wX20YBCABKAESLgoKdmFsaWRfZnJvbRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIdmFsaWRfdG8YBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhUKDW1vdmluZ190b19kZWcYByABKAESEQoJc3BlZWRfbXBzGAggASgBEiAKBGFyZWEYCSADKAsyEi5jMi52MWFscGhhLkxhdExvbhIPCgdwcm9kdWN0GAogASgJEg4KBmlzc3VlchgLIAEoCSIhCgNUYWcSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJIkIKCkZlYXR1cmVTZXQSEQoJc291cmNlX2lkGAEgASgJEiEKBnNoYXBlcxgCIAMoCzIRLmMyLnYxYWxwaGEuU2hhcGUilwEKBVNoYXBlEgoKAmlkGAEgASgJEhAKCGxheWVyX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDAoEa2luZBgEIAEoCRIlCgVzdHlsZRgFIAEoDjIWLmMyLnYxYWxwaGEuTGF5ZXJTdHlsZRIOCgZjb29yZHMYBiADKBESHQoEdGFncxgHIAMoCzIPLmMyLnYxYWxwaGEuVGFnKo8BCgtTb3VyY2VTaGFwZRIcChhTT1VSQ0VfU0hBUEVfVU5TUEVDSUZJRUQQABIVChFTT1VSQ0VfU0hBUEVfTElWRRABEhoKFlNPVVJDRV9TSEFQRV9SRUZFUkVOQ0UQAhIVChFTT1VSQ0VfU0hBUEVfR1JJRBADIgQIBBAEKhJTT1VSQ0VfU0hBUEVfVElMRVMqpQEKClNvdXJjZVRpZXISGwoXU09VUkNFX1RJRVJfVU5TUEVDSUZJRUQQABIWChJTT1VSQ0VfVElFUl9TVEFUSUMQARIWChJTT1VSQ0VfVElFUl9DWUNMRUQQAhIXChNTT1VSQ0VfVElFUl9VUERBVEVEEAMSFQoRU09VUkNFX1RJRVJfRVZFTlQQBBIaChZTT1VSQ0VfVElFUl9QRVJJU0hBQkxFEAUqrwEKC1NvdXJjZVN0YXRlEhwKGFNPVVJDRV9TVEFURV9VTlNQRUNJRklFRBAAEhMKD1NPVVJDRV9TVEFURV9PSxABEhwKGFNPVVJDRV9TVEFURV9VTlJFQUNIQUJMRRACEhoKFlNPVVJDRV9TVEFURV9ORUVEU19LRVkQAxIYChRTT1VSQ0VfU1RBVEVfUkVGVVNFRBAEEhkKFVNPVVJDRV9TVEFURV9TVEFSVElORxAFKlsKClNvdXJjZVJvbGUSGwoXU09VUkNFX1JPTEVfVU5TUEVDSUZJRUQQABIXChNTT1VSQ0VfUk9MRV9DT05URVhUEAESFwoTU09VUkNFX1JPTEVfUElDVFVSRRACKmwKCkxheWVyU3R5bGUSGwoXTEFZRVJfU1RZTEVfVU5TUEVDSUZJRUQQABIVChFMQVlFUl9TVFlMRV9QT0lOVBABEhQKEExBWUVSX1NUWUxFX0xJTkUQAhIUChBMQVlFUl9TVFlMRV9BUkVBEANiBnByb3RvMw", [file_c2_v1alpha_common, file_google_protobuf_timestamp]);
+  fileDesc("ChdjMi92MWFscGhhL3NvdXJjZS5wcm90bxIKYzIudjFhbHBoYSLKBQoGU291cmNlEgwKBG5hbWUYASABKAkSDQoFZ3JvdXAYAiABKAkSJgoFc2hhcGUYAyABKA4yFy5jMi52MWFscGhhLlNvdXJjZVNoYXBlEiYKBXN0YXRlGAQgASgOMhcuYzIudjFhbHBoYS5Tb3VyY2VTdGF0ZRINCgVlcnJvchgFIAEoCRIwCgxmZXRjaGVkX3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCml0ZW1fY291bnQYByABKA0SDwoHbGljZW5jZRgIIAEoCRITCgthdHRyaWJ1dGlvbhgJIAEoCRIkCgRyb2xlGAogASgOMhYuYzIudjFhbHBoYS5Tb3VyY2VSb2xlEicKBmxheWVycxgLIAMoCzIXLmMyLnYxYWxwaGEuU291cmNlTGF5ZXISDwoHZXZlcnlfcxgNIAEoDRIOCgZmb3JtYXQYDiABKAkSCwoDdXJsGA8gASgJEg8KB2tleV9lbnYYECABKAkSJwoHd2VhdGhlchgRIAEoCzIWLmMyLnYxYWxwaGEuV2VhdGhlclJ1bhIPCgdvbmJvYXJkGBIgAygJEhMKC29uYm9hcmRfb2ZmGBMgASgIEg8KB2ZldGNoZXIYFCABKAkSLwoLbGVhc2VfdW50aWwYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEicKB3RlcnJhaW4YFiABKAsyFi5jMi52MWFscGhhLlRlcnJhaW5TZXQSJAoEdGllchgYIAEoDjIWLmMyLnYxYWxwaGEuU291cmNlVGllchIVCg1zdGFsZV9hZnRlcl9zGBkgASgNEhEKCW1heF9hZ2VfcxgaIAEoDRIrCghlZGl0aW9ucxgbIAMoCzIZLmMyLnYxYWxwaGEuU2lnbmVkRWRpdGlvbkoECAwQDUoECBcQGFIHaW1hZ2VyeSK+AgoHRWRpdGlvbhIRCglzb3VyY2VfaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoCRIQCghyZXZpc2lvbhgDIAEoDRItCgltYWRlX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjIKDmVmZmVjdGl2ZV9mcm9tGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIzCg9lZmZlY3RpdmVfdW50aWwYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHZlcnRpY2FsGAcgASgJEg8KB2xpY2VuY2UYCCABKAkSDgoGaW5wdXRzGAkgAygJEiEKBnNoZWV0cxgKIAMoCzIRLmMyLnYxYWxwaGEuU2hlZXQSDwoHbWFkZV9ieRgLIAEoCSJFCgVTaGVldBIMCgRsYXQwGAEgASgBEgwKBGxvbjAYAiABKAESEQoJb2JqZWN0X2lkGAMgASgJEg0KBXBhcnRzGAQgASgNIjEKCVNoZWV0TGlzdBIkCgVwYXJ0cxgBIAMoCzIVLmMyLnYxYWxwaGEuU2hlZXRQYXJ0IkwKCVNoZWV0UGFydBIMCgRsYXQwGAEgASgBEgwKBGxvbjAYAiABKAESEAoIc2l6ZV9kZWcYAyABKAESEQoJb2JqZWN0X2lkGAQgASgJImcKDVNpZ25lZEVkaXRpb24SDwoHZWRpdGlvbhgBIAEoDBIRCglzaWduYXR1cmUYAiABKAwSMgoLY2VydGlmaWNhdGUYAyABKAsyHS5jMi52MWFscGhhLlNpZ25lZENlcnRpZmljYXRlIsUBCgpUZXJyYWluU2V0EhMKC3NwYWNpbmdfZGVnGAEgASgBEiYKBXRpbGVzGAIgAygLMhcuYzIudjFhbHBoYS5XZWF0aGVyVGlsZRINCgVieXRlcxgDIAEoBBInCgVzdG9yZRgEIAEoCzIYLmMyLnYxYWxwaGEuVGVycmFpblN0b3JlEi0KCW1hcF90aWxlcxgFIAMoCzIaLmMyLnYxYWxwaGEuTWFwVGVycmFpblRpbGUSEwoLbWFwX3ZlcnNpb24YBiABKA0iVgoOTWFwVGVycmFpblRpbGUSCQoBehgBIAEoDRIJCgF4GAIgASgNEgkKAXkYAyABKA0SEQoJb2JqZWN0X2lkGAQgASgJEhAKCGNvbXBsZXRlGAUgASgIIi0KCk1hcFRpbGVLZXkSCQoBehgBIAEoDRIJCgF4GAIgASgNEgkKAXkYAyABKA0idQoMVGVycmFpblN0b3JlEigKB3JlZ2lvbnMYASADKAsyFy5jMi52MWFscGhhLlN0b3JlUmVnaW9uEhMKC290aGVyX3RpbGVzGAIgASgNEhMKC290aGVyX2J5dGVzGAMgASgEEhEKCWNhcF9ieXRlcxgEIAEoBCJICgtTdG9yZVJlZ2lvbhIMCgRuYW1lGAEgASgJEgwKBGhlbGQYAiABKA0SDgoGd2FudGVkGAMgASgNEg0KBWJ5dGVzGAQgASgEIocBCghIZWxkRGF0YRIMCgRyb2xlGAEgASgJEicKB3NvdXJjZXMYAiADKAsyFi5jMi52MWFscGhhLkhlbGRTb3VyY2USDwoHcmVhY2hfbRgDIAEoARINCgVieXRlcxgEIAEoBBIRCgljYXBfYnl0ZXMYBSABKAQSEQoJYXNzZXRfaWRzGAYgAygJIrIBCgpIZWxkU291cmNlEhEKCXNvdXJjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGhlbGQYAyABKA0SDgoGd2FudGVkGAQgASgNEg0KBWJ5dGVzGAUgASgEEiwKCHJ1bl90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBILCgNvZmYYByABKAgSDAoEbGl2ZRgIIAEoCBINCgVtb2RlbBgJIAEoCSJGCgpXZWF0aGVyQm94Eg0KBXNvdXRoGAEgASgBEgwKBHdlc3QYAiABKAESDQoFbm9ydGgYAyABKAESDAoEZWFzdBgEIAEoASI2Cg1XZWF0aGVyV2FudGVkEiUKBWJveGVzGAEgAygLMhYuYzIudjFhbHBoYS5XZWF0aGVyQm94ImMKDVRlcnJhaW5XYW50ZWQSJwoHc3F1YXJlcxgBIAMoCzIWLmMyLnYxYWxwaGEuV2VhdGhlckJveBIpCgltYXBfdGlsZXMYAiADKAsyFi5jMi52MWFscGhhLk1hcFRpbGVLZXkihgIKCldlYXRoZXJSdW4SDQoFbW9kZWwYASABKAkSLAoIcnVuX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCnN0ZXBfaG91cnMYAyADKA0SDgoGZmllbGRzGAQgAygJEhIKCmxldmVsc19ocGEYBSADKA0SJgoFdGlsZXMYBiADKAsyFy5jMi52MWFscGhhLldlYXRoZXJUaWxlEg0KBWJ5dGVzGAcgASgEEhUKDXN0ZXBzX3BlbmRpbmcYCCABKA0SNQoRcHJldmlvdXNfcnVuX3RpbWUYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpYBCgtXZWF0aGVyVGlsZRIMCgRsYXQwGAEgASgBEgwKBGxvbjAYAiABKAESEAoIc2l6ZV9kZWcYAyABKAESEgoKZmlyc3RfaG91chgEIAEoDRIRCglsYXN0X2hvdXIYBSABKA0SEQoJb2JqZWN0X2lkGAYgASgJEg0KBWJ5dGVzGAcgASgNEhAKCG92ZXJ2aWV3GAggASgIInUKC1NvdXJjZUxheWVyEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSJQoFc3R5bGUYAyABKA4yFi5jMi52MWFscGhhLkxheWVyU3R5bGUSDQoFY291bnQYBCABKA0SFgoOc25hcHNob3RfcGFydHMYBSADKAkixwEKB0ZlYXR1cmUSEQoJc291cmNlX2lkGAEgASgJEhAKCGxheWVyX2lkGAIgASgJEgwKBGtpbmQYAyABKAkSHQoEdGFncxgEIAMoCzIPLmMyLnYxYWxwaGEuVGFnEjEKDW9ic2VydmVkX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCW1hZ25pdHVkZRgGIAEoARIkCgZoYXphcmQYByABKAsyFC5jMi52MWFscGhhLld4SGF6YXJkIpQCCghXeEhhemFyZBIMCgRraW5kGAEgASgJEhAKCHNldmVyaXR5GAIgASgJEg4KBmJhc2VfbRgDIAEoARINCgV0b3BfbRgEIAEoARIuCgp2YWxpZF9mcm9tGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCgh2YWxpZF90bxgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNbW92aW5nX3RvX2RlZxgHIAEoARIRCglzcGVlZF9tcHMYCCABKAESIAoEYXJlYRgJIAMoCzISLmMyLnYxYWxwaGEuTGF0TG9uEg8KB3Byb2R1Y3QYCiABKAkSDgoGaXNzdWVyGAsgASgJIiEKA1RhZxILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAkiQgoKRmVhdHVyZVNldBIRCglzb3VyY2VfaWQYASABKAkSIQoGc2hhcGVzGAIgAygLMhEuYzIudjFhbHBoYS5TaGFwZSKXAQoFU2hhcGUSCgoCaWQYASABKAkSEAoIbGF5ZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIMCgRraW5kGAQgASgJEiUKBXN0eWxlGAUgASgOMhYuYzIudjFhbHBoYS5MYXllclN0eWxlEg4KBmNvb3JkcxgGIAMoERIdCgR0YWdzGAcgAygLMg8uYzIudjFhbHBoYS5UYWcqjwEKC1NvdXJjZVNoYXBlEhwKGFNPVVJDRV9TSEFQRV9VTlNQRUNJRklFRBAAEhUKEVNPVVJDRV9TSEFQRV9MSVZFEAESGgoWU09VUkNFX1NIQVBFX1JFRkVSRU5DRRACEhUKEVNPVVJDRV9TSEFQRV9HUklEEAMiBAgEEAQqElNPVVJDRV9TSEFQRV9USUxFUyqlAQoKU291cmNlVGllchIbChdTT1VSQ0VfVElFUl9VTlNQRUNJRklFRBAAEhYKElNPVVJDRV9USUVSX1NUQVRJQxABEhYKElNPVVJDRV9USUVSX0NZQ0xFRBACEhcKE1NPVVJDRV9USUVSX1VQREFURUQQAxIVChFTT1VSQ0VfVElFUl9FVkVOVBAEEhoKFlNPVVJDRV9USUVSX1BFUklTSEFCTEUQBSqvAQoLU291cmNlU3RhdGUSHAoYU09VUkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASEwoPU09VUkNFX1NUQVRFX09LEAESHAoYU09VUkNFX1NUQVRFX1VOUkVBQ0hBQkxFEAISGgoWU09VUkNFX1NUQVRFX05FRURTX0tFWRADEhgKFFNPVVJDRV9TVEFURV9SRUZVU0VEEAQSGQoVU09VUkNFX1NUQVRFX1NUQVJUSU5HEAUqWwoKU291cmNlUm9sZRIbChdTT1VSQ0VfUk9MRV9VTlNQRUNJRklFRBAAEhcKE1NPVVJDRV9ST0xFX0NPTlRFWFQQARIXChNTT1VSQ0VfUk9MRV9QSUNUVVJFEAIqbAoKTGF5ZXJTdHlsZRIbChdMQVlFUl9TVFlMRV9VTlNQRUNJRklFRBAAEhUKEUxBWUVSX1NUWUxFX1BPSU5UEAESFAoQTEFZRVJfU1RZTEVfTElORRACEhQKEExBWUVSX1NUWUxFX0FSRUEQA2IGcHJvdG8z", [file_c2_v1alpha_common, file_c2_v1alpha_security, file_google_protobuf_timestamp]);
 
 /**
  * Describes the message c2.v1alpha.Source.
@@ -20,130 +21,165 @@ export const SourceSchema = /*@__PURE__*/
   messageDesc(file_c2_v1alpha_source, 0);
 
 /**
+ * Describes the message c2.v1alpha.Edition.
+ * Use `create(EditionSchema)` to create a new message.
+ */
+export const EditionSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_source, 1);
+
+/**
+ * Describes the message c2.v1alpha.Sheet.
+ * Use `create(SheetSchema)` to create a new message.
+ */
+export const SheetSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_source, 2);
+
+/**
+ * Describes the message c2.v1alpha.SheetList.
+ * Use `create(SheetListSchema)` to create a new message.
+ */
+export const SheetListSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_source, 3);
+
+/**
+ * Describes the message c2.v1alpha.SheetPart.
+ * Use `create(SheetPartSchema)` to create a new message.
+ */
+export const SheetPartSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_source, 4);
+
+/**
+ * Describes the message c2.v1alpha.SignedEdition.
+ * Use `create(SignedEditionSchema)` to create a new message.
+ */
+export const SignedEditionSchema = /*@__PURE__*/
+  messageDesc(file_c2_v1alpha_source, 5);
+
+/**
  * Describes the message c2.v1alpha.TerrainSet.
  * Use `create(TerrainSetSchema)` to create a new message.
  */
 export const TerrainSetSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 1);
+  messageDesc(file_c2_v1alpha_source, 6);
 
 /**
  * Describes the message c2.v1alpha.MapTerrainTile.
  * Use `create(MapTerrainTileSchema)` to create a new message.
  */
 export const MapTerrainTileSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 2);
+  messageDesc(file_c2_v1alpha_source, 7);
 
 /**
  * Describes the message c2.v1alpha.MapTileKey.
  * Use `create(MapTileKeySchema)` to create a new message.
  */
 export const MapTileKeySchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 3);
+  messageDesc(file_c2_v1alpha_source, 8);
 
 /**
  * Describes the message c2.v1alpha.TerrainStore.
  * Use `create(TerrainStoreSchema)` to create a new message.
  */
 export const TerrainStoreSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 4);
+  messageDesc(file_c2_v1alpha_source, 9);
 
 /**
  * Describes the message c2.v1alpha.StoreRegion.
  * Use `create(StoreRegionSchema)` to create a new message.
  */
 export const StoreRegionSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 5);
+  messageDesc(file_c2_v1alpha_source, 10);
 
 /**
  * Describes the message c2.v1alpha.HeldData.
  * Use `create(HeldDataSchema)` to create a new message.
  */
 export const HeldDataSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 6);
+  messageDesc(file_c2_v1alpha_source, 11);
 
 /**
  * Describes the message c2.v1alpha.HeldSource.
  * Use `create(HeldSourceSchema)` to create a new message.
  */
 export const HeldSourceSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 7);
+  messageDesc(file_c2_v1alpha_source, 12);
 
 /**
  * Describes the message c2.v1alpha.WeatherBox.
  * Use `create(WeatherBoxSchema)` to create a new message.
  */
 export const WeatherBoxSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 8);
+  messageDesc(file_c2_v1alpha_source, 13);
 
 /**
  * Describes the message c2.v1alpha.WeatherWanted.
  * Use `create(WeatherWantedSchema)` to create a new message.
  */
 export const WeatherWantedSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 9);
+  messageDesc(file_c2_v1alpha_source, 14);
 
 /**
  * Describes the message c2.v1alpha.TerrainWanted.
  * Use `create(TerrainWantedSchema)` to create a new message.
  */
 export const TerrainWantedSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 10);
+  messageDesc(file_c2_v1alpha_source, 15);
 
 /**
  * Describes the message c2.v1alpha.WeatherRun.
  * Use `create(WeatherRunSchema)` to create a new message.
  */
 export const WeatherRunSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 11);
+  messageDesc(file_c2_v1alpha_source, 16);
 
 /**
  * Describes the message c2.v1alpha.WeatherTile.
  * Use `create(WeatherTileSchema)` to create a new message.
  */
 export const WeatherTileSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 12);
+  messageDesc(file_c2_v1alpha_source, 17);
 
 /**
  * Describes the message c2.v1alpha.SourceLayer.
  * Use `create(SourceLayerSchema)` to create a new message.
  */
 export const SourceLayerSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 13);
+  messageDesc(file_c2_v1alpha_source, 18);
 
 /**
  * Describes the message c2.v1alpha.Feature.
  * Use `create(FeatureSchema)` to create a new message.
  */
 export const FeatureSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 14);
+  messageDesc(file_c2_v1alpha_source, 19);
 
 /**
  * Describes the message c2.v1alpha.WxHazard.
  * Use `create(WxHazardSchema)` to create a new message.
  */
 export const WxHazardSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 15);
+  messageDesc(file_c2_v1alpha_source, 20);
 
 /**
  * Describes the message c2.v1alpha.Tag.
  * Use `create(TagSchema)` to create a new message.
  */
 export const TagSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 16);
+  messageDesc(file_c2_v1alpha_source, 21);
 
 /**
  * Describes the message c2.v1alpha.FeatureSet.
  * Use `create(FeatureSetSchema)` to create a new message.
  */
 export const FeatureSetSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 17);
+  messageDesc(file_c2_v1alpha_source, 22);
 
 /**
  * Describes the message c2.v1alpha.Shape.
  * Use `create(ShapeSchema)` to create a new message.
  */
 export const ShapeSchema = /*@__PURE__*/
-  messageDesc(file_c2_v1alpha_source, 18);
+  messageDesc(file_c2_v1alpha_source, 23);
 
 /**
  * Describes the enum c2.v1alpha.SourceShape.

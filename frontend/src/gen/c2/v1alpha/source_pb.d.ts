@@ -5,6 +5,7 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import type { SignedCertificate } from "./security_pb";
 import type { LatLon } from "./common_pb";
 
 /**
@@ -180,6 +181,14 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
    * @generated from field: uint32 max_age_s = 26;
    */
   maxAgeS: number;
+
+  /**
+   * A versioned source's editions as their makers signed them (CRITICAL_DATA_PLAN.md step 2): the current one, and
+   * from step 4 the next beside it. A node keeps only those that check out.
+   *
+   * @generated from field: repeated c2.v1alpha.SignedEdition editions = 27;
+   */
+  editions: SignedEdition[];
 };
 
 /**
@@ -187,6 +196,208 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
  * Use `create(SourceSchema)` to create a new message.
  */
 export declare const SourceSchema: GenMessage<Source>;
+
+/**
+ * One edition of a versioned source (static, cycled, updated tiers; CRITICAL_DATA_PLAN.md step 2).
+ *
+ * @generated from message c2.v1alpha.Edition
+ */
+export declare type Edition = Message<"c2.v1alpha.Edition"> & {
+  /**
+   * The source's entity id: "src-terrain".
+   *
+   * @generated from field: string source_id = 1;
+   */
+  sourceId: string;
+
+  /**
+   * The publisher's release and our conversion's own: "GLO-30 · EGM96 v1". A change of either is a new version.
+   *
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * The same version grown (squares added for a new reach): a higher revision replaces a lower one.
+   *
+   * @generated from field: uint32 revision = 3;
+   */
+  revision: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp made_time = 4;
+   */
+  madeTime?: Timestamp | undefined;
+
+  /**
+   * Unset: as soon as held.
+   *
+   * @generated from field: google.protobuf.Timestamp effective_from = 5;
+   */
+  effectiveFrom?: Timestamp | undefined;
+
+  /**
+   * Unset: until replaced.
+   *
+   * @generated from field: google.protobuf.Timestamp effective_until = 6;
+   */
+  effectiveUntil?: Timestamp | undefined;
+
+  /**
+   * What heights are measured from: "EGM96 m"; empty when none.
+   *
+   * @generated from field: string vertical = 7;
+   */
+  vertical: string;
+
+  /**
+   * @generated from field: string licence = 8;
+   */
+  licence: string;
+
+  /**
+   * The publisher's files it was made from, each with its checksum where one is published:
+   * "N31_00_W008_00/DEM.tif md5:7c6e09c2225f7787925e57abe6bc18ae" (GLO-30's S3 ETag, the MD5 of a file sent whole).
+   *
+   * @generated from field: repeated string inputs = 9;
+   */
+  inputs: string[];
+
+  /**
+   * The 5° blocks it covers, each a list of its parts kept as an object of its own.
+   *
+   * @generated from field: repeated c2.v1alpha.Sheet sheets = 10;
+   */
+  sheets: Sheet[];
+
+  /**
+   * The node that made and signed it.
+   *
+   * @generated from field: string made_by = 11;
+   */
+  madeBy: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.Edition.
+ * Use `create(EditionSchema)` to create a new message.
+ */
+export declare const EditionSchema: GenMessage<Edition>;
+
+/**
+ * A 5° block of an edition: its south-west corner, the object holding its parts (application/x-c2-edition-sheet, a
+ * SheetList), and how many parts that lists. A node fetches the sheets of its reach, not the world's list.
+ *
+ * @generated from message c2.v1alpha.Sheet
+ */
+export declare type Sheet = Message<"c2.v1alpha.Sheet"> & {
+  /**
+   * @generated from field: double lat0 = 1;
+   */
+  lat0: number;
+
+  /**
+   * @generated from field: double lon0 = 2;
+   */
+  lon0: number;
+
+  /**
+   * @generated from field: string object_id = 3;
+   */
+  objectId: string;
+
+  /**
+   * @generated from field: uint32 parts = 4;
+   */
+  parts: number;
+};
+
+/**
+ * Describes the message c2.v1alpha.Sheet.
+ * Use `create(SheetSchema)` to create a new message.
+ */
+export declare const SheetSchema: GenMessage<Sheet>;
+
+/**
+ * @generated from message c2.v1alpha.SheetList
+ */
+export declare type SheetList = Message<"c2.v1alpha.SheetList"> & {
+  /**
+   * @generated from field: repeated c2.v1alpha.SheetPart parts = 1;
+   */
+  parts: SheetPart[];
+};
+
+/**
+ * Describes the message c2.v1alpha.SheetList.
+ * Use `create(SheetListSchema)` to create a new message.
+ */
+export declare const SheetListSchema: GenMessage<SheetList>;
+
+/**
+ * One part of a sheet: a terrain square, by its south-west corner and side, and the object holding it.
+ *
+ * @generated from message c2.v1alpha.SheetPart
+ */
+export declare type SheetPart = Message<"c2.v1alpha.SheetPart"> & {
+  /**
+   * @generated from field: double lat0 = 1;
+   */
+  lat0: number;
+
+  /**
+   * @generated from field: double lon0 = 2;
+   */
+  lon0: number;
+
+  /**
+   * @generated from field: double size_deg = 3;
+   */
+  sizeDeg: number;
+
+  /**
+   * Empty where the part is known empty (nothing there); a part not listed isn't held by the edition.
+   *
+   * @generated from field: string object_id = 4;
+   */
+  objectId: string;
+};
+
+/**
+ * Describes the message c2.v1alpha.SheetPart.
+ * Use `create(SheetPartSchema)` to create a new message.
+ */
+export declare const SheetPartSchema: GenMessage<SheetPart>;
+
+/**
+ * An edition as its maker signed it: the encoded Edition, the maker's Ed25519 signature over exactly those bytes, and
+ * the maker's certificate, so any node can check it from any holder at any time. Only a certificate carrying the
+ * "data" right may sign one.
+ *
+ * @generated from message c2.v1alpha.SignedEdition
+ */
+export declare type SignedEdition = Message<"c2.v1alpha.SignedEdition"> & {
+  /**
+   * @generated from field: bytes edition = 1;
+   */
+  edition: Uint8Array;
+
+  /**
+   * @generated from field: bytes signature = 2;
+   */
+  signature: Uint8Array;
+
+  /**
+   * @generated from field: c2.v1alpha.SignedCertificate certificate = 3;
+   */
+  certificate?: SignedCertificate | undefined;
+};
+
+/**
+ * Describes the message c2.v1alpha.SignedEdition.
+ * Use `create(SignedEditionSchema)` to create a new message.
+ */
+export declare const SignedEditionSchema: GenMessage<SignedEdition>;
 
 /**
  * Terrain heights cut into squares, made once (terrain doesn't change).

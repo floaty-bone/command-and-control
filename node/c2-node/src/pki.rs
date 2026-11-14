@@ -19,6 +19,27 @@ use crate::pb::{NodeCertificate, RevocationList, SignedCertificate, SignedRevoca
 
 /// How long a certificate is valid. Short, so a lost key stops working on its own (§10).
 pub const VALIDITY_MS: i64 = 30 * 24 * 3600 * 1000;
+/// The right to sign editions of the sources every node decides with (CRITICAL_DATA_PLAN.md step 2).
+pub const DATA: &str = "data";
+/// Every right a certificate may carry.
+pub const RIGHTS: &[&str] = &[DATA];
+
+/// Whether a certificate carries a right.
+pub fn has_right(cert: &NodeCertificate, right: &str) -> bool {
+    cert.rights.iter().any(|r| r == right)
+}
+
+/// A role as `c2-node pki --node` takes it, with any rights after it: "gateway:data" is the role "gateway" with the
+/// right "data". Rights sorted, so the same ones always compare equal.
+pub fn split_rights(role: &str) -> (String, Vec<String>) {
+    let mut parts = role.split(':');
+    let role = parts.next().unwrap_or_default().to_string();
+    let mut rights: Vec<String> = parts.flat_map(|p| p.split(',')).filter(|r| !r.is_empty()).map(str::to_string).collect();
+    rights.sort();
+    rights.dedup();
+    (role, rights)
+}
+
 /// A certificate this close to expiry is re-issued by `c2-node pki`.
 const RENEW_WITHIN_MS: i64 = 24 * 3600 * 1000;
 
@@ -65,6 +86,18 @@ impl Ca {
         group: &str,
         public_key: &VerifyingKey,
     ) -> SignedCertificate {
+        self.issue_with(node_id, role, group, public_key, &[])
+    }
+
+    /// The same, carrying `rights` beyond the role (`DATA`).
+    pub fn issue_with(
+        &self,
+        node_id: &str,
+        role: &str,
+        group: &str,
+        public_key: &VerifyingKey,
+        rights: &[String],
+    ) -> SignedCertificate {
         let issued_ms = now_ms();
         let cert = NodeCertificate {
             node_id: node_id.into(),
@@ -74,6 +107,7 @@ impl Ca {
             issued_ms,
             expires_ms: issued_ms + VALIDITY_MS,
             serial: issued_ms as u64,
+            rights: rights.to_vec(),
         };
         let certificate = cert.encode_to_vec();
         let signature = self.key.sign(&certificate).to_bytes().to_vec();
@@ -319,9 +353,9 @@ fn bytes32(bytes: &[u8]) -> Result<[u8; 32], String> {
         .map_err(|_| "a key file is malformed".into())
 }
 
-/// Makes what is missing in `dir`: the CA, then a key and certificate for each `(node, role)`.
-/// Existing keys are kept; a certificate that is missing, close to expiry or for another role is
-/// issued again. Returns what it wrote, for the log.
+/// Makes what is missing in `dir`: the CA, then a key and certificate for each `(node, role)`, the role with any
+/// rights after it ("gateway:data", `split_rights`). Existing keys are kept; a certificate that is missing, close to
+/// expiry, or for another role or other rights is issued again. Returns what it wrote, for the log.
 pub fn ensure(dir: &Path, group: &str, nodes: &[(String, String)]) -> Result<Vec<String>, String> {
     let io = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(dir).map_err(io)?;
@@ -352,6 +386,8 @@ pub fn ensure(dir: &Path, group: &str, nodes: &[(String, String)]) -> Result<Vec
         }
     };
     for (node, role) in nodes {
+        let (role, rights) = split_rights(role);
+        let role = &role;
         let key_file = dir.join(format!("{node}.key"));
         let key = if key_file.exists() {
             SigningKey::from_bytes(&bytes32(&std::fs::read(&key_file).map_err(io)?)?)
@@ -368,11 +404,12 @@ pub fn ensure(dir: &Path, group: &str, nodes: &[(String, String)]) -> Result<Vec
             .and_then(|c| verify(&ca.public(), &c, node, group).ok())
             .is_some_and(|c| {
                 c.role == *role
+                    && c.rights == rights
                     && c.public_key == key.verifying_key().to_bytes()
                     && c.expires_ms - now_ms() > RENEW_WITHIN_MS
             });
         if !current {
-            let cert = ca.issue(node, role, group, &key.verifying_key());
+            let cert = ca.issue_with(node, role, group, &key.verifying_key(), &rights);
             std::fs::write(&cert_file, cert.encode_to_vec()).map_err(io)?;
             wrote.push(format!("{node}.cert"));
         }
@@ -424,6 +461,7 @@ mod tests {
             issued_ms: 0,
             expires_ms: now_ms() - 1,
             serial: 1,
+            rights: Vec::new(),
         };
         let certificate = cert.encode_to_vec();
         let signature = ca.key.sign(&certificate).to_bytes().to_vec();
@@ -453,6 +491,25 @@ mod tests {
         assert!(verify_revocations(&ca, &second, "other").is_err());
         let other = Ca::new(generate()).revocations("demo", u64::MAX, vec![]);
         assert!(verify_revocations(&ca, &other, "demo").is_err());
+    }
+
+    /// CRITICAL_DATA_PLAN.md step 2: a right asked for is issued, kept while asked for, and taken away when not.
+    #[test]
+    fn a_right_asked_for_is_issued_and_a_certificate_without_it_issued_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let cert = |dir: &Path| NodeCertificate::decode(&Identity::load(dir, "gw-1", "demo").unwrap().certificate.certificate[..]).unwrap();
+        ensure(dir.path(), "demo", &[("gw-1".into(), "gateway".into())]).unwrap();
+        assert!(!has_right(&cert(dir.path()), DATA));
+        // Asked for now: issued again, as the same role.
+        let with = [("gw-1".to_string(), "gateway:data".to_string())];
+        assert_eq!(ensure(dir.path(), "demo", &with).unwrap(), ["gw-1.cert", "gw-1.tls.pem"]);
+        assert!(has_right(&cert(dir.path()), DATA));
+        assert_eq!(cert(dir.path()).role, "gateway");
+        assert!(ensure(dir.path(), "demo", &with).unwrap().is_empty());
+        // No longer asked for: taken away.
+        ensure(dir.path(), "demo", &[("gw-1".into(), "gateway".into())]).unwrap();
+        assert!(!has_right(&cert(dir.path()), DATA));
+        assert_eq!(split_rights("gateway:data,data"), ("gateway".to_string(), vec!["data".to_string()]));
     }
 
     #[test]

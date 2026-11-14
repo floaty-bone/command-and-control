@@ -3,6 +3,7 @@ syntax = "proto3";
 package c2.v1alpha;
 
 import "c2/v1alpha/common.proto";
+import "c2/v1alpha/security.proto";
 import "google/protobuf/timestamp.proto";
 
 // Outside data plugged in by configuration (DATA_SOURCES_PLAN.md): a source is a file on a gateway saying what to
@@ -65,6 +66,65 @@ message Source {
   // newest run or observation time.
   uint32 stale_after_s = 25;
   uint32 max_age_s = 26;
+  // A versioned source's editions as their makers signed them (CRITICAL_DATA_PLAN.md step 2): the current one, and
+  // from step 4 the next beside it. A node keeps only those that check out.
+  repeated SignedEdition editions = 27;
+}
+
+// One edition of a versioned source (static, cycled, updated tiers; CRITICAL_DATA_PLAN.md step 2).
+message Edition {
+  // The source's entity id: "src-terrain".
+  string source_id = 1;
+  // The publisher's release and our conversion's own: "GLO-30 · EGM96 v1". A change of either is a new version.
+  string version = 2;
+  // The same version grown (squares added for a new reach): a higher revision replaces a lower one.
+  uint32 revision = 3;
+  google.protobuf.Timestamp made_time = 4;
+  // Unset: as soon as held.
+  google.protobuf.Timestamp effective_from = 5;
+  // Unset: until replaced.
+  google.protobuf.Timestamp effective_until = 6;
+  // What heights are measured from: "EGM96 m"; empty when none.
+  string vertical = 7;
+  string licence = 8;
+  // The publisher's files it was made from, each with its checksum where one is published:
+  // "N31_00_W008_00/DEM.tif md5:7c6e09c2225f7787925e57abe6bc18ae" (GLO-30's S3 ETag, the MD5 of a file sent whole).
+  repeated string inputs = 9;
+  // The 5° blocks it covers, each a list of its parts kept as an object of its own.
+  repeated Sheet sheets = 10;
+  // The node that made and signed it.
+  string made_by = 11;
+}
+
+// A 5° block of an edition: its south-west corner, the object holding its parts (application/x-c2-edition-sheet, a
+// SheetList), and how many parts that lists. A node fetches the sheets of its reach, not the world's list.
+message Sheet {
+  double lat0 = 1;
+  double lon0 = 2;
+  string object_id = 3;
+  uint32 parts = 4;
+}
+
+message SheetList {
+  repeated SheetPart parts = 1;
+}
+
+// One part of a sheet: a terrain square, by its south-west corner and side, and the object holding it.
+message SheetPart {
+  double lat0 = 1;
+  double lon0 = 2;
+  double size_deg = 3;
+  // Empty where the part is known empty (nothing there); a part not listed isn't held by the edition.
+  string object_id = 4;
+}
+
+// An edition as its maker signed it: the encoded Edition, the maker's Ed25519 signature over exactly those bytes, and
+// the maker's certificate, so any node can check it from any holder at any time. Only a certificate carrying the
+// "data" right may sign one.
+message SignedEdition {
+  bytes edition = 1;
+  bytes signature = 2;
+  SignedCertificate certificate = 3;
 }
 
 // Terrain heights cut into squares, made once (terrain doesn't change).

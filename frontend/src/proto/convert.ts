@@ -1,4 +1,4 @@
-import { create, type MessageInitShape } from '@bufbuild/protobuf'
+import { create, fromBinary, type MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromMs, timestampMs, type Timestamp } from '@bufbuild/protobuf/wkt'
 import { AlertLevel as PbAlertLevel, AlertSchema, type Alert as PbAlert } from '../gen/c2/v1alpha/alert_pb'
 import { HlcSchema, type Hlc, type Provenance } from '../gen/c2/v1alpha/common_pb'
@@ -64,7 +64,7 @@ import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { vehicleOf } from '../vehicles'
 import { isVehicleTypeId } from '../vehicles'
 import type { AltRef, Level, Zone, ZoneKind } from '../data/zones'
-import { LayerStyle as PbLayerStyle, SourceShape, SourceState as PbSourceState, SourceTier as PbSourceTier, type FeatureSet } from '../gen/c2/v1alpha/source_pb'
+import { EditionSchema, LayerStyle as PbLayerStyle, SourceShape, SourceState as PbSourceState, SourceTier as PbSourceTier, type FeatureSet, type SignedEdition } from '../gen/c2/v1alpha/source_pb'
 import { decodeCoords, type LayerItem, type LayerStyle, type Source, type SourceState, type SourceTier } from '../data/sources'
 import { hae, msl } from '../data/geoid'
 
@@ -1060,6 +1060,25 @@ const SOURCE_TIER = table<SourceTier, PbSourceTier>({
 })
 const LAYER_STYLE = table<LayerStyle, PbLayerStyle>({ point: PbLayerStyle.POINT, line: PbLayerStyle.LINE, area: PbLayerStyle.AREA })
 
+/**
+ * The edition in force of those a source carries (CRITICAL_DATA_PLAN.md step 2), read without checking: the node
+ * checked each signature when it took it. The one no other replaces: a higher revision of the same version and maker,
+ * else the later made.
+ */
+function editionOf(signed: readonly SignedEdition[]): { edition: NonNullable<Source['edition']> } | null {
+  const all = signed.flatMap((s) => {
+    try {
+      const e = fromBinary(EditionSchema, s.edition)
+      return [{ version: e.version, revision: e.revision, madeBy: e.madeBy, madeMs: e.madeTime ? timestampMs(e.madeTime) : 0, sheets: e.sheets.length, inputs: e.inputs.length }]
+    } catch {
+      return []
+    }
+  })
+  const replaces = (a: (typeof all)[0], b: (typeof all)[0]) => (a.version === b.version && a.madeBy === b.madeBy ? a.revision > b.revision : a.madeMs > b.madeMs)
+  const current = all.find((e) => !all.some((o) => replaces(o, e)))
+  return current ? { edition: current } : null
+}
+
 /** An outside source a gateway fetches, as the Layers menu and its inspector read it. */
 export function entityToSource(e: Entity): Source {
   const s = e.source
@@ -1084,6 +1103,7 @@ export function entityToSource(e: Entity): Source {
     tier: s?.tier ? SOURCE_TIER.from(s.tier, 'perishable') : null,
     staleAfterS: s?.staleAfterS ?? 0,
     maxAgeS: s?.maxAgeS ?? 0,
+    ...(editionOf(s?.editions ?? []) ?? {}),
     ...(s?.terrain
       ? {
           terrain: {
@@ -1254,6 +1274,7 @@ export function flightToProto(f: FlightRoute): MessageInitShape<typeof RouteSche
     settingsUsed: { ...(f.settingsUsed ?? {}) },
     stored: (f.stored ?? []).map((r) => ({ kind: r.kind, to: r.to, points: r.points.map(pointToProto), cost: r.cost ? costToProto(r.cost) : undefined, note: r.note ?? '' })),
     authority: f.authority ?? '',
+    dataUsed: (f.dataUsed ?? []).map((d) => ({ sourceId: d.sourceId, version: d.version, revision: d.revision, madeBy: d.madeBy })),
   }
 }
 
@@ -1304,6 +1325,7 @@ export function flightFromProto(r: PbRoute): FlightRoute {
   if (r.plannedAt) f.plannedAt = fromTime(r.plannedAt)
   if (Object.keys(r.settingsUsed).length) f.settingsUsed = { ...r.settingsUsed }
   if (r.authority) f.authority = r.authority
+  if (r.dataUsed.length) f.dataUsed = r.dataUsed.map((d) => ({ sourceId: d.sourceId, version: d.version, revision: d.revision, madeBy: d.madeBy }))
   if (r.stored.length) {
     f.stored = r.stored.map((x) => {
       const out: StoredRoute = { kind: x.kind === 'lost_link' ? 'lost_link' : 'back', to: x.to, points: x.points.map(pointFromProto) }

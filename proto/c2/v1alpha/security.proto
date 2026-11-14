@@ -18,6 +18,9 @@ message NodeCertificate {
   // Not valid after this; nodes are re-issued while a CA is reachable.
   int64 expires_ms = 6;
   uint64 serial = 7;
+  // What else the node may do, beyond its role (CRITICAL_DATA_PLAN.md step 2): "data", sign editions of the
+  // sources every node decides with.
+  repeated string rights = 8;
 }
 
 // A certificate as the CA signed it: the encoded NodeCertificate and the CA's Ed25519 signature

@@ -41,6 +41,10 @@ updated.
 *Visible:* a node started with another CA's keys never appears in the popover, and the node logs why once. Test:
 issue/verify round trip; a wrong CA, a wrong node id and an expired certificate are refused.
 
+*Superseded in part by item 19 step 2 (2026-11-14): a certificate also carries rights beyond its role (`data`, to sign
+data editions), issued with `c2-node pki --node <id>:<role>:data`; see
+[CRITICAL_DATA_PLAN.md](../19-critical-data/CRITICAL_DATA_PLAN.md).*
+
 *As built:* `security.proto` holds `NodeCertificate` (node id, role, group, public key, issued, expires, serial)
 and `SignedCertificate`. `src/pki.rs` signs and checks them with `ed25519-dalek`. A certificate checks out only if
 the group's CA signed it and it names the sender's node id and group and hasn't expired. Certificates are valid for

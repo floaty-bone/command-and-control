@@ -356,6 +356,10 @@ Assume an asset will be captured.
   validation before it reaches the store. Memory safety removes the bug class behind most remote exploits in C/C++
   network code. That is the main reason the core is Rust.
 - **Signed commands** (§6), and an audit log of every override and order on the gateway.
+- **Signed data** ([CRITICAL_DATA_PLAN.md](items/19-critical-data/CRITICAL_DATA_PLAN.md)). Data every node decides with
+  (terrain first) travels as an edition signed by the node that made it, whose certificate must carry the `data`
+  right. One signature covers the edition, which names each sheet and part by its hash. Every node checks it on
+  arrival and refuses a record whose edition doesn't check out, so a captured drone can't forge the ground.
 
 ---
 
