@@ -159,6 +159,8 @@ and what the operator needs, and the plan below is written to them.
 
 ### A source file (`node/sources/<id>.toml`)
 
+*Superseded by item 19 step 1 (2026-11-14): every source file now also needs `tier` (static, cycled, updated, event, perishable), with an optional `stale_after` or `max_age`; see [CRITICAL_DATA_PLAN.md](../19-critical-data/CRITICAL_DATA_PLAN.md).*
+
 ```toml
 id = "osm-power"
 name = "Power lines and stations"

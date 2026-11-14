@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MapDisplay, MapLayers } from '../lib/useMapStyle'
 import type { Layers } from '../lib/useLayers'
-import { ageText, groupsOf, MAP_GROUP, runName, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
+import { ageText, groupsOf, isOld, MAP_GROUP, runName, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
 import type { WeatherSettings } from '../lib/useWeather'
 import { carries, FIELDS } from '../map/weather/wxFields'
 import { hazardRunsOf, isObservation, runsOf } from '../map/weather/wxData'
@@ -270,6 +270,8 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                       const note = stateText(st)
                       const fetched = Math.max(...entries.map((e) => e.s.fetchedAt))
                       const age = fetched > 0 ? ageText(time - fetched) : ''
+                      // Past its tier's limit (CRITICAL_DATA_PLAN.md step 1): every source feeding the row.
+                      const old = entries.every((e) => isOld(e.s, time))
                       const on = keys.every((k) => layers.ticked.has(k))
                       const busy = on && keys.some((k) => layers.loading.has(k))
                       const broke = on && keys.some((k) => layers.failed.has(k))
@@ -287,7 +289,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                             <Check on={on} />
                             <span className="layers-menu__name">{name}</span>
                             {usable.length > 0 && <span className="layers-menu__count">{count.toLocaleString()}</span>}
-                            <span className="layers-menu__age" data-tone={broke || st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
+                            <span className="layers-menu__age" data-tone={broke || old || st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
                               {busy ? 'Loading' : broke ? 'Failed' : st === 'stale' ? age : note && st === 'unreachable' ? `${note}${age ? ` · ${age}` : ''}` : (note ?? age)}
                             </span>
                           </button>
@@ -353,7 +355,7 @@ export default function LayersMenu({ display, onDisplay, terrain, sources, layer
                                 {isObservation(w) ? clockName(w.runMs) : w.pending > 0 ? `${runName(w.runMs)} · ${w.pending} h to come` : runName(w.runMs)}
                               </span>
                             )}
-                            <span className="layers-menu__age" data-tone={st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
+                            <span className="layers-menu__age" data-tone={isOld(s, time) || st === 'stale' || st === 'unreachable' ? 'caution' : undefined}>
                               {usable ? ageText(time - w.runAt) : (stateText(st) ?? '')}
                             </span>
                           </div>

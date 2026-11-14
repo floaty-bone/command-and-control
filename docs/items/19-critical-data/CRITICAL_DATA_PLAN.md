@@ -44,7 +44,7 @@ Every source file in `node/sources/` names its tier; today's 21 files are assign
 
 | Step | What ships | Status |
 | ---- | ---------- | ------ |
-| 1 | Tiers: every source names its tier; each tier's rules in one place; the Sources inspector by tier | ⬜ |
+| 1 | Tiers: every source names its tier; each tier's rules in one place; the tier and an old age shown | ✅ |
 | 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ⬜ |
 | 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ⬜ |
 | 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ⬜ |
@@ -69,18 +69,30 @@ without one is refused with the reason, as unknown keys are. Optional per file: 
 
 No cycled source exists yet; the tier is built so the first one (airspace) is only a file.
 
+*As built (2026-11-14).* "Two runs past due" is measured from the run's time, as every age of a run is shown:
+`available_after` + 2 × the gap between runs (GFS 4 h 30 + 12 h = 16 h 30, HRRR 1 h 20 + 2 h = 3 h 20, ECMWF 32 h).
+An updated source without `stale_after` gets 4 × `every`. Perishable sources fetched every few minutes default to
+30 min; METAR, TAF and PIREP files say `max_age = "2h"`. A file's own value replaces the default.
+
 **One place for the rules.** `node/c2-node/src/sources/tier.rs`: the tier enum, its defaults, and one function per
 question every other module asks (`versioned()`, `is_current(fetched, now)`, `age_state()`), so onboard, the store,
 the route check and the browser read one answer.
 
-**Proto.** `Source.tier` (enum `SourceTier`), `Source.stale_after_s`, `Source.max_age_s`.
+**Proto.** `Source.tier` (enum `SourceTier`), `Source.stale_after_s`, `Source.max_age_s`: the limit as resolved by
+the node that publishes the source, so the browser only compares an age with it.
 
-**What the operator sees.** The Sources inspector lists sources under five group labels, Static · Cycled · Updated ·
-Event · Perishable (semibold, as "Active" / "Recent" in the Tasks table), one line each as today: name, state, age in
-the secondary grey. An age past its tier's limit reads in the warning colour. Nothing else on screen changes.
+**What the operator sees.** *As built:* there is no list of every source to group (the Layers menu groups them by
+subject, which is how the operator picks what to draw, and stays so). The tier shows where a source is looked at:
+
+- The source's inspector gains a **Tier** line, first in its Source section: `Perishable · old after 16 h`,
+  `Static · never out of date`, `Updated · out of date after 30 d`, `Event · each item to its end`.
+- An age past its tier's limit reads in the warning colour, in the Layers menu's line and the inspector's State line
+  (`Old` in place of `Working`). The existing *stale* (two fetches missed) stays as it is.
+
+Nothing else on screen changes.
 
 **Verify.** Unit tests for every tier's defaults and limits; every file in `node/sources` loads; a file without a tier
-refused; browser: the five groups.
+refused; browser: the Tier line, and an old source's age in the warning colour.
 
 ## Step 2 — Editions
 
@@ -210,6 +222,18 @@ and plans the same route there as a networked node (same hash); a file with one 
 Browser: the Held data lines.
 
 ---
+
+## Changes earlier work
+
+- **Source files (items 13, 14, 17).** DATA_SOURCES_PLAN, WEATHER_PLAN and TERRAIN_PLAN define the three file
+  readers (`SourceFile`, `WeatherFile`, `TerrainFile`); each gains the required `tier` key, so a file written to
+  their rules without it is now refused. Every shipped file gains its tier in step 1.
+- **Stale (item 13).** DATA_SOURCES_PLAN's *stale* (two fetches missed) stays; the tier's *old* is added beside it,
+  not in its place.
+- **Who may publish (node core, SECURITY_PLAN).** Any node of the group could publish a source entity; from step 2 an
+  edition is taken only from a certificate with the `data` right. The demo's gw-1 is given it.
+- **Terrain squares (item 17).** `TerrainSet.tiles` stays and is filled as before; the edition and its sheets are
+  added beside it (step 2), and readers take only parts an edition names (step 3).
 
 ## Decided
 

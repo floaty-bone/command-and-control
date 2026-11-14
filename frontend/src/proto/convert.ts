@@ -64,8 +64,8 @@ import type { VehicleTelemetry } from '../data/vehicleTelemetry'
 import { vehicleOf } from '../vehicles'
 import { isVehicleTypeId } from '../vehicles'
 import type { AltRef, Level, Zone, ZoneKind } from '../data/zones'
-import { LayerStyle as PbLayerStyle, SourceShape, SourceState as PbSourceState, type FeatureSet } from '../gen/c2/v1alpha/source_pb'
-import { decodeCoords, type LayerItem, type LayerStyle, type Source, type SourceState } from '../data/sources'
+import { LayerStyle as PbLayerStyle, SourceShape, SourceState as PbSourceState, SourceTier as PbSourceTier, type FeatureSet } from '../gen/c2/v1alpha/source_pb'
+import { decodeCoords, type LayerItem, type LayerStyle, type Source, type SourceState, type SourceTier } from '../data/sources'
 import { hae, msl } from '../data/geoid'
 
 /**
@@ -1051,6 +1051,13 @@ const SOURCE_STATE = table<Exclude<SourceState, 'stale'>, PbSourceState>({
   refused: PbSourceState.REFUSED,
   starting: PbSourceState.STARTING,
 })
+const SOURCE_TIER = table<SourceTier, PbSourceTier>({
+  static: PbSourceTier.STATIC,
+  cycled: PbSourceTier.CYCLED,
+  updated: PbSourceTier.UPDATED,
+  event: PbSourceTier.EVENT,
+  perishable: PbSourceTier.PERISHABLE,
+})
 const LAYER_STYLE = table<LayerStyle, PbLayerStyle>({ point: PbLayerStyle.POINT, line: PbLayerStyle.LINE, area: PbLayerStyle.AREA })
 
 /** An outside source a gateway fetches, as the Layers menu and its inspector read it. */
@@ -1074,6 +1081,9 @@ export function entityToSource(e: Entity): Source {
     onboard: [...(s?.onboard ?? [])],
     onboardOff: s?.onboardOff ?? false,
     fetcher: s?.fetcher ?? '',
+    tier: s?.tier ? SOURCE_TIER.from(s.tier, 'perishable') : null,
+    staleAfterS: s?.staleAfterS ?? 0,
+    maxAgeS: s?.maxAgeS ?? 0,
     ...(s?.terrain
       ? {
           terrain: {

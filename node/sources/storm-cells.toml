@@ -6,6 +6,8 @@ id = "storm-cells"
 name = "Storm cells, Meteosat RDT (EUMETSAT)"
 group = "Flight weather"
 shape = "live"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "rdt"
 url = "https://view.eumetsat.int/geoserver/ows"
 every = "5m"

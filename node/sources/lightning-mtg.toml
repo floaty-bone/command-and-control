@@ -5,6 +5,8 @@ id = "lightning-mtg"
 name = "Lightning, Meteosat MTG LI (EUMETSAT)"
 group = "Weather"
 shape = "live"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "li-afa"
 url = "https://view.eumetsat.int/geoserver/ows"
 every = "1m"

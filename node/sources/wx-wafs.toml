@@ -6,6 +6,8 @@ id = "wx-wafs"
 name = "WAFS hazards (WIFS)"
 group = "Weather"
 shape = "grid"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "wafs-wifs"
 model = "WAFS"
 url = "https://aviationweather.gov/wifs/"

@@ -159,6 +159,27 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
    * @generated from field: c2.v1alpha.TerrainSet terrain = 22;
    */
   terrain?: TerrainSet | undefined;
+
+  /**
+   * How its data changes, which decides how it is versioned, held and aged (CRITICAL_DATA_PLAN.md step 1).
+   *
+   * @generated from field: c2.v1alpha.SourceTier tier = 24;
+   */
+  tier: SourceTier;
+
+  /**
+   * Its tier's limit as the publishing node worked it out, seconds; 0 when it has none. An updated or cycled source
+   * is out of date this long after it was fetched with nothing newer; a perishable one is old this long after its
+   * newest run or observation time.
+   *
+   * @generated from field: uint32 stale_after_s = 25;
+   */
+  staleAfterS: number;
+
+  /**
+   * @generated from field: uint32 max_age_s = 26;
+   */
+  maxAgeS: number;
 };
 
 /**
@@ -1005,6 +1026,58 @@ export enum SourceShape {
  * Describes the enum c2.v1alpha.SourceShape.
  */
 export declare const SourceShapeSchema: GenEnum<SourceShape>;
+
+/**
+ * The tiers data comes in, from static to perishable (CRITICAL_DATA_PLAN.md).
+ *
+ * @generated from enum c2.v1alpha.SourceTier
+ */
+export enum SourceTier {
+  /**
+   * @generated from enum value: SOURCE_TIER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Changes over years: terrain. An edition, never out of date.
+   *
+   * @generated from enum value: SOURCE_TIER_STATIC = 1;
+   */
+  STATIC = 1,
+
+  /**
+   * On a published schedule: airspace's 28-day cycle. An edition with an effective window.
+   *
+   * @generated from enum value: SOURCE_TIER_CYCLED = 2;
+   */
+  CYCLED = 2,
+
+  /**
+   * Irregularly, days to weeks: obstacles. An edition per snapshot, out of date after stale_after_s.
+   *
+   * @generated from enum value: SOURCE_TIER_UPDATED = 3;
+   */
+  UPDATED = 3,
+
+  /**
+   * Minutes, each item with its own window: SIGMETs. Items kept to their end.
+   *
+   * @generated from enum value: SOURCE_TIER_EVENT = 4;
+   */
+  EVENT = 4,
+
+  /**
+   * Minutes to hours: forecasts, reports, radar. The last kept and aged, old after max_age_s.
+   *
+   * @generated from enum value: SOURCE_TIER_PERISHABLE = 5;
+   */
+  PERISHABLE = 5,
+}
+
+/**
+ * Describes the enum c2.v1alpha.SourceTier.
+ */
+export declare const SourceTierSchema: GenEnum<SourceTier>;
 
 /**
  * @generated from enum c2.v1alpha.SourceState

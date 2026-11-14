@@ -624,7 +624,7 @@ mod tests {
 
     fn file(format: &str) -> SourceFile {
         SourceFile::parse(&format!(
-            "id = \"x\"\nname = \"x\"\ngroup = \"Flight weather\"\nshape = \"live\"\nformat = \"{format}\"\nurl = \"https://x\"\nlicence = \"x\"\nattribution = \"x\"\n[[layers]]\nid = \"l\"\nname = \"L\"\nstyle = \"area\"\n"
+            "id = \"x\"\nname = \"x\"\ngroup = \"Flight weather\"\nshape = \"live\"\ntier = \"event\"\nformat = \"{format}\"\nurl = \"https://x\"\nlicence = \"x\"\nattribution = \"x\"\n[[layers]]\nid = \"l\"\nname = \"L\"\nstyle = \"area\"\n"
         ))
         .unwrap()
     }

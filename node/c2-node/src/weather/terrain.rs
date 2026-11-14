@@ -71,6 +71,13 @@ pub struct TerrainFile {
     pub held: Vec<Region>,
     /// GLO-30: the map's terrain at zoom 0–8 outside the held regions, Terrarium tiles with {z}, {x} and {y}, fetched
     /// by the store and kept (TERRAIN_PLAN.md step 5). Without it that ground is drawn flat.
+    /// Its tier and the tier's limit (CRITICAL_DATA_PLAN.md step 1): `tier` is required.
+    #[serde(default)]
+    pub tier: Option<crate::sources::tier::Tier>,
+    #[serde(default)]
+    pub stale_after: Option<String>,
+    #[serde(default)]
+    pub max_age: Option<String>,
     #[serde(default)]
     pub backdrop: Option<String>,
 }
@@ -86,9 +93,16 @@ fn default_max() -> usize {
 }
 
 impl TerrainFile {
+    /// Its tier's rules (CRITICAL_DATA_PLAN.md step 1), or why the file is refused.
+    pub fn rules(&self) -> Result<crate::sources::tier::Rules, String> {
+        let keys = crate::sources::tier::TierKeys { tier: self.tier, stale_after: self.stale_after.clone(), max_age: self.max_age.clone() };
+        keys.rules(crate::sources::tier::Defaults::default())
+    }
+
     pub fn parse(text: &str) -> Result<TerrainFile, String> {
         let f: TerrainFile = toml::from_str(text).map_err(|e| e.to_string().trim().to_string())?;
         crate::sources::check_onboard(&f.onboard)?;
+        f.rules()?;
         if f.shape != "grid" || !(f.format == "terrarium" || f.format == "glo30") {
             return Err("a terrain file is shape = \"grid\", format = \"glo30\" or \"terrarium\"".into());
         }
@@ -385,7 +399,7 @@ fn source_of(
             map_tiles: maps.map(|m| m.lock().expect("map tiles").values().cloned().collect()).unwrap_or_default(),
             map_version: if maps.is_some() { overview::VERSION } else { 0 },
         }),
-        ..Default::default()
+        ..crate::sources::tier::base(f.rules())
     }
 }
 
@@ -636,6 +650,7 @@ id = "terrain"
 name = "Terrain"
 group = "Terrain"
 shape = "grid"
+tier = "static"
 format = "terrarium"
 url = "https://x/{z}/{x}/{y}.png"
 licence = "x"
@@ -652,6 +667,7 @@ id = "terrain"
 name = "Terrain"
 group = "Terrain"
 shape = "grid"
+tier = "static"
 format = "glo30"
 url = "https://copernicus-dem-30m.s3.amazonaws.com/"
 spacing_arcsec = 1.0

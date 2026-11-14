@@ -7,6 +7,8 @@ id = "wx-ecmwf"
 name = "ECMWF IFS 0.25°"
 group = "Weather"
 shape = "grid"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "ecmwf-open"
 model = "ECMWF"
 url = "https://data.ecmwf.int/forecasts"

@@ -1,4 +1,4 @@
-import { ageText, runName, sizeText, sourceState, stateText, type LayerItem, type Source } from '../data/sources'
+import { ageText, isOld, madeAt, runName, sizeText, sourceState, stateText, tierText, type LayerItem, type Source } from '../data/sources'
 import type { HeldData } from '../data/onboard'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 
@@ -21,15 +21,25 @@ export function SourceDetail({
   onOnboard: (on: boolean) => void
 }) {
   const st = sourceState(s, time)
-  const state = st === 'stale' ? 'Stale' : st === 'ok' ? 'Working' : (stateText(st) ?? '—')
+  const old = isOld(s, time)
+  const tier = tierText(s)
+  const state = st === 'stale' ? 'Stale' : st === 'ok' ? (old ? (s.tier === 'perishable' ? 'Old' : 'Out of date') : 'Working') : (stateText(st) ?? '—')
+  // How old its newest data is: a model's run, else its last fetch.
+  const made = madeAt(s)
   const every = s.everyS >= 86_400 ? `${s.everyS / 86_400} d` : s.everyS >= 3600 ? `${s.everyS / 3600} h` : `${Math.round(s.everyS / 60)} min`
   return (
     <aside className="inspector">
       <InspectorHead icon={<span className="dot" style={{ background: 'var(--text-tertiary)' }} />} name={s.name} sub={`Source · ${s.group}`} />
       <Section title="Source">
-        <Prop label="State" tone={st === 'ok' ? undefined : 'warn'}>
+        {tier && (
+          <Prop label="Tier">
+            {tier.tier}
+            {tier.rule && <span className="prop-meta">{tier.rule}</span>}
+          </Prop>
+        )}
+        <Prop label="State" tone={st === 'ok' && !old ? undefined : 'warn'}>
           {state}
-          {s.fetchedAt > 0 && <span className="prop-meta">{ageText(time - s.fetchedAt) === 'now' ? 'now' : `${ageText(time - s.fetchedAt)} ago`}</span>}
+          {made > 0 && <span className="prop-meta">{ageText(time - made) === 'now' ? 'now' : `${ageText(time - made)} ago`}</span>}
         </Prop>
         {s.error && (
           <Prop label="Why" wrap>

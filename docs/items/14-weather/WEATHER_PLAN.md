@@ -487,6 +487,7 @@ last bit; a source switched off is dropped at the next snapshot.
 
 **Designed in detail, 2026-11-05, against the code.**
 
+- *Superseded in part by item 19 step 1 (2026-11-14): every source file also names its `tier`; see [CRITICAL_DATA_PLAN.md](../19-critical-data/CRITICAL_DATA_PLAN.md).*
 - **The file.** `onboard = ["asset", "operator"]` in any source file (grid, live or reference); without it a source is
   held by operator nodes only as they look. GFS, ECMWF, METAR, airfields and the new `terrain` source say both.
 - **Any node with internet fetches; one at a time, by lease.** `--sources` is taken by any node, not only a

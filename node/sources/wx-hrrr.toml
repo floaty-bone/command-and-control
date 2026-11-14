@@ -7,6 +7,8 @@ id = "wx-hrrr"
 name = "HRRR 3 km (NOAA)"
 group = "Weather"
 shape = "grid"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "hrrr-filter"
 model = "HRRR"
 url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_hrrr_2d.pl"

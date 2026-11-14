@@ -5,6 +5,8 @@
  */
 
 export type SourceState = 'ok' | 'stale' | 'unreachable' | 'needsKey' | 'refused' | 'starting'
+/** How a source's data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md step 1). */
+export type SourceTier = 'static' | 'cycled' | 'updated' | 'event' | 'perishable'
 export type LayerStyle = 'point' | 'line' | 'area'
 
 /** A terrain store (TERRAIN_PLAN.md step 3): each held region's 1° tiles held of all, and the rest under the cap. */
@@ -53,6 +55,10 @@ export interface Source {
   onboardOff: boolean
   /** The node fetching it, while its lease holds. */
   fetcher: string
+  /** Its tier, null from a node that doesn't say; and the tier's limit in seconds, 0 when it has none. */
+  tier: SourceTier | null
+  staleAfterS: number
+  maxAgeS: number
   /** A terrain source's squares: how many, how big, the spacing in degrees; and the store they're made from. */
   terrain?: { squares: number; bytes: number; spacingDeg: number; store?: TerrainStore }
 }
@@ -159,6 +165,49 @@ export const GROUP_ORDER = ['Energy', 'Critical sites', 'Telecoms', 'Air', 'Sea'
 export function sourceState(s: Source, now: number): SourceState {
   if (s.state === 'ok' && s.fetchedAt > 0 && s.everyS > 0 && now - s.fetchedAt > 2 * s.everyS) return 'stale'
   return s.state
+}
+
+/** When its newest data was made, seconds on the node's clock: a model's run, else its last fetch; 0 for none. */
+export const madeAt = (s: Source) => s.weather?.runAt ?? s.fetchedAt
+
+/**
+ * Past its tier's limit (CRITICAL_DATA_PLAN.md step 1): an updated source out of date, a perishable one old. Still
+ * used and shown, with its age. Static and event sources never are.
+ */
+export function isOld(s: Source, now: number): boolean {
+  const limit = s.staleAfterS || s.maxAgeS
+  const made = madeAt(s)
+  return limit > 0 && made > 0 && now - made > limit
+}
+
+/** A limit as the inspector says it: "30 min", "16 h 30", "30 d". */
+export function spanText(seconds: number): string {
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min`
+  if (seconds < 2 * 86_400) {
+    const m = Math.round((seconds % 3600) / 60)
+    return `${Math.floor(seconds / 3600)} h${m ? ` ${String(m).padStart(2, '0')}` : ''}`
+  }
+  return `${Math.round(seconds / 86_400)} d`
+}
+
+const TIER_NAME: Record<SourceTier, string> = { static: 'Static', cycled: 'Cycled', updated: 'Updated', event: 'Event', perishable: 'Perishable' }
+
+/** Its tier and what the tier means for its age: "Perishable · old after 16 h 30". */
+export function tierText(s: Source): { tier: string; rule: string } | null {
+  if (!s.tier) return null
+  const rule =
+    s.tier === 'static'
+      ? 'never out of date'
+      : s.tier === 'event'
+        ? 'each item to its end'
+        : s.staleAfterS
+          ? `out of date after ${spanText(s.staleAfterS)}`
+          : s.maxAgeS
+            ? `old after ${spanText(s.maxAgeS)}`
+            : s.tier === 'cycled'
+              ? 'to its effective end'
+              : ''
+  return { tier: TIER_NAME[s.tier], rule }
 }
 
 /** "3 d", "12 min", "now": how old a source's data is, in the menu's few characters. */

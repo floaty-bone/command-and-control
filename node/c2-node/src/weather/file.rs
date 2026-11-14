@@ -61,6 +61,13 @@ pub struct WeatherFile {
     #[serde(default)]
     pub field: Option<String>,
     /// Who holds it on board (WEATHER_PLAN.md step 3): "asset", "operator". Empty: operators, as they look.
+    /// Its tier and the tier's limit (CRITICAL_DATA_PLAN.md step 1): `tier` is required.
+    #[serde(default)]
+    pub tier: Option<crate::sources::tier::Tier>,
+    #[serde(default)]
+    pub stale_after: Option<String>,
+    #[serde(default)]
+    pub max_age: Option<String>,
     #[serde(default)]
     pub onboard: Vec<String>,
 }
@@ -78,6 +85,20 @@ fn default_block() -> usize {
 }
 
 impl WeatherFile {
+    /// Its tier's rules (CRITICAL_DATA_PLAN.md step 1), or why the file is refused.
+    pub fn rules(&self) -> Result<crate::sources::tier::Rules, String> {
+        let keys = crate::sources::tier::TierKeys { tier: self.tier, stale_after: self.stale_after.clone(), max_age: self.max_age.clone() };
+        keys.rules(crate::sources::tier::Defaults {
+            every: self.every().ok(),
+            // A model's run is due `available_after` past its time, and the next one a gap later. An observation
+            // (radar) has one "run" and its own `every`, and takes the short default.
+            run: (!super::radar::is_radar(&self.format)).then(|| {
+                let gap = self.runs.windows(2).map(|w| w[1].saturating_sub(w[0])).min().unwrap_or(24).max(1);
+                (self.available_after().unwrap_or_default(), std::time::Duration::from_secs(u64::from(gap) * 3600))
+            }),
+        })
+    }
+
     pub fn parse(text: &str) -> Result<WeatherFile, String> {
         let f: WeatherFile = toml::from_str(text).map_err(|e| e.to_string().trim().to_string())?;
         f.check()?;
@@ -94,6 +115,7 @@ impl WeatherFile {
             return Err("a weather file is shape = \"grid\"".into());
         }
         crate::sources::check_onboard(&self.onboard)?;
+        self.rules()?;
         if !FORMATS.contains(&self.format.as_str()) {
             return Err(format!("format {:?} isn't one we read ({})", self.format, FORMATS.join(", ")));
         }
@@ -198,6 +220,7 @@ id = "wx-gfs"
 name = "GFS 0.25°"
 group = "Weather"
 shape = "grid"
+tier = "perishable"
 format = "gfs-filter"
 model = "GFS"
 url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl"

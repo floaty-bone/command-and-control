@@ -5,6 +5,8 @@ id = "radar-mrms"
 name = "Radar, MRMS (NOAA)"
 group = "Weather"
 shape = "grid"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "mrms"
 model = "MRMS"
 url = "https://mrms.ncep.noaa.gov/2D/MergedReflectivityQCComposite"

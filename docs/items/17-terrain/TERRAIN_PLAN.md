@@ -147,6 +147,9 @@ onboard = ["asset", "operator"]
 held = [{ name = "Morocco", south = 27.0, north = 36.0, west = -14.0, east = -1.0 }]
 ```
 
+*Superseded by item 19 step 1 (2026-11-14): the file also needs `tier = "static"`, as every source file now names its tier; see [CRITICAL_DATA_PLAN.md](../19-critical-data/CRITICAL_DATA_PLAN.md).*
+
+
 `format = "terrarium"` still parses (tests, the stub in `sim/weather.ts`, a node without a store). A `glo30` source is
 fetched only by a node with a store: the lease is taken only by such a node, so gw-1 in `npm run dev` gets
 `--terrain-store node/terrain-store` (gitignored).

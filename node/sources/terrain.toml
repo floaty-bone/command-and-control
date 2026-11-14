@@ -8,6 +8,8 @@ id = "terrain"
 name = "Terrain heights"
 group = "Terrain"
 shape = "grid"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "static"
 format = "glo30"
 url = "https://copernicus-dem-30m.s3.amazonaws.com/"
 spacing_arcsec = 1.0

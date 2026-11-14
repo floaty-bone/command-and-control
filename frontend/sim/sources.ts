@@ -59,7 +59,7 @@ const REPORT_HEAD = 'receipt_time,observation_time,mid_point_assumed,no_time_sta
 const REPORTS_CSV = `${REPORT_HEAD}\n${iso(nowS)},${iso(nowS - 300)},,,,,,,B738,31.6,-8.0,12000${','.repeat(8)}MOD${','.repeat(23)}PIREP,UA /OV GMMX/TM 1700/FL120/TP B738/TB MOD\n`
 const TAFS = `<?xml version="1.0"?><response><data><TAF><raw_text><![CDATA[TAF GMMX 051700Z 0518/0618 24012KT 9999 FEW030 TEMPO 0520/0524 4000 TSRA BKN020CB]]></raw_text><station_id>GMMX</station_id><issue_time>${iso(nowS)}</issue_time><latitude>31.607</latitude><longitude>-8.036</longitude><forecast><fcst_time_from>2026-11-05T18:00:00Z</fcst_time_from><fcst_time_to>2026-11-06T18:00:00Z</fcst_time_to><wind_dir_degrees>240</wind_dir_degrees><wind_speed_kt>12</wind_speed_kt><visibility_statute_mi>6+</visibility_statute_mi><sky_condition sky_cover="FEW" cloud_base_ft_agl="3000"/></forecast><forecast><fcst_time_from>2026-11-05T20:00:00Z</fcst_time_from><fcst_time_to>2026-11-06T00:00:00Z</fcst_time_to><change_indicator>TEMPO</change_indicator><visibility_statute_mi>2.49</visibility_statute_mi><wx_string>TSRA</wx_string><sky_condition sky_cover="BKN" cloud_base_ft_agl="2000"/></forecast></TAF></data></response>`
 const briefing = (id: string, format: string, path: string, layer: string, style: string) =>
-  `id = "${id}"\nname = "${id}"\ngroup = "Flight weather"\nshape = "live"\nformat = "${format}"\nurl = "http://127.0.0.1:${STUB}/${path}"\nevery = "30s"\nlicence = "x"\nattribution = "Stub AWC"\nonboard = ["asset", "operator"]\n[[layers]]\nid = "${layer}"\nname = "${layer}"\nstyle = "${style}"`
+  `id = "${id}"\nname = "${id}"\ngroup = "Flight weather"\nshape = "live"\ntier = "perishable"\nformat = "${format}"\nurl = "http://127.0.0.1:${STUB}/${path}"\nevery = "30s"\nlicence = "x"\nattribution = "Stub AWC"\nonboard = ["asset", "operator"]\n[[layers]]\nid = "${layer}"\nname = "${layer}"\nstyle = "${style}"`
 
 const file = (id: string, body: string) => [`id = "${id}"`, body].join('\n')
 const FILES: Record<string, string> = {
@@ -68,6 +68,7 @@ const FILES: Record<string, string> = {
     `name = "Airfield weather"
 group = "Flight weather"
 shape = "live"
+tier = "perishable"
 format = "geojson"
 url = "http://127.0.0.1:${STUB}/metar.geojson"
 every = "30s"
@@ -87,19 +88,19 @@ tags = [["Report", "properties.rawOb"], ["Wind kt", "properties.wspd"], ["Elevat
   ),
   airfields: file(
     'airfields',
-    `name = "Airfields"\ngroup = "Air"\nshape = "reference"\nformat = "csv"\nurl = "http://127.0.0.1:${STUB}/redirect"\nevery = "7d"\nlicence = "Public domain"\nattribution = "Stub OurAirports"
+    `name = "Airfields"\ngroup = "Air"\nshape = "reference"\ntier = "updated"\nformat = "csv"\nurl = "http://127.0.0.1:${STUB}/redirect"\nevery = "7d"\nlicence = "Public domain"\nattribution = "Stub OurAirports"
 [fields]\nid = "ident"\nname = "name"\nkind = "type"\nlat = "latitude_deg"\nlon = "longitude_deg"
 [[layers]]\nid = "airports"\nname = "Airports"\nstyle = "point"\nmatch = { type = ["large_airport", "medium_airport"] }\ntags = [["IATA", "iata_code"]]
 [[layers]]\nid = "heliports"\nname = "Heliports"\nstyle = "point"\nmatch = { type = ["heliport"] }`,
   ),
   keyed: file(
     'keyed',
-    `name = "Ships"\ngroup = "Sea"\nshape = "live"\nformat = "geojson"\nurl = "http://127.0.0.1:${STUB}/ships?key={key}"\nkey_env = "C2_SIM_SOURCES_NO_SUCH_KEY"\nlicence = "x"\nattribution = "x"
+    `name = "Ships"\ngroup = "Sea"\nshape = "live"\ntier = "perishable"\nformat = "geojson"\nurl = "http://127.0.0.1:${STUB}/ships?key={key}"\nkey_env = "C2_SIM_SOURCES_NO_SUCH_KEY"\nlicence = "x"\nattribution = "x"
 [[layers]]\nid = "ships"\nname = "Ships"\nstyle = "point"`,
   ),
   broken: file(
     'broken',
-    `name = "Broken"\ngroup = "Hazards"\nshape = "live"\nformat = "geojson"\nurl = "http://127.0.0.1:${STUB}/busy"\nevery = "30s"\nlicence = "x"\nattribution = "x"
+    `name = "Broken"\ngroup = "Hazards"\nshape = "live"\ntier = "perishable"\nformat = "geojson"\nurl = "http://127.0.0.1:${STUB}/busy"\nevery = "30s"\nlicence = "x"\nattribution = "x"
 [[layers]]\nid = "b"\nname = "Broken"\nstyle = "point"`,
   ),
   wrong: 'id = "wrong"\nname = "Wrong"\nformat = "shapefile"\n',

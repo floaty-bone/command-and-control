@@ -10,6 +10,7 @@ pub mod file;
 pub mod http;
 pub mod lease;
 pub mod lightning;
+pub mod tier;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -667,7 +668,7 @@ fn source_of(f: &SourceFile, s: &Status) -> Source {
         url: f.url.clone(),
         key_env: f.key_env.clone(),
         onboard: f.onboard.clone(),
-        ..Default::default()
+        ..tier::base(f.rules())
     }
 }
 
@@ -773,6 +774,39 @@ mod tests {
             n += 1;
         }
         assert!(n >= 17, "{n} files");
+    }
+
+    /// The tiers and limits CRITICAL_DATA_PLAN.md step 1 gives today's files.
+    #[test]
+    fn every_shipped_source_file_has_its_tier() {
+        use tier::Tier;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sources");
+        let rules = |id: &str| {
+            let text = std::fs::read_to_string(dir.join(format!("{id}.toml"))).unwrap();
+            if crate::weather::terrain::is_terrain(&text) {
+                crate::weather::terrain::TerrainFile::parse(&text).unwrap().rules().unwrap()
+            } else if crate::weather::is_grid(&text) {
+                crate::weather::file::WeatherFile::parse(&text).unwrap().rules().unwrap()
+            } else {
+                SourceFile::parse(&text).unwrap().rules().unwrap()
+            }
+        };
+        let h = |n: u64| Some(Duration::from_secs(n * 60));
+        assert_eq!((rules("terrain").tier, rules("terrain").limit()), (Tier::Static, None));
+        assert_eq!((rules("ourairports").tier, rules("ourairports").limit()), (Tier::Updated, h(30 * 24 * 60)));
+        for id in ["sigmet", "us-sigmet", "g-airmet"] {
+            assert_eq!((rules(id).tier, rules(id).limit()), (Tier::Event, None), "{id}");
+        }
+        for id in ["metar", "taf", "pirep"] {
+            assert_eq!(rules(id).max_age, h(120), "{id}");
+        }
+        for id in ["radar-mrms", "radar-opera", "radar-hsaf", "tops-mrms", "lightning-glm", "lightning-mtg", "storm-cells"] {
+            assert_eq!(rules(id).max_age, h(30), "{id}");
+        }
+        // Two runs past due, from the run's time.
+        assert_eq!(rules("wx-gfs").max_age, h(16 * 60 + 30));
+        assert_eq!(rules("wx-hrrr").max_age, h(3 * 60 + 20));
+        assert_eq!(rules("wx-ecmwf").max_age, h(32 * 60));
     }
 
     #[test]

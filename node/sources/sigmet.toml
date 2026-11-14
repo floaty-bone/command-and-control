@@ -4,6 +4,8 @@ id = "sigmet"
 name = "SIGMETs, worldwide"
 group = "Flight weather"
 shape = "live"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "event"
 format = "awc-isigmet"
 url = "https://aviationweather.gov/api/data/isigmet?format=json"
 every = "5m"

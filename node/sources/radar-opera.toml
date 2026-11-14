@@ -4,6 +4,8 @@ id = "radar-opera"
 name = "Radar, OPERA (EUMETNET)"
 group = "Weather"
 shape = "grid"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "opera"
 model = "OPERA"
 url = "https://s3.waw3-1.cloudferro.com/openradar-24h"

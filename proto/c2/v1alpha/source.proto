@@ -58,6 +58,13 @@ message Source {
   // Once a satellite picture service's, removed 2026-11-05.
   reserved 23;
   reserved "imagery";
+  // How its data changes, which decides how it is versioned, held and aged (CRITICAL_DATA_PLAN.md step 1).
+  SourceTier tier = 24;
+  // Its tier's limit as the publishing node worked it out, seconds; 0 when it has none. An updated or cycled source
+  // is out of date this long after it was fetched with nothing newer; a perishable one is old this long after its
+  // newest run or observation time.
+  uint32 stale_after_s = 25;
+  uint32 max_age_s = 26;
 }
 
 // Terrain heights cut into squares, made once (terrain doesn't change).
@@ -222,6 +229,21 @@ enum SourceShape {
   // Once pictures from a map service (satellite), removed 2026-11-05.
   reserved 4;
   reserved "SOURCE_SHAPE_TILES";
+}
+
+// The tiers data comes in, from static to perishable (CRITICAL_DATA_PLAN.md).
+enum SourceTier {
+  SOURCE_TIER_UNSPECIFIED = 0;
+  // Changes over years: terrain. An edition, never out of date.
+  SOURCE_TIER_STATIC = 1;
+  // On a published schedule: airspace's 28-day cycle. An edition with an effective window.
+  SOURCE_TIER_CYCLED = 2;
+  // Irregularly, days to weeks: obstacles. An edition per snapshot, out of date after stale_after_s.
+  SOURCE_TIER_UPDATED = 3;
+  // Minutes, each item with its own window: SIGMETs. Items kept to their end.
+  SOURCE_TIER_EVENT = 4;
+  // Minutes to hours: forecasts, reports, radar. The last kept and aged, old after max_age_s.
+  SOURCE_TIER_PERISHABLE = 5;
 }
 
 enum SourceState {

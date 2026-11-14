@@ -98,6 +98,13 @@ pub struct SourceFile {
     #[serde(default)]
     pub bounds: Option<[f64; 4]>,
     /// Who holds it on board (WEATHER_PLAN.md step 3): "asset", "operator". Empty: operators, as they look.
+    /// Its tier and the tier's limit (CRITICAL_DATA_PLAN.md step 1): `tier` is required.
+    #[serde(default)]
+    pub tier: Option<crate::sources::tier::Tier>,
+    #[serde(default)]
+    pub stale_after: Option<String>,
+    #[serde(default)]
+    pub max_age: Option<String>,
     #[serde(default)]
     pub onboard: Vec<String>,
 }
@@ -111,6 +118,12 @@ fn default_max_mb() -> u32 {
 }
 
 impl SourceFile {
+    /// Its tier's rules (CRITICAL_DATA_PLAN.md step 1), or why the file is refused.
+    pub fn rules(&self) -> Result<crate::sources::tier::Rules, String> {
+        let keys = crate::sources::tier::TierKeys { tier: self.tier, stale_after: self.stale_after.clone(), max_age: self.max_age.clone() };
+        keys.rules(crate::sources::tier::Defaults { every: self.every().ok(), run: None })
+    }
+
     /// Reads and checks a source file.
     pub fn parse(text: &str) -> Result<SourceFile, String> {
         let f: SourceFile = toml::from_str(text).map_err(|e| e.to_string().trim().to_string())?;
@@ -126,6 +139,7 @@ impl SourceFile {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         };
         crate::sources::check_onboard(&self.onboard)?;
+        self.rules()?;
         if !good_id(&self.id) {
             return Err(format!(
                 "id {:?}: lowercase letters, digits and dashes, at most 40",
@@ -216,6 +230,7 @@ id = "usgs-quakes"
 name = "Earthquakes"
 group = "Hazards"
 shape = "live"
+tier = "perishable"
 format = "geojson"
 url = "https://example.org/q.geojson"
 every = "5m"
@@ -258,6 +273,11 @@ tags = [["Magnitude", "properties.mag"]]
         assert!(bad("q.geojson", "q.geojson?k={key}").contains("key_env"));
         assert!(bad("style = \"point\"", "style = \"blob\"").contains("unknown variant"));
         assert!(bad("licence = ", "licens = ").contains("unknown field"));
+        assert!(bad("tier = \"perishable\"
+", "").contains("tier: required"));
+        assert!(bad("tier = \"perishable\"", "tier = \"fresh\"").contains("unknown variant"));
+        assert!(bad("tier = \"perishable\"", "tier = \"static\"
+max_age = \"1h\"").contains("max_age"));
         assert!(
             bad("[[layers]]\nid = \"quakes\"", "[[layers]]\nid = \"Quakes\"").contains("layer id")
         );

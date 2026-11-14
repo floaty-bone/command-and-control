@@ -4,6 +4,8 @@ id = "g-airmet"
 name = "G-AIRMETs, US"
 group = "Flight weather"
 shape = "live"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "event"
 format = "awc-gairmet"
 url = "https://aviationweather.gov/api/data/gairmet?format=json"
 every = "15m"

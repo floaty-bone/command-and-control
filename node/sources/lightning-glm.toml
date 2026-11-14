@@ -5,6 +5,8 @@ id = "lightning-glm"
 name = "Lightning, GOES-19 GLM (NOAA)"
 group = "Weather"
 shape = "live"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "glm"
 url = "https://noaa-goes19.s3.amazonaws.com"
 every = "1m"

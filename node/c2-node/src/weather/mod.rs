@@ -866,7 +866,7 @@ fn source_of(f: &WeatherFile, held: &Held) -> Source {
             tiles: held.tiles.clone(),
         }),
         onboard: f.onboard.clone(),
-        ..Default::default()
+        ..crate::sources::tier::base(f.rules())
     }
 }
 
@@ -997,6 +997,7 @@ id = "wx-gfs"
 name = "GFS"
 group = "Weather"
 shape = "grid"
+tier = "perishable"
 format = "gfs-filter"
 model = "GFS"
 url = "https://x"

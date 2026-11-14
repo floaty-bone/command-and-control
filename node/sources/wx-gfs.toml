@@ -6,6 +6,8 @@ id = "wx-gfs"
 name = "GFS 0.25° (NOAA)"
 group = "Weather"
 shape = "grid"
+# How its data changes, which decides how it is held and aged (CRITICAL_DATA_PLAN.md).
+tier = "perishable"
 format = "gfs-filter"
 model = "GFS"
 url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl"
