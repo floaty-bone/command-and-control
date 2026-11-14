@@ -71,3 +71,11 @@ step 5 (the old frontend's sea came from the coastline, also flat at 0 m, so pro
 
 Fixing it: let the shader draw a skirt as whatever is above it (skirt vertices are marked in Cesium's terrain
 encoding), or give tiles no skirts where their neighbours are at the same level. The colours stay as they are.
+
+## Diverts offer airports, which none of our assets uses
+
+*Found 2026-11-14, item 19's planning.* The user: none of our assets uses an airport. The divert table
+(`node/c2-route/src/divert.rs`, `node/c2-node/src/diverts.rs`, ROUTE_PLANNING_PLAN step 3.3) ranks OurAirports'
+airfields within reach beside the operator's landing sites, and an order's stored Lost link route flies to the best by
+merit, so a drone may be sent to an airport it can't use. Fixing it: diverts from the operator's landing sites and
+home only (airfields off, or per vehicle), and the OurAirports source kept as a map layer, not decision data.

@@ -20,7 +20,7 @@ the published data is kept as published, uncertainty beside it.
 | ---- | ------- | ------------------------- | ------- | --------- | --------------------- |
 | **Static** | Years | Terrain (GLO-30), geoid, coastline, later land cover | Once per region, by a store | Edition (the publisher's release) | Already in the mesh; nothing lost |
 | **Cycled** | On a published schedule | Later: airspace, UAS zones, published obstacles (28-day AIRAC) | Ahead of each cycle | Edition with an effective window; next held beside current | Current edition until it expires, then out of date |
-| **Updated** | Irregularly, days to weeks | Airfields (OurAirports), later OSM obstacles, power lines | On a period (`every`) | Edition per snapshot | Last edition, its age shown, out of date after `stale_after` |
+| **Updated** | Irregularly, days to weeks | Later: OSM obstacles, power lines | On a period (`every`) | Edition per snapshot | Last edition, its age shown, out of date after `stale_after` |
 | **Event** | Minutes, each item with its own window | SIGMET, G-AIRMET, later NOTAMs | Every few minutes | Per item: valid from / to | Items in effect kept to their end, nothing new |
 | **Perishable** | Minutes to hours | Forecast grids, METAR, TAF, PIREP, radar, lightning, storm cells | Every few minutes | Per run / observation time | The last kept and aged; old after `max_age` |
 
@@ -45,7 +45,7 @@ Every source file in `node/sources/` names its tier; today's 21 files are assign
 | Step | What ships | Status |
 | ---- | ---------- | ------ |
 | 1 | Tiers: every source names its tier; each tier's rules in one place; the Sources inspector by tier | ⬜ |
-| 2 | Editions: the signed envelope for static, cycled and updated data; terrain and airfields first; routes say what they were planned on | ⬜ |
+| 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ⬜ |
 | 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ⬜ |
 | 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ⬜ |
 | 5 | Readiness and carried data: each node's data per tier at a glance; an edition exported to a file and loaded with no network; a no-internet switch | ⬜ |
@@ -61,7 +61,7 @@ without one is refused with the reason, as unknown keys are. Optional per file: 
 | Tier | Files | Defaults |
 | ---- | ----- | -------- |
 | Static | terrain | edition; never out of date |
-| Updated | ourairports | edition; `stale_after` 30 d (fetched every 7 d) |
+| Updated | ourairports (map only: none of our assets uses an airport) | edition; `stale_after` 30 d (fetched every 7 d) |
 | Event | sigmet, us-sigmet, g-airmet | items kept until their valid-to |
 | Perishable | wx-gfs, wx-ecmwf, wx-hrrr, wx-rtma, wx-dafs, wx-wafs | `max_age` = two runs past due (GFS 12 h, HRRR 3 h) |
 | Perishable | metar, taf, pirep | `max_age` 2 h, TAF to its end |
@@ -90,7 +90,7 @@ For the static, cycled and updated tiers. Event and perishable data keep their p
 // One edition of a versioned source (CRITICAL_DATA_PLAN.md step 2).
 message Edition {
   string source_id = 1;
-  string version = 2;          // the publisher's: "GLO-30 2023_1 · EGM96 v1", "OurAirports 2026-11-14"
+  string version = 2;          // the publisher's: "GLO-30 2023_1 · EGM96 v1"
   uint32 revision = 3;         // the same version grown (squares added for a new reach); higher replaces lower
   google.protobuf.Timestamp made_time = 4;
   google.protobuf.Timestamp effective_from = 5;   // unset: as soon as held
@@ -130,11 +130,12 @@ folder, 2023_1) and our conversion's own (`EGM96 v1`: if how squares are made ev
 checksum), which the store checks its raw files against. `TerrainSet.tiles` is kept, filled from the edition, until
 every reader reads sheets.
 
-**Airfields second**, so the envelope is proven on a second shape: OurAirports' snapshot becomes an edition of one
-sheet whose parts are its snapshot objects (`SourceLayer.snapshot_parts` today).
+**Terrain only, for now.** None of our assets uses an airport (the user, 2026-11-14), so airfields are not decision
+data and don't serve as the second example; the envelope is proven on a second shape by the next dataset that is
+(obstacles, its own item). Other updated sources keep their snapshots until then.
 
-**Routes.** `Route.data_used`: each source's version the planner read (terrain's edition, airfields', the forecast
-run, which `forecast_run` already holds). Shown as the order's Route section's last line, `Data  GLO-30 2023_1 ·
+**Routes.** `Route.data_used`: each source's version the planner read (terrain's edition, the forecast run, which
+`forecast_run` already holds). Shown as the order's Route section's last line, `Data  GLO-30 2023_1 ·
 GFS 06Z`. A record for audit and the agent, not a trigger: the route check already re-checks against current data.
 
 **What the operator sees.** The Sources inspector's line for a versioned source gains its edition, `GLO-30 2023_1 ·
@@ -171,10 +172,10 @@ said, fetched again; the planner never read them.
 One rule per tier, all in `tier.rs`:
 
 - **Static and updated:** a new edition replaces the current one when the node holds it whole for its reach; until
-  then the old one is used and the Sources inspector says `OurAirports 2026-11-21 · loading 40%`. An updated source
+  then the old one is used and the Sources inspector says `GLO-30 2024_1 · loading 40%`. An updated source
   past `stale_after` with nothing newer is out of date.
 - **Cycled:** the next edition is fetched and pinned beside the current one as soon as it is published, switched to at
-  `effective_from` if whole, and the current one is out of date past its `effective_until`. Tested with airfields
+  `effective_from` if whole, and the current one is out of date past its `effective_until`. Tested with terrain
   given a future `effective_from` by a test-only setting, since no cycled source exists yet.
 - **Event:** each item kept until its valid-to, even with no fetch since; dropped after it. An item with no valid-to
   gets the source's `max_age`.
@@ -182,7 +183,7 @@ One rule per tier, all in `tier.rs`:
   it is *old*: still shown, with its age, and said once on the node. (What the planner does with old weather, wider
   margins, is item 18 step 6.)
 
-**Out of date** is a problem on the node that holds it, said once: `asset-1  Airfields 34 days old`. Old editions are
+**Out of date** is a problem on the node that holds it, said once: `asset-1  GFS 14 h old`. Old editions are
 let go once no live order's route names them (`data_used`), then age out as other objects.
 
 **Verify.** `sim:editions` gains a test clock: next edition held but unused before its time, switched at it; a node
@@ -192,7 +193,7 @@ past its age said.
 ## Step 5 — Readiness and carried data
 
 **At a glance.** The asset inspector's Held data section: one line per tier that holds anything for its reach,
-`Static     Terrain GLO-30 2023_1 ✓ 100%`, `Updated    Airfields 14/11 ✓`, `Perishable GFS 06Z 3 h`. A reach not fully
+`Static     Terrain GLO-30 2023_1 ✓ 100%`, `Perishable GFS 06Z 3 h`. A reach not fully
 held by verified, current data is a problem on that asset, `BRAVO-2  Terrain 82% of reach held`. This is the start of
 item 18's readiness, which adds loading ahead for a planned operation.
 
