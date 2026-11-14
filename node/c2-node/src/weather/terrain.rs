@@ -6,8 +6,9 @@
 //! apart in longitude further north, and so are the square's). Fields, exact or GLO-30's codes: `elev`, GLO-30's
 //! height converted from EGM2008 to our EGM96 (`c2_route::geoid2008::glo30_to_msl`), its height error map
 //! `elev_err`, and its editing, filling and water body masks `edm`, `flm`, `wbm`. Nothing is added to a value or
-//! taken from it; a post GLO-30 marks as no data (−32767) is missing (NaN). A tile GLO-30 has no file for is open
-//! sea, as GLO-30 has it: height 0 above EGM2008, water body code 1 (ocean), no error or masks.
+//! taken from it; a post GLO-30 marks as no data (−32767) is missing (NaN). A tile in neither GLO-30's nor GLO-90's
+//! tile list is open sea, as GLO-30 has it: height 0 above EGM2008, water body code 1 (ocean), no error or masks. A
+//! tile GLO-30 withholds (in GLO-90's list only, `store.rs`) is missing: NaN, never sea.
 //!
 //! `format = "terrarium"`: the map's old terrain, AWS's Terrarium tiles at zoom 11 resampled to 3″, whole metres,
 //! below −50 m read as sea. Kept for tests and for a mesh without a store; the demo doesn't use it.
@@ -633,6 +634,11 @@ pub async fn glo30_square(store: &Store, lat0: f64, lon0: f64) -> Result<Tile, S
     let ((la0, lo0, nlat, nlon, step), corners) = square_posts(lat0, lon0);
     let mut tiles: HashMap<(i32, i32), Option<Arc<crate::weather::store::Tile>>> = HashMap::new();
     for t in corners {
+        // A tile GLO-30 withholds isn't in `tiles`: its posts stay NaN, no data, never sea.
+        store.download(t).await?;
+        if store.is_withheld(t) {
+            continue;
+        }
         let tile = store.get(t).await?;
         if let Some(tile) = &tile {
             let w = tile.layer(Part::Dem).width as u32;
@@ -656,8 +662,10 @@ pub async fn glo30_square(store: &Store, lat0: f64, lon0: f64) -> Result<Tile, S
                 let k = i * nlon + j;
                 // Off the neighbour's posts (a band edge): not held rather than made up.
                 let Some(col) = col else { continue };
-                match tiles.get(&t).and_then(Option::as_ref) {
-                    Some(tile) => {
+                match tiles.get(&t) {
+                    // Withheld: no heights published. Left NaN, which every reader takes as not held.
+                    None => {}
+                    Some(Some(tile)) => {
                         for (f, p) in fields.iter_mut().zip(PARTS) {
                             let r = tile.layer(p);
                             if row >= r.height || col >= r.width {
@@ -672,8 +680,8 @@ pub async fn glo30_square(store: &Store, lat0: f64, lon0: f64) -> Result<Tile, S
                             };
                         }
                     }
-                    // No file: open sea, as GLO-30 has it.
-                    None => {
+                    // In neither tile list: open sea, as GLO-30 has it.
+                    Some(None) => {
                         fields[0][k] = c2_route::geoid2008::glo30_to_msl(lat, lon, 0.0).map_or(f32::NAN, |h| h as f32);
                         fields[4][k] = 1.0;
                     }

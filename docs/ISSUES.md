@@ -108,16 +108,6 @@ ceiling"; GOLF-7, a helicopter with a 3,000 m ceiling, hovers at 4,600 m. The te
 either can fly, so no route exists. Fixing it means placing the demo's aircraft (`frontend/src/vehicles/fleet.ts`)
 where their vehicles can fly, or giving them vehicles that fly that high; the planner is right to refuse.
 
-## A missing GLO-30 tile is read as sea
-
-*Found 2026-11-14, data strategy brainstorm.* The terrain store treats any 404 from AWS as an all-sea tile, writes it to
-`<dir>/glo30/sea.txt` for good and never asks again (`node/c2-node/src/weather/store.rs:253`); the square then goes
-into a signed edition as known empty, height 0. A land tile that is withheld (GLO-30 held back Armenia, Azerbaijan
-and Moldova until its 2023 release, and the AWS registry still says some tiles aren't public), a renamed bucket or a
-proxy answering 404 turns mountains into sea level, signed. Fixing it: a square is sea only where a list of the
-release's tiles we keep says no tile exists; any other absence is unknown, and the planner treats unknown ground as
-no-go. See [DATA_STRATEGY.md](./items/18-mesh-data/DATA_STRATEGY.md).
-
 ## Weather and other sources are taken unsigned
 
 *Found 2026-11-14.* Only terrain must arrive in an edition signed by a node with the `data` right: `Mesh::bad_edition`

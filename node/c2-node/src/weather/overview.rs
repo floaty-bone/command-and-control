@@ -363,7 +363,8 @@ pub async fn keep(node: Arc<Node>, store: Arc<Store>, backdrop: Option<String>, 
             changed.notify_one();
         }
         // One held tile's share at a time, then round again: the tiles over it are made again with it.
-        let next = held.iter().flat_map(Region::tiles).find(|t| !parts.contains_key(t) && store.has(*t));
+        // A withheld tile has no heights to share: the map draws it as it draws ground not held.
+        let next = held.iter().flat_map(Region::tiles).find(|t| !parts.contains_key(t) && store.has(*t) && !store.is_withheld(*t));
         if let Some(t) = next {
             match share(&store, t).await {
                 Ok(p) => {

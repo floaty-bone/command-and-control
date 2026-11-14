@@ -104,3 +104,16 @@ over flat sea (ISSUES.md). Credits: "Terrain: Copernicus DEM GLO-30 · Mapzen"; 
 Docs: ARCHITECTURE.md §8 (the terrain store), FUTURE.md, TERRAIN_DATA_SURVEY.md, WEATHER_ONBOARD.md. The user's `npm
 run dev` must be restarted to run the new node: until then its browser (already on the new frontend) gets no zoom 0–8
 terrain from the old node.
+
+**Fixed 2026-11-14: a missing tile was read as sea** (found in the data strategy, `items/18-mesh-data/DATA_STRATEGY.md`).
+The store took any 404 from AWS as an all-sea tile, kept it in `sea.txt` for good, and the square went into a signed
+edition at 0 m. GLO-30 on AWS withholds 25 land tiles (Armenia and Azerbaijan: in GLO-90's `tileList.txt`, not
+GLO-30's, checked 2026-11-14), so Yerevan and Mt Aragats (4,090 m) would have been sea level. Now the store keeps both
+buckets' `tileList.txt` (fetched once, beside the tiles): a tile in GLO-30's list is land and fetched, a 404 for it an
+error tried again later; in neither list, sea; in GLO-90's only, withheld (`withheld.txt`), its posts NaN, which the
+planner and route check already read as not held. Without the lists nothing new is classed; once held, anything kept
+as sea or withheld that they disagree with is dropped and classed again. Checked: three new store tests (withheld,
+a listed tile that 404s, no lists and a wrong old `sea.txt`); all 265 c2-node unit tests; `glo30_square` against AWS
+over Yerevan (40.25, 44.25): 811,801 posts, all missing, `withheld.txt` written, no `sea.txt`; and on the user's store,
+the High Atlas (31, −8) and the sea off Larache (35.75, −6.25) identical to GLO-30 post for post. The user's 36 kept
+sea tiles were checked against both lists: all are sea. The map draws a withheld tile as ground not held.

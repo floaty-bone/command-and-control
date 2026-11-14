@@ -65,6 +65,8 @@ the planner reads the data (exact indexes over it), never from coarser data.
   *Removes:* a coarse EGM2008 grid's interpolation error.
 - **Sea level and the sea as GLO-30 has them.** No clamping: land below sea level keeps its height, and only a
   missing tile (no file on AWS) reads as sea 0. *Removes:* today's "below −50 m is sea" rule.
+  *Superseded 2026-11-14 (fix in this item's LOG):* sea is decided by GLO-30's and GLO-90's tile lists, never by a
+  missing file; a land tile GLO-30 withholds reads as no data.
 - **GLO-30's uncertainty kept, unapplied.** Every GLO-30 tile comes with a height error map (HEM, per post) and a
   fill mask (posts GLO-30 filled from other data). Squares hold both exactly, as fields `elev_err` and `filled`
   beside `elev`, so every region keeps its own uncertainty. Nothing folds them into a height: the planner plans on

@@ -6,7 +6,14 @@
 //!
 //! On disk, one folder a tile with its five layers as AWS has them: `<dir>/glo30/N31_00_W008_00/DEM.tif`, `HEM.tif`,
 //! `EDM.tif`, `FLM.tif`, `WBM.tif`, each written to a `.part` file and renamed, so a cut-off download leaves nothing
-//! that looks whole. A tile AWS has no file for is all sea, listed in `<dir>/glo30/sea.txt` so it isn't asked again.
+//! that looks whole.
+//!
+//! **Sea is decided by the publisher's lists, never by a missing file** (DATA_STRATEGY.md: unknown is never safe).
+//! GLO-30 doesn't publish every land tile: 25 over Armenia and Azerbaijan are in GLO-90's list and not GLO-30's
+//! (checked 2026-11-14), so a 404 can be land. The store keeps both buckets' `tileList.txt` (`<dir>/glo30/tileList.txt`,
+//! `tileList-glo90.txt`), fetched once. A tile in GLO-30's list is land and is fetched (a 404 for it is an error, tried
+//! again later); in neither list it is open sea (`sea.txt`); in GLO-90's only it is **withheld** (`withheld.txt`):
+//! land with no heights published, read as no data, never as sea. Without the lists nothing new is classed at all.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -19,6 +26,10 @@ use super::glo30::{self, Part, Raster, PARTS};
 
 /// GLO-30 on AWS Open Data, public: the default until the terrain source's file says otherwise.
 pub const AWS: &str = "https://copernicus-dem-30m.s3.amazonaws.com/";
+/// GLO-90's list of tiles: every 1° square Copernicus has land in, including those GLO-30 withholds.
+pub const GLO90_LIST: &str = "https://copernicus-dem-90m.s3.amazonaws.com/tileList.txt";
+/// A tile list is ~1 MB.
+const MAX_LIST: usize = 8 << 20;
 /// How long one file may take: the largest are ~50 MB.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_FILE: usize = 128 << 20;
@@ -74,6 +85,12 @@ pub struct Store {
     held: Mutex<Vec<Region>>,
     decoded: Mutex<VecDeque<((i32, i32), Option<Arc<Tile>>)>>,
     sea: Mutex<HashSet<(i32, i32)>>,
+    /// Land tiles GLO-30 doesn't publish: no heights, never sea.
+    withheld: Mutex<HashSet<(i32, i32)>>,
+    /// GLO-30's and GLO-90's tile lists, once held.
+    lists: Mutex<Option<Arc<Lists>>>,
+    /// Where GLO-90's list is fetched from.
+    land_list_url: Mutex<String>,
     /// One download at a time.
     fetching: tokio::sync::Mutex<()>,
 }
@@ -100,20 +117,78 @@ impl Store {
                 let _ = std::fs::remove_file(&entry);
             }
         }
-        let sea = std::fs::read_to_string(root.join("sea.txt"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(parse_name)
-            .collect();
-        Ok(Store {
-            dir: root,
+        let read_set = |file: &str| -> HashSet<(i32, i32)> {
+            std::fs::read_to_string(root.join(file)).unwrap_or_default().lines().filter_map(parse_name).collect()
+        };
+        let (sea, withheld) = (read_set("sea.txt"), read_set("withheld.txt"));
+        let store = Store {
             base_url: Mutex::new(slash(base_url)),
             cap_bytes: (cap_gb * 1e9) as u64,
             held: Mutex::new(Vec::new()),
             decoded: Mutex::new(VecDeque::new()),
             sea: Mutex::new(sea),
+            withheld: Mutex::new(withheld),
+            lists: Mutex::new(None),
+            land_list_url: Mutex::new(GLO90_LIST.to_string()),
             fetching: tokio::sync::Mutex::new(()),
-        })
+            dir: root,
+        };
+        // Lists already on disk are read now, so a store with no internet still checks what it was told is sea.
+        if let Some(lists) = Lists::read(&store.dir) {
+            store.adopt(lists);
+        }
+        Ok(store)
+    }
+
+    /// Where GLO-90's tile list is fetched from (tests point it at a stub).
+    pub fn set_land_list(&self, url: &str) {
+        *self.land_list_url.lock().expect("land list") = url.to_string();
+    }
+
+    /// The tile lists, from disk or fetched once: without them no tile is classed as sea or withheld.
+    async fn lists(&self) -> Result<Arc<Lists>, String> {
+        if let Some(l) = self.lists.lock().expect("lists").clone() {
+            return Ok(l);
+        }
+        let glo30_url = format!("{}tileList.txt", self.base_url.lock().expect("base"));
+        let glo90_url = self.land_list_url.lock().expect("land list").clone();
+        for (url, file) in [(glo30_url, Lists::GLO30), (glo90_url, Lists::GLO90)] {
+            if self.dir.join(file).exists() {
+                continue;
+            }
+            let req = crate::sources::http::Request { url: &url, form: None, timeout: FETCH_TIMEOUT, max_bytes: MAX_LIST, range: None };
+            let body = crate::sources::http::fetch(&req)
+                .await
+                .map_err(|e| format!("GLO-30's tile lists aren't held, so sea can't be told from land: {url}: {e}"))?;
+            if Lists::parse(&String::from_utf8_lossy(&body)).is_empty() {
+                return Err(format!("{url}: no tiles in it"));
+            }
+            let part = self.dir.join(file).with_extension("part");
+            std::fs::write(&part, &body).map_err(|e| format!("terrain store: {e}"))?;
+            std::fs::rename(&part, self.dir.join(file)).map_err(|e| format!("terrain store: {e}"))?;
+        }
+        let lists = Lists::read(&self.dir).ok_or("terrain store: the tile lists didn't read back")?;
+        Ok(self.adopt(lists))
+    }
+
+    /// Takes the lists, and drops any tile kept as sea or withheld that they don't call so (sea.txt was once written
+    /// from 404s alone).
+    fn adopt(&self, lists: Lists) -> Arc<Lists> {
+        let lists = Arc::new(lists);
+        for (set, file, kind) in [(&self.sea, "sea.txt", Kind::Sea), (&self.withheld, "withheld.txt", Kind::Withheld)] {
+            let mut set = set.lock().expect("kept");
+            let wrong: Vec<(i32, i32)> = set.iter().copied().filter(|&t| lists.kind(t) != kind).collect();
+            if wrong.is_empty() {
+                continue;
+            }
+            for t in &wrong {
+                tracing::warn!(tile = glo30::name(t.0, t.1), file, "a GLO-30 tile was wrongly kept as {kind:?}: classed again");
+                set.remove(t);
+            }
+            let _ = write_set(&self.dir.join(file), &set);
+        }
+        *self.lists.lock().expect("lists") = Some(lists.clone());
+        lists
     }
 
     /// Where the tiles are fetched from: the terrain source file's `url`.
@@ -177,21 +252,30 @@ impl Store {
         self.dir.join(glo30::name(lat, lon))
     }
 
-    /// Whether every layer of the tile is on disk, or it is known sea.
+    /// Whether there is nothing more to fetch for the tile: every layer on disk, known sea, or withheld.
     pub fn has(&self, t: (i32, i32)) -> bool {
-        self.sea.lock().expect("sea").contains(&t) || PARTS.iter().all(|p| self.folder(t).join(format!("{}.tif", p.suffix())).exists())
+        self.is_sea(t) || self.is_withheld(t) || PARTS.iter().all(|p| self.folder(t).join(format!("{}.tif", p.suffix())).exists())
     }
 
     pub fn is_sea(&self, t: (i32, i32)) -> bool {
         self.sea.lock().expect("sea").contains(&t)
     }
 
+    /// Land GLO-30 publishes no heights for: no data, never sea.
+    pub fn is_withheld(&self, t: (i32, i32)) -> bool {
+        self.withheld.lock().expect("withheld").contains(&t)
+    }
+
     /// The tile whose south-west corner is (lat, lon): None if it is all sea. Downloaded first if it isn't held.
+    /// A withheld tile is an error: it has no heights, and must not be read as anything.
     pub async fn get(&self, t: (i32, i32)) -> Result<Option<Arc<Tile>>, String> {
         if let Some(hit) = self.cached(t) {
             return Ok(hit);
         }
         self.download(t).await?;
+        if self.is_withheld(t) {
+            return Err(format!("GLO-30 {}: withheld, no heights published", glo30::name(t.0, t.1)));
+        }
         if self.is_sea(t) {
             self.remember(t, None);
             return Ok(None);
@@ -221,7 +305,8 @@ impl Store {
         }
     }
 
-    /// Fetches the tile's files that aren't on disk; marks it sea if AWS has none.
+    /// Fetches the tile's files that aren't on disk, once the lists say it is land; marks it sea or withheld if they
+    /// say so. A missing file is never taken as sea.
     pub async fn download(&self, t: (i32, i32)) -> Result<(), String> {
         if self.has(t) {
             touch(&self.folder(t));
@@ -232,6 +317,18 @@ impl Store {
             return Ok(());
         }
         let name = glo30::name(t.0, t.1);
+        match self.lists().await?.kind(t) {
+            Kind::Land => {}
+            kind => {
+                let (set, file) = if kind == Kind::Sea { (&self.sea, "sea.txt") } else { (&self.withheld, "withheld.txt") };
+                if kind == Kind::Withheld {
+                    tracing::warn!(tile = name, "GLO-30 withholds this land tile: no heights there");
+                }
+                let mut set = set.lock().expect("kept");
+                set.insert(t);
+                return write_set(&self.dir.join(file), &set);
+            }
+        }
         let folder = self.folder(t);
         for part in PARTS {
             let file = folder.join(format!("{}.tif", part.suffix()));
@@ -250,13 +347,7 @@ impl Store {
                     std::fs::write(&part_file, &body).map_err(|e| format!("terrain store: {e}"))?;
                     std::fs::rename(&part_file, &file).map_err(|e| format!("terrain store: {e}"))?;
                 }
-                Err(e) if part == Part::Dem && e.starts_with("404") => {
-                    self.sea.lock().expect("sea").insert(t);
-                    let mut list: Vec<String> = self.sea.lock().expect("sea").iter().map(|&(a, b)| glo30::name(a, b)).collect();
-                    list.sort();
-                    std::fs::write(self.dir.join("sea.txt"), list.join("\n") + "\n").map_err(|e| format!("terrain store: {e}"))?;
-                    return Ok(());
-                }
+                // Even a 404: the list says it is land, so it is an error, tried again later, never sea.
                 Err(e) => return Err(format!("GLO-30 {name} {}: {e}", part.suffix())),
             }
         }
@@ -273,7 +364,11 @@ impl Store {
         for &t in tiles {
             let name = glo30::name(t.0, t.1);
             if self.is_sea(t) {
-                out.push(format!("{name} sea: no file"));
+                out.push(format!("{name} sea: in neither GLO-30's nor GLO-90's tile list"));
+                continue;
+            }
+            if self.is_withheld(t) {
+                out.push(format!("{name} withheld: in GLO-90's tile list, not GLO-30's; no heights"));
                 continue;
             }
             let folder = self.folder(t);
@@ -424,6 +519,60 @@ fn md5_of(path: &Path) -> std::io::Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// What the publisher's lists say a 1° tile is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// In GLO-30's list: fetched.
+    Land,
+    /// In neither list: open sea.
+    Sea,
+    /// In GLO-90's list only: land with no GLO-30 heights.
+    Withheld,
+}
+
+/// GLO-30's and GLO-90's tile lists, as their buckets publish them (`tileList.txt`).
+struct Lists {
+    glo30: HashSet<(i32, i32)>,
+    glo90: HashSet<(i32, i32)>,
+}
+
+impl Lists {
+    const GLO30: &str = "tileList.txt";
+    const GLO90: &str = "tileList-glo90.txt";
+
+    fn read(dir: &Path) -> Option<Lists> {
+        let glo30 = Self::parse(&std::fs::read_to_string(dir.join(Self::GLO30)).ok()?);
+        let glo90 = Self::parse(&std::fs::read_to_string(dir.join(Self::GLO90)).ok()?);
+        (!glo30.is_empty() && !glo90.is_empty()).then_some(Lists { glo30, glo90 })
+    }
+
+    /// `Copernicus_DSM_COG_10_N31_00_W008_00_DEM` (or `COG_30` in GLO-90's) a line: the tile's name is the 14
+    /// characters before `_DEM`.
+    fn parse(text: &str) -> HashSet<(i32, i32)> {
+        text.lines()
+            .filter_map(|l| {
+                let l = l.trim().strip_suffix("_DEM")?;
+                parse_name(l.get(l.len().checked_sub(14)?..)?)
+            })
+            .collect()
+    }
+
+    fn kind(&self, t: (i32, i32)) -> Kind {
+        match (self.glo30.contains(&t), self.glo90.contains(&t)) {
+            (true, _) => Kind::Land,
+            (false, false) => Kind::Sea,
+            (false, true) => Kind::Withheld,
+        }
+    }
+}
+
+/// Writes a set of tiles, one name a line, sorted.
+fn write_set(path: &Path, set: &HashSet<(i32, i32)>) -> Result<(), String> {
+    let mut list: Vec<String> = set.iter().map(|&(a, b)| glo30::name(a, b)).collect();
+    list.sort();
+    std::fs::write(path, list.join("\n") + "\n").map_err(|e| format!("terrain store: {e}"))
+}
+
 fn slash(url: &str) -> String {
     if url.ends_with('/') { url.to_string() } else { format!("{url}/") }
 }
@@ -528,6 +677,12 @@ mod tests {
 
     /// A stub of the bucket holding these land tiles, each five layers of 4 × 3 posts; 404 for anything else.
     async fn bucket_of(land: &[(i32, i32)]) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        bucket_with(land, land, &[]).await
+    }
+
+    /// The same, its GLO-30 list naming `listed` (a listed tile with no files 404s), and GLO-90's list (served at
+    /// `<url>glo90/tileList.txt`) naming `listed` and `withheld`. Point a store at it with `stub_store`.
+    async fn bucket_with(land: &[(i32, i32)], listed: &[(i32, i32)], withheld: &[(i32, i32)]) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         use crate::weather::glo30::test_files::{bytes_at, floats_at};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let heights: Vec<f32> = (0..12).map(|k| 1000.0 + k as f32 * 0.123_456_7).collect();
@@ -543,6 +698,11 @@ mod tests {
                 files.insert(format!("/{}", p.path(&glo30::name(lat, lon))), body);
             }
         }
+        let line = |res: &str, &(lat, lon): &(i32, i32)| format!("Copernicus_DSM_COG_{res}_{}_DEM\r\n", glo30::name(lat, lon));
+        let glo30_list: String = listed.iter().map(|t| line("10", t)).collect();
+        let glo90_list: String = listed.iter().chain(withheld).map(|t| line("30", t)).collect();
+        files.insert("/tileList.txt".into(), glo30_list.into_bytes());
+        files.insert("/glo90/tileList.txt".into(), glo90_list.into_bytes());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -565,22 +725,30 @@ mod tests {
         (url, asked)
     }
 
+    /// A store on `dir` fetching from the stub at `url`, GLO-90's list included.
+    fn stub_store(dir: &Path, url: &str) -> Store {
+        let store = Store::open(dir, url, 50.0).unwrap();
+        store.set_land_list(&format!("{url}glo90/tileList.txt"));
+        store
+    }
+
     #[tokio::test]
     async fn a_tile_is_fetched_whole_kept_and_the_sea_remembered() {
         let dir = std::env::temp_dir().join(format!("c2-terrain-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (url, asked) = bucket().await;
-        let store = Store::open(&dir, &url, 50.0).unwrap();
+        let store = stub_store(&dir, &url);
         let tile = store.get((31, -8)).await.unwrap().expect("land");
         let dem = tile.layer(Part::Dem);
         assert_eq!((dem.width, dem.height, dem.north, dem.west), (4, 3, 32.0, -8.0));
         assert_eq!(dem.at(2, 3).to_bits(), (1000.0f32 + 11.0 * 0.123_456_7).to_bits(), "as served, bit for bit");
-        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 5, "five layers");
-        assert!(store.get((30, -20)).await.unwrap().is_none(), "no file: sea");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 7, "two tile lists, five layers");
+        assert!(store.get((30, -20)).await.unwrap().is_none(), "in neither list: sea");
         assert!(std::fs::read_to_string(dir.join("glo30/sea.txt")).unwrap().contains("N30_00_W020_00"));
-        // A fresh store on the same folder asks for nothing: both are held. A .part left by a kill is cleared.
+        // A fresh store on the same folder asks for nothing: both are held, and so are the lists. A .part left by a
+        // kill is cleared.
         std::fs::write(dir.join("glo30/N31_00_W008_00/HEM.part"), b"cut").unwrap();
-        let again = Store::open(&dir, &url, 50.0).unwrap();
+        let again = stub_store(&dir, &url);
         assert!(!dir.join("glo30/N31_00_W008_00/HEM.part").exists());
         let before = asked.load(std::sync::atomic::Ordering::SeqCst);
         assert!(again.get((31, -8)).await.unwrap().is_some() && again.get((30, -20)).await.unwrap().is_none());
@@ -599,7 +767,7 @@ mod tests {
         // Four tiles: three land, one sea (no file on the bucket).
         let (url, asked) = bucket_of(&[(31, -8), (31, -7), (30, -8)]).await;
         let region = Region { name: "Box".into(), south: 30.0, north: 32.0, west: -8.0, east: -6.0 };
-        let store = Store::open(&dir, &url, 50.0).unwrap();
+        let store = stub_store(&dir, &url);
         store.set_held(vec![region.clone()]);
         // Nearest the asset first: an asset over N30 W007 (the sea tile) asks for it, then its neighbours.
         let near = [(30.5, -6.5)];
@@ -614,7 +782,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(format!("glo30/{}", glo30::name(left.0, left.1)))).unwrap();
         std::fs::write(dir.join(format!("glo30/{}/DEM.part", glo30::name(left.0, left.1))), b"cut").unwrap();
         let before = asked.load(std::sync::atomic::Ordering::SeqCst);
-        let again = Store::open(&dir, &url, 50.0).unwrap();
+        let again = stub_store(&dir, &url);
         again.set_held(vec![region]);
         assert!(!dir.join(format!("glo30/{}/DEM.part", glo30::name(left.0, left.1))).exists(), "the cut file is gone");
         let mut fetched = Vec::new();
@@ -629,6 +797,61 @@ mod tests {
         assert_eq!((regions[0].1, regions[0].2, other), (4, 4, 0), "all four held, the sea among them");
         assert!(regions[0].3 > 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_is_never_sea() {
+        let dir = std::env::temp_dir().join(format!("c2-terrain-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // N40 E044 (Yerevan) is in GLO-90's list only, as on AWS; N31 W007 is in GLO-30's list but its files 404.
+        let (url, _) = bucket_with(&[(31, -8)], &[(31, -8), (31, -7)], &[(40, 44)]).await;
+        let store = stub_store(&dir, &url);
+        // Withheld: no data, an error to read, and never written as sea.
+        store.download((40, 44)).await.unwrap();
+        assert!(store.is_withheld((40, 44)) && !store.is_sea((40, 44)) && store.has((40, 44)));
+        let err = store.get((40, 44)).await.unwrap_err();
+        assert!(err.contains("withheld"), "{err}");
+        assert!(std::fs::read_to_string(dir.join("glo30/withheld.txt")).unwrap().contains("N40_00_E044_00"));
+        assert!(store.inputs(&[(40, 44)])[0].contains("withheld"));
+        // Listed land whose file 404s: an error, tried again later; nothing kept as sea.
+        let err = store.download((31, -7)).await.unwrap_err();
+        assert!(err.contains("404"), "{err}");
+        assert!(!store.is_sea((31, -7)) && !store.has((31, -7)));
+        assert!(!std::fs::read_to_string(dir.join("glo30/sea.txt")).unwrap_or_default().contains("N31_00_W007_00"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn without_the_lists_nothing_is_classed_and_a_wrong_sea_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("c2-terrain-nolists-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // No lists to be had (a closed port): an unknown tile is an error, not sea.
+        let store = Store::open(&dir, "http://127.0.0.1:9/", 50.0).unwrap();
+        store.set_land_list("http://127.0.0.1:9/glo90/tileList.txt");
+        let err = store.download((40, 44)).await.unwrap_err();
+        assert!(err.contains("tile lists"), "{err}");
+        assert!(!store.is_sea((40, 44)) && !store.has((40, 44)));
+        // A sea.txt written from 404s alone, as before: land in it is dropped once the lists are held, real sea kept.
+        std::fs::write(dir.join("glo30/sea.txt"), "N40_00_E044_00\nN31_00_W007_00\nN30_00_W020_00\n").unwrap();
+        let (url, _) = bucket_with(&[(31, -8)], &[(31, -8), (31, -7)], &[(40, 44)]).await;
+        let store = stub_store(&dir, &url);
+        assert!(store.is_sea((40, 44)), "before the lists, what was kept stands");
+        store.download((31, -8)).await.unwrap();
+        assert!(!store.is_sea((40, 44)) && !store.is_sea((31, -7)), "land wrongly kept as sea is dropped");
+        assert!(store.is_sea((30, -20)), "real sea stays");
+        let kept = std::fs::read_to_string(dir.join("glo30/sea.txt")).unwrap();
+        assert_eq!(kept.trim(), "N30_00_W020_00");
+        // A store opened on lists already on disk checks at once, with no internet.
+        std::fs::write(dir.join("glo30/sea.txt"), "N40_00_E044_00\n").unwrap();
+        let offline = Store::open(&dir, "http://127.0.0.1:9/", 50.0).unwrap();
+        assert!(!offline.is_sea((40, 44)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_lists_read_as_published() {
+        let l = Lists::parse("Copernicus_DSM_COG_10_N00_00_E006_00_DEM\r\nCopernicus_DSM_COG_30_S12_00_W077_00_DEM\nnot a tile\n");
+        assert_eq!(l, HashSet::from([(0, 6), (-12, -77)]));
     }
 
     #[test]

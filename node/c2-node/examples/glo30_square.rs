@@ -30,6 +30,13 @@ async fn main() -> Result<(), String> {
             let (la, lo) = ((lat0 * 3600.0).round() as i64 + i as i64, (lon0 * 3600.0).round() + j as f64 * sq.dlon * 3600.0);
             let tlat = ((la + 3599).div_euclid(3600) - 1) as i32;
             let tlon = (lo / 3600.0).floor() as i32;
+            // A tile GLO-30 withholds: every post must be missing, never sea.
+            if st.is_withheld((tlat, tlon)) {
+                let got = back.field("elev").unwrap().values[i * sq.nlon + j];
+                if got.is_nan() { nan += 1 } else { wrong += 1 }
+                checked += 1;
+                continue;
+            }
             let Some(tile) = st.get((tlat, tlon)).await? else { continue };
             let (row, col) = ((i64::from(tlat + 1) * 3600 - la) as usize, (lo - f64::from(tlon) * 3600.0).round() as usize);
             let k = i * sq.nlon + j;
