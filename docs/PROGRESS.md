@@ -101,7 +101,7 @@ it, delete `node/pki` and the nodes' databases.
 | 16 | Fleet coordination: who goes (priced by each asset's own planner), many jobs across a team, our own aircraft kept apart in 4D and in flight, work handed on | [FLEET_PLAN.md](./plans/FLEET_PLAN.md) | 📝 Planned (0/6) |
 | 17 | Terrain: Copernicus GLO-30 for the planner and the map, held by a store node (Morocco in full) | [TERRAIN_PLAN.md](./plans/TERRAIN_PLAN.md) | ✅ Done (5/5) |
 | 18 | Data held in the mesh: critical data with the internet cut from every node; same language, a build per role (drone, operator, store, compute); holdings announced, nearest holder, two copies, readiness, compute offload | [MESH_DATA_PLAN.md](./plans/MESH_DATA_PLAN.md) | 📝 Outlined |
-| 19 | Critical data: signed editions verified where held, obstacles and wires in the planner's ground, coverage (surveyed or not), overlays never editing the base, next editions loaded ahead, readiness, data carried on a file | [CRITICAL_DATA_PLAN.md](./plans/CRITICAL_DATA_PLAN.md) | 📝 Planned (0/7) |
+| 19 | Critical data: sources in tiers (static, cycled, updated, event, perishable), signed editions verified where held, next editions loaded ahead, perishable data aged, readiness per tier, data carried on a file | [CRITICAL_DATA_PLAN.md](./plans/CRITICAL_DATA_PLAN.md) | 📝 Planned (0/5) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
