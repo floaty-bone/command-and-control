@@ -1,6 +1,6 @@
 # Weather and terrain on board: for a planner
 
-What a node holds to decide with ([WEATHER_PLAN.md](../plans/WEATHER_PLAN.md) step 3), and how a planner on the
+What a node holds to decide with ([WEATHER_PLAN.md](../items/14-weather/WEATHER_PLAN.md) step 3), and how a planner on the
 companion computer, the agent or an operator reads it. Everything here is answered from what the node holds, so it
 keeps working cut off; each answer says the run it came from.
 

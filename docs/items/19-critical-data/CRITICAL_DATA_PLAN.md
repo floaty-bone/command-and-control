@@ -1,0 +1,228 @@
+# Critical data: tiers, editions, trust
+
+*Planned 2026-11-14. Roadmap item 19, before items 18 and 16 (the user, 2026-11-14).* The problem, as the user put
+it: terrain is critical for path planning and navigation, as obstacles will be and more data after them; unlike
+weather it changes rarely; how should data sources be organised for the most robust system? This item answers that
+question only: **the tiers data comes in, from static to perishable, and how each tier is fetched, versioned, held,
+checked and aged.** Which datasets come next (obstacles first), and what the planner does with them, are later items.
+
+## The idea
+
+Every source belongs to a **tier** by how its data changes, and the tier decides how it is handled. The slow tiers are
+handled as an aircraft's navigation database is: a known **edition**, signed by whoever made it, checked wherever it
+is held, loaded before it is needed, valid for a window, the next one loaded before it takes effect. The fast tiers are
+kept and **aged**: the last copy stays useful, less and less, and says how old it is. Nothing a tier holds is edited:
+the published data is kept as published, uncertainty beside it.
+
+## The tiers
+
+| Tier | Changes | Examples, today and later | Fetched | Versioned | With the internet cut |
+| ---- | ------- | ------------------------- | ------- | --------- | --------------------- |
+| **Static** | Years | Terrain (GLO-30), geoid, coastline, later land cover | Once per region, by a store | Edition (the publisher's release) | Already in the mesh; nothing lost |
+| **Cycled** | On a published schedule | Later: airspace, UAS zones, published obstacles (28-day AIRAC) | Ahead of each cycle | Edition with an effective window; next held beside current | Current edition until it expires, then out of date |
+| **Updated** | Irregularly, days to weeks | Later: OSM obstacles, power lines | On a period (`every`) | Edition per snapshot | Last edition, its age shown, out of date after `stale_after` |
+| **Event** | Minutes, each item with its own window | SIGMET, G-AIRMET, later NOTAMs | Every few minutes | Per item: valid from / to | Items in effect kept to their end, nothing new |
+| **Perishable** | Minutes to hours | Forecast grids, METAR, TAF, PIREP, radar, lightning, storm cells | Every few minutes | Per run / observation time | The last kept and aged; old after `max_age` |
+
+The mesh's own data (tracks, orders, routes) never needed the internet and is not a source.
+
+Every source file in `node/sources/` names its tier; today's 21 files are assigned in step 1. The tier sets defaults
+(how long before out of date, whether it carries an edition, whether it is held on board) that a file may tighten.
+
+## What exists
+
+- Source files (`node/sources/*.toml`) with `shape` (live, reference, grid), `every`, `onboard`. No notion of tier, of
+  an edition, or of when data stops being good.
+- The terrain store (item 17): GLO-30 kept as published, squares as objects named by their SHA-256, listed on the
+  terrain source's entity.
+- Objects check themselves by hash, but only against an id from an entity already trusted; entities are trusted by the
+  sender's seal on the wire (`Sealed`), which is dropped once taken, and any node of the group may publish a source.
+- `onboard.rs` pins each source's objects for the assets' reach; `HeldData` says what a node holds.
+- Weather runs carry their run time; a route records `forecast_run`.
+
+## Steps
+
+| Step | What ships | Status |
+| ---- | ---------- | ------ |
+| 1 | Tiers: every source names its tier; each tier's rules in one place; the Sources inspector by tier | ⬜ |
+| 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ⬜ |
+| 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ⬜ |
+| 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ⬜ |
+| 5 | Readiness and carried data: each node's data per tier at a glance; an edition exported to a file and loaded with no network; a no-internet switch | ⬜ |
+
+---
+
+## Step 1 — Tiers
+
+**Source files.** A new required key, `tier = "static" | "cycled" | "updated" | "event" | "perishable"`; a file
+without one is refused with the reason, as unknown keys are. Optional per file: `stale_after` (updated, cycled),
+`max_age` (perishable). Today's files:
+
+| Tier | Files | Defaults |
+| ---- | ----- | -------- |
+| Static | terrain | edition; never out of date |
+| Updated | ourairports (map only: none of our assets uses an airport) | edition; `stale_after` 30 d (fetched every 7 d) |
+| Event | sigmet, us-sigmet, g-airmet | items kept until their valid-to |
+| Perishable | wx-gfs, wx-ecmwf, wx-hrrr, wx-rtma, wx-dafs, wx-wafs | `max_age` = two runs past due (GFS 12 h, HRRR 3 h) |
+| Perishable | metar, taf, pirep | `max_age` 2 h, TAF to its end |
+| Perishable | radar-*, tops-mrms, lightning-*, storm-cells | `max_age` 30 min |
+
+No cycled source exists yet; the tier is built so the first one (airspace) is only a file.
+
+**One place for the rules.** `node/c2-node/src/sources/tier.rs`: the tier enum, its defaults, and one function per
+question every other module asks (`versioned()`, `is_current(fetched, now)`, `age_state()`), so onboard, the store,
+the route check and the browser read one answer.
+
+**Proto.** `Source.tier` (enum `SourceTier`), `Source.stale_after_s`, `Source.max_age_s`.
+
+**What the operator sees.** The Sources inspector lists sources under five group labels, Static · Cycled · Updated ·
+Event · Perishable (semibold, as "Active" / "Recent" in the Tasks table), one line each as today: name, state, age in
+the secondary grey. An age past its tier's limit reads in the warning colour. Nothing else on screen changes.
+
+**Verify.** Unit tests for every tier's defaults and limits; every file in `node/sources` loads; a file without a tier
+refused; browser: the five groups.
+
+## Step 2 — Editions
+
+For the static, cycled and updated tiers. Event and perishable data keep their per-item and per-run times.
+
+```proto
+// One edition of a versioned source (CRITICAL_DATA_PLAN.md step 2).
+message Edition {
+  string source_id = 1;
+  string version = 2;          // the publisher's: "GLO-30 2023_1 · EGM96 v1"
+  uint32 revision = 3;         // the same version grown (squares added for a new reach); higher replaces lower
+  google.protobuf.Timestamp made_time = 4;
+  google.protobuf.Timestamp effective_from = 5;   // unset: as soon as held
+  google.protobuf.Timestamp effective_until = 6;  // unset: until replaced
+  string vertical = 7;         // what heights are measured from: "EGM96 m", "" when none
+  string licence = 8;
+  repeated string inputs = 9;  // the publisher's files it was made from, with their checksum where published
+  repeated Sheet sheets = 10;  // the 5° blocks it covers; one sheet for a small source
+  string made_by = 11;         // the node that made and signed it
+}
+// A 5° block's list of objects, itself an object (EDITION_SHEET), so a node fetches the sheets of its reach and not
+// the world's list (a world terrain edition lists 420,000 squares).
+message Sheet { double lat0 = 1; double lon0 = 2; string object_id = 3; uint32 parts = 4; }
+message SheetList { repeated SheetPart parts = 1; }
+message SheetPart {
+  double lat0 = 1; double lon0 = 2; double size_deg = 3;
+  string object_id = 4;        // empty where the part is known empty (an all-sea terrain tile)
+}
+// As its maker signed it: the encoded Edition, an Ed25519 signature over exactly those bytes, and the maker's
+// certificate, so any node can check it from any holder at any time (as SignedCertificate is checked).
+message SignedEdition { bytes edition = 1; bytes signature = 2; SignedCertificate certificate = 3; }
+```
+
+**The chain.** The signature covers the edition, which names each sheet by its hash, which names each part by its
+hash: one signature vouches for every byte wherever it came from. `Source` gains `repeated SignedEdition editions`
+(current, and from step 4 the next). Known empty (`object_id` empty) and not held (no part listed) are different
+things, and the edition says which.
+
+**Who may sign.** A certificate gains `repeated string rights`; `c2-node pki --node gw-1:operator:data` issues the
+`data` right. A node accepts an edition only from a certificate of its group with `data`, unexpired, not revoked: a
+compromised drone can't forge terrain. The demo's gw-1, which runs the store and the source fetchers, gets it;
+`ensure-node.mjs` re-issues its certificate if it lacks the right.
+
+**Terrain first.** The store signs a new revision whenever it adds squares. `version` is GLO-30's release (the AWS
+folder, 2023_1) and our conversion's own (`EGM96 v1`: if how squares are made ever changes, the version changes).
+`inputs` lists each raw tile with its S3 ETag (the MD5 of a file uploaded in one part; GLO-30 publishes no other
+checksum), which the store checks its raw files against. `TerrainSet.tiles` is kept, filled from the edition, until
+every reader reads sheets.
+
+**Terrain only, for now.** None of our assets uses an airport (the user, 2026-11-14), so airfields are not decision
+data and don't serve as the second example; the envelope is proven on a second shape by the next dataset that is
+(obstacles, its own item). Other updated sources keep their snapshots until then.
+
+**Routes.** `Route.data_used`: each source's version the planner read (terrain's edition, the forecast run, which
+`forecast_run` already holds). Shown as the order's Route section's last line, `Data  GLO-30 2023_1 ·
+GFS 06Z`. A record for audit and the agent, not a trigger: the route check already re-checks against current data.
+
+**What the operator sees.** The Sources inspector's line for a versioned source gains its edition, `GLO-30 2023_1 ·
+signed gw-1`; the Route section its Data line.
+
+**Edge cases.** A lower revision is ignored. Two signers of one source: the later `made_time` wins, the other said in
+the Sources inspector. A store without the right publishes nothing and says why on its node entity.
+
+**Verify.** Unit tests for signing, the chain, revisions, the right; `check:terrain` passes; `sim:editions`
+(mesh 7330-7331): a forged edition (no right, revoked, bytes changed after signing) refused with an alert, a real one
+taken; browser: the edition line, the Data line.
+
+## Step 3 — Verified where held
+
+**On arrival:** an edition's signature, certificate and right; a sheet's and a part's hash against the id that names
+it. A part named by no held edition is not used.
+
+**Held:** every node re-hashes its pinned objects of versioned sources, at low priority (`C2_SCRUB_MBPS`, default 4:
+a drone's 5 GB of terrain in about 20 minutes), all of them once a day, and each one before its first use after the
+node starts. The store also checks its raw files against `inputs`. This catches what the wire can't: a drone's flash
+going bad, a disk error, a database edited by hand.
+
+**A failure** is dropped and fetched again from any holder (the hash says which copy is right). Until then its part is
+not held, which every reader already handles (*Terrain not held*), never the bad bytes. Said on the node's problem
+line, `ops-1  Terrain square N31.25 W7.50 failed its check · fetched again`, cleared when the copy is good.
+
+**Data.** `HeldSource.verified_time` (the last full pass), `HeldSource.failed` (since start).
+
+**Verify.** `sim:verify` (mesh 7332-7333): a square's bytes changed in a node's database are found within a pass,
+said, fetched again; the planner never read them.
+
+## Step 4 — Over time
+
+One rule per tier, all in `tier.rs`:
+
+- **Static and updated:** a new edition replaces the current one when the node holds it whole for its reach; until
+  then the old one is used and the Sources inspector says `GLO-30 2024_1 · loading 40%`. An updated source
+  past `stale_after` with nothing newer is out of date.
+- **Cycled:** the next edition is fetched and pinned beside the current one as soon as it is published, switched to at
+  `effective_from` if whole, and the current one is out of date past its `effective_until`. Tested with terrain
+  given a future `effective_from` by a test-only setting, since no cycled source exists yet.
+- **Event:** each item kept until its valid-to, even with no fetch since; dropped after it. An item with no valid-to
+  gets the source's `max_age`.
+- **Perishable:** the last run or observation kept and used, its age carried everywhere it is shown; past `max_age`
+  it is *old*: still shown, with its age, and said once on the node. (What the planner does with old weather, wider
+  margins, is item 18 step 6.)
+
+**Out of date** is a problem on the node that holds it, said once: `asset-1  GFS 14 h old`. Old editions are
+let go once no live order's route names them (`data_used`), then age out as other objects.
+
+**Verify.** `sim:editions` gains a test clock: next edition held but unused before its time, switched at it; a node
+short of part of it keeps the old and says so; events dropped at their end with the internet cut; perishable data
+past its age said.
+
+## Step 5 — Readiness and carried data
+
+**At a glance.** The asset inspector's Held data section: one line per tier that holds anything for its reach,
+`Static     Terrain GLO-30 2023_1 ✓ 100%`, `Perishable GFS 06Z 3 h`. A reach not fully
+held by verified, current data is a problem on that asset, `BRAVO-2  Terrain 82% of reach held`. This is the start of
+item 18's readiness, which adds loading ahead for a planned operation.
+
+**Carried on a file.** `c2-node data export --db <node db> --area <s,w,n,e> --out <file>.c2data`: the signed
+editions, sheets and parts over the area in one archive of objects named by their ids. `c2-node data import <file>
+--db <node db>`: every signature and hash checked as if from the network, then held and pinned. For a drone loaded on
+the ground with no network, or a mesh cut off before its store was reachable.
+
+**No-internet switch.** `--no-internet`: the node refuses every outside fetch, so the cut is tested at will (item 18
+reuses it).
+
+**Verify.** `sim:offline` (mesh 7334-7335): a node with `--no-internet` and no peers imports an export of the Atlas
+and plans the same route there as a networked node (same hash); a file with one byte changed is refused whole.
+Browser: the Held data lines.
+
+---
+
+## Decided
+
+- Item 19 comes before items 18 and 16 (the user, 2026-11-14).
+- Only nodes whose certificate carries the `data` right may publish editions (recommended in the chat; the safe
+  default, a configuration line to change).
+
+## Later
+
+Obstacles and the other datasets are their own items, each an adapter on these tiers; what the planner does with
+them is decided with them. Also later: an offline publisher key kept off the mesh.
+
+## Related
+
+[TERRAIN_PLAN.md](../17-terrain/TERRAIN_PLAN.md), [MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md) (item 18: moving this data round the
+mesh), [DATA_SOURCES_PLAN.md](../13-data-sources/DATA_SOURCES_PLAN.md) (the source files).

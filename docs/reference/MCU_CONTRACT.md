@@ -3,7 +3,7 @@
 The contract between a node and the microcontroller under it ([ARCHITECTURE.md §2.1](../ARCHITECTURE.md#21-the-mcu)):
 what crosses the wire, byte for byte. The firmware side is `firmware/core/wire.{hpp,cpp}`, the node side
 `node/c2-node/src/mcu/wire.rs`. Both are tested against the golden frames in `firmware/contract/vectors.txt`, so a
-change here changes all three or a test fails. Built in [HARDWARE_PLAN.md](../plans/HARDWARE_PLAN.md).
+change here changes all three or a test fails. Built in [HARDWARE_PLAN.md](../items/node-core/HARDWARE_PLAN.md).
 
 ## Framing
 

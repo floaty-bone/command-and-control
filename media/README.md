@@ -3,7 +3,7 @@
 Live video from camera assets goes through [MediaMTX](https://github.com/bluenviron/mediamtx), a media server, which
 takes each camera's stream and serves it to browsers over WebRTC. `npm run dev` in `frontend/` downloads it into
 `media/bin` the first time and starts it with [`mediamtx.yml`](./mediamtx.yml). The plan behind it is
-[MEDIA_PLAN.md](../docs/plans/MEDIA_PLAN.md).
+[MEDIA_PLAN.md](../docs/items/06-media/MEDIA_PLAN.md).
 
 | Port | What |
 | ---- | ---- |

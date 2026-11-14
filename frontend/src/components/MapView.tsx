@@ -1360,7 +1360,7 @@ export default function MapView({
 
     // --- Zones ---------------------------------------------------------------
     // Zones are context, not subject, so they're drawn in quiet white and told apart by line style
-    // alone (see docs/plans/ZONES_PLAN.md): every strong colour on this map already means a disposition.
+    // alone (see docs/items/02-zones/ZONES_PLAN.md): every strong colour on this map already means a disposition.
     //
     // The outline is an ordinary polyline sampled every ~40 m and lifted just off the terrain, with
     // depth testing off like the task legs, so it reads through ridges rather than

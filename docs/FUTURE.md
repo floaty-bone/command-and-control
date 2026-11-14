@@ -10,7 +10,7 @@ with its own plan, and its entry here is deleted. Newest at the bottom. Problems
 
 Today's terrain is Copernicus GLO-30 (rank 5 in the survey, roadmap item 17, done 2026-11-13). This entry is the
 paid data after it, from
-[TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md):
+[TERRAIN_DATA_SURVEY.md](./items/17-terrain/TERRAIN_DATA_SURVEY.md):
 
 - **Lido Surface Data NEXTView** (Lufthansa Systems + Intermap) if we need certified data: 6 m surface model,
   aviation-certified, with obstacles.
@@ -32,7 +32,7 @@ matches ours (geoid or ellipsoid).
 
 ## Terrain stored in the mesh
 
-*Added 2026-11-13.* Now roadmap item 18: [MESH_DATA_PLAN.md](./plans/MESH_DATA_PLAN.md) answers most of the
+*Added 2026-11-13.* Now roadmap item 18: [MESH_DATA_PLAN.md](./items/18-mesh-data/MESH_DATA_PLAN.md) answers most of the
 questions below (regions held per node by configuration, nearest holder by link, readiness before an operation, two
 copies); the licence question stays open. Its first small form is in (TERRAIN_PLAN.md, item 17): one store node
 holds GLO-30 for a region and makes the squares and the map's terrain for every other node, so the planner and the

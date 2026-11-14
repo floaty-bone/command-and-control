@@ -3,7 +3,7 @@
 `egm96-15.pgm` is the EGM96 geoid on a 15′ grid: the height of mean sea level above the WGS-84 ellipsoid, N, so that
 height above sea level = HAE − N. It is the model GPS receivers report sea level by, and the datum of the SRTM
 terrain. The node embeds it (`c2_route::geoid`); the browser and the simulator read the same file
-(`frontend/src/data/geoid.ts`), so the two can never disagree. See [GEODESY_PLAN.md](../docs/plans/GEODESY_PLAN.md).
+(`frontend/src/data/geoid.ts`), so the two can never disagree. See [GEODESY_PLAN.md](../docs/items/15-route-planning/GEODESY_PLAN.md).
 
 - **Source:** GeographicLib's geoid distribution, `geoids-distrib/egm96-15.tar.bz2`
   (https://sourceforge.net/projects/geographiclib/files/geoids-distrib/), fetched 2026-11-09, unchanged.
@@ -18,7 +18,7 @@ terrain. The node embeds it (`c2_route::geoid`); the browser and the simulator r
 
 `egm2008-1.pgm` is EGM2008 on a 1′ grid, the geoid GLO-30's heights are measured from. Only a terrain store node
 reads it (`--egm2008 geodesy/egm2008-1.pgm`, `c2_route::geoid2008`), to turn GLO-30 into heights above EGM96: see
-[TERRAIN_PLAN.md](../docs/plans/TERRAIN_PLAN.md). At 467 MB it is kept out of git (`.gitignore`); fetch it with
+[TERRAIN_PLAN.md](../docs/items/17-terrain/TERRAIN_PLAN.md). At 467 MB it is kept out of git (`.gitignore`); fetch it with
 
 ```sh
 curl -L -o egm2008-1.tar.bz2 https://sourceforge.net/projects/geographiclib/files/geoids-distrib/egm2008-1.tar.bz2/download

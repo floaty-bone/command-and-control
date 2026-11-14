@@ -1,4 +1,4 @@
-# MediaMTX for the demo (docs/plans/MEDIA_PLAN.md): it takes each camera's stream and serves it to browsers over
+# MediaMTX for the demo (docs/items/06-media/MEDIA_PLAN.md): it takes each camera's stream and serves it to browsers over
 # WebRTC, at http://<host>:8889/<CALLSIGN>/whep. `npm run dev` starts it (frontend/scripts/ensure-media.mjs).
 #
 # Every camera asset's stream is named by its callsign. With no real camera, the placeholder at the bottom answers:

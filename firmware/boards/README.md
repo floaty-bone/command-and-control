@@ -4,7 +4,7 @@ The same firmware as `mcu-sitl` (`core/`, the controllers and one vehicle; see [
 board: the 50 Hz loop on the chip's tick, the link
 to the node on its UART, an independent watchdog. Until there is an airframe it runs in **bench mode**: the simulated
 vehicle runs on the chip too, so the node, the map and the contingency drill work exactly as with `mcu-sitl`.
-See [HARDWARE_PLAN.md](../../docs/plans/HARDWARE_PLAN.md) step 7.
+See [HARDWARE_PLAN.md](../../docs/items/node-core/HARDWARE_PLAN.md) step 7.
 
 ## Tools
 

@@ -414,25 +414,25 @@ Today, `frontend/src/data` *is* the node: the `World` tick simulates assets, con
 browser. We grow out of it without a rewrite:
 
 1. **Schemas.** Write the Protobuf for the entities, components and tasks we already have. Generate TypeScript types and
-   check that they match `data/*.ts`. ✅ Done: `proto/`, see [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md).
+   check that they match `data/*.ts`. ✅ Done: `proto/`, see [SCHEMA_PLAN.md](./items/node-core/SCHEMA_PLAN.md).
 2. **Node core, single node.** A Rust process with the entity store, task manager and the stream API. The simulator moves
    behind it as a workload that publishes assets and tracks. The UI switches from the in-browser tick to the WebSocket
-   stream and looks the same. ✅ Done: `node/` and `frontend/sim`, see [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md).
+   stream and looks the same. ✅ Done: `node/` and `frontend/sim`, see [NODE_CORE_PLAN.md](./items/node-core/NODE_CORE_PLAN.md).
 3. **Two nodes.** An operator node and a simulated asset node over Zenoh on localhost. Ownership, HLCs, overrides and
    the task handshake now cross a real link. Add link impairment (loss, latency, bandwidth caps) to test budgets.
-   ✅ Done: `node/c2-node/src/mesh.rs`, see [TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md).
+   ✅ Done: `node/c2-node/src/mesh.rs`, see [TWO_NODES_PLAN.md](./items/node-core/TWO_NODES_PLAN.md).
 4. **Data classes and replication.** Anti-entropy for durable data, CRDT zones, the bandwidth scheduler.
-   ✅ Done: see [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md).
+   ✅ Done: see [REPLICATION_PLAN.md](./items/node-core/REPLICATION_PLAN.md).
 5. **Security.** Node certificates, mTLS, ACLs, signed commands, revocation.
-   ✅ Done: `node/c2-node/src/pki.rs`, see [SECURITY_PLAN.md](./plans/SECURITY_PLAN.md).
+   ✅ Done: `node/c2-node/src/pki.rs`, see [SECURITY_PLAN.md](./items/node-core/SECURITY_PLAN.md).
 6. **Gateway and bridges.** History in Parquet/DuckDB, the CoT bridge, the Lattice adapter.
-   ✅ Done: `node/c2-node/src/{history,cot}.rs` and `src/lattice/`, see [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
+   ✅ Done: `node/c2-node/src/{history,cot}.rs` and `src/lattice/`, see [GATEWAY_PLAN.md](./items/node-core/GATEWAY_PLAN.md).
 7. **Hardware.** The setpoint and heartbeat contract with a real MCU running our MPC, with contingency tested by killing the
    companion computer mid-mission. Done on the PC, and compiled for the STM32H743VIT with its suites passing under
-   QEMU; the run on the chip waits for the board. See [HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md) and
-   [FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md).
+   QEMU; the run on the chip waits for the board. See [HARDWARE_PLAN.md](./items/node-core/HARDWARE_PLAN.md) and
+   [FIRMWARE_VEHICLES_PLAN.md](./items/firmware/FIRMWARE_VEHICLES_PLAN.md).
 
-Each of these becomes its own plan in `docs/plans/` when it starts.
+Each of these becomes its own plan in its item's folder under `docs/items/` when it starts.
 
 ---
 
@@ -480,8 +480,8 @@ conflict, so the set of samples is grow-only and converges by union, in any orde
 
 ## 17. Agents: every node thinks
 
-> **Status: the direction, agreed 2026-11-01.** Item 9 ([AGENT_PLAN.md](./plans/AGENT_PLAN.md)) built the first
-> piece, beside the operator's node; item 10 ([NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md)) put it on any node, as
+> **Status: the direction, agreed 2026-11-01.** Item 9 ([AGENT_PLAN.md](./items/09-agent/AGENT_PLAN.md)) built the first
+> piece, beside the operator's node; item 10 ([NODE_AGENT_PLAN.md](./items/10-node-agent/NODE_AGENT_PLAN.md)) put it on any node, as
 > built below.
 
 Links drop, so a node that can only act when someone talks to it is useless at exactly the moment it matters. Each
@@ -502,7 +502,7 @@ Qualification scenarios score a model, and the score sets what it may do: look, 
 the operator) or act (orders within approved limits on its own). The card is for that model with that prompt and
 those tools, by their fingerprint; a model without a valid card only looks. The agent says its authority to its
 node, which refuses a looking agent's changes and holds a proposing one to asking each time
-([AGENT_PLAN step 6](./plans/AGENT_PLAN.md#step-6--qualifying-models)).
+([AGENT_PLAN step 6](./items/09-agent/AGENT_PLAN.md#step-6--qualifying-models)).
 
 **Never in the control loop.** A model is too slow, too variable and too hard to certify to fly a vehicle. The
 agent works at the mission layer: it chooses tasks, where to go and what to look at, and reads the scene. Its output
@@ -523,7 +523,7 @@ what the nodes run by themselves (rules, team orders, orders for later) to watch
 has a lead its operator delegates to ("split this order between your team"), and when the lead is lost another
 member takes over. Teams and team orders (item 8) are the base for it.
 
-**As built (item 10, [NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md)).** An agent is optional on any node, never
+**As built (item 10, [NODE_AGENT_PLAN.md](./items/10-node-agent/NODE_AGENT_PLAN.md)).** An agent is optional on any node, never
 integral: `c2-node --agent <model>`, and a card for that model in that role. Every node's agent is seen on the mesh
 in its presence. An operator gives an asset's agent a *job*: an order of its own (`Job`: what for, the assets, zone,
 time and count it stays within, *On its own* or *Ask each*), delivered to the asset's node like any order, whose

@@ -9,7 +9,7 @@ as of commit cfbb87c (2026-11-14); ask Claude to refresh it when the code moves 
 The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
 [ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
 
-**Now:** Roadmap item 15, route planning, is done (2026-11-11): all 17 steps of [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md), through the agent choosing compromises (Qwen3.5 4B: Look in both roles) and the flight controller's monitors. Still off for path-planning development: `weather_constraints` and `fuel_limits` (and the simulator's `FUEL_LIMITS`), to be switched back on. **Item 16, fleet coordination, planned (2026-11-11):** [FLEET_PLAN.md](./plans/FLEET_PLAN.md), six steps designed, the user's choices taken; survey in [FLEET_SURVEY.md](./reference/FLEET_SURVEY.md). Next: step 1 (bids; weather and fuel limits back on). **MINCO refinement added to the planner (2026-11-12):** [MINCO_PLAN.md](./plans/MINCO_PLAN.md). **Item 17, terrain (GLO-30), done (2026-11-13):** the planner and the map read Copernicus GLO-30 from a store node, every zoom of the map from the page's node, so with the internet cut the held region (Morocco) plans and draws as before; `npm run check:terrain` checks they read one terrain. Committed with the uncommitted item 16 and long-route work its files were mixed with.
+**Now:** Roadmap item 15, route planning, is done (2026-11-11): all 17 steps of [ROUTE_PLANNING_PLAN.md](./items/15-route-planning/ROUTE_PLANNING_PLAN.md), through the agent choosing compromises (Qwen3.5 4B: Look in both roles) and the flight controller's monitors. Still off for path-planning development: `weather_constraints` and `fuel_limits` (and the simulator's `FUEL_LIMITS`), to be switched back on. **Item 16, fleet coordination, planned (2026-11-11):** [FLEET_PLAN.md](./items/16-fleet/FLEET_PLAN.md), six steps designed, the user's choices taken; survey in [FLEET_SURVEY.md](./items/16-fleet/FLEET_SURVEY.md). Next: step 1 (bids; weather and fuel limits back on). **MINCO refinement added to the planner (2026-11-12):** [MINCO_PLAN.md](./items/15-route-planning/MINCO_PLAN.md). **Item 17, terrain (GLO-30), done (2026-11-13):** the planner and the map read Copernicus GLO-30 from a store node, every zoom of the map from the page's node, so with the internet cut the held region (Morocco) plans and draws as before; `npm run check:terrain` checks they read one terrain. Committed with the uncommitted item 16 and long-route work its files were mixed with.
 
 ### Running it
 
@@ -86,25 +86,25 @@ it, delete `node/pki` and the nodes' databases.
 
 | # | Item | Plan | Status |
 | - | ---- | ---- | ------ |
-| 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./plans/ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
-| 2 | Zones and breach alerts | [ZONES_PLAN.md](./plans/ZONES_PLAN.md) | ✅ Done (6/6) |
-| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./plans/TASKING_PLAN.md) | ✅ Done (6/6) |
-| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./plans/HEALTH_PLAN.md) | ✅ Done (6/6) |
-| 5 | Operator decisions on tracks (threat, merge/split, search/filter) | [TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md) | ✅ Done (6/6) |
-| 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./plans/MEDIA_PLAN.md) | ✅ Done (6/6) |
-| 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md) | 🟡 3/6 (step 3 dropped) |
-| 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md) | ✅ Done (6/6) |
-| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./plans/AGENT_PLAN.md) | ✅ Done (6/6) |
-| 10 | An agent with any node: optional, shipped and run by the node | [NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md) | ✅ Done (6/6) |
-| 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md) | ✅ Done (6/6) |
-| 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md) | ✅ Done (6/6) |
-| 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
-| 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./plans/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
-| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md) | ✅ Done (17/17) |
-| 16 | Fleet coordination: who goes (priced by each asset's own planner), many jobs across a team, our own aircraft kept apart in 4D and in flight, work handed on | [FLEET_PLAN.md](./plans/FLEET_PLAN.md) | 📝 Planned (0/6) |
-| 17 | Terrain: Copernicus GLO-30 for the planner and the map, held by a store node (Morocco in full) | [TERRAIN_PLAN.md](./plans/TERRAIN_PLAN.md) | ✅ Done (5/5) |
-| 18 | Data held in the mesh: critical data with the internet cut from every node; same language, a build per role (drone, operator, store, compute); holdings announced, nearest holder, two copies, readiness, compute offload | [MESH_DATA_PLAN.md](./plans/MESH_DATA_PLAN.md) | 📝 Outlined |
-| 19 | Critical data: sources in tiers (static, cycled, updated, event, perishable), signed editions verified where held, next editions loaded ahead, perishable data aged, readiness per tier, data carried on a file | [CRITICAL_DATA_PLAN.md](./plans/CRITICAL_DATA_PLAN.md) | 📝 Planned (0/5) |
+| 1 | Adversary picture: tracks + disposition | [ADVERSARY_PICTURE_PLAN.md](./items/01-adversary-picture/ADVERSARY_PICTURE_PLAN.md) | ✅ Done (6/6) |
+| 2 | Zones and breach alerts | [ZONES_PLAN.md](./items/02-zones/ZONES_PLAN.md) | ✅ Done (6/6) |
+| 3 | Real tasking vocabulary (catalog, orbit/search/investigate, cancel, failure) | [TASKING_PLAN.md](./items/03-tasking/TASKING_PLAN.md) | ✅ Done (6/6) |
+| 4 | Asset health done properly (online/offline, component health, alerts, FOV) | [HEALTH_PLAN.md](./items/04-asset-health/HEALTH_PLAN.md) | ✅ Done (6/6) |
+| 5 | Operator decisions on tracks (threat, merge/split, search/filter) | [TRACK_DECISIONS_PLAN.md](./items/05-track-decisions/TRACK_DECISIONS_PLAN.md) | ✅ Done (6/6) |
+| 6 | Media (thumbnails, live video) | [MEDIA_PLAN.md](./items/06-media/MEDIA_PLAN.md) | ✅ Done (6/6) |
+| 7 | Workspace: a professional tool (tables, panel tabs, status bar, keyboard) | [WORKSPACE_PLAN.md](./items/07-workspace/WORKSPACE_PLAN.md) | 🟡 3/6 (step 3 dropped) |
+| 8 | Missions: orders that wait for the link, audit trail, teams, scheduled orders, rules | [MISSIONS_PLAN.md](./items/08-missions/MISSIONS_PLAN.md) | ✅ Done (6/6) |
+| 9 | The agent: orders in plain words, plans approved, outcomes carried through | [AGENT_PLAN.md](./items/09-agent/AGENT_PLAN.md) | ✅ Done (6/6) |
+| 10 | An agent with any node: optional, shipped and run by the node | [NODE_AGENT_PLAN.md](./items/10-node-agent/NODE_AGENT_PLAN.md) | ✅ Done (6/6) |
+| 11 | The sensor picture: uncertainty, supplies, range rings, signals and bearings, points of interest | [SENSOR_PICTURE_PLAN.md](./items/11-sensor-picture/SENSOR_PICTURE_PLAN.md) | ✅ Done (6/6) |
+| 12 | Identity: transponders and IFF, alternate IDs, emergency / starred / exercise flags, NATO symbols | [IDENTITY_PLAN.md](./items/12-identity/IDENTITY_PLAN.md) | ✅ Done (6/6) |
+| 13 | Data sources: outside data plugged in by configuration; energy, telecoms, air, sea, space, hazards, cameras; a Layers menu | [DATA_SOURCES_PLAN.md](./items/13-data-sources/DATA_SOURCES_PLAN.md) | 🟡 1/7 (paused for item 14) |
+| 14 | Weather: GFS and ECMWF grids, the ICAO briefing and storm cells, held by each asset's node for its reach and terrain; a Windy-like view, a sounding anywhere | [WEATHER_PLAN.md](./items/14-weather/WEATHER_PLAN.md) | ✅ (steps 1–4, 6; step 5 became item 15) |
+| 15 | Route planning: aviation-grade 4D trajectory optimisation through weather and terrain on the asset's node, from each vehicle's performance model; the route checked as data changes | [ROUTE_PLANNING_PLAN.md](./items/15-route-planning/ROUTE_PLANNING_PLAN.md) | ✅ Done (17/17) |
+| 16 | Fleet coordination: who goes (priced by each asset's own planner), many jobs across a team, our own aircraft kept apart in 4D and in flight, work handed on | [FLEET_PLAN.md](./items/16-fleet/FLEET_PLAN.md) | 📝 Planned (0/6) |
+| 17 | Terrain: Copernicus GLO-30 for the planner and the map, held by a store node (Morocco in full) | [TERRAIN_PLAN.md](./items/17-terrain/TERRAIN_PLAN.md) | ✅ Done (5/5) |
+| 18 | Data held in the mesh: critical data with the internet cut from every node; same language, a build per role (drone, operator, store, compute); holdings announced, nearest holder, two copies, readiness, compute offload | [MESH_DATA_PLAN.md](./items/18-mesh-data/MESH_DATA_PLAN.md) | 📝 Outlined |
+| 19 | Critical data: sources in tiers (static, cycled, updated, event, perishable), signed editions verified where held, next editions loaded ahead, perishable data aged, readiness per tier, data carried on a file | [CRITICAL_DATA_PLAN.md](./items/19-critical-data/CRITICAL_DATA_PLAN.md) | 📝 Planned (0/5) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
@@ -115,7 +115,7 @@ Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identi
 *Outlined 2026-11-13, after item 17; to be planned in full before it starts.* The user: the internet can be cut from
 every node, and critical data (terrain first) must stay available; the mesh mixes drones, operator laptops and
 tablets, and big storage and compute machines, and the dev PC holds only a slice (Morocco) because of its disk. Agreed
-design in [MESH_DATA_PLAN.md](./plans/MESH_DATA_PLAN.md): data sorted by what happens when the internet is cut
+design in [MESH_DATA_PLAN.md](./items/18-mesh-data/MESH_DATA_PLAN.md): data sorted by what happens when the internet is cut
 (critical data pre-positioned, perishable data aged, the mesh's own never needing it); every node speaks the same
 language (`c2-core`: protocol, sync, identity, objects) but each kind is its own build (edge, operator, store,
 compute, by Cargo features; the drone build contains no store or gateways, measured); capabilities and holdings
@@ -126,12 +126,12 @@ operation; heavy work offloaded, never required. First step: the core and role b
 
 ## Item 17 — Terrain: Copernicus GLO-30 ✅
 
-Mapzen's SRTM-era terrain (rank 10 in [TERRAIN_DATA_SURVEY.md](./reference/TERRAIN_DATA_SURVEY.md)) gives way to
+Mapzen's SRTM-era terrain (rank 10 in [TERRAIN_DATA_SURVEY.md](./items/17-terrain/TERRAIN_DATA_SURVEY.md)) gives way to
 Copernicus GLO-30 (rank 5, the best free one) for everything that decides and for the map, which takes its terrain
 from its node so it shows what the planner uses. A node started with `--terrain-store` keeps the raw tiles: Morocco
 and Algeria in full, elsewhere fetched from AWS when first needed. GLO-30 is never edited (the user, 2026-11-13):
 every 1″ post unrounded, no margins, its error map kept per post beside the heights, the planner on the posts
-themselves and fast through exact indexes. Plan: [TERRAIN_PLAN.md](./plans/TERRAIN_PLAN.md); recommendations taken.
+themselves and fast through exact indexes. Plan: [TERRAIN_PLAN.md](./items/17-terrain/TERRAIN_PLAN.md); recommendations taken.
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -235,8 +235,8 @@ terrain from the old node.
 The operator stops picking assets by hand, and our own aircraft stop being planned through each other. A job is
 priced by each asset's own route planner (its bid), one node per team decides who goes, several jobs are shared out
 across a team, every route reserves its 4D space and a new one avoids it, and in flight a late aircraft or a loss of
-separation ahead is resolved at once by the lower priority aircraft's node. Survey: [FLEET_SURVEY.md](./reference/FLEET_SURVEY.md).
-Plan: [FLEET_PLAN.md](./plans/FLEET_PLAN.md); the user took all nine recommendations (2026-11-11).
+separation ahead is resolved at once by the lower priority aircraft's node. Survey: [FLEET_SURVEY.md](./items/16-fleet/FLEET_SURVEY.md).
+Plan: [FLEET_PLAN.md](./items/16-fleet/FLEET_PLAN.md); the user took all nine recommendations (2026-11-11).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -267,7 +267,7 @@ ROUTE_PLANNING_PLAN.md before it starts. Its seed is WEATHER_PLAN step 5 and ste
 - **The operator's view:** the proposal on the map with its saving, and the route profile (an airgram along it).
 
 **State of the art surveyed (2026-11-06), two rounds, the second deeper and centred on the turbojet delta wing:**
-[ROUTE_PLANNING_SURVEY.md](./reference/ROUTE_PLANNING_SURVEY.md). The field poses it as reachability plus a few
+[ROUTE_PLANNING_SURVEY.md](./items/15-route-planning/ROUTE_PLANNING_SURVEY.md). The field poses it as reachability plus a few
 discrete choices with the physics inside each: hard 4D limits first, then search over turn points, altitude bands
 and waypoints, ranked by one operator-set scalar (cost index), re-planned on events past a benefit threshold. For
 the small turbojet, altitude dominates range (it cruises near idle low down), a minute's hover costs ~20 km of
@@ -276,12 +276,12 @@ military 4D A* with threat and terrain masking; DWR/TAP candidate test; Garmin/E
 optimal control; level-set reachability; sampling with Dubins; run-time assurance per ASTM F3269 on the H743) and
 three mixes offered.
 
-**Planned (2026-11-06):** [ROUTE_PLANNING_PLAN.md](./plans/ROUTE_PLANNING_PLAN.md), 17 steps in seven parts (wire,
+**Planned (2026-11-06):** [ROUTE_PLANNING_PLAN.md](./items/15-route-planning/ROUTE_PLANNING_PLAN.md), 17 steps in seven parts (wire,
 vehicle, constraints, search, operator and agent, re-planning, flight controller). One planner on the asset's node;
 mission profiles (Range, Fastest, Contested, Contested low) are presets of a full exposed settings table (cost
 weights, limits, margins, search resolution, re-plan rules) that the operator and the LLM agent dial, the agent
 within authority bounds the node enforces; sweeps return the non-dominated routes with cost by term and binding
-limits. Research and discussion kept in [route-planning/](./reference/route-planning/README.md). The user took
+limits. Research and discussion kept in [route-planning/](./items/15-route-planning/survey/README.md). The user took
 all eight recommended choices (2026-11-06) and asked for the full vehicle data in step 2.1 (engine map, idle
 thrust, store drag and release, VTOL hover margin and transitions, limits, navigation accuracy, radar
 cross-section, rotorcraft batteries), each with a placeholder.
@@ -552,7 +552,7 @@ following the ground for an AGL ceiling. Unselected threats and unlimited ones k
 headless Chrome on a test mesh: RADAR-1 at 3,000 m AGL drawn round its ring. No console errors.
 
 *After item 15 (2026-11-08).* A review of the solver as built through step 4.2, with the improvements past the plan
-ranked by effect: [ROUTE_PLANNING_NEXT.md](./plans/ROUTE_PLANNING_NEXT.md). Calibrating each vehicle from its flights
+ranked by effect: [ROUTE_PLANNING_NEXT.md](./items/15-route-planning/ROUTE_PLANNING_NEXT.md). Calibrating each vehicle from its flights
 is a given; the user prefers measured wind correcting the forecast as the first of the rest, then in-flight
 re-planning (step 6.1) and a continuous refinement pass after the A*. Nothing planned in full yet.
 
@@ -723,7 +723,7 @@ ends, `frame`, older ones fall back to the order's), lines cut every 20 km to fo
 2 side, 3 end) and the hover card as in the flat view; past 3 M states every nth is drawn. Next: the long route's
 planning time (the corridor's compile, air and estimate, not the search).
 
-*Geodesy, planned (2026-11-09).* The user asked for navigation-grade geodesy: [GEODESY_PLAN.md](./plans/GEODESY_PLAN.md),
+*Geodesy, planned (2026-11-09).* The user asked for navigation-grade geodesy: [GEODESY_PLAN.md](./items/15-route-planning/GEODESY_PLAN.md),
 six steps. Found on the way: `Position` is HAE on the wire and `Point4` sea level, but nothing converts; the simulator
 publishes sea level as HAE and the node reads HAE as sea level in eight places, which cancel in simulation and would
 put a real GPS's terrain clearance off by the geoid (51 m at ALPHA-1's start). **Step 1, the geoid, is done:** EGM96 at
@@ -845,7 +845,7 @@ it now names the base ("contested"). `c2-node` 215 pass.
 *Long routes in seconds (2026-11-10).* Measured phase by phase on the Atlantic dump in the replay (`ops-1_1794231967118`,
 5,711 km, 500 km corridor): compile 145 s, mesh 2.6 s, air 5.4 s, estimate 101 s, then out of its budget; given
 600 s, the search ran 500 s without proving a route. Where the time went, and what was done (design and table in
-[ROUTE_PLANNING_NEXT.md §8](./plans/ROUTE_PLANNING_NEXT.md#long-routes-as-built-2026-11-10)): (1) the mesh was 2 km
+[ROUTE_PLANNING_NEXT.md §8](./items/15-route-planning/ROUTE_PLANNING_NEXT.md#long-routes-as-built-2026-11-10)): (1) the mesh was 2 km
 over open sea: it now coarsens past `lateral_spacing` to 16 km where nothing reaches, the floor is flat within 100 m
 or held nowhere and the weather costs nothing (`Constraints::open`, `Mesh::build_open`), graded by the same doubling
 rule: 767,167 points → 55,094. (2) With fuel limits off the vehicle never lightens, yet the heuristic priced it empty,
@@ -884,7 +884,7 @@ expansions: time priced high magnifies the bound's wind slack) and the search's 
 `c2-route` 139 pass.
 
 *MINCO refinement (2026-11-12).* The user asked for MINCO integrated with the path planner: design and results in
-[MINCO_PLAN.md](./plans/MINCO_PLAN.md). The A* stays the planner; every route it describes (the route, options,
+[MINCO_PLAN.md](./items/15-route-planning/MINCO_PLAN.md). The A* stays the planner; every route it describes (the route, options,
 stored routes, bids) is then refined as a minimum-jerk MINCO trajectory (`c2-route/src/minco.rs`: banded system,
 adjoint gradient, L-BFGS) inside GCOPTER-style boxes of clear air round its string-pulled route, for the search's own
 cost (the model's fuel at the energy-height rate, the cost index, level changes and turns) under bank, load factor,
@@ -896,7 +896,7 @@ search route at exactly its climb limit couldn't be re-priced). `c2-route` 153, 
 + mesh 31 pass. Not committed: it shares files with item 16's uncommitted work.
 
 *The track pass (2026-11-12/13).* The user asked for detours the straight corridor can't hold (a jet stream far to
-one side), in the same planning time: [TRACK_PLAN.md](./plans/TRACK_PLAN.md). From 800 km in wind, a greedy search
+one side), in the same planning time: [TRACK_PLAN.md](./items/15-route-planning/TRACK_PLAN.md). From 800 km in wind, a greedy search
 across a corridor two fifths of the distance wide at a fiftieth of it (`search/track.rs`); where its route strays
 past half the straight corridor's half-width, the first corridor is a tube along it (`tube.rs`: mesh, compile,
 terrain raster, weather and air grids read only what the tube covers), half as wide. Settings `track`,
@@ -1008,7 +1008,7 @@ the demo's 5,053 m home the quadcopter can't hover, so it has no divert sites an
 ## Item 14 — Weather ✅
 
 The forecast a crew flies on, held by the machine that flies it. Every step is designed in
-[WEATHER_PLAN.md](./plans/WEATHER_PLAN.md); sources checked from this PC 2026-11-04.
+[WEATHER_PLAN.md](./items/14-weather/WEATHER_PLAN.md); sources checked from this PC 2026-11-04.
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1025,7 +1025,7 @@ The forecast a crew flies on, held by the machine that flies it. Every step is d
 
 Outside data plugged in by configuration: a source is a file the gateway fetches, worldwide, published to the mesh
 as our own data. For the machines first (an asset's node plans its route with it), the operator second (a Layers
-menu, nothing outside drawn until ticked). Every step is designed in [DATA_SOURCES_PLAN.md](./plans/DATA_SOURCES_PLAN.md);
+menu, nothing outside drawn until ticked). Every step is designed in [DATA_SOURCES_PLAN.md](./items/13-data-sources/DATA_SOURCES_PLAN.md);
 choices decided 2026-11-04 (earthquakes and disaster alerts dropped by the user as irrelevant).
 
 | Step | What | Status | Commit |
@@ -1042,7 +1042,7 @@ choices decided 2026-11-04 (earthquakes and disaster alerts dropped by the user 
 
 Who each thing is, and what it says it is: transponders and IFF, every name a thing goes by, the flags set on it,
 and NATO symbols. Closes benchmark gaps E25, E28, E29 and E30. Every step is designed in
-[IDENTITY_PLAN.md](./plans/IDENTITY_PLAN.md), decided with the user 2026-11-04.
+[IDENTITY_PLAN.md](./items/12-identity/IDENTITY_PLAN.md), decided with the user 2026-11-04.
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1059,7 +1059,7 @@ and NATO symbols. Closes benchmark gaps E25, E28, E29 and E30. Every step is des
 
 What the sensors know, shown as they know it: how sure a position is, what each asset carries, how far it reaches,
 the emitters heard but not seen, and the points a sensor marks. Closes benchmark gaps E5, E6, E14, E17 and E18.
-Every step is designed in [SENSOR_PICTURE_PLAN.md](./plans/SENSOR_PICTURE_PLAN.md), decided with the user 2026-11-02 (the assets' roles).
+Every step is designed in [SENSOR_PICTURE_PLAN.md](./items/11-sensor-picture/SENSOR_PICTURE_PLAN.md), decided with the user 2026-11-02 (the assets' roles).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1103,7 +1103,7 @@ be, and an agent on every node will be the obvious choice. Until then the agent 
 node runs the same with or without one, and nothing in the mesh assumes another node has one. Turning it on, once
 the hardware allows, is a flag and a qualified model, not new work. When a node has one, the agent **goes with the node**: built and shipped with it, started,
 supervised and stopped by it, not by a separate script. Every step is designed in
-[NODE_AGENT_PLAN.md](./plans/NODE_AGENT_PLAN.md) (2026-11-03), with seven choices left for the user before it is built.
+[NODE_AGENT_PLAN.md](./items/10-node-agent/NODE_AGENT_PLAN.md) (2026-11-03), with seven choices left for the user before it is built.
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1119,7 +1119,7 @@ supervised and stopped by it, not by a separate script. Every step is designed i
 ## Item 9 — The agent ✅
 
 The operator asks for an outcome in plain words; `c2-agent`, a process beside the node, carries it out with the
-operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks).
+operator's tools. See [AGENT_PLAN.md](./items/09-agent/AGENT_PLAN.md) and [ARCHITECTURE.md §17](./ARCHITECTURE.md#17-agents-every-node-thinks).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1135,7 +1135,7 @@ operator's tools. See [AGENT_PLAN.md](./plans/AGENT_PLAN.md) and [ARCHITECTURE.m
 ## Item 8 — Missions ✅
 
 Tasking for real operations: orders that wait for the link, who did what, teams, orders for later, rules. See
-[MISSIONS_PLAN.md](./plans/MISSIONS_PLAN.md).
+[MISSIONS_PLAN.md](./items/08-missions/MISSIONS_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1164,7 +1164,7 @@ them; an asset can also be dragged from the list onto Members.
 ## Item 7 — Workspace
 
 The app reads and works like a desktop professional tool rather than a phone app: tables, panel tabs, a status
-bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
+bar, the keyboard. See [WORKSPACE_PLAN.md](./items/07-workspace/WORKSPACE_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1175,7 +1175,7 @@ bar, the keyboard. See [WORKSPACE_PLAN.md](./plans/WORKSPACE_PLAN.md).
 | 5 | The keyboard | | |
 | 6 | The inspector as a property grid | ✅ | `b7fc758` |
 
-**Detailed telemetry** ([TELEMETRY_PLAN.md](./plans/TELEMETRY_PLAN.md)) ✅. Entities carry a `Telemetry` component:
+**Detailed telemetry** ([TELEMETRY_PLAN.md](./items/07-workspace/TELEMETRY_PLAN.md)) ✅. Entities carry a `Telemetry` component:
 attitude and a list of gauges (`Reading`: value, scale, caution and warning limits), which the simulator works out
 from each asset's state. The Telemetry tab reads it as a glass cockpit does: a primary flight display (attitude,
 speed and altitude tapes, vertical speed, heading), then the engine's or motors' primary gauges as EICAS dials,
@@ -1185,7 +1185,7 @@ display keeps an instrument's proportions at any width. A pop-out tool opens it 
 (`?view=telemetry&asset=<id>`) for a second screen. The simulator now steps by real elapsed time, so its clock no
 longer falls behind the node's over a long run.
 
-**Vehicle types** ([VEHICLES_PLAN.md](./plans/VEHICLES_PLAN.md)) ✅. Everything particular to a kind of vehicle is
+**Vehicle types** ([VEHICLES_PLAN.md](./items/07-workspace/VEHICLES_PLAN.md)) ✅. Everything particular to a kind of vehicle is
 one file in `frontend/src/vehicles/` (name, domain, power and endurance, cruise, sensor, orders, telemetry), built
 from shared telemetry blocks, so adding a vehicle is writing one file ([vehicles/README.md](../frontend/src/vehicles/README.md)).
 The fleet: ALPHA-1 the turbojet delta wing, BRAVO-2 the quadcopter, GOLF-7 an electric helicopter, and the ground
@@ -1219,7 +1219,7 @@ live picture (`lib/useTelemetry.ts`), so it starts when the page opens: the gate
 ## Item 6 — Media ✅
 
 Stills on tracks and live video from camera assets, with placeholders where the cameras plug in. See
-[MEDIA_PLAN.md](./plans/MEDIA_PLAN.md).
+[MEDIA_PLAN.md](./items/06-media/MEDIA_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1233,7 +1233,7 @@ Stills on tracks and live video from camera assets, with placeholders where the 
 ## Item 5 — Operator decisions on tracks ✅
 
 Flags, merge and split, search and filter, each a node override with who and when. See
-[TRACK_DECISIONS_PLAN.md](./plans/TRACK_DECISIONS_PLAN.md).
+[TRACK_DECISIONS_PLAN.md](./items/05-track-decisions/TRACK_DECISIONS_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1246,7 +1246,7 @@ Flags, merge and split, search and filter, each a node override with who and whe
 
 ## Firmware per vehicle
 
-The firmware split into shared logic, one folder per vehicle and one per board, with a dummy MPC of the real cost in every vehicle and the controllers reported and logged. See [FIRMWARE_VEHICLES_PLAN.md](./plans/FIRMWARE_VEHICLES_PLAN.md).
+The firmware split into shared logic, one folder per vehicle and one per board, with a dummy MPC of the real cost in every vehicle and the controllers reported and logged. See [FIRMWARE_VEHICLES_PLAN.md](./items/firmware/FIRMWARE_VEHICLES_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1262,7 +1262,7 @@ The firmware split into shared logic, one folder per vehicle and one per board, 
 
 The microcontroller under the node: C++ firmware for an STM32 running our MPC and contingency, flying BRAVO-2 from
 setpoints the asset node sends, and returning home on its own when the node goes quiet. See
-[HARDWARE_PLAN.md](./plans/HARDWARE_PLAN.md).
+[HARDWARE_PLAN.md](./items/node-core/HARDWARE_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1277,7 +1277,7 @@ setpoints the asset node sends, and returning home on its own when the node goes
 ## Node core, phase 6 — Gateway and bridges ✅
 
 A fourth node with long history in Parquet, track trails, a Cursor-on-Target bridge for TAK clients and a Lattice
-adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
+adapter. See [GATEWAY_PLAN.md](./items/node-core/GATEWAY_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1291,7 +1291,7 @@ adapter. See [GATEWAY_PLAN.md](./plans/GATEWAY_PLAN.md).
 ## Node core, phase 5 — Security ✅
 
 Assume an asset will be captured: certificates, signed messages and commands, revocation, mTLS. See
-[SECURITY_PLAN.md](./plans/SECURITY_PLAN.md).
+[SECURITY_PLAN.md](./items/node-core/SECURITY_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1304,7 +1304,7 @@ Assume an asset will be captured: certificates, signed messages and commands, re
 
 ## Node core, phase 4 — Data classes and replication ✅
 
-Three nodes, each kind of data moving by its class's rule. See [REPLICATION_PLAN.md](./plans/REPLICATION_PLAN.md).
+Three nodes, each kind of data moving by its class's rule. See [REPLICATION_PLAN.md](./items/node-core/REPLICATION_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1318,7 +1318,7 @@ Three nodes, each kind of data moving by its class's rule. See [REPLICATION_PLAN
 ## Node core, phase 3 — Two nodes ✅
 
 An operator node and an asset node over Zenoh (`node/c2-node/src/mesh.rs`, `impair.rs`). See
-[TWO_NODES_PLAN.md](./plans/TWO_NODES_PLAN.md).
+[TWO_NODES_PLAN.md](./items/node-core/TWO_NODES_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1331,7 +1331,7 @@ An operator node and an asset node over Zenoh (`node/c2-node/src/mesh.rs`, `impa
 
 ## Node core, phase 2 — One node ✅
 
-The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./plans/NODE_CORE_PLAN.md).
+The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./items/node-core/NODE_CORE_PLAN.md).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
@@ -1346,7 +1346,7 @@ The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](./pl
 ## Node core, phase 1 — Schemas ✅
 
 The data model as Protobuf in `proto/`, checked by Buf. `npm run lint` and `npm run breaking` in `proto/`;
-`npm run generate` rewrites `frontend/src/gen/`; `npm run check:schema` in `frontend/` runs the round trip. See [SCHEMA_PLAN.md](./plans/SCHEMA_PLAN.md) and
+`npm run generate` rewrites `frontend/src/gen/`; `npm run check:schema` in `frontend/` runs the round trip. See [SCHEMA_PLAN.md](./items/node-core/SCHEMA_PLAN.md) and
 [ARCHITECTURE.md §14](./ARCHITECTURE.md#14-from-todays-app-to-this).
 
 | Step | What | Status | Commit |
@@ -1521,7 +1521,7 @@ scorecard update (`603e265`).
   5-decimal lat/lon, numbered to match the map, with add/remove, live area, perimeter and the
   selected node's leg bearing and length; circles take a typed radius in metres. Typed edits go
   through the same crossing check as clicks, so the panel can't make a shape the map would refuse.
-  See docs/plans/ZONE_DRAFT_PLAN.md.
+  See docs/items/02-zones/ZONE_DRAFT_PLAN.md.
 - **Slimmer chrome.** The top bar is 36 px (was 44) and the icon rail 36 px wide with 28 px buttons
   and 18 px glyphs; the rail's width is now `--rail-w`, which the left panel and its resize handle
   read instead of repeating 44 px. The logo artwork was replaced, so the grayscale/brightness filter
@@ -1535,7 +1535,7 @@ scorecard update (`603e265`).
   Offline is its own health, taken ahead of every component, with Datalink reading "No contact"; the panel shows
   "Last heard" from the first quiet tick and stops quoting a battery runtime it can no longer project. The map draws
   it in the secondary grey rather than a disposition colour, orders are refused with "Link down", and the top bar's
-  Live badge becomes "1 link down". See docs/plans/HEALTH_PLAN.md.
+  Live badge becomes "1 link down". See docs/items/04-asset-health/HEALTH_PLAN.md.
 - **Sensors and field of view (item 4 steps 5–6).** Each asset has one sensor (`data/sensors.ts`): an EO/IR turret
   that sees the disc of ground under an aircraft, a forward camera that sees a 90° wedge ahead of a vehicle. Below
   25% battery it is Degraded (60% range), and Off once the link times out. Sensing uses the same shape the map

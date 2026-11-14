@@ -1,6 +1,6 @@
 # c2-agent
 
-The node's agent ([AGENT_PLAN.md](../../docs/plans/AGENT_PLAN.md), [ARCHITECTURE.md §17](../../docs/ARCHITECTURE.md#17-agents-every-node-thinks)):
+The node's agent ([AGENT_PLAN.md](../../docs/items/09-agent/AGENT_PLAN.md), [ARCHITECTURE.md §17](../../docs/ARCHITECTURE.md#17-agents-every-node-thinks)):
 a process beside a node that carries out what an operator asks for in plain words, with the operator's tools. It
 talks only to its node's client API, as the node's one agent.
 

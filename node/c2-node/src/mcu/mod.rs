@@ -1,5 +1,5 @@
 //! The flight controller under the node (ARCHITECTURE.md §2.1): the narrow setpoint and heartbeat link to it.
-//! See docs/plans/HARDWARE_PLAN.md.
+//! See docs/items/node-core/HARDWARE_PLAN.md.
 //!
 //! One asset on a node can be flown by a flight controller. Its publisher (the planner workload) still owns the
 //! entity; the node overlays what only the flight controller knows: where it is, how it's moving, its battery, and

@@ -1,4 +1,4 @@
-// Start the media server for live video (docs/plans/MEDIA_PLAN.md): MediaMTX with ../media/mediamtx.yml, serving each
+// Start the media server for live video (docs/items/06-media/MEDIA_PLAN.md): MediaMTX with ../media/mediamtx.yml, serving each
 // camera asset's stream to browsers over WebRTC on port 8889, unless something already listens there. The first run
 // downloads MediaMTX into media/bin (git-ignored). Every camera's picture is a placeholder drawn by ffmpeg until a real
 // camera is configured; without ffmpeg on the PATH the server still runs, and the video tiles say "No video".

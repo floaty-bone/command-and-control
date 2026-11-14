@@ -4,7 +4,7 @@ The flight controller under an asset's node: C++20 for an STM32, with no excepti
 setpoints from the node, flies them through the vehicle's controller inside the vehicle's envelope, reports State,
 Health, its controller and its identity back up, and flies its contingency on its own when the node goes quiet. The
 link is specified in [MCU_CONTRACT.md](../docs/reference/MCU_CONTRACT.md). How it came to be like this:
-[HARDWARE_PLAN.md](../docs/plans/HARDWARE_PLAN.md), then [FIRMWARE_VEHICLES_PLAN.md](../docs/plans/FIRMWARE_VEHICLES_PLAN.md).
+[HARDWARE_PLAN.md](../docs/items/node-core/HARDWARE_PLAN.md), then [FIRMWARE_VEHICLES_PLAN.md](../docs/items/firmware/FIRMWARE_VEHICLES_PLAN.md).
 
 ## What goes where
 
