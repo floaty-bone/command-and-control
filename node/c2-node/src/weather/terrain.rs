@@ -363,6 +363,30 @@ struct Signing {
     squares: usize,
     /// Why this node can't sign one: then it publishes no squares.
     refused: Option<String>,
+    /// The edition before (CRITICAL_DATA_PLAN.md step 4), published beside the newest while that isn't in effect yet
+    /// or is of another version, so a node keeps using it until it holds the new one whole.
+    previous: Option<SignedEdition>,
+}
+
+impl Signing {
+    /// The editions published: the newest, and the one before while it is still needed.
+    fn editions(&self) -> Vec<SignedEdition> {
+        let Some(signed) = &self.signed else { return Vec::new() };
+        let mut out = vec![signed.clone()];
+        if let (Some(prev), Some(new)) = (&self.previous, crate::editions::read(signed))
+            && let Some(old) = crate::editions::read(prev)
+            && (old.version != new.version || !crate::editions::effective(&new, Node::now_ms()))
+        {
+            out.push(prev.clone());
+        }
+        out
+    }
+}
+
+/// A test-only delay before a new edition takes effect (CRITICAL_DATA_PLAN.md step 4: no cycled source exists yet, so
+/// switching at `effective_from` is tested on terrain).
+fn effective_in() -> Option<i64> {
+    std::env::var("C2_EDITION_EFFECTIVE_IN_S").ok().and_then(|s| s.parse::<i64>().ok()).filter(|s| *s > 0).map(|s| s * 1000)
 }
 
 /// Our conversion of the publisher's data: a change of how squares are made is a new version. GLO-30's bucket names
@@ -383,10 +407,16 @@ async fn restore_signing(node: &Node, f: &TerrainFile) -> Signing {
         return Signing::default();
     };
     match crate::editions::read(&signed) {
-        Some(e) if e.made_by == node.node_id && e.version == version_of(f) => {
-            Signing { revision: e.revision, squares: e.sheets.iter().map(|s| s.parts as usize).sum(), signed: Some(signed), refused: None }
-        }
-        _ => Signing::default(),
+        Some(e) if e.made_by == node.node_id && e.version == version_of(f) => Signing {
+            revision: e.revision,
+            squares: e.sheets.iter().map(|s| s.parts as usize).sum(),
+            signed: Some(signed),
+            refused: None,
+            previous: None,
+        },
+        // Of another version (how squares are made changed) or another maker: kept beside the new one.
+        Some(_) => Signing { previous: Some(signed), ..Signing::default() },
+        None => Signing::default(),
     }
 }
 
@@ -434,11 +464,20 @@ async fn sign(node: &Node, f: &TerrainFile, store: Option<&Arc<Store>>, tiles: &
         None => vec![f.url.clone()],
     };
     s.revision += 1;
+    let made = Node::now_ms();
+    // The edition in force before, kept beside this one while it is needed (`Signing::editions`).
+    if let Some(prior) = s.signed.take() {
+        let keep = crate::editions::read(&prior).is_some_and(|p| crate::editions::effective(&p, made));
+        if keep || s.previous.is_none() {
+            s.previous = Some(prior);
+        }
+    }
     let edition = Edition {
         source_id: source_entity_id(&f.id),
         version: version_of(f),
         revision: s.revision,
-        made_time: Some(timestamp(Node::now_ms())),
+        made_time: Some(timestamp(made)),
+        effective_from: effective_in().map(|d| timestamp(made + d)),
         vertical: "EGM96 m".into(),
         licence: f.licence.clone(),
         inputs,
@@ -475,7 +514,7 @@ async fn say(
             source.state = SourceState::Refused as i32;
             source.error = why.clone();
         }
-        None => source.editions = signing.signed.iter().cloned().collect(),
+        None => source.editions = signing.editions(),
     }
     publish(node, entity_of(&f.id, source)).await;
 }

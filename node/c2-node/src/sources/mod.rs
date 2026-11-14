@@ -461,14 +461,13 @@ async fn take(node: &Node, f: &SourceFile, status: &mut Status, items: Vec<Item>
     match f.shape {
         Shape::Live => {
             let life = (3 * f.every().expect("checked").as_millis() as i64).max(LEAST_LIFE_MS);
+            let rules = f.rules().expect("checked");
             let mut now_live = std::collections::BTreeSet::new();
             for item in &items {
-                // A hazard lives no longer than it is in force.
-                let until = item
-                    .hazard
-                    .as_ref()
-                    .and_then(|h| h.valid_to.as_ref())
-                    .map_or(now + life, |t| ms(t).min(now + life).max(now + 60_000));
+                // As its tier says (CRITICAL_DATA_PLAN.md step 4): an event to its end, fetched again or not; a
+                // perishable report at least to its age; a hazard of another tier no longer than it is in force.
+                let valid_to = item.hazard.as_ref().and_then(|h| h.valid_to.as_ref()).map(ms);
+                let until = rules.item_until(now, life, valid_to, item.time_ms);
                 if let Some(e) = live_entity(f, item, until) {
                     now_live.insert(e.entity_id.clone());
                     publish(node, e).await;

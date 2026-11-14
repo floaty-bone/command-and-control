@@ -1,6 +1,7 @@
 //! Editions on the mesh (CRITICAL_DATA_PLAN.md step 2): a source's edition signed by a node with the data right is
 //! taken; one from a node without it, one changed after signing, and terrain squares with no edition at all are
-//! refused whole, keeping what was held, and raised as an alert.
+//! refused whole, keeping what was held, and raised as an alert. Over time (step 4): the next edition is held beside
+//! the one in force and takes over at its time; data past its tier's age is said once, and cleared when fresh.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -138,4 +139,72 @@ async fn only_an_edition_signed_with_the_data_right_is_taken() {
     publish(&gw, terrain(vec![editions::sign(&gw_id, "gw", edition(3))])).await;
     assert!(eventually(15, async || held_revision(&ops).await == Some(3)).await, "gw's next edition is taken");
     assert!(eventually(5, async || alerted(&ops).await.is_none()).await, "the alert is cleared");
+}
+
+/// One square in its own sheet, stored on `node`: the edition naming it, and the square's id.
+async fn one_square(node: &Node, version: &str, effective_from_ms: Option<i64>, bytes: &[u8]) -> (Edition, String) {
+    use c2_node::pb::{SheetList, SheetPart};
+    let square = node.put_object(bytes, c2_node::weather::terrain::TERRAIN_TILE).await.unwrap();
+    let list = SheetList { parts: vec![SheetPart { lat0: 31.0, lon0: -8.0, size_deg: 0.25, object_id: square.clone() }] };
+    let sheet = node.put_object(&list.encode_to_vec(), editions::EDITION_SHEET).await.unwrap();
+    let e = Edition {
+        version: version.into(),
+        made_time: Some(c2_node::tasks::timestamp(Node::now_ms())),
+        effective_from: effective_from_ms.map(c2_node::tasks::timestamp),
+        sheets: vec![editions::sheet((30.0, -10.0), &list, sheet)],
+        ..edition(1)
+    };
+    (e, square)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_edition_takes_over_at_its_time() {
+    let gw_id = identity("gw", "gateway", &[pki::DATA]);
+    let (ops, _m1) = node(identity("ops", "operator", &[]), 17704, &[]).await;
+    let (gw, _m2) = node(gw_id.clone(), 17705, &[17704]).await;
+    let (v1, old) = one_square(&gw, "GLO-30 · EGM96 v1", None, b"the ground as v1 has it").await;
+    let at = Node::now_ms() + 4_000;
+    let (v2, new) = one_square(&gw, "GLO-30 · EGM96 v2", Some(at), b"the ground as v2 has it").await;
+    publish(&gw, terrain(vec![editions::sign(&gw_id, "gw", v2), editions::sign(&gw_id, "gw", v1)])).await;
+    assert!(eventually(15, async || ops.state.lock().await.store.get("src-terrain").is_some()).await);
+    let used = async || {
+        let s = ops.state.lock().await.store.get("src-terrain").unwrap().source.unwrap();
+        editions::named_tiles(&ops, "src-terrain", &s).await.into_iter().map(|t| t.object_id).collect::<Vec<_>>()
+    };
+    // Held beside, unused before its time.
+    assert!(Node::now_ms() < at);
+    assert_eq!(used().await, [old.clone()]);
+    // Switched at it.
+    assert!(eventually(10, async || used().await == [new.clone()]).await, "v2 takes over at its time");
+    assert!(Node::now_ms() >= at);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn data_past_its_age_is_said_once_and_cleared_when_fresh() {
+    let (ops, _m) = node(identity("ops", "operator", &[]), 17706, &[]).await;
+    let now = Node::now_ms();
+    let gfs = |run_ms: i64| Source {
+        name: "GFS".into(),
+        tier: c2_node::pb::SourceTier::Perishable as i32,
+        max_age_s: 12 * 3600,
+        weather: Some(c2_node::pb::WeatherRun { model: "GFS".into(), run_time: Some(c2_node::tasks::timestamp(run_ms)), ..Default::default() }),
+        ..Default::default()
+    };
+    let alert = async || ops.state.lock().await.alerts.get("old-ops-src-wx-gfs").cloned();
+    // Fourteen hours old: said.
+    c2_node::onboard::say_old(&ops, &[("src-wx-gfs".into(), gfs(now - 14 * 3_600_000))], now).await;
+    let a = alert().await.expect("said");
+    assert_eq!(a.detail, "ops: GFS 14 h old");
+    assert!(a.cleared_time.is_none());
+    // Said once: the next look doesn't raise it again.
+    let raised = a.raised_time.clone();
+    c2_node::onboard::say_old(&ops, &[("src-wx-gfs".into(), gfs(now - 15 * 3_600_000))], now + 1_000).await;
+    assert_eq!(alert().await.unwrap().raised_time, raised);
+    // A new run: cleared.
+    c2_node::onboard::say_old(&ops, &[("src-wx-gfs".into(), gfs(now - 3_600_000))], now).await;
+    assert!(alert().await.unwrap().cleared_time.is_some());
+    // Static data never is.
+    let terrain = Source { name: "Terrain".into(), tier: c2_node::pb::SourceTier::Static as i32, fetched_time: Some(c2_node::tasks::timestamp(1)), ..Default::default() };
+    c2_node::onboard::say_old(&ops, &[("src-terrain".into(), terrain)], now).await;
+    assert!(ops.state.lock().await.alerts.get("old-ops-src-terrain").is_none());
 }

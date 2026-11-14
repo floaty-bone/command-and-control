@@ -38,11 +38,11 @@ export function SourceDetail({
           </Prop>
         )}
         {s.edition && (
-          <Prop label="Edition">
+          <Prop label="Edition" wrap>
             <span className="prop-text" title={`Revision ${s.edition.revision}, signed by ${s.edition.madeBy}: ${s.edition.sheets} sheets, made from ${s.edition.inputs} published files`}>
-              {s.edition.version}
+              {`${s.edition.version} r${s.edition.revision}`}
             </span>
-            <span className="prop-meta">{`r${s.edition.revision} · signed ${s.edition.madeBy}`}</span>
+            <span className="prop-meta">{`signed ${s.edition.madeBy}`}</span>
           </Prop>
         )}
         <Prop label="State" tone={st === 'ok' && !old ? undefined : 'warn'}>
@@ -122,6 +122,9 @@ function OnBoardSection({ source: s, held, onOnboard }: { source: Source; held: 
     .filter((h) => h.sources.some((x) => x.sourceId === s.id && x.held > 0))
     .map((h) => h.node)
     .sort()
+  const next = [...held.values()]
+    .flatMap((h) => h.sources.filter((x) => x.sourceId === s.id && x.nextEdition).map((x) => ({ node: h.node, s: x })))
+    .sort((a, b) => a.node.localeCompare(b.node))
   const roles = s.onboard.includes('asset') ? (s.onboard.includes('operator') ? 'Assets · operators' : 'Assets') : 'Operators, as they look'
   return (
     <Section title="On board">
@@ -139,6 +142,15 @@ function OnBoardSection({ source: s, held, onOnboard }: { source: Source; held: 
           <span className="prop-text">{holders.join(' · ')}</span>
         </Prop>
       )}
+      {next.map(({ node, s: h }) => (
+        // CRITICAL_DATA_PLAN.md step 4: a node loading the next edition keeps the one in force until it holds it whole.
+        <Prop key={node} label="Next" wrap>
+          <span className="prop-text" title={`${node} keeps ${h.edition || 'the edition in force'} until it holds this one whole and it takes effect`}>
+            {h.nextEdition}
+          </span>
+          <span className="prop-meta">{`loading ${h.nextPercent}% · ${node}`}</span>
+        </Prop>
+      ))}
     </Section>
   )
 }

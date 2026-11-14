@@ -104,11 +104,13 @@ impl TierKeys {
         if stale_after.is_some() && !matches!(tier, Tier::Updated | Tier::Cycled) {
             return Err("stale_after: only an updated or cycled source goes out of date by time".into());
         }
-        if max_age.is_some() && tier != Tier::Perishable {
-            return Err("max_age: only a perishable source ages".into());
+        if max_age.is_some() && !matches!(tier, Tier::Perishable | Tier::Event) {
+            return Err("max_age: only a perishable source ages, or an event source's items with no end".into());
         }
         Ok(match tier {
-            Tier::Static | Tier::Event => Rules { tier, stale_after: None, max_age: None },
+            Tier::Static => Rules { tier, stale_after: None, max_age: None },
+            // An item with no valid-to of its own lives this long (step 4); none: as long as other live items.
+            Tier::Event => Rules { tier, stale_after: None, max_age },
             // A cycled edition is out of date past its effective_until (step 4); stale_after only if the file says.
             Tier::Cycled => Rules { tier, stale_after, max_age: None },
             Tier::Updated => Rules { tier, stale_after: stale_after.or(d.every.map(|e| e * 4)), max_age: None },
@@ -125,9 +127,47 @@ impl TierKeys {
 }
 
 impl Rules {
-    /// How long its data stays good, if it ages at all.
+    /// How long its data stays good, if it ages at all. An event source's items each end at their own time.
     pub fn limit(&self) -> Option<Duration> {
+        if self.tier == Tier::Event {
+            return None;
+        }
         self.stale_after.or(self.max_age)
+    }
+
+    /// The rules a source entity carries, as its publisher worked them out.
+    pub fn of(s: &crate::pb::Source) -> Option<Rules> {
+        let tier = match crate::pb::SourceTier::try_from(s.tier).ok()? {
+            crate::pb::SourceTier::Static => Tier::Static,
+            crate::pb::SourceTier::Cycled => Tier::Cycled,
+            crate::pb::SourceTier::Updated => Tier::Updated,
+            crate::pb::SourceTier::Event => Tier::Event,
+            crate::pb::SourceTier::Perishable => Tier::Perishable,
+            crate::pb::SourceTier::Unspecified => return None,
+        };
+        let secs = |s: u32| (s > 0).then(|| Duration::from_secs(u64::from(s)));
+        Some(Rules { tier, stale_after: secs(s.stale_after_s), max_age: secs(s.max_age_s) })
+    }
+
+    /// When a live item fetched at `now_ms` stops being shown, if no fetch says otherwise (CRITICAL_DATA_PLAN.md step
+    /// 4): an event at its valid-to, or past this source's `max_age` with none; a perishable item no sooner than its
+    /// observation time and `max_age`; never sooner than `least_ms` from now, as any live item.
+    pub fn item_until(&self, now_ms: i64, least_ms: i64, valid_to_ms: Option<i64>, observed_ms: Option<i64>) -> i64 {
+        let floor = now_ms + least_ms;
+        let age = self.max_age.map(|d| d.as_millis() as i64);
+        match self.tier {
+            Tier::Event => match valid_to_ms {
+                // Kept to its end with no fetch since, and gone soon after it however recent the fetch.
+                Some(to) => to.max(now_ms + 60_000),
+                None => age.map_or(floor, |a| now_ms + a),
+            },
+            Tier::Perishable => match (age, observed_ms) {
+                (Some(a), Some(t)) => floor.max(t + a),
+                (Some(a), None) => floor.max(now_ms + a),
+                _ => floor,
+            },
+            _ => valid_to_ms.map_or(floor, |to| to.min(floor).max(now_ms + 60_000)),
+        }
     }
 
     /// Whether data made (fetched, run, observed) at `made_ms` is still within its tier's limit at `now_ms`. Data
@@ -206,9 +246,32 @@ mod tests {
         assert!(keys(Some(Tier::Perishable), Some("1d"), None).rules(none).unwrap_err().contains("stale_after"));
         assert!(keys(Some(Tier::Static), Some("1d"), None).rules(none).unwrap_err().contains("stale_after"));
         assert!(keys(Some(Tier::Updated), None, Some("1h")).rules(none).unwrap_err().contains("max_age"));
-        assert!(keys(Some(Tier::Event), None, Some("1h")).rules(none).unwrap_err().contains("max_age"));
+        assert_eq!(keys(Some(Tier::Event), None, Some("1h")).rules(none).unwrap().max_age, Some(H), "an item with no end");
         assert!(keys(Some(Tier::Perishable), None, Some("2 hours")).rules(none).unwrap_err().contains("max_age"));
         assert!(keys(Some(Tier::Perishable), None, Some("0m")).rules(none).unwrap_err().contains("max_age"));
+    }
+
+    /// CRITICAL_DATA_PLAN.md step 4: an event kept to its end with the internet cut; a perishable item at least to
+    /// its age.
+    #[test]
+    fn live_items_last_as_their_tier_says() {
+        let none = Defaults::default();
+        let (now, least) = (1_000_000, 15 * 60_000);
+        let event = keys(Some(Tier::Event), None, None).rules(none).unwrap();
+        // A SIGMET valid for four more hours lives four hours, not the fifteen minutes of a live item.
+        assert_eq!(event.item_until(now, least, Some(now + 4 * 3_600_000), None), now + 4 * 3_600_000);
+        assert_eq!(event.item_until(now, least, None, None), now + least);
+        let event_age = keys(Some(Tier::Event), None, Some("1h")).rules(none).unwrap();
+        assert_eq!(event_age.item_until(now, least, None, None), now + 3_600_000);
+        assert_eq!(event_age.limit(), None, "events age item by item, not as a source");
+        // A METAR observed an hour ago, kept two: another hour; one seen just now, two hours.
+        let metar = keys(Some(Tier::Perishable), None, Some("2h")).rules(none).unwrap();
+        assert_eq!(metar.item_until(now, least, None, Some(now - 3_600_000)), now + 3_600_000);
+        assert_eq!(metar.item_until(now, least, None, Some(now)), now + 2 * 3_600_000);
+        // Rules read back from the entity they were put on.
+        let mut s = crate::pb::Source::default();
+        metar.apply(&mut s);
+        assert_eq!(Rules::of(&s), Some(metar));
     }
 
     #[test]

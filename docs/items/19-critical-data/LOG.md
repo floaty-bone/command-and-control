@@ -11,8 +11,8 @@ during this item (the user, 2026-11-14).
 | ---- | ---- | ------ | ------ |
 | 1 | Tiers: every source names its tier; each tier's rules in one place | ✅ | ccdb2ab |
 | 2 | Editions: signed terrain; routes say what they were planned on | ✅ | 94587eb |
-| 3 | Verified where held | ✅ | |
-| 4 | Over time | ⬜ | |
+| 3 | Verified where held | ✅ | afab948 |
+| 4 | Over time | ✅ | |
 | 5 | Readiness and carried data | ⬜ | |
 
 **Step 1 done 2026-11-14.** `sources/tier.rs` holds the five tiers and their rules: `versioned()`, the limit
@@ -90,3 +90,24 @@ finds nothing; with the other node gone, a spoiled square is dropped, not held, 
 store: a raw file named with its MD5 (RFC 1321's "abc"), found when it changes, removed so it is downloaded again.
 `cargo test -p c2-node --lib` (258), the mesh, editions, verify, identity and persistence tests; `check:terrain` and
 `sim:mask` pass again on edition-filtered readers.
+
+**Step 4 done 2026-11-14.** Over time, each tier as its rule says. `editions::in_force` / `next`: the newest edition in
+effect that a node holds whole over its reach is in force, else the one before; the on-board pass chooses it per source
+(`onboard::choose`), pins the in-force and next editions' sheets and parts, and reports both with the next's loading
+percent on `HeldSource`. Readers take the squares from the in-force edition's sheets (`named_tiles`). The terrain
+publisher keeps the edition before beside a new one not yet in effect or of another version;
+`C2_EDITION_EFFECTIVE_IN_S` delays one, for tests. `tier::Rules::item_until`: an event lives to its valid-to however
+long since the last fetch (an event file may give `max_age` for items with no end); a perishable report at least to its
+observation time plus `max_age`. `onboard::say_old`: data past its tier's limit (and a cycled edition past its end) is
+said once per node as a Caution alert, cleared when current. The source's inspector gains a **Next** line per node
+loading an edition; its Edition line reads `GLO-30 · EGM96 v1 r17 / signed ops-m`.
+
+*Checked:* unit tests: the next edition held but unused before its time, switched at it, kept from force while not
+whole here, none in force before any takes effect, a cycled edition's end; an event kept four hours to its valid-to
+(not 15 minutes), an item with no end at the event source's `max_age`, METARs to their observation time plus two hours.
+Mesh tests: an edition effective 4 s later is unused before and switched in at its time; GFS 14 h old said once
+(`ops: GFS 14 h old`), not again on the next look, cleared on a new run, static terrain never. `sim:mask` passes again;
+on its mesh asset-m reports its edition in force following the publisher's revisions as squares grew (r1, r3, r4),
+held whole (65 / 65), verified by the first pass (`C2_SCRUB_S=60`) with 0 failed. In a headless browser on that mesh:
+the terrain inspector's Edition line and a Next line, the next edition's progress coming from a node entity a test
+client published (`GLO-30 · EGM96 v2 r1 · loading 40% · asset-z`), since no second version of terrain exists.

@@ -98,7 +98,7 @@ async fn a_square_gone_bad_is_found_dropped_and_fetched_again() {
     let source = ops.state.lock().await.store.get("src-terrain").unwrap().source.unwrap();
 
     // Only the square the edition names is used: its sheet is fetched from gw by its hash.
-    let used = editions::named_tiles(&ops, &source).await;
+    let used = editions::named_tiles(&ops, "src-terrain", &source).await;
     assert_eq!(used.iter().map(|t| t.object_id.as_str()).collect::<Vec<_>>(), [named.as_str()]);
 
     // A copy gone bad before its first read (as a disk would leave it): never given out, said, fetched from gw.

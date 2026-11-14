@@ -172,8 +172,16 @@ struct Want {
     order: (u8, i64, usize),
 }
 
-/// What one source asks of this node, worked out from its entity.
-fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64, f64)], now_ms: i64) -> Vec<Want> {
+/// A versioned source's parts this node holds (CRITICAL_DATA_PLAN.md step 4): the sheets and parts of the edition in
+/// force and of the next, held beside it until it takes over.
+#[derive(Debug, Clone, Default)]
+struct EditionWants {
+    sheets: Vec<String>,
+    parts: Vec<crate::pb::SheetPart>,
+}
+
+/// What one source asks of this node, worked out from its entity (and its editions' parts, where it has them).
+fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64, f64)], now_ms: i64, editions: Option<&EditionWants>) -> Vec<Want> {
     let mut out = Vec::new();
     let rank_of = |list: &[(f64, f64)], t: &WeatherTile| {
         list.iter()
@@ -197,13 +205,26 @@ fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64
         }
     }
     if let Some(set) = &s.terrain {
-        // The edition's sheets first: without them no square is used (CRITICAL_DATA_PLAN.md step 3).
-        for sheet in crate::editions::current(&s.editions).map(|e| e.sheets).unwrap_or_default() {
-            out.push(Want { id: sheet.object_id, source: source_id.into(), bytes: 0, order: (0, 0, 0) });
-        }
-        for t in &set.tiles {
-            let Some(near) = rank_of(terrain, t) else { continue };
-            out.push(Want { id: t.object_id.clone(), source: source_id.into(), bytes: t.bytes.into(), order: (0, 0, near) });
+        match editions {
+            // The editions' sheets first: without them no square is used (CRITICAL_DATA_PLAN.md steps 3, 4).
+            Some(ed) => {
+                let bytes: HashMap<&str, u32> = set.tiles.iter().map(|t| (t.object_id.as_str(), t.bytes)).collect();
+                for sheet in &ed.sheets {
+                    out.push(Want { id: sheet.clone(), source: source_id.into(), bytes: 0, order: (0, 0, 0) });
+                }
+                for p in &ed.parts {
+                    let t = WeatherTile { lat0: p.lat0, lon0: p.lon0, size_deg: p.size_deg, ..Default::default() };
+                    let Some(near) = rank_of(terrain, &t) else { continue };
+                    let b = bytes.get(p.object_id.as_str()).copied().unwrap_or(0);
+                    out.push(Want { id: p.object_id.clone(), source: source_id.into(), bytes: b.into(), order: (0, 0, near) });
+                }
+            }
+            None => {
+                for t in &set.tiles {
+                    let Some(near) = rank_of(terrain, t) else { continue };
+                    out.push(Want { id: t.object_id.clone(), source: source_id.into(), bytes: t.bytes.into(), order: (0, 0, near) });
+                }
+            }
         }
     }
     for (k, part) in s.layers.iter().flat_map(|l| l.snapshot_parts.iter()).enumerate() {
@@ -253,6 +274,20 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
         (sources, (assets.iter().map(|a| a.entity_id.clone()).collect::<Vec<_>>(), reach), weather, terrain, pinned)
     };
     let (asset_ids, reach) = assets;
+    // Each versioned source's edition in force here, and the next (CRITICAL_DATA_PLAN.md step 4).
+    let mut chosen: HashMap<String, Chosen> = HashMap::new();
+    for (id, s) in sources.iter().filter(|(_, s)| !s.editions.is_empty() && s.fetcher != node.node_id) {
+        chosen.insert(id.clone(), choose(node, s, &terrain, &pinned, now).await);
+    }
+    {
+        let mut in_force = node.in_force.lock().expect("in force");
+        for (id, c) in &chosen {
+            match &c.in_force {
+                Some(e) => in_force.insert(id.clone(), e.clone()),
+                None => in_force.remove(id),
+            };
+        }
+    }
     // Nothing to hold for: no assets here (an operator node before the picture comes, an asset node with none).
     let mut wanted: Vec<Want> = Vec::new();
     for (id, s) in &sources {
@@ -260,7 +295,7 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
         if s.fetcher == node.node_id {
             continue;
         }
-        let w = wants_of(id, s, &weather, &terrain, now);
+        let w = wants_of(id, s, &weather, &terrain, now, chosen.get(id).map(|c| &c.wants));
         if s.onboard_off {
             // Switched off: nothing more fetched, and what is held stays until its run or snapshot is replaced.
             wanted.extend(w.into_iter().filter(|w| pinned.contains_key(&w.id)));
@@ -298,6 +333,7 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
             let _ = st.db.pin(&w.id, &w.source, bytes.len() as u64);
         }
     }
+    say_old(node, &sources, now).await;
     // What is held now, by source.
     let pinned: BTreeMap<String, (String, u64)> = {
         let st = node.state.lock().await;
@@ -332,6 +368,9 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
                 model: s.weather.as_ref().map(|w| w.model.clone()).unwrap_or_default(),
                 verified_time: tally.verified_ms.get(id).map(|&ms| crate::tasks::timestamp(ms)),
                 failed: tally.failed.get(id).copied().unwrap_or(0),
+                edition: chosen.get(id).and_then(|c| c.in_force.as_ref()).map(edition_name).unwrap_or_default(),
+                next_edition: chosen.get(id).and_then(|c| c.next.as_ref()).map(|(e, _)| edition_name(e)).unwrap_or_default(),
+                next_percent: chosen.get(id).and_then(|c| c.next.as_ref()).map_or(0, |(_, p)| *p),
             }
         })
         .collect();
@@ -342,6 +381,91 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
         bytes: pinned.values().map(|(_, b)| b).sum(),
         cap_bytes: cap,
         asset_ids,
+    }
+}
+
+/// A versioned source's editions as this node stands with them.
+struct Chosen {
+    in_force: Option<crate::pb::Edition>,
+    /// The next, and how much of it within this node's reach is held, percent.
+    next: Option<(crate::pb::Edition, u32)>,
+    wants: EditionWants,
+}
+
+/// "GLO-30 · EGM96 v1 r17".
+fn edition_name(e: &crate::pb::Edition) -> String {
+    format!("{} r{}", e.version, e.revision)
+}
+
+/// Chooses the edition in force: the newest in effect held whole over this node's reach (`terrain`), else the one
+/// before it; and the next, wanted beside it.
+async fn choose(node: &Node, s: &Source, terrain: &[(f64, f64)], pinned: &BTreeMap<String, (String, u64)>, now: i64) -> Chosen {
+    let in_reach = |p: &crate::pb::SheetPart| {
+        terrain.iter().any(|&(la, lo)| (la - p.lat0).abs() < 1e-6 && (c2_wx::wrap_lon(lo) - c2_wx::wrap_lon(p.lon0)).abs() < 1e-6)
+    };
+    // Each edition's parts within reach, and how many are held.
+    let mut by: Vec<(crate::pb::Edition, Vec<crate::pb::SheetPart>, usize)> = Vec::new();
+    for signed in &s.editions {
+        let Some(e) = crate::editions::read(signed) else { continue };
+        let parts: Vec<_> = crate::editions::parts(node, &e).await.into_iter().filter(in_reach).collect();
+        let held = parts.iter().filter(|p| pinned.contains_key(&p.object_id)).count();
+        by.push((e, parts, held));
+    }
+    let whole = |e: &crate::pb::Edition| {
+        by.iter().any(|(x, parts, held)| x.version == e.version && x.revision == e.revision && x.made_by == e.made_by && *held == parts.len())
+    };
+    let in_force = crate::editions::in_force(&s.editions, now, whole);
+    let next = crate::editions::next(&s.editions, in_force.as_ref());
+    let mut wants = EditionWants::default();
+    let mut next_out = None;
+    for (e, parts, held) in &by {
+        let is = |o: &Option<crate::pb::Edition>| o.as_ref().is_some_and(|x| x.version == e.version && x.revision == e.revision && x.made_by == e.made_by);
+        if is(&in_force) || is(&next) {
+            wants.sheets.extend(e.sheets.iter().map(|s| s.object_id.clone()));
+            wants.parts.extend(parts.iter().cloned());
+        }
+        if is(&next) {
+            let pct = if parts.is_empty() { 100 } else { (100 * held / parts.len()) as u32 };
+            next_out = Some((e.clone(), pct));
+        }
+    }
+    Chosen { in_force, next: next_out, wants }
+}
+
+/// Says once on this node, as an alert, each source it holds whose data is past its tier's limit (CRITICAL_DATA_PLAN.md
+/// step 4): `asset-1: GFS 0.25° (NOAA) 17 h old`, `asset-1: Airfields out of date`; cleared once current again.
+pub async fn say_old(node: &Node, sources: &[(String, Source)], now: i64) {
+    for (id, s) in sources {
+        let Some(rules) = crate::sources::tier::Rules::of(s) else { continue };
+        let made = s.weather.as_ref().and_then(|w| w.run_time.as_ref()).or(s.fetched_time.as_ref()).map_or(0, ms);
+        let ended = s.tier == crate::pb::SourceTier::Cycled as i32
+            && crate::editions::in_force_here(node, id, s).is_some_and(|e| crate::editions::expired(&e, now));
+        let old = ended || (made > 0 && rules.age_state(made, now) == crate::sources::tier::AgeState::Old);
+        let alert_id = format!("old-{}-{id}", node.node_id);
+        let said = node.said_old.lock().expect("said old").contains(id);
+        if old && !said {
+            let hours = (now - made) / 3_600_000;
+            let what = match rules.tier {
+                crate::sources::tier::Tier::Perishable if hours >= 1 => format!("{hours} h old"),
+                crate::sources::tier::Tier::Perishable => format!("{} min old", (now - made) / 60_000),
+                _ => "out of date".to_string(),
+            };
+            node.said_old.lock().expect("said old").insert(id.clone());
+            node.raise_alert(crate::pb::Alert {
+                alert_id,
+                level: crate::pb::AlertLevel::Caution as i32,
+                subject_id: id.clone(),
+                subject_name: s.name.clone(),
+                rule: "Data out of date".into(),
+                detail: format!("{}: {} {what}", node.node_id, s.name),
+                raised_time: Some(timestamp(now)),
+                ..Default::default()
+            })
+            .await;
+        } else if !old && said {
+            node.said_old.lock().expect("said old").remove(id);
+            node.clear_raised_alert(&alert_id).await;
+        }
     }
 }
 
@@ -529,17 +653,17 @@ pub fn along(path: &[Point4], spacing_m: f64, max: usize) -> Vec<(Point4, f64)> 
 
 /// The terrain sources held: their squares, those their editions name (CRITICAL_DATA_PLAN.md step 3).
 async fn terrain_tiles(node: &Node) -> Vec<WeatherTile> {
-    let sources: Vec<crate::pb::Source> = {
+    let sources: Vec<(String, crate::pb::Source)> = {
         let st = node.state.lock().await;
         st.store
             .matching(|e| e.source.as_ref().is_some_and(|s| s.terrain.is_some()))
             .into_iter()
-            .filter_map(|e| e.source)
+            .filter_map(|e| Some((e.entity_id.clone(), e.source?)))
             .collect()
     };
     let mut out = Vec::new();
-    for s in &sources {
-        out.extend(crate::editions::named_tiles(node, s).await);
+    for (id, s) in &sources {
+        out.extend(crate::editions::named_tiles(node, id, s).await);
     }
     out
 }
@@ -962,11 +1086,11 @@ mod tests {
             terrain: Some(crate::pb::TerrainSet { tiles: vec![WeatherTile { lat0: 31.0, lon0: -8.0, size_deg: 0.25, object_id: "ground".into(), ..Default::default() }], ..Default::default() }),
             ..Default::default()
         };
-        let mut w = wants_of("src-x", &s, &[(30.0, -10.0)], &[(31.0, -8.0)], 7 * 3_600_000);
+        let mut w = wants_of("src-x", &s, &[(30.0, -10.0)], &[(31.0, -8.0)], 7 * 3_600_000, None);
         w.sort_by_key(|w| w.order);
         let ids: Vec<&str> = w.iter().map(|w| w.id.as_str()).collect();
         assert_eq!(ids, ["ground", "now", "later", "past"]);
         // A square not over any area isn't wanted.
-        assert!(wants_of("src-x", &s, &[(35.0, -10.0)], &[], 0).is_empty());
+        assert!(wants_of("src-x", &s, &[(35.0, -10.0)], &[], 0, None).is_empty());
     }
 }

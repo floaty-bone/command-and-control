@@ -214,6 +214,11 @@ message HeldSource {
   // many failed their check since the node started (each dropped and fetched again).
   google.protobuf.Timestamp verified_time = 10;
   uint32 failed = 11;
+  // A versioned source's edition in force here (CRITICAL_DATA_PLAN.md step 4), "GLO-30 · EGM96 v1 r17"; and the next,
+  // held beside it until it takes effect and is whole over this node's reach, with how much of it is held, percent.
+  string edition = 12;
+  string next_edition = 13;
+  uint32 next_percent = 14;
 }
 
 // A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).

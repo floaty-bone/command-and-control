@@ -24,6 +24,14 @@ export interface HeldSource {
   live: boolean
   /** A model's run: "GFS"; empty for the rest. */
   model: string
+  /** A versioned source's (CRITICAL_DATA_PLAN.md steps 3, 4): the edition in force here, "GLO-30 · EGM96 v1 r17"; the
+   *  next, held beside it until it takes over, with how much of it is held, percent; when its held objects were
+   *  last all checked (seconds on the node's clock, 0 never) and how many failed since the node started. */
+  edition: string
+  nextEdition: string
+  nextPercent: number
+  verifiedAt: number
+  failed: number
 }
 
 export interface HeldData {
@@ -54,6 +62,11 @@ export function entityToHeld(e: Entity): HeldData | null {
       off: s.off,
       live: s.live,
       model: s.model,
+      edition: s.edition,
+      nextEdition: s.nextEdition,
+      nextPercent: s.nextPercent,
+      verifiedAt: s.verifiedTime ? fromTime(s.verifiedTime) : 0,
+      failed: s.failed,
     })),
     reachM: h.reachM,
     bytes: Number(h.bytes),

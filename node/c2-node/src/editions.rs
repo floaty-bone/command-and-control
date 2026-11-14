@@ -98,10 +98,45 @@ pub async fn used(node: &crate::node::Node) -> Vec<crate::pb::DataUsed> {
     out
 }
 
-/// The edition in force of those a source carries: the one no other replaces. They were checked when taken.
+/// The newest edition a source carries, effective or not: the one no other replaces. They were checked when taken.
 pub fn current(editions: &[SignedEdition]) -> Option<Edition> {
     let all: Vec<Edition> = editions.iter().filter_map(read).collect();
     all.iter().find(|e| !all.iter().any(|o| replaces(o, e))).cloned()
+}
+
+/// Whether an edition has taken effect at `now_ms` (unset: as soon as held).
+pub fn effective(e: &Edition, now_ms: i64) -> bool {
+    e.effective_from.as_ref().is_none_or(|t| crate::sources::ms(t) <= now_ms)
+}
+
+/// Whether an edition is past its effective end (a cycled source's): still used, out of date.
+pub fn expired(e: &Edition, now_ms: i64) -> bool {
+    e.effective_until.as_ref().is_some_and(|t| crate::sources::ms(t) <= now_ms)
+}
+
+/// Newest first, as `replaces` orders them.
+fn newest_first(editions: &[SignedEdition]) -> Vec<Edition> {
+    let mut all: Vec<Edition> = editions.iter().filter_map(read).collect();
+    all.sort_by(|a, b| if replaces(a, b) { std::cmp::Ordering::Less } else if replaces(b, a) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });
+    all
+}
+
+/// The edition in force on this node (CRITICAL_DATA_PLAN.md step 4): the newest that has taken effect and that the
+/// node holds whole for its reach (`whole`); while none newer is whole, the one before it stays in force. With none
+/// whole, the newest in effect. None before any takes effect.
+pub fn in_force(editions: &[SignedEdition], now_ms: i64, whole: impl Fn(&Edition) -> bool) -> Option<Edition> {
+    let live: Vec<Edition> = newest_first(editions).into_iter().filter(|e| effective(e, now_ms)).collect();
+    live.iter().find(|e| whole(e)).or(live.first()).cloned()
+}
+
+/// The edition coming after the one in force: newer, and either not yet in effect or not yet whole here.
+pub fn next(editions: &[SignedEdition], in_force: Option<&Edition>) -> Option<Edition> {
+    let all = newest_first(editions);
+    let newest = all.first()?;
+    match in_force {
+        Some(f) if f.version == newest.version && f.revision == newest.revision && f.made_by == newest.made_by => None,
+        _ => Some(newest.clone()),
+    }
 }
 
 /// A sheet's list of parts: decoded once, from this node's copy or any holder's (its id is its hash).
@@ -115,18 +150,43 @@ pub async fn sheet_list(node: &crate::node::Node, id: &str) -> Option<std::sync:
     Some(list)
 }
 
-/// A terrain source's squares that its edition in force names (CRITICAL_DATA_PLAN.md step 3): the only ones any
-/// reader uses. A square no held sheet names is not held, whatever the source lists; a source with no edition has none.
-pub async fn named_tiles(node: &crate::node::Node, source: &crate::pb::Source) -> Vec<crate::pb::WeatherTile> {
-    let Some(set) = &source.terrain else { return Vec::new() };
-    let Some(edition) = current(&source.editions) else { return Vec::new() };
-    let mut named = std::collections::HashSet::new();
+/// Every part an edition's sheets name, its sheets fetched by their hashes. A sheet that can't be had names none.
+pub async fn parts(node: &crate::node::Node, edition: &Edition) -> Vec<SheetPart> {
+    let mut out = Vec::new();
     for sheet in &edition.sheets {
         if let Some(list) = sheet_list(node, &sheet.object_id).await {
-            named.extend(list.parts.iter().filter(|p| !p.object_id.is_empty()).map(|p| p.object_id.clone()));
+            out.extend(list.parts.iter().filter(|p| !p.object_id.is_empty()).cloned());
         }
     }
-    set.tiles.iter().filter(|t| named.contains(&t.object_id)).cloned().collect()
+    out
+}
+
+/// The edition in force on this node for a source: as its on-board pass chose it (whole for its reach), or, before
+/// one has, the newest in effect.
+pub fn in_force_here(node: &crate::node::Node, source_id: &str, source: &crate::pb::Source) -> Option<Edition> {
+    let chosen = node.in_force.lock().expect("in force").get(source_id).cloned();
+    let all: Vec<Edition> = source.editions.iter().filter_map(read).collect();
+    if let Some(c) = chosen
+        && let Some(e) = all.into_iter().find(|e| e.version == c.version && e.revision == c.revision && e.made_by == c.made_by)
+    {
+        return Some(e);
+    }
+    in_force(&source.editions, crate::node::Node::now_ms(), |_| true)
+}
+
+/// A terrain source's squares as the edition in force names them (CRITICAL_DATA_PLAN.md steps 3, 4): the only ones
+/// any reader uses. A square no held sheet names is not held, whatever the source lists; a source with no edition in
+/// force has none.
+pub async fn named_tiles(node: &crate::node::Node, source_id: &str, source: &crate::pb::Source) -> Vec<crate::pb::WeatherTile> {
+    if source.terrain.is_none() {
+        return Vec::new();
+    }
+    let Some(edition) = in_force_here(node, source_id, source) else { return Vec::new() };
+    parts(node, &edition)
+        .await
+        .into_iter()
+        .map(|p| crate::pb::WeatherTile { lat0: p.lat0, lon0: p.lon0, size_deg: p.size_deg, object_id: p.object_id, ..Default::default() })
+        .collect()
 }
 
 /// The 5° sheet a part falls in, by its south-west corner.
@@ -213,6 +273,40 @@ mod tests {
         let bytes = lie.encode_to_vec();
         let forged = SignedEdition { signature: gw.key.sign(&bytes).to_bytes().to_vec(), edition: bytes, certificate: Some(gw.certificate.clone()) };
         assert!(check(&forged, &ca.public(), "test", |_| false).unwrap_err().contains("made by gw-2"));
+    }
+
+    fn at(ms: i64) -> Option<prost_types::Timestamp> {
+        Some(crate::sources::timestamp(ms))
+    }
+
+    /// CRITICAL_DATA_PLAN.md step 4: the next edition held but unused before its time, switched at it; a node short
+    /// of part of it keeps the old.
+    #[test]
+    fn the_next_edition_takes_over_at_its_time_and_once_whole() {
+        let ca = ca();
+        let gw = node(&ca, "gw-1", &[pki::DATA]);
+        let old = Edition { version: "v1".into(), made_time: at(1_000), ..edition(5) };
+        let new = Edition { version: "v2".into(), made_time: at(2_000), effective_from: at(10_000), ..edition(1) };
+        let signed = vec![sign(&gw, "gw-1", new.clone()), sign(&gw, "gw-1", old.clone())];
+        let whole = |_: &Edition| true;
+        // Before its time: the old one is in force, the new one next.
+        let f = in_force(&signed, 9_999, whole).unwrap();
+        assert_eq!(f.version, "v1");
+        assert_eq!(next(&signed, Some(&f)).unwrap().version, "v2");
+        // At it: switched.
+        let f = in_force(&signed, 10_000, whole).unwrap();
+        assert_eq!(f.version, "v2");
+        assert!(next(&signed, Some(&f)).is_none());
+        // In effect but not held whole here: the old one stays.
+        let short = |e: &Edition| e.version != "v2";
+        assert_eq!(in_force(&signed, 20_000, short).unwrap().version, "v1");
+        // Nothing whole: the newest in effect. Nothing in effect yet: none.
+        assert_eq!(in_force(&signed, 20_000, |_| false).unwrap().version, "v2");
+        let only_new = vec![sign(&gw, "gw-1", new.clone())];
+        assert!(in_force(&only_new, 9_999, whole).is_none());
+        // A cycled edition past its end: still used, out of date.
+        let ended = Edition { effective_until: at(30_000), ..new };
+        assert!(!expired(&ended, 29_999) && expired(&ended, 30_000));
     }
 
     #[test]

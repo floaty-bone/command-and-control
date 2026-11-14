@@ -717,6 +717,24 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: uint32 failed = 11;
    */
   failed: number;
+
+  /**
+   * A versioned source's edition in force here (CRITICAL_DATA_PLAN.md step 4), "GLO-30 · EGM96 v1 r17"; and the next,
+   * held beside it until it takes effect and is whole over this node's reach, with how much of it is held, percent.
+   *
+   * @generated from field: string edition = 12;
+   */
+  edition: string;
+
+  /**
+   * @generated from field: string next_edition = 13;
+   */
+  nextEdition: string;
+
+  /**
+   * @generated from field: uint32 next_percent = 14;
+   */
+  nextPercent: number;
 };
 
 /**

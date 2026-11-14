@@ -47,7 +47,7 @@ Every source file in `node/sources/` names its tier; today's 21 files are assign
 | 1 | Tiers: every source names its tier; each tier's rules in one place; the tier and an old age shown | ✅ |
 | 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ✅ |
 | 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ✅ |
-| 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ⬜ |
+| 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ✅ |
 | 5 | Readiness and carried data: each node's data per tier at a glance; an edition exported to a file and loaded with no network; a no-internet switch | ⬜ |
 
 ---
@@ -232,6 +232,26 @@ let go once no live order's route names them (`data_used`), then age out as othe
 **Verify.** `sim:editions` gains a test clock: next edition held but unused before its time, switched at it; a node
 short of part of it keeps the old and says so; events dropped at their end with the internet cut; perishable data
 past its age said.
+
+*As built (2026-11-14):*
+
+- **In force, per node.** Each on-board pass chooses, per versioned source, the newest edition in effect that the
+  node holds whole over its reach (`editions::in_force`; the parts within reach all pinned), else the one before;
+  the next is pinned beside it. Readers take the squares of the edition in force from its sheets, so an older one
+  stays usable while the newer fills in. `HeldSource` carries `edition`, `next_edition`, `next_percent`; the source's
+  inspector shows a **Next** line per node loading one (`GLO-30 · EGM96 v2 r1 · loading 40% · asset-2`).
+- **The publisher** keeps the edition before beside a new one while the new one isn't in effect yet or is of another
+  version (one back, no more). `C2_EDITION_EFFECTIVE_IN_S` delays a new terrain edition's `effective_from`.
+- **Events** live to their valid-to with no fetch since (were capped at 3 × `every`, at least 15 min); one with none
+  gets the source's `max_age`, which an event file may now set. **Perishable live items** live at least to their
+  observation time plus `max_age`.
+- **Out of date / old** is said once per node and source as a Caution alert (`asset-1: GFS 0.25° (NOAA) 14 h old`,
+  `asset-1: Airfields out of date`), cleared when current. A cycled edition past `effective_until` is out of date.
+- **Old editions let go:** a node pins only the in-force and next editions' parts, so a superseded edition's squares
+  are unpinned and age out. Not done: keeping them while a live order's route names them. Its route was checked
+  against current data on every change anyway, and `data_used` still records which edition it was planned on.
+- **The test clock** is a mesh test with a real clock (`tests/editions.rs`: an edition effective 4 s later switches in
+  at that time), and unit tests for the rest.
 
 ## Step 5 — Readiness and carried data
 

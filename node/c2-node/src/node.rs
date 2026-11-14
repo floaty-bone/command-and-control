@@ -264,6 +264,10 @@ pub struct Node {
     pub sheets: std::sync::Mutex<HashMap<String, Arc<crate::pb::SheetList>>>,
     /// What the held-data checks found (`scrub`).
     pub scrub: std::sync::Mutex<crate::scrub::Tally>,
+    /// Each versioned source's edition in force here, as the on-board pass chose it (CRITICAL_DATA_PLAN.md step 4).
+    pub in_force: std::sync::Mutex<HashMap<String, crate::pb::Edition>>,
+    /// Sources this node has said are old or out of date, so each is said once.
+    pub said_old: std::sync::Mutex<std::collections::HashSet<String>>,
     /// The agents serving peers, as their presence last said, by node (NODE_AGENT_PLAN step 2).
     pub peer_agents: std::sync::Mutex<BTreeMap<String, crate::pb::AgentPresence>>,
     /// The last word from another node's agent on an asker's jobs here, by (that node, asker).
@@ -384,6 +388,8 @@ impl Node {
             verified: Default::default(),
             sheets: Default::default(),
             scrub: Default::default(),
+            in_force: Default::default(),
+            said_old: Default::default(),
             peer_agents: std::sync::Mutex::new(BTreeMap::new()),
             remote_jobs: std::sync::Mutex::new(HashMap::new()),
             jobs_running: std::sync::Mutex::new(HashSet::new()),
