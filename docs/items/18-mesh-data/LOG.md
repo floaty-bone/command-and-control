@@ -3,6 +3,19 @@
 What was built for this item and how it was checked; fixes and findings under Notes, oldest first. The status at a
 glance is in [PROGRESS.md](../../PROGRESS.md), the design in the plan beside this file.
 
+Every asset holds what it decides with before it needs it, and data moves round the mesh without starving the link,
+with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_STRATEGY.md](DATA_STRATEGY.md).
+
+| Step | What | Status | Commit |
+| ---- | ---- | ------ | ------ |
+| 1 | Ready for the order: critical data along the route, the operator confirms when short | 🟡 in progress | |
+| 2 | Transfers in pieces | | |
+| 3 | Links by class, and the load over a wire | | |
+| 4 | Holdings announced, the nearest holder asked | | |
+| 5 | Two copies of critical data | | |
+| 6 | No centre: a cut group keeps going | | |
+| 7 | A build per role | | |
+
 *Outlined 2026-11-13, after item 17; to be planned in full before it starts.* The user: the internet can be cut from
 every node, and critical data (terrain first) must stay available; the mesh mixes drones, operator laptops and
 tablets, and big storage and compute machines, and the dev PC holds only a slice (Morocco) because of its disk. Agreed
