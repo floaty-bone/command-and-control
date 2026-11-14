@@ -58,7 +58,7 @@ each tick. Battery is a float, rounded wherever it's shown or quoted in a refusa
 
 *Verified:* a 20-minute headless run took ALPHA-1 82 → 59.8% and BRAVO-2 64 → 41.8% (about 1.1% a minute), vehicles
 by 1.9–2.6% and ECHO-5 23 → 20.6%, with runtimes of 54 and 38 minutes for the aircraft. The browser check did not
-complete: the automation tab stopped answering screenshot calls (see the testing caveat in PROGRESS.md), so the
+complete: the automation tab stopped answering screenshot calls (see the testing caveat in [general/LOG.md](../general/LOG.md)), so the
 panel row is unconfirmed by eye. Type check and lint are clean.
 
 ### Step 2 — Components and the health roll-up ✅

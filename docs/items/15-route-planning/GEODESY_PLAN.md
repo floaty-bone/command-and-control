@@ -1,7 +1,7 @@
 # Geodesy: heights and distances as navigation software has them
 
 **Done 2026-11-09** (`6ba42a2`, `eb1b799`, `cea4d91`, `31a0b10`, `cc0dcc3`); as built, with measurements, in
-[PROGRESS.md](../../PROGRESS.md).
+[LOG.md](./LOG.md).
 
 *Planned 2026-11-09, at the user's request after the Atlantic order (5,719 km). Part of roadmap item 15, route
 planning; it comes before step 4.3c.*

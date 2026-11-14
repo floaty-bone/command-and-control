@@ -88,7 +88,7 @@ held to every limit the search's is.
 
 - `c2-route` 153 tests (6 MINCO, 7 refinement, every earlier test with the refinement on by default).
 - The dumped demo orders replayed (`npm run bench:route` / `replay`, `C2_REFINE_DEBUG=1` for each try and
-  `C2_REFINE_POINTS=1` for both profiles): see the results in [PROGRESS.md](../../PROGRESS.md) under item 15.
+  `C2_REFINE_POINTS=1` for both profiles): see the results in [LOG.md](./LOG.md).
 - Every refined route taken by the node's 4D check (`CHECK taken`) in the replay.
 
 ## Fixed after the first try in the demo (2026-11-12)

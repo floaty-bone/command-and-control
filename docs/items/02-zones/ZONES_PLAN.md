@@ -161,7 +161,7 @@ re-type it to Watch (label, line style and list all update), two-step delete, an
 the draft **draped over the terrain** like a finished zone. Straight 3D chords between corners at different heights
 made edges look crossed when they weren't (or the reverse), so the operator saw one shape and the crossing check
 judged another. Testing also exposed a pick error that affected every ground click while terrain refines; fixed in
-`map/groundPick.ts` (see PROGRESS.md).
+`map/groundPick.ts` (see [general/LOG.md](../general/LOG.md)).
 
 - **New Zone** at the foot of the Zones list enters drawing mode, using the same modal pattern as tasking (map
   cursor changes, hint bar, Esc cancels):

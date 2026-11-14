@@ -138,7 +138,7 @@ exists (step 2); the tuning is recorded here as it happens.
 
 ### Search: how hard it looks
 
-Defaults as of 2026-11-08 (the finer mesh and the exact search, PROGRESS.md item 15); the values first planned were
+Defaults as of 2026-11-08 (the finer mesh and the exact search, LOG.md); the values first planned were
 250 m, 10 km, 300 m, 2 s and 1.0.
 
 | Setting | Unit | Default | Bounds | Trade |
@@ -305,7 +305,7 @@ steps are grouped in seven parts.
 - **`sim:zones`** (new): two operators on two nodes; edits to different fields at once both stand.
 - **Headless Chrome:** edited on one operator, seen on another.
 
-**Done (2026-11-06).** As above, every check passing; see PROGRESS.md for what each found.
+**Done (2026-11-06).** As above, every check passing; see LOG.md for what each found.
 
 #### Step 1.2 — Settings, presets and routes on the wire; the simulator flies a route ✅
 

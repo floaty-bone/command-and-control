@@ -1,10 +1,11 @@
 # Docs
 
-Start with [PROGRESS.md](./PROGRESS.md): what's built, what's next, and how to run it.
+Start with [PROGRESS.md](./PROGRESS.md): what's built and what's next.
 
 | | |
 | --- | --- |
 | [PROGRESS.md](./PROGRESS.md) | The one-glance status: now, the roadmap, the scorecard. Updated with every step. |
+| [RUNNING.md](./RUNNING.md) | How to run it: the dev stack, each part on its own, the drills and checks. |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | The target system: nodes, the mesh, the data model, and where we diverge from Lattice. |
 | [FUTURE.md](./FUTURE.md) | Things to do one day, so they aren't forgotten. |
 | [ISSUES.md](./ISSUES.md) | Known problems left for later; deleted when fixed. |
@@ -12,8 +13,10 @@ Start with [PROGRESS.md](./PROGRESS.md): what's built, what's next, and how to r
 ## Items
 
 Each roadmap item has a folder in [items/](./items/) holding everything about it: its plan (`*_PLAN.md`, step-by-step
-detail), any later plans that grew out of it, and the research it was planned from. Plan files keep their names, so
-`ROUTE_PLANNING_PLAN step 4.2` in a code comment still finds its file.
+design), any later plans that grew out of it, the research it was planned from, and `LOG.md` (what was built, how it
+was checked, the fixes along the way). Plan files keep their names, so `ROUTE_PLANNING_PLAN step 4.2` in a code
+comment still finds its file. [general/](./items/general/LOG.md) holds work outside the items (the map, the demo) and
+things to know when working on the code.
 
 | Item | Folder | Holds |
 | --- | --- | --- |

@@ -2,7 +2,7 @@
 
 Problems found along the way and left for later: what's wrong, where it showed, and what fixing it involves. Not
 features (those are [FUTURE.md](./FUTURE.md)) and not the roadmap. When one is fixed, its entry is deleted and the fix
-is recorded in [PROGRESS.md](./PROGRESS.md). Newest at the bottom.
+is recorded in its item's log (`items/<item>/LOG.md`). Newest at the bottom.
 
 ## A terrain square is fetched from a peer within 5 s
 
@@ -79,3 +79,22 @@ encoding), or give tiles no skirts where their neighbours are at the same level.
 airfields within reach beside the operator's landing sites, and an order's stored Lost link route flies to the best by
 merit, so a drone may be sent to an airport it can't use. Fixing it: diverts from the operator's landing sites and
 home only (airfields off, or per vehicle), and the OurAirports source kept as a map layer, not decision data.
+
+## A signal's fix is a little overconfident
+
+*Found 2026-11-02, item 11 step 5 (moved here from PROGRESS.md's notes).* In a short burst each receiver's bearing
+error barely changes and the bearings are taken up to 5 s apart, so the 95% ellipse held the truth 80 to 100% of the
+time per run for the hidden transmitter, 87 to 93% over all fixes, after two simulator faults were fixed. Not padded
+to pass; see SENSOR_PICTURE_PLAN step 5.
+
+Fixing it: account for the bearings' correlated error within a burst (or the time between them) when the fix's
+ellipse is sized, then re-run the coverage count.
+
+## The coastline is stair-stepped
+
+*Found 2026-10-11 (moved here from PROGRESS.md's notes).* The shore follows the terrain mesh grid, stair-stepped from
+far out. A sea overlay drawn from the coastline polygons (one GroundPrimitive per tile with a custom material) froze
+the page and was backed out; it is `stash@{0}` ("wip: overture buildings, streets, sea overlay (froze page)").
+Found on the old Terrarium terrain; not re-checked on GLO-30 (item 17).
+
+Fixing it: merge the sea into a few primitives, not hundreds; check first whether GLO-30 still shows it.
