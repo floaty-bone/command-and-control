@@ -6,7 +6,7 @@ Start with [PROGRESS.md](./PROGRESS.md): what's built and what's next.
 | --- | --- |
 | [PROGRESS.md](./PROGRESS.md) | The one-glance status: now, the roadmap, the scorecard. Updated with every step. |
 | [RUNNING.md](./RUNNING.md) | How to run it: the dev stack, each part on its own, the drills and checks. |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | The target system: nodes, the mesh, the data model, and where we diverge from Lattice. |
+| [architecture/](./architecture/README.md) | How the system is built, for a new engineer: the diagrams, [ARCHITECTURE.md](./architecture/ARCHITECTURE.md) (the target design), [DATA_SOURCES.md](./architecture/DATA_SOURCES.md) (tiers, editions, data without the internet). |
 | [FUTURE.md](./FUTURE.md) | Things to do one day, so they aren't forgotten. |
 | [ISSUES.md](./ISSUES.md) | Known problems left for later; deleted when fixed. |
 
@@ -19,7 +19,7 @@ comment still finds its file. [general/](./items/general/LOG.md) holds work outs
 things to know when working on the code.
 
 **Changing earlier work.** A plan records intent at the time it was written; the code is the truth and
-[ARCHITECTURE.md](./ARCHITECTURE.md) the current picture. When an item changes what an earlier item built:
+[ARCHITECTURE.md](./architecture/ARCHITECTURE.md) the current picture. When an item changes what an earlier item built:
 
 1. The new plan has a **Changes earlier work** section, filled by searching the code and older plans: what item N
    built, what changes, why. Where the old behaviour was the user's choice, it is put to them, never overridden silently.

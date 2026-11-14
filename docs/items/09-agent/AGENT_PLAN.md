@@ -1,6 +1,6 @@
 # The agent: orders in plain words
 
-Roadmap item 9. The first piece of the agent design in [ARCHITECTURE.md §17](../../ARCHITECTURE.md#17-agents-every-node-thinks).
+Roadmap item 9. The first piece of the agent design in [ARCHITECTURE.md §17](../../architecture/ARCHITECTURE.md#17-agents-every-node-thinks).
 
 **Goal:** the operator says what they want in plain words, an outcome rather than a sequence of clicks ("keep the
 road watched, and if anything hostile comes in send the nearest drone and tell me"; "Hawk searches AO, then bring

@@ -4,7 +4,7 @@ What was built for this item and how it was checked; fixes and findings under No
 glance is in [PROGRESS.md](../../PROGRESS.md), the design in the plan beside this file.
 
 The operator asks for an outcome in plain words; `c2-agent`, a process beside the node, carries it out with the
-operator's tools. See [AGENT_PLAN.md](AGENT_PLAN.md) and [ARCHITECTURE.md §17](../../ARCHITECTURE.md#17-agents-every-node-thinks).
+operator's tools. See [AGENT_PLAN.md](AGENT_PLAN.md) and [ARCHITECTURE.md §17](../../architecture/ARCHITECTURE.md#17-agents-every-node-thinks).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |

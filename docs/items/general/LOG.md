@@ -119,3 +119,9 @@ The status at a glance is in [PROGRESS.md](../../PROGRESS.md).
   one's, and Diverts and Performance are there at the click, folded, with a fading *Working out…* until the node
   answers (Diverts had appeared 2–7.5 s later, from nowhere). Checked in headless Chrome with the user's layout
   (`sim/probe-select.ts` times the node's answers). The node side takes effect when the nodes restart.
+- **2026-11-14 · Architecture docs in one folder.** `docs/architecture/` for a new engineer: a README (reading
+  order; as built against intended; how the pages are kept), ARCHITECTURE.md moved there (filename kept, so code
+  comments citing `ARCHITECTURE.md §N` still find it; every link to it fixed), a new DATA_SOURCES.md (the tiers,
+  editions, ageing, data without the internet, where the code is), and the two diagram pages' HTML in `diagrams/`,
+  so they are versioned with the code and published from there. `node/sources/README.md`: how to add a source.
+  Checked: every relative link in docs/ resolves (272); both diagrams render from the files in headless Chrome.

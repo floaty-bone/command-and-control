@@ -1,6 +1,6 @@
 # Node core: security
 
-Phase 5 of [ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the three-node mesh from
+Phase 5 of [ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the three-node mesh from
 [REPLICATION_PLAN.md](./REPLICATION_PLAN.md). The threat model is §10's: **assume an asset will be captured.**
 
 **Goal:** a node can't be impersonated. A captured or rogue node can't speak for another, can't issue orders it

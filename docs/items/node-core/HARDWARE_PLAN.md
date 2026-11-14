@@ -1,6 +1,6 @@
 # Node core: hardware
 
-Phase 7 of [ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the gateway and bridges
+Phase 7 of [ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the gateway and bridges
 from [GATEWAY_PLAN.md](./GATEWAY_PLAN.md). This is §2.1: the microcontroller under the node, running our own MPC and
 contingency, and the narrow setpoint and heartbeat link between them.
 

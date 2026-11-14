@@ -4,15 +4,11 @@ What's been built against the [Lattice benchmark](./reference/LATTICE_BENCHMARK.
 step. This page is the one-glance status; each roadmap item's folder in [items/](./items/) holds its plan and its log
 (what was built, how it was checked, the fixes along the way). How to run it all: [RUNNING.md](./RUNNING.md).
 
-**System map (the architecture as the code stands):** https://claude.ai/artifact/V3ieDWnKMgidjcUptfNmjV — a snapshot
-as of commit cfbb87c (2026-11-14); ask Claude to refresh it when the code moves on (same link).
-
-**Architecture views (five diagrams, read from the code alone):** https://claude.ai/artifact/ALybV9L5L4ndRCsKZY6mzM —
-mesh and boundaries, inside a node, the shared picture, the life of an order, when links fail. A snapshot as of commit
-2f7f953 (2026-11-14); ask Claude to refresh it when the code moves on (same link).
-
-The target architecture — nodes, the mesh, the data model and how we diverge from Lattice — is in
-[ARCHITECTURE.md](./ARCHITECTURE.md). Node core phases 1–6 have built it on the PC; phase 7 waits for the board.
+**How it is built:** [architecture/](./architecture/README.md) holds the diagrams (the five architecture views and
+the system map, as of commit 2f7f953, also at https://claude.ai/artifact/ALybV9L5L4ndRCsKZY6mzM and
+https://claude.ai/artifact/V3ieDWnKMgidjcUptfNmjV), [ARCHITECTURE.md](./architecture/ARCHITECTURE.md) (the target
+design; node core phases 1–6 have built it on the PC, phase 7 waits for the board) and
+[DATA_SOURCES.md](./architecture/DATA_SOURCES.md).
 
 **Now:** Roadmap item 15, route planning, is done (2026-11-11): all 17 steps of [ROUTE_PLANNING_PLAN.md](./items/15-route-planning/ROUTE_PLANNING_PLAN.md), through the agent choosing compromises (Qwen3.5 4B: Look in both roles) and the flight controller's monitors. Still off for path-planning development: `weather_constraints` and `fuel_limits` (and the simulator's `FUEL_LIMITS`), to be switched back on. **Item 16, fleet coordination, planned (2026-11-11):** [FLEET_PLAN.md](./items/16-fleet/FLEET_PLAN.md), six steps designed, the user's choices taken; survey in [FLEET_SURVEY.md](./items/16-fleet/FLEET_SURVEY.md). Next: step 1 (bids; weather and fuel limits back on). **MINCO refinement added to the planner (2026-11-12):** [MINCO_PLAN.md](./items/15-route-planning/MINCO_PLAN.md). **Item 17, terrain (GLO-30), done (2026-11-13):** the planner and the map read Copernicus GLO-30 from a store node, every zoom of the map from the page's node, so with the internet cut the held region (Morocco) plans and draws as before; `npm run check:terrain` checks they read one terrain. Committed with the uncommitted item 16 and long-route work its files were mixed with. **Item 19, critical data, done (2026-11-14):** every source in a tier with its limit; terrain signed as an edition by a node with the data right, checked by every node it reaches and wherever it is held, a bad copy fetched again; the next edition loaded ahead and switched in when whole; events kept to their end, old data said; each asset's data by tier at a glance; data carried on a file and loaded with no internet (`--no-internet`, `c2-node data export/import`). Weather stays off in the planner meanwhile.
 

@@ -1,6 +1,6 @@
 # Node core: data classes and replication
 
-Phase 4 of [ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the two nodes from
+Phase 4 of [ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the two nodes from
 [TWO_NODES_PLAN.md](./TWO_NODES_PLAN.md).
 
 **Goal:** a mesh of three nodes, where each kind of data moves by the rule its class needs (§4.2). Two operators edit

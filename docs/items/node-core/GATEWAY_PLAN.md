@@ -1,6 +1,6 @@
 # Node core: gateway and bridges
 
-Phase 6 of [ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the secured three-node mesh
+Phase 6 of [ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the secured three-node mesh
 from [SECURITY_PLAN.md](./SECURITY_PLAN.md). The gateway is §3's third role: the group control centre, with long
 history and the bridges to the outside (§8, §11).
 

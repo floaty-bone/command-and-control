@@ -1,0 +1,423 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>C2 Architecture Views</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: one column of five numbered views, each a flat panel holding one drawing; dense, grey, one amber accent for the mesh and the order's path. */
+:root {
+  --bg: #d9d9d7; --panel: #e4e4e2; --box: #eeeeec; --node: #f6f6f4;
+  --fg: #1d1e20; --dim: #5d5f63; --line: #aeafb0; --wire: #6d6f73;
+  --accent: #b8681a;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #1c1d1f; --panel: #232427; --box: #2b2c30; --node: #323338;
+  --fg: #d9dadc; --dim: #8e9095; --line: #3d3f44; --wire: #8a8c91;
+  --accent: #e39a4c; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #1c1d1f; --panel: #232427; --box: #2b2c30; --node: #323338;
+  --fg: #d9dadc; --dim: #8e9095; --line: #3d3f44; --wire: #8a8c91;
+  --accent: #e39a4c; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font: 400 13px/1.5 var(--sans); }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 20px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 15px; font-weight: 600; margin: 0; }
+.meta { color: var(--dim); font-size: 12px; }
+nav { display: flex; flex-wrap: wrap; gap: 2px; margin: 10px 0 0; }
+nav a { color: var(--dim); text-decoration: none; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); background: var(--panel); }
+nav a:hover, nav a:focus-visible { color: var(--fg); outline: none; border-color: var(--wire); }
+section { margin-top: 28px; }
+.sh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+h2 { font-size: 13px; font-weight: 600; margin: 0; }
+h2 span { color: var(--accent); font-variant-numeric: tabular-nums; margin-right: 8px; }
+.q { color: var(--dim); font-size: 12px; }
+figure { margin: 0; }
+.fig { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); }
+.fig svg { display: block; width: 100%; height: auto; min-width: 980px; }
+figcaption { color: var(--dim); font-size: 12px; max-width: 900px; margin-top: 8px; }
+figcaption b { color: var(--fg); font-weight: 600; }
+code, .mono { font-family: var(--mono); font-size: 11px; }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.trio .fig svg { min-width: 0; }
+.trio h3 { font-size: 12px; font-weight: 600; margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.trio ul { margin: 0; padding: 8px 10px 10px 24px; color: var(--dim); font-size: 12px; }
+@media (max-width: 860px) { .trio { grid-template-columns: minmax(0, 1fr); } }
+.tbl { overflow-x: auto; border: 1px solid var(--line); background: var(--panel); margin-top: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th { text-align: left; font-weight: 400; color: var(--dim); padding: 4px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 3px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--dim); font-size: 12px; margin-top: 6px; }
+.sw { display: inline-block; width: 18px; height: 10px; vertical-align: -1px; margin-right: 6px; }
+.sw.ours { background: var(--box); border: 1px solid var(--line); }
+.sw.ext { border: 1px dashed var(--dim); }
+.sw.host { border: 1px dotted var(--wire); }
+.sw.mesh { border-top: 2px solid var(--accent); height: 0; vertical-align: 3px; }
+
+/* drawing marks */
+.bx { fill: var(--box); stroke: var(--line); }
+.nd { fill: var(--node); stroke: var(--wire); }
+.ext { fill: none; stroke: var(--dim); stroke-dasharray: 4 3; }
+.host { fill: none; stroke: var(--wire); stroke-dasharray: 1.5 3; }
+.frame { fill: var(--panel); stroke: var(--wire); }
+.bus { fill: var(--box); stroke: var(--accent); }
+.note { fill: var(--panel); stroke: var(--line); }
+.noted { fill: none; stroke: var(--dim); stroke-dasharray: 4 3; }
+.t { fill: var(--fg); font: 600 12px var(--sans); }
+.d { fill: var(--dim); font: 400 10.5px var(--sans); }
+.k { fill: var(--dim); font: 400 10px var(--mono); }
+.g { fill: var(--fg); font: 600 10.5px var(--sans); }
+.c { fill: var(--dim); font: 600 9.5px var(--sans); letter-spacing: .08em; }
+.at { fill: var(--accent); font: 600 11px var(--sans); }
+.w { stroke: var(--wire); fill: none; stroke-width: 1.2; }
+.wa { stroke: var(--accent); fill: none; stroke-width: 1.6; }
+.wd { stroke: var(--accent); fill: none; stroke-width: 1.2; stroke-dasharray: 5 4; }
+.life { stroke: var(--line); stroke-dasharray: 3 4; }
+.rule { stroke: var(--line); }
+.ah { fill: var(--wire); }
+.aha { fill: var(--accent); }
+.dot { fill: var(--accent); }
+.st { fill: var(--box); stroke: var(--wire); }
+.start { fill: var(--fg); }
+</style>
+
+<div class="wrap">
+<header>
+  <h1>C2 Architecture Views</h1>
+  <span class="meta">Five views, read from the code at commit 2f7f953 (2026-11-14). Structure: 1 and 3. The inside of the one binary: 2. Behaviour: 4 and 5.</span>
+</header>
+<nav aria-label="Views">
+  <a href="#mesh">1 Mesh and boundaries</a><a href="#node">2 Inside a node</a><a href="#picture">3 Shared picture</a><a href="#order">4 Life of an order</a><a href="#links">5 When links fail</a>
+</nav>
+
+<!-- 1 ─────────────────────────────────────────── -->
+<section id="mesh">
+<div class="sh"><h2><span>1</span>Mesh and boundaries</h2><span class="q">What runs as its own process, on which computer, and what crosses each boundary.</span></div>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 1200 560" role="img" aria-label="Three node computers, operator, gateway and asset, each running c2-node with its own clients, joined by a zenoh mesh; outside systems attach to the gateway and the flight controller to the asset node.">
+<defs>
+  <marker id="m1" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker>
+</defs>
+<!-- row A: outside this computer -->
+<rect class="bx" x="40" y="20" width="150" height="56"/><text class="t" x="52" y="43">MediaMTX</text><text class="d" x="52" y="62">video server, RTSP in</text>
+<rect class="ext" x="220" y="20" width="160" height="56"/><text class="t" x="232" y="43">Language model</text><text class="d" x="232" y="62">Claude, or a local one</text>
+<rect class="ext" x="430" y="20" width="100" height="56"/><text class="t" x="442" y="43">TAK clients</text><text class="d" x="442" y="62">ATAK, WinTAK</text>
+<rect class="ext" x="545" y="20" width="100" height="56"/><text class="t" x="557" y="43">Lattice</text><text class="d" x="557" y="62">its REST API</text>
+<rect class="ext" x="660" y="20" width="110" height="56"/><text class="t" x="672" y="43">Internet</text><text class="d" x="672" y="62">weather, terrain</text>
+<rect class="bx" x="1000" y="20" width="160" height="56"/><text class="t" x="1012" y="43">Flight controller</text><text class="d" x="1012" y="62">firmware, its own MCU</text>
+
+<!-- hosts -->
+<rect class="host" x="20" y="100" width="370" height="370"/><text class="c" x="32" y="118">OPERATOR NODE</text>
+<rect class="host" x="410" y="100" width="370" height="370"/><text class="c" x="422" y="118">GATEWAY NODE</text>
+<rect class="host" x="800" y="100" width="380" height="370"/><text class="c" x="812" y="118">ASSET NODE</text>
+
+<!-- row B: client processes -->
+<rect class="bx" x="40" y="130" width="150" height="100"/><text class="t" x="52" y="152">Browser</text><text class="d" x="52" y="171">main window</text><text class="d" x="52" y="187">telemetry windows</text><text class="d" x="52" y="203">tile + weather workers</text>
+<rect class="bx" x="220" y="130" width="160" height="100"/><text class="t" x="232" y="152">c2-agent</text><text class="d" x="232" y="171">child of the node,</text><text class="d" x="232" y="187">restarted if it stops</text><text class="d" x="232" y="203">authority from its card</text>
+<rect class="bx" x="820" y="130" width="170" height="100"/><text class="t" x="832" y="152">Vehicle workload</text><text class="d" x="832" y="171">publishes its asset</text><text class="d" x="832" y="187">reports order steps</text><text class="k" x="832" y="203">demo: frontend/sim</text>
+
+<!-- row C: the node, one binary -->
+<rect class="nd" x="40" y="290" width="340" height="60"/><text class="t" x="52" y="314">c2-node</text><text class="d" x="52" y="333">certificate role: operator</text>
+<rect class="nd" x="430" y="290" width="340" height="60"/><text class="t" x="442" y="314">c2-node</text><text class="d" x="442" y="333">role: gateway · bridges TAK and Lattice, keeps history</text>
+<rect class="nd" x="820" y="290" width="340" height="60"/><text class="t" x="832" y="314">c2-node</text><text class="d" x="832" y="333">role: asset · flies its vehicle through the MCU</text>
+
+<!-- row D: what each keeps on disk -->
+<rect class="bx" x="40" y="390" width="140" height="56"/><text class="t" x="52" y="412">SQLite</text><text class="d" x="52" y="431">its picture and orders</text>
+<rect class="bx" x="430" y="390" width="150" height="56"/><text class="t" x="442" y="412">SQLite, history</text><text class="d" x="442" y="431">Parquet for DuckDB</text>
+<rect class="bx" x="620" y="390" width="150" height="56"/><text class="t" x="632" y="412">Terrain store</text><text class="d" x="632" y="431">GLO-30 tiles</text>
+<rect class="bx" x="820" y="390" width="150" height="56"/><text class="t" x="832" y="412">SQLite</text><text class="d" x="832" y="431">plus flight logs</text>
+<line class="w" x1="110" y1="350" x2="110" y2="389" marker-end="url(#m1)"/>
+<line class="w" x1="505" y1="350" x2="505" y2="389" marker-end="url(#m1)"/>
+<line class="w" x1="695" y1="350" x2="695" y2="389" marker-start="url(#m1)" marker-end="url(#m1)"/>
+<line class="w" x1="895" y1="350" x2="895" y2="389" marker-end="url(#m1)"/>
+
+<!-- crossings -->
+<line class="w" x1="115" y1="77" x2="115" y2="129" marker-end="url(#m1)"/><text class="d" x="121" y="93">WHEP</text>
+<line class="w" x1="300" y1="130" x2="300" y2="77" marker-end="url(#m1)"/><text class="d" x="306" y="93">HTTPS</text>
+<line class="w" x1="480" y1="77" x2="480" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="486" y="180">CoT over TCP,</text><text class="d" x="486" y="194">UDP multicast</text>
+<line class="w" x1="595" y1="77" x2="595" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="601" y="180">PUT entities,</text><text class="d" x="601" y="194">long-poll events</text>
+<line class="w" x1="705" y1="77" x2="705" y2="289" marker-end="url(#m1)"/><text class="d" x="711" y="180">HTTPS,</text><text class="d" x="711" y="194">under lease</text>
+<line class="w" x1="1080" y1="77" x2="1080" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/>
+<text class="d" x="1086" y="146">serial link</text><text class="d" x="1086" y="160">COBS + CRC-32</text><text class="d" x="1086" y="174">heartbeat 10 Hz</text><text class="d" x="1086" y="188">↓ route, guard</text><text class="d" x="1086" y="202">↑ state, health</text>
+<line class="w" x1="115" y1="231" x2="115" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="121" y="254">WebSocket /api</text><text class="d" x="121" y="268">as OPERATOR</text>
+<line class="w" x1="300" y1="231" x2="300" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="306" y="254">same API</text><text class="d" x="306" y="268">as AGENT</text>
+<line class="w" x1="905" y1="231" x2="905" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="911" y="254">same API</text><text class="d" x="911" y="268">as WORKLOAD</text>
+
+<!-- the mesh -->
+<path class="wa" d="M210 350 V510 M600 350 V510 M990 350 V510 M210 510 H990"/>
+<circle class="dot" cx="210" cy="510" r="3"/><circle class="dot" cx="600" cy="510" r="3"/><circle class="dot" cx="990" cy="510" r="3"/>
+<text class="at" x="600" y="532" text-anchor="middle">zenoh mesh · TLS · links configured, no discovery</text>
+<text class="d" x="600" y="548" text-anchor="middle">every message sealed (ed25519) by the node that owns it · a node's role comes from its certificate · revoked certificates are refused</text>
+</svg>
+</div>
+<div class="legend"><span><i class="sw ours"></i>runs our code</span><span><i class="sw ext"></i>outside the system</span><span><i class="sw host"></i>one computer</span><span><i class="sw mesh"></i>the mesh</span></div>
+<figcaption>Every node runs the same <code>c2-node</code> binary, and its certificate gives it its role. The browser, the agent and the vehicle's workload are all clients of one WebSocket API, each seated under its own client role. The gateway alone bridges TAK and Lattice and keeps history, which <code>main.rs</code> enforces. Any node given <code>--sources</code> fetches outside data, one node per source by lease. Any node given <code>--terrain-store</code> holds GLO-30, and any node given <code>--mcu</code> flies a flight controller (in simulation, TCP to <code>mcu-sitl</code>).</figcaption>
+</figure>
+</section>
+
+<!-- 2 ─────────────────────────────────────────── -->
+<section id="node">
+<div class="sh"><h2><span>2</span>Inside a node</h2><span class="q">Where a request goes, what holds the state, and which loops run beside it.</span></div>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 1200 500" role="img" aria-label="Inside c2-node: the client API and the mesh feed one locked state with an event bus; loops, some switched on by role or flag, read and change that state and call the c2-route and c2-wx libraries.">
+<defs>
+  <marker id="m2" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker>
+</defs>
+<!-- left: ways in -->
+<rect class="ext" x="20" y="30" width="200" height="44"/><text class="t" x="32" y="50">Clients</text><text class="d" x="32" y="66">browser · agent · workload</text>
+<rect class="bx" x="20" y="110" width="200" height="60"/><text class="t" x="32" y="132">Client API</text><text class="d" x="32" y="150">WebSocket /api · HTTP /objects</text>
+<rect class="bx" x="20" y="250" width="200" height="70"/><text class="t" x="32" y="272">Mesh</text><text class="d" x="32" y="290">outbox drains commands first,</text><text class="d" x="32" y="305">positions last, latest only</text>
+<rect class="ext" x="20" y="370" width="200" height="44"/><text class="t" x="32" y="390">Peer nodes</text><text class="d" x="32" y="406">zenoh, TLS</text>
+<line class="w" x1="120" y1="75" x2="120" y2="109" marker-start="url(#m2)" marker-end="url(#m2)"/>
+<line class="w" x1="120" y1="171" x2="120" y2="249" marker-end="url(#m2)"/><text class="d" x="126" y="203">another node owns it:</text><text class="d" x="126" y="217">sent as a command</text>
+<line class="w" x1="120" y1="321" x2="120" y2="369" marker-start="url(#m2)" marker-end="url(#m2)"/>
+
+<!-- centre: the state -->
+<rect class="frame" x="290" y="30" width="410" height="290"/><text class="c" x="302" y="48">NODE STATE · ONE LOCK</text>
+<rect class="bx" x="305" y="62" width="185" height="50"/><text class="t" x="317" y="83">Entity store</text><text class="d" x="317" y="100">one writer each, overrides</text>
+<rect class="bx" x="305" y="124" width="185" height="50"/><text class="t" x="317" y="145">Tasks</text><text class="d" x="317" y="162">orders and their steps</text>
+<rect class="bx" x="305" y="186" width="185" height="50"/><text class="t" x="317" y="207">Alerts</text><text class="d" x="317" y="224">an acknowledgement sticks</text>
+<rect class="bx" x="500" y="62" width="185" height="50"/><text class="t" x="512" y="83">Shared docs</text><text class="d" x="512" y="100">zones, teams, rules, presets</text>
+<rect class="bx" x="500" y="124" width="185" height="50"/><text class="t" x="512" y="145">Objects</text><text class="d" x="512" y="162">named by their SHA-256</text>
+<rect class="bx" x="500" y="186" width="185" height="50"/><text class="t" x="512" y="207">Held data</text><text class="d" x="512" y="224">weather, terrain, sources</text>
+<rect class="bus" x="305" y="254" width="380" height="40"/><text class="at" x="495" y="278" text-anchor="middle">event bus · each change, sent while the lock is held</text>
+<line class="w" x1="221" y1="130" x2="289" y2="130" marker-end="url(#m2)"/><text class="d" x="226" y="124">change</text>
+<line class="w" x1="289" y1="158" x2="221" y2="158" marker-end="url(#m2)"/><text class="d" x="226" y="184">snapshot, events</text>
+<line class="w" x1="221" y1="285" x2="289" y2="285" marker-start="url(#m2)" marker-end="url(#m2)"/><text class="d" x="226" y="278">records</text>
+<rect class="bx" x="290" y="360" width="200" height="50"/><text class="t" x="302" y="381">SQLite</text><text class="d" x="302" y="398">one transaction per change</text>
+<line class="w" x1="390" y1="321" x2="390" y2="359" marker-end="url(#m2)"/>
+
+<!-- right: loops -->
+<text class="c" x="780" y="48">LOOPS · EACH ITS OWN TASK</text>
+<text class="d" x="780" y="68">loop</text><text class="d" x="900" y="68">runs</text><text class="d" x="1010" y="68">does</text>
+<line class="rule" x1="780" y1="74" x2="1180" y2="74"/>
+<text class="g" x="780" y="92">Every node</text>
+<text class="d" x="780" y="110">expiry</text><text class="k" x="900" y="110">1 s</text><text class="d" x="1010" y="110">drops expired entities</text>
+<text class="d" x="780" y="127">delivery</text><text class="k" x="900" y="127">2 s</text><text class="d" x="1010" y="127">hands on held orders, runs jobs</text>
+<text class="d" x="780" y="144">link watch</text><text class="k" x="900" y="144">≤1 s</text><text class="d" x="1010" y="144">asset silent 60 s: offline</text>
+<text class="d" x="780" y="161">onboard</text><text class="k" x="900" y="161">20 s</text><text class="d" x="1010" y="161">holds what its assets need</text>
+<text class="d" x="780" y="178">fits</text><text class="k" x="900" y="178">each report</text><text class="d" x="1010" y="178">refits the vehicle model</text>
+<text class="d" x="780" y="195">checks</text><text class="k" x="900" y="195">continuous</text><text class="d" x="1010" y="195">walks each order ahead in 4D</text>
+<text class="d" x="780" y="212">replan</text><text class="k" x="900" y="212">timer, change</text><text class="d" x="1010" y="212">re-plans live orders</text>
+<text class="g" x="780" y="236">Given a flag</text>
+<text class="d" x="780" y="254">sources</text><text class="k" x="900" y="254">--sources</text><text class="d" x="1010" y="254">fetches feeds under lease</text>
+<text class="d" x="780" y="271">terrain store</text><text class="k" x="900" y="271">--terrain-store</text><text class="d" x="1010" y="271">serves GLO-30 tiles</text>
+<text class="d" x="780" y="288">MCU link</text><text class="k" x="900" y="288">--mcu</text><text class="d" x="1010" y="288">heartbeat 10 Hz, state in</text>
+<text class="d" x="780" y="305">MCU guard</text><text class="k" x="900" y="305">--mcu</text><text class="d" x="1010" y="305">route + guard up, trips in</text>
+<text class="d" x="780" y="322">agent</text><text class="k" x="900" y="322">--agent</text><text class="d" x="1010" y="322">starts, restarts c2-agent</text>
+<text class="g" x="780" y="346">Gateway only</text>
+<text class="d" x="780" y="364">history</text><text class="k" x="900" y="364">--history</text><text class="d" x="1010" y="364">Parquet tables of the picture</text>
+<text class="d" x="780" y="381">CoT bridge</text><text class="k" x="900" y="381">--cot-tcp</text><text class="d" x="1010" y="381">TAK clients in and out</text>
+<text class="d" x="780" y="398">Lattice bridge</text><text class="k" x="900" y="398">--lattice-url</text><text class="d" x="1010" y="398">mirrors entities both ways</text>
+<line class="w" x1="776" y1="180" x2="701" y2="180" marker-start="url(#m2)" marker-end="url(#m2)"/><text class="d" x="708" y="172">through</text><text class="d" x="708" y="196">the lock</text>
+
+<!-- libraries -->
+<rect class="bx" x="780" y="430" width="190" height="56"/><text class="t" x="792" y="452">c2-route</text><text class="d" x="792" y="471">plans, checks, reach, diverts</text>
+<rect class="bx" x="990" y="430" width="190" height="56"/><text class="t" x="1002" y="452">c2-wx</text><text class="d" x="1002" y="471">weather fields, sampled</text>
+<line class="w" x1="875" y1="406" x2="875" y2="429" marker-end="url(#m2)"/>
+<line class="w" x1="971" y1="458" x2="989" y2="458" marker-end="url(#m2)"/>
+</svg>
+</div>
+<figcaption>An operator's request about something another node owns, such as an order for its asset, goes to that node as a command (<code>node.rs</code>, <code>apply</code>). Anything else is changed here. Every change takes the one lock, writes SQLite and sends its events before releasing the lock. A new subscriber therefore gets a snapshot and live events with no gap and no duplicate. The loops are tokio tasks started in <code>main.rs</code>. Problems are worked out by each node from what it holds and are never replicated.</figcaption>
+</figure>
+</section>
+
+<!-- 3 ─────────────────────────────────────────── -->
+<section id="picture">
+<div class="sh"><h2><span>3</span>Shared picture</h2><span class="q">What every node shares, who may write it, and how copies agree.</span></div>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 1200 330" role="img" aria-label="A record leaves its owner sealed and stamped, waits in a four-tier outbox, crosses zenoh, lands in one of three receiver lanes and is taken by the rule for its kind; a 30-second digest repairs anything missed.">
+<defs>
+  <marker id="m3" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker>
+  <marker id="m3a" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="aha"/></marker>
+</defs>
+<rect class="nd" x="20" y="40" width="160" height="184"/><text class="t" x="32" y="62">Owner node</text><text class="d" x="32" y="82">seals each message</text><text class="d" x="32" y="97">(ed25519) and stamps</text><text class="d" x="32" y="112">it with its HLC</text>
+<line class="w" x1="181" y1="132" x2="219" y2="132" marker-end="url(#m3)"/>
+
+<text class="c" x="220" y="32">OUTBOX · DRAINS TOP FIRST</text>
+<rect class="bx" x="220" y="40" width="220" height="40"/><text class="t" x="232" y="57">1 Commands</text><text class="d" x="232" y="72">presence, orders</text>
+<rect class="bx" x="220" y="88" width="220" height="40"/><text class="t" x="232" y="105">2 Alerts</text><text class="d" x="232" y="120">raised and cleared</text>
+<rect class="bx" x="220" y="136" width="220" height="40"/><text class="t" x="232" y="153">3 Durable</text><text class="d" x="232" y="168">zones, corrections, deletes</text>
+<rect class="bx" x="220" y="184" width="220" height="40"/><text class="t" x="232" y="201">4 Ephemeral</text><text class="d" x="232" y="216">positions, health: latest only</text>
+<line class="w" x1="441" y1="60" x2="479" y2="60" marker-end="url(#m3)"/>
+<line class="w" x1="441" y1="108" x2="479" y2="108" marker-end="url(#m3)"/>
+<line class="w" x1="441" y1="156" x2="479" y2="156" marker-end="url(#m3)"/>
+<line class="w" x1="441" y1="204" x2="479" y2="204" marker-end="url(#m3)"/>
+
+<text class="c" x="498" y="32" text-anchor="middle">ZENOH</text>
+<rect class="bus" x="480" y="40" width="36" height="184"/>
+
+<text class="c" x="556" y="32">RECEIVER · THREE LANES</text>
+<rect class="bx" x="556" y="40" width="220" height="52"/><text class="t" x="568" y="60">Presence lane</text><text class="d" x="568" y="78">node/*: down after 6 s silent</text>
+<rect class="bx" x="556" y="104" width="220" height="52"/><text class="t" x="568" y="124">Latest lane</text><text class="d" x="568" y="142">eph/*: a newer one replaces it</text>
+<rect class="bx" x="556" y="168" width="220" height="56"/><text class="t" x="568" y="188">Inbox</text><text class="d" x="568" y="206">everything else, in order</text>
+<line class="wa" x1="517" y1="66" x2="555" y2="66" marker-end="url(#m3a)"/>
+<line class="wa" x1="517" y1="130" x2="555" y2="130" marker-end="url(#m3a)"/>
+<line class="wa" x1="517" y1="196" x2="555" y2="196" marker-end="url(#m3a)"/>
+
+<text class="c" x="816" y="32">TAKEN BY ITS RULE</text>
+<rect class="bx" x="816" y="40" width="364" height="40"/><text class="t" x="828" y="57">Peer table</text><text class="d" x="828" y="72">who is up, and their certificates</text>
+<rect class="bx" x="816" y="88" width="364" height="40"/><text class="t" x="828" y="105">Entities</text><text class="d" x="828" y="120">one writer each; an older update is dropped; each expires</text>
+<rect class="bx" x="816" y="136" width="364" height="40"/><text class="t" x="828" y="153">Tasks and alerts</text><text class="d" x="828" y="168">a higher status_version wins; an ended order never changes</text>
+<rect class="bx" x="816" y="184" width="364" height="40"/><text class="t" x="828" y="201">Shared docs</text><text class="d" x="828" y="216">each field keeps its newest value by HLC; copies merge in any order</text>
+<line class="w" x1="777" y1="60" x2="815" y2="60" marker-end="url(#m3)"/>
+<line class="w" x1="777" y1="120" x2="815" y2="108" marker-end="url(#m3)"/>
+<line class="w" x1="777" y1="190" x2="815" y2="156" marker-end="url(#m3)"/>
+<line class="w" x1="777" y1="204" x2="815" y2="204" marker-end="url(#m3)"/>
+
+<path class="wd" d="M998 225 V290 H100 V226" marker-end="url(#m3a)"/>
+<text class="d" x="549" y="282" text-anchor="middle">sync: every 30 s each node offers a digest; what a peer lacks it wants, and the owner sends it again in its own sealed message</text>
+</svg>
+</div>
+<figcaption>Only a record's owner sends it, so a receiver checks one signature against one certificate. The outbox matters on a slow radio link: a byte-rate cap costs freshness, never an order (<code>impair.rs</code>). The key space under <code>c2/{group}/</code> is below.</figcaption>
+</figure>
+<div class="tbl">
+<table>
+<thead><tr><th>key</th><th>carries</th><th>written by</th><th>reaches</th><th>copies agree by</th></tr></thead>
+<tbody>
+<tr><td class="mono">node/{id}</td><td>presence, every 2 s</td><td>each node</td><td>all, own lane</td><td>silent 6 s: down</td></tr>
+<tr><td class="mono">eph/{entity}</td><td>entities and deletes: assets, tracks, points</td><td>the entity's one owner</td><td>all, latest only</td><td>older dropped; expiry</td></tr>
+<tr><td class="mono">dur/task/{id}</td><td>orders</td><td>the asset's home node</td><td>all, stored</td><td>higher <span class="mono">status_version</span></td></tr>
+<tr><td class="mono">dur/alert/{id}</td><td>alerts</td><td>the raising node</td><td>all, stored</td><td>the operator's acknowledgement sticks</td></tr>
+<tr><td class="mono">dur/correction/{id}</td><td>operator corrections</td><td>the operator's node</td><td>all, stored</td><td>laid over what the owner publishes</td></tr>
+<tr><td class="mono">dur/revocations</td><td>the revocation list</td><td>an operator</td><td>all</td><td>newer serial</td></tr>
+<tr><td class="mono">crdt/{zone}, crdt/team|rule|preset/{id}</td><td>shared docs</td><td>any operator</td><td>all, whenever stamps differ</td><td>per field, newest HLC</td></tr>
+<tr><td class="mono">sync/{node}</td><td>digest, want</td><td>each node, every 30 s</td><td>one node</td><td>missing records sent again</td></tr>
+<tr><td class="mono">cmd/{node}</td><td>commands, as a query</td><td>the asker, to the owner</td><td>the owner only</td><td>once per nonce; refused after its deadline</td></tr>
+<tr><td class="mono">obj/{sha256}</td><td>objects: pictures, weather tiles, snapshots</td><td>any node holding it</td><td>on request</td><td>the id is the hash of the bytes</td></tr>
+<tr><td class="mono">agent/{node}</td><td>agent words relayed to an operator's node</td><td>the agent's node</td><td>one node</td><td>—</td></tr>
+<tr><td class="mono">link</td><td>the test harness's link settings</td><td>the harness</td><td>all</td><td>not itself impaired</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<!-- 4 ─────────────────────────────────────────── -->
+<section id="order">
+<div class="sh"><h2><span>4</span>Life of an order</h2><span class="q">One order end to end, in the process that does each step.</span></div>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 1200 740" role="img" aria-label="An order: the browser asks who can take it, the operator's node collects bids from asset nodes, the order goes as a command to the asset's node, which plans and owns it, hands it to the vehicle, and the steps come back as task records to every node.">
+<defs>
+  <marker id="m4" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker>
+  <marker id="m4a" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="aha"/></marker>
+</defs>
+<rect class="bx" x="30" y="12" width="220" height="48"/><text class="t" x="140" y="32" text-anchor="middle">Operator · browser</text><text class="d" x="140" y="49" text-anchor="middle">where the order is given</text>
+<rect class="nd" x="330" y="12" width="220" height="48"/><text class="t" x="440" y="32" text-anchor="middle">Operator's node</text><text class="d" x="440" y="49" text-anchor="middle">decides who takes it</text>
+<rect class="nd" x="650" y="12" width="220" height="48"/><text class="t" x="760" y="32" text-anchor="middle">Asset's node</text><text class="d" x="760" y="49" text-anchor="middle">plans and owns the order</text>
+<rect class="bx" x="950" y="12" width="220" height="48"/><text class="t" x="1060" y="32" text-anchor="middle">Vehicle</text><text class="d" x="1060" y="49" text-anchor="middle">workload, or the flight controller</text>
+<line class="life" x1="140" y1="60" x2="140" y2="732"/><line class="life" x1="440" y1="60" x2="440" y2="732"/><line class="life" x1="760" y1="60" x2="760" y2="732"/><line class="life" x1="1060" y1="60" x2="1060" y2="732"/>
+
+<line class="w" x1="141" y1="100" x2="439" y2="100" marker-end="url(#m4)"/><text class="d" x="290" y="94" text-anchor="middle">who can take it, at what cost?</text>
+<line class="wa" x1="441" y1="135" x2="759" y2="135" marker-end="url(#m4a)"/><text class="d" x="600" y="129" text-anchor="middle">PriceOrder, to every candidate's node at once</text>
+<rect class="note" x="772" y="148" width="200" height="28"/><text class="d" x="782" y="166">bid planned from what it holds</text>
+<line class="wa" x1="759" y1="200" x2="441" y2="200" marker-end="url(#m4a)"/><text class="d" x="600" y="194" text-anchor="middle">bid: the route and its cost</text>
+<rect class="note" x="452" y="214" width="250" height="42"/><text class="d" x="462" y="231">scored by the assign weights;</text><text class="d" x="462" y="246">a late bid is priced rough</text>
+<line class="w" x1="439" y1="280" x2="141" y2="280" marker-end="url(#m4)"/><text class="d" x="290" y="274" text-anchor="middle">candidates, ranked</text>
+
+<line class="w" x1="141" y1="318" x2="439" y2="318" marker-end="url(#m4)"/><text class="d" x="290" y="312" text-anchor="middle">CreateTask</text>
+<rect class="note" x="452" y="330" width="260" height="28"/><text class="d" x="462" y="348">can it take it? a team's is split; order named</text>
+<line class="wa" x1="441" y1="385" x2="759" y2="385" marker-end="url(#m4a)"/><text class="d" x="600" y="379" text-anchor="middle">command to cmd/{home}, with deadline and nonce</text>
+<rect class="noted" x="200" y="398" width="228" height="42"/><text class="d" x="210" y="415">owner unreachable: held here,</text><text class="d" x="210" y="430">resent by the delivery loop</text>
+<rect class="note" x="772" y="398" width="240" height="58"/><text class="d" x="782" y="415">plans the route with c2-route;</text><text class="d" x="782" y="430">4D check; refuses with why,</text><text class="d" x="782" y="445">or CREATED, sent to every node</text>
+<line class="wa" x1="759" y1="480" x2="441" y2="480" marker-end="url(#m4a)"/><text class="d" x="600" y="474" text-anchor="middle">Accepted, or Rejected with why</text>
+
+<line class="w" x1="761" y1="515" x2="1059" y2="515" marker-end="url(#m4)"/><text class="d" x="910" y="509" text-anchor="middle">the order; route + guard to the MCU</text><text class="d" x="910" y="531" text-anchor="middle">PENDING → DELIVERED once the vehicle is heard</text>
+<line class="w" x1="1059" y1="570" x2="761" y2="570" marker-end="url(#m4)"/><text class="d" x="910" y="564" text-anchor="middle">ACK, WILCO, EXECUTING (status_version +1)</text>
+<rect class="note" x="500" y="585" width="248" height="42"/><text class="d" x="510" y="602">in flight: checks and replan;</text><text class="d" x="510" y="617">a trip → re-plan → new upload</text>
+<line class="w" x1="1059" y1="650" x2="761" y2="650" marker-end="url(#m4)"/><text class="d" x="910" y="644" text-anchor="middle">DONE_OK or DONE_NOT_OK</text>
+<line class="wa" x1="759" y1="685" x2="441" y2="685" marker-end="url(#m4a)"/><text class="d" x="600" y="679" text-anchor="middle">task record, to every node</text>
+<line class="w" x1="439" y1="715" x2="141" y2="715" marker-end="url(#m4)"/><text class="d" x="290" y="709" text-anchor="middle">its status in the Tasks table</text>
+</svg>
+</div>
+<figcaption>Amber arrows cross the mesh. Black arrows stay on one computer. The order is planned and owned by <b>the asset's own node</b>, so it keeps being checked and re-planned there whether or not the operator's node can be reached. An order for later is <code>SCHEDULED</code> and goes to the vehicle only when it starts. A new order for an asset replaces its live one (<code>REPLACED</code>).</figcaption>
+</figure>
+</section>
+
+<!-- 5 ─────────────────────────────────────────── -->
+<section id="links">
+<div class="sh"><h2><span>5</span>When links fail</h2><span class="q">What each side does when a link goes quiet, and how it recovers.</span></div>
+<div class="trio">
+<figure class="fig">
+<h3>A peer, as each node sees it</h3>
+<svg viewBox="0 0 360 290" role="img" aria-label="Peer link states: up, down after 6 seconds silent, syncing when heard again, up once digests and wants are done.">
+<defs><marker id="m5a" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker></defs>
+<rect class="st" x="40" y="30" width="150" height="36"/><text class="t" x="115" y="53" text-anchor="middle">Up</text>
+<rect class="st" x="40" y="130" width="150" height="36"/><text class="t" x="115" y="153" text-anchor="middle">Down</text>
+<rect class="st" x="40" y="230" width="150" height="36"/><text class="t" x="115" y="253" text-anchor="middle">Syncing</text>
+<line class="w" x1="115" y1="67" x2="115" y2="129" marker-end="url(#m5a)"/><text class="d" x="122" y="102">silent 6 s</text>
+<line class="w" x1="115" y1="167" x2="115" y2="229" marker-end="url(#m5a)"/><text class="d" x="122" y="202">heard again</text>
+<path class="w" d="M191 248 H260 V48 H192" marker-end="url(#m5a)"/><text class="d" x="268" y="142">digests</text><text class="d" x="268" y="156">swapped,</text><text class="d" x="268" y="170">wants met</text>
+</svg>
+<ul>
+<li>Each side keeps its own picture; owners stay owners.</li>
+<li>Orders for its assets wait on the asking node.</li>
+<li>Split, both sides may fetch one source; once healed, the higher id yields.</li>
+</ul>
+</figure>
+<figure class="fig">
+<h3>An order's delivery</h3>
+<svg viewBox="0 0 360 290" role="img" aria-label="Order delivery: held on the asker's node when the owner is unreachable, pending on the asset's node, delivered once the asset is heard, or timed out past its deadline.">
+<defs><marker id="m5b" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker></defs>
+<circle class="start" cx="180" cy="22" r="5"/>
+<line class="w" x1="175" y1="26" x2="95" y2="79" marker-end="url(#m5b)"/><text class="d" x="40" y="44">unreachable</text>
+<line class="w" x1="185" y1="26" x2="265" y2="79" marker-end="url(#m5b)"/><text class="d" x="248" y="44">reachable</text>
+<rect class="st" x="20" y="80" width="140" height="44"/><text class="t" x="32" y="99">Held</text><text class="d" x="32" y="115">on the asker's node</text>
+<rect class="st" x="200" y="80" width="140" height="44"/><text class="t" x="212" y="99">Pending</text><text class="d" x="212" y="115">on the asset's node</text>
+<line class="w" x1="161" y1="102" x2="199" y2="102" marker-end="url(#m5b)"/><text class="d" x="180" y="96" text-anchor="middle">resent</text>
+<rect class="st" x="200" y="220" width="140" height="44"/><text class="t" x="212" y="239">Delivered</text><text class="d" x="212" y="255">the asset heard it</text>
+<rect class="st" x="20" y="220" width="140" height="44"/><text class="t" x="32" y="239">Timed out</text><text class="d" x="32" y="255">never reached it</text>
+<line class="w" x1="290" y1="125" x2="290" y2="219" marker-end="url(#m5b)"/><text class="d" x="296" y="176">asset</text><text class="d" x="296" y="190">heard</text>
+<line class="w" x1="230" y1="125" x2="110" y2="219" marker-end="url(#m5b)"/><text class="d" x="160" y="152" text-anchor="end">past its</text><text class="d" x="160" y="166" text-anchor="end">deadline</text>
+</svg>
+<ul>
+<li>A held order is version 0, so the asset node's copy replaces it.</li>
+<li>Resending is safe: the order is named before it leaves, so it is given once.</li>
+</ul>
+</figure>
+<figure class="fig">
+<h3>The flight controller</h3>
+<svg viewBox="0 0 360 290" role="img" aria-label="Flight controller states: guarding while the node is heard; on its own when the heartbeat is lost for 500 ms; recovery when a monitor trips, ended by a new route.">
+<defs><marker id="m5c" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ah"/></marker></defs>
+<rect class="st" x="105" y="20" width="150" height="44"/><text class="t" x="117" y="39">Guarding</text><text class="d" x="117" y="55">flying, the node heard</text>
+<rect class="st" x="10" y="226" width="150" height="44"/><text class="t" x="22" y="245">On its own</text><text class="d" x="22" y="261">the node silent</text>
+<rect class="st" x="200" y="226" width="150" height="44"/><text class="t" x="212" y="245">Recovery</text><text class="d" x="212" y="261">a monitor tripped</text>
+<line class="w" x1="125" y1="65" x2="60" y2="225" marker-end="url(#m5c)"/><text class="d" x="12" y="128">heartbeat</text><text class="d" x="12" y="142">lost 500 ms</text>
+<line class="w" x1="105" y1="225" x2="160" y2="66" marker-end="url(#m5c)"/><text class="d" x="140" y="150">resume</text>
+<line class="w" x1="235" y1="65" x2="300" y2="225" marker-end="url(#m5c)"/><text class="d" x="292" y="128">monitor</text><text class="d" x="292" y="142">trips</text>
+<line class="w" x1="255" y1="225" x2="200" y2="66" marker-end="url(#m5c)"/><text class="d" x="180" y="200" text-anchor="middle">new route</text>
+</svg>
+<ul>
+<li>On its own: the rest of the route, then its lost-link route, then a landing at its end. With no route held, the armed contingency: loiter, return or land.</li>
+<li>Recovery: climb, turn away, divert or hold, after a terrain, fence, fuel or conformance monitor trips. The node re-plans; the new upload ends it.</li>
+<li>The node counts the controller lost after 1 s with no state.</li>
+</ul>
+</figure>
+</div>
+<div class="tbl">
+<table>
+<thead><tr><th>link lost</th><th>what happens</th></tr></thead>
+<tbody>
+<tr><td>internet</td><td>Each node already holds what its assets decide with, refreshed every 20 s (<code>onboard.rs</code>). The planner and the agent keep working. A terrain store serves its held region.</td></tr>
+<tr><td>slow radio</td><td>The outbox sends commands first and positions last, keeping only the latest position per entity.</td></tr>
+<tr><td>an asset goes quiet</td><td>After 60 s the receiving node marks it offline. The owner's next publish puts it back.</td></tr>
+<tr><td>the agent stops</td><td>The node starts it again, waiting 2 s at first and at most 60 s.</td></tr>
+<tr><td>the node stops</td><td>The agent's stdin pipe closes and it exits, so an agent never outlives its node. The flight controller goes on its own.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+
+</body></html>

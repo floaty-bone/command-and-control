@@ -1,6 +1,6 @@
 # Schemas: the data model as Protobuf
 
-Phase 1 of [ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this). The entities, components,
+Phase 1 of [ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this). The entities, components,
 tasks and alerts the app already has, written once as Protobuf, so the Rust node core, the browser and any later
 client all speak the same typed language.
 

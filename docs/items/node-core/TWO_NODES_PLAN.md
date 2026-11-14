@@ -1,6 +1,6 @@
 # Node core: two nodes
 
-Phase 3 of [ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the single node from
+Phase 3 of [ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this). Builds on the single node from
 [NODE_CORE_PLAN.md](./NODE_CORE_PLAN.md).
 
 **Goal:** the same app, but split across two `c2-node` processes joined by Zenoh on localhost. An **asset node**

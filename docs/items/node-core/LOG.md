@@ -92,7 +92,7 @@ The Rust node core in `node/` (`cargo test` there). See [NODE_CORE_PLAN.md](NODE
 
 The data model as Protobuf in `proto/`, checked by Buf. `npm run lint` and `npm run breaking` in `proto/`;
 `npm run generate` rewrites `frontend/src/gen/`; `npm run check:schema` in `frontend/` runs the round trip. See [SCHEMA_PLAN.md](SCHEMA_PLAN.md) and
-[ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this).
+[ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this).
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |

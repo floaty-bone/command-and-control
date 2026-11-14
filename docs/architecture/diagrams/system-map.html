@@ -1,0 +1,663 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>C2 System Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: one main view (processes, or inside c2-node) with an inspector beside it, Cubase-style; dense reference zones below. */
+:root {
+  --bg: #e2e3e5; --panel: #ebeced; --raised: #f5f5f6; --line: #c4c6ca; --hair: #d3d5d8;
+  --fg: #1d1f23; --dim: #565b63; --faint: #8b9098; --accent: #c46a00; --accent-soft: rgba(196,106,0,.12);
+  --sel: #d6d8db;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #1d1e20; --panel: #242528; --raised: #2c2e31; --line: #3b3e43; --hair: #313337;
+  --fg: #d3d6da; --dim: #959aa2; --faint: #656a72; --accent: #f0a23a; --accent-soft: rgba(240,162,58,.13);
+  --sel: #34363a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #1d1e20; --panel: #242528; --raised: #2c2e31; --line: #3b3e43; --hair: #313337;
+  --fg: #d3d6da; --dim: #959aa2; --faint: #656a72; --accent: #f0a23a; --accent-soft: rgba(240,162,58,.13);
+  --sel: #34363a; color-scheme: dark }
+
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--fg); font: 12px/1.45 var(--sans); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 12px 32px }
+code, .m { font-family: var(--mono); font-size: 11px }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px }
+h1 { font-size: 13px; font-weight: 600; margin: 0 }
+header p { margin: 0; color: var(--dim); font-size: 11px; flex: 1 1 300px }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line) }
+.tabs a { font-size: 11px; color: var(--dim); text-decoration: none; padding: 1px 10px; background: var(--panel) }
+.tabs a + a { border-left: 1px solid var(--line) }
+.tabs a[aria-current="true"] { color: var(--fg); background: var(--sel) }
+.zone-label { font-size: 11px; font-weight: 600; color: var(--dim); margin: 0 0 6px }
+
+.main { display: grid; grid-template-columns: minmax(0,1fr) 300px; gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 10px }
+.mapwrap { background: var(--panel); overflow-x: auto; min-width: 0 }
+.mapwrap svg[hidden] { display: none }
+.mapwrap svg { display: block; width: 100%; min-width: 940px; height: auto }
+aside { background: var(--panel); padding: 10px 12px; min-width: 0 }
+@media (max-width: 900px) { .main { grid-template-columns: 1fr } }
+
+/* SVG */
+.frame { fill: none; stroke: var(--line) }
+.frame-fill { fill: var(--bg) }
+.host { fill: var(--bg); stroke: var(--faint); stroke-dasharray: 5 3 }
+.host-t { fill: var(--fg); font: 600 11px var(--sans) }
+.grp { fill: var(--raised); stroke: var(--line) }
+.grp-t { fill: var(--dim); font: 600 10.5px var(--sans) }
+.box { fill: var(--raised); stroke: var(--line); cursor: pointer }
+.box.proc { stroke: var(--dim) }
+.box.ext { fill: var(--panel); stroke-dasharray: 2 2 }
+.box:hover, .row:hover rect { fill: var(--sel) }
+.row rect { fill: transparent; cursor: pointer }
+.t { fill: var(--fg); font: 11px var(--sans); pointer-events: none }
+.t-b { fill: var(--fg); font: 600 11px var(--sans); pointer-events: none }
+.t-s { fill: var(--faint); font: 10px var(--mono); pointer-events: none }
+.t-l { fill: var(--dim); font: 10.5px var(--sans); pointer-events: none }
+.t-k { fill: var(--faint); font: 9.5px var(--mono); letter-spacing: .04em; pointer-events: none }
+.t-row { fill: var(--fg); font: 11px var(--sans); pointer-events: none }
+.t-row-s { fill: var(--faint); font: 10px var(--mono); pointer-events: none }
+.edge { fill: none; stroke: var(--faint); stroke-width: 1 }
+.edge.mesh { stroke: var(--dim); stroke-width: 2 }
+.edge-t { fill: var(--faint); font: 9.5px var(--mono) }
+.box.on { fill: var(--accent-soft); stroke: var(--accent) }
+.row.on rect { fill: var(--accent-soft); stroke: var(--accent) }
+.edge.on { stroke: var(--accent); stroke-width: 1.5 }
+.edge.mesh.on { stroke-width: 2.5 }
+.edge-t.on { fill: var(--accent) }
+.bigframe-t { fill: var(--fg); font: 600 11px var(--sans) }
+.dash { stroke-dasharray: 3 3 }
+
+/* Inspector */
+aside h2 { font-size: 12px; font-weight: 600; margin: 0 }
+aside .path { color: var(--faint); font: 10.5px var(--mono); margin: 2px 0 8px; word-break: break-all }
+aside p { margin: 0 0 8px; color: var(--fg) }
+aside dl { display: grid; grid-template-columns: 64px 1fr; gap: 3px 8px; margin: 0; border-top: 1px solid var(--hair); padding-top: 8px }
+aside dt { color: var(--faint); font-size: 11px }
+aside dd { margin: 0; font-size: 11px; color: var(--dim) }
+.chips { display: flex; flex-wrap: wrap; gap: 3px }
+.chip { font: 10.5px var(--mono); color: var(--dim); background: var(--bg); border: 1px solid var(--hair); padding: 0 4px; cursor: pointer }
+.chip:hover { color: var(--fg); border-color: var(--line) }
+
+/* Reference zones */
+.ref { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 12px }
+.ref > section { background: var(--panel); padding: 10px 12px; min-width: 0 }
+.ref > section.wide { grid-column: 1 / -1 }
+@media (max-width: 900px) { .ref { grid-template-columns: 1fr } }
+.tbl { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 11px; font-variant-numeric: tabular-nums }
+th { text-align: left; font-weight: 400; color: var(--faint); border-bottom: 1px solid var(--line); padding: 2px 8px 3px 0; white-space: nowrap }
+td { border-bottom: 1px solid var(--hair); padding: 3px 8px 3px 0; vertical-align: top; color: var(--dim) }
+td:first-child { color: var(--fg); white-space: nowrap }
+td.y { color: var(--fg) }
+td.n { color: var(--faint) }
+tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
+.list { list-style: none; margin: 0; padding: 0 }
+.list li { display: grid; grid-template-columns: 150px 1fr; gap: 8px; border-bottom: 1px solid var(--hair); padding: 3px 0; font-size: 11px; color: var(--dim) }
+.list li b { font-weight: 400; color: var(--fg) }
+@media (max-width: 520px) { .list li { grid-template-columns: 1fr; gap: 0 } }
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; margin: 4px 0 8px }
+.flow > div { border: 1px solid var(--line); background: var(--raised); padding: 4px 8px; font-size: 11px; margin-right: 14px; position: relative; margin-bottom: 4px }
+.flow > div:not(:last-child)::after { content: "→"; position: absolute; right: -12px; top: 50%; transform: translateY(-50%); color: var(--faint) }
+.flow small { display: block; color: var(--faint); font: 10px var(--mono) }
+.note { color: var(--faint); font-size: 11px; margin: 6px 0 0 }
+.cols2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
+@media (max-width: 520px) { .cols2 { grid-template-columns: 1fr } }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); font-size: 11px; color: var(--dim) }
+.legend i { display: inline-block; width: 18px; height: 10px; vertical-align: -1px; margin-right: 5px; background: var(--raised) }
+.legend i.h { border: 1px dashed var(--faint); background: var(--bg) }
+.legend i.p { border: 1px solid var(--dim) }
+.legend i.x { border: 1px dashed var(--line); background: var(--panel) }
+.legend i.z { height: 0; border-top: 2px solid var(--dim); background: none; vertical-align: 3px }
+.legend i.w { height: 0; border-top: 1px solid var(--faint); background: none; vertical-align: 3px }
+.mapcol { display: flex; flex-direction: column; min-width: 0; background: var(--panel) }
+.fix { color: var(--accent) }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px }
+</style>
+
+<header>
+  <h1>C2 system map</h1>
+  <nav class="tabs" aria-label="View">
+    <a href="#processes" id="tab-processes">Processes</a>
+    <a href="#inside" id="tab-inside">Inside c2-node</a>
+  </nav>
+  <p>Checked against the code at commit 2f7f953 on 14 Nov 2026 (the source is unchanged since cfbb87c). Drawn from the source; ARCHITECTURE.md only for where each role runs. Click any block to inspect it.</p>
+</header>
+
+<div class="main">
+  <div class="mapcol">
+    <div class="mapwrap">
+      <svg id="pmap" viewBox="0 0 1240 532" role="img" aria-label="Processes: which OS processes run on which machine and how they talk"></svg>
+      <svg id="map" viewBox="0 0 1240 756" role="img" aria-label="Inside c2-node: its subsystems, local clients, linked crates and outside systems" hidden></svg>
+    </div>
+    <div class="legend" id="legend-p">
+      <span><i class="h"></i>one machine</span>
+      <span><i class="p"></i>one OS process</span>
+      <span><i class="x"></i>outside these machines</span>
+      <span><i class="z"></i>Zenoh mesh, mutual TLS</span>
+      <span><i class="w"></i>local link (WebSocket, serial, HTTP)</span>
+    </div>
+    <div class="legend" id="legend-i" hidden>
+      <span><i class="p"></i>separate process</span>
+      <span><i></i>module inside the c2-node process</span>
+      <span><i class="w"></i>talks to</span>
+    </div>
+  </div>
+  <aside id="insp" aria-live="polite"></aside>
+</div>
+
+<div class="ref">
+
+<section class="wide">
+  <p class="zone-label">Every process on the PC · <code>npm run dev</code> (frontend/package.json)</p>
+  <p class="note" style="margin:0 0 6px">In development the three machines above collapse onto one PC: six nodes, three agents, one flight controller, one simulator. <code>concurrently -k</code> runs five launchers; each launcher reuses a process already on its port.</p>
+  <div class="tbl"><table>
+    <tr><th>Process</th><th>Binary</th><th>Ports</th><th>Plays</th><th>Started by</th><th>If it stops</th></tr>
+    <tr class="grp-row"><td colspan="6">Nodes · scripts/ensure-node.mjs (builds with cargo -j 2, then <code>c2-node pki</code> for missing keys)</td></tr>
+    <tr><td>asset-1</td><td class="m">c2-node</td><td class="m">7071 · zenoh 7447</td><td>asset node; the small vehicles; flies BRAVO-2 through the flight controller (<code>--mcu tcp:127.0.0.1:5760</code>)</td><td>ensure-node</td><td>restarted after 10 s; reloads from asset-1.db</td></tr>
+    <tr><td>ops-1</td><td class="m">c2-node</td><td class="m">7070 · zenoh 7448</td><td>operator node the browser uses; connects to asset-1; agent</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>ops-2</td><td class="m">c2-node</td><td class="m">7072 · zenoh 7449</td><td>second operator, only linked to ops-1; keeps positions within 1 km of 31.05,-7.92</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>gw-1</td><td class="m">c2-node</td><td class="m">7073 · zenoh 7450 · CoT 8087</td><td>gateway, linked to ops-1: history (Parquet), CoT to TAK, <span class="fix">fetches node/sources, keeps the terrain store</span> (if geodesy/egm2008-1.pgm is there)</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>asset-2</td><td class="m">c2-node</td><td class="m">7074 · zenoh 7451</td><td>GOLF-7, the helicopter; linked to asset-1; agent</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>asset-3</td><td class="m">c2-node</td><td class="m">7075 · zenoh 7452</td><td>ALPHA-1, the delta wing; linked to asset-1; agent</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr class="grp-row"><td colspan="6">Children of nodes</td></tr>
+    <tr><td>3 × agent</td><td class="m">c2-agent</td><td class="m">client of 127.0.0.1:7070 / 7074 / 7075</td><td>one beside ops-1, asset-2, asset-3 (<code>--agent</code>); model from scripts/model.mjs</td><td>its node (agent_proc.rs)</td><td>restarted by its node, 2 s backing off to 60 s; stops with the node</td></tr>
+    <tr><td>Model server</td><td class="m">ollama serve</td><td class="m">11434</td><td>local model (qwen3.5:4b) shared by all three agents; only when no ANTHROPIC_API_KEY</td><td>model.mjs, if installed and not running</td><td>not restarted</td></tr>
+    <tr class="grp-row"><td colspan="6">Other launchers</td></tr>
+    <tr><td>Flight controller</td><td class="m">mcu-sitl-quadcopter</td><td class="m">5760 (TCP)</td><td>BRAVO-2's firmware on the PC, simulated vehicle inside; starts hovering 300 m up</td><td>ensure-mcu.mjs (builds firmware/ first)</td><td>not restarted; BRAVO-2 shows no autopilot contact</td></tr>
+    <tr><td>Media server</td><td class="m">mediamtx</td><td class="m">8889 WebRTC · 8554 RTSP · 8189 UDP</td><td>camera video for browsers (WHEP)</td><td>ensure-media.mjs (downloads v1.21.2 first time)</td><td>not restarted</td></tr>
+    <tr><td>Placeholder cameras</td><td class="m">ffmpeg</td><td class="m">→ 8554</td><td>one per watched camera, drawn test picture</td><td>MediaMTX, on demand</td><td>closed 10 s after the last viewer leaves</td></tr>
+    <tr><td>Simulator</td><td class="m">node sim.mjs</td><td class="m">client of 7071, <span class="fix">7074, 7075</span></td><td>the world: vehicles, contacts, sensing, stills; each vehicle published on its home node</td><td>npm run sim</td><td>not restarted</td></tr>
+    <tr><td>Web server</td><td class="m">vite</td><td class="m">5173</td><td>serves frontend/ to the browser (the node does not serve the app)</td><td>npm run dev:web</td><td>not restarted</td></tr>
+    <tr><td>Browser</td><td>your browser</td><td class="m">client of 7070</td><td>main window and telemetry pop-outs, each its own WebSocket; <code>?node=7072</code> picks another node</td><td>you</td><td>—</td></tr>
+    <tr><td>Drills</td><td class="m">node *.mjs</td><td class="m">clients</td><td><code>npm run sim:*</code>, <code>check:*</code>, <code>bench:route</code>; several start their own test mesh</td><td>you, one at a time</td><td>—</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <p class="zone-label">Node roles · what the role really switches</p>
+  <p class="note" style="margin:0 0 6px">One binary, <code>c2-node</code>. The role is not a flag: it comes from the node's certificate (<code>c2-node pki --node id:role</code>). Peers take it from the certificate, not from what the node says.</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>asset</th><th>operator</th><th>gateway</th></tr>
+    <tr><td>Plans, checks, replans, fits</td><td class="y" colspan="3"><span class="fix">any node, for the assets its own clients publish</span> (in practice asset nodes)</td></tr>
+    <tr><td>Data held on board (<code>onboard</code>)</td><td class="y">round its own assets' reach</td><td class="y">every asset's</td><td class="y">every asset's</td></tr>
+    <tr><td>Gives orders to other nodes (<code>cmd/</code>)</td><td class="y"><span class="fix">only as a team job's lead</span></td><td class="y">yes</td><td class="n">refused</td></tr>
+    <tr><td>Writes zones, teams, rules, presets, link settings</td><td class="n">refused</td><td class="y">yes</td><td class="n">refused</td></tr>
+    <tr><td>Sends corrections (overrides)</td><td class="n">refused</td><td class="y">yes</td><td class="y">yes (from TAK)</td></tr>
+    <tr><td>Its agent, asked in words</td><td class="y"><span class="fix">asks each time; acts alone only under a job</span></td><td class="y">by its card and the ask</td><td>—</td></tr>
+    <tr><td>History in Parquet (<code>--history</code>)</td><td class="n">ignored</td><td class="n">ignored</td><td class="y">yes</td></tr>
+    <tr><td>CoT / TAK, Lattice bridge</td><td class="n">ignored</td><td class="n">ignored</td><td class="y">yes</td></tr>
+    <tr><td>Serves a browser</td><td class="y" colspan="3">any node (the client API is always on)</td></tr>
+  </table></div>
+  <p class="note">Switched by flags on any role: <code>--sources</code> (fetch outside data; one fetcher per source by a 180 s lease), <code>--terrain-store</code> (+ <code>--egm2008</code>), <code>--agent &lt;model&gt;</code>, <code>--mcu</code>, <code>--vehicles</code>, <code>--scope-km/--scope-center</code>, <code>--onboard-mb</code>.</p>
+</section>
+
+<section>
+  <p class="zone-label">Binaries · what each is built from</p>
+  <ul class="list">
+    <li><b>c2-node</b><span>crates c2-node + <code>c2-route</code> (planner) + <code>c2-wx</code> (weather tiles). Rust, tokio; heavy planning on <code>spawn_blocking</code> and on scoped threads (c2-route par.rs, up to 16 cores).</span></li>
+    <li><b>c2-agent</b><span>crate c2-agent, <span class="fix">linking c2-node's library</span> (the protobuf types) <span class="fix">and c2-route</span> (settings, authority). Talks to Claude over HTTPS or a local model over HTTP.</span></li>
+    <li><b>mcu-sitl-&lt;vehicle&gt;</b><span>firmware/ core + one controller + one vehicle + boards/pc + sim/ (the simulated plant). The STM32 image is the same code on boards/stm32h743vit.</span></li>
+    <li><b>Operator app</b><span>frontend/src, React 19 + Cesium + three, bundled by Vite; <code>src/gen</code> generated from proto/ by protobuf-es.</span></li>
+    <li><b>Simulator, drills</b><span>frontend/sim/*.ts, bundled by rolldown, run on Node.js.</span></li>
+    <li><b>proto/c2/v1alpha</b><span>the one schema: Rust via prost-build (c2-node build.rs), TypeScript via protobuf-es.</span></li>
+  </ul>
+</section>
+
+<section class="wide">
+  <p class="zone-label">Mesh protocol · Zenoh key space <code>c2/&lt;group&gt;/…</code></p>
+  <div class="tbl"><table>
+    <tr><th>Key</th><th>Carries</th><th>Class</th><th>How it moves / resolves</th></tr>
+    <tr><td><code>node/&lt;id&gt;</code></td><td>NodePresence: role, certificate, direct links, agent, entity count</td><td>presence</td><td>every 2 s; a peer silent 6 s is down</td></tr>
+    <tr><td><code>eph/&lt;entityId&gt;</code></td><td>PeerEntity, PeerDelete</td><td>ephemeral</td><td>pushed by the owner; latest HLC wins; positions thinned under a byte cap. An entity with <code>no_expiry</code> is synced as durable.</td></tr>
+    <tr><td><code>dur/task|alert|correction/&lt;id&gt;</code>, <code>dur/revocations</code></td><td>Task, Alert, PeerCorrection, SignedRevocations</td><td>durable</td><td>Digest every 30 s → Want → resend; store-and-forward across partitions</td></tr>
+    <tr><td><code>crdt/&lt;zone&gt;</code>, <code>crdt/team|rule|preset/&lt;id&gt;</code></td><td>ZoneDoc, TeamDoc, RuleDoc, PresetDoc</td><td>collaborative</td><td>field-by-field, newest HLC wins; members in/out by own stamp; taken only from operators</td></tr>
+    <tr><td class="fix"><code>sync/&lt;nodeId&gt;</code></td><td>Digest, Want</td><td>sync</td><td>the anti-entropy exchange itself, addressed to one node; a Want unanswered for 15 s is asked again</td></tr>
+    <tr><td class="fix"><code>agent/&lt;nodeId&gt;</code></td><td>AgentRelay</td><td>relay</td><td>an agent's words to an operator connected to another node</td></tr>
+    <tr><td class="fix"><code>link</code></td><td>LinkImpairment, NodeLink</td><td>test harness</td><td>simulated link limits, set by operators</td></tr>
+    <tr><td><code>cmd/&lt;nodeId&gt;</code> (queryable)</td><td>a ClientMessage sent to the node that owns the thing</td><td>command</td><td>request/answer, 5 s (orders 300 s: the asset's node plans first); must arrive within 10 s; nonce against replay; held + backoff when unreachable</td></tr>
+    <tr><td><code>obj/&lt;sha256&gt;</code> (queryable)</td><td>objects: stills, weather tiles, terrain squares, feature sets</td><td>object</td><td>fetched on demand; the hash is the check</td></tr>
+  </table></div>
+  <p class="note">Every message is a <code>PeerMessage {origin_node, HLC, body}</code> inside <code>Sealed</code> (Ed25519-signed by the owner, so a relayed record is still the owner's own). Over 1 MB is dropped unread. The outbox (<code>impair.rs</code>) drains commands first, positions last. Transport: Zenoh peer mode over TLS with mutual certificates (a vendored, patched zenoh-link-tls).</p>
+</section>
+
+<section>
+  <p class="zone-label">Client API · WebSocket, Protobuf frames (<code>api.proto</code>)</p>
+  <ul class="list">
+    <li><b>Hello · ClientRole</b><span>OPERATOR (browser, drills), WORKLOAD (simulator, publishes its entities), AGENT (c2-agent, one per node)</span></li>
+    <li><b>Client → node</b><span class="m">Subscribe PublishEntity DeleteEntity OverrideEntity CreateTask CancelTask UpdateTask RescheduleTask DecideRoute PublishAlert AcknowledgeAlert PutObject Query QueryHistory WeatherView SendSetpoint SetContingency ResumeMission SetLinkImpairment PublishRevocations AgentAsk AgentReport AgentDecide AgentSteer</span></li>
+    <li><b>Node → client</b><span class="m">Welcome EntityEvent TaskEvent AlertEvent PeerEvent LinkStatus Heartbeat Accepted Rejected QueryReply HistoryReply AgentRequest AgentEvent AgentPresence AgentDecision AgentJobs AgentSteer</span></li>
+    <li><b>Query (node's judgement)</b><span class="m">WhoCan WeatherAt WeatherAlong TerrainAt TerrainAlong RouteSettings Performance BurnTable Viewshed Reach PlanRoute PlanSweep PriceOrder</span></li>
+    <li><b>Plain HTTP</b><span><code>/objects/&lt;sha&gt;</code> for &lt;img&gt; and weather tiles; <code>/terrain/{z}/{x}/{y}.png</code> Terrarium tiles z0–14</span></li>
+  </ul>
+  <p class="note">Subscribe gives a snapshot then live events with no gap (both taken under node.rs's one lock). Heartbeat every 5 s. A request for something another node owns is forwarded over <code>cmd/&lt;home&gt;</code>; the client never knows.</p>
+</section>
+
+<section>
+  <p class="zone-label">Data model · <code>entity.proto</code>, <code>task.proto</code></p>
+  <ul class="list">
+    <li><b>Entity</b><span>A bag of components, one owner. What it is comes from which components it has.</span></li>
+    <li><b>Templates <span class="fix">(13)</span></b><span class="m">ASSET TRACK GEO TEAM RULE SIGNAL POINT SOURCE FEATURE NODE PRESET FIT ROUTE_CHECK</span></li>
+    <li><b>Components</b><span class="m">ontology aliases mil_view location location_uncertainty health power_state telemetry sensors tracked overrides correlation geo_shape geo_details task_catalog target_priority autopilot media team rule problems supplies signal point_of_interest transponder_codes indicators symbology source feature weather_wanted terrain_wanted held_data route_preset performance_fit route_check</span></li>
+    <li><b>Task types</b><span class="m">MoveTo Hold Orbit Investigate Engage Search ReturnToBase Job</span></li>
+    <li><b>Task status</b><span class="m">CREATED SCHEDULED SENT MACHINE_RECEIPT ACK WILCO EXECUTING WAITING_FOR_UPDATE → DONE_OK | DONE_NOT_OK | REPLACED</span></li>
+    <li><b>Delivery (separate)</b><span class="m">PENDING DELIVERED NOT_ACKNOWLEDGED TIMEOUT</span></li>
+    <li><b>Order extras</b><span>Route + RouteOptions, plan settings/preset, parent_task_id (team order, job child), deliver/complete deadlines, log</span></li>
+  </ul>
+  <p class="note"><code>problems</code> is derived by every node for its own clients and never replicated.</p>
+</section>
+
+<section class="wide">
+  <p class="zone-label">Route planner · <code>c2-route</code> (21.4k lines, linked into c2-node and c2-agent, run on the asset's own node)</p>
+  <div class="flow">
+    <div>Inputs<small>inputs.rs · onboard: zones, briefing, threats, terrain, wind</small></div>
+    <div>Compile<small>compile/ · volumes w/ levels + times</small></div>
+    <div>Corridor<small>mesh.rs · tube.rs (bent spine)</small></div>
+    <div>Search<small>search/ · time-dependent multi-label A*</small></div>
+    <div>Refine<small>search/refine · minco.rs</small></div>
+    <div>Options<small>other cost indices + direct line</small></div>
+    <div>Check 4D<small>check.rs → ROUTE_CHECK entity</small></div>
+    <div>Upload<small>mcu/guard.rs · legs, fences, sites</small></div>
+  </div>
+  <div class="cols2">
+    <ul class="list">
+      <li><b>perf/</b><span>Vehicle model: rotor, jet, battery, burn, tables (cached in node/tables by model hash); refitted from flights (fit.rs)</span></li>
+      <li><b>settings.rs</b><span>One table of named, bounded settings + presets + what an agent may change; shared by UI, agent and node</span></li>
+      <li><b>reach.rs · divert.rs</b><span>How far on what's left, through the wind; landing sites filtered then ranked</span></li>
+    </ul>
+    <ul class="list">
+      <li><b>replan.rs</b><span>In flight: candidate shortcuts/detours vs the live route; is one worth asking about</span></li>
+      <li><b>mask.rs</b><span>Viewshed of line-of-sight threats on held terrain</span></li>
+      <li><b>geo · geoid · geoid2008 · dem</b><span>WGS-84 geodesics (Karney), EGM96/EGM2008, GLO-30 squares with a max-pyramid index</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <p class="zone-label">Agent · <code>c2-agent</code> (separate process, beside any node)</p>
+  <ul class="list">
+    <li><b>Lifecycle</b><span><code>c2-node --agent &lt;model&gt;</code>: agent_proc.rs starts it from beside its own executable with <code>--supervised</code>, restarts it, stops it. It connects back to <code>ws://127.0.0.1:&lt;port&gt;/api</code> as ClientRole AGENT and exits when its stdin closes.</span></li>
+    <li><b>Model slot</b><span><code>model/</code>: claude (Messages API, ANTHROPIC_API_KEY), local (OpenAI-style over http://, default Ollama at 127.0.0.1:11434), script (replay, for tests)</span></li>
+    <li><b>Authority</b><span>From a qualification card in <code>cards/</code> (model + prompt + tools fingerprint): look · propose · act. No card: look only.</span></li>
+    <li><b>Jobs</b><span>A Job task to an asset's agent: purpose, assets, zone, time, count, On its own / Ask each. Children held to it by the node. Jobs and transcript in node/agent/&lt;node&gt;.</span></li>
+    <li><b>Layers of limits</b><span>Node: roles, signatures, never Engage. Agent program: mode + job limits (limits.rs). Model: only proposes.</span></li>
+    <li><b>Tools</b><span class="m">briefing list_assets list_tracks list_signals list_points list_zones list_teams list_alerts list_orders get identity who_can distance trail weather_at weather_along give_order give_job stop_order reschedule_order plan_route plan_sweep route_check route_settings diverts wait_for create/change/delete_zone create/change/disband_team create/delete/switch_rule classify_track flag_track merge_tracks split_track look_at_still</span></li>
+  </ul>
+</section>
+
+<section>
+  <p class="zone-label">Flight controller · <code>firmware/</code> + <code>mcu/</code></p>
+  <ul class="list">
+    <li><b>Link</b><span>16 fixed messages, COBS + CRC-32, over TCP (SITL) or serial. Spec: MCU_CONTRACT.md; golden frames in <code>firmware/contract/vectors.txt</code> test both sides</span></li>
+    <li><b>Down (10)</b><span>Heartbeat 10 Hz, Setpoint, ArmContingency, Resume, the route's guard data (GuardBegin/Leg/Fence/Vertices/Site/End)</span></li>
+    <li><b>Up (6)</b><span>State, Health, ControllerReport (CSV log), Identity, GuardStatus, GuardTrip</span></li>
+    <li><b>core/</b><span>wire, autopilot loop (envelope, heartbeat, contingency, timing), guard, monitor; C++20, no heap/exceptions; 50 Hz</span></li>
+    <li><b>Slots</b><span>controllers/ (mpc · pid · dummy, dummy in use) × vehicles/ (quadcopter, helicopter, delta-vtol) × boards/ (pc, qemu-m4f/m7, nucleo-g474re, stm32h743vit, bare-metal shared startup)</span></li>
+    <li><b>Contingency</b><span>Heartbeat lost → flies its own (loiter, return, land, lost-link route) with no node. Monitors (terrain, fence, fuel, conformance) trip → node alerts and replans (trips.rs)</span></li>
+  </ul>
+</section>
+
+<section class="wide">
+  <p class="zone-label">The rules everything else leans on</p>
+  <div class="cols2">
+    <ul class="list">
+      <li><b>One writer per entity</b><span>The producing node owns it; others only add overrides (corrections) layered on top. store.rs refuses the rest.</span></li>
+      <li><b>HLC, not wall clock</b><span>hlc.rs stamps every write; ordering across nodes never depends on clock agreement.</span></li>
+      <li><b>Forward to the owner</b><span>Any client may ask any node; the node sends it to the owning node over <code>cmd/</code>. Orders run on the asset's node.</span></li>
+      <li><b>The node judges, clients draw</b><span>Who can, problems, team splits, route plans, bids: computed in the node so browser, agent, rules and TAK agree.</span></li>
+      <li><b>Data has a class</b><span>Ephemeral / durable / collaborative / command / object, each with its own key prefix and sync rule.</span></li>
+      <li><b>Signed and sealed</b><span>Ed25519 node certs from a group CA; every peer message sealed by its owner; revocation spreads as durable data.</span></li>
+    </ul>
+    <ul class="list">
+      <li><b>Pure cores, I/O at the edge</b><span>store, tasks, alerts, zones are plain data (unit-tested); node.rs holds them under one lock and writes db.rs.</span></li>
+      <li><b>Held on board</b><span>onboard.rs pins the weather/terrain objects each node needs for its assets' reach, so it plans with no link and no internet.</span></li>
+      <li><b>Content addressing</b><span>Objects are their SHA-256; a fetched copy checks itself without a signature.</span></li>
+      <li><b>Workloads beside, never inside</b><span>Simulator, agent, firmware are separate processes; a crash there leaves the picture alive.</span></li>
+      <li><b>Never in the loop</b><span>Agent → orders → node validation → setpoints → MCU envelope. The MCU never sees a task.</span></li>
+      <li><b>Orders expire, never merge</b><span>Monotonic status, deadlines, backoff while unreachable, visible failure.</span></li>
+    </ul>
+  </div>
+</section>
+
+</div>
+
+<script>
+const NS='http://www.w3.org/2000/svg';
+const pmap=document.getElementById('pmap');
+const svg=document.getElementById('map');
+function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent.appendChild(e);return e}
+function txt(x,y,s,cls,parent){const e=el('text',{x,y,class:cls},parent);e.textContent=s;return e}
+
+const info={}; const svgEl={}; const view={};
+const edgeEls=[];
+
+function addBox(b,root,v){
+  const g=el('g',{tabindex:0,role:'button','aria-label':b.t},root);
+  const r=el('rect',{x:b.x,y:b.y,width:b.w,height:b.h,class:'box'+(b.cls?' '+b.cls:'')},g);
+  txt(b.x+8,b.y+(b.h>34?17:19),b.t,b.lines?'t-b':'t',g);
+  if(b.k){const k=txt(b.x+b.w-6,b.y+13,b.k,'t-k',g);k.setAttribute('text-anchor','end')}
+  if(b.s && b.h>34){const max=Math.floor((b.w-14)/6.1);txt(b.x+8,b.y+31,b.s.length>max?b.s.slice(0,max-1)+'…':b.s,'t-s',g)}
+  (b.lines||[]).forEach((l,i)=>txt(b.x+8,b.y+50+i*15,l,'t-l',g));
+  info[b.id]={title:b.t,path:b.path,what:b.what,to:[...(b.to||[])],keys:b.keys||[],kind:b.k,runs:b.runs};
+  svgEl[b.id]=r; view[b.id]=v;
+  g.addEventListener('click',()=>select(b.id));
+  g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();select(b.id)}});
+}
+function drawEdges(list,root){
+  for(const e of list){
+    const d='M'+e.p.map(q=>q.join(' ')).join(' L');
+    const path=el('path',{d,class:'edge'+(e.dash?' dash':'')+(e.mesh?' mesh':'')},root);
+    let t=null;
+    if(e.l){const f=e.p[0];const lx=e.lx??(f[0]+(e.p[1][0]>f[0]?4:-40));const ly=e.ly??(f[1]-4);t=txt(lx,ly,e.l,'edge-t',root);}
+    edgeEls.push({e,path,t});
+  }
+}
+
+/* ───────────── View 1 · Processes ───────────── */
+const HOSTS=[
+  {x:16,y:40,w:392,h:384,t:'Operator station',s:'laptop · tablet · command post'},
+  {x:424,y:40,w:392,h:384,t:'Vehicle',s:'companion computer + flight controller board'},
+  {x:832,y:40,w:392,h:384,t:'Gateway',s:'rack or rugged server'},
+];
+txt(16,24,'Each dashed frame is one machine. In npm run dev all three are this one PC (see the table below).','t-s',pmap);
+for(const h of HOSTS){el('rect',{x:h.x,y:h.y,width:h.w,height:h.h,class:'host'},pmap);txt(h.x+12,h.y+18,h.t,'host-t',pmap);txt(h.x+12,h.y+32,h.s,'t-s',pmap)}
+txt(16,452,'Outside these machines','grp-t',pmap);
+
+const PE=[
+  {a:'p-browser',b:'p-ops',p:[[117,162],[117,196]],l:'WS /api · HTTP',lx:122,ly:183},
+  {a:'p-vite',b:'p-browser',p:[[222,129],[202,129]]},
+  {a:'p-agent-o',b:'p-ops',p:[[117,340],[117,308]],l:'spawns · WS 127.0.0.1',lx:122,ly:328},
+  {a:'p-agent-o',b:'p-model',p:[[202,369],[222,369]],l:'',lx:0,ly:0},
+  {a:'p-work',b:'p-asset',p:[[525,162],[525,196]],l:'WS /api · WORKLOAD',lx:530,ly:183},
+  {a:'p-agent-a',b:'p-asset',p:[[525,340],[525,308]],l:'spawns · WS 127.0.0.1',lx:530,ly:328},
+  {a:'p-fc',b:'p-asset',p:[[715,340],[715,308]],l:'serial · COBS',lx:720,ly:328},
+  {a:'p-ops',b:'p-asset',p:[[392,252],[440,252]],l:'Zenoh',lx:398,ly:246,mesh:1},
+  {a:'p-asset',b:'p-gw',p:[[800,252],[848,252]],l:'Zenoh',lx:806,ly:246,mesh:1},
+];
+drawEdges(PE,pmap);
+
+const PB=[
+  {id:'p-browser',x:32,y:96,w:170,h:66,t:'Operator app',s:'browser · each window',k:'PROCESS',cls:'proc',
+   path:'frontend/src · 30.8k TS + 5.6k CSS',runs:'the operator\'s machine (in dev: your browser on the PC)',
+   what:'React 19 + Cesium + three. A client of one node: it draws, the node judges. Every window (the main one and each telemetry pop-out) is its own page with its own WebSocket. Three Web Workers: map tiles (tileWorker), weather tile decoding (wxDecode), the weather engine (wxWorker). Terrain tiles and objects come from its node; map imagery and buildings from the internet; camera video straight from the media server.',
+   to:['p-ops','p-vite','x-imagery','x-media'],keys:['lib/useNodePicture.ts','lib/nodeClient.ts','lib/windows.ts','map/tileWorker.ts','lib/whep.ts']},
+  {id:'p-vite',x:222,y:96,w:170,h:66,t:'App files',s:'Vite :5173 · dev only',k:'PROCESS',cls:'proc',
+   path:'frontend · npm run dev:web',runs:'the operator\'s machine in dev',
+   what:'The node does not serve the web app: server.rs has only /api, /objects and /terrain. In development Vite serves frontend/ on :5173 (and geodesy/ for the browser\'s geoid grid). A built app is static files in frontend/dist that anything can serve.',
+   to:['p-browser'],keys:['vite.config.ts']},
+  {id:'p-ops',x:32,y:196,w:360,h:112,t:'c2-node · operator',s:'client API :7070 · Zenoh peer',k:'PROCESS',cls:'proc',
+   lines:['Serves the browser: WebSocket, /objects, /terrain tiles','Writes zones, teams, rules, presets; gives orders','Forwards an order to the asset\'s node over cmd/','Holds weather + terrain for every asset\'s reach'],
+   path:'node/c2-node · role from its certificate',runs:'the operator\'s machine',
+   what:'The same c2-node binary as every node; the operator role comes from its certificate. It holds the picture, answers its clients\' queries, and forwards anything another node owns (orders go to the asset\'s node, which plans them). Every node has its own SQLite file and pki/ keys. See "Inside c2-node" for its modules.',
+   to:['p-browser','p-agent-o','p-asset','p-gw'],keys:['main.rs','node.rs','server.rs','mesh.rs']},
+  {id:'p-agent-o',x:32,y:340,w:170,h:58,t:'c2-agent',s:'child of c2-node --agent',k:'PROCESS',cls:'proc',
+   path:'node/c2-agent · 9.1k',runs:'beside its node, same machine',
+   what:'The node\'s one agent. c2-node starts it from beside its own executable, restarts it (2 s, backing off to 60 s) and stops it with the node. It talks to its node only through the client API on 127.0.0.1 as ClientRole AGENT, and to its model over HTTPS (Claude) or HTTP (local).',
+   to:['p-ops','p-model','x-anthropic'],keys:['main.rs','link.rs','conversation.rs','tools.rs']},
+  {id:'p-model',x:222,y:340,w:170,h:58,t:'Local model server',s:'Ollama :11434 · optional',k:'PROCESS',cls:'proc',
+   path:'outside the repo · scripts/model.mjs',runs:'this machine or this network (C2_LOCAL_URL, http:// only)',
+   what:'Only for local: models. The demo uses qwen3.5:4b when no ANTHROPIC_API_KEY is set; model.mjs starts `ollama serve` if it is installed and not running, and the three demo agents share it. Needs free RAM: with big apps open the model fails to load.',
+   to:['p-agent-o','p-agent-a'],keys:['scripts/model.mjs','model/local.rs']},
+
+  {id:'p-work',x:440,y:96,w:170,h:66,t:'Vehicle workload',s:'dev: the simulator',k:'PROCESS',cls:'proc',
+   path:'frontend/sim/main.ts · 7.2k (dev)',runs:'the vehicle in the field; the PC in dev',
+   what:'Whatever publishes the vehicle and its sensors into its node as a WORKLOAD client. Nothing in the repo runs on a real vehicle yet. In dev the simulator (Node.js) plays every vehicle and contact, flying over held terrain, and keeps three WebSockets: asset-1 (7071) for most, asset-2 (7074) for GOLF-7, asset-3 (7075) for ALPHA-1. It sets each camera\'s video URL to the media server.',
+   to:['p-asset','x-media'],keys:['sim/main.ts','sim/flown.ts','sim/stills.ts','sim/terrain.ts']},
+  {id:'p-asset',x:440,y:196,w:360,h:112,t:'c2-node · asset',s:'client API :7071 · Zenoh peer',k:'PROCESS',cls:'proc',
+   lines:['Owns the vehicles its workload publishes','Plans, checks in 4D, replans and refits their orders','Holds weather + terrain for their reach, offline','--mcu: flies one through the flight controller'],
+   path:'node/c2-node · role from its certificate',runs:'the vehicle\'s companion computer (or a sensor tower)',
+   what:'The same binary in the asset role. Planning, 4D checks, replanning and performance fits run on whichever node owns the asset, which is the asset node. It keeps working cut off: data for its assets\' reach is pinned on board, and its agent carries a job on within its limits. With --mcu it sends setpoints and the route\'s guard data to the flight controller.',
+   to:['p-work','p-agent-a','p-fc','p-ops','p-gw'],keys:['plans.rs','checks.rs','replan.rs','onboard.rs','mcu/']},
+  {id:'p-agent-a',x:440,y:340,w:170,h:58,t:'c2-agent',s:'vehicles that carry one',k:'PROCESS',cls:'proc',
+   path:'node/c2-agent',runs:'beside the asset node, same machine',
+   what:'The same agent program beside an asset node. Asked in words it always asks each time; it acts on its own only under a Job, held to the job\'s limits by the node. Never Engage.',
+   to:['p-asset','p-model','x-anthropic'],keys:['jobs.rs','limits.rs','authority.rs']},
+  {id:'p-fc',x:630,y:340,w:170,h:58,t:'Flight controller',s:'own board · firmware/',k:'MCU',cls:'proc',
+   path:'firmware/ · C++20 · 3.6k',runs:'its own chip (STM32H743); in dev mcu-sitl-quadcopter on the PC, TCP 5760',
+   what:'A separate computer: it never sees a task. It takes setpoints, flies them inside the vehicle\'s envelope through its controller at 50 Hz, guards the uploaded route, fences and landing sites, and flies its own contingency when the heartbeat stops. The STM32 board is not here yet; its build is tested under QEMU.',
+   to:['p-asset'],keys:['core/','controllers/','vehicles/','boards/','contract/']},
+
+  {id:'p-gw',x:848,y:196,w:360,h:112,t:'c2-node · gateway',s:'client API :7073 · Zenoh peer',k:'PROCESS',cls:'proc',
+   lines:['Fetches outside data (--sources; any node may)','Terrain store: GLO-30 → squares + map tiles','Keeps history as Parquet · serves CoT to TAK','Lattice bridge: in the code, not pursued'],
+   path:'node/c2-node · role from its certificate',runs:'a rack or rugged server',
+   what:'The same binary in the gateway role. Only a gateway keeps history and bridges to TAK and Lattice; it may not give orders or edit zones, but brings in TAK users\' edits as corrections. --sources and --terrain-store are flags, not role features: any node with internet may fetch (one fetcher per source by lease), and gw-1 happens to do both in dev.',
+   to:['p-asset','p-ops','x-data','x-tak','x-lattice'],keys:['sources/','weather/store.rs','history.rs','cot.rs','lattice/']},
+
+  {id:'x-imagery',x:32,y:462,w:170,h:56,t:'Map imagery',s:'Esri · OSM · Overture',k:'WEB',cls:'ext',
+   path:'frontend/src/map/basemap.ts',what:'The browser\'s only internet use: satellite imagery and place names (Esri), vector place names (OpenFreeMap), buildings (Overture PMTiles). Terrain heights do not come from here; they come from the node, so the 3D ground draws with the internet cut.',to:['p-browser'],keys:[]},
+  {id:'x-anthropic',x:222,y:462,w:170,h:56,t:'Anthropic API',s:'HTTPS · claude:<model>',k:'WEB',cls:'ext',
+   path:'node/c2-agent/src/model/claude.rs',what:'Used by an agent whose model is claude:… (ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL). The demo picks claude-opus-5-5 when the key is set.',to:['p-agent-o','p-agent-a'],keys:[]},
+  {id:'x-media',x:440,y:462,w:170,h:56,t:'Media server',s:'MediaMTX :8889 · WHEP',k:'VIDEO',cls:'ext',
+   path:'media/mediamtx.yml · scripts/ensure-media.mjs',what:'Camera video for browsers over WebRTC (WHEP). Video does not go through the nodes: an asset\'s media component carries the URL and the browser plays it directly. In dev MediaMTX runs on the PC and starts one ffmpeg placeholder per watched camera.',to:['p-browser','p-work'],keys:[]},
+  {id:'x-lattice',x:630,y:462,w:170,h:56,t:'Lattice',s:'REST · not pursued',k:'BRIDGE',cls:'ext',
+   path:'node/c2-node/src/lattice/ · 1.4k',what:'The gateway mirrors to and from a Lattice environment with --lattice-url and LATTICE_TOKEN (lattice_mock example serves a stand-in). The code is there and tested, but the project decided on 31 Oct 2026 not to integrate with Lattice, and the demo never sets it.',to:['p-gw'],keys:[]},
+  {id:'x-data',x:848,y:462,w:170,h:56,t:'Outside data',s:'NOAA · ECMWF · AWS',k:'WEB',cls:'ext',
+   path:'node/sources/*.toml (21)',what:'wx-gfs/ecmwf/hrrr/rtma/wafs/dafs, sigmet, us-sigmet, g-airmet, metar, taf, pirep, lightning-glm/mtg, radar-mrms/opera/hsaf, tops-mrms, storm-cells, ourairports, terrain (GLO-30 on AWS; Mapzen tiles for zoom 0–8 outside the held region). Fetched by a node with --sources; the mesh carries the result as objects.',to:['p-gw'],keys:[]},
+  {id:'x-tak',x:1038,y:462,w:170,h:56,t:'TAK clients',s:'CoT · TCP 8087',k:'DEVICES',cls:'ext',
+   path:'ATAK · WinTAK · iTAK',what:'See the picture as Cursor-on-Target over TCP (and multicast 239.2.3.1:6969 every 5 s with --cot-multicast); their positions and edits come back in as the gateway\'s entities and corrections.',to:['p-gw'],keys:[]},
+];
+PB.forEach(b=>addBox(b,pmap,'processes'));
+txt(848,112,'No UI of its own: any node can serve','t-s',pmap);
+txt(848,126,'a browser, the gateway included.','t-s',pmap);
+txt(848,350,'Disk on every node: <id>.db (SQLite),','t-s',pmap);
+txt(848,364,'pki/, flights/, tables/, agent/<id>/.','t-s',pmap);
+txt(848,378,'Gateway also: history/<id>/*.parquet,','t-s',pmap);
+txt(848,392,'terrain-store/ (GLO-30, Morocco held).','t-s',pmap);
+
+/* ───────────── View 2 · Inside c2-node ───────────── */
+const B = [
+  {id:'browser',x:16,y:56,w:180,h:50,t:'Operator app',s:'frontend/src · 30.8k TS',k:'OPERATOR',cls:'proc',
+   path:'frontend/src',what:'React + TypeScript + Cesium. Treated as one client of the API: it draws, it does not judge. Keeps mirror rules for identity, symbology and geoid so drawing matches the node.',
+   to:['server'],keys:['lib/useNodePicture.ts','lib/nodeClient.ts','data/*.ts','map/','components/']},
+  {id:'sim',x:16,y:116,w:180,h:50,t:'Simulator',s:'frontend/sim · 7.2k',k:'WORKLOAD',cls:'proc',
+   path:'frontend/sim/main.ts',what:'Runs the world tick (assets, contacts, sensing, health) and publishes entities, alerts and stills on each vehicle\'s home node: asset-1, asset-2 and asset-3. Flies over held terrain.',
+   to:['server'],keys:['main.ts','flown.ts','terrain.ts','stills.ts']},
+  {id:'agent',x:16,y:176,w:180,h:50,t:'c2-agent',s:'node/c2-agent · 9.1k',k:'AGENT',cls:'proc',
+   path:'node/c2-agent/src',what:'The node\'s agent: a separate process that connects to the client API as the node\'s one AGENT, keeps a compact picture, runs operators\' asks and jobs with a model in its slot, and is held by its authority card and job limits.',
+   to:['server','model','agentproc'],keys:['conversation.rs','actions.rs','tools.rs','picture.rs','route.rs','weather.rs','limits.rs','authority.rs','wait.rs','jobs.rs','compact.rs','link.rs']},
+  {id:'model',x:16,y:236,w:180,h:44,t:'Model in the slot',s:'Claude API · Ollama',k:'',
+   path:'node/c2-agent/src/model/',what:'One interface whatever the model: claude.rs (Messages API), local.rs (OpenAI-style endpoint, e.g. Qwen3.5 4B on Ollama), script.rs (recorded replies for tests).',
+   to:['agent'],keys:['mod.rs','claude.rs','local.rs','script.rs']},
+  {id:'drills',x:16,y:290,w:180,h:44,t:'Drills & checks',s:'npm run sim:* · bench',k:'OPERATOR',cls:'proc',
+   path:'frontend/sim, frontend/scripts',what:'Scripts that act as operators from outside: smoke, partition, audit, delivery, rule, team, contingency, agent, qualify, fleet, check:terrain, bench:route. They test the system the way a client sees it; several start their own test mesh.',
+   to:['server'],keys:['smoke.ts','partition.ts','audit.ts','contingency.ts','testMesh.ts','terrainCheck.ts']},
+  {id:'tak',x:16,y:400,w:180,h:44,t:'TAK clients',s:'CoT over TCP 8087',k:'EXTERNAL',cls:'ext',
+   path:'ATAK · WinTAK · iTAK',what:'See the picture as Cursor-on-Target events; their positions and edits come back in as the gateway\'s entities and corrections.',
+   to:['cot'],keys:[]},
+  {id:'latt',x:16,y:454,w:180,h:44,t:'Lattice (not pursued)',s:'REST · --lattice-url',k:'EXTERNAL',cls:'ext',
+   path:'Anduril Lattice',what:'Mirrored both ways by a gateway given --lattice-url: our assets and tracks out, theirs in by long-polling. lattice_mock serves a stand-in. Code kept; the project decided not to integrate (31 Oct 2026).',
+   to:['lattice'],keys:[]},
+
+  {id:'server',x:260,y:62,w:680,h:40,t:'Client API',s:'server.rs · axum · /api → WebSocket (ClientMessage / ServerMessage) · /objects/<sha> · /terrain/{z}/{x}/{y}.png',k:'',
+   path:'node/c2-node/src/server.rs · 644',what:'The one door for every local client. Hello sets the ClientRole; requests go to node.rs, which applies them here or forwards them to the owning node. Heartbeat every 5 s.',
+   to:['browser','sim','agent','drills','node'],keys:['server.rs']},
+  {id:'node',x:260,y:118,w:210,h:56,t:'Node state + event bus',s:'node.rs · 4.2k',k:'HUB',
+   path:'node/c2-node/src/node.rs · 4201',what:'The shared state behind one lock and a broadcast bus. Every mutation changes state and emits events under the lock; a subscriber snapshots and subscribes under it too, so no gap and no duplicate. Applies requests by role, decides what is local and what goes to cmd/<home>. Also runs the expiry, delivery and link-watch loops.',
+   to:['server','store','tasks','docs','mesh','db'],keys:['apply / apply_here','order','command','Event bus','State']},
+  {id:'store',x:480,y:118,w:148,h:56,t:'Entity store',s:'store.rs · 1.3k',k:'PURE',
+   path:'node/c2-node/src/store.rs · 1268',what:'The picture: one writer per entity, older HLC dropped, expiry, operator overrides layered over what the owner publishes. Plain data, every rule a unit test.',
+   to:['node'],keys:['overrides','expiry','provenance']},
+  {id:'tasks',x:638,y:118,w:148,h:56,t:'Task manager',s:'tasks.rs · 1.3k',k:'PURE',
+   path:'node/c2-node/src/tasks.rs · 1270',what:'Orders and where they have got to: create, replace an asset\'s live order, stop requests, monotonic status, delivery state, deadlines. backoff.rs paces resends to a silent node.',
+   to:['node'],keys:['tasks.rs','backoff.rs']},
+  {id:'docs',x:796,y:118,w:144,h:56,t:'Shared docs',s:'zones · teams · rules · presets',k:'CRDT',
+   path:'zones.rs · teams.rs · rules.rs · presets.rs',what:'Records any operator may edit. Merged field by field, newest HLC wins; team members in or out by their own stamp. Rules run on the node that owns the track: a track entering a zone sends one asset to investigate, once per track.',
+   to:['node'],keys:['zones.rs 567','teams.rs 295','rules.rs 424','presets.rs 245']},
+  {id:'hlc',x:260,y:184,w:110,h:30,t:'HLC clock',s:'',k:'',
+   path:'hlc.rs · 160',what:'Wall ms + logical counter + node id. Always increases; observing a peer\'s stamp moves it forward.',to:['node'],keys:[]},
+  {id:'alerts',x:378,y:184,w:110,h:30,t:'Alerts',s:'',k:'',
+   path:'alerts.rs · 174',what:'Alert table, plain data. Acknowledging is the operator\'s write and sticks against a republish.',to:['node'],keys:[]},
+  {id:'objects',x:496,y:184,w:130,h:30,t:'Object rules',s:'',k:'',
+   path:'objects.rs · 110',what:'Pictures and data blobs kept by the SHA-256 of their bytes; typed budgets; pinned objects are never evicted.',to:['node'],keys:[]},
+  {id:'agentproc',x:634,y:184,w:150,h:30,t:'Agent supervisor',s:'',k:'',
+   path:'agent_proc.rs · 188',what:'With --agent: starts c2-agent from beside its own executable, restarts it (2 s backing off to 60 s), stops it with the node. The agent still connects through the client API.',to:['agent'],keys:[]},
+  {id:'crash',x:792,y:184,w:148,h:30,t:'Crash report',s:'',k:'',
+   path:'crash.rs · 96',what:'On Windows prints module, offset and a backtrace on an access violation before the process dies.',to:[],keys:[]},
+];
+
+const G = [
+  {id:'judge',x:260,y:236,w:220,t:'Judgement · served to every client',rows:[
+    ['capable','Who can take an order','capable.rs 503','Judged from what assets advertise (catalog, cruise, power, domain), never a table of types. Shared by menus, rules, team orders and the agent.'],
+    ['problems','Problems','problems.rs 509','What is wrong with an asset, fused to a few lines. Derived per node, never replicated. A healthy asset has none.'],
+    ['team','Team orders','team_orders.rs 275','A team order becomes one order per member: search split in strips, orbit spaced on one ring, move-to kept apart.'],
+    ['jobs','Jobs','jobs.rs 159','An order for an asset\'s own agent with limits; the node holds every child order to those limits.'],
+    ['bids','Bids','bids.rs 375','What an order would cost an asset, planned on its own node (PriceOrder); a rough straight-line price where it can\'t plan.'],
+    ['ident','Identity · symbols','identity.rs · symbology.rs','Transponder answers and what follows; MIL-STD-2525C symbol ids. Same tables as the browser, checked by proto/testdata.'],
+    ['unc','Uncertainty','uncertainty.rs 94','Position ellipse grown by every reader for time since published.'],
+  ]},
+  {id:'plan',x:492,y:236,w:220,t:'Planning · on the asset\'s own node',rows:[
+    ['plans','Plan an order','plans.rs 662','Before a Move to / RTB is taken: route + same corridor at other cost indices + direct line, from what this node holds (c2_route::search::options). C2_MESH_DUMP writes each corridor for dev/mesh.html.'],
+    ['checks','4D route check','checks.rs 536','A loop on every node over the assets it owns: walks live and queued orders ahead against forecast, briefing, zones, threats, terrain. Publishes check-<id>; refuses an order that meets a hard limit.'],
+    ['replan','Replan in flight','replan.rs 649','A loop over this node\'s own assets\' live orders: forced re-plans, and whether a shortcut or detour is worth putting to the operator.'],
+    ['diverts','Reach & diverts','diverts.rs 441','The reach polygon through the wind and the ranked divert table.'],
+    ['masking','Terrain masking','masking.rs 126','A threat\'s viewshed for the inspector and map.'],
+    ['fits','Perf model & fits','perf.rs · fits.rs','Vehicle model from --vehicles; flights logged in flights/<node>/ and refitted on the home node (TEMPLATE_FIT). Tables cached in tables/.'],
+    ['routewire','Plan on the wire','route.rs · inputs.rs · heights.rs','Protobuf side of settings, agent authority, Auto preset; planner inputs; HAE→MSL at every read.'],
+  ]},
+  {id:'data',x:724,y:236,w:216,t:'Data on board · outside data',rows:[
+    ['onboard','On board','onboard.rs 958','Every 20 s: work out areas (an asset node: its own assets\' reach; others: every asset\'s), fetch missing objects from peers, pin them under --onboard-mb. Answers WeatherAt/Along, TerrainAt/Along.'],
+    ['sources','Sources','sources/ · 3.0k','TOML-configured outside feeds (SIGMET, METAR, TAF, PIREP, lightning, radar, airports). One fetcher by a 180 s lease. Live items or FeatureSet snapshots.'],
+    ['weather','Weather grids','weather/mod · models · grib · dafs','GFS, ECMWF, HRRR, RTMA, WAFS, DAFS: GRIB2 decoded once, derived fields, cut into c2-wx tiles as objects. Fetches what views (WeatherView) and reach want.'],
+    ['radar','Radar','weather/radar.rs 534','MRMS, OPERA, H-SAF composites.'],
+    ['terrain','Terrain squares','weather/terrain.rs 687','0.25° squares of heights, as objects; asset nodes pin those over their reach.'],
+    ['tstore','Terrain store','weather/store · glo30 · overview','--terrain-store: GLO-30 1° tiles as published, held region in full (Morocco 27–36°N), LRU cap else; makes squares and z0–8 map tiles.'],
+    ['maptiles','Map terrain tiles','weather/maptiles.rs 346','/terrain/{z}/{x}/{y}.png z0–14, Terrarium; z9–14 made from the same squares the planner reads. No internet needed.'],
+  ]},
+];
+const E = [
+  {id:'bridges',x:260,y:500,w:160,t:'Bridges · gateway',rows:[
+    ['cot','Cursor-on-Target','cot.rs 938','Picture to TAK clients over TCP (and multicast every 5 s); their positions and edits back as corrections.'],
+    ['lattice','Lattice adapter','lattice/ 1.4k','Mirrors to and from a Lattice environment over REST; disposition overrides both ways. Not pursued.'],
+  ]},
+  {id:'persist',x:430,y:500,w:160,t:'Persistence',rows:[
+    ['db','SQLite','db.rs 739','<id>.db: entities, corrections, tasks, alerts, zones, teams, rules, presets, seals, objects, onboard, meta; as prost bytes. The schema is the only definition.'],
+    ['history','History (gateway)','history.rs 1.0k','Parquet tables (positions, changes, …) DuckDB reads in place. `c2-node history --dir` summarises them.'],
+  ]},
+  {id:'mcu',x:600,y:500,w:160,t:'Flight controller link',rows:[
+    ['mculink','Link','mcu/link.rs · serial.rs','Connects (retry every 1 s), heartbeat 10 Hz, takes State/Health/reports/identity; --mcu-log writes the CSV.'],
+    ['wire','Wire','mcu/wire.rs 1.3k','16 fixed messages, COBS + CRC-32.'],
+    ['guard','Guard upload','mcu/guard.rs 784','Legs, lost-link route, fences, 3 landing sites + fuel, to the FC.'],
+    ['trips','Trips','mcu/trips.rs 186','Monitor trips become alerts and a replan from where the vehicle is.'],
+  ]},
+  {id:'meshg',x:770,y:500,w:170,t:'Mesh',rows:[
+    ['mesh','Zenoh session','mesh.rs 1.4k','Presence, sealed PeerMessages, digests and wants, cmd/ and obj/ queryables, peer table, relaying.'],
+    ['impair','Outbox · budget','impair.rs 283','Priority queue under a byte cap: commands first, latest position only.'],
+    ['pki','PKI','pki.rs 488','Ed25519 group CA, node certs (role inside), signatures, revocation list.'],
+  ]},
+];
+const X = [
+  {id:'peers',x:1000,y:500,w:224,h:60,t:'Other nodes',s:'same binary · Zenoh peers · mTLS',k:'MESH',cls:'proc',
+   path:'c2-node × N',what:'Every node is a peer; no broker, no master. A node relays for peers that can\'t hear each other. Partitions are normal; digests heal them.',to:['mesh'],keys:[]},
+  {id:'internet',x:1000,y:290,w:224,h:60,t:'Outside data',s:'NOAA · NOMADS · ECMWF · AWS · Mapzen',k:'INTERNET',cls:'ext',
+   path:'node/sources/*.toml',what:'21 source files: wx-gfs/ecmwf/hrrr/rtma/wafs/dafs, sigmet, us-sigmet, g-airmet, metar, taf, pirep, lightning-glm/mtg, radar-mrms/opera/hsaf, tops-mrms, storm-cells, ourairports, terrain. Fetched by a node with --sources; the mesh carries the result.',to:['onboard','sources','weather','tstore'],keys:[]},
+  {id:'disk',x:430,y:690,w:160,h:56,t:'Disk',s:'<id>.db · history/ · pki/',k:'FILES',cls:'ext',
+   path:'node/',what:'Per node: SQLite db, pki/ keys and certs, agent/<id>/ jobs and transcripts, flights/<id>/, tables/. Gateway: history/<id>/*.parquet. Store node: terrain-store/.',to:['db','history'],keys:[]},
+  {id:'fw',x:600,y:690,w:160,h:56,t:'Flight controller',s:'firmware/ · C++20 · 3.6k',k:'MCU',cls:'proc',
+   path:'firmware/',what:'Takes setpoints, flies them in the vehicle\'s envelope through its controller, reports up, flies its contingency alone when the heartbeat stops. mcu-sitl-<vehicle> on this PC; STM32H743 build tested under QEMU.',to:['mculink','wire','guard','trips'],keys:['core/','controllers/','vehicles/','boards/','contract/']},
+  {id:'route',x:16,y:690,w:200,h:56,t:'c2-route',s:'crate · 21.4k · the planner',k:'LIB',
+   path:'node/c2-route/src',what:'Linked into c2-node (and into c2-agent for settings). compile → corridor mesh/tube → time-dependent multi-label A* → MINCO refine → options; plus check, replan, reach, divert, mask, perf, settings, geodesy. Depends only on geographiclib-rs and toml.',to:['plans','checks','replan','diverts','masking','fits','routewire'],keys:['search/','compile/','perf/','settings.rs','minco.rs','check.rs']},
+  {id:'wx',x:226,y:690,w:110,h:56,t:'c2-wx',s:'crate · 1.4k',k:'LIB',
+   path:'node/c2-wx/src',what:'Weather tiles: the 4D grid format (16-bit quantised, deflated), sampling (bilinear, by geopotential height, linear in time), derived icing/turbulence/storms. Linked into c2-node.',to:['weather','onboard','terrain'],keys:['tile.rs','sample.rs','derive.rs']},
+  {id:'proto',x:770,y:690,w:170,h:56,t:'proto/c2/v1alpha',s:'Buf · prost · protobuf-es',k:'SCHEMA',
+   path:'proto/c2/v1alpha · 3.0k',what:'The single definition: entity, task, api, peer, security, source, zone, alert, common. Generates Rust (prost, in c2-node build.rs) and TypeScript (frontend/src/gen).',to:[],keys:['entity.proto 839','api.proto 1040','task.proto 371','source.proto 320','peer.proto 158']},
+];
+
+el('rect',{x:240,y:30,width:720,height:620,class:'frame-fill'},svg);
+el('rect',{x:240,y:30,width:720,height:620,class:'frame'},svg);
+txt(252,48,'c2-node','bigframe-t',svg);
+txt(310,48,'one OS process · one Rust binary · role from its certificate · 35.1k lines · tokio','t-s',svg);
+txt(16,48,'Local clients (separate processes)','grp-t',svg);
+txt(16,388,'Outside','grp-t',svg);
+txt(16,684,'Linked crates','grp-t',svg);
+txt(430,684,'Outside the process','grp-t',svg);
+txt(770,684,'Schema','grp-t',svg);
+txt(1000,282,'Internet','grp-t',svg);
+txt(1000,492,'Mesh','grp-t',svg);
+
+const EDGES=[
+  {a:'browser',b:'server',p:[[196,81],[228,81],[228,82],[260,82]],l:'WebSocket · Protobuf'},
+  {a:'sim',b:'server',p:[[196,141],[228,141],[228,82]]},
+  {a:'agent',b:'server',p:[[196,201],[228,201],[228,82]]},
+  {a:'drills',b:'server',p:[[196,312],[228,312],[228,82]]},
+  {a:'model',b:'agent',p:[[106,236],[106,226]]},
+  {a:'agentproc',b:'agent',p:[[709,214],[709,226],[214,226],[214,214],[196,214]],l:'spawns',dash:1,lx:420,ly:223},
+  {a:'tak',b:'cot',p:[[196,422],[232,422],[232,537],[260,537]],l:'CoT TCP'},
+  {a:'latt',b:'lattice',p:[[196,476],[222,476],[222,557],[260,557]],l:'REST'},
+  {a:'internet',b:'sources',p:[[1000,320],[940,320]],l:'fetch'},
+  {a:'mesh',b:'peers',p:[[940,530],[1000,530]],l:'Zenoh'},
+  {a:'db',b:'disk',p:[[510,574],[510,690]]},
+  {a:'mculink',b:'fw',p:[[680,618],[680,690]],l:'TCP / serial',lx:686,ly:640},
+  {a:'route',b:'plans',p:[[116,690],[116,658],[596,658],[596,420]],l:'linked into the node',dash:1,lx:122,ly:654},
+  {a:'wx',b:'onboard',p:[[281,690],[281,668],[975,668],[975,270],[940,270]],dash:1},
+];
+drawEdges(EDGES,svg);
+
+function addGroup(Gp,root){
+  const rh=22, h=24+Gp.rows.length*rh+6;
+  el('rect',{x:Gp.x,y:Gp.y,width:Gp.w,height:h,class:'grp'},root);
+  txt(Gp.x+8,Gp.y+15,Gp.t,'grp-t',root);
+  Gp.rows.forEach((r,i)=>{
+    const y=Gp.y+24+i*rh;
+    const g=el('g',{class:'row',tabindex:0,role:'button','aria-label':r[1]},root);
+    el('rect',{x:Gp.x+4,y,width:Gp.w-8,height:rh-2},g);
+    txt(Gp.x+10,y+14,r[1],'t-row',g);
+    const f=r[2].split(' ')[0]; const room=Math.floor((Gp.w-30-r[1].length*6.2)/6.1);
+    if(room>=5){const s=txt(Gp.x+Gp.w-10,y+14,f.length>room?f.slice(0,room-1)+'…':f,'t-row-s',g); s.setAttribute('text-anchor','end');}
+    info[r[0]]={title:r[1],path:'node/c2-node/src/'+r[2],what:r[3],to:[],keys:[],group:Gp.t};
+    svgEl[r[0]]=g; view[r[0]]='inside';
+    g.addEventListener('click',()=>select(r[0]));
+    g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();select(r[0])}});
+  });
+}
+B.forEach(b=>addBox(b,svg,'inside'));
+G.forEach(g=>addGroup(g,svg));
+E.forEach(g=>addGroup(g,svg));
+X.forEach(b=>addBox(b,svg,'inside'));
+
+for(const id in info) for(const t of info[id].to) if(info[t] && !info[t].to.includes(id)) info[t].to.push(id);
+info.plans.to.push('route'); info.checks.to.push('route');
+
+/* ───────────── Inspector + views ───────────── */
+const insp=document.getElementById('insp');
+let cur=null;
+function select(id){
+  if(view[id] && view[id]!==curView){ location.hash=view[id]; show(view[id],true) }
+  if(cur&&svgEl[cur]) svgEl[cur].classList.remove('on');
+  edgeEls.forEach(x=>{x.path.classList.remove('on');x.t&&x.t.classList.remove('on')});
+  cur=id; const n=info[id]; svgEl[id].classList.add('on');
+  edgeEls.forEach(x=>{if(x.e.a===id||x.e.b===id){x.path.classList.add('on');x.t&&x.t.classList.add('on')}});
+  const rel=[...new Set(n.to)].filter(t=>info[t]);
+  insp.innerHTML='';
+  const h=document.createElement('h2'); h.textContent=n.title; insp.append(h);
+  const p=document.createElement('div'); p.className='path'; p.textContent=n.path||''; insp.append(p);
+  const w=document.createElement('p'); w.textContent=n.what; insp.append(w);
+  const dl=document.createElement('dl');
+  if(n.runs) add('Runs on',n.runs);
+  if(n.group) add('Part of',n.group);
+  if(n.kind) add('Kind',n.kind);
+  if(rel.length){const dd=add('Talks to','');const c=document.createElement('div');c.className='chips';rel.forEach(r=>{const b=document.createElement('button');b.className='chip';b.textContent=info[r].title;b.onclick=()=>select(r);c.append(b)});dd.append(c)}
+  if(n.keys.length){const dd=add('Files','');const c=document.createElement('div');c.className='chips';n.keys.forEach(k=>{const s=document.createElement('span');s.className='chip';s.style.cursor='default';s.textContent=k;c.append(s)});dd.append(c)}
+  if(dl.children.length) insp.append(dl);
+  function add(k,v){const dt=document.createElement('dt');dt.textContent=k;const dd=document.createElement('dd');dd.textContent=v;dl.append(dt,dd);return dd}
+}
+let curView=null;
+function show(v,keep){
+  if(v!=='inside') v='processes';
+  curView=v;
+  pmap.hidden=v!=='processes'; svg.hidden=v!=='inside';
+  document.getElementById('legend-p').hidden=v!=='processes';
+  document.getElementById('legend-i').hidden=v!=='inside';
+  document.getElementById('tab-processes').setAttribute('aria-current',v==='processes');
+  document.getElementById('tab-inside').setAttribute('aria-current',v==='inside');
+  if(!keep) select(v==='processes'?'p-asset':'node');
+}
+window.addEventListener('hashchange',()=>{const v=location.hash.slice(1)==='inside'?'inside':'processes'; if(v!==curView) show(v)});
+show(location.hash.slice(1));
+</script>
+
+</body></html>

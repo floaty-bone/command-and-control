@@ -1,6 +1,6 @@
 # Node core: one node
 
-Phase 2 of [ARCHITECTURE.md §14](../../ARCHITECTURE.md#14-from-todays-app-to-this). The Rust process that holds the
+Phase 2 of [ARCHITECTURE.md §14](../../architecture/ARCHITECTURE.md#14-from-todays-app-to-this). The Rust process that holds the
 picture, running as a single node, with the browser as its client and the simulator as a workload beside it.
 
 **Goal:** the app looks and behaves exactly as it does today, but the picture lives in the node core: the browser

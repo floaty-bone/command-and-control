@@ -28,7 +28,7 @@ now land in an unbounded queue (`mesh.rs`, `read`), and presence has a lane of i
 down while its heartbeat waits behind a sync. Checked on the demo with asset-2 and asset-3 reset: no peer down in
 two minutes, where every peer went down after eight seconds before.
 
-The vision ([ARCHITECTURE.md §17](../../ARCHITECTURE.md#17-agents-every-node-thinks)) is that every node can think for
+The vision ([ARCHITECTURE.md §17](../../architecture/ARCHITECTURE.md#17-agents-every-node-thinks)) is that every node can think for
 itself. Today the compute on a vehicle is only just short of running a capable model; in months to years it will
 be, and an agent on every node will be the obvious choice. Until then the agent is **optional, never integral**: a
 node runs the same with or without one, and nothing in the mesh assumes another node has one. Turning it on, once

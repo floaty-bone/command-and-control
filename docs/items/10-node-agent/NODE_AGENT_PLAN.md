@@ -1,6 +1,6 @@
 # An agent with any node
 
-Roadmap item 10. The next piece of [ARCHITECTURE.md §17](../../ARCHITECTURE.md#17-agents-every-node-thinks), after
+Roadmap item 10. The next piece of [ARCHITECTURE.md §17](../../architecture/ARCHITECTURE.md#17-agents-every-node-thinks), after
 item 9 ([AGENT_PLAN.md](../09-agent/AGENT_PLAN.md)) built the agent beside the operator's node.
 
 **Goal:** any node can have an agent, and the mesh uses it when it is there. An operator hands an asset a *job*
