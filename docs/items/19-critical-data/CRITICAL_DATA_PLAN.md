@@ -224,7 +224,7 @@ One rule per tier, all in `tier.rs`:
   gets the source's `max_age`.
 - **Perishable:** the last run or observation kept and used, its age carried everywhere it is shown; past `max_age`
   it is *old*: still shown, with its age, and said once on the node. (What the planner does with old weather, wider
-  margins, is item 18 step 6.)
+  margins, is under Later in item 18's plan: the planner using uncertainty.)
 
 **Out of date** is a problem on the node that holds it, said once: `asset-1  GFS 14 h old`. Old editions are
 let go once no live order's route names them (`data_used`), then age out as other objects.

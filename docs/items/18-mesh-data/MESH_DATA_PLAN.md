@@ -3,7 +3,8 @@
 *Outlined 2026-11-13. Planned in full 2026-11-14, after the data strategy ([DATA_STRATEGY.md](DATA_STRATEGY.md)) and
 its two safety fixes (missing tiles read as sea; sources taken unsigned). Roadmap item 18.* The steps were reordered
 by risk with the user (2026-11-14): first what keeps a drone flying when its links are jammed (data held before the
-order, loaded over a cable, moved in pieces, links used by class), then copies and holders, the builds per role last.
+order, loaded over a cable, moved in pieces, links used by class), then copies and holders, then no centre (a cut
+group keeps going; added with the user the same day), the builds per role last.
 
 ## The rule
 
@@ -43,6 +44,9 @@ whatever link is up; the drone's own sensors win in the moment (DATA_STRATEGY.md
 - **Ask the nearest holder.** Nodes say what they hold and what they are (disk, power, internet, links); a node asks
   holders over its best link first.
 - **Critical data in two places at least**, on different nodes.
+- **No centre** (the user, 2026-11-14; DATA_STRATEGY.md §1.9, §4.10). A group of assets and operator nodes cut off
+  from every store and gateway keeps operating normally. Store, fetcher and signer are roles a node takes up, never
+  places the rest depend on; every step here is checked against a cut group as well as the whole mesh.
 - **Same language, different software.** One core every node shares; a build per role, the drone's smallest.
 
 ## Settings
@@ -56,6 +60,7 @@ New, beside the existing link settings; defaults shown, each the user's to chang
 | `piece_over_kb` | 256 | Objects larger than this travel in pieces |
 | Link class budgets | cable: none · radio: 2 KB/s for data · satcom: 200 B/s · cellular: 20 KB/s | Bytes per second a class may spend on data (not commands), per link |
 | `copies` | 2 | Whole copies of each critical edition the mesh keeps |
+| `--fetch-rank` | stores and gateways 0 · a node started with `--sources --standby` 1 | Who holds a source's lease: the lowest rank heard, then the lowest id (step 6) |
 
 ---
 
@@ -105,6 +110,8 @@ order beyond its authority, and never confirms one itself. `who_can` marks an as
 - An order with no operator to confirm it (a rule, a team's lead while cut off, the agent acting alone) is not given
   while its asset isn't ready: it waits, said, and goes once the data is held.
 - An asset whose node is offline is judged from its last `HeldData`, marked stale.
+- A group cut off from every store: nothing changes. Readiness reads only what the asset's own node holds, never
+  whether a store or gateway is up, so a cut group's orders are judged exactly as before.
 - A team order checks each member; members not ready are left out with why, as members that can't go are today.
 
 **Checks.**
@@ -200,7 +207,8 @@ disk total and free, power (mains or battery), internet (up, down, cut by `--no-
 then satcom), and only then every peer, as today.
 
 **Checks.** `sim:ready` adds a second holder behind a slow link: the asset loads from the near one; the near one cut,
-it loads the rest from the far one.
+it loads the rest from the far one. Then the store is cut off from the operator and the asset: an asset given a new
+area inside the operator laptop's theatre loads it from the laptop, and turns ready, with no store heard.
 
 ---
 
@@ -211,20 +219,87 @@ heights · 2 copies (gw-1, store-2)`. Fewer than `copies` raises a Caution probl
 (gw-1)`.
 
 **Node.**
-- A **store** is a node started with `--store` (choice 4): it holds every critical edition whole for its configured
-  regions, copying from another store over cable at bulk priority.
-- Every node counts whole copies from the holdings announced (step 4).
+- A **store** is a node started with `--store` (decision 4), any node: a store machine, or an operator laptop
+  carried to a site with no store. It holds every critical edition whole for its configured regions, copying from
+  any whole holder over cable at bulk priority.
+- Every node counts whole copies from the holdings announced (step 4), **from every whole holder, not only stores**:
+  an operator laptop holding the theatre whole is a copy of it. The count is of the holders this node hears, so a
+  group cut off sees its own: `Terrain heights · 1 copy here (ops-2)`.
 
 **Checks.** `sim:ready` with two stores: the second fills from the first; the first stopped, the problem is raised
-and an asset still loads its area from the second.
+and an asset still loads its area from the second. Both stores cut off: the operator laptop's theatre counts as the
+group's one copy, and the asset still loads from it.
 
 ---
 
-## Step 6: A build per role
+## Step 6: No centre: a cut group keeps going
+
+A group cut off from every store, with the internet still up on one of its laptops, must not let its weather age;
+two halves of a split mesh must merge on heal without a central counter deciding between them (DATA_STRATEGY.md
+§4.10).
+
+**What the operator sees.**
+- A source's detail says who fetches it and why: `GFS · fetched by ops-2 (standby) · no store heard since 14:20`.
+  When the store is back: `fetched by gw-1`, and ops-2 stands by again.
+- With no fetcher heard at all, the source and every On board line for it say `cut off from newer data since 14:20`,
+  dim. That is information, not a problem: held data is still used, and the age limits (item 19) say when it is old.
+- Two makers disagreeing raises a **Warning** problem on the source: `GFS 12Z: ops-2 and gw-1 made different data`.
+  The copy already held stays in use; the other is refused; both makers are named, so the wrong one can be revoked.
+- A node's inspector names its roles: `ops-2 · operator · standby fetcher: GFS, ECMWF, radar, lightning, hazards`.
+
+**Wire.**
+- `Source` gains `fetch_rank` (of the fetcher holding the lease) beside `fetcher` and `lease_until`.
+- An edition's `version` names the upstream release or run and our converter's version (as it does for terrain:
+  "GLO-30 · EGM96 v1"); `revision` stays, but per maker: sheets of one version from **any** maker with the right are
+  held as one union, since the same square is the same bytes whoever fetched it.
+- A perishable run is named the same way (model, run time, converter version) in its source entity's tile list, so
+  two fetchers' lists for one run can be compared tile by tile.
+
+**Node.**
+- `lease.rs`: a node yields to a live lease held at a lower `(fetch_rank, id)`, not a lower id. A store that comes
+  back fetches at its next pass and publishes its lease; the standby, hearing a lower rank, yields, as the higher
+  id does after a split today. `--standby` sets rank 1; stores and gateways are 0.
+- Certificates: a standby's rights are listed source by source (`ops-2:operator:data/wx-gfs,data/wx-ecmwf,...`),
+  perishable sources only. No `data/perishable` shorthand: a source's tier is said by its own publisher, so a right
+  by tier would let a standby call terrain perishable and sign it.
+- `editions.rs`: editions of one version from several makers are held together; a reader takes each sheet from any
+  of them. The same sheet (or, for a perishable run, the same tile) with different bytes from two makers is the
+  alarm above, and the second is refused.
+- Freshness from the lease: no live lease on a source means no fetcher is heard; the source entity's last
+  `lease_until` is the *since*. Nothing new is sent.
+- An audit, written in the log: every place a node finds data or a service by naming another node or a role (a
+  gateway, a store) is listed and made to ask holders instead, or noted as not needed by a cut group (TAK and Lattice
+  gateways, history).
+
+**Edge cases.**
+- Two standbys in one cut group: rank ties, the lower id fetches, the other stands by (today's rule).
+- A standby with no internet: it stands by as if it weren't one; freshness says cut off.
+- Decoding must be deterministic for the comparison to mean anything: the same converter version gives the same
+  bytes. A converter change is a new version, never a false alarm.
+- A standby never fetches a critical source even if given its file: it has no right to sign it, and the source is
+  refused at publish (as built 2026-11-14).
+
+**Checks.**
+- Unit tests: yields by rank then id; a union of two makers' sheets; the same sheet with different bytes refused and
+  raised; a standby's certificate refused for terrain.
+- `npm run sim:cut` (new, test mesh 7343–7345: store, ops with `--standby`, asset; weather from fixture files, not
+  the internet, `C2_LEASE_S` short): the store cut off from ops and the asset; ops takes the forecast's lease and the
+  asset holds its new run with no store heard; an order in the held area is taken. Healed: the store takes the lease
+  back, the two halves' editions merge with no alarm. A tile planted with different bytes under the same run raises
+  the problem. Ops's internet cut too: the source reads `cut off from newer data since`, and orders are still taken.
+- Browser: the fetcher line, the cut-off line and the problem at 11 px.
+
+**Out of scope.** Revoking a captured node from inside a cut group (the root is offline by design; *Trusting what
+nodes say*, Later); sandboxed intake (*Intake*, Later).
+
+---
+
+## Step 7: A build per role
 
 **What changes.** `c2-core` (protocol, sync, identity and trust, objects and pieces) is split out of `c2-node`; the
 jobs become Cargo features: `edge` (drone: own state, planner, guard, link; no store, no gateways, no source
-fetchers, no history), `operator`, `store`, `compute`. A build contains only its features.
+fetchers, no history), `operator` (with the source fetchers, so any laptop can stand by, step 6, and `--store`),
+`store`, `compute`. A build contains only its features.
 
 **What the operator sees.** Nothing new on screen. `c2-node --version` names its role build.
 
@@ -241,6 +316,8 @@ builds; every sim passes.
 | Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); the cap shared by tier, critical first | A radio can't carry terrain; weather must not push out terrain |
 | Item 17 step 2, `Mesh::fetch_object` | Whole objects, 5 s | Pieces, resumable, timed by the link (step 2) | ISSUES.md: a square never arrives over a radio |
 | `impair.rs` | Four priorities, one link | `Tier::Bulk`; a class per link with budgets (steps 2, 3) | DATA_STRATEGY.md §4.4 |
+| Item 14 step 3, `sources/lease.rs` | One fetcher per source, the lowest id holding the lease | The lowest `(fetch_rank, id)`; standby laptops (step 6) | A laptop with a lower id than the store would take weather from it; a cut group needs its own fetcher |
+| Item 19 step 2, `editions.rs` | One maker's `revision` counter replaces a lower one | Editions of one version from any rightful maker held as a union; different bytes for the same name an alarm (step 6) | Two stores in a split would both make "r8"; no central counter (DATA_STRATEGY.md §4.3) |
 | This plan's outline (2026-11-13) | Role builds first; compute offload as step 7 | Role builds last; compute offload to Later | Reordered by risk with the user (2026-11-14) |
 
 On ship, each old plan gets its *Superseded by item 18 step K* line, and ARCHITECTURE.md §5.3 (the outbox) and
@@ -251,15 +328,20 @@ DATA_SOURCES.md are updated.
 1. **The order gate warns**, and the operator confirms; an order no operator can confirm waits for its data.
 2. **Bulk never crosses a radio.**
 3. A link's class comes from configuration per connection, and from the harness in tests.
-4. **A store is a node started with `--store`**; chosen from capabilities later.
+4. **A store is a node started with `--store`**, any node, laptops included; chosen from capabilities later.
 5. **Compute offload goes to Later.**
+6. **No centre:** a group of assets and operator nodes cut off from the rest keeps operating normally. Stores fetch
+   first; standby laptops fetch perishable sources when no store is heard; drones never fetch (step 6).
+
+Still the user's: which laptops are standbys, one or two per team or site (recommended) or every one.
 
 ## Later
 
 Each its own item, from DATA_STRATEGY.md:
 - **Updates in flight for each route:** hazards touching a route as shapes, wind along the corridor when it changes,
   drones' measured wind up. Best after weather is back on in the planner (item 16 step 1).
-- **Trusting what nodes say:** keys in hardware, rights per kind of message, the cautious-first rule, quarantine.
+- **Trusting what nodes say:** keys in hardware, rights per kind of message, the cautious-first rule, quarantine; a
+  cut group ceasing to trust a peer for itself, reported on heal (it can't revoke: the root is offline).
 - **Obstacles and wires.**
 - **Decision layers on board:** basemap, buildings, imagery.
 - **Intake:** quarantine, the expected list, the second source.

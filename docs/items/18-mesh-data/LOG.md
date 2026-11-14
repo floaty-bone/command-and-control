@@ -17,3 +17,15 @@ operation; heavy work offloaded, never required. First step: the core and role b
 (item 17's and item 19's logs), the plan was reordered by risk with the user: 1 ready for the order (the gate),
 2 transfers in pieces, 3 links by class and the load over a wire, 4 holdings announced and the nearest holder,
 5 two copies of critical data, 6 a build per role. Compute offload and the in-flight updates per route went to Later.
+
+*No centre added 2026-11-14.* The user: the mesh is peer to peer, like a nervous system with no single brain, and a
+group of assets and operator nodes cut off from the rest must keep operating normally. Asked first whether operator
+laptops should be kept from fetching weather (only stores touching the internet): wise for keys and consistency, but
+"only stores" would be a centre, leaving a cut group's weather to age while a laptop has internet. Decided: stores
+fetch first; standby laptops, given perishable rights only, fetch when no store is heard; drones never fetch. A store
+process on each laptop was weighed and dropped: its key would sit on the same disk, so it protects nothing more.
+Two gaps found in what is built: the lease goes to the lowest node id (a laptop could take weather from a store), and
+terrain's `revision` is one maker's counter (two stores in a split would both make "r8"). New step 6 (leases by
+rank, standbys, editions named by their upstream run and held as a union, the same name with different bytes an
+alarm, "cut off since"); role builds become step 7. DATA_STRATEGY.md gains principle 9 and §4.10. Still the user's:
+which laptops stand by.

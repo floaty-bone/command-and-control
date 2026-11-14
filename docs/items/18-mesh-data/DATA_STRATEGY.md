@@ -16,7 +16,7 @@ plan: it decides the principles and lists what each later step must do. The tier
 2. **Unknown is never safe.** A missing tile, a refused edition, data out of date or a square never loaded is
    *unknown*, and the planner treats unknown ground as no-go. Nothing ever defaults to zero, sea, clear or calm.
 3. **Criticality decides the rules, not the tier.** The tier says how data changes; its criticality says how hard it
-   is protected. Terrain and obstacles are critical: signed by two, cross-checked, a launch gate. A radar picture is
+   is protected. Terrain and obstacles are critical: signed by two, cross-checked, checked at every order. A radar picture is
    essential. Place names are routine.
 4. **Big and slow goes before launch, over a wire. Small and fast goes over the radio. In the moment, the drone's
    own sensors win.** Nothing that keeps a drone safe depends on what arrives in flight.
@@ -32,6 +32,11 @@ plan: it decides the principles and lists what each later step must do. The tier
    knew.
 8. **Data is kept as published** (item 17's rule). Its uncertainty travels beside it and the planner *uses* it; the
    data itself is never edited.
+9. **No centre.** The mesh is peer to peer, like a nervous system spread through the body rather than one brain
+   (the user, 2026-11-14: "the decentralized nature should not be compromised"). Any group of assets and operator
+   nodes cut off from the rest (stores, gateways, other sites) keeps operating normally on what it holds. A store, a
+   fetcher or a signer is a **role a node takes up**, never a place the rest depend on. "Stores first" is a
+   preference; "only stores" is allowed only where a cut group can do without it (§4.10).
 
 ## 2. Criticality
 
@@ -125,7 +130,9 @@ source: "wires: Morocco from OSM only, transmission lines, no distribution lines
 5. **Only then** is it offered for signing.
 
 Intake runs where it is safest: decoding the publishers' formats (TIFF, GRIB, XML) happens on a store, ideally
-sandboxed. Drones only ever receive our own format; no third-party parser runs on board.
+sandboxed, or, for perishable sources only, on a standby operator laptop when no store is heard (§4.10), sandboxed
+the same way. Drones only ever receive our own format; no third-party parser runs on board, and drones never fetch
+from outside (their satellite and cellular links carry only our own encrypted traffic, §4.4).
 
 ### 4.3 Sign
 
@@ -135,12 +142,23 @@ rollback and freeze):
 | Role | Key held | Signs | Why |
 | ---- | -------- | ----- | --- |
 | **Root** | Offline, in hardware, several keys, a threshold (2 of 3) | Which keys may sign which source | A stolen online key can be revoked without trusting it |
-| **Source signer**, one per source | On the intake store | Editions of *its* source only | Rights per source: `data/terrain`, `data/wx-gfs` (built 2026-11-14); `data` alone still covers every source |
+| **Source signer**, per source | On each intake store; for **perishable** sources also on the standby operator laptops (§4.10) | Editions of *its* source only | Rights per source: `data/terrain`, `data/wx-gfs` (built 2026-11-14); `data` alone still covers every source. A standby never gets a critical source's right |
 | **Second signer** for critical sources | A person, after intake's checks | The same edition | Two-person rule for anything that can put a drone into the ground |
-| **Freshness** | Online, short expiry | "The newest edition of X is r7" | A node fed old data on purpose (a freeze) sees the statement expire, instead of believing old weather is current |
+| **Freshness** | Every node that fetches the source, short expiry | "The newest edition of X I have seen is GFS 12Z" | A node fed old data on purpose (a freeze) sees the statement expire, instead of believing old weather is current |
 
-Rules: revisions only go up (no rollback); every edition says when it takes effect and when it ends; perishable data
-is signed too (a forged "all clear" over the radio is the cheapest attack there is).
+Rules:
+- **Named by what it is made from, not by a counter.** An edition is named by the upstream release or run it was
+  made from ("GLO-30 2024_1", "GFS 2026-11-14 12Z") and each part by its hash. Two makers in a split mesh, neither
+  hearing the other, make the same edition with the same bytes, so they agree without talking and nothing needs a
+  central counter. Today's terrain `revision` (the same version grown by squares) becomes a union: sheets of one
+  version from any maker with the right are held together, since the same square has the same hash whoever fetched
+  it. **The same name with different bytes is an alarm**, not a newer edition: one maker is wrong or forged (and two
+  agreeing makers are the cheapest cross-check there is).
+- Only upstream time goes forward: a later release or run replaces an earlier one, never the reverse (no rollback).
+- Every edition says when it takes effect and when it ends.
+- Perishable data is signed too: a forged "all clear" over the radio is the cheapest attack there is.
+- Every edition names its maker, so anything forged leads to one certificate to revoke and everything it signed to
+  recall.
 
 ### 4.4 Move
 
@@ -152,7 +170,8 @@ Two paths, never mixed:
 | **Trickle** | In flight | Changes only, worked out for each drone by the node with the good link | The radio, under a budget |
 
 **Down the chain like a cache:** internet → store → laptop → drone. A node asks the nearest holder by link quality,
-and only stores touch the internet.
+whoever that is: a store, a laptop, another drone. Stores fetch from the internet by preference; a standby laptop
+fetches perishable sources only while no store is heard (§4.10); drones never do.
 
 **The links' budget.** Real links range from a few kbps (satcom messages, long-range radios) to Mbps (short-range
 mesh radios). Each link gets a class and a budget per hour for data, and the trickle scales down with it:
@@ -197,7 +216,7 @@ by whoever passes (the idea behind delay-tolerant networking, RFC 9171), not dro
 | Node | Holds | Rationale |
 | ---- | ----- | --------- |
 | **Store** | The world for critical layers, every edition ever signed; the theatre for the rest | 2.3 TB of terrain is one disk. At least two stores, at different sites, one offline |
-| **Operator laptop** | The theatre, every layer | Plans without the store; serves its drones and browser |
+| **Operator laptop** | The theatre, every layer | Plans without the store; serves its drones and browser; a whole copy for a group cut off from the stores. A standby also fetches perishable sources when no store is heard (§4.10) |
 | **Delta wing** (turbojet, 20 kg cargo, long reach, low level, returns) | Every layer over its mission corridor, full reach, return and landing sites | Decides alone anywhere it can fly |
 | **Helicopter** (ISR) | Every layer over its area and reach | Also a source: obstacles seen |
 | **Quadcopter** (cheap, often one-way) | Every layer over its route and what it can reach from it | Autonomous like the others; its smaller reach and disk make its area smaller, not its layers fewer |
@@ -248,6 +267,40 @@ perishable to `max_age`, then *old*, still used, with its age in the margins. Ne
 - After each mission the ground station wipes the drone's mission data and reloads for the next.
 - Decommissioned hardware is wiped with its keys.
 
+### 4.10 A group cut off: no centre
+
+The test for every design: **a group of assets and operator nodes cut off from every store and gateway, with or
+without internet, keeps operating normally.** What each stage does there:
+
+| Stage | In a cut group | Why it holds |
+| ----- | -------------- | ------------ |
+| Hold, use | As before: every node holds its reach, the laptop the theatre | Held before it was needed (§4.5) |
+| Move | Drones load from the laptop or from each other; the nearest holder is whoever is in the group | No holder is special |
+| Bring in, sign: critical | Nothing new; held editions stay in force to their end | Static and cycled data doesn't need the internet within an operation; a new release can wait for the stores. Two signers and a cross-check can't be had in a hurry, so a cut group never makes critical data |
+| Bring in, sign: perishable | A **standby** laptop in the group with internet takes the source's lease and fetches, decodes and signs it | Weather is the data a cut group loses first; it must not age while the internet is there |
+| Freshness | The standby states it; with no fetcher at all, the statement expires and reads *cut off from newer data since 14:20*, held data still used, its age widening margins | Expiry means "nobody has seen newer", which is the truth, not "bad data" |
+| Own measurements | Drones' measured wind and temperature shared within the group | The only fresh data there is with no internet (§3) |
+| Readiness, orders | Judged from what the asset's own node holds, never from whether a store is up | The order gate (item 18 step 1) asks the asset, not a centre |
+| Copies | Counted from the holders the group hears: "1 copy here (ops-2)" | What matters is what is reachable now |
+| Heal | Both halves' editions of the same name are the same bytes and simply merge; a later run replaces an earlier one; the store takes the lease back | Named by what it is made from (§4.3), leases by rank |
+
+**Standbys.** A standby is an operator laptop started with `--sources` and given, in its certificate, the rights of
+the **perishable** sources only (forecast models, radar, lightning, hazards), never a critical one. It holds no lease
+while a store's lease is heard: leases go by **fetch rank** (stores first, standbys after), not by node id, and a
+store coming back takes the lease at its next pass. A standby fetches only when it is the best fetcher its part of
+the mesh can hear.
+
+**Why not every laptop a standby, and why not none.** None leaves a cut group's weather ageing while a laptop sits on
+the internet: a centre by another name. Every laptop puts a signing key for weather on every machine an operator
+carries. One or two per team or site that can be cut off covers the cut and keeps the keys few; if which groups get
+cut can't be foreseen, every operator laptop may be a standby, since the right is per source, perishable only,
+names its maker and is revocable. A separate store process on each laptop protects nothing more: its key sits on the
+same disk, so the machine is the boundary, not the process.
+
+**What a cut group can't do alone** (and so needs later work, under its own item): revoke a captured node's
+certificate (the root is offline, by design), or issue new rights. A group could stop trusting a peer for itself and
+report it on heal; that belongs to *Trusting what nodes say*.
+
 ## 5. What can go wrong
 
 | Event | What happens |
@@ -258,6 +311,10 @@ perishable to `max_age`, then *old*, still used, with its age in the margins. Ne
 | A drone captured | It holds only its mission, encrypted; it can't sign anything; its certificate is revoked |
 | The store lost | The second store and the laptops still hold the theatre |
 | Internet cut everywhere | Static and cycled: held. Perishable: aged, with own measurements taking over |
+| A group cut off from every store, internet still up on a laptop | A standby laptop fetches the perishable sources; everything else is held (§4.10) |
+| A group cut off from every store and the internet | Operates on what it holds; freshness reads "cut off since"; own measurements shared in the group |
+| A mesh split and healed | Editions of the same name are the same bytes and merge; the same name with different bytes is an alarm; the store takes the lease back |
+| A standby laptop stolen | It can sign only perishable sources; its signatures name it; revoke it and recall what it signed |
 | Radio jammed | Every drone already holds what keeps it safe |
 | Data found wrong mid-operation | Recall at priority 0 |
 | Old data replayed on purpose | Revisions only go up; freshness statements expire |
@@ -277,22 +334,34 @@ time; ageing; `.c2data` files; `--no-internet`; pinning for reach; `Route.data_u
 1. Unknown as no-go in the planner; fix missing tiles.
 2. Rights per source; perishable data signed.
 3. Obstacles and wires (their own item).
-4. The launch gate and the load path (item 18 step 5).
+4. The order gate and the load path (item 18 steps 1 and 3).
 5. Intake: quarantine, the expected list, the second source, two stores.
 6. The trickle: per-route changes, hazard shapes, budgets by link class, own measurements up.
 7. Root offline with a threshold, a second signer, freshness, recall.
 8. Encryption at rest and wipe rules.
 9. The planner using `elev_err`, age margins and escape-manoeuvre look-ahead.
+10. No centre (§4.10): leases by fetch rank (today the lowest node id wins, so a laptop with a lower id would take
+    weather from a store); standby laptops with perishable rights; editions named by what they are made from, terrain
+    revisions as a union (today a counter: two stores in a split would both make "r8"); the same name with different
+    bytes an alarm; freshness reading "cut off since". Item 18 step 6.
 
 ## 7. The user's to decide
 
 - The second terrain source for cross-checks (SRTM and ALOS are free; national lidar where it exists).
-- How strict the launch gate is: refuse to launch, or warn and let the operator decide.
 - Whether a second person must sign critical editions, or one person plus intake's automatic checks.
 - The wipe rule on capture, and how much wider than its mission a drone holds.
 - The real radios (link classes and their budgets).
 - Whether buildings become critical (drones flying between them).
+- Which operator laptops stand by as perishable fetchers: one or two per team or site (recommended), or every one.
+
 ## Decided
+
+- No centre (the user, 2026-11-14): a group of assets and operator nodes cut off from the rest keeps operating
+  normally. Roles are taken up by nodes, never fixed sites; stores fetch first, standby laptops fetch perishable
+  sources when no store is heard, drones never fetch (§4.10).
+- The gate is the order, not the launch, and it warns: the operator confirms an order whose asset lacks its data; an
+  order no operator can confirm waits for it (the user, 2026-11-14; item 18 step 1).
+
 
 - Imagery: the best that is free, held offline (the user, 2026-11-14): Sentinel-2 quarterly cloudless mosaics from
   the Copernicus Data Space as the base, recent Sentinel-2 scenes where a drone acts, open national orthophotos where
