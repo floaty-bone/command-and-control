@@ -50,3 +50,15 @@ Open questions:
 - What does a vehicle keep on board for its own reach, and when does it fetch more?
 - How are updates spread (a newer dataset, a paid layer over the free one)?
 - Does a paid licence allow copying between nodes? See the seller questions above.
+
+## Paid imagery
+
+*Added 2026-11-14.* Drones hold imagery for their area, because they decide alone where links are jammed
+([DATA_STRATEGY.md](./items/18-mesh-data/DATA_STRATEGY.md)). Today's choice is the best that is free: Sentinel-2 at
+10 m everywhere, open national orthophotos where they exist. At 10 m a car is one pixel and a building a few, so an
+onboard model reading the ground (a landing site, a target, a road blocked) wants sub-metre imagery. Maybe later:
+
+- Commercial high-resolution imagery (30–50 cm), bought per theatre, e.g. Maxar/Vantor, Airbus Pléiades Neo, Planet
+  (daily ~3 m, sharper on tasking).
+- What to ask a seller first: may it be held offline, copied between our nodes and carried on aircraft that may be
+  lost; how fresh; the price per km² for a theatre and for a corridor.

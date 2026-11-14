@@ -93,7 +93,7 @@ Held on every drone for its area, because the drone decides as an operator would
 | ----- | ----------------- | ------ | -------------------------------- | ----- |
 | **Basemap** (roads, rivers, land use, place names) | Where is what, what is it called? | OpenMapTiles schema from OSM, one archive per region | Hundreds of MB per country | Same tiles the operator's map shows, so drone and operator mean the same place by the same name |
 | **Buildings** with heights | What is built here, how tall, how dense? | Overture; GlobalBuildingAtlas (~2.75 billion footprints, 3 m height raster); Google Open Buildings 2.5D (Global South) | GB per theatre | Heights also feed clearance in towns |
-| **Imagery** | What does it actually look like? | Sentinel-2 (10 m, free, recent) everywhere; higher resolution where licensed for offline holding | Full resolution along the corridor, targets and landing sites (~2 GB for a 20 × 500 km corridor at ~1 m); coarser across the rest of the reach (~10 GB at ~2.4 m over a 250 km reach) | The source's licence must allow holding it offline; many web map services' terms don't. Age stated: an image is a picture of the past |
+| **Imagery** | What does it actually look like? | The best free (decided below): Copernicus Sentinel-2 quarterly cloudless mosaics (10 m, world) as the base; single Sentinel-2 scenes (5-day revisit) where the drone acts, for what is there now; open national orthophotos where a country publishes them (US NAIP ~0.6 m, France IGN 20 cm). Paid sharper imagery later (FUTURE.md) | Full resolution along the corridor, targets and landing sites (~2 GB for a 20 × 500 km corridor at ~1 m); coarser across the rest of the reach (~10 GB at ~2.4 m over a 250 km reach) | The source's licence must allow holding it offline; many web map services' terms don't. Age stated: an image is a picture of the past |
 
 Imagery is the one layer too big to hold at full resolution everywhere a drone can reach. Resolution follows where
 the drone will act; terrain is never coarsened (item 17's rule).
@@ -292,9 +292,12 @@ time; ageing; `.c2data` files; `--no-internet`; pinning for reach; `Route.data_u
 - The wipe rule on capture, and how much wider than its mission a drone holds.
 - The real radios (link classes and their budgets).
 - Whether buildings become critical (drones flying between them).
-- Which imagery: Sentinel-2 everywhere is free; anything sharper needs a licence that allows holding it offline.
-
 ## Decided
+
+- Imagery: the best that is free, held offline (the user, 2026-11-14): Sentinel-2 quarterly cloudless mosaics from
+  the Copernicus Data Space as the base, recent Sentinel-2 scenes where a drone acts, open national orthophotos where
+  they exist. Not EOX's Sentinel-2 cloudless: its 2018-on years are non-commercial only. Each source's licence is
+  confirmed at selection (4.1) before it is held. Paid imagery is in FUTURE.md.
 
 - Drones hold every layer an operator would decide with over their area, imagery included: they are built to decide
   alone where links are jammed (the user, 2026-11-14).
