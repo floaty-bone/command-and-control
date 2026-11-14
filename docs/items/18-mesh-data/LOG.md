@@ -8,7 +8,7 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
-| 1 | Ready for the order: critical data along the route, the operator confirms when short | ✅ | |
+| 1 | Ready for the order: critical data along the route, the operator confirms when short | ✅ | 23508e2 |
 | 2 | Transfers in pieces | | |
 | 3 | Links by class, and the load over a wire | | |
 | 4 | Holdings announced, the nearest holder asked | | |
