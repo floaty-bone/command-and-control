@@ -77,6 +77,8 @@ struct Peer {
     bridge_rejected: u32,
     /// The key its certificate vouches for; every message from it must be signed by this.
     key: VerifyingKey,
+    /// The rights its certificate carries (`data`, `data/<source>`).
+    rights: Vec<String>,
 }
 
 impl Peer {
@@ -456,8 +458,8 @@ impl Mesh {
             return;
         }
         let bytes = sample.payload().to_bytes();
-        if let Some((msg, role)) = self.unseal(&bytes).await {
-            self.receive(msg, &role, &bytes).await;
+        if let Some((msg, role, rights)) = self.unseal(&bytes).await {
+            self.receive(msg, &role, &rights, &bytes).await;
         }
     }
 
@@ -525,8 +527,8 @@ impl Mesh {
     /// Opens a sealed message, if the node it names as its origin signed it: checked against the
     /// key of a peer already heard, or else against the certificate the message carries. A
     /// position from a node not yet heard has none and is dropped quietly; the next replaces it.
-    /// Returns the message with its origin's role, as its certificate gives it.
-    async fn unseal(&self, bytes: &[u8]) -> Option<(PeerMessage, String)> {
+    /// Returns the message with its origin's role and rights, as its certificate gives them.
+    async fn unseal(&self, bytes: &[u8]) -> Option<(PeerMessage, String, Vec<String>)> {
         let Ok(sealed) = Sealed::decode(bytes) else {
             self.reject("malformed");
             return None;
@@ -543,7 +545,7 @@ impl Mesh {
         if self.revoked.lock().await.contains(origin) {
             return None;
         }
-        let (role, key) = match &msg.body {
+        let (role, rights, key) = match &msg.body {
             // A presence may bring a renewed certificate: always check the one it carries.
             Some(PeerBody::Presence(p)) => self.certified(origin, p.certificate.as_ref()).await?,
             _ => self.identify(origin, sealed.certificate.as_ref()).await?,
@@ -552,7 +554,7 @@ impl Mesh {
             self.reject("not signed by its origin");
             return None;
         }
-        Some((msg, role))
+        Some((msg, role, rights))
     }
 
     /// The role and key a presence's certificate vouches for, if it checks out. A node whose
@@ -561,10 +563,10 @@ impl Mesh {
         &self,
         origin: &str,
         certificate: Option<&SignedCertificate>,
-    ) -> Option<(String, VerifyingKey)> {
+    ) -> Option<(String, Vec<String>, VerifyingKey)> {
         let checked = match certificate {
             Some(c) => pki::verify(&self.config.identity.ca, c, origin, &self.config.group)
-                .and_then(|cert| Ok((cert.role.clone(), pki::public_key(&cert)?))),
+                .and_then(|cert| Ok((cert.role.clone(), cert.rights.clone(), pki::public_key(&cert)?))),
             None => Err("no certificate".to_string()),
         };
         match checked {
@@ -591,27 +593,44 @@ impl Mesh {
             let squares = source.terrain.as_ref().is_some_and(|t| !t.tiles.is_empty());
             return squares.then(|| "terrain squares without a signed edition".to_string());
         }
+        let entity_id = e.entity.as_ref()?.entity_id.clone();
         let revoked = self.revoked.lock().await.clone();
         editions.iter().find_map(|signed| {
-            crate::editions::check(signed, &self.config.identity.ca, &self.config.group, |n| revoked.contains(n)).err()
+            match crate::editions::check(signed, &self.config.identity.ca, &self.config.group, |n| revoked.contains(n)) {
+                Err(why) => Some(why),
+                // An edition is good only for the source it names: a terrain edition can't vouch for another.
+                Ok(ed) if ed.source_id != entity_id => Some(format!("an edition of {} in {entity_id}", ed.source_id)),
+                Ok(_) => None,
+            }
         })
     }
 
-    /// Refuses a record for its edition, and raises it once per source until a good one comes.
-    async fn refuse_edition(&self, origin: &str, body: &PeerBody, why: &str) {
+    /// Why a source record may not come from a node with these rights, if it may not: a source is published only by
+    /// a node whose certificate carries `data` or `data/<that source>`.
+    fn unauthorised_source(rights: &[String], body: &PeerBody) -> Option<String> {
+        let PeerBody::Entity(e) = body else { return None };
+        let entity = e.entity.as_ref()?;
+        entity.source.as_ref()?;
+        let id = entity.entity_id.strip_prefix("src-").unwrap_or(&entity.entity_id);
+        (!pki::may_publish(rights, id)).then(|| format!("published by a node without the data right for {id}"))
+    }
+
+    /// Refuses a source's record, for its edition (`Edition refused`) or for who sent it (`Source refused`), and
+    /// raises it once per source until a good one comes. What this node held is kept.
+    async fn refuse_source(&self, rule: &str, origin: &str, body: &PeerBody, why: &str) {
         self.reject(why);
         let PeerBody::Entity(e) = body else { return };
         let Some(entity) = e.entity.as_ref() else { return };
         let name = entity.source.as_ref().map(|s| s.name.clone()).filter(|n| !n.is_empty()).unwrap_or(entity.entity_id.clone());
-        tracing::warn!(peer = %origin, source = entity.entity_id, why, "an edition was refused");
+        tracing::warn!(peer = %origin, source = entity.entity_id, why, rule, "a source's record was refused");
         self.node
             .raise_alert(crate::pb::Alert {
                 alert_id: format!("edition-{}", entity.entity_id),
                 level: crate::pb::AlertLevel::Warning as i32,
                 subject_id: entity.entity_id.clone(),
                 subject_name: name.clone(),
-                rule: "Edition refused".into(),
-                detail: format!("{name} from {origin} refused: {why}. The edition held is kept."),
+                rule: rule.into(),
+                detail: format!("{name} from {origin} refused: {why}. What this node held is kept."),
                 raised_time: Some(crate::tasks::timestamp(Node::now_ms())),
                 ..Default::default()
             })
@@ -867,7 +886,7 @@ impl Mesh {
         if self.revoked.lock().await.contains(issuer) {
             return Err(format!("{issuer} is revoked"));
         }
-        let (role, key) = self
+        let (role, _, key) = self
             .identify(issuer, sealed.certificate.as_ref())
             .await
             .ok_or_else(|| format!("{issuer} is not a known node"))?;
@@ -945,9 +964,9 @@ impl Mesh {
         &self,
         node: &str,
         certificate: Option<&SignedCertificate>,
-    ) -> Option<(String, VerifyingKey)> {
+    ) -> Option<(String, Vec<String>, VerifyingKey)> {
         if let Some(p) = self.peers.lock().await.get(node) {
-            return Some((p.role.clone(), p.key));
+            return Some((p.role.clone(), p.rights.clone(), p.key));
         }
         self.certified(node, Some(certificate?)).await
     }
@@ -1160,8 +1179,8 @@ impl Mesh {
         self.send(&rest, PeerBody::Presence(presence)).await;
     }
 
-    /// Takes in a message from a peer whose role is `role`, as `sealed`, the bytes it came in.
-    async fn receive(&self, msg: PeerMessage, role: &str, sealed: &[u8]) {
+    /// Takes in a message from a peer whose role is `role` and rights `rights`, as `sealed`, the bytes it came in.
+    async fn receive(&self, msg: PeerMessage, role: &str, rights: &[String], sealed: &[u8]) {
         let origin = msg.origin_node;
         if origin == self.node.node_id {
             return;
@@ -1209,14 +1228,20 @@ impl Mesh {
                     self.reject("not permitted for its role");
                     return;
                 }
+                // Outside data comes only from a node with the right for it (DATA_STRATEGY.md 4.3): any source,
+                // weather included, not only those with editions. A drone, hijacked or not, can't publish one.
+                if let Some(why) = Self::unauthorised_source(rights, &body) {
+                    self.refuse_source("Source refused", &origin, &body, &why).await;
+                    return;
+                }
                 // Data every node decides with comes signed (CRITICAL_DATA_PLAN.md step 2): a source whose
                 // editions don't all check out is refused whole, keeping what this node held, and said.
                 if let Some(why) = self.bad_edition(&body).await {
-                    self.refuse_edition(&origin, &body, &why).await;
+                    self.refuse_source("Edition refused", &origin, &body, &why).await;
                     return;
                 }
                 if let PeerBody::Entity(e) = &body
-                    && let Some(entity) = e.entity.as_ref().filter(|e| e.source.as_ref().is_some_and(|s| !s.editions.is_empty()))
+                    && let Some(entity) = e.entity.as_ref().filter(|e| e.source.is_some())
                 {
                     self.node.clear_raised_alert(&format!("edition-{}", entity.entity_id)).await;
                 }
@@ -1237,7 +1262,7 @@ impl Mesh {
     /// Notes a peer as heard now; one that was unknown or down comes up. A peer counts only once
     /// its certificate checks out, and its role is the one the certificate gives it.
     async fn heard(&self, origin: &str, presence: NodePresence) {
-        let Some((role, key)) = self.certified(origin, presence.certificate.as_ref()).await else {
+        let Some((role, rights, key)) = self.certified(origin, presence.certificate.as_ref()).await else {
             return;
         };
         self.node.peer_agent(origin, presence.agent.clone());
@@ -1254,10 +1279,12 @@ impl Mesh {
                 revoked: false,
                 bridge_rejected: 0,
                 key,
+                rights: rights.clone(),
             });
             peer.last_heard = Instant::now();
             peer.role = role;
             peer.key = key;
+            peer.rights = rights;
             peer.zid = presence.zid;
             peer.links = presence.links;
             peer.interval_ms = presence.position_interval_ms;

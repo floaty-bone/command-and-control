@@ -207,6 +207,9 @@ fn read_checked(
                 }
                 for signed in &s.editions {
                     let ed = crate::editions::check(signed, ca, group, |n| revoked.contains(n)).map_err(|why| format!("{}: {why}", e.entity_id))?;
+                    if ed.source_id != e.entity_id {
+                        return Err(format!("{}: an edition of {}", e.entity_id, ed.source_id));
+                    }
                     sheets.extend(ed.sheets.iter().map(|sh| (sh.object_id.clone(), e.entity_id.clone())));
                 }
                 sources.push((p.owner, e));

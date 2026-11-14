@@ -121,8 +121,9 @@ async fn only_an_edition_signed_with_the_data_right_is_taken() {
     assert!(eventually(15, async || alerted(&ops).await.is_some_and(|d| d.contains("data right"))).await, "the drone's edition is said");
     assert_eq!(held_revision(&ops).await, Some(1));
 
-    // Squares with no edition at all: refused too.
-    publish(&drone, terrain(Vec::new())).await;
+    // Squares with no edition at all, even from gw: refused too. (From the drone they are refused sooner, for want
+    // of the right: a_source_is_taken_only_from_a_node_with_the_right_for_it.)
+    publish(&gw, terrain(Vec::new())).await;
     assert!(eventually(15, async || alerted(&ops).await.is_some_and(|d| d.contains("without a signed edition"))).await);
     assert_eq!(held_revision(&ops).await, Some(1));
 
@@ -139,6 +140,61 @@ async fn only_an_edition_signed_with_the_data_right_is_taken() {
     publish(&gw, terrain(vec![editions::sign(&gw_id, "gw", edition(3))])).await;
     assert!(eventually(15, async || held_revision(&ops).await == Some(3)).await, "gw's next edition is taken");
     assert!(eventually(5, async || alerted(&ops).await.is_none()).await, "the alert is cleared");
+}
+
+/// A weather source's entity, as a fetcher publishes it: no edition (perishable), just its run.
+fn weather(id: &str, editions: Vec<SignedEdition>) -> Entity {
+    Entity {
+        entity_id: format!("src-{id}"),
+        is_live: true,
+        no_expiry: true,
+        ontology: Some(Ontology { template: Template::Source as i32, ..Default::default() }),
+        source: Some(Source { name: "GFS 0.25° (NOAA)".into(), editions, ..Default::default() }),
+        ..Default::default()
+    }
+}
+
+/// DATA_STRATEGY.md 4.3: every source, weather included, comes only from a node with the right for it; a right for
+/// one source covers that source only; an edition vouches only for the source it names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_is_taken_only_from_a_node_with_the_right_for_it() {
+    let (ops, _m1) = node(identity("ops", "operator", &[]), 17707, &[]).await;
+    let (drone, _m2) = node(identity("drone", "asset", &[]), 17708, &[17707]).await;
+    let wx_id = identity("wx", "gateway", &["data/wx-gfs"]);
+    let (wx, _m3) = node(wx_id.clone(), 17709, &[17707]).await;
+    let held = async |id: &str| ops.state.lock().await.store.get(id).is_some();
+    let said = async |id: &str| ops.state.lock().await.alerts.get(&format!("edition-{id}")).filter(|a| a.cleared_time.is_none()).map(|a| (a.rule.clone(), a.detail.clone()));
+
+    // A drone (hijacked, say) publishes weather: refused and said, as `Source refused`.
+    publish(&drone, weather("wx-gfs", Vec::new())).await;
+    assert!(
+        eventually(15, async || said("src-wx-gfs").await.is_some_and(|(r, d)| r == "Source refused" && d.contains("without the data right for wx-gfs"))).await,
+        "the drone's weather is refused: {:?}",
+        said("src-wx-gfs").await
+    );
+    assert!(!held("src-wx-gfs").await);
+
+    // The weather fetcher, holding data/wx-gfs: taken, and the alert goes.
+    publish(&wx, weather("wx-gfs", Vec::new())).await;
+    assert!(eventually(15, async || held("src-wx-gfs").await).await, "wx's weather is taken");
+    assert!(eventually(5, async || said("src-wx-gfs").await.is_none()).await, "the alert is cleared");
+
+    // The same fetcher can't publish terrain, even signed by itself.
+    publish(&wx, terrain(vec![editions::sign(&wx_id, "wx", edition(1))])).await;
+    assert!(eventually(15, async || said("src-terrain").await.is_some_and(|(r, _)| r == "Source refused")).await);
+    assert!(!held("src-terrain").await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edition_vouches_only_for_the_source_it_names() {
+    let gw_id = identity("gw", "gateway", &[pki::DATA]);
+    let (ops, _m1) = node(identity("ops", "operator", &[]), 17710, &[]).await;
+    let (gw, _m2) = node(gw_id.clone(), 17713, &[17710]).await;
+    // A good terrain edition put inside another source's record.
+    publish(&gw, weather("wx-gfs", vec![editions::sign(&gw_id, "gw", edition(1))])).await;
+    let said = async || ops.state.lock().await.alerts.get("edition-src-wx-gfs").map(|a| a.detail.clone());
+    assert!(eventually(15, async || said().await.is_some_and(|d| d.contains("an edition of src-terrain in src-wx-gfs"))).await, "{:?}", said().await);
+    assert!(ops.state.lock().await.store.get("src-wx-gfs").is_none());
 }
 
 /// One square in its own sheet, stored on `node`: the edition naming it, and the square's id.

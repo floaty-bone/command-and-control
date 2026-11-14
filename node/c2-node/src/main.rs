@@ -205,8 +205,8 @@ fn parse_node(s: &str) -> Result<(String, String), String> {
     if !matches!(bare.as_str(), "asset" | "operator" | "gateway") {
         return Err(format!("unknown role {bare}"));
     }
-    if let Some(r) = rights.iter().find(|r| !pki::RIGHTS.contains(&r.as_str())) {
-        return Err(format!("unknown right {r} (known: {})", pki::RIGHTS.join(", ")));
+    if let Some(r) = rights.iter().find(|r| !pki::known_right(r)) {
+        return Err(format!("unknown right {r} (known: {}, or data/<source id>)", pki::RIGHTS.join(", ")));
     }
     Ok((id.to_string(), role.to_string()))
 }

@@ -108,10 +108,10 @@ ceiling"; GOLF-7, a helicopter with a 3,000 m ceiling, hovers at 4,600 m. The te
 either can fly, so no route exists. Fixing it means placing the demo's aircraft (`frontend/src/vehicles/fleet.ts`)
 where their vehicles can fly, or giving them vehicles that fly that high; the planner is right to refuse.
 
-## Weather and other sources are taken unsigned
+## `sim:sources` expects a METAR to live 15 minutes
 
-*Found 2026-11-14.* Only terrain must arrive in an edition signed by a node with the `data` right: `Mesh::bad_edition`
-(`node/c2-node/src/mesh.rs:585`) passes any source record with no editions unless it carries terrain squares. Any
-node with a valid certificate, a captured drone included, could publish weather (calm wind over a storm) or hazards
-and be believed. Fixing it: every source signed, with rights per source (`data:terrain`, `data:wx-gfs`) so a key can
-sign only its own. See [DATA_STRATEGY.md](./items/18-mesh-data/DATA_STRATEGY.md).
+*Found 2026-11-14, while checking per-source rights.* Its check "a live item expires unless heard again (at least
+15 min)" fails at 20 min. Since item 19 step 4 (`cb099f1`) a perishable report lives at least to its observation
+time plus its tier's age (`Rules::item_until`, `sources/tier.rs`), so the expectation in `frontend/sim/sources.ts`
+predates it. Every other check in the sim passes. Fixing it: the expectation from the stub's observation time and
+the file's `max_age`, not a fixed 15 minutes.

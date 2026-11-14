@@ -131,3 +131,18 @@ layout put the edition in the line and it overflowed; the edition is in the line
 *Found along the way:* the routes refused in step 2 are explained: the demo's BRAVO-2 is a quadcopter (ceiling
 2,500 m) placed at 5,300 m in the Atlas, and GOLF-7 a helicopter (3,000 m) at 4,600 m. The open issue is rewritten
 to say so. Windows' Delivery Optimization holds port 7680, so a test mesh can't listen there.
+
+**Fixed 2026-11-14: sources other than terrain were taken unsigned** (found in the data strategy,
+`items/18-mesh-data/DATA_STRATEGY.md` 4.3). Only a record carrying editions was checked, so any node of the group, a
+captured or hijacked drone among them, could publish weather or hazards (calm wind over a storm) and be believed, or
+claim a source's fetcher lease. Now every source's record is taken only from a node whose certificate carries the
+right for it (`Mesh::unauthorised_source`, before the edition check); refused ones raise a Warning *Source refused*
+on the source and keep what was held. Rights per source: `data` still covers every source, `data/<source id>` one
+(`pki::may_publish`, `c2-node pki --node wx-1:gateway:data/wx-gfs`), so a weather fetcher's key can't sign terrain:
+an edition needs the right for the source it names, and is taken only inside that source's own record (mesh and
+`.c2data` import). The mesh keeps each peer's rights from its certificate beside its role. Checked: new tests (a
+drone's weather refused and said; a `data/wx-gfs` fetcher's weather taken and the alert cleared; the same fetcher's
+self-signed terrain refused; a good terrain edition inside another source refused; scoped rights in `pki` and
+`editions`); all 358 c2-node tests; `sim:sources` on a test mesh: every source arrives from its gateway as before
+(one check fails on an expiry expectation older than this, ISSUES.md). The dev stack and every test mesh already give
+`data` to each node with `--sources` or `--terrain-store`, so nothing else changes for them.

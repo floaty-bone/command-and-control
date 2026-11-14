@@ -82,8 +82,13 @@ One signature therefore covers every byte, wherever it came from. A node fetches
 the world's list of squares (about 420,000 for terrain). The types are in
 [`source.proto`](../../proto/c2/v1alpha/source.proto).
 
-**Who may sign.** Only a node whose certificate carries the `data` right, issued with
-`c2-node pki --node gw-1:gateway:data`. A captured drone can't forge terrain: its certificate has no such right.
+**Who may publish and sign.** Only a node whose certificate carries the right for that source: `data` for every
+source, or `data/<source id>` for one (`data/terrain`, `data/wx-gfs`), issued with `c2-node pki --node
+gw-1:gateway:data` or `--node wx-1:gateway:data/wx-gfs,data/metar`. This holds for **every** source, weather
+included, not only those with editions: a source's record from a node without the right is refused on arrival
+(`Mesh::unauthorised_source`) and raised as a Warning *Source refused*, keeping what was held. An edition must be
+signed with the right for the source it names, and is taken only inside that source's record. A captured or hijacked
+drone can't publish data: its certificate has no such right, and a weather fetcher's stolen key can't sign terrain.
 
 **Where it is checked:**
 

@@ -27,9 +27,9 @@ pub fn sign(identity: &Identity, node_id: &str, mut edition: Edition) -> SignedE
     SignedEdition { edition: bytes, signature, certificate: Some(identity.certificate.clone()) }
 }
 
-/// Whether this node's certificate lets it sign editions.
-pub fn may_sign(identity: &Identity) -> bool {
-    NodeCertificate::decode(&identity.certificate.certificate[..]).is_ok_and(|c| pki::has_right(&c, pki::DATA))
+/// Whether this node's certificate lets it sign editions of this source (`terrain`).
+pub fn may_sign(identity: &Identity, source_id: &str) -> bool {
+    NodeCertificate::decode(&identity.certificate.certificate[..]).is_ok_and(|c| pki::may_publish(&c.rights, source_id))
 }
 
 /// Checks a signed edition: its certificate from the group's CA, for the group, unexpired, not revoked and carrying
@@ -48,14 +48,16 @@ pub fn check(
     if revoked(&cert.node_id) {
         return Err(format!("signed by {}, which is revoked", cert.node_id));
     }
-    if !pki::has_right(&cert, pki::DATA) {
-        return Err(format!("signed by {}, which hasn't the data right", cert.node_id));
-    }
     let key = pki::public_key(&cert)?;
     let signature = Signature::from_slice(&signed.signature).map_err(|_| "a malformed signature")?;
     key.verify_strict(&signed.edition, &signature)
         .map_err(|_| format!("not as {} signed it", cert.node_id))?;
     let edition = Edition::decode(&signed.edition[..]).map_err(|_| "a malformed edition")?;
+    // The right for the very source it is an edition of: `data`, or `data/<that source>`.
+    let source = edition.source_id.strip_prefix("src-").unwrap_or(&edition.source_id);
+    if !pki::may_publish(&cert.rights, source) {
+        return Err(format!("signed by {}, which hasn't the data right for {source}", cert.node_id));
+    }
     if edition.made_by != cert.node_id {
         return Err(format!("says it was made by {} but {} signed it", edition.made_by, cert.node_id));
     }
@@ -240,13 +242,13 @@ mod tests {
         let ca = ca();
         let none = |_: &str| false;
         let gw = node(&ca, "gw-1", &[pki::DATA]);
-        assert!(may_sign(&gw));
+        assert!(may_sign(&gw, "terrain"));
         let signed = sign(&gw, "gw-1", edition(3));
         let e = check(&signed, &ca.public(), "test", none).unwrap();
         assert_eq!((e.revision, e.made_by.as_str()), (3, "gw-1"));
         // A drone of the same group, without the right: refused.
         let drone = node(&ca, "asset-1", &[]);
-        assert!(!may_sign(&drone));
+        assert!(!may_sign(&drone, "terrain"));
         let why = check(&sign(&drone, "asset-1", edition(4)), &ca.public(), "test", none).unwrap_err();
         assert!(why.contains("data right"), "{why}");
         // Revoked: refused.
@@ -255,6 +257,19 @@ mod tests {
         // Another group's CA, or another group.
         assert!(check(&signed, &pki::Ca::new(SigningKey::from_bytes(&[1; 32])).public(), "test", none).is_err());
         assert!(check(&signed, &ca.public(), "other", none).is_err());
+    }
+
+    #[test]
+    fn a_right_for_one_source_signs_that_source_only() {
+        let ca = ca();
+        let none = |_: &str| false;
+        let terrain = node(&ca, "store-1", &["data/terrain"]);
+        assert!(may_sign(&terrain, "terrain") && !may_sign(&terrain, "wx-gfs"));
+        assert!(check(&sign(&terrain, "store-1", edition(1)), &ca.public(), "test", none).is_ok());
+        // A weather fetcher's key, stolen, can't sign terrain.
+        let wx = node(&ca, "wx-1", &["data/wx-gfs"]);
+        let why = check(&sign(&wx, "wx-1", edition(2)), &ca.public(), "test", none).unwrap_err();
+        assert!(why.contains("data right for terrain"), "{why}");
     }
 
     #[test]

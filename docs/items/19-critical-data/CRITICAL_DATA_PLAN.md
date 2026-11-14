@@ -306,7 +306,8 @@ Browser: the Held data lines.
 
 - Item 19 comes before items 18 and 16 (the user, 2026-11-14).
 - Only nodes whose certificate carries the `data` right may publish editions (recommended in the chat; the safe
-  default, a configuration line to change).
+  default, a configuration line to change). *Extended 2026-11-14 (this item's LOG):* every source, not only those
+  with editions, and rights per source (`data/<source id>`).
 
 ## Later
 

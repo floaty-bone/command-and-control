@@ -19,14 +19,27 @@ use crate::pb::{NodeCertificate, RevocationList, SignedCertificate, SignedRevoca
 
 /// How long a certificate is valid. Short, so a lost key stops working on its own (§10).
 pub const VALIDITY_MS: i64 = 30 * 24 * 3600 * 1000;
-/// The right to sign editions of the sources every node decides with (CRITICAL_DATA_PLAN.md step 2).
+/// The right to publish outside data and sign its editions (CRITICAL_DATA_PLAN.md step 2): `data` for every source,
+/// `data/<source id>` for one (`data/terrain`, `data/wx-gfs`), so a stolen weather key can't sign terrain
+/// (DATA_STRATEGY.md 4.3). A node without it may still fetch, but no other node takes what it publishes.
 pub const DATA: &str = "data";
-/// Every right a certificate may carry.
+/// Every right a certificate may carry, besides `data/<source id>`.
 pub const RIGHTS: &[&str] = &[DATA];
 
 /// Whether a certificate carries a right.
 pub fn has_right(cert: &NodeCertificate, right: &str) -> bool {
     cert.rights.iter().any(|r| r == right)
+}
+
+/// Whether these rights let a node publish this source (its id as in its file, `terrain`, not `src-terrain`).
+pub fn may_publish(rights: &[String], source_id: &str) -> bool {
+    !source_id.is_empty() && rights.iter().any(|r| r == DATA || r.strip_prefix("data/") == Some(source_id))
+}
+
+/// Whether `c2-node pki` may put this right in a certificate.
+pub fn known_right(r: &str) -> bool {
+    RIGHTS.contains(&r)
+        || r.strip_prefix("data/").is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
 }
 
 /// A role as `c2-node pki --node` takes it, with any rights after it: "gateway:data" is the role "gateway" with the
@@ -541,5 +554,16 @@ mod tests {
                 .to_bytes(),
             id.key.to_bytes()
         );
+    }
+
+    #[test]
+    fn data_covers_every_source_and_data_slash_one_source_only() {
+        let r = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(may_publish(&r(&["data"]), "terrain") && may_publish(&r(&["data"]), "wx-gfs"));
+        assert!(may_publish(&r(&["data/terrain"]), "terrain") && !may_publish(&r(&["data/terrain"]), "wx-gfs"));
+        assert!(!may_publish(&r(&[]), "terrain") && !may_publish(&r(&["data/"]), ""));
+        assert!(known_right("data") && known_right("data/wx-gfs") && known_right("data/terrain"));
+        assert!(!known_right("data/") && !known_right("root") && !known_right("data/a b"));
+        assert_eq!(split_rights("gateway:data/terrain,data/wx-gfs").1, r(&["data/terrain", "data/wx-gfs"]));
     }
 }

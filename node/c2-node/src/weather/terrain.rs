@@ -431,10 +431,10 @@ async fn sign(node: &Node, f: &TerrainFile, store: Option<&Arc<Store>>, tiles: &
         s.refused = (!tiles.is_empty()).then(|| "Not on a mesh yet: nothing to sign its terrain with".into());
         return;
     };
-    if !crate::editions::may_sign(identity) {
+    if !crate::editions::may_sign(identity, &f.id) {
         s.refused = Some(format!(
-            "{} hasn't the data right, so its terrain isn't published (c2-node pki --node {}:gateway:data)",
-            node.node_id, node.node_id
+            "{} hasn't the data right for {}, so its terrain isn't published (c2-node pki --node {}:gateway:data/{})",
+            node.node_id, f.id, node.node_id, f.id
         ));
         return;
     }

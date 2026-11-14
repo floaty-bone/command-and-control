@@ -17,7 +17,7 @@ Each separately, in its own terminal; start order doesn't matter, each reconnect
 
 | Where | Command | What |
 | ----- | ------- | ---- |
-| `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator --node gw-1:gateway:data` | Keys and certificates, once (`:data`: gw-1 signs the terrain it makes) |
+| `node/` | `cargo run -j 2 -- pki --dir pki --node asset-1:asset --node ops-1:operator --node gw-1:gateway:data` | Keys and certificates, once (`:data`: gw-1 may publish and sign every source; `:data/terrain` would limit it to one) |
 | `node/` | `cargo run -j 2 -- --node-id asset-1 --pki pki --port 7071 --db asset-1.db --listen tls/127.0.0.1:7447` | The asset node, which the simulator talks to |
 | `node/` | `cargo run -j 2 -- --node-id ops-1 --pki pki --port 7070 --db ops-1.db --listen tls/127.0.0.1:7448 --connect tls/127.0.0.1:7447` | The operator node, which the browser talks to |
 | `node/` | `cargo run -j 2 -- --node-id gw-1 --pki pki --port 7073 --db gw-1.db --listen tls/127.0.0.1:7450 --connect tls/127.0.0.1:7448 --history history --cot-tcp 8087` | The gateway (optional), keeping history in `history/gw-1` and serving TAK clients on 8087 |

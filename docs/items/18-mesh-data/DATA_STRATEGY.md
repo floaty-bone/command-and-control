@@ -135,7 +135,7 @@ rollback and freeze):
 | Role | Key held | Signs | Why |
 | ---- | -------- | ----- | --- |
 | **Root** | Offline, in hardware, several keys, a threshold (2 of 3) | Which keys may sign which source | A stolen online key can be revoked without trusting it |
-| **Source signer**, one per source | On the intake store | Editions of *its* source only | Today one `data` right signs everything: a stolen weather key could sign terrain. Rights become per source (`data:terrain`, `data:wx-gfs`) |
+| **Source signer**, one per source | On the intake store | Editions of *its* source only | Rights per source: `data/terrain`, `data/wx-gfs` (built 2026-11-14); `data` alone still covers every source |
 | **Second signer** for critical sources | A person, after intake's checks | The same edition | Two-person rule for anything that can put a drone into the ground |
 | **Freshness** | Online, short expiry | "The newest edition of X is r7" | A node fed old data on purpose (a freeze) sees the statement expire, instead of believing old weather is current |
 
