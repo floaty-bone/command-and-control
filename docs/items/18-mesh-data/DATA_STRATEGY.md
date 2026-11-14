@@ -284,18 +284,19 @@ without internet, keeps operating normally.** What each stage does there:
 | Copies | Counted from the holders the group hears: "1 copy here (ops-2)" | What matters is what is reachable now |
 | Heal | Both halves' editions of the same name are the same bytes and simply merge; a later run replaces an earlier one; the store takes the lease back | Named by what it is made from (§4.3), leases by rank |
 
-**Standbys.** A standby is an operator laptop started with `--sources` and given, in its certificate, the rights of
-the **perishable** sources only (forecast models, radar, lightning, hazards), never a critical one. It holds no lease
-while a store's lease is heard: leases go by **fetch rank** (stores first, standbys after), not by node id, and a
-store coming back takes the lease at its next pass. A standby fetches only when it is the best fetcher its part of
-the mesh can hear.
+**Standbys: every operator laptop, by default.** An operator node stands by for the **perishable** sources (forecast
+models, radar, lightning, hazards): its certificate carries their rights, never a critical one's, and it holds no
+lease while a store's lease is heard. Leases go by **fetch rank** (stores first, operator laptops after), not by node
+id, and a store coming back takes the lease at its next pass. So a laptop fetches only when it is the best fetcher
+its part of the mesh can hear, and among many laptops one fetches at a time. `--no-standby` takes a laptop out (one
+that must never touch the internet).
 
-**Why not every laptop a standby, and why not none.** None leaves a cut group's weather ageing while a laptop sits on
-the internet: a centre by another name. Every laptop puts a signing key for weather on every machine an operator
-carries. One or two per team or site that can be cut off covers the cut and keeps the keys few; if which groups get
-cut can't be foreseen, every operator laptop may be a standby, since the right is per source, perishable only,
-names its maker and is revocable. A separate store process on each laptop protects nothing more: its key sits on the
-same disk, so the machine is the boundary, not the process.
+**Why every laptop, not a chosen few** (decided 2026-11-14, on this page's principle 9). Which group gets cut off
+can't be foreseen, and a designated standby is a small centre: cut the group that lacks it and its weather ages while
+another laptop sits on the internet. Every laptop needs no choosing and no setup. The cost, a weather-signing key on
+every operator machine, stays small: the right is per source and perishable only, every edition names its maker (one
+certificate to revoke, its editions to recall), and two makers disagreeing is an alarm. A separate store process on
+each laptop protects nothing more: its key sits on the same disk, so the machine is the boundary, not the process.
 
 **What a cut group can't do alone** (and so needs later work, under its own item): revoke a captured node's
 certificate (the root is offline, by design), or issue new rights. A group could stop trusting a peer for itself and
@@ -352,13 +353,12 @@ time; ageing; `.c2data` files; `--no-internet`; pinning for reach; `Route.data_u
 - The wipe rule on capture, and how much wider than its mission a drone holds.
 - The real radios (link classes and their budgets).
 - Whether buildings become critical (drones flying between them).
-- Which operator laptops stand by as perishable fetchers: one or two per team or site (recommended), or every one.
 
 ## Decided
 
 - No centre (the user, 2026-11-14): a group of assets and operator nodes cut off from the rest keeps operating
-  normally. Roles are taken up by nodes, never fixed sites; stores fetch first, standby laptops fetch perishable
-  sources when no store is heard, drones never fetch (§4.10).
+  normally. Roles are taken up by nodes, never fixed sites; stores fetch first, every operator laptop stands by for
+  the perishable sources and fetches when no store is heard, drones never fetch (§4.10).
 - The gate is the order, not the launch, and it warns: the operator confirms an order whose asset lacks its data; an
   order no operator can confirm waits for it (the user, 2026-11-14; item 18 step 1).
 

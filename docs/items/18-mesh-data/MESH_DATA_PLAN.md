@@ -60,7 +60,7 @@ New, beside the existing link settings; defaults shown, each the user's to chang
 | `piece_over_kb` | 256 | Objects larger than this travel in pieces |
 | Link class budgets | cable: none · radio: 2 KB/s for data · satcom: 200 B/s · cellular: 20 KB/s | Bytes per second a class may spend on data (not commands), per link |
 | `copies` | 2 | Whole copies of each critical edition the mesh keeps |
-| `--fetch-rank` | stores and gateways 0 · a node started with `--sources --standby` 1 | Who holds a source's lease: the lowest rank heard, then the lowest id (step 6) |
+| Fetch rank | stores and gateways 0 · operator nodes 1 · `--no-standby` never | Who holds a source's lease: the lowest rank heard, then the lowest id (step 6) |
 
 ---
 
@@ -258,10 +258,12 @@ two halves of a split mesh must merge on heal without a central counter deciding
 **Node.**
 - `lease.rs`: a node yields to a live lease held at a lower `(fetch_rank, id)`, not a lower id. A store that comes
   back fetches at its next pass and publishes its lease; the standby, hearing a lower rank, yields, as the higher
-  id does after a split today. `--standby` sets rank 1; stores and gateways are 0.
-- Certificates: a standby's rights are listed source by source (`ops-2:operator:data/wx-gfs,data/wx-ecmwf,...`),
-  perishable sources only. No `data/perishable` shorthand: a source's tier is said by its own publisher, so a right
-  by tier would let a standby call terrain perishable and sign it.
+  id does after a split today. Every operator node stands by at rank 1 (decided: every laptop, DATA_STRATEGY.md
+  §4.10); stores and gateways are 0; `--no-standby` takes a node out. An operator node carries the source files
+  (`--sources`) by default, as a gateway does.
+- Certificates: `pki` gives every operator certificate the perishable sources' rights, listed source by source
+  (`data/wx-gfs,data/wx-ecmwf,...`). No `data/perishable` shorthand: a source's tier is said by its own publisher, so
+  a right by tier would let a standby call terrain perishable and sign it.
 - `editions.rs`: editions of one version from several makers are held together; a reader takes each sheet from any
   of them. The same sheet (or, for a perishable run, the same tile) with different bytes from two makers is the
   alarm above, and the second is refused.
@@ -272,7 +274,7 @@ two halves of a split mesh must merge on heal without a central counter deciding
   gateways, history).
 
 **Edge cases.**
-- Two standbys in one cut group: rank ties, the lower id fetches, the other stands by (today's rule).
+- Several laptops in one cut group: rank ties, the lower id fetches, the others stand by (today's rule).
 - A standby with no internet: it stands by as if it weren't one; freshness says cut off.
 - Decoding must be deterministic for the comparison to mean anything: the same converter version gives the same
   bytes. A converter change is a new version, never a false alarm.
@@ -282,7 +284,7 @@ two halves of a split mesh must merge on heal without a central counter deciding
 **Checks.**
 - Unit tests: yields by rank then id; a union of two makers' sheets; the same sheet with different bytes refused and
   raised; a standby's certificate refused for terrain.
-- `npm run sim:cut` (new, test mesh 7343–7345: store, ops with `--standby`, asset; weather from fixture files, not
+- `npm run sim:cut` (new, test mesh 7343–7345: store, ops, asset; weather from fixture files, not
   the internet, `C2_LEASE_S` short): the store cut off from ops and the asset; ops takes the forecast's lease and the
   asset holds its new run with no store heard; an order in the held area is taken. Healed: the store takes the lease
   back, the two halves' editions merge with no alarm. A tile planted with different bytes under the same run raises
@@ -331,9 +333,8 @@ DATA_SOURCES.md are updated.
 4. **A store is a node started with `--store`**, any node, laptops included; chosen from capabilities later.
 5. **Compute offload goes to Later.**
 6. **No centre:** a group of assets and operator nodes cut off from the rest keeps operating normally. Stores fetch
-   first; standby laptops fetch perishable sources when no store is heard; drones never fetch (step 6).
-
-Still the user's: which laptops are standbys, one or two per team or site (recommended) or every one.
+   first; every operator laptop stands by for the perishable sources and fetches when no store is heard
+   (`--no-standby` opts out); drones never fetch (step 6).
 
 ## Later
 

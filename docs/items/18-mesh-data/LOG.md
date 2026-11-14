@@ -29,3 +29,7 @@ terrain's `revision` is one maker's counter (two stores in a split would both ma
 rank, standbys, editions named by their upstream run and held as a union, the same name with different bytes an
 alarm, "cut off since"); role builds become step 7. DATA_STRATEGY.md gains principle 9 and §4.10. Still the user's:
 which laptops stand by.
+Then decided the same day, on the no-centre principle: **every operator laptop stands by**, not a chosen few. Which
+group gets cut off can't be foreseen, and a designated standby is a small centre; the cost (a weather-signing key on
+each laptop) stays small with rights per source, perishable only, named makers and the disagreement alarm.
+`--no-standby` opts a laptop out.
