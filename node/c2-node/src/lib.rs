@@ -10,6 +10,7 @@ pub mod capable;
 pub mod checks;
 pub mod cot;
 pub mod crash;
+pub mod data;
 pub mod db;
 pub mod diverts;
 pub mod editions;

@@ -309,6 +309,27 @@ impl Db {
             .optional()
     }
 
+    /// Every source entity held, with its owner, read without restoring anything: for `c2-node data export`, which
+    /// may read a running node's database.
+    pub fn source_entities(&self) -> Result<Vec<(String, Entity)>> {
+        let mut q = self.conn.prepare("SELECT owner, bytes FROM entities WHERE id LIKE 'src-%' ORDER BY id")?;
+        let rows = q.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)))?;
+        rows.map(|r| {
+            let (owner, bytes) = r?;
+            Ok((owner, decode(&bytes)?))
+        })
+        .collect()
+    }
+
+    /// The revocation list held, unchecked.
+    pub fn revocations(&self) -> Result<Option<SignedRevocations>> {
+        self.conn
+            .query_row("SELECT value FROM meta WHERE key = 'revocations'", [], |row| row.get::<_, Vec<u8>>(0))
+            .optional()?
+            .map(|b| decode(&b))
+            .transpose()
+    }
+
     /// Drops an object whose bytes failed their check (CRITICAL_DATA_PLAN.md step 3), keeping it pinned: it is fetched
     /// again, and held once a good copy comes.
     pub fn drop_object(&self, id: &str) -> Result<()> {

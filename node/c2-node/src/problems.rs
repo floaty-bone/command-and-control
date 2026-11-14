@@ -257,6 +257,12 @@ pub fn emergency(e: &crate::identity::Emergency) -> Problem {
     problem("emergency", ProblemLevel::Warning, "Emergency", detail)
 }
 
+/// Its reach not fully held by a versioned source (CRITICAL_DATA_PLAN.md step 5): "Terrain heights 82% of reach held".
+pub fn reach_short(name: &str, held: u32, wanted: u32) -> Problem {
+    let pct = 100 * u64::from(held) / u64::from(wanted.max(1));
+    problem("reach-data", ProblemLevel::Caution, "Data", format!("{name} {pct}% of reach held"))
+}
+
 fn problem(id: &str, level: ProblemLevel, what: &str, detail: String) -> Problem {
     Problem {
         id: id.into(),

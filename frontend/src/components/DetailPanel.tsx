@@ -22,8 +22,8 @@ import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
 import { InspectorHead, Prop, RowButton, Section, Tool } from './Inspector'
 import TaskGlyph from './TaskGlyph'
-import { heldText, onboardLine, shortName, type HeldData } from '../data/onboard'
-import { sizeText } from '../data/sources'
+import { heldText, onboardLine, shortName, TIER_ORDER, type HeldData, type HeldSource } from '../data/onboard'
+import { sizeText, type SourceTier } from '../data/sources'
 import VideoTile from './VideoTile'
 import WhenTool from './WhenTool'
 import RouteTool from './RouteTool'
@@ -513,12 +513,13 @@ function OnBoard({ held, time, onSelect }: { held: HeldData; time: number; onSel
   const line = onboardLine(held, time)
   return (
     <Section title="On board" closed tools={<span className={`section-note${line.warn ? ' section-note--warn' : ''}`}>{line.text}</span>}>
-      {held.sources.map((s) => {
+      {byTier(held.sources).map(({ s, first }) => {
         const t = heldText(s, time)
+        // One line per source under its tier (CRITICAL_DATA_PLAN.md step 5): the tier said on its first.
         return (
-          <Prop key={s.sourceId} label={shortName(s)} tone={t.warn ? 'warn' : undefined}>
-            <button className="prop-link" title={`${s.name}: source details`} onClick={() => onSelect(s.sourceId)}>
-              {t.text}
+          <Prop key={s.sourceId} label={first && s.tier ? TIER_LABEL[s.tier] : ''} tone={t.warn ? 'warn' : undefined}>
+            <button className="prop-link" title={`${s.name}${s.edition ? `, ${s.edition}` : ''}: source details`} onClick={() => onSelect(s.sourceId)}>
+              {`${shortName(s)} ${t.text}`}
             </button>
             {t.meta && <span className="prop-meta">{t.meta}</span>}
           </Prop>
@@ -529,6 +530,15 @@ function OnBoard({ held, time, onSelect }: { held: HeldData; time: number; onSel
       </Prop>
     </Section>
   )
+}
+
+const TIER_LABEL: Record<SourceTier, string> = { static: 'Static', cycled: 'Cycled', updated: 'Updated', event: 'Event', perishable: 'Perishable' }
+
+/** Sources slowest tier first, each marked when it is the first of its tier. */
+function byTier(sources: HeldSource[]): { s: HeldSource; first: boolean }[] {
+  const rank = (s: HeldSource) => (s.tier ? TIER_ORDER.indexOf(s.tier) : TIER_ORDER.length)
+  const sorted = [...sources].sort((a, b) => rank(a) - rank(b))
+  return sorted.map((s, i) => ({ s, first: i === 0 || sorted[i - 1].tier !== s.tier }))
 }
 
 /** A dial with its needle: the telemetry, on request. */

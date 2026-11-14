@@ -6,7 +6,7 @@
 import type { Entity } from '../gen/c2/v1alpha/entity_pb'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { fromTime } from '../proto/convert'
-import { runName, sizeText } from './sources'
+import { ageText, runName, sizeText, type SourceTier } from './sources'
 
 export interface HeldSource {
   /** The source's entity id, "src-wx-gfs". */
@@ -32,6 +32,8 @@ export interface HeldSource {
   nextPercent: number
   verifiedAt: number
   failed: number
+  /** Its source's tier; null from a node that doesn't say. */
+  tier: SourceTier | null
 }
 
 export interface HeldData {
@@ -67,6 +69,7 @@ export function entityToHeld(e: Entity): HeldData | null {
       nextPercent: s.nextPercent,
       verifiedAt: s.verifiedTime ? fromTime(s.verifiedTime) : 0,
       failed: s.failed,
+      tier: TIERS[s.tier] ?? null,
     })),
     reachM: h.reachM,
     bytes: Number(h.bytes),
@@ -74,6 +77,12 @@ export function entityToHeld(e: Entity): HeldData | null {
     assetIds: [...h.assetIds],
   }
 }
+
+/** `SourceTier` by its number on the wire. */
+const TIERS: (SourceTier | null)[] = [null, 'static', 'cycled', 'updated', 'event', 'perishable']
+
+/** The order tiers are read in, slowest first (CRITICAL_DATA_PLAN.md). */
+export const TIER_ORDER: SourceTier[] = ['static', 'cycled', 'updated', 'event', 'perishable']
 
 /** A model run older than this is said in the warning colour: two runs missed. */
 const OLD_RUN_S = 13 * 3600
@@ -87,6 +96,12 @@ export function shortName(s: HeldSource): string {
 
 /** One source, as its line says it: "06Z · 12 of 12 · 3.4 MB", "Off · kept to its next run". */
 export function heldText(s: HeldSource, time: number): { text: string; meta: string; warn: boolean } {
+  // A versioned source (CRITICAL_DATA_PLAN.md step 5): its edition in force, how much of its reach is held, checked.
+  if (s.edition) {
+    const pct = s.wanted > 0 ? Math.floor((100 * s.held) / s.wanted) : 100
+    const checked = s.failed > 0 ? `${s.failed} failed check` : s.verifiedAt > 0 ? `✓ ${ageText(time - s.verifiedAt)}` : ''
+    return { text: `${pct}%`, meta: checked, warn: pct < 100 || s.failed > 0 }
+  }
   const old = s.model !== '' && s.runAt > 0 && time - s.runAt > OLD_RUN_S
   const age = s.runAt > 0 ? `${Math.round((time - s.runAt) / 3600)} h old` : ''
   if (s.live) return { text: `${s.held.toLocaleString()} live`, meta: s.off ? 'Off' : '', warn: false }

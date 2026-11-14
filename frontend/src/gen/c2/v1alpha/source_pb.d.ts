@@ -735,6 +735,13 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: uint32 next_percent = 14;
    */
   nextPercent: number;
+
+  /**
+   * The source's tier, so a node's holdings read by tier (CRITICAL_DATA_PLAN.md step 5).
+   *
+   * @generated from field: c2.v1alpha.SourceTier tier = 15;
+   */
+  tier: SourceTier;
 };
 
 /**

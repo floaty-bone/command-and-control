@@ -48,7 +48,7 @@ Every source file in `node/sources/` names its tier; today's 21 files are assign
 | 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ✅ |
 | 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ✅ |
 | 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ✅ |
-| 5 | Readiness and carried data: each node's data per tier at a glance; an edition exported to a file and loaded with no network; a no-internet switch | ⬜ |
+| 5 | Readiness and carried data: each node's data per tier at a glance; an edition exported to a file and loaded with no network; a no-internet switch | ✅ |
 
 ---
 
@@ -271,6 +271,22 @@ reuses it).
 **Verify.** `sim:offline` (mesh 7334-7335): a node with `--no-internet` and no peers imports an export of the Atlas
 and plans the same route there as a networked node (same hash); a file with one byte changed is refused whole.
 Browser: the Held data lines.
+
+*As built (2026-11-14):*
+
+- **At a glance.** The asset inspector's On board section lists its node's sources under their tier, the tier said
+  on the first of each (`Static  Terrain 100%  ✓ 1 min`; a versioned source's line: how much of the reach is held,
+  and when it was last checked, or how many failed). `HeldSource.tier` carries it.
+- **A short reach** is an asset problem, derived by every node from the asset node's own `HeldData`
+  (`Data  Terrain heights 82% of reach held`), for versioned sources only (a model run filling in is not one).
+- **The file** (`data.rs`): `C2DATA 1`, then length-framed records: sources (`PeerEntity`), then each sheet before its
+  parts (`PutObject`), then an end record, so a cut-short file is refused. Import reads it twice: once checking
+  everything (editions against the CA in `--pki`, the group and the database's revocations; every object hashed and
+  named by an edition), once keeping it in one go. Objects are pinned to their source.
+- **`sim:offline`** uses ports 7334-7336 (Zenoh 7690-7692: 7680 is Windows' Delivery Optimization). It checks that the
+  offline node reads the same ground as the networked one at 100 points in the Atlas, every one held, and that its own
+  METAR source is refused with "No internet". It doesn't plan a route: the demo's aircraft can't be routed in the
+  Atlas at all, being above their own ceilings there (an open issue).
 
 ---
 

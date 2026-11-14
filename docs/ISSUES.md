@@ -99,11 +99,11 @@ Found on the old Terrarium terrain; not re-checked on GLO-30 (item 17).
 
 Fixing it: merge the sea into a few primitives, not hundreds; check first whether GLO-30 still shows it.
 
-## No route for GOLF-7 or BRAVO-2 in the High Atlas on a test mesh
+## The demo's aircraft start above their own ceilings in the High Atlas
 
-Seen 2026-11-14 (item 19 step 2) on `sim:mask`'s mesh (`KEEP=1`, ports 7230-7231): every move order for BRAVO-2
-(delta VTOL, 5,300 m over 3,792 m of ground, ceiling 6,000 m) was refused "No route: under the terrain floor", to
-points 4 km to 60 km away, with the order's ceiling set to 6,000 m too. GOLF-7 (helicopter, ceiling 3,000 m) can't be
-routed there at all: it hovers at 4,600 m over ground higher than its ceiling. Terrain was held and read the same on
-both nodes (TerrainAt), so it is the planner's terrain floor against these starts, not the data. Not looked into:
-what floor the search applies at the start, and whether the demo's own positions over Toubkal can be planned from.
+Seen 2026-11-14 (item 19 steps 2 and 5) on the test meshes of `sim:mask` and `sim:offline`: every move order for
+BRAVO-2 or GOLF-7 was refused "No route: under the terrain floor", to points 4 km to 60 km away. The cause shows in
+BRAVO-2's inspector: it is a quadcopter (ceiling 2,500 m) placed at 5,300 m over 3,792 m of ground, "Over its
+ceiling"; GOLF-7, a helicopter with a 3,000 m ceiling, hovers at 4,600 m. The terrain floor there is above what
+either can fly, so no route exists. Fixing it means placing the demo's aircraft (`frontend/src/vehicles/fleet.ts`)
+where their vehicles can fly, or giving them vehicles that fly that high; the planner is right to refuse.

@@ -66,3 +66,11 @@ signature checks, and the popover count each one as rejected. It also orders ass
 `npm run revoke -- ops-2` (in `frontend/`) revokes a node for good: the CA's list goes to ops-1 and spreads. To undo
 it, delete `node/pki` and the nodes' databases.
 `C2_NODE_URL` points the simulator and smoke test at another node; `VITE_C2_NODE_URL` does the same for the browser.
+
+**Critical data on a file, and the internet cut** ([CRITICAL_DATA_PLAN.md](items/19-critical-data/CRITICAL_DATA_PLAN.md)
+step 5), in `node/`: `cargo run -j 2 -- data export --db asset-1.db --area 30.9,-8.2,31.3,-7.6 --out atlas.c2data`
+writes the signed terrain a node holds over an area (it may be running); `cargo run -j 2 -- data import atlas.c2data
+--db <node>.db --pki pki` checks every signature and hash and keeps it all, or refuses the whole file (the node must be
+stopped). `--no-internet` on any node refuses every outside fetch. `npm run sim:offline` (in `frontend/`) checks both on
+a mesh of its own. `npm run check:terrain` also checks its terrain came signed. `C2_SCRUB_S` and `C2_SCRUB_MBPS` set how
+often and how fast held data is checked again; `C2_EDITION_EFFECTIVE_IN_S` delays a new terrain edition, for tests.

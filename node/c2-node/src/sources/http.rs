@@ -51,8 +51,26 @@ pub struct Request<'a> {
     pub range: Option<(u64, u64)>,
 }
 
+/// Set by `--no-internet` (CRITICAL_DATA_PLAN.md step 5): every outside fetch is refused, so a cut is tested at will.
+static NO_INTERNET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What a fetch says when the node was started with `--no-internet`.
+pub const NO_INTERNET_WHY: &str = "No internet: this node was started with --no-internet";
+
+/// Refuses every outside fetch from now on, or allows them again.
+pub fn set_no_internet(on: bool) {
+    NO_INTERNET.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn no_internet() -> bool {
+    NO_INTERNET.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Fetches `req.url`, following redirects, and returns the body of a 2xx answer.
 pub async fn fetch(req: &Request<'_>) -> Result<Bytes, String> {
+    if no_internet() {
+        return Err(NO_INTERNET_WHY.into());
+    }
     let mut url = req.url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let fut = once(&url, req);

@@ -371,6 +371,7 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
                 edition: chosen.get(id).and_then(|c| c.in_force.as_ref()).map(edition_name).unwrap_or_default(),
                 next_edition: chosen.get(id).and_then(|c| c.next.as_ref()).map(|(e, _)| edition_name(e)).unwrap_or_default(),
                 next_percent: chosen.get(id).and_then(|c| c.next.as_ref()).map_or(0, |(_, p)| *p),
+                tier: s.tier,
             }
         })
         .collect();

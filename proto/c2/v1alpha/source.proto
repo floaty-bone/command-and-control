@@ -219,6 +219,8 @@ message HeldSource {
   string edition = 12;
   string next_edition = 13;
   uint32 next_percent = 14;
+  // The source's tier, so a node's holdings read by tier (CRITICAL_DATA_PLAN.md step 5).
+  SourceTier tier = 15;
 }
 
 // A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).

@@ -359,7 +359,9 @@ Assume an asset will be captured.
 - **Signed data** ([CRITICAL_DATA_PLAN.md](items/19-critical-data/CRITICAL_DATA_PLAN.md)). Data every node decides with
   (terrain first) travels as an edition signed by the node that made it, whose certificate must carry the `data`
   right. One signature covers the edition, which names each sheet and part by its hash. Every node checks it on
-  arrival and refuses a record whose edition doesn't check out, so a captured drone can't forge the ground.
+  arrival and refuses a record whose edition doesn't check out, so a captured drone can't forge the ground. Held data
+  is hashed again now and then, and a bad copy is fetched again from any holder. An edition can be carried on a file
+  and loaded with no network (`c2-node data export` / `import`), every byte checked as if it came over the mesh.
 
 ---
 

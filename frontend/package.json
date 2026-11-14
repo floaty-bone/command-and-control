@@ -28,6 +28,7 @@
     "sim:sources": "rolldown sim/sources.ts --format esm --platform node --file node_modules/.cache/sources.mjs --log-level warn && node node_modules/.cache/sources.mjs",
     "sim:weather": "rolldown sim/weather.ts --format esm --platform node --file node_modules/.cache/weather.mjs --log-level warn && node node_modules/.cache/weather.mjs",
     "sim:zones": "rolldown sim/zones.ts --format esm --platform node --file node_modules/.cache/zones-sim.mjs --log-level warn && node node_modules/.cache/zones-sim.mjs",
+    "sim:offline": "rolldown sim/offline.ts --format esm --platform node --file node_modules/.cache/offline-sim.mjs --log-level warn && node node_modules/.cache/offline-sim.mjs",
     "sim:mask": "rolldown sim/mask.ts --format esm --platform node --file node_modules/.cache/mask-sim.mjs --log-level warn && node node_modules/.cache/mask-sim.mjs",
     "sim:reach": "rolldown sim/reach.ts --format esm --platform node --file node_modules/.cache/reach-sim.mjs --log-level warn && node node_modules/.cache/reach-sim.mjs",
     "sim:check": "rolldown sim/check.ts --format esm --platform node --file node_modules/.cache/check-sim.mjs --log-level warn && node node_modules/.cache/check-sim.mjs",

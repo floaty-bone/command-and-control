@@ -73,6 +73,10 @@ struct Args {
     /// Each source is fetched by one node at a time; another with the same file stands by (WEATHER_PLAN.md step 3).
     #[arg(long)]
     sources: Option<std::path::PathBuf>,
+    /// Refuse every outside fetch (CRITICAL_DATA_PLAN.md step 5): the internet cut, at will. The node runs on what it
+    /// holds, what its peers hold, and what a data file brought.
+    #[arg(long)]
+    no_internet: bool,
 
     /// The most this node holds on board of the sources it keeps for its assets' reach, in MB (WEATHER_PLAN.md
     /// step 3): the farthest and latest go first. GLO-30's squares are ~4 MB each in mountains (TERRAIN_PLAN.md).
@@ -144,6 +148,12 @@ enum Command {
         #[arg(long)]
         dir: std::path::PathBuf,
     },
+    /// Data carried on a file (CRITICAL_DATA_PLAN.md step 5): a node's versioned sources over an area, written out,
+    /// or read in with every signature and hash checked.
+    Data {
+        #[command(subcommand)]
+        action: DataAction,
+    },
     /// Makes what is missing in a key directory: the group's CA, then a key and certificate for
     /// each node. Keeps existing keys, and renews certificates close to expiry.
     Pki {
@@ -162,6 +172,33 @@ enum Command {
 }
 
 /// "<node-id>:<role>", or "<node-id>:<role>:<right>,..." with rights beyond the role ("gw-1:gateway:data").
+#[derive(clap::Subcommand)]
+enum DataAction {
+    /// Writes the versioned sources a node holds, their signed editions, sheets and the parts over an area.
+    Export {
+        /// The node's database (it may be running).
+        #[arg(long)]
+        db: std::path::PathBuf,
+        /// South, west, north, east, degrees: "30.5,-8.5,31.5,-7.0".
+        #[arg(long)]
+        area: String,
+        #[arg(long)]
+        out: std::path::PathBuf,
+    },
+    /// Checks a file as if it came over the network and, only if all of it checks out, keeps and pins it. The node
+    /// must not be running.
+    Import {
+        file: std::path::PathBuf,
+        #[arg(long)]
+        db: std::path::PathBuf,
+        /// The key directory holding the group's `ca.pub`.
+        #[arg(long, default_value = "pki")]
+        pki: std::path::PathBuf,
+        #[arg(long, default_value = "demo")]
+        group: String,
+    },
+}
+
 fn parse_node(s: &str) -> Result<(String, String), String> {
     let (id, role) = s.split_once(':').ok_or("expected <node-id>:<role>")?;
     let (bare, rights) = pki::split_rights(role);
@@ -225,6 +262,33 @@ async fn main() -> std::io::Result<()> {
         }
         return Ok(());
     }
+    if let Some(Command::Data { action }) = args.command {
+        fn fail(e: impl std::fmt::Display) -> std::io::Error {
+            std::io::Error::other(e.to_string())
+        }
+        match action {
+            DataAction::Export { db, area, out } => {
+                let area = c2_node::data::Area::parse(&area).map_err(fail)?;
+                let db = c2_node::db::Db::open(&db).map_err(fail)?;
+                let w = c2_node::data::export(&db, area, &out).map_err(fail)?;
+                println!("{}: {} sources, {} objects, {:.1} MB", out.display(), w.sources, w.objects, w.bytes as f64 / 1e6);
+            }
+            DataAction::Import { file, db, pki, group } => {
+                let ca = std::fs::read(pki.join("ca.pub")).map_err(fail)?;
+                let ca: [u8; 32] = ca[..].try_into().map_err(|_| fail("ca.pub is malformed"))?;
+                let ca = ed25519_dalek::VerifyingKey::from_bytes(&ca).map_err(|_| fail("ca.pub is malformed"))?;
+                let mut db = c2_node::db::Db::open(&db).map_err(fail)?;
+                match c2_node::data::import(&file, &mut db, &ca, &group) {
+                    Ok(t) => println!("{}: {} sources, {} objects taken", file.display(), t.sources, t.objects),
+                    Err(why) => {
+                        eprintln!("{}: refused, nothing kept: {why}", file.display());
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
     if let Some(Command::Pki {
         dir,
         group,
@@ -240,6 +304,10 @@ async fn main() -> std::io::Result<()> {
             tracing::info!(serial = pki::serial(&signed), ?revoke, "wrote revoked.bin");
         }
         return Ok(());
+    }
+    if args.no_internet {
+        c2_node::sources::http::set_no_internet(true);
+        tracing::info!("no internet: every outside fetch is refused");
     }
     let identity =
         Identity::load(&args.pki, &args.node_id, &args.group).map_err(std::io::Error::other)?;

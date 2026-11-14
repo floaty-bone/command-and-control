@@ -634,6 +634,16 @@ impl Store {
         if let (Some(p), Some(twin)) = (e.problems.as_mut(), twin) {
             p.problems.push(twin);
         }
+        // Its reach not fully held by the data it decides with (CRITICAL_DATA_PLAN.md step 5), as the node holding for
+        // it says on its own entity.
+        if let Some(p) = e.problems.as_mut() {
+            let held = self.published.values().filter_map(|(_, n)| n.held_data.as_ref()).find(|h| h.role == "asset" && h.asset_ids.contains(&e.entity_id));
+            if let Some(h) = held {
+                for s in h.sources.iter().filter(|s| !s.edition.is_empty() && s.wanted > 0 && s.held < s.wanted) {
+                    p.problems.push(crate::problems::reach_short(&s.name, s.held, s.wanted));
+                }
+            }
+        }
         // The weather where it is: hazards and lightning this node holds (WEATHER_PLAN.md step 4).
         let heard = e.problems.as_ref().is_some_and(|p| {
             !p.problems
@@ -794,6 +804,43 @@ mod tests {
             code_problem(&s, "h7").as_deref(),
             Some("4501 also on ALPHA-1")
         );
+    }
+
+    /// CRITICAL_DATA_PLAN.md step 5: an asset whose node holds part of its reach of a versioned source says so.
+    #[test]
+    fn an_asset_whose_reach_is_not_all_held_says_so() {
+        use crate::pb::{HeldData, HeldSource, Ontology};
+        let asset = Entity {
+            entity_id: "a2".into(),
+            is_live: true,
+            ontology: Some(Ontology { template: Template::Asset as i32, ..Default::default() }),
+            ..Default::default()
+        };
+        let node = |held: u32| Entity {
+            entity_id: "node-asset-1".into(),
+            is_live: true,
+            held_data: Some(HeldData {
+                role: "asset".into(),
+                asset_ids: vec!["a2".into()],
+                sources: vec![
+                    HeldSource { source_id: "src-terrain".into(), name: "Terrain heights".into(), held, wanted: 50, edition: "GLO-30 · EGM96 v1 r3".into(), ..Default::default() },
+                    // Weather isn't versioned: a run filling in is not this.
+                    HeldSource { source_id: "src-wx-gfs".into(), name: "GFS".into(), held: 1, wanted: 9, ..Default::default() },
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let short = |s: &Store| {
+            s.get("a2").unwrap().problems.unwrap().problems.into_iter().filter(|p| p.id == "reach-data").map(|p| p.detail).collect::<Vec<_>>()
+        };
+        let mut s = Store::new();
+        s.publish("asset-1/onboard", node(41), at(1)).unwrap();
+        s.publish("sim", asset.clone(), at(1)).unwrap();
+        assert_eq!(short(&s), ["Terrain heights 82% of reach held"]);
+        s.publish("asset-1/onboard", node(50), at(2)).unwrap();
+        s.publish("sim", asset, at(2)).unwrap();
+        assert!(short(&s).is_empty(), "all held");
     }
 
     #[test]

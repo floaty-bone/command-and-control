@@ -12,8 +12,8 @@ during this item (the user, 2026-11-14).
 | 1 | Tiers: every source names its tier; each tier's rules in one place | ✅ | ccdb2ab |
 | 2 | Editions: signed terrain; routes say what they were planned on | ✅ | 94587eb |
 | 3 | Verified where held | ✅ | afab948 |
-| 4 | Over time | ✅ | |
-| 5 | Readiness and carried data | ⬜ | |
+| 4 | Over time | ✅ | cb099f1 |
+| 5 | Readiness and carried data | ✅ | |
 
 **Step 1 done 2026-11-14.** `sources/tier.rs` holds the five tiers and their rules: `versioned()`, the limit
 (`stale_after` for updated and cycled, `max_age` for perishable), `age_state()` / `is_current()`, and `base()`, the
@@ -111,3 +111,23 @@ on its mesh asset-m reports its edition in force following the publisher's revis
 held whole (65 / 65), verified by the first pass (`C2_SCRUB_S=60`) with 0 failed. In a headless browser on that mesh:
 the terrain inspector's Edition line and a Next line, the next edition's progress coming from a node entity a test
 client published (`GLO-30 · EGM96 v2 r1 · loading 40% · asset-z`), since no second version of terrain exists.
+
+**Step 5 done 2026-11-14; item 19 done.** The asset inspector's On board section reads by tier (`HeldSource.tier`), a
+versioned source's line saying how much of the reach is held and when it was last checked. An asset whose node holds
+less than all of its reach of a versioned source has a problem, `Data  Terrain heights 82% of reach held`, derived by
+every node from that node's `HeldData`. `c2-node data export` / `data import` (`data.rs`) carry the signed editions,
+sheets and parts over an area on a file, checked on import as if from the network and refused whole if anything fails.
+`--no-internet` refuses every outside fetch at the one place they are made (`sources::http::fetch`).
+
+*Checked:* `sim:offline` (6 checks): asset-o holds 57 of 57 of BRAVO-2's reach from `GLO-30 · EGM96 v1 r4`; the
+Atlas exported from its running database (1 source, 10 objects, 36.6 MB); the file with one byte changed refused
+whole ("an object no edition names"), nothing of it kept; imported into lone's database; lone, started with
+`--no-internet` and no peers, reads the same ground as asset-o at 100 points, every one held; lone's METAR source
+says "No internet: this node was started with --no-internet". A store unit test: the short-reach problem at 41 of 50
+(`Terrain heights 82% of reach held`), not for a model run filling in, gone when all held. A unit test for the area.
+In a headless browser on that mesh: BRAVO-2's On board section reads `Static  Terrain 100%  ✓ 1 min`. The first
+layout put the edition in the line and it overflowed; the edition is in the line's tooltip and the source's inspector.
+
+*Found along the way:* the routes refused in step 2 are explained: the demo's BRAVO-2 is a quadcopter (ceiling
+2,500 m) placed at 5,300 m in the Atlas, and GOLF-7 a helicopter (3,000 m) at 4,600 m. The open issue is rewritten
+to say so. Windows' Delivery Optimization holds port 7680, so a test mesh can't listen there.
