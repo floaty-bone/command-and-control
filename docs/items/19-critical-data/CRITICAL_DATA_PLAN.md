@@ -46,7 +46,7 @@ Every source file in `node/sources/` names its tier; today's 21 files are assign
 | ---- | ---------- | ------ |
 | 1 | Tiers: every source names its tier; each tier's rules in one place; the tier and an old age shown | ✅ |
 | 2 | Editions: the signed envelope for static, cycled and updated data; terrain first; routes say what they were planned on | ✅ |
-| 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ⬜ |
+| 3 | Verified where held: signatures on arrival, held objects scrubbed, a failure fetched again and said | ✅ |
 | 4 | Over time: next editions loaded ahead and switched when effective; events kept to their end; perishable data aged | ⬜ |
 | 5 | Readiness and carried data: each node's data per tier at a glance; an edition exported to a file and loaded with no network; a no-internet switch | ⬜ |
 
@@ -196,6 +196,19 @@ line, `ops-1  Terrain square N31.25 W7.50 failed its check · fetched again`, cl
 
 **Verify.** `sim:verify` (mesh 7332-7333): a square's bytes changed in a node's database are found within a pass,
 said, fetched again; the planner never read them.
+
+*As built (2026-11-14):*
+
+- **Only named parts are used.** Every terrain reader (TerrainAt and the ground along a path, the planner's held
+  ground, masking, the map's tiles) takes the squares through `editions::named_tiles`: those the edition in force's
+  sheets name, the sheets fetched by their hashes and kept decoded. This also closes a gap step 2 left: a node could
+  attach a genuine edition to a source listing squares of its own; they are now never read. Sheets are held on board
+  before the squares.
+- **Said** as a Caution alert on the node (`Held data failed its check`: `ops-1: Terrain square N31.00 W8.00 failed
+  its check; fetched again`), cleared once a good copy is held. Problems are per asset; a node's data isn't one.
+- **The store's raw files** are checked against the MD5 kept when an edition first named them; one that differs is
+  removed, said, and downloaded again by the store. The first pass starts 2 minutes after the node, then every day.
+- **`sim:verify` became a Rust test** on two in-process nodes (`tests/verify.rs`, ports 17711-17712), as in step 2.
 
 ## Step 4 — Over time
 

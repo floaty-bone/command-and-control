@@ -81,13 +81,14 @@ fn pixel(z: u8, x: u32, y: u32, row: usize, col: usize) -> (f64, f64) {
 
 /// The terrain squares held, by square: those of the first terrain source that has one.
 async fn squares_held(node: &Node) -> Option<HashMap<(i64, i64), WeatherTile>> {
-    let st = node.state.lock().await;
-    let mut sets: Vec<_> = st
-        .store
-        .matching(|e| e.source.as_ref().is_some_and(|s| s.terrain.is_some()))
-        .into_iter()
-        .filter_map(|e| e.source)
-        .collect();
+    let mut sets: Vec<_> = {
+        let st = node.state.lock().await;
+        st.store
+            .matching(|e| e.source.as_ref().is_some_and(|s| s.terrain.is_some()))
+            .into_iter()
+            .filter_map(|e| e.source)
+            .collect()
+    };
     if sets.is_empty() {
         return None;
     }
@@ -95,7 +96,8 @@ async fn squares_held(node: &Node) -> Option<HashMap<(i64, i64), WeatherTile>> {
     sets.sort_by_key(|s| s.format != "glo30");
     let mut out = HashMap::new();
     for s in sets {
-        for t in s.terrain.map(|t| t.tiles).unwrap_or_default() {
+        // Only the squares its edition names (CRITICAL_DATA_PLAN.md step 3).
+        for t in crate::editions::named_tiles(node, &s).await {
             if (t.size_deg - SQUARE).abs() < 1e-9 {
                 out.entry(key(t.lat0 + SQUARE / 2.0, t.lon0 + SQUARE / 2.0)).or_insert(t);
             }

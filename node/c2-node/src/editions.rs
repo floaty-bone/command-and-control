@@ -104,6 +104,31 @@ pub fn current(editions: &[SignedEdition]) -> Option<Edition> {
     all.iter().find(|e| !all.iter().any(|o| replaces(o, e))).cloned()
 }
 
+/// A sheet's list of parts: decoded once, from this node's copy or any holder's (its id is its hash).
+pub async fn sheet_list(node: &crate::node::Node, id: &str) -> Option<std::sync::Arc<SheetList>> {
+    if let Some(hit) = node.sheets.lock().expect("sheets").get(id) {
+        return Some(hit.clone());
+    }
+    let (_, bytes) = node.object(id).await?;
+    let list = std::sync::Arc::new(SheetList::decode(&bytes[..]).ok()?);
+    node.sheets.lock().expect("sheets").insert(id.to_string(), list.clone());
+    Some(list)
+}
+
+/// A terrain source's squares that its edition in force names (CRITICAL_DATA_PLAN.md step 3): the only ones any
+/// reader uses. A square no held sheet names is not held, whatever the source lists; a source with no edition has none.
+pub async fn named_tiles(node: &crate::node::Node, source: &crate::pb::Source) -> Vec<crate::pb::WeatherTile> {
+    let Some(set) = &source.terrain else { return Vec::new() };
+    let Some(edition) = current(&source.editions) else { return Vec::new() };
+    let mut named = std::collections::HashSet::new();
+    for sheet in &edition.sheets {
+        if let Some(list) = sheet_list(node, &sheet.object_id).await {
+            named.extend(list.parts.iter().filter(|p| !p.object_id.is_empty()).map(|p| p.object_id.clone()));
+        }
+    }
+    set.tiles.iter().filter(|t| named.contains(&t.object_id)).cloned().collect()
+}
+
 /// The 5° sheet a part falls in, by its south-west corner.
 pub fn sheet_of(lat: f64, lon: f64) -> (f64, f64) {
     ((lat / SHEET_DEG).floor() * SHEET_DEG, (lon / SHEET_DEG).floor() * SHEET_DEG)

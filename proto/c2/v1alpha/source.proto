@@ -210,6 +210,10 @@ message HeldSource {
   bool live = 8;
   // A model's run: "GFS". Empty for the rest.
   string model = 9;
+  // A versioned source's (CRITICAL_DATA_PLAN.md step 3): when its held objects were last all hashed again, and how
+  // many failed their check since the node started (each dropped and fetched again).
+  google.protobuf.Timestamp verified_time = 10;
+  uint32 failed = 11;
 }
 
 // A box of the globe, degrees: south, west, north, east (west may be past east across the dateline).

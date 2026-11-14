@@ -301,6 +301,40 @@ impl Store {
         out
     }
 
+    /// Every raw file whose MD5 is kept (`inputs`), with its size: what the scrub checks (CRITICAL_DATA_PLAN.md step 3).
+    pub fn kept_sums(&self) -> Vec<((i32, i32), String, u64)> {
+        let mut out = Vec::new();
+        for (t, _) in self.on_disk() {
+            let folder = self.folder(t);
+            let kept = std::fs::read_to_string(folder.join("md5.txt")).unwrap_or_default();
+            for (file, _) in kept.lines().filter_map(|l| l.split_once(' ')) {
+                let size = std::fs::metadata(folder.join(file)).map_or(0, |m| m.len());
+                out.push((t, file.to_string(), size));
+            }
+        }
+        out
+    }
+
+    /// Whether a raw file's MD5 differs from the one kept when it was first read. Reads every byte.
+    pub fn file_differs(&self, t: (i32, i32), file: &str) -> bool {
+        let folder = self.folder(t);
+        let kept = std::fs::read_to_string(folder.join("md5.txt")).unwrap_or_default();
+        let Some(want) = kept.lines().filter_map(|l| l.split_once(' ')).find(|(f, _)| *f == file).map(|(_, h)| h.to_string()) else {
+            return false;
+        };
+        md5_of(&folder.join(file)).map_or(true, |got| got != want)
+    }
+
+    /// Removes a raw file that failed its check, and its kept MD5, so the tile is downloaded again.
+    pub fn forget_file(&self, t: (i32, i32), file: &str) {
+        let folder = self.folder(t);
+        let _ = std::fs::remove_file(folder.join(file));
+        let kept = std::fs::read_to_string(folder.join("md5.txt")).unwrap_or_default();
+        let rest: String = kept.lines().filter(|l| !l.starts_with(&format!("{file} "))).map(|l| format!("{l}\n")).collect();
+        let _ = std::fs::write(folder.join("md5.txt"), rest);
+        self.decoded.lock().expect("decoded").retain(|(k, _)| *k != t);
+    }
+
     /// What the store holds: per held region its tiles held / wanted and bytes, then the rest.
     pub fn account(&self) -> (Vec<(String, u32, u32, u64)>, u32, u64) {
         let held = self.held();
@@ -455,6 +489,29 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CRITICAL_DATA_PLAN.md step 2 and 3: a raw file's MD5 is kept when an edition first names it, a file that
+    /// changes after is found, and removed so the tile is downloaded again.
+    #[test]
+    fn a_raw_file_is_named_with_its_md5_and_found_when_it_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path(), AWS, 1.0).unwrap();
+        let folder = store.folder((31, -8));
+        std::fs::create_dir_all(&folder).unwrap();
+        for p in PARTS {
+            std::fs::write(folder.join(format!("{}.tif", p.suffix())), b"abc").unwrap();
+        }
+        let inputs = store.inputs(&[(31, -8)]);
+        // MD5 of "abc", RFC 1321.
+        assert!(inputs.contains(&"N31_00_W008_00/DEM.tif md5:900150983cd24fb0d6963f7d28e17f72".to_string()), "{inputs:?}");
+        assert_eq!(store.kept_sums().len(), PARTS.len());
+        assert!(!store.file_differs((31, -8), "DEM.tif"));
+        std::fs::write(folder.join("DEM.tif"), b"abd").unwrap();
+        assert!(store.file_differs((31, -8), "DEM.tif"));
+        store.forget_file((31, -8), "DEM.tif");
+        assert!(!folder.join("DEM.tif").exists() && !store.has((31, -8)), "to be downloaded again");
+        assert_eq!(store.kept_sums().len(), 0, "a tile not whole on disk isn't checked");
+    }
 
     #[test]
     fn names_go_both_ways() {

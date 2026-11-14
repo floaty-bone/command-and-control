@@ -353,6 +353,8 @@ async fn main() -> std::io::Result<()> {
         let cap = args.onboard_mb.saturating_mul(1_000_000);
         tokio::spawn(async move { c2_node::onboard::run(node, cap).await });
     }
+    // What it holds of versioned sources, checked again now and then (CRITICAL_DATA_PLAN.md step 3).
+    tokio::spawn(c2_node::scrub::run(node.clone()));
     if let (Some(endpoint), Some(asset), Some(home)) = (args.mcu, args.mcu_asset, args.mcu_home) {
         let (mut mcu, commands) = c2_node::mcu::Mcu::new(asset.clone(), home);
         mcu.expected_vehicle = args.mcu_vehicle;

@@ -704,6 +704,19 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: string model = 9;
    */
   model: string;
+
+  /**
+   * A versioned source's (CRITICAL_DATA_PLAN.md step 3): when its held objects were last all hashed again, and how
+   * many failed their check since the node started (each dropped and fetched again).
+   *
+   * @generated from field: google.protobuf.Timestamp verified_time = 10;
+   */
+  verifiedTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: uint32 failed = 11;
+   */
+  failed: number;
 };
 
 /**

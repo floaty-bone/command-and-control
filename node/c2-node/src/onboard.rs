@@ -197,6 +197,10 @@ fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64
         }
     }
     if let Some(set) = &s.terrain {
+        // The edition's sheets first: without them no square is used (CRITICAL_DATA_PLAN.md step 3).
+        for sheet in crate::editions::current(&s.editions).map(|e| e.sheets).unwrap_or_default() {
+            out.push(Want { id: sheet.object_id, source: source_id.into(), bytes: 0, order: (0, 0, 0) });
+        }
         for t in &set.tiles {
             let Some(near) = rank_of(terrain, t) else { continue };
             out.push(Want { id: t.object_id.clone(), source: source_id.into(), bytes: t.bytes.into(), order: (0, 0, near) });
@@ -308,6 +312,8 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
             e.2 += b;
         }
     }
+    // What the held-data checks found (CRITICAL_DATA_PLAN.md step 3).
+    let tally = node.scrub.lock().expect("scrub").clone();
     let held_sources = sources
         .iter()
         .filter(|(_, s)| s.fetcher != node.node_id)
@@ -324,6 +330,8 @@ async fn pass(node: &Node, cap: u64) -> HeldData {
                 off: s.onboard_off,
                 live,
                 model: s.weather.as_ref().map(|w| w.model.clone()).unwrap_or_default(),
+                verified_time: tally.verified_ms.get(id).map(|&ms| crate::tasks::timestamp(ms)),
+                failed: tally.failed.get(id).copied().unwrap_or(0),
             }
         })
         .collect();
@@ -519,15 +527,21 @@ pub fn along(path: &[Point4], spacing_m: f64, max: usize) -> Vec<(Point4, f64)> 
     out
 }
 
-/// The terrain sources held: their squares.
+/// The terrain sources held: their squares, those their editions name (CRITICAL_DATA_PLAN.md step 3).
 async fn terrain_tiles(node: &Node) -> Vec<WeatherTile> {
-    let st = node.state.lock().await;
-    st.store
-        .matching(|e| e.source.as_ref().is_some_and(|s| s.terrain.is_some()))
-        .into_iter()
-        .filter_map(|e| e.source.and_then(|s| s.terrain))
-        .flat_map(|t| t.tiles)
-        .collect()
+    let sources: Vec<crate::pb::Source> = {
+        let st = node.state.lock().await;
+        st.store
+            .matching(|e| e.source.as_ref().is_some_and(|s| s.terrain.is_some()))
+            .into_iter()
+            .filter_map(|e| e.source)
+            .collect()
+    };
+    let mut out = Vec::new();
+    for s in &sources {
+        out.extend(crate::editions::named_tiles(node, s).await);
+    }
+    out
 }
 
 /// The ground at each point.

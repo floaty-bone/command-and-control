@@ -36,6 +36,7 @@ pub mod problems;
 pub mod replan;
 pub mod route;
 pub mod rules;
+pub mod scrub;
 pub mod server;
 pub mod sources;
 pub mod store;

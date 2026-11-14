@@ -309,6 +309,26 @@ impl Db {
             .optional()
     }
 
+    /// Drops an object whose bytes failed their check (CRITICAL_DATA_PLAN.md step 3), keeping it pinned: it is fetched
+    /// again, and held once a good copy comes.
+    pub fn drop_object(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM objects WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// The source an object is held on board for, if it is.
+    pub fn pinned_for(&self, id: &str) -> Result<Option<String>> {
+        self.conn.query_row("SELECT source FROM onboard WHERE id = ?1", [id], |row| row.get(0)).optional()
+    }
+
+    /// Writes other bytes under an object's id, as a disk going bad or a hand editing the database would: for the
+    /// checks that such a copy is found (`tests/verify.rs`). Nothing else writes an object but `put_object`.
+    #[doc(hidden)]
+    pub fn spoil_object(&self, id: &str, bytes: &[u8]) -> Result<()> {
+        self.conn.execute("UPDATE objects SET bytes = ?2 WHERE id = ?1", params![id, bytes])?;
+        Ok(())
+    }
+
     /// Runs `f` in one transaction.
     pub fn batch(&mut self, f: impl FnOnce(&Writer) -> Result<()>) -> Result<()> {
         let tx = self.conn.transaction()?;

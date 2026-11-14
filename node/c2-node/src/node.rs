@@ -258,6 +258,12 @@ pub struct Node {
     /// This node's key and certificate, set once the mesh is up: what it signs editions with (CRITICAL_DATA_PLAN.md
     /// step 2).
     pub identity: OnceLock<crate::pki::Identity>,
+    /// Objects of versioned sources whose bytes were hashed since the node started (CRITICAL_DATA_PLAN.md step 3).
+    pub verified: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Editions' sheets read, by object id: which parts each names.
+    pub sheets: std::sync::Mutex<HashMap<String, Arc<crate::pb::SheetList>>>,
+    /// What the held-data checks found (`scrub`).
+    pub scrub: std::sync::Mutex<crate::scrub::Tally>,
     /// The agents serving peers, as their presence last said, by node (NODE_AGENT_PLAN step 2).
     pub peer_agents: std::sync::Mutex<BTreeMap<String, crate::pb::AgentPresence>>,
     /// The last word from another node's agent on an asker's jobs here, by (that node, asker).
@@ -375,6 +381,9 @@ impl Node {
             agent: std::sync::Mutex::new(None),
             role: OnceLock::new(),
             identity: OnceLock::new(),
+            verified: Default::default(),
+            sheets: Default::default(),
+            scrub: Default::default(),
             peer_agents: std::sync::Mutex::new(BTreeMap::new()),
             remote_jobs: std::sync::Mutex::new(HashMap::new()),
             jobs_running: std::sync::Mutex::new(HashSet::new()),
@@ -1887,23 +1896,99 @@ impl Node {
         }
         let (content_type, data) = self.mesh.get()?.fetch_object(id).await?;
         // Checked against its id by the fetch; kept, so the next asker here is answered at once.
-        let st = self.state.lock().await;
-        if let Err(e) = st
-            .db
-            .put_object(id, &content_type, &data, crate::objects::keep_for(&content_type))
         {
-            tracing::warn!(error = %e, "couldn't keep a fetched object");
+            let st = self.state.lock().await;
+            if let Err(e) = st
+                .db
+                .put_object(id, &content_type, &data, crate::objects::keep_for(&content_type))
+            {
+                tracing::warn!(error = %e, "couldn't keep a fetched object");
+            }
+        }
+        if crate::scrub::versioned_type(&content_type) {
+            self.verified.lock().expect("verified").insert(id.to_string());
+            // A copy that failed its check, now held good again.
+            self.clear_raised_alert(&crate::scrub::alert_id(id)).await;
         }
         Some((content_type, data))
     }
 
-    /// An object this node holds itself.
+    /// An object this node holds itself. One of a versioned source is hashed against its id the first time it is read
+    /// after the node starts (CRITICAL_DATA_PLAN.md step 3): bad bytes are dropped, said, and never given out.
     pub async fn local_object(&self, id: &str) -> Option<(String, Vec<u8>)> {
         if !crate::objects::is_id(id) {
             return None;
         }
+        let held = {
+            let st = self.state.lock().await;
+            st.db.object(id).ok().flatten()
+        }?;
+        if !crate::scrub::versioned_type(&held.0) || self.verified.lock().expect("verified").contains(id) {
+            return Some(held);
+        }
+        let (content_type, data) = held;
+        let (good, data) = tokio::task::spawn_blocking({
+            let id = id.to_string();
+            move || (crate::objects::id_of(&data) == id, data)
+        })
+        .await
+        .ok()?;
+        if !good {
+            self.failed_check(id, &content_type).await;
+            return None;
+        }
+        self.verified.lock().expect("verified").insert(id.to_string());
+        Some((content_type, data))
+    }
+
+    /// An object whose bytes don't hash to its id: dropped (kept pinned, so it is fetched again), counted against its
+    /// source, and said until a good copy is held.
+    pub async fn failed_check(&self, id: &str, content_type: &str) {
+        let source = {
+            let st = self.state.lock().await;
+            if let Err(e) = st.db.drop_object(id) {
+                tracing::error!(error = %e, "couldn't drop an object that failed its check");
+            }
+            st.db.pinned_for(id).ok().flatten().unwrap_or_default()
+        };
+        self.verified.lock().expect("verified").remove(id);
+        *self.scrub.lock().expect("scrub").failed.entry(source.clone()).or_default() += 1;
+        let what = self.what_object(id, content_type).await;
+        tracing::warn!(object = id, what, "held data failed its check; dropped, fetched again");
+        self.raise_alert(crate::pb::Alert {
+            alert_id: crate::scrub::alert_id(id),
+            level: crate::pb::AlertLevel::Caution as i32,
+            subject_id: source,
+            subject_name: what.clone(),
+            rule: "Held data failed its check".into(),
+            detail: format!("{}: {what} failed its check; fetched again", self.node_id),
+            raised_time: Some(tasks::timestamp(Node::now_ms())),
+            ..Default::default()
+        })
+        .await;
+    }
+
+    /// An object in words: "Terrain square N31.25 W7.50" where it is one.
+    async fn what_object(&self, id: &str, content_type: &str) -> String {
+        if content_type == crate::editions::EDITION_SHEET {
+            return "An edition sheet".into();
+        }
         let st = self.state.lock().await;
-        st.db.object(id).ok().flatten()
+        let square = st
+            .store
+            .matching(|e| e.source.as_ref().is_some_and(|s| s.terrain.is_some()))
+            .into_iter()
+            .filter_map(|e| e.source?.terrain)
+            .flat_map(|t| t.tiles)
+            .find(|t| t.object_id == id);
+        match square {
+            Some(t) => {
+                let ns = if t.lat0 < 0.0 { 'S' } else { 'N' };
+                let ew = if t.lon0 < 0.0 { 'W' } else { 'E' };
+                format!("Terrain square {ns}{:.2} {ew}{:.2}", t.lat0.abs(), t.lon0.abs())
+            }
+            None => "A terrain square".into(),
+        }
     }
 
     /// Republishes the asset this node's flight controller flies, as its owner last published it, with what the

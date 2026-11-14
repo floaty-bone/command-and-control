@@ -10,8 +10,8 @@ during this item (the user, 2026-11-14).
 | Step | What | Status | Commit |
 | ---- | ---- | ------ | ------ |
 | 1 | Tiers: every source names its tier; each tier's rules in one place | ✅ | ccdb2ab |
-| 2 | Editions: signed terrain; routes say what they were planned on | ✅ | |
-| 3 | Verified where held | ⬜ | |
+| 2 | Editions: signed terrain; routes say what they were planned on | ✅ | 94587eb |
+| 3 | Verified where held | ✅ | |
 | 4 | Over time | ⬜ | |
 | 5 | Readiness and carried data | ⬜ | |
 
@@ -71,3 +71,22 @@ recorded); the line is covered by the schema round trip and `editions::used`.
 *Fixed along the way:* `check:terrain` on a node of its own failed at once with "404 for 0/0/0": a source starts
 10 s after its node (the lease's settle, since item 14), and the check took the first 404 as final. It now waits up
 to a minute for the source.
+
+**Step 3 done 2026-11-14.** `scrub.rs` and `Node::local_object`: the first read after start of a terrain square or an
+edition's sheet from the node's own store hashes it against its id; a pass (2 minutes after start, then daily, at
+`C2_SCRUB_MBPS`, 4 MB/s) hashes every object pinned for a versioned source again, and a terrain store's raw GLO-30
+files against the MD5 kept when an edition first named them. A failure is dropped (kept pinned), counted against its
+source, raised as `Held data failed its check` (`ops: Terrain square N31.00 W8.00 failed its check; fetched again`),
+fetched again from any holder, and the alert cleared once a good copy is held; a raw file is removed for the store to
+download again. Every terrain reader now takes only the squares the edition in force's sheets name
+(`editions::named_tiles`), which also closes a gap from step 2 (a genuine edition attached to squares of a node's
+own). Sheets are pinned on board ahead of squares. `HeldSource.verified_time` and `failed` carry the tally.
+
+*Checked:* `tests/verify.rs` on two nodes: of a source listing two squares, only the one its edition's sheet names is
+used, the sheet fetched from the other node by its hash; bad bytes planted under a square's id before its first read
+are never given out, said, fetched again and kept good, the alert cleared; held and read since, then spoiled in the
+database, a pass finds it (1 checked, 1 failed), fetches it again, and counts it against `src-terrain`; a clean pass
+finds nothing; with the other node gone, a spoiled square is dropped, not held, and stays said. A unit test for the
+store: a raw file named with its MD5 (RFC 1321's "abc"), found when it changes, removed so it is downloaded again.
+`cargo test -p c2-node --lib` (258), the mesh, editions, verify, identity and persistence tests; `check:terrain` and
+`sim:mask` pass again on edition-filtered readers.
