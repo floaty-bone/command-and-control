@@ -1204,6 +1204,8 @@ export default function App() {
   }
   const selectedZone = zones.find((z) => z.id === selectedId) ?? null
   const selectedSource = sources.find((s) => s.id === selectedId) ?? null
+  // Each source's lease end, for the asset's On board lines (MESH_DATA_PLAN.md step 6).
+  const leases = useMemo(() => new Map(sources.map((s) => [s.id, s.leaseUntil])), [sources])
   const selectedItem = selectedSource ? null : (layers.items.find((i) => i.id === selectedId) ?? null)
   const selectedSignal = signals.find((s) => s.id === selectedId) ?? null
   // The stored route pointed at in the selected order's Route section, drawn dashed on the map (step 4.3c); only while
@@ -1636,6 +1638,7 @@ export default function App() {
               key={selected?.id ?? 'none'}
               asset={selected}
               held={(selected?.node && held.get(selected.node)) || null}
+              leases={leases}
               orderCheck={(() => {
                 const t = taskFor(tasks, selectedId)
                 return t ? checks.get(t.id) : undefined

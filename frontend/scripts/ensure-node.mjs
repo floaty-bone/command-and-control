@@ -18,15 +18,19 @@ import { existsSync } from 'node:fs'
 import { agentModel } from './model.mjs'
 
 const EXE = process.platform === 'win32' ? '.exe' : ''
+// A drone's build of the node (MESH_DATA_PLAN.md step 7).
+const EDGE_BIN = '../node/target/edge/debug/c2-node'
 
 const NODES = [
   // Flies BRAVO-2 through the flight controller ensure-mcu.mjs starts, which must run quadcopter's firmware; its home
   // is where the demo has it, its height above the ellipsoid (5,000 m above sea level; the geoid is 53.4 m there). The
   // controller's reports go to node/logs/mcu-a2.csv.
   { id: 'asset-1', role: 'asset', port: 7071, zenoh: 7447, connect: [], mcu: ['tcp:127.0.0.1:5760', 'a2', '31.0536,-7.9018,5053.4', 'quadcopter'] },
-  { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447], agent: true },
+  // Each operator laptop stands by for the perishable sources, fetching them while gw-1 isn't heard (MESH_DATA_PLAN.md
+  // step 6): given the folder, it takes only those its certificate may publish.
+  { id: 'ops-1', role: 'operator', port: 7070, zenoh: 7448, connect: [7447], agent: true, sources: true },
   // A squad leader's view: positions within 1 km of the western valley only.
-  { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'] },
+  { id: 'ops-2', role: 'operator', port: 7072, zenoh: 7449, connect: [7448], scope: ['1', '31.05,-7.92'], sources: true },
   { id: 'gw-1', role: 'gateway', port: 7073, zenoh: 7450, connect: [7448], history: true, cot: 8087, sources: true, terrainStore: true },
   // A node per vehicle that can carry a model (NODE_AGENT_PLAN step 3), each with its agent: GOLF-7, the helicopter,
   // and ALPHA-1, the delta wing. The simulator publishes them there (`HOME` in vehicles/fleet.ts). The small ones
@@ -60,9 +64,17 @@ if (toStart.length > 0 && !inUse) {
     shell: true,
   })
   if (build.status !== 0) process.exit(build.status ?? 1)
+  // The asset nodes run a drone's build (MESH_DATA_PLAN.md step 7): no fetchers, no bridges. Its own target folder,
+  // as its features differ.
+  const edge = spawnSync('cargo', ['build', '-q', '-j', '2', '-p', 'c2-node', '--no-default-features', '--features', 'edge', '--target-dir', '../node/target/edge', '--manifest-path', '../node/Cargo.toml'], {
+    stdio: 'inherit',
+    shell: true,
+  })
+  if (edge.status !== 0) process.exit(edge.status ?? 1)
   // gw-1 runs the sources and the terrain store, so it signs their editions (CRITICAL_DATA_PLAN.md step 2): its
-  // certificate carries the data right, and is issued again if it doesn't yet.
-  const pki = ['pki', '--dir', '../node/pki', ...NODES.flatMap((n) => ['--node', `${n.id}:${n.role}${n.sources || n.terrainStore ? ':data' : ''}`])]
+  // certificate carries the data right, and is issued again if it doesn't yet. The operators get the perishable and
+  // event sources' rights, source by source, to stand by (`--standby`, MESH_DATA_PLAN.md step 6), never terrain's.
+  const pki = ['pki', '--dir', '../node/pki', '--standby', '../node/sources', ...NODES.flatMap((n) => ['--node', `${n.id}:${n.role}${n.role === 'gateway' || n.terrainStore ? ':data' : ''}`])]
   const keys = spawnSync('../node/target/debug/c2-node', pki, { stdio: 'inherit' })
   if (keys.status !== 0) process.exit(keys.status ?? 1)
 }
@@ -82,7 +94,8 @@ function start(n) {
   args.push('--vehicles', '../node/vehicles')
   if (n.history) args.push('--history', '../node/history')
   if (n.cot) args.push('--cot-tcp', n.cot)
-  // Outside data (DATA_SOURCES_PLAN.md): every source file in node/sources, fetched by the gateway.
+  // Outside data (DATA_SOURCES_PLAN.md): every source file in node/sources, fetched by the gateway, the operators
+  // standing by.
   if (n.sources) args.push('--sources', '../node/sources')
   // The terrain store (TERRAIN_PLAN.md): Copernicus GLO-30 kept as published, Morocco and Algeria in full. It needs
   // EGM2008 (geodesy/README.md says how to fetch it); without the grid the gateway runs without a store.
@@ -98,7 +111,9 @@ function start(n) {
   }
   // Each plan's corridor for the development mesh viewer (dev/mesh.html); unset outside `npm run dev`.
   const env = { ...process.env, C2_MESH_DUMP: process.env.C2_MESH_DUMP ?? 'dev/meshes' }
-  const child = spawn('../node/target/debug/c2-node', args.map(String), { stdio: 'inherit', env })
+  // An asset's node on the drone's build, when it is built.
+  const bin = n.role === 'asset' && existsSync(EDGE_BIN + EXE) ? EDGE_BIN : '../node/target/debug/c2-node'
+  const child = spawn(bin, args.map(String), { stdio: 'inherit', env })
   // It reloads from its database and rejoins the mesh, as after any crash (`npm run sim:contingency` relies on it).
   child.on('exit', (code) => {
     console.warn(`${n.id} stopped (${code}); starting it again in ${RESTART_MS / 1000} s`)

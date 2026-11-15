@@ -178,6 +178,8 @@ taken; browser: the edition line, the Data line.
   Revoked signers are covered by the unit tests.
 - **Routes:** an in-flight re-plan keeps the order's `data_used` (it re-plans on the same held terrain).
 
+*Superseded by item 18 step 6 (2026-11-15): a higher revision no longer replaces a lower one alone; one version's editions, every maker's, are read as one union, and each node keeps each maker's newest revision; see [MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md).*
+
 ## Step 3 — Verified where held
 
 **On arrival:** an edition's signature, certificate and right; a sheet's and a part's hash against the id that names
@@ -260,6 +262,8 @@ on their way, so over a slow link it went into force and every square held was l
 until a newer one is whole there, even once its publisher lists only the newer (a store lists only its newest
 revision, and over a radio a node takes minutes to read each one's sheets).*
 
+*Superseded by item 18 steps 2, 3 and 6 (2026-11-15): an edition whose sheets aren't in is never whole; the one held stays in force between versions until a newer is whole, and within a version the union is in force at once; see [MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md).*
+
 ## Step 5 — Readiness and carried data
 
 **At a glance.** The asset inspector's Held data section: one line per tier that holds anything for its reach,
@@ -325,3 +329,5 @@ them is decided with them. Also later: an offline publisher key kept off the mes
 
 [TERRAIN_PLAN.md](../17-terrain/TERRAIN_PLAN.md), [MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md) (item 18: moving this data round the
 mesh), [DATA_SOURCES_PLAN.md](../13-data-sources/DATA_SOURCES_PLAN.md) (the source files).
+
+*Superseded by item 18 step 1 (2026-11-14): readiness is checked per order, and an order whose asset is short asks the operator to confirm; see [MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md).*

@@ -70,14 +70,16 @@ export interface Mesh {
 export async function startMesh(nodes: MeshNode[]): Promise<Mesh> {
   for (const n of nodes) if (await listening(n.port)) throw new Error(`port ${n.port} is in use: is this check already running?`)
   if (!process.env.C2_NODE_BIN) {
-    const build = spawnSync('cargo', ['build', '-q', '-p', 'c2-node', '-p', 'c2-agent', '--manifest-path', '../node/Cargo.toml'], { stdio: 'inherit', shell: true })
+    const build = spawnSync('cargo', ['build', '-q', '-j', '2', '-p', 'c2-node', '-p', 'c2-agent', '--manifest-path', '../node/Cargo.toml'], { stdio: 'inherit', shell: true })
     if (build.status !== 0) throw new Error('the node did not build')
   }
   const dir = mkdtempSync(join(tmpdir(), 'c2-mesh-'))
   const children: ChildProcess[] = []
-  // A gateway, or any node given sources or a terrain store, signs their editions (CRITICAL_DATA_PLAN.md step 2).
-  const signs = (n: MeshNode) => n.role === 'gateway' || (n.args ?? []).some((a) => a === '--sources' || a === '--terrain-store')
-  const pki = spawnSync(NODE_BIN, ['pki', '--dir', join(dir, 'pki'), ...nodes.flatMap((n) => ['--node', `${n.id}:${n.role}${signs(n) ? ':data' : ''}`])], { stdio: 'ignore' })
+  // A gateway, or any node with a terrain store, signs their editions (CRITICAL_DATA_PLAN.md step 2).
+  // An operator given --sources stands by with its source-by-source rights, never `data` (MESH_DATA_PLAN.md step 6).
+  const signs = (n: MeshNode) => n.role === 'gateway' || (n.args ?? []).includes('--terrain-store')
+  // Operators get the perishable sources' rights, to stand by (MESH_DATA_PLAN.md step 6).
+  const pki = spawnSync(NODE_BIN, ['pki', '--dir', join(dir, 'pki'), '--standby', '../node/sources', ...nodes.flatMap((n) => ['--node', `${n.id}:${n.role}${signs(n) ? ':data' : ''}`])], { stdio: 'ignore' })
   if (pki.status !== 0) throw new Error('no certificates')
   const byId = new Map<string, ChildProcess>()
   const run = (n: MeshNode) => {
@@ -87,7 +89,9 @@ export async function startMesh(nodes: MeshNode[]): Promise<Mesh> {
     // `C2_MESH_LOGS=1` prints every node's log here; `C2_MESH_LOG_DIR=<dir>` writes each to `<dir>/<node>.log`.
     const logDir = process.env.C2_MESH_LOG_DIR
     const out = logDir ? openSync(join(logDir, `${n.id}.log`), 'w') : process.env.C2_MESH_LOGS ? 'inherit' : 'ignore'
-    const child = spawn(NODE_BIN, args.map(String), { stdio: ['ignore', out, out] })
+    // `C2_EDGE_BIN`: an asset's node on a drone's build (MESH_DATA_PLAN.md step 7).
+    const bin = n.role === 'asset' && process.env.C2_EDGE_BIN ? process.env.C2_EDGE_BIN : NODE_BIN
+    const child = spawn(bin, args.map(String), { stdio: ['ignore', out, out] })
     children.push(child)
     byId.set(n.id, child)
   }

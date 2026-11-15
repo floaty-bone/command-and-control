@@ -72,7 +72,7 @@ fn time_of(v: &Value, key: &str) -> Option<i64> {
 }
 
 fn iso_ms(s: &str) -> Option<i64> {
-    crate::cot::parse_iso(s.trim())
+    crate::sources::parse_iso(s.trim())
 }
 
 /// The ring its coordinates make, listed open, and its middle; None for fewer than three points.

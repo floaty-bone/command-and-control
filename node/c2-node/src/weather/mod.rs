@@ -8,14 +8,22 @@
 //! A new run replaces the one held only once its first 12 hours are in, so a node never holds half a run's near
 //! hours. Hours that fail are fetched again on the next pass, and a tile the picture newly needs (an asset that
 //! moved, a new zone) is fetched for the run already held.
+#![cfg_attr(not(feature = "fetch"), allow(unused_imports, dead_code))]
 
+#[cfg(feature = "fetch")]
 pub mod dafs;
+#[cfg(feature = "fetch")]
 pub mod file;
+#[cfg(feature = "fetch")]
 pub mod glo30;
+#[cfg(feature = "fetch")]
 pub mod grib;
+#[cfg(feature = "fetch")]
 pub mod models;
 pub mod overview;
+#[cfg(feature = "fetch")]
 pub mod radar;
+#[cfg(feature = "fetch")]
 pub mod store;
 pub mod maptiles;
 pub mod terrain;
@@ -30,42 +38,60 @@ use c2_wx::Tile;
 use crate::node::Node;
 use crate::pb::{Source, SourceRole, SourceShape, SourceState, Template, WeatherRun, WeatherTile};
 use crate::sources::{entity_of, ms, publish, timestamp};
+#[cfg(feature = "fetch")]
 use file::WeatherFile;
+#[cfg(feature = "fetch")]
 use grib::Grid;
+#[cfg(feature = "fetch")]
 use models::Layer;
 
 /// The content type of a weather tile.
 pub const TILE: &str = "application/x-c2-wxtile";
 /// The same format for a radar picture, kept under its own budget in the object store (it comes every few minutes).
 pub const RADAR: &str = "application/x-c2-radar";
+#[cfg(feature = "fetch")]
 /// The fine grid and its tiles.
 pub const FINE: f64 = 0.25;
 pub const SIZE: f64 = 5.0;
+#[cfg(feature = "fetch")]
 /// The coarse world grid and its tiles.
 pub const COARSE: f64 = 1.0;
+#[cfg(feature = "fetch")]
 pub const COARSE_SIZE: f64 = 90.0;
+#[cfg(feature = "fetch")]
 /// Forecast hours in one tile of the world grid (under the object store's cap with every field: one hour on the ten
 /// levels is about 450 KB, two went over the 768 KiB); the fine grid's is the file's `block`.
 const COARSE_BLOCK: usize = 1;
+#[cfg(feature = "fetch")]
 /// A new run replaces the held one once these hours are in.
 const NEAR_HOURS: u16 = 12;
+#[cfg(feature = "fetch")]
 /// How long before a run that wasn't out is asked for again.
 const RETRY_RUN: Duration = Duration::from_secs(600);
+#[cfg(feature = "fetch")]
 /// How long after starting the picture is looked at first.
 const PICTURE_SETTLE: Duration = Duration::from_secs(8);
+#[cfg(feature = "fetch")]
 /// How often the picture's needs and new runs are looked at.
 const CHECK_EVERY: Duration = Duration::from_secs(600);
+#[cfg(feature = "fetch")]
 /// How often operators' views are looked at for tiles they need that aren't held, between the runs' checks; and
 /// how long before tiles a view asked for that didn't come are asked for again.
 const VIEW_POLL: Duration = Duration::from_secs(15);
+#[cfg(feature = "fetch")]
 const VIEW_RETRY: Duration = Duration::from_secs(300);
+#[cfg(feature = "fetch")]
 /// The most tiles fetched for operators' views, on top of the picture's own.
 const MAX_VIEW_TILES: usize = 16;
+#[cfg(feature = "fetch")]
 /// The least reach a disk is drawn with (an asset that says none, a ground robot), and the margin round any.
 const LEAST_REACH_M: f64 = 50_000.0;
+#[cfg(feature = "fetch")]
 const MARGIN_M: f64 = 50_000.0;
+#[cfg(feature = "fetch")]
 /// Round a zone that says no size.
 const ZONE_M: f64 = 20_000.0;
+#[cfg(feature = "fetch")]
 /// What the world grid carries: wind, height, temperature, cloud, icing and turbulence on the fine grid's levels, up
 /// to the jet stream's (200 hPa, about 11.8 km, where the altitude scale ends), and the surface fields, so every
 /// layer the map draws (WEATHER_PLAN.md step 2) reads the same zoomed out as over a reach. The derived fields are
@@ -73,13 +99,16 @@ const ZONE_M: f64 = 20_000.0;
 /// turbulence is the shear between neighbouring levels. On four, its layers were 2–4 km deep instead of 1–1.5 km,
 /// the shear in them a third, and the world's turbulence met the fine grid's in a line where one ended.
 const COARSE_LEVELS: &[u16] = &[1000, 925, 850, 700, 600, 500, 400, 300, 250, 200];
+#[cfg(feature = "fetch")]
 const COARSE_FIELDS: &[&str] = &[
     "u", "v", "gh", "t", "cc", "ice", "edr", "u10", "v10", "gust", "t2", "vis", "ceil", "lcc", "mcc", "hcc", "tcc", "prate", "cape",
     "ts", "frz", "dbz", "ctop",
 ];
+#[cfg(feature = "fetch")]
 /// What the derived fields are worked out from, fetched with the world grid but not kept in it.
 const COARSE_INPUTS: &[&str] = &["rh", "w"];
 
+#[cfg(feature = "fetch")]
 /// Whether a source file is a grid source's, by its `shape`.
 pub fn is_grid(text: &str) -> bool {
     toml::from_str::<toml::Table>(text)
@@ -88,9 +117,11 @@ pub fn is_grid(text: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(feature = "fetch")]
 /// A tile's place on the lattice: its south-west corner in whole degrees.
 type Origin = (i32, i32);
 
+#[cfg(feature = "fetch")]
 /// The run held, and what is still to fetch for it.
 #[derive(Debug, Clone, Default)]
 struct Held {
@@ -106,6 +137,7 @@ struct Held {
     fetched_ms: i64,
 }
 
+#[cfg(feature = "fetch")]
 impl Held {
     fn origins(&self) -> BTreeSet<Origin> {
         self.tiles
@@ -125,6 +157,7 @@ impl Held {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Fetches one grid source on its schedule, for as long as the gateway runs.
 pub async fn keep(node: Arc<Node>, f: WeatherFile) {
     if radar::is_radar(&f.format) {
@@ -158,6 +191,16 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
             // Yielded to another fetcher (a split healed): carry on from what it holds once it stops.
             crate::sources::lease::turn(&node, &f.id).await;
             held = restore(&node, &f).await;
+            // Published as its own, which takes the lease: renewing republishes only an entity naming this node.
+            publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
+        }
+        // A newer run another fetcher published while this one was cut off (a laptop standing in, MESH_DATA_PLAN.md
+        // step 6): carried on from, never an older one published over it, which every asset would load again; and
+        // published as this node's, taking the lease back.
+        if newer_elsewhere(&node, &f.id, held.run_ms).await {
+            tracing::info!(source = f.id, "a newer run came from another fetcher; carrying on from it");
+            held = restore(&node, &f).await;
+            publish(&node, entity_of(&f.id, source_of(&f, &held))).await;
         }
         let wanted = wanted(&node, &f).await;
         let now = Node::now_ms();
@@ -212,6 +255,7 @@ pub async fn keep(node: Arc<Node>, f: WeatherFile) {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Waits for the next check of the runs, meanwhile fetching for the held run the tiles operators look at that
 /// aren't held yet (WEATHER_PLAN.md step 2). Only where the server cuts a box: ECMWF's fine grid comes from global
 /// fields, a whole run's worth of downloads, so a view beyond its tiles is drawn from its world grid.
@@ -253,6 +297,7 @@ async fn wait_for_views(node: &Node, f: &WeatherFile, held: &mut Held) {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// `CHECK_EVERY`, or sooner for a check that can't wait ten minutes (`C2_WEATHER_CHECK_S`).
 fn check_every() -> Duration {
     std::env::var("C2_WEATHER_CHECK_S")
@@ -261,10 +306,12 @@ fn check_every() -> Duration {
         .map_or(CHECK_EVERY, Duration::from_secs)
 }
 
+#[cfg(feature = "fetch")]
 fn is_ecmwf(f: &WeatherFile) -> bool {
     f.format == "ecmwf-open"
 }
 
+#[cfg(feature = "fetch")]
 /// The hours the world grid is made for: the file's own, or, for ECMWF (whose world fields are fetched anyway),
 /// every fine hour.
 fn coarse_hours(f: &WeatherFile) -> Vec<u16> {
@@ -275,6 +322,7 @@ fn coarse_hours(f: &WeatherFile) -> Vec<u16> {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// The latest two runs whose files should be complete by now, newest first.
 fn latest_runs(f: &WeatherFile, now_ms: i64) -> Vec<i64> {
     let after = f.available_after().map_or(0, |d| d.as_millis() as i64);
@@ -290,6 +338,7 @@ fn latest_runs(f: &WeatherFile, now_ms: i64) -> Vec<i64> {
     runs
 }
 
+#[cfg(feature = "fetch")]
 /// Fetches a new run, and replaces the held one once its near hours are in.
 async fn new_run(node: &Node, f: &WeatherFile, run_ms: i64, wanted: &BTreeSet<Origin>, held: &mut Held) -> Result<(), String> {
     let hours = f.steps()?;
@@ -329,6 +378,7 @@ async fn new_run(node: &Node, f: &WeatherFile, run_ms: i64, wanted: &BTreeSet<Or
     Ok(())
 }
 
+#[cfg(feature = "fetch")]
 /// Fetches `hours` for the tiles at `origins` (and `coarse` hours of the world grid), block by block, adding each
 /// block's tiles to `held` and publishing as it goes. An hour that fails is left pending; the first hour of a
 /// run failing fails it all (the run isn't out yet).
@@ -399,6 +449,7 @@ async fn fill(
     Ok(())
 }
 
+#[cfg(feature = "fetch")]
 /// One forecast hour: the fine grid over each box, and the world's 1° grid when asked for.
 async fn fetch_hour(
     f: &WeatherFile,
@@ -460,10 +511,12 @@ async fn fetch_hour(
     Ok((fine_layers, world_layers))
 }
 
+#[cfg(feature = "fetch")]
 fn coarse_world() -> Grid {
     Grid::spanning(-90.0, -180.0, 90.0, 179.0, COARSE)
 }
 
+#[cfg(feature = "fetch")]
 /// Puts each layer of each hour onto a box tile of the file's levels.
 fn assemble(f: &WeatherFile, run_ms: i64, grid: &Grid, block: &[(u16, Vec<Layer>)], fields: Option<&[&str]>) -> Tile {
     let hours: Vec<u16> = block.iter().map(|b| b.0).collect();
@@ -499,6 +552,7 @@ fn assemble(f: &WeatherFile, run_ms: i64, grid: &Grid, block: &[(u16, Vec<Layer>
     t
 }
 
+#[cfg(feature = "fetch")]
 /// The part of a box tile over one lattice square of `size` degrees.
 fn cut(boxed: &Tile, grid: &Grid, lat0: f64, lon0: f64, size: f64) -> Tile {
     let n = (size / grid.step).round() as usize + 1;
@@ -529,6 +583,7 @@ fn cut(boxed: &Tile, grid: &Grid, lat0: f64, lon0: f64, size: f64) -> Tile {
     t
 }
 
+#[cfg(feature = "fetch")]
 /// Keeps a block's fine tiles as objects and lists them on the run held.
 async fn store_fine(node: &Node, f: &WeatherFile, run_ms: i64, origins: &BTreeSet<Origin>, boxes: &[Grid], block: Vec<(u16, Vec<Layer>)>, held: &mut Held) {
     let (first, last) = (block[0].0, block[block.len() - 1].0);
@@ -546,6 +601,7 @@ async fn store_fine(node: &Node, f: &WeatherFile, run_ms: i64, origins: &BTreeSe
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Keeps a block of the world's 1° grid as its 90° tiles.
 async fn store_coarse(node: &Node, f: &WeatherFile, run_ms: i64, block: Vec<(u16, Vec<Layer>)>, held: &mut Held) {
     let (first, last) = (block[0].0, block[block.len() - 1].0);
@@ -565,6 +621,7 @@ async fn store_coarse(node: &Node, f: &WeatherFile, run_ms: i64, block: Vec<(u16
     }
 }
 
+#[cfg(feature = "fetch")]
 /// A world grid made again in other blocks (as on other levels): an old block of a square goes once other tiles
 /// hold both its ends, not before, so the hours it held are never missing while the rest come in.
 fn drop_superseded(tiles: &mut Vec<WeatherTile>, lat0: f64, lon0: f64) {
@@ -577,6 +634,7 @@ fn drop_superseded(tiles: &mut Vec<WeatherTile>, lat0: f64, lon0: f64) {
     });
 }
 
+#[cfg(feature = "fetch")]
 /// A tile with only some of its levels.
 fn only_levels(t: &Tile, keep: &[usize]) -> Tile {
     let mut out = Tile::new(&t.model, t.run_ms, (t.lat0, t.lon0), (t.dlat, t.dlon), (t.nlat, t.nlon), t.steps.clone(), keep.iter().map(|&l| t.levels[l]).collect());
@@ -597,6 +655,7 @@ fn only_levels(t: &Tile, keep: &[usize]) -> Tile {
     out
 }
 
+#[cfg(feature = "fetch")]
 async fn keep_tile(node: &Node, f: &WeatherFile, tile: Tile, (lat0, lon0, size): (f64, f64, f64), (first, last): (u16, u16), overview: bool, held: &mut Held) {
     for fl in &tile.fields {
         if fl.values.iter().any(|v| v.is_finite()) {
@@ -630,6 +689,7 @@ async fn keep_tile(node: &Node, f: &WeatherFile, tile: Tile, (lat0, lon0, size):
     }
 }
 
+#[cfg(feature = "fetch")]
 /// The lattice squares the picture needs: a disk round every asset as far as it can reach (at least
 /// `LEAST_REACH_M`) plus a margin of a quarter or `MARGIN_M`, whichever is more, the same round its home, round
 /// every zone, and the gateway's own scope. Nearest the picture first, at most `max_tiles`.
@@ -685,6 +745,7 @@ async fn wanted(node: &Node, f: &WeatherFile) -> BTreeSet<Origin> {
     out
 }
 
+#[cfg(feature = "fetch")]
 /// The squares the boxes cover, nearest each box's centre first, at most `max` in all.
 fn tiles_in(boxes: &[crate::pb::WeatherBox], max: usize, keep: &dyn Fn(&Origin) -> bool) -> BTreeSet<Origin> {
     let mut found: BTreeMap<Origin, f64> = BTreeMap::new();
@@ -713,6 +774,7 @@ fn tiles_in(boxes: &[crate::pb::WeatherBox], max: usize, keep: &dyn Fn(&Origin) 
     list.into_iter().map(|(o, _)| o).collect()
 }
 
+#[cfg(feature = "fetch")]
 /// The squares any disk touches, nearest a disk's centre first, at most `max`.
 fn tiles_for(discs: &[(f64, f64, f64)], max: usize, keep: &dyn Fn(&Origin) -> bool) -> BTreeSet<Origin> {
     let mut found: BTreeMap<Origin, f64> = BTreeMap::new();
@@ -749,6 +811,7 @@ fn tiles_for(discs: &[(f64, f64, f64)], max: usize, keep: &dyn Fn(&Origin) -> bo
     list.into_iter().map(|(o, _)| o).collect()
 }
 
+#[cfg(feature = "fetch")]
 /// The squares as boxes to fetch: each group of touching squares as the box round it.
 fn clusters(origins: &BTreeSet<Origin>, spacing: f64) -> Vec<Grid> {
     let step = SIZE as i32;
@@ -776,12 +839,23 @@ fn clusters(origins: &BTreeSet<Origin>, spacing: f64) -> Vec<Grid> {
     out
 }
 
+#[cfg(feature = "fetch")]
 /// The geodesic distance on WGS-84, metres.
 fn geodesic_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     crate::capable::distance_m(lat1, lon1, lat2, lon2)
 }
 
+#[cfg(feature = "fetch")]
 /// What the gateway published last time, so a restart carries on with the run it had.
+/// Whether the source's entity holds a newer run than `run_ms`, from another fetcher.
+async fn newer_elsewhere(node: &Node, id: &str, run_ms: i64) -> bool {
+    let st = node.state.lock().await;
+    st.store.get(&crate::sources::source_entity_id(id)).and_then(|e| e.source).is_some_and(|s| {
+        s.fetcher != node.node_id && s.weather.as_ref().and_then(|w| w.run_time.as_ref()).is_some_and(|t| crate::sources::ms(t) > run_ms)
+    })
+}
+
+#[cfg(feature = "fetch")]
 async fn restore(node: &Node, f: &WeatherFile) -> Held {
     let held = node.state.lock().await.store.get(&crate::sources::source_entity_id(&f.id));
     let Some(run) = held.and_then(|e| e.source).and_then(|s| s.weather) else {
@@ -812,6 +886,7 @@ async fn restore(node: &Node, f: &WeatherFile) -> Held {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// The hours of a run its tiles don't hold yet: those of the fine grid some held square lacks, and those of the
 /// world grid. A tile names only its first and last hour; it holds every hour of the run's steps between them.
 fn missing_hours(tiles: &[WeatherTile], hours: &[u16], coarse: &[u16]) -> (BTreeSet<u16>, BTreeSet<u16>) {
@@ -830,6 +905,7 @@ fn missing_hours(tiles: &[WeatherTile], hours: &[u16], coarse: &[u16]) -> (BTree
     (fine, coarse)
 }
 
+#[cfg(feature = "fetch")]
 fn source_of(f: &WeatherFile, held: &Held) -> Source {
     let mut steps: Vec<u32> = held.tiles.iter().filter(|t| !t.overview).flat_map(|t| t.first_hour..=t.last_hour).collect();
     steps.sort_unstable();
@@ -870,7 +946,7 @@ fn source_of(f: &WeatherFile, held: &Held) -> Source {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fetch"))]
 mod tests {
     use super::*;
 

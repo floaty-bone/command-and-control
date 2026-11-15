@@ -282,11 +282,7 @@ pub fn parse(xml: &[u8]) -> Option<Report> {
     (sane(&r.uid, 128) && sane(&r.kind, 64) && point && placed).then_some(r)
 }
 
-/// `2026-10-28T14:05:10.123Z` as milliseconds.
-pub(crate) fn parse_iso(s: &str) -> Option<i64> {
-    let t = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()?;
-    i64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
-}
+pub(crate) use crate::sources::parse_iso;
 
 /// What an event from a client comes to.
 #[derive(Debug, PartialEq)]

@@ -36,9 +36,8 @@ async function main() {
   const sources = mkdtempSync(join(tmpdir(), 'c2-holders-src-'))
   process.env.C2_MESH_LOG_DIR ??= mkdtempSync(join(tmpdir(), 'c2-holders-logs-'))
   const assetLog = () => readFileSync(join(process.env.C2_MESH_LOG_DIR!, 'asset-h.log'), 'utf8').replace(/\x1b\[[0-9;]*m/g, '')
-  // The store holds a region just round the test, not all of Morocco: it makes squares in rounds, signing a revision
-  // after each, and a store still making its region when cut off leaves the group on an older revision (ISSUES.md,
-  // step 6). This one is done in a couple of minutes.
+  // The store downloads a region just round the test, not all of Morocco, so a run doesn't spend minutes and memory on
+  // tiles it never reads (two runs were stopped for low memory, step 4).
   const toml = readFileSync('../node/sources/terrain.toml', 'utf8').replace(/^held = .*$/m, 'held = [{ name = "Haouz", south = 30.75, north = 32.75, west = -9.25, east = -6.75 }]')
   if (!toml.includes('"Haouz"')) throw new Error("terrain.toml has no held line to replace")
   writeFileSync(join(sources, 'terrain.toml'), toml)
@@ -87,13 +86,15 @@ async function main() {
     // 2. ALPHA-1's node on radio; an order 60 km west given anyway: the operator node loads toward it from the store.
     await link('asset-h', { linkClass: LinkClass.RADIO })
     const far = east(alpha.lat, alpha.lon, -60_000)
+    // The store plans each round of squares when it starts it: the round in progress at the order was planned before
+    // it, so the squares toward the order are all made only in the revision after that one.
+    const rev = (e?: string) => Number(/ r(\d+)$/.exec(e ?? '')?.[1] ?? 0)
+    const toward = rev(terrain('store-h')?.edition) + 2
     const id = String(await ops.request({ case: 'createTask', value: { assigneeId: alphaId, spec: { spec: { case: 'moveTo', value: { point: far } } }, confirmNotReady: true } }))
     await until("ALPHA-1's node waiting for a cable", 60_000, () => (terrain('asset-h')?.waitsBytes ?? 0) > 0)
-    // Until the store has made every square toward it and signed its last revision, held whole here: a store cut off
-    // between two revisions leaves the group on the older one (ISSUES.md; step 6's union of editions).
-    const grown = await until('the operator node holding toward the order, the store done', 300_000, () => {
+    const grown = await until('the operator node holding toward the order', 300_000, () => {
       const s = whole('ops-h')
-      return s && s.wanted > o.wanted && !s.nextEdition ? s : undefined
+      return s && s.wanted > o.wanted && rev(s.edition) >= toward && s.held === s.wanted ? s : undefined
     })
     pass(`ALPHA-1's node on radio waits for a cable; the operator node holds toward the order: ${grown.held} squares, ${grown.edition}`)
 
@@ -133,15 +134,10 @@ async function main() {
     // 4. The store cut off from everyone mid-load: no store heard, ALPHA-1's node loads the rest from the operator
     // node, its slow link lifted, and the order turns ready.
     await link('ops-h', {})
-    // Cut only once the operator node holds the store's newest revision whole: the store makes squares in rounds,
-    // signing a revision after each, and one cut off between two leaves the group on the older (ISSUES.md).
-    const settled = await until('the operator node holding the newest revision whole', 600_000, () => {
-      const s = whole('ops-h')
-      const a = terrain('asset-h')
-      return s && !s.nextEdition && a && s.edition === (a.nextEdition || a.edition) ? s : undefined
-    }).catch((e: Error) => {
-      throw new Error(`${e.message}; operator node: ${terrain('ops-h')?.edition} next ${terrain('ops-h')?.nextEdition}; asset: ${terrain('asset-h')?.edition} next ${terrain('asset-h')?.nextEdition}`)
-    })
+    // Cut at once, wherever the store is in its rounds: one version's revisions read as one union (MESH_DATA_PLAN.md
+    // step 6), so the squares the operator node holds count on ALPHA-1's node whatever revision each came in (before,
+    // the cut waited for both to be on the store's newest, or the group stayed on an older one: ISSUES.md).
+    const settled = { edition: terrain('ops-h')?.edition ?? '' }
     const midLoad = (terrain('asset-h')?.held ?? 0) < (terrain('asset-h')?.wanted ?? 0)
     const cutAt = assetLog().length
     await link('store-h', { cut: true })
@@ -172,7 +168,7 @@ async function main() {
     const after = tally(straddling ? tail.replace(`from="${straddling}"`, 'from=""') : tail)
     if (!after.get('ops-h') || after.get('store-h')) throw new Error(`after the cut, pieces by holder: ${JSON.stringify([...after])}, loads: ${loads.join(' | ')}`)
     pass(
-      `the store cut off ${midLoad ? 'mid-load' : 'after the load'} with ${settled.edition} held whole by the operator node, and unheard: ALPHA-1's node loads from the operator node ("${heldText(fromLaptop, 0).title}", ${after.get('ops-h')} pieces${straddling ? `; the square in flight finished from it: ${straddling}` : ''}) and its order turns ready, ${line.held} of ${line.wanted} squares along the route`,
+      `the store cut off ${midLoad ? 'mid-load' : 'after the load'} with the operator node on ${settled.edition}, and unheard: ALPHA-1's node loads from the operator node ("${heldText(fromLaptop, 0).title}", ${after.get('ops-h')} pieces${straddling ? `; the square in flight finished from it: ${straddling}` : ''}) and its order turns ready, ${line.held} of ${line.wanted} squares along the route`,
     )
     if (!process.env.KEEP) await ops.request({ case: 'cancelTask', value: { taskId: id } }).catch(() => {})
   } finally {

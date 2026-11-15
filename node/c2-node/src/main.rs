@@ -7,8 +7,22 @@ use clap::Parser;
 use prost::Message as _;
 
 /// The C2 node core.
+/// The version and which role's build it is (MESH_DATA_PLAN.md step 7): `0.1.0 (edge)`, `0.1.0 (gateway)`.
+fn build() -> &'static str {
+    let role = if cfg!(feature = "gateway") {
+        "gateway"
+    } else if cfg!(feature = "store") {
+        "store"
+    } else if cfg!(feature = "operator") {
+        "operator"
+    } else {
+        "edge"
+    };
+    Box::leak(format!("{} ({role})", env!("CARGO_PKG_VERSION")).into_boxed_str())
+}
+
 #[derive(Parser)]
-#[command(version, about, args_conflicts_with_subcommands = true)]
+#[command(version = build(), about, args_conflicts_with_subcommands = true)]
 struct Args {
     #[command(subcommand)]
     command: Option<Command>,
@@ -94,6 +108,10 @@ struct Args {
     /// Whole copies of critical data the mesh should hold; fewer raises a Caution alert on the source (step 5).
     #[arg(long, default_value_t = 2)]
     copies: u32,
+    /// An operator node given `--sources` stands by for the perishable sources and fetches them while no store is
+    /// heard (MESH_DATA_PLAN.md step 6); this takes it out.
+    #[arg(long)]
+    no_standby: bool,
 
     /// Keep a terrain store here (TERRAIN_PLAN.md): Copernicus GLO-30's tiles as published, held regions in full and
     /// the rest as needed. Only a node with one makes terrain from GLO-30; others take it from the mesh.
@@ -176,6 +194,10 @@ enum Command {
         /// A node to add to the CA's revocation list, `revoked.bin`. Repeatable.
         #[arg(long)]
         revoke: Vec<String>,
+        /// A folder of source files: every operator issued without rights gets the right to publish each perishable
+        /// and event source in it, source by source, to stand by for them (MESH_DATA_PLAN.md step 6).
+        #[arg(long)]
+        standby: Option<std::path::PathBuf>,
     },
 }
 
@@ -302,8 +324,17 @@ async fn main() -> std::io::Result<()> {
         group,
         nodes,
         revoke,
+        standby,
     }) = args.command
     {
+        let rights = standby.map(|d| c2_node::sources::standby_rights(&d)).unwrap_or_default();
+        let nodes: Vec<(String, String)> = nodes
+            .into_iter()
+            .map(|(n, role)| match role.as_str() {
+                "operator" if !rights.is_empty() => (n, format!("operator:{}", rights.join(","))),
+                _ => (n, role),
+            })
+            .collect();
         for file in pki::ensure(&dir, &group, &nodes).map_err(std::io::Error::other)? {
             tracing::info!(file, "wrote");
         }
@@ -327,6 +358,10 @@ async fn main() -> std::io::Result<()> {
 
     let node = Node::open(args.node_id, &args.db).map_err(std::io::Error::other)?;
     tracing::info!(db = %args.db.display(), "database open");
+    // Known before the source fetchers start: they fetch only what it may publish (MESH_DATA_PLAN.md step 6).
+    let _ = node.identity.set(identity.clone());
+    // A store or gateway fetches first; an operator node stands by, fetching only while no store is heard.
+    c2_node::sources::lease::set_rank(if args.store || identity.role() == "gateway" { 0 } else { 1 });
     if let Some(km) = args.scope_km {
         node.state.lock().await.scope = Some(node::Scope {
             km,
@@ -381,11 +416,16 @@ async fn main() -> std::io::Result<()> {
     if bridges && identity.role() != "gateway" {
         tracing::warn!("only a gateway bridges to TAK; ignoring --cot-tcp and --cot-multicast");
     } else if bridges {
+        // A build without the bridges (MESH_DATA_PLAN.md step 7) says so and goes on.
+        #[cfg(not(feature = "bridges"))]
+        tracing::warn!("this build has no bridges; ignoring --cot-tcp and --cot-multicast");
+        #[cfg(feature = "bridges")]
         if let Some(port) = args.cot_tcp {
             let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
             tracing::info!(port, "serving Cursor-on-Target to TAK clients");
             tokio::spawn(c2_node::cot::serve(listener, node.clone()));
         }
+        #[cfg(feature = "bridges")]
         if args.cot_multicast {
             let node = node.clone();
             tokio::spawn(async move {
@@ -400,14 +440,25 @@ async fn main() -> std::io::Result<()> {
             _ if identity.role() != "gateway" => {
                 tracing::warn!("only a gateway bridges to Lattice; ignoring --lattice-url");
             }
+            #[cfg(feature = "bridges")]
             Ok(token) if !token.is_empty() => {
                 let cfg = c2_node::lattice::Config { url, token };
                 tokio::spawn(c2_node::lattice::run(node.clone(), cfg));
+            }
+            #[cfg(not(feature = "bridges"))]
+            Ok(token) if !token.is_empty() => {
+                let _ = (url, token);
+                tracing::warn!("this build has no bridges; ignoring --lattice-url");
             }
             _ => tracing::warn!("--lattice-url needs LATTICE_TOKEN; not bridging to Lattice"),
         }
     }
     // A store node keeps GLO-30 itself (TERRAIN_PLAN.md); it needs EGM2008 to turn GLO-30 into our heights.
+    #[cfg(not(feature = "fetch"))]
+    if args.terrain_store.is_some() {
+        tracing::warn!("this build doesn't fetch (MESH_DATA_PLAN.md step 7); ignoring --terrain-store");
+    }
+    #[cfg(feature = "fetch")]
     if let (Some(dir), Some(grid)) = (&args.terrain_store, &args.egm2008) {
         let grid = grid.clone();
         match tokio::task::spawn_blocking(move || c2_route::geoid2008::load(&grid)).await {
@@ -423,9 +474,16 @@ async fn main() -> std::io::Result<()> {
         }
     }
     // Any node with internet may fetch (WEATHER_PLAN.md step 3); each source by one node at a time, by lease.
-    if let Some(dir) = args.sources {
+    // An asset's node never fetches; `--no-standby` takes an operator node out (MESH_DATA_PLAN.md step 6).
+    let fetches = identity.role() != "asset" && !(args.no_standby && c2_node::sources::lease::rank() > 0);
+    #[cfg(feature = "fetch")]
+    if let Some(dir) = args.sources.filter(|_| fetches) {
         let node = node.clone();
         tokio::spawn(async move { c2_node::sources::run(node, &dir).await });
+    }
+    #[cfg(not(feature = "fetch"))]
+    if args.sources.is_some() && fetches {
+        tracing::warn!("this build doesn't fetch (MESH_DATA_PLAN.md step 7); ignoring --sources");
     }
     // Every node holds on board what its assets decide with, for their whole reach: no cap on what it holds.
     {

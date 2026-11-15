@@ -140,3 +140,43 @@ Notes:
   `C2_SCRATCH` overrides), `bench:route` too; the project's local Claude Code settings put its temp and the npm cache on
   D: as well.
 - One run was stopped by Claude Code for low memory while the demo stack ran beside it (the maker uses ~1 GB).
+
+**Step 6 done 2026-11-15.** Designed in full in the plan first, in two parts committed together. **6a, standby
+fetchers:** a source's lease goes by `(fetch_rank, id)`: a store or gateway 0, an operator laptop 1. A laptop given the
+sources folder runs only those its certificate may publish (`c2-node pki --standby <dir>` gives operators the
+perishable and event sources' rights, one by one, never terrain's), fetches while no store is heard and yields when one
+is back. It extends its lease only once a fetch since taking over has reached the internet, so with none the source
+reads cut off. The source's inspector: `Fetched by  ops-2 · standby, no store heard since 14:20`, or `cut off from
+newer data since 14:20`; an asset's On board line `cut off since 14:20`; the link popover's node line `fetching: GFS` /
+`standby: GFS, ECMWF`. **6b, one version, one union:** a source's record is merged with the one held on receipt (each
+maker's newest revision per version); a version's editions read as one union, each square from the first sheet naming
+it; within a version the union is in force at once with the held edition's sheets folded in, between versions item
+19's rule stands. A square under two objects, or one run's tile from two fetchers under two objects, is a Warning
+(`Different data`): the one held first used, the other refused. Copies count a square held in any sheet naming it. New
+check `npm run sim:cut` (test mesh 7343–7345); `sim:holders` cuts the store at once.
+Notes:
+- **Fixed from ISSUES.md:** a group cut off between two terrain revisions stayed on the older (now one union); a
+  source's wanted counted a square twice (now each object once).
+- **Found by `sim:cut`:** a standby with no internet took the lease and renewed it, so the source never read cut off;
+  a store back from a cut published its older run over the laptop's newer one (every asset would load the older
+  again), then, carrying on from the newer, never published at all and never took its lease back. All three fixed.
+- **Rights narrowed:** the demo and the test meshes gave the `data` right (every source, terrain included) to any node
+  with `--sources`; now only to a gateway or a terrain store. An asset's node never fetches: `sim:offline`'s last check
+  now checks that.
+- **The checks' own mistakes:** `sim:holders`' stage 2 took a revision planned before the order as holding toward it
+  (as `sim:copies` had); a lost backslash in a shell edit, again; `testMesh` rebuilt the node with no `-j` limit while
+  other checks ran, and Claude Code stopped them for low memory (now `-j 2`).
+- **The audit:** see the plan's step 6 Built note.
+
+**Step 7 done 2026-11-15.** Designed in full in the plan first. `c2-node` is built per role by Cargo features: `fetch`
+(the source fetchers, the terrain makers, the GLO-30 store) and `bridges` (TAK, Lattice, history), named by role:
+`edge` (a drone: neither), `operator`, `store` (fetch), `gateway` (both, the default). A flag its build hasn't is said
+once and ignored. `c2-node --version` names the build. The demo's asset nodes run the edge build (`target/edge`);
+`C2_EDGE_BIN` does the same in the test meshes. The edge binary is 31.9 MB against the gateway's 47.6 MB, 323 crates
+against 378; its memory in a run is no lower (data and runtime dominate). Splitting `c2-core` out as a crate went to
+Later: it means first cutting `Node` in two, for no difference in what a build holds.
+Notes:
+- **Found by the checks on the edge build:** a store back from a cut renewed its older run over the laptop's newer one
+  before hearing it, and records are last-writer-wins. A record with an older run than the one held keeps the newer.
+- Every mesh-data check passes with the asset nodes on the edge build: `sim:cut`, `sim:copies`, `sim:holders`,
+  `sim:offline`, `sim:ready`, `sim:weather`.

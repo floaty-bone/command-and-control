@@ -81,3 +81,14 @@ writes the signed terrain a node holds over an area (it may be running); `cargo 
 stopped). `--no-internet` on any node refuses every outside fetch. `npm run sim:offline` (in `frontend/`) checks both on
 a mesh of its own. `npm run check:terrain` also checks its terrain came signed. `C2_SCRUB_S` and `C2_SCRUB_MBPS` set how
 often and how fast held data is checked again; `C2_EDITION_EFFECTIVE_IN_S` delays a new terrain edition, for tests.
+
+**Data held in the mesh** ([MESH_DATA_PLAN.md](items/18-mesh-data/MESH_DATA_PLAN.md)). The demo's operator laptops
+stand by for the perishable sources (weather, radar, lightning, hazards): given `--sources`, each fetches those its
+certificate may publish while gw-1 isn't heard (`c2-node pki --standby ../node/sources` gives operators those rights;
+`--no-standby` takes one out). `--store` has any node hold every square of each critical edition; `--copies N` (2) is
+how many whole copies are enough. The demo's asset nodes run a drone's build, with no fetchers and no bridges:
+`cargo build -j 2 -p c2-node --no-default-features --features edge --target-dir target/edge` (ensure-node builds it;
+`c2-node --version` says `(edge)`); the other role builds are `--features operator`, `store`, and `gateway`, the
+default. Checks, in `frontend/`, each on a mesh of its own: `sim:ready`, `sim:holders`, `sim:copies`, `sim:cut`;
+`C2_EDGE_BIN=../node/target/edge/debug/c2-node.exe` runs their asset nodes on the edge build. They keep their meshes
+in `target/tmp`, never the system's temp folder.

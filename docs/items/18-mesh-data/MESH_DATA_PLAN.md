@@ -520,6 +520,54 @@ perishable data (it ages out; step 6's standbys fetch it again).
 
 ## Step 6: No centre: a cut group keeps going
 
+*Designed in full 2026-11-15 before building, in two parts: **6a** standby fetchers and freshness, **6b** the union
+of editions and the alarm (committed together: 6b's edits were in 6a's files before 6a's checks ran). Where this
+design and the outline below differ, this holds.*
+
+**6a: standby fetchers.**
+- **Rank.** `Source.fetch_rank`: 0 on a store or gateway (a node started with `--store`, or a gateway), 1 on an
+  operator node. `lease.rs` yields to a live lease at a lower `(fetch_rank, id)`. Every fetcher already waits its
+  turn before it publishes (`lease::turn`), so a standby never overwrites the store's source entity.
+- **Who stands by.** An operator node given `--sources` runs only the sources its certificate may publish (the
+  perishable and event ones), and skips the rest without a word: a terrain file on a laptop is not an error.
+  `--no-standby` turns its fetchers off. The demo gives `ops-1` and `ops-2` the sources folder.
+- **Rights.** `c2-node pki --standby <sources dir>` gives every operator certificate issued without rights its
+  `data/<id>` for each perishable and event source in that folder, read from their files (`tier`). The demo's and
+  the checks' certificates are made that way.
+- **What the operator sees.** The source's inspector: `Fetched by  ops-2 · standby, no store heard since 14:20`
+  (`Source.standby_since`: the end of the lease it took over; new, because the lease it replaced is gone once it
+  publishes). With no live lease at all: `Fetched by  ops-2 · cut off from newer data since 14:20`, dim, and the
+  asset's On board line for that source says `cut off since 14:20`. Information, not a problem: item 19's age
+  limits say when it is old.
+- **The node's line** (step 4's, in the link popover) adds `standby: GFS, ECMWF, …` on a node fetching nothing it
+  stands by for; `fetching: GFS` once it holds a lease (`NodeSelf.standby`, `NodeSelf.fetching`: source names).
+
+**6b: one version, one union.**
+- **Kept on receipt.** A source entity from a peer is merged with the one held before it is kept: its editions plus
+  the held ones, the newest revision per `(version, maker)` (a maker's revisions only add squares). So the second
+  store's entity no longer drops the first's editions, and a node keeps a revision after its maker lists only a newer.
+- **The union.** `editions::union`: the editions of one version, every maker's, read as one: their sheets together
+  (deduplicated by id); a square is taken from the first sheet naming it. The union is named by its newest:
+  `GLO-30 · EGM96 v1 r3`.
+- **In force.** Within a version, the union is in force once a sheet of it is in, with the in-force edition's sheets
+  in it too, so nothing held is let go while new sheets arrive (step 3's reason) and squares made after a cut count
+  as soon as they are held (the ISSUES.md case). Between versions, item 19's rule stands: the older stays until the
+  newer is whole.
+- **The alarm.** The same square under two object ids in one version, or a perishable run's same tile with two ids
+  from two fetchers: a **Warning** alert on the source, `Different data · Terrain heights GLO-30 v1: ops-2 and store-c
+  made different squares (31.5, -8.0)`; the square or run held first stays in use, the other is refused.
+- **Copies (step 5)** count a square held in any sheet of the union that names it.
+- **The audit**, in the log: every place a node asks a named node or role for data.
+
+**Checks.** Unit tests: rank then id; operator rights from tiers; merge keeps one revision per maker; the union and
+its square from the first sheet; two ids for a square raised and the second refused; copies over a union.
+`npm run sim:cut` (test mesh 7343–7345: `store-k` a gateway with GFS from a stub server, `ops-k` with `--sources`,
+`asset-k`; `C2_LEASE_S` 6): ops stands by; the store cut off, ops takes the lease (`standby, no store heard since`)
+and the asset's node holds the new run; the store back, it takes the lease again and ops stands by; ops's internet
+cut too (`--no-internet` at will via the harness) and the store stopped: `cut off from newer data since`, an order
+still taken. 6b: `sim:holders`' cut case passes without the small-box workaround; a planted square with another id
+raises the alarm. Browser: the fetcher line, the cut-off line, the node line.
+
 A group cut off from every store, with the internet still up on one of its laptops, must not let its weather age;
 two halves of a split mesh must merge on heal without a central counter deciding between them (DATA_STRATEGY.md
 §4.10).
@@ -581,6 +629,30 @@ two halves of a split mesh must merge on heal without a central counter deciding
 **Out of scope.** Revoking a captured node from inside a cut group (the root is offline by design; *Trusting what
 nodes say*, Later); sandboxed intake (*Intake*, Later).
 
+
+**Built 2026-11-15.** As designed, and:
+- **A standby with no internet** extends no lease: it keeps the lease end it found, so the source reads cut off
+  since the store was last heard, and orders are still taken. Found writing `sim:cut`: as first built it took the
+  lease and renewed it with nothing fetched, and the source never read cut off.
+- **A store back from a cut published its older run over the laptop's newer one**, and every asset would have loaded
+  the older again. A weather fetcher finding a newer run from another fetcher now carries on from it.
+- **Test meshes and the demo:** a node given `--sources` no longer gets the `data` right (every source, terrain
+  included): only a gateway or a terrain store does; operators get `--standby`'s rights. An asset's node never
+  fetches: `sim:offline`'s last check, which had one refuse a METAR fetch with no internet, now checks it fetches
+  nothing.
+- **Checked.** Unit tests: rank before id; the standby rights from tiers; a maker's newest revision kept per version;
+  the union and its sheets each once with their maker; the fold; two objects for one square refused and raised, then
+  cleared; a run's tile under two objects; copies over a union; 300 node tests pass. `sim:cut`, 4 checks: ops stands
+  by and skips terrain; the store cut, ops fetches the new run (rank 1, no store heard since) and ALPHA-1's node holds
+  it; the store back fetches, carrying on from ops's run, ops stands by; no store and no internet, the lease ended and
+  an order taken. `sim:holders` with the cut at once (no wait for the newest revision): ready, 9 of 9, from the
+  operator node. `sim:copies`, `sim:ready`, `sim:weather`, `sim:offline` pass. Browser: `Fetched by ops-k · cut off
+  from newer data since 17:55`; ALPHA-1's On board `GFS 14Z · 8 · 12 KB · cut off since 17:55`; the popover's `ops-k
+  … internet down · standby: GFS stub`.
+- **The audit:** history queries ask a gateway (`mesh.rs` `query_history`), and the TAK and Lattice bridges and the
+  history store run on a gateway only: none is needed by a cut group. Weather's fine grid is fetched by whoever holds
+  the lease; objects and pieces are asked of ranked holders; terrain is made only by a node with its right.
+
 ---
 
 ## Step 7: A build per role
@@ -594,6 +666,44 @@ fetchers, no history), `operator` (with the source fetchers, so any laptop can s
 
 **Checks.** The drone build's binary size and memory measured and written down; the demo's nodes run on their role
 builds; every sim passes.
+
+*Designed in full 2026-11-15 before building. Where this and the outline above differ, this holds.*
+
+- **Features, not yet a crate.** `c2-node` gets Cargo features by what a build does: `fetch` (the source fetchers:
+  `sources::run` and its adapters, the weather, radar and lightning fetchers, the terrain makers and the GLO-30 store,
+  with GRIB, NetCDF, TIFF, PNG, CSV, XML and the HTTP client) and `bridges` (TAK, Lattice, history, with Parquet and
+  Arrow). Role features name them: `edge = []`, `operator = ["fetch"]`, `store = ["fetch"]`, `gateway = ["fetch",
+  "bridges"]`; the default is `gateway`, so every build so far stays as it is. A drone's build is
+  `--no-default-features --features edge`: its own state, the mesh, objects and pieces, holding on board, the planner,
+  the guard and the flight controller's link, reading weather and terrain, never fetching them.
+- **Splitting `c2-core` out as a crate goes to Later.** The mesh, objects, pieces and sync all hang on `Node`, the
+  node's 4,400-line hub; a crate of them means cutting `Node` in two first, a refactor of most of the node for no
+  difference in what a build holds. The features give each role only its code now.
+- **A flag its build hasn't** (`--sources`, `--terrain-store`, `--history`, `--cot-*`, `--lattice-url` on an edge
+  build) is said once in the log and ignored, as a gateway-only flag on an operator is today.
+- **`c2-node --version`** names its build: `c2-node 0.1.0 (edge)`, `(gateway)`.
+- **The demo** runs its asset nodes on the edge build (`target/edge`), the rest on the default; `testMesh` runs an
+  asset node on the edge build when `C2_EDGE_BIN` is set.
+
+**Checks.** Each role build compiles (`cargo build` with each feature set), its unit tests pass; the edge build's
+binary size, its dependencies and an asset node's memory in `sim:cut` measured against the gateway build's, written
+in the log; `sim:cut`, `sim:copies`, `sim:holders` and `sim:offline` pass with their asset nodes on the edge build.
+
+**Built 2026-11-15, as designed.**
+- **Measured** (debug builds, one profile): the edge binary 31.9 MB against the gateway's 47.6 MB; 323 crates against
+  378 (the operator's 365). In `sim:cut` an asset's node on the edge build peaked at 48 MB, the full-build laptop and
+  store at 34 and 33 MB: a node's memory is the data it holds and the runtime, not its code, so the drone's gain is
+  its binary and what it can't run, not its memory.
+- **What it took:** the fetching halves of `sources` and `weather` (and the terrain makers, the GLO-30 store and its
+  map overview, the store's file check) behind `fetch`; TAK, Lattice and history behind `bridges`, history standing
+  in with a module that keeps none (`history_none.rs`); `parse_iso` moved from `cot` to `sources`. PNG stays in every
+  build: a node draws its page's terrain map.
+- **Found by its checks:** a store back from a cut renewed its record with its older run before hearing the laptop's
+  newer one, and records are last-writer-wins: the newer run was lost everywhere. A record with an older run than the
+  one held now keeps the newer run's tiles, whoever holds the lease.
+- **Checked.** The edge, operator and gateway builds compile; unit tests pass on the edge build (199) and the default
+  (294). `sim:cut`, `sim:copies`, `sim:holders`, `sim:offline`, `sim:ready` and `sim:weather` pass with every asset node
+  on the edge build. `c2-node --version` reads `0.1.0 (edge)`, `0.1.0 (gateway)`.
 
 ---
 
@@ -638,6 +748,8 @@ Each its own item, from DATA_STRATEGY.md:
 - **The planner using uncertainty:** GLO-30's error, age margins, escape-manoeuvre look-ahead.
 - **Encryption at rest and the wipe rules.**
 - **Compute offload.**
+- **`c2-core` as its own crate** (step 7's outline): first cutting `Node` in two, the mesh and objects apart from the
+  picture and tasks.
 - **Storage per asset:** sized from each asset's real capacity, generous on some, tighter on others; where it binds,
   critical data first. No cap until then (the user, 2026-11-14).
 

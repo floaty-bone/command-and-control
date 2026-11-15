@@ -197,6 +197,21 @@ export declare type Source = Message<"c2.v1alpha.Source"> & {
    * @generated from field: bool critical = 28;
    */
   critical: boolean;
+
+  /**
+   * The fetcher's rank (MESH_DATA_PLAN.md step 6): 0 a store or gateway, 1 an operator node standing by. A node
+   * yields to a live lease at a lower (fetch_rank, id).
+   *
+   * @generated from field: uint32 fetch_rank = 29;
+   */
+  fetchRank: number;
+
+  /**
+   * Set by a standby fetcher when it took over: when the lease it took over ended, the last a store was heard.
+   *
+   * @generated from field: google.protobuf.Timestamp standby_since = 30;
+   */
+  standbySince?: Timestamp | undefined;
 };
 
 /**
@@ -695,6 +710,18 @@ export declare type NodeCapabilities = Message<"c2.v1alpha.NodeCapabilities"> & 
    * @generated from field: c2.v1alpha.NodeInternet internet = 4;
    */
   internet: NodeInternet;
+
+  /**
+   * Sources it stands by for, and those it fetches now, by name (MESH_DATA_PLAN.md step 6).
+   *
+   * @generated from field: repeated string standby = 5;
+   */
+  standby: string[];
+
+  /**
+   * @generated from field: repeated string fetching = 6;
+   */
+  fetching: string[];
 };
 
 /**

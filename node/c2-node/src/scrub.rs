@@ -106,6 +106,12 @@ fn tier_versioned(tier: i32) -> bool {
     [SourceTier::Static, SourceTier::Cycled, SourceTier::Updated].iter().any(|t| *t as i32 == tier)
 }
 
+#[cfg(not(feature = "fetch"))]
+async fn check_store(_node: &Node, _pace: f64) -> usize {
+    0
+}
+
+#[cfg(feature = "fetch")]
 /// A terrain store's raw files against the MD5 kept when they were first read: one that differs is removed, so the
 /// store downloads it again, and said. Returns how many failed.
 async fn check_store(node: &Node, pace: f64) -> usize {

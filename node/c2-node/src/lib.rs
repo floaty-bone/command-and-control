@@ -9,6 +9,7 @@ pub mod bids;
 pub mod capable;
 pub mod checks;
 pub mod copies;
+#[cfg(feature = "bridges")]
 pub mod cot;
 pub mod crash;
 pub mod data;
@@ -17,6 +18,11 @@ pub mod diverts;
 pub mod editions;
 pub mod fits;
 pub mod heights;
+// History is a gateway's (Parquet); a build without the bridges answers that it keeps none (MESH_DATA_PLAN.md step 7).
+#[cfg(feature = "bridges")]
+pub mod history;
+#[cfg(not(feature = "bridges"))]
+#[path = "history_none.rs"]
 pub mod history;
 pub mod hlc;
 pub mod identity;
@@ -25,6 +31,7 @@ pub mod inputs;
 pub mod jobs;
 pub mod links;
 pub mod machine;
+#[cfg(feature = "bridges")]
 pub mod lattice;
 pub mod masking;
 pub mod mcu;

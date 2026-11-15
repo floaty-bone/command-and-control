@@ -46,12 +46,13 @@ pub fn has(bits: &[u8], i: usize) -> bool {
     bits.get(i / 8).is_some_and(|b| b & (1 << (i % 8)) != 0)
 }
 
-/// Whether a node holding these sheets whole and these in part holds every one of `wanted`, each a sheet id and the
-/// part's place in that sheet's list. Holding nothing wanted is no copy.
-pub fn holds_all(whole: &[String], parts: &[SheetHeld], wanted: &[(String, usize)]) -> bool {
+/// Whether a node holding these sheets whole and these in part holds every one of `wanted`, each a square as the
+/// places naming it: a sheet id and its place in that sheet's list (of a union, several sheets may name one square:
+/// held in any is held; MESH_DATA_PLAN.md step 6). Holding nothing wanted is no copy.
+pub fn holds_all(whole: &[String], parts: &[SheetHeld], wanted: &[Vec<(String, usize)>]) -> bool {
     !wanted.is_empty()
-        && wanted.iter().all(|(sheet, i)| {
-            whole.contains(sheet) || parts.iter().any(|p| p.sheet_id == *sheet && has(&p.parts, *i))
+        && wanted.iter().all(|places| {
+            places.iter().any(|(sheet, i)| whole.contains(sheet) || parts.iter().any(|p| p.sheet_id == *sheet && has(&p.parts, *i)))
         })
 }
 
@@ -79,7 +80,7 @@ mod tests {
 
     #[test]
     fn a_copy_holds_every_square_wanted_by_whole_sheets_or_bitmaps() {
-        let wanted = vec![("s1".to_string(), 0), ("s1".to_string(), 5), ("s2".to_string(), 2)];
+        let wanted = vec![vec![("s1".to_string(), 0)], vec![("s1".to_string(), 5)], vec![("s2".to_string(), 2)]];
         let part = |id: &str, held: &[usize]| SheetHeld { sheet_id: id.into(), parts: bitmap((0..8).map(|i| held.contains(&i))) };
         // s1 whole, s2 in part with square 2: a copy.
         assert!(holds_all(&["s1".into()], &[part("s2", &[2])], &wanted));
@@ -91,6 +92,11 @@ mod tests {
         assert!(!holds_all(&["s1-r2".into()], &[part("s2", &[2])], &wanted));
         // Nothing wanted: no copy.
         assert!(!holds_all(&["s1".into()], &[], &[]));
+        // A square two sheets of a union name (two revisions): held in either is held.
+        let both = vec![vec![("s1-r2".to_string(), 3), ("s1-r3".to_string(), 7)]];
+        assert!(holds_all(&["s1-r2".into()], &[], &both));
+        assert!(holds_all(&[], &[part("s1-r3", &[7])], &both));
+        assert!(!holds_all(&[], &[part("s1-r3", &[3])], &both));
     }
 
     #[test]

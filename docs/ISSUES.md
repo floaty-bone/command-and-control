@@ -134,23 +134,3 @@ to 10 s, idle or not: the asset's node plans its route (0.3 s), then works out i
 its routes home (3 s), and the record seems to go out only after (in `sim:ready` the operator heard each order just
 after the node logged "stored routes planned"; not traced in the code). A cancel crosses in tens of milliseconds, so
 it is not the link. Fixing it: find what holds the record, and send it as soon as the order is taken.
-
-## A group cut off between two terrain revisions stays on the older one
-
-*Found 2026-11-15, item 18 step 4 (`sim:holders`).* The store signed a revision (r3, adding the squares toward a new
-order) moments before it was cut off. The operator node held r2 whole and was in force on it; ALPHA-1's node was on
-r1, aiming at r3. r3 can't become whole without the store, and r2 never reaches the asset: the store lists only its
-newest revision, so the asset doesn't know r2 exists (the operator node keeps it only as its own in force). Readiness
-and the planner read only the edition in force, so the order's squares the asset did load (as r3's parts, the same
-objects as r2's) don't count: its order stayed "Data short", 5 of 9 squares along the route, with no store heard.
-Fixing it: step 6's union of editions, extended from several makers to one maker's revisions. Revisions of one version
-only add squares, and a square is the same object in each, so a reader takes each square from any signed revision of
-the version, and a node announces the editions it holds so peers can fetch them. Until then a cut group gets new
-areas only from a revision some holder has whole.
-
-## A source's "wanted" counts a square twice when two editions name it
-
-*Found 2026-11-15, item 18 step 4.* A node holding one edition and loading the next wants the parts of both, and the
-on-board pass counts each `Want` without merging the same object: ALPHA-1's node read 82 wanted where its reach has 65
-squares (r1's 17, which r4 also names, counted again). The load itself fetches each object once. Its percent and
-wanted bytes read low while two editions overlap. Fixing it: dedupe the wants by object id in `onboard::pass`.

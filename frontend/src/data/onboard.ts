@@ -59,6 +59,9 @@ export interface NodeCapabilities {
   diskFree: number
   power: 'mains' | 'battery' | null
   internet: 'up' | 'down' | 'cut' | null
+  /** Sources it fetches now, and those it stands by for, by name (MESH_DATA_PLAN.md step 6). */
+  fetching: string[]
+  standby: string[]
 }
 
 export interface HeldData {
@@ -116,6 +119,8 @@ export function entityToHeld(e: Entity): HeldData | null {
           diskFree: Number(h.capabilities.diskFreeBytes),
           power: (['mains', 'battery'] as const)[h.capabilities.power - 1] ?? null,
           internet: (['up', 'down', 'cut'] as const)[h.capabilities.internet - 1] ?? null,
+          fetching: [...h.capabilities.fetching],
+          standby: [...h.capabilities.standby],
         }
       : null,
   }
@@ -123,7 +128,7 @@ export function entityToHeld(e: Entity): HeldData | null {
 
 /**
  * A node's detail line in the link popover (MESH_DATA_PLAN.md step 4): "1.2 TB free of 2.0 TB · mains · internet up ·
- * Terrain 84 squares, 2 sheets whole · 7.1 GB held". Only what the node says.
+ * standby: GFS, ECMWF · Terrain 84 squares, 2 sheets whole · 7.1 GB held". Only what the node says.
  */
 export function nodeDetail(h: HeldData): string {
   const parts: string[] = []
@@ -131,6 +136,10 @@ export function nodeDetail(h: HeldData): string {
   if (c && c.diskTotal > 0) parts.push(`${sizeText(c.diskFree)} free of ${sizeText(c.diskTotal)}`)
   if (c?.power) parts.push(c.power)
   if (c?.internet) parts.push(`internet ${c.internet}`)
+  // What it fetches and stands by for (MESH_DATA_PLAN.md step 6), names cut to a few.
+  const few = (names: string[]) => (names.length > 4 ? `${names.slice(0, 4).join(', ')} +${names.length - 4}` : names.join(', '))
+  if (c?.fetching.length) parts.push(`fetching: ${few(c.fetching)}`)
+  if (c?.standby.length) parts.push(`standby: ${few(c.standby)}`)
   for (const s of h.sources.filter((s) => s.edition && s.held > 0)) {
     const sheets = s.wholeSheets.length
     parts.push(`${shortName(s)} ${s.held.toLocaleString()} squares${sheets ? `, ${sheets} sheet${sheets === 1 ? '' : 's'} whole` : ''}`)

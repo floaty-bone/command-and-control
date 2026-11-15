@@ -6,9 +6,21 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# What a build does (MESH_DATA_PLAN.md step 7). `fetch`: the source fetchers, the terrain makers and the GLO-30 store,
+# with what they decode. `bridges`: TAK, Lattice and history. By role: a drone's build is `edge` (no default features),
+# holding and reading what the mesh brings, never fetching it; the default is a gateway's, every build so far.
+[features]
+default = ["gateway"]
+edge = []
+operator = ["fetch"]
+store = ["fetch"]
+gateway = ["fetch", "bridges"]
+fetch = ["dep:csv", "dep:flate2", "dep:grib", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:md-5", "dep:netcdf-reader", "dep:quick-xml", "dep:tiff", "dep:tokio-rustls", "dep:webpki-roots"]
+bridges = ["dep:arrow-array", "dep:arrow-schema", "dep:parquet", "dep:quick-xml", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tokio-rustls", "dep:webpki-roots"]
+
 [dependencies]
-arrow-array = "60.0.0"
-arrow-schema = "60.0.0"
+arrow-array = { version = "60.0.0", optional = true }
+arrow-schema = { version = "60.0.0", optional = true }
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
 bytes = "1.12.1"
@@ -16,37 +28,37 @@ clap = { version = "4.6.7", features = ["derive"] }
 ed25519-dalek = "3.0.0"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
-http-body-util = "0.1.5"
-hyper = { version = "1.12.0", features = ["client", "http1"] }
-hyper-util = { version = "0.1.21", features = ["tokio"] }
-parquet = { version = "60.0.0", default-features = false, features = ["arrow", "snap"] }
+http-body-util = { version = "0.1.5", optional = true }
+hyper = { optional = true, version = "1.12.0", features = ["client", "http1"] }
+hyper-util = { optional = true, version = "0.1.21", features = ["tokio"] }
+parquet = { optional = true, version = "60.0.0", default-features = false, features = ["arrow", "snap"] }
 prost = "0.14.4"
 prost-types = "0.14.4"
-quick-xml = "0.42.0"
+quick-xml = { version = "0.42.0", optional = true }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
-csv = "1"
-flate2 = "1"
-grib = { version = "0.20.3", default-features = false, features = ["ccsds-unpack-with-rust-aec", "jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate"] }
+csv = { version = "1", optional = true }
+flate2 = { version = "1", optional = true }
+grib = { optional = true, version = "0.20.3", default-features = false, features = ["ccsds-unpack-with-rust-aec", "jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate"] }
 c2-wx = { path = "../c2-wx" }
 c2-route = { path = "../c2-route" }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
-md-5 = "0.11.0"
+md-5 = { version = "0.11.0", optional = true }
 sha2 = "0.11.1"
 toml = "0.9"
 time = { version = "0.3.55", features = ["parsing"] }
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "process", "io-util"] }
-tokio-rustls = { version = "0.26.6", default-features = false }
+tokio-rustls = { optional = true, version = "0.26.6", default-features = false }
 tokio-serial = "5.4"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
-webpki-roots = "1.0.11"
+webpki-roots = { version = "1.0.11", optional = true }
 zenoh = { version = "1.10.1", default-features = false, features = ["transport_tcp", "transport_tls", "unstable"] }
-netcdf-reader = "0.12"
+netcdf-reader = { version = "0.12", optional = true }
 png = "0.17"
-tiff = "0.11"
+tiff = { version = "0.11", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_Power"] }

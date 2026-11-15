@@ -144,7 +144,7 @@ fn at(v: &Value, path: &str) -> Option<i64> {
         let ms = if n.abs() < 1e11 { n * 1000.0 } else { n };
         return Some(ms as i64);
     }
-    crate::cot::parse_iso(&text(v, path)?)
+    crate::sources::parse_iso(&text(v, path)?)
 }
 
 /// Keeps what is safe in an entity id; anything else becomes `_`.

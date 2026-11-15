@@ -54,6 +54,12 @@ export interface Source {
   onboardOff: boolean
   /** The node fetching it, while its lease holds. */
   fetcher: string
+  /** Until when its lease holds, seconds on the node's clock (0 unknown); the fetcher's rank, 0 a store or gateway,
+   *  1 an operator node standing by; and on a standby, when the store it replaced was last heard (MESH_DATA_PLAN.md
+   *  step 6). */
+  leaseUntil: number
+  fetchRank: number
+  standbySince: number
   /** Its tier, null from a node that doesn't say; and the tier's limit in seconds, 0 when it has none. */
   tier: SourceTier | null
   staleAfterS: number
@@ -261,4 +267,15 @@ export function groupsOf(sources: Source[]): { group: string; sources: Source[] 
   return [...by.entries()]
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
     .map(([group, list]) => ({ group, sources: list.sort((a, b) => a.name.localeCompare(b.name)) }))
+}
+
+/**
+ * Who fetches a source, as its inspector says it (MESH_DATA_PLAN.md step 6): a standby laptop says so, with when a
+ * store was last heard; no live lease at all means no fetcher is heard, and the data held is all there is, since then.
+ */
+export function fetcherText(s: Source, time: number, clock: (t: number) => string): { meta: string; cutOff: boolean } | null {
+  if (!s.fetcher) return null
+  if (s.leaseUntil > 0 && s.leaseUntil <= time) return { meta: `cut off from newer data since ${clock(s.leaseUntil)}`, cutOff: true }
+  if (s.fetchRank > 0) return { meta: s.standbySince > 0 ? `standby, no store heard since ${clock(s.standbySince)}` : 'standby', cutOff: false }
+  return { meta: '', cutOff: false }
 }

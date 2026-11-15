@@ -16,7 +16,7 @@ import { isInside, type Zone } from '../data/zones'
 import type { ActivityEvent } from '../lib/useActivity'
 import { HEALTH_DOT, HEALTH_LABEL, healthOf } from '../data/health'
 import { activity, catalogFor, countdown, statusLabel, TASK_DEFS, TASK_STATUS_LABEL, targetLabel, whoOf, type Task, type TaskSpec, type TaskType } from '../data/tasks'
-import { shortTime, type When } from '../data/when'
+import { clockTime, shortTime, type When } from '../data/when'
 import ScheduledOrder from './ScheduledOrder'
 import type { Sample } from '../lib/useTelemetry'
 import { openTelemetryWindow } from '../lib/windows'
@@ -83,6 +83,9 @@ interface Props {
   onGiveJob: (spec: Extract<TaskSpec, { type: 'job' }>, untilMs: number) => Promise<unknown>
   /** What its node holds on board for it (WEATHER_PLAN.md step 3), if its node says. */
   held: HeldData | null
+  /** Each source's lease end by its id, seconds on the node's clock: past, no fetcher is heard (MESH_DATA_PLAN.md
+   *  step 6), and its line says since when it is cut off from newer data. */
+  leases?: ReadonlyMap<string, number>
   /** The live order's route check: its data along the route shows in On board (MESH_DATA_PLAN.md step 1). */
   orderCheck?: OrderCheck
   /** What the next order's route is planned for (ROUTE_PLANNING_PLAN step 1.2). */
@@ -335,7 +338,7 @@ export default function DetailPanel(props: Props) {
             props.performance === undefined && <Pending title="Performance" />
           )}
 
-          {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} order={props.orderCheck?.ready ?? []} />}
+          {props.held && <OnBoard held={props.held} time={time} onSelect={onSelect} order={props.orderCheck?.ready ?? []} leases={props.leases} />}
 
           <Identity transponder={asset.transponder} altIds={asset.altIds} emergency={emergencyOf(asset)} />
 
@@ -511,7 +514,7 @@ function Diverts({ reach }: { reach: Reach }) {
  * What its node holds on board to decide with (WEATHER_PLAN.md step 3): folded to one quiet line in its header,
  * opened, one line per source. A run two behind is said in the warning colour, folded or not.
  */
-function OnBoard({ held, time, onSelect, order }: { held: HeldData; time: number; onSelect: (id: string) => void; order: ReadyLine[] }) {
+function OnBoard({ held, time, onSelect, order, leases }: { held: HeldData; time: number; onSelect: (id: string) => void; order: ReadyLine[]; leases?: ReadonlyMap<string, number> }) {
   const line = onboardLine(held, time)
   const ready = order.length ? orderReadyText(order, time) : null
   return (
@@ -528,6 +531,9 @@ function OnBoard({ held, time, onSelect, order }: { held: HeldData; time: number
       )}
       {byTier(held.sources).map(({ s, first }) => {
         const t = heldText(s, time)
+        // No fetcher heard for it (MESH_DATA_PLAN.md step 6): what is held is all there is, since its lease ended.
+        const lease = leases?.get(s.sourceId) ?? 0
+        if (lease > 0 && lease <= time && !s.edition) t.meta = `cut off since ${clockTime(lease, time).slice(0, -3)}`
         // One line per source under its tier (CRITICAL_DATA_PLAN.md step 5): the tier said on its first.
         return (
           <Prop key={s.sourceId} label={first && s.tier ? TIER_LABEL[s.tier] : ''} tone={t.warn ? 'warn' : undefined}>

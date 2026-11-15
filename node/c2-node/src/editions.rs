@@ -79,6 +79,63 @@ pub fn replaces(a: &Edition, b: &Edition) -> bool {
     }
 }
 
+/// A source's editions as kept on receipt (MESH_DATA_PLAN.md step 6): those held and those that came, the newest
+/// revision of each version from each maker (a maker's revisions only add squares), so a second maker's entity no
+/// longer drops the first's editions, and a revision stays once its maker lists only a newer one. Each was checked.
+pub fn merge(held: &[SignedEdition], came: &[SignedEdition]) -> Vec<SignedEdition> {
+    let mut best: BTreeMap<(String, String), (u32, SignedEdition)> = BTreeMap::new();
+    for signed in came.iter().chain(held) {
+        let Some(e) = read(signed) else { continue };
+        let key = (e.version.clone(), e.made_by.clone());
+        if best.get(&key).is_none_or(|(r, _)| e.revision > *r) {
+            best.insert(key, (e.revision, signed.clone()));
+        }
+    }
+    best.into_values().map(|(_, s)| s).collect()
+}
+
+/// A source's editions read as one per version (MESH_DATA_PLAN.md step 6): every maker's of that version together,
+/// named by its newest (the highest revision, then the latest made), its sheets after the newest's in turn, each once,
+/// each saying its maker. A square is the same bytes whoever made it, so a reader takes it from the first sheet naming
+/// it (`parts`).
+pub fn unions(editions: &[SignedEdition]) -> Vec<Edition> {
+    let mut by: BTreeMap<String, Vec<Edition>> = BTreeMap::new();
+    for e in editions.iter().filter_map(read) {
+        by.entry(e.version.clone()).or_default().push(e);
+    }
+    by.into_values().filter_map(union).collect()
+}
+
+fn union(mut of: Vec<Edition>) -> Option<Edition> {
+    let made = |e: &Edition| e.made_time.as_ref().map_or(0, crate::sources::ms);
+    of.sort_by(|a, b| b.revision.cmp(&a.revision).then(made(b).cmp(&made(a))).then(a.made_by.cmp(&b.made_by)));
+    let mut out = of.first()?.clone();
+    out.sheets.clear();
+    for e in &of {
+        add_sheets(&mut out, e);
+    }
+    Some(out)
+}
+
+/// Adds an edition's sheets not yet in `to`, each saying its maker.
+fn add_sheets(to: &mut Edition, e: &Edition) {
+    for sheet in &e.sheets {
+        if !to.sheets.iter().any(|s| s.object_id == sheet.object_id) {
+            let made_by = if sheet.made_by.is_empty() { e.made_by.clone() } else { sheet.made_by.clone() };
+            to.sheets.push(Sheet { made_by, ..sheet.clone() });
+        }
+    }
+}
+
+/// The union with the edition this node had in force folded in, when of one version: its sheets stay named while
+/// a newer revision's arrive, so nothing held is let go meanwhile (MESH_DATA_PLAN.md steps 3, 6).
+pub fn fold(mut union: Edition, kept: Option<&Edition>) -> Edition {
+    if let Some(k) = kept.filter(|k| k.version == union.version) {
+        add_sheets(&mut union, k);
+    }
+    union
+}
+
 /// The edition of each versioned source this node holds now, as a plan records it read them.
 pub async fn used(node: &crate::node::Node) -> Vec<crate::pb::DataUsed> {
     let st = node.state.lock().await;
@@ -102,7 +159,7 @@ pub async fn used(node: &crate::node::Node) -> Vec<crate::pb::DataUsed> {
 
 /// The newest edition a source carries, effective or not: the one no other replaces. They were checked when taken.
 pub fn current(editions: &[SignedEdition]) -> Option<Edition> {
-    let all: Vec<Edition> = editions.iter().filter_map(read).collect();
+    let all: Vec<Edition> = unions(editions);
     all.iter().find(|e| !all.iter().any(|o| replaces(o, e))).cloned()
 }
 
@@ -118,7 +175,11 @@ pub fn expired(e: &Edition, now_ms: i64) -> bool {
 
 /// Newest first, as `replaces` orders them.
 fn newest_first(editions: &[SignedEdition]) -> Vec<Edition> {
-    let mut all: Vec<Edition> = editions.iter().filter_map(read).collect();
+    newest_first_of(unions(editions))
+}
+
+/// Unions newest first, as `replaces` orders them.
+pub fn newest_first_of(mut all: Vec<Edition>) -> Vec<Edition> {
     all.sort_by(|a, b| if replaces(a, b) { std::cmp::Ordering::Less } else if replaces(b, a) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });
     all
 }
@@ -136,7 +197,8 @@ pub fn next(editions: &[SignedEdition], in_force: Option<&Edition>) -> Option<Ed
     let all = newest_first(editions);
     let newest = all.first()?;
     match in_force {
-        Some(f) if f.version == newest.version && f.revision == newest.revision && f.made_by == newest.made_by => None,
+        // One union per version: the version in force has nothing after it (MESH_DATA_PLAN.md step 6).
+        Some(f) if f.version == newest.version => None,
         _ => Some(newest.clone()),
     }
 }
@@ -164,27 +226,89 @@ pub async fn sheet_list(node: &crate::node::Node, id: &str) -> Option<std::sync:
 
 /// Every part an edition's sheets name, its sheets fetched by their hashes; and whether every sheet was had. An edition
 /// with a sheet not yet had can't be judged whole: its parts are only partly known.
+///
+/// Of a union (MESH_DATA_PLAN.md step 6) each square once, from the first sheet naming it; one named under another
+/// object id by a later sheet is refused, and raised as different data from two makers.
 pub async fn parts(node: &crate::node::Node, edition: &Edition) -> (Vec<SheetPart>, bool) {
     let mut out = Vec::new();
+    let mut seen: std::collections::HashMap<(i64, i64, i64), (usize, &str)> = std::collections::HashMap::new();
+    let mut differ = None;
     let mut all = true;
     for sheet in &edition.sheets {
-        match sheet_list(node, &sheet.object_id).await {
-            Some(list) => out.extend(list.parts.iter().filter(|p| !p.object_id.is_empty()).cloned()),
-            None => all = false,
+        let Some(list) = sheet_list(node, &sheet.object_id).await else {
+            all = false;
+            continue;
+        };
+        for p in list.parts.iter().filter(|p| !p.object_id.is_empty()) {
+            match seen.get(&square_key(p)) {
+                None => {
+                    seen.insert(square_key(p), (out.len(), sheet.made_by.as_str()));
+                    out.push(p.clone());
+                }
+                Some(&(i, by)) if out[i].object_id != p.object_id && differ.is_none() => {
+                    differ = Some((by.to_string(), sheet.made_by.clone(), p.lat0, p.lon0));
+                }
+                Some(_) => {}
+            }
         }
     }
+    say_different(node, edition, differ).await;
     (out, all)
+}
+
+/// A square's key: its corner and side, to a ten-thousandth of a degree.
+fn square_key(p: &SheetPart) -> (i64, i64, i64) {
+    ((p.lat0 * 1e4).round() as i64, (p.lon0 * 1e4).round() as i64, (p.size_deg * 1e4).round() as i64)
+}
+
+/// Raises, once per source, that two makers made different data under one version (MESH_DATA_PLAN.md step 6): the
+/// square held first stays in use, the other is refused. Cleared once a reading finds them alike again.
+async fn say_different(node: &crate::node::Node, edition: &Edition, differ: Option<(String, String, f64, f64)>) {
+    // By version: reading another version's union, alike, doesn't clear it.
+    let id = format!("different-{}-{}", edition.source_id, edition.version);
+    match differ {
+        Some((a, b, lat, lon)) => {
+            if !node.said_different.lock().expect("said different").insert(id.clone()) {
+                return;
+            }
+            let name = {
+                let st = node.state.lock().await;
+                st.store.get(&edition.source_id).and_then(|e| e.source).map(|s| s.name).filter(|n| !n.is_empty())
+            }
+            .unwrap_or_else(|| edition.source_id.clone());
+            let who = if a == b || b.is_empty() { a.clone() } else { format!("{a} and {b}") };
+            tracing::warn!(source = edition.source_id, version = edition.version, who, lat, lon, "two makers made different data");
+            node.raise_alert(crate::pb::Alert {
+                alert_id: id,
+                level: crate::pb::AlertLevel::Warning as i32,
+                subject_id: edition.source_id.clone(),
+                subject_name: name.clone(),
+                rule: "Different data".into(),
+                detail: format!("{name} {}: {who} made different squares ({lat}, {lon}); the one held first is used, the other refused", edition.version),
+                raised_time: Some(crate::sources::timestamp(crate::node::Node::now_ms())),
+                ..Default::default()
+            })
+            .await;
+        }
+        None => {
+            if node.said_different.lock().expect("said different").remove(&id) {
+                node.clear_raised_alert(&id).await;
+            }
+        }
+    }
 }
 
 /// The edition in force on this node for a source: as its on-board pass chose it (whole for its reach), or, before
 /// one has, the newest in effect.
 pub fn in_force_here(node: &crate::node::Node, source_id: &str, source: &crate::pb::Source) -> Option<Edition> {
     let chosen = node.in_force.lock().expect("in force").get(source_id).cloned();
-    let all: Vec<Edition> = source.editions.iter().filter_map(read).collect();
     if let Some(c) = chosen {
-        // As listed now, or as this node kept it: one held whole stays in force after its publisher lists only a
-        // newer revision (MESH_DATA_PLAN.md step 3).
-        return Some(all.into_iter().find(|e| e.version == c.version && e.revision == c.revision && e.made_by == c.made_by).unwrap_or(c));
+        // As this node's on-board pass chose it: of its version, the union listed now with what it had folded in
+        // (MESH_DATA_PLAN.md step 6); of an older version, as it kept it (item 19's rule, step 3).
+        return Some(match unions(&source.editions).into_iter().find(|e| e.version == c.version) {
+            Some(u) => fold(u, Some(&c)),
+            None => c,
+        });
     }
     in_force(&source.editions, crate::node::Node::now_ms(), |_| true)
 }
@@ -227,7 +351,7 @@ pub fn sheets(parts: impl IntoIterator<Item = SheetPart>) -> Vec<((f64, f64), Sh
 
 /// A sheet as an edition lists it, once its list is stored under `object_id`.
 pub fn sheet((lat0, lon0): (f64, f64), list: &SheetList, object_id: String) -> Sheet {
-    Sheet { lat0, lon0, object_id, parts: list.parts.len() as u32 }
+    Sheet { lat0, lon0, object_id, parts: list.parts.len() as u32, ..Default::default() }
 }
 
 #[cfg(test)]
@@ -336,6 +460,80 @@ mod tests {
         // A cycled edition past its end: still used, out of date.
         let ended = Edition { effective_until: at(30_000), ..new };
         assert!(!expired(&ended, 29_999) && expired(&ended, 30_000));
+    }
+
+    fn with_sheets(e: Edition, ids: &[&str]) -> Edition {
+        Edition { sheets: ids.iter().map(|id| Sheet { object_id: id.to_string(), ..Default::default() }).collect(), ..e }
+    }
+
+    /// MESH_DATA_PLAN.md step 6: a maker's newest revision kept per version, the first maker's kept when a second's
+    /// record comes.
+    #[test]
+    fn a_merge_keeps_each_makers_newest_revision() {
+        let ca = ca();
+        let (a, b) = (node(&ca, "store-a", &[pki::DATA]), node(&ca, "store-b", &[pki::DATA]));
+        let held = vec![sign(&a, "store-a", edition(2)), sign(&a, "store-a", edition(1))];
+        let came = vec![sign(&b, "store-b", edition(5))];
+        let kept: Vec<(String, u32)> = merge(&held, &came).iter().filter_map(read).map(|e| (e.made_by, e.revision)).collect();
+        assert_eq!(kept, vec![("store-a".into(), 2), ("store-b".into(), 5)]);
+        // A maker's newer revision replaces its older; an older one coming late doesn't.
+        let kept: Vec<u32> = merge(&held, &[sign(&a, "store-a", edition(3))]).iter().filter_map(read).map(|e| e.revision).collect();
+        assert_eq!(kept, vec![3]);
+        let kept: Vec<u32> = merge(&held, &[sign(&a, "store-a", edition(1))]).iter().filter_map(read).map(|e| e.revision).collect();
+        assert_eq!(kept, vec![2]);
+    }
+
+    /// One version read as one: named by its newest, its sheets after the newest's, each once and saying its maker; the
+    /// edition held folded in.
+    #[test]
+    fn one_version_reads_as_one_union() {
+        let ca = ca();
+        let (a, b) = (node(&ca, "store-a", &[pki::DATA]), node(&ca, "store-b", &[pki::DATA]));
+        let older = Edition { version: "v0".into(), made_time: at(500), ..with_sheets(edition(9), &["old"]) };
+        let signed = vec![
+            sign(&a, "store-a", Edition { made_time: at(1_000), ..with_sheets(edition(2), &["s1", "s2"]) }),
+            sign(&b, "store-b", Edition { made_time: at(2_000), ..with_sheets(edition(3), &["s2", "s3"]) }),
+            sign(&a, "store-a", older),
+        ];
+        let all = unions(&signed);
+        assert_eq!(all.len(), 2, "one per version");
+        let u = all.iter().find(|e| e.version == "GLO-30 · EGM96 v1").unwrap();
+        assert_eq!((u.revision, u.made_by.as_str()), (3, "store-b"));
+        let named: Vec<(&str, &str)> = u.sheets.iter().map(|s| (s.object_id.as_str(), s.made_by.as_str())).collect();
+        assert_eq!(named, vec![("s2", "store-b"), ("s3", "store-b"), ("s1", "store-a")]);
+        // The newest of all is this version's union; the older version comes after.
+        assert_eq!(current(&signed).unwrap().revision, 3);
+        // The edition held, of this version, keeps its sheets in the union; of another, nothing changes.
+        let held = Edition { made_by: "store-a".into(), ..with_sheets(edition(1), &["s0"]) };
+        assert!(fold(u.clone(), Some(&held)).sheets.iter().any(|s| s.object_id == "s0" && s.made_by == "store-a"));
+        let other = Edition { version: "v9".into(), ..with_sheets(edition(1), &["x"]) };
+        assert_eq!(fold(u.clone(), Some(&other)).sheets.len(), 3);
+        // The version in force has nothing after it.
+        assert!(next(&signed, Some(u)).is_none());
+    }
+
+    /// Two makers' sheets naming one square under two objects (MESH_DATA_PLAN.md step 6): the first sheet's is read,
+    /// the other refused, and it is raised as different data naming both; alike, it clears.
+    #[tokio::test]
+    async fn a_square_under_two_objects_is_refused_and_raised() {
+        let node = crate::node::Node::new("ops-t");
+        let part = |object_id: &str| SheetPart { lat0: 31.5, lon0: -8.0, size_deg: 0.25, object_id: object_id.into() };
+        let other = SheetPart { lat0: 31.75, lon0: -8.0, size_deg: 0.25, object_id: "b-2".into() };
+        for (id, parts) in [("sa", vec![part("a-1")]), ("sb", vec![part("b-1"), other.clone()]), ("sc", vec![part("a-1")])] {
+            node.sheets.lock().unwrap().insert(id.into(), std::sync::Arc::new(SheetList { parts }));
+        }
+        let sheet = |id: &str, by: &str| Sheet { object_id: id.into(), made_by: by.into(), ..Default::default() };
+        let u = Edition { source_id: "src-terrain".into(), version: "v1".into(), sheets: vec![sheet("sa", "store-a"), sheet("sb", "store-b")], ..Default::default() };
+        let (got, all) = parts(&node, &u).await;
+        assert!(all);
+        let ids: Vec<&str> = got.iter().map(|p| p.object_id.as_str()).collect();
+        assert_eq!(ids, vec!["a-1", "b-2"], "the first sheet's square, the other's square it alone names");
+        let raised = node.state.lock().await.alerts.get("different-src-terrain-v1").cloned().expect("raised");
+        assert!(raised.detail.contains("store-a and store-b") && raised.detail.contains("31.5, -8"), "{}", raised.detail);
+        // Alike again: cleared.
+        let alike = Edition { sheets: vec![sheet("sa", "store-a"), sheet("sc", "store-b")], ..u };
+        assert_eq!(parts(&node, &alike).await.0.len(), 1);
+        assert!(node.state.lock().await.alerts.get("different-src-terrain-v1").is_some_and(|a| a.cleared_time.is_some()));
     }
 
     #[test]

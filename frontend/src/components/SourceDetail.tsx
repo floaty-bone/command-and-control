@@ -1,5 +1,6 @@
-import { ageText, isOld, madeAt, runName, sizeText, sourceState, stateText, tierText, type LayerItem, type Source } from '../data/sources'
+import { ageText, fetcherText, isOld, madeAt, runName, sizeText, sourceState, stateText, tierText, type LayerItem, type Source } from '../data/sources'
 import type { HeldData } from '../data/onboard'
+import { clockTime } from '../data/when'
 import { InspectorHead, Prop, RowButton, Section } from './Inspector'
 
 /** The right panel for an outside source: where it comes from, how it is doing, under which licence. */
@@ -95,7 +96,7 @@ export function SourceDetail({
           )}
         </Section>
       )}
-      <OnBoardSection source={s} held={held} selfNode={selfNode} onOnboard={onOnboard} />
+      <OnBoardSection source={s} time={time} held={held} selfNode={selfNode} onOnboard={onOnboard} />
       {s.layers.length > 0 && (
         <Section title="Layers">
           {s.layers.map((l) => (
@@ -116,7 +117,8 @@ export function SourceDetail({
  * Who holds it on board (WEATHER_PLAN.md step 3): the roles its file names, the switch that turns it off for every
  * node, which node fetches it and which hold it.
  */
-function OnBoardSection({ source: s, held, selfNode, onOnboard }: { source: Source; held: ReadonlyMap<string, HeldData>; selfNode: string; onOnboard: (on: boolean) => void }) {
+function OnBoardSection({ source: s, time, held, selfNode, onOnboard }: { source: Source; time: number; held: ReadonlyMap<string, HeldData>; selfNode: string; onOnboard: (on: boolean) => void }) {
+  const fetch = fetcherText(s, time, (t) => clockTime(t, time).slice(0, -3))
   // Whole copies of what this page's node holds for, as it counts them (MESH_DATA_PLAN.md step 5).
   const mine = held.get(selfNode)?.sources.find((x) => x.sourceId === s.id)
   const copies = mine?.critical && mine.copies ? mine.copies : null
@@ -138,7 +140,12 @@ function OnBoardSection({ source: s, held, selfNode, onOnboard }: { source: Sour
           </RowButton>
         )}
       </Prop>
-      {s.fetcher && <Prop label="Fetched by">{s.fetcher}</Prop>}
+      {fetch && (
+        <Prop label="Fetched by" tone={fetch.cutOff ? 'quiet' : undefined}>
+          {s.fetcher}
+          {fetch.meta && <span className="prop-meta">{fetch.meta}</span>}
+        </Prop>
+      )}
       {copies && mine && mine.held > 0 && (
         <Prop label="Copies" tone={copies.length < 2 ? 'warn' : undefined}>
           <span title={`Nodes holding every square ${selfNode} holds for, of the edition in force: assets' nodes aren't counted`}>

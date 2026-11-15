@@ -209,10 +209,13 @@ fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64
         match editions {
             // The editions' sheets first: without them no square is used (CRITICAL_DATA_PLAN.md steps 3, 4).
             Some(ed) => {
-                for sheet in &ed.sheets {
+                // Each object once: the edition in force and the next may name the same sheet or square (ISSUES.md,
+                // fixed with MESH_DATA_PLAN.md step 6), which counted it twice in what is wanted.
+                let mut seen = std::collections::HashSet::new();
+                for sheet in ed.sheets.iter().filter(|s| seen.insert(s.as_str())) {
                     out.push(Want { id: sheet.clone(), source: source_id.into(), order: (0, 0, 0), bytes: 0 });
                 }
-                for p in &ed.parts {
+                for p in ed.parts.iter().filter(|p| seen.insert(p.object_id.as_str())) {
                     let t = WeatherTile { lat0: p.lat0, lon0: p.lon0, size_deg: p.size_deg, ..Default::default() };
                     let Some(near) = rank_of(terrain, &t).or(ed.all.then_some(terrain.len())) else { continue };
                     let bytes = set.tiles.iter().find(|t| t.object_id == p.object_id).map_or(0, |t| u64::from(t.bytes));
@@ -485,7 +488,11 @@ async fn pass(node: &Node) -> HeldData {
         cap_bytes: 0,
         asset_ids,
         received_bytes: node.received.total(),
-        capabilities: Some(crate::machine::read(node.data_dir())),
+        capabilities: Some({
+            let mut c = crate::machine::read(node.data_dir());
+            (c.fetching, c.standby) = crate::sources::lease::fetching_and_standby(node).await;
+            c
+        }),
     }
 }
 
@@ -511,8 +518,9 @@ struct Holding {
     /// Parts held and named over the sheets it has.
     held: u32,
     named: u32,
-    /// Each part's object id: its sheet and its place in that sheet's list, for counting copies.
-    place: HashMap<String, (String, usize)>,
+    /// Each part's object id: the sheets naming it and its place in each one's list, for counting copies (of a union,
+    /// several sheets may name one square; MESH_DATA_PLAN.md step 6).
+    place: HashMap<String, Vec<(String, usize)>>,
 }
 
 /// What this node holds of an edition: each sheet from its cache, or, on the maker, its own object.
@@ -545,7 +553,7 @@ async fn holding(node: &Node, e: &crate::pb::Edition) -> Holding {
         out.held += held as u32;
         out.named += named as u32;
         for (i, p) in list.parts.iter().enumerate().filter(|(_, p)| !p.object_id.is_empty()) {
-            out.place.insert(p.object_id.clone(), (id.clone(), i));
+            out.place.entry(p.object_id.clone()).or_default().push((id.clone(), i));
         }
         if named > 0 && held == named {
             out.whole.push(id);
@@ -578,8 +586,8 @@ async fn count_copies(
     };
     for (id, s) in sources.iter().filter(|(_, s)| s.critical && s.fetcher != node.node_id) {
         let Some((mine, _)) = whole.get(id.as_str()) else { continue };
-        // The squares this node holds for, as places in the edition in force's sheets.
-        let wanted: Vec<(String, usize)> =
+        // The squares this node holds for, each as its places in the edition in force's sheets.
+        let wanted: Vec<Vec<(String, usize)>> =
             kept.iter().filter(|w| w.source == *id).filter_map(|w| mine.place.get(&w.id).cloned()).collect();
         if wanted.is_empty() {
             continue;
@@ -669,33 +677,39 @@ async fn choose(node: &Node, s: &Source, kept: Option<crate::pb::Edition>, terra
     // Each edition's parts within reach, how many are held, and whether its sheets were all had: one whose sheets
     // aren't in yet is never whole, or a new edition would go into force over the one held (MESH_DATA_PLAN.md step 2).
     let mut by: Vec<(crate::pb::Edition, Vec<crate::pb::SheetPart>, usize, bool)> = Vec::new();
-    let same = |a: &crate::pb::Edition, b: &crate::pb::Edition| a.version == b.version && a.revision == b.revision && a.made_by == b.made_by;
-    let listed: Vec<crate::pb::Edition> = s.editions.iter().filter_map(crate::editions::read).collect();
-    let kept = kept.filter(|k| !listed.iter().any(|e| same(e, k)));
-    for e in listed.iter().chain(kept.iter()).cloned() {
+    // One union per version, every maker's (MESH_DATA_PLAN.md step 6); the one held folded into its version's, or kept
+    // as it was when its version is no longer listed.
+    let mut cands: Vec<crate::pb::Edition> =
+        crate::editions::unions(&s.editions).into_iter().map(|u| crate::editions::fold(u, kept.as_ref())).collect();
+    if let Some(k) = kept.as_ref().filter(|k| !cands.iter().any(|e| e.version == k.version)) {
+        cands.push(k.clone());
+    }
+    for e in cands.iter().cloned() {
         let (parts, sheets) = crate::editions::parts(node, &e).await;
         let parts: Vec<_> = parts.into_iter().filter(in_reach).collect();
         let held = parts.iter().filter(|p| pinned.contains_key(&p.object_id)).count();
         by.push((e, parts, held, sheets));
     }
-    let whole = |e: &crate::pb::Edition| {
-        by.iter().any(|(x, parts, held, sheets)| {
-            x.version == e.version && x.revision == e.revision && x.made_by == e.made_by && *sheets && *held == parts.len()
-        })
+    let whole = |e: &crate::pb::Edition| by.iter().any(|(x, parts, held, sheets)| x.version == e.version && *sheets && *held == parts.len());
+    let live = crate::editions::newest_first_of(cands.iter().filter(|e| crate::editions::effective(e, now)).cloned().collect());
+    let in_force = match (live.first(), kept.as_ref()) {
+        // Within a version the newest union is in force at once: it names all the one held named, and squares made
+        // since count as soon as they are held (ISSUES.md: a group cut off between two revisions).
+        (Some(n), Some(k)) if n.version == k.version => Some(n.clone()),
+        // Between versions (item 19): the newest whole here; while none newer is, the one held stays; else the newest.
+        _ => live
+            .iter()
+            .find(|e| whole(e))
+            .or_else(|| kept.as_ref().and_then(|k| cands.iter().find(|c| c.version == k.version)).filter(|c| whole(c)))
+            .or(live.first())
+            .cloned(),
     };
-    let mut in_force = crate::editions::in_force(&s.editions, now, whole);
-    // The newest not whole here yet: the one held stays in force while it is whole, listed or not.
-    if !in_force.as_ref().is_some_and(&whole)
-        && let Some(k) = kept.filter(&whole)
-    {
-        in_force = Some(k);
-    }
-    let next = crate::editions::next(&s.editions, in_force.as_ref());
+    let next = live.first().filter(|n| in_force.as_ref().is_none_or(|f| f.version != n.version)).cloned();
     let mut wants = EditionWants { all, ..Default::default() };
     let mut next_out = None;
     let mut known = true;
     for (e, parts, held, sheets) in &by {
-        let is = |o: &Option<crate::pb::Edition>| o.as_ref().is_some_and(|x| x.version == e.version && x.revision == e.revision && x.made_by == e.made_by);
+        let is = |o: &Option<crate::pb::Edition>| o.as_ref().is_some_and(|x| x.version == e.version);
         if is(&in_force) || is(&next) {
             known &= *sheets;
             wants.sheets.extend(e.sheets.iter().map(|s| s.object_id.clone()));

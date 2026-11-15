@@ -14,6 +14,7 @@
 //! The sea, as the map's ground shader wants it (`frontend/src/map/ground.ts`: flat ground at exactly 0 m is drawn as
 //! sea): a GLO-30 pixel most of whose posts GLO-30 marks as ocean is 0 m; land between −5 m and 1 m is drawn at 1 m,
 //! as the browser did with the coastline before. Mapzen's backdrop has no water mask: at or below 0 m is sea there.
+#![cfg_attr(not(feature = "fetch"), allow(unused_imports, dead_code))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -22,7 +23,9 @@ use std::time::{Duration, Instant};
 
 use crate::node::Node;
 use crate::pb::MapTerrainTile;
+#[cfg(feature = "fetch")]
 use crate::weather::glo30::{self, Part};
+#[cfg(feature = "fetch")]
 use crate::weather::store::{Region, Store};
 
 /// The content type of a map terrain tile: a Terrarium PNG, 256 × 256.
@@ -58,6 +61,7 @@ pub fn bounds(z: u8, x: u32, y: u32) -> (f64, f64, f64, f64) {
     (lat(f64::from(y)), lat(f64::from(y + 1)), f64::from(x) / n * 360.0 - 180.0, f64::from(x + 1) / n * 360.0 - 180.0)
 }
 
+#[cfg(feature = "fetch")]
 /// One 1° tile's share of the zoom-8 pixels it touches: per pixel, the sum of its posts' heights above sea level, how
 /// many posts, and how many GLO-30 marks as ocean. Posts GLO-30 has no height for are left out.
 pub struct Part8 {
@@ -70,6 +74,7 @@ pub struct Part8 {
     ocean: Vec<u32>,
 }
 
+#[cfg(feature = "fetch")]
 impl Part8 {
     /// From a tile's posts: `dem` above EGM2008 and `wbm` (GLO-30's codes), or None for a tile GLO-30 has no file
     /// for (open sea: 0 m above EGM2008, all ocean). `t` is its south-west corner.
@@ -163,6 +168,7 @@ impl Part8 {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Where a 1° tile's share is kept: beside the store's tiles, by the tile's name (known sea has no folder of its own).
 fn part_file(store: &Store, t: (i32, i32)) -> PathBuf {
     store.dir().join("overview8").join(format!("{}.bin", glo30::name(t.0, t.1)))
@@ -179,6 +185,7 @@ pub fn drawn(mean: f32, sea: bool) -> f32 {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// The 256 × 256 heights of map tile z/x/y (rows north to south): GLO-30 where `parts` have posts, the backdrop
 /// elsewhere (flat at sea level without one). Also whether every pixel had data.
 pub fn compose(z: u8, x: u32, y: u32, parts: &[Arc<Part8>], backdrop: Option<&[f32]>) -> (Vec<f32>, bool) {
@@ -243,6 +250,7 @@ pub fn terrarium_png(heights: impl Iterator<Item = f64>) -> Vec<u8> {
     out
 }
 
+#[cfg(feature = "fetch")]
 /// The tiles at zooms 0–8 over a region.
 fn tiles_over(r: &Region) -> Vec<(u8, u32, u32)> {
     let mut out = Vec::new();
@@ -262,6 +270,7 @@ fn tiles_over(r: &Region) -> Vec<(u8, u32, u32)> {
     out
 }
 
+#[cfg(feature = "fetch")]
 /// The held 1° tiles under a map tile.
 fn held_under(held: &[Region], z: u8, x: u32, y: u32) -> Vec<(i32, i32)> {
     let (n, s, w, e) = bounds(z, x, y);
@@ -276,15 +285,18 @@ fn held_under(held: &[Region], z: u8, x: u32, y: u32) -> Vec<(i32, i32)> {
     out
 }
 
+#[cfg(feature = "fetch")]
 /// The map tiles the store has made, by z/x/y, shared with the terrain source that lists them.
 pub type Made = Arc<Mutex<BTreeMap<(u8, u32, u32), MapTerrainTile>>>;
 
+#[cfg(feature = "fetch")]
 /// Why an incomplete tile was made as it was: how many held tiles it had a share from, and when.
 struct Tried {
     parts: usize,
     at: Instant,
 }
 
+#[cfg(feature = "fetch")]
 /// Makes and keeps the map tiles at zoom 0–8 (see the module's comment), for as long as the node runs: the shares of
 /// held tiles as they come, the tiles over the held regions, and any a map asks for. `changed` is rung when the list
 /// changes, for the source to say so.
@@ -381,6 +393,7 @@ pub async fn keep(node: Arc<Node>, store: Arc<Store>, backdrop: Option<String>, 
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Works out a held tile's share and keeps it on disk.
 async fn share(store: &Arc<Store>, t: (i32, i32)) -> Result<Part8, String> {
     let began = Instant::now();
@@ -405,6 +418,7 @@ async fn share(store: &Arc<Store>, t: (i32, i32)) -> Result<Part8, String> {
     Ok(p)
 }
 
+#[cfg(feature = "fetch")]
 /// One map tile's heights: from the held tiles' shares, and Mapzen's backdrop (kept on disk, fetched once) where they
 /// have none.
 async fn make(
@@ -434,6 +448,7 @@ async fn make(
     tokio::task::spawn_blocking(move || compose(z, x, y, &parts_c, Some(&back))).await.map_err(|e| e.to_string())
 }
 
+#[cfg(feature = "fetch")]
 /// Mapzen's tile z/x/y as heights: kept on the store's disk once fetched (fetched only when `fetch`).
 async fn backdrop_tile(store: &Store, template: &str, fetch: bool, z: u8, x: u32, y: u32) -> Result<Vec<f32>, String> {
     let file = store.dir().join("backdrop").join(z.to_string()).join(x.to_string()).join(format!("{y}.png"));
@@ -458,6 +473,7 @@ async fn backdrop_tile(store: &Store, template: &str, fetch: bool, z: u8, x: u32
     crate::weather::terrain::decode_terrarium_raw(&bytes)
 }
 
+#[cfg(feature = "fetch")]
 /// Rings `wanted` whenever a node's map asks for map tiles.
 async fn watch_wanted(node: Arc<Node>, wanted: Arc<tokio::sync::Notify>) {
     let mut rx = node.events.subscribe();
@@ -476,7 +492,7 @@ async fn watch_wanted(node: Arc<Node>, wanted: Arc<tokio::sync::Notify>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fetch"))]
 mod tests {
     use super::*;
 

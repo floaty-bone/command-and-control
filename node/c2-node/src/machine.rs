@@ -14,6 +14,8 @@ pub fn read(dir: &Path) -> NodeCapabilities {
         disk_free_bytes: free,
         power: power() as i32,
         internet: crate::sources::http::internet() as i32,
+        // Filled by the on-board pass, which knows the leases (MESH_DATA_PLAN.md step 6).
+        ..Default::default()
     }
 }
 

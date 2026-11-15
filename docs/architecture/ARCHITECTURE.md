@@ -115,6 +115,10 @@ Same codebase, same schemas, same protocol. A role is a config profile that swit
 | WAN | No | No | **Bridges** to other gateways and the cloud |
 | Bridges | — | — | CoT/TAK, Lattice adapter |
 
+A drone carries only an asset's code (MESH_DATA_PLAN.md step 7): `c2-node` is built per role by Cargo features,
+`edge` (an asset: no fetchers, no bridges, no history; 323 crates, a third smaller than a gateway's), `operator` and
+`store` (with the fetchers), `gateway` (with the bridges, the default). `c2-node --version` names the build.
+
 Mobile operators get the core as a library (UniFFI for Android/iOS) behind the same UI.
 
 ---
@@ -273,6 +277,17 @@ another node, then not slow (each holder's rate measured from the pieces it send
 slow), then by id. Pieces are spread over the holders sharing the best rank, and the rest are asked only for what the
 best haven't answered. Each node also announces what it is (`machine.rs`: disk, power, internet as its own fetches
 found it) and, per versioned source, the sheets it holds whole, on its node entity's `HeldData`.
+
+Critical data is held in two copies (`copies.rs`; MESH_DATA_PLAN.md step 5): each node but an asset's counts the nodes
+heard now that hold every square it holds for, from the sheets each announces whole and a bitmap for each held in
+part; fewer than `--copies` (2) raises a Caution alert on the source. `--store` makes any node, a laptop included, hold
+every square of each critical edition.
+
+There is no centre (MESH_DATA_PLAN.md step 6). A source's lease goes by rank, then id: a store or gateway first, every
+operator laptop standing by for the perishable and event sources it has the rights for, fetching while no store is
+heard. A source's record is merged on arrival with the one held, each maker's newest revision kept, and one version's
+editions are read as one union, each square from the first sheet naming it, so two halves of a split mesh merge on
+heal with no counter between them; the same square or run's tile under two objects is refused and raised.
 
 ### 5.4 Acoustic links
 

@@ -34,8 +34,11 @@ uncertainty beside it.
   With no network:   c2-node data export ─► .c2data file ─► c2-node data import (every byte checked the same way)
 ```
 
-- **One fetcher per source.** Any node given `--sources` may fetch. A 180 s lease makes sure only one does each
-  source at a time (`sources/lease.rs`).
+- **One fetcher per source.** Any node given `--sources` fetches the sources its certificate may publish. A 180 s
+  lease makes sure only one does each at a time, by rank then id (`sources/lease.rs`; MESH_DATA_PLAN.md step 6): a
+  store or gateway first; every operator laptop stands by for the perishable and event sources and fetches while no
+  store is heard, extending its lease only while its own fetches reach the internet. With no live lease the source
+  reads *cut off from newer data since*. An asset's node never fetches, and its build has no fetchers.
 - **Objects are named by their hash.** Every blob (a terrain square, a weather tile, a sheet) is stored and requested
   as `obj/<sha256>`, so a copy from any node checks itself.
 - **Each node holds what its own assets need.** `onboard.rs` pins the data around each asset's reach, so the planner
@@ -77,6 +80,10 @@ SignedEdition                      signed by a node whose certificate carries th
      └─ Sheet (one per 5° block)   an object, named by its hash
          └─ SheetPart              a terrain square, named by its hash ("" = known empty, e.g. all sea)
 ```
+
+One version's editions, every maker's, are read as one union (MESH_DATA_PLAN.md step 6): each node keeps each
+maker's newest revision of each version, merging a record with the one held on arrival, and takes each square from
+the first sheet naming it; a square under two objects is refused and raised as *Different data*.
 
 One signature therefore covers every byte, wherever it came from. A node fetches only the sheets for its own reach, not
 the world's list of squares (about 420,000 for terrain). The types are in
@@ -166,7 +173,10 @@ Paths without a folder are under `node/c2-node/src/`.
 
 | Setting | What it does |
 | ------- | ------------ |
-| `--sources <dir>` | This node fetches the sources in `<dir>` (one fetcher per source by lease). |
+| `--sources <dir>` | This node fetches the sources in `<dir>` it may publish (one fetcher per source by lease; an operator stands by). |
+| `--no-standby` | An operator node given `--sources` fetches nothing. |
+| `--store`, `--copies N` | Hold every square of each critical edition; how many whole copies are enough (2). |
+| `c2-node pki --standby <dir>` | Operators get `data/<id>` for each perishable and event source in `<dir>`. |
 | `--terrain-store <dir>` (+ `--egm2008`) | This node keeps the GLO-30 store and signs terrain editions. It needs the `data` right. |
 | `--no-internet` | Refuse every outside fetch. |
 | `C2_SCRUB_MBPS`, `C2_SCRUB_S` | How fast held data is re-hashed, and how often a full pass runs. |

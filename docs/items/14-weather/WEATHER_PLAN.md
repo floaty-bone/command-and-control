@@ -538,6 +538,8 @@ starting at once both fetch until the higher's next pass); METAR and airfields a
 everywhere (live entities, and the snapshot pinned); the terrain stub in `sim:weather` is a plane of known heights,
 read back within a metre. `docs/reference/WEATHER_ONBOARD.md` is the planner's reference.
 
+*Superseded by item 18 steps 2, 3 and 6 (2026-11-15): objects travel in pieces, bulk only over a cable, no cap on what is held; a source's lease goes by rank then id, a store first and every operator laptop standing by; see [MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md).*
+
 ### Step 4 — What is there now: radar, lightning, satellite, tops; the briefing and the hazards
 
 **What it adds.** The observed layers of *The layers* above, each from the source in its table. They are relayed as

@@ -3,12 +3,16 @@
 //! `TEMPLATE_SOURCE` entity per source with its state and layers, and either an entity per item (a live source) or
 //! a snapshot of every item as objects of `FeatureSet`s (a reference source), which an operator node fetches only
 //! when its browser asks. Keys stay in the gateway's environment.
+#![cfg_attr(not(feature = "fetch"), allow(unused_imports, dead_code))]
 
+#[cfg(feature = "fetch")]
 pub mod adapters;
+#[cfg(feature = "fetch")]
 pub mod aviation;
 pub mod file;
 pub mod http;
 pub mod lease;
+#[cfg(feature = "fetch")]
 pub mod lightning;
 pub mod tier;
 
@@ -27,24 +31,67 @@ use crate::pb::{
     PublishEntity, Shape as PbShape, Source, SourceLayer, SourceRole, SourceShape, SourceState,
     Tag, Template,
 };
+#[cfg(feature = "fetch")]
 use adapters::Item;
 use file::{Shape, SourceFile, Style};
 
 /// The content type of a snapshot's parts.
 pub const FEATURES: &str = "application/x-c2-features";
+#[cfg(feature = "fetch")]
 /// The most bytes in one part of a snapshot, under the object store's cap.
 const PART_BYTES: usize = 700 * 1024;
+#[cfg(feature = "fetch")]
 /// The least a live item lives without being heard again.
 const LEAST_LIFE_MS: i64 = 15 * 60_000;
+#[cfg(feature = "fetch")]
 /// Waits after failed fetches: doubling from the first, never longer than the source's own `every`.
 const FIRST_RETRY: Duration = Duration::from_secs(60);
+#[cfg(feature = "fetch")]
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(feature = "fetch")]
 /// How long a withdrawn source is still seen, saying so, before it expires everywhere.
 const WITHDRAWN_MS: i64 = 10 * 60_000;
+#[cfg(feature = "fetch")]
 /// How long after a peer comes up its live items are sent again.
 const SETTLE: Duration = Duration::from_secs(5);
 
 /// The entity a source is published as.
+/// The rights an operator node stands by with (MESH_DATA_PLAN.md step 6): `data/<id>` for each perishable or event
+/// source file in `dir`, by its own `tier` line, sorted. Never a right by tier: a source's tier is said by whoever
+/// publishes it, so such a right would let a standby call terrain perishable and sign it.
+pub fn standby_rights(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .filter_map(|p| {
+            let text = std::fs::read_to_string(&p).ok()?;
+            let id = p.file_stem()?.to_string_lossy().to_ascii_lowercase();
+            stands_by(&text).then(|| format!("data/{id}"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether a source file's tier is perishable or event, from its `tier = "..."` line.
+fn stands_by(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim();
+        l.strip_prefix("tier").map(str::trim_start).and_then(|r| r.strip_prefix('=')).is_some_and(|v| {
+            let v = v.split('#').next().unwrap_or("").trim().trim_matches('"');
+            v == "perishable" || v == "event"
+        })
+    })
+}
+
+/// `2026-10-28T14:05:10.123Z` as milliseconds.
+pub fn parse_iso(s: &str) -> Option<i64> {
+    let t = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()?;
+    i64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
 pub fn source_entity_id(id: &str) -> String {
     format!("src-{id}")
 }
@@ -59,6 +106,7 @@ pub(crate) fn owner(node: &Node) -> String {
     format!("{}/sources", node.node_id)
 }
 
+#[cfg(feature = "fetch")]
 /// Starts every source in `dir`. A file that can't be read is published as refused, with why.
 pub async fn run(node: Arc<Node>, dir: &Path) {
     let mut paths: Vec<_> = match std::fs::read_dir(dir) {
@@ -80,6 +128,14 @@ pub async fn run(node: Arc<Node>, dir: &Path) {
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
+        // A node fetches only the sources its certificate may publish (MESH_DATA_PLAN.md step 6): an operator node
+        // standing by is given the whole folder and takes the perishable and event ones; terrain on it is no error.
+        if let Some(identity) = node.identity.get()
+            && !crate::editions::may_sign(identity, &stem.to_ascii_lowercase())
+        {
+            tracing::debug!(source = stem, "not this node's to fetch: no right to publish it");
+            continue;
+        }
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string());
         if let Ok(t) = &text
             && crate::weather::terrain::is_terrain(t)
@@ -144,6 +200,7 @@ pub async fn run(node: Arc<Node>, dir: &Path) {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Withdraws the sources this gateway published before whose files are gone. A source never expires by itself,
 /// and a node that held one before it was deleted here would keep it, so it is published once more, saying it was
 /// removed, to expire everywhere in `WITHDRAWN_MS`; `reannounce` sends it to nodes that come up meanwhile. Its live
@@ -194,6 +251,7 @@ async fn withdraw_removed(node: &Node, paths: &[std::path::PathBuf]) {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Sends a live source's items again whenever an operator or gateway node comes up: they change only as often as
 /// the source is fetched, every few minutes, and positioned data that expires goes out once, with no catching up
 /// for a node that wasn't there (ARCHITECTURE.md §4.2: on reconnect, the current value only).
@@ -265,6 +323,7 @@ async fn reannounce(node: Arc<Node>) {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// The peers up now, not revoked, by id, with their role.
 async fn up_peers(node: &Node) -> HashMap<String, String> {
     let st = node.state.lock().await;
@@ -275,6 +334,7 @@ async fn up_peers(node: &Node) -> HashMap<String, String> {
         .collect()
 }
 
+#[cfg(feature = "fetch")]
 /// The role of the peer this event says came up, if it is one that was down; keeps `up` current.
 fn came_up(up: &mut HashMap<String, String>, event: &crate::node::Event) -> Option<String> {
     let crate::node::Event::Peer { node_id, info } = event else {
@@ -287,6 +347,7 @@ fn came_up(up: &mut HashMap<String, String>, event: &crate::node::Event) -> Opti
     up.insert(node_id.clone(), info.role.clone()).is_none().then(|| info.role.clone())
 }
 
+#[cfg(feature = "fetch")]
 /// After missing events: the roles of the peers up now that weren't before, and `up` made the peers now.
 fn resync(up: &mut HashMap<String, String>, now: HashMap<String, String>) -> Vec<String> {
     let came = now.iter().filter(|(id, _)| !up.contains_key(*id)).map(|(_, role)| role.clone()).collect();
@@ -294,6 +355,7 @@ fn resync(up: &mut HashMap<String, String>, now: HashMap<String, String>) -> Vec
     came
 }
 
+#[cfg(feature = "fetch")]
 /// How a source stands between fetches.
 #[derive(Default)]
 struct Status {
@@ -307,6 +369,7 @@ struct Status {
     live: std::collections::BTreeSet<String>,
 }
 
+#[cfg(feature = "fetch")]
 /// Fetches one source on its schedule, for as long as the gateway runs.
 async fn keep(node: Arc<Node>, f: SourceFile) {
     let every = f.every().expect("checked when read");
@@ -371,6 +434,7 @@ async fn keep(node: Arc<Node>, f: SourceFile) {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// What the gateway published last time, so a restart carries on from it.
 async fn restore(node: &Node, f: &SourceFile) -> Status {
     let held = node.state.lock().await.store.get(&source_entity_id(&f.id));
@@ -406,6 +470,7 @@ async fn restore(node: &Node, f: &SourceFile) -> Status {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// The source's answer, from its url or else each mirror in turn.
 async fn fetch(f: &SourceFile, key: Option<&str>) -> Result<Vec<u8>, String> {
     if f.format == "rdt" {
@@ -433,6 +498,7 @@ async fn fetch(f: &SourceFile, key: Option<&str>) -> Result<Vec<u8>, String> {
     Err(last)
 }
 
+#[cfg(feature = "fetch")]
 /// The answer as sent, or unzipped when it is gzip (a `.gz` file, such as the world's METARs): read by its first
 /// two bytes, whatever the server says it is.
 fn unzip(body: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -451,6 +517,7 @@ fn unzip(body: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+#[cfg(feature = "fetch")]
 /// Publishes what a fetch got, and returns how many items it holds.
 async fn take(node: &Node, f: &SourceFile, status: &mut Status, items: Vec<Item>) -> usize {
     let now = Node::now_ms();
@@ -498,6 +565,7 @@ async fn take(node: &Node, f: &SourceFile, status: &mut Status, items: Vec<Item>
     items.len()
 }
 
+#[cfg(feature = "fetch")]
 /// A live item as the entity it is published as. Live items are points; anything else isn't published.
 fn live_entity(f: &SourceFile, item: &Item, expires_ms: i64) -> Option<Entity> {
     let &[(lat, lon)] = item.coords.as_slice() else {
@@ -536,6 +604,7 @@ fn live_entity(f: &SourceFile, item: &Item, expires_ms: i64) -> Option<Entity> {
     })
 }
 
+#[cfg(feature = "fetch")]
 /// Keeps a reference source's items as objects, layer by layer, of at most `PART_BYTES` each, and returns each
 /// layer's object ids in order.
 async fn store_snapshot(
@@ -551,6 +620,7 @@ async fn store_snapshot(
     Ok(out)
 }
 
+#[cfg(feature = "fetch")]
 async fn store_layer(node: &Node, f: &SourceFile, items: &[&Item]) -> Result<Vec<String>, String> {
     let mut parts = Vec::new();
     let mut set = FeatureSet {
@@ -578,6 +648,7 @@ async fn store_layer(node: &Node, f: &SourceFile, items: &[&Item]) -> Result<Vec
     Ok(parts)
 }
 
+#[cfg(feature = "fetch")]
 fn shape_of(f: &SourceFile, item: &Item) -> PbShape {
     let layer = &f.layers[item.layer];
     PbShape {
@@ -617,6 +688,7 @@ pub fn decode_coords(coords: &[i32]) -> Vec<(f64, f64)> {
         .collect()
 }
 
+#[cfg(feature = "fetch")]
 fn style_of(s: Style) -> LayerStyle {
     match s {
         Style::Point => LayerStyle::Point,
@@ -625,6 +697,7 @@ fn style_of(s: Style) -> LayerStyle {
     }
 }
 
+#[cfg(feature = "fetch")]
 fn tags(t: &[(String, String)]) -> Vec<Tag> {
     t.iter()
         .map(|(k, v)| Tag {
@@ -634,6 +707,7 @@ fn tags(t: &[(String, String)]) -> Vec<Tag> {
         .collect()
 }
 
+#[cfg(feature = "fetch")]
 /// The source entity's component, as it stands.
 fn source_of(f: &SourceFile, s: &Status) -> Source {
     Source {
@@ -703,7 +777,19 @@ pub(crate) async fn publish(node: &Node, mut entity: Entity) {
     // A source's entity says who fetches it, and holds the lease for as long again (`lease`).
     if let Some(s) = entity.source.as_mut() {
         s.fetcher = node.node_id.clone();
-        s.lease_until = Some(timestamp(Node::now_ms() + lease::lease().as_millis() as i64));
+        // A standby extends its lease only while its own fetches reach the internet (MESH_DATA_PLAN.md step 6):
+        // without, it stands by as if it weren't one, and keeps the lease end it found, so the source reads cut off
+        // from newer data since the last fetcher was heard.
+        let reaches = lease::rank() == 0 || http::internet() == crate::pb::NodeInternet::Up;
+        s.lease_until = if reaches {
+            Some(timestamp(Node::now_ms() + lease::lease().as_millis() as i64))
+        } else {
+            let st = node.state.lock().await;
+            st.store.get(&id).and_then(|e| e.source).and_then(|s| s.lease_until)
+        };
+        // Its rank, and on a standby when the store it replaced was last heard (MESH_DATA_PLAN.md step 6).
+        s.fetch_rank = lease::rank();
+        s.standby_since = lease::standby_since(&id.strip_prefix("src-").unwrap_or(&id).to_string()).filter(|&t| t > 0).map(timestamp);
     }
     let body = Request::PublishEntity(PublishEntity {
         entity: Some(entity),
@@ -727,9 +813,23 @@ pub(crate) fn timestamp(ms: i64) -> Timestamp {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fetch"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_standby_gets_the_perishable_and_event_sources_only() {
+        assert!(stands_by("name = \"GFS\"
+tier = \"perishable\"
+"));
+        assert!(stands_by("tier=\"event\" # SIGMETs"));
+        assert!(!stands_by("tier = \"static\""));
+        assert!(!stands_by("tier = \"updated\""));
+        assert!(!stands_by("name = \"no tier\""));
+        let rights = standby_rights(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../sources")));
+        assert!(rights.contains(&"data/wx-gfs".to_string()) && rights.contains(&"data/sigmet".to_string()));
+        assert!(!rights.contains(&"data/terrain".to_string()) && !rights.contains(&"data/ourairports".to_string()));
+    }
 
     fn peer(id: &str, role: &str, up: bool) -> crate::node::Event {
         crate::node::Event::Peer {

@@ -726,6 +726,39 @@ impl Mesh {
         })
     }
 
+    /// A source's record merged with the one held (MESH_DATA_PLAN.md step 6): its editions with those held, the newest
+    /// revision per version and maker, so a second maker's record doesn't drop the first's; and, for the same run from
+    /// another fetcher, refused when a tile differs, the run held first staying in use.
+    async fn merge_source(&self, body: &mut PeerBody) -> Result<(), String> {
+        let PeerBody::Entity(e) = body else { return Ok(()) };
+        let Some(entity) = e.entity.as_mut() else { return Ok(()) };
+        let id = entity.entity_id.clone();
+        let Some(came) = entity.source.as_mut() else { return Ok(()) };
+        let held = {
+            let st = self.node.state.lock().await;
+            st.store.get(&id).and_then(|e| e.source)
+        };
+        let Some(held) = held else { return Ok(()) };
+        if let (Some(a), Some(b)) = (held.weather.as_ref(), came.weather.as_ref())
+            && held.fetcher != came.fetcher
+            && a.run_time.is_some()
+            && a.run_time == b.run_time
+            && let Some(at) = tile_differs(&a.tiles, &b.tiles)
+        {
+            return Err(format!("{} and {} made different data for one run ({at})", held.fetcher, came.fetcher));
+        }
+        // Runs only go forward: a record with an older run than the one held (a store back from a cut renewing what it
+        // had, while a laptop fetched a newer) keeps the newer run, whoever now holds the lease (step 6).
+        let run = |w: Option<&crate::pb::WeatherRun>| w.and_then(|w| w.run_time.as_ref()).map_or(0, crate::sources::ms);
+        if run(held.weather.as_ref()) > run(came.weather.as_ref()) && came.weather.is_some() {
+            came.weather = held.weather.clone();
+        }
+        if !held.editions.is_empty() {
+            came.editions = crate::editions::merge(&held.editions, &came.editions);
+        }
+        Ok(())
+    }
+
     /// Why a source record may not come from a node with these rights, if it may not: a source is published only by
     /// a node whose certificate carries `data` or `data/<that source>`.
     fn unauthorised_source(rights: &[String], body: &PeerBody) -> Option<String> {
@@ -1724,7 +1757,7 @@ impl Mesh {
                     self.reject(&why);
                 }
             }
-            Some(body) => {
+            Some(mut body) => {
                 if let Some(key) = record_key(&body) {
                     self.wanted.lock().await.remove(&key);
                 }
@@ -1754,6 +1787,12 @@ impl Mesh {
                     && let Some(entity) = e.entity.as_ref().filter(|e| e.source.is_some())
                 {
                     self.node.clear_raised_alert(&format!("edition-{}", entity.entity_id)).await;
+                }
+                // Kept with what this node held of it (MESH_DATA_PLAN.md step 6): every maker's editions, and a run from
+                // a second fetcher only if it says what the run held says.
+                if let Err(why) = self.merge_source(&mut body).await {
+                    self.refuse_source("Different data", &origin, &body, &why).await;
+                    return;
                 }
                 // Keep the owner's seal to pass the record on. Zones are anyone's, so they go
                 // out signed by whoever passes them on.
@@ -1951,9 +1990,34 @@ fn record_key(body: &PeerBody) -> Option<(i32, String)> {
     Some((key.0 as i32, key.1))
 }
 
+/// The first tile two lists of one run hold under different objects, said by its corner and hours: the same tile of
+/// the same run is the same bytes whoever decoded it (MESH_DATA_PLAN.md step 6), so a difference is wrong data.
+fn tile_differs(a: &[crate::pb::WeatherTile], b: &[crate::pb::WeatherTile]) -> Option<String> {
+    let key = |t: &crate::pb::WeatherTile| {
+        ((t.lat0 * 1e4).round() as i64, (t.lon0 * 1e4).round() as i64, (t.size_deg * 1e4).round() as i64, t.first_hour, t.last_hour, t.overview)
+    };
+    let held: std::collections::HashMap<_, &str> = a.iter().map(|t| (key(t), t.object_id.as_str())).collect();
+    b.iter()
+        .find(|t| held.get(&key(t)).is_some_and(|o| !o.is_empty() && !t.object_id.is_empty() && *o != t.object_id))
+        .map(|t| format!("{}, {} hours {}-{}", t.lat0, t.lon0, t.first_hour, t.last_hour))
+}
+
 #[cfg(test)]
 mod tests {
     use super::Latest;
+
+    #[test]
+    fn the_same_tile_of_one_run_must_be_the_same_object() {
+        use super::tile_differs;
+        let t = |lat0: f64, first_hour: u32, object_id: &str| crate::pb::WeatherTile { lat0, lon0: -10.0, size_deg: 5.0, first_hour, last_hour: first_hour + 5, object_id: object_id.into(), ..Default::default() };
+        let held = [t(30.0, 0, "a"), t(30.0, 6, "b")];
+        // The same, or other tiles only: alike.
+        assert_eq!(tile_differs(&held, &[t(30.0, 0, "a"), t(35.0, 0, "z")]), None);
+        // Another block of hours is another tile.
+        assert_eq!(tile_differs(&held, &[t(30.0, 1, "q")]), None);
+        // One tile under another object: different data.
+        assert_eq!(tile_differs(&held, &[t(30.0, 6, "c")]).as_deref(), Some("30, -10 hours 6-11"));
+    }
 
     #[tokio::test]
     async fn a_newer_item_replaces_the_one_waiting_and_keeps_its_place() {

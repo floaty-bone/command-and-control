@@ -72,6 +72,11 @@ message Source {
   // A wrong value could put a drone into the ground (DATA_STRATEGY.md section 2): terrain, later obstacles. An order
   // whose asset doesn't hold such a source along its route asks the operator to confirm (MESH_DATA_PLAN.md step 1).
   bool critical = 28;
+  // The fetcher's rank (MESH_DATA_PLAN.md step 6): 0 a store or gateway, 1 an operator node standing by. A node
+  // yields to a live lease at a lower (fetch_rank, id).
+  uint32 fetch_rank = 29;
+  // Set by a standby fetcher when it took over: when the lease it took over ended, the last a store was heard.
+  google.protobuf.Timestamp standby_since = 30;
 }
 
 // One edition of a versioned source (static, cycled, updated tiers; CRITICAL_DATA_PLAN.md step 2).
@@ -106,6 +111,9 @@ message Sheet {
   double lon0 = 2;
   string object_id = 3;
   uint32 parts = 4;
+  // The node that made it, filled when a node reads one version's editions as a union (MESH_DATA_PLAN.md step 6);
+  // never signed, empty in a signed edition.
+  string made_by = 5;
 }
 
 message SheetList {
@@ -209,6 +217,9 @@ message NodeCapabilities {
   uint64 disk_free_bytes = 2;
   NodePower power = 3;
   NodeInternet internet = 4;
+  // Sources it stands by for, and those it fetches now, by name (MESH_DATA_PLAN.md step 6).
+  repeated string standby = 5;
+  repeated string fetching = 6;
 }
 
 enum NodePower {

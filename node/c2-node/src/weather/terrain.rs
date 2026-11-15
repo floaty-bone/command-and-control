@@ -12,19 +12,24 @@
 //!
 //! `format = "terrarium"`: the map's old terrain, AWS's Terrarium tiles at zoom 11 resampled to 3″, whole metres,
 //! below −50 m read as sea. Kept for tests and for a mesh without a store; the demo doesn't use it.
+#![cfg_attr(not(feature = "fetch"), allow(unused_imports, dead_code))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+#[cfg(feature = "fetch")]
 use serde::Deserialize;
 
 use c2_wx::Tile;
 
 use crate::node::Node;
+#[cfg(feature = "fetch")]
 use crate::weather::glo30::{self, Part, PARTS};
+#[cfg(feature = "fetch")]
 use crate::weather::overview;
+#[cfg(feature = "fetch")]
 use crate::weather::store::{Region, Store};
 use crate::pb::{
     Edition, MapTerrainTile, SheetPart, SignedEdition, Source, SourceRole, SourceShape, SourceState, StoreRegion, TerrainSet,
@@ -36,14 +41,19 @@ use crate::sources::{entity_of, publish, source_entity_id, timestamp};
 pub const TERRAIN_TILE: &str = "application/x-c2-terrain";
 /// A square's side, degrees.
 pub const SQUARE: f64 = 0.25;
+#[cfg(feature = "fetch")]
 /// Below this a Terrarium height is taken as sea.
 const SEA_BELOW_M: f32 = -50.0;
+#[cfg(feature = "fetch")]
 /// How often the picture is looked at for squares it needs.
 const CHECK_EVERY: Duration = Duration::from_secs(60);
+#[cfg(feature = "fetch")]
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(feature = "fetch")]
 /// Terrarium tiles kept decoded while squares are made: neighbouring squares share them.
 const KEEP_DECODED: usize = 64;
 
+#[cfg(feature = "fetch")]
 /// A terrain source's file (`node/sources/terrain.toml`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,16 +100,20 @@ pub struct TerrainFile {
     pub backdrop: Option<String>,
 }
 
+#[cfg(feature = "fetch")]
 fn default_zoom() -> u8 {
     11
 }
+#[cfg(feature = "fetch")]
 fn default_spacing() -> f64 {
     3.0
 }
+#[cfg(feature = "fetch")]
 fn default_max() -> usize {
     4_000
 }
 
+#[cfg(feature = "fetch")]
 impl TerrainFile {
     /// Its tier's rules (CRITICAL_DATA_PLAN.md step 1), or why the file is refused.
     pub fn rules(&self) -> Result<crate::sources::tier::Rules, String> {
@@ -147,6 +161,7 @@ impl TerrainFile {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Whether a source file is a terrain source's.
 pub fn is_terrain(text: &str) -> bool {
     toml::from_str::<toml::Table>(text)
@@ -155,6 +170,7 @@ pub fn is_terrain(text: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(feature = "fetch")]
 /// Makes the squares the picture needs, for as long as the node runs.
 pub async fn keep(node: Arc<Node>, f: TerrainFile) {
     // Rung by the store's filler after each tile, so what the store holds is said as it fills.
@@ -282,6 +298,7 @@ pub async fn keep(node: Arc<Node>, f: TerrainFile) {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Rings `viewed` and sets `changed` whenever a node's map says which squares it wants.
 async fn watch_views(node: Arc<Node>, viewed: Arc<tokio::sync::Notify>, changed: Arc<AtomicBool>) {
     let mut rx = node.events.subscribe();
@@ -301,9 +318,11 @@ async fn watch_views(node: Arc<Node>, viewed: Arc<tokio::sync::Notify>, changed:
     }
 }
 
+#[cfg(feature = "fetch")]
 /// How long the filler waits after a tile that wouldn't come, and once every held region is whole.
 const FILL_RETRY: Duration = Duration::from_secs(120);
 
+#[cfg(feature = "fetch")]
 /// Downloads the store's held regions in full (TERRAIN_PLAN.md step 3), one tile at a time, nearest this node's
 /// assets first; what's on disk is held already, so a restart carries on. A tile squares need now waits for at most
 /// the one being fetched (the store fetches one at a time, in turn).
@@ -336,6 +355,7 @@ async fn fill(node: Arc<Node>, store: Arc<Store>, filled: Arc<tokio::sync::Notif
     }
 }
 
+#[cfg(feature = "fetch")]
 fn check_every() -> Duration {
     std::env::var("C2_WEATHER_CHECK_S")
         .ok()
@@ -343,10 +363,12 @@ fn check_every() -> Duration {
         .map_or(CHECK_EVERY, Duration::from_secs)
 }
 
+#[cfg(feature = "fetch")]
 fn key((lat, lon): (f64, f64)) -> (i64, i64) {
     ((lat * 1e4).round() as i64, (c2_wx::wrap_lon(lon) * 1e4).round() as i64)
 }
 
+#[cfg(feature = "fetch")]
 /// What the last fetcher published, so a restart (or a node taking over) carries on from it: only squares of the same
 /// format and spacing (a change of source makes every square again).
 async fn restore(node: &Node, f: &TerrainFile) -> BTreeMap<(i64, i64), WeatherTile> {
@@ -359,6 +381,7 @@ async fn restore(node: &Node, f: &TerrainFile) -> BTreeMap<(i64, i64), WeatherTi
         .unwrap_or_default()
 }
 
+#[cfg(feature = "fetch")]
 /// Where the terrain's edition stands (CRITICAL_DATA_PLAN.md step 2): the last one this node signed, its revision,
 /// and how many squares it lists, so a new one is signed only when squares are added.
 #[derive(Default)]
@@ -373,6 +396,7 @@ struct Signing {
     previous: Option<SignedEdition>,
 }
 
+#[cfg(feature = "fetch")]
 impl Signing {
     /// The editions published: the newest, and the one before while it is still needed.
     fn editions(&self) -> Vec<SignedEdition> {
@@ -388,6 +412,7 @@ impl Signing {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// A test-only delay before a new edition takes effect (CRITICAL_DATA_PLAN.md step 4: no cycled source exists yet, so
 /// switching at `effective_from` is tested on terrain).
 fn effective_in() -> Option<i64> {
@@ -398,6 +423,7 @@ fn effective_in() -> Option<i64> {
 /// no release (its files are dated 2022-05); the inputs' checksums pin the files exactly.
 pub const CONVERSION: &str = "EGM96 v1";
 
+#[cfg(feature = "fetch")]
 fn version_of(f: &TerrainFile) -> String {
     match f.format.as_str() {
         "glo30" => format!("GLO-30 · {CONVERSION}"),
@@ -405,6 +431,7 @@ fn version_of(f: &TerrainFile) -> String {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// The edition this node signed last, if it is the one held: a restart carries on from its revision.
 async fn restore_signing(node: &Node, f: &TerrainFile) -> Signing {
     let held = node.state.lock().await.store.get(&source_entity_id(&f.id));
@@ -425,6 +452,7 @@ async fn restore_signing(node: &Node, f: &TerrainFile) -> Signing {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Signs a new revision of the edition if squares were added since the last: every square in its 5° sheet, each
 /// sheet stored as an object, and the publisher's files it was made from.
 async fn sign(node: &Node, f: &TerrainFile, store: Option<&Arc<Store>>, tiles: &BTreeMap<(i64, i64), WeatherTile>, s: &mut Signing) {
@@ -494,6 +522,7 @@ async fn sign(node: &Node, f: &TerrainFile, store: Option<&Arc<Store>>, tiles: &
     tracing::info!(source = f.id, revision = s.revision, squares = s.squares, "terrain edition signed");
 }
 
+#[cfg(feature = "fetch")]
 /// Signs what is new, then publishes the source as it stands.
 #[allow(clippy::too_many_arguments)]
 async fn say(
@@ -524,6 +553,7 @@ async fn say(
     publish(node, entity_of(&f.id, source)).await;
 }
 
+#[cfg(feature = "fetch")]
 /// The map tiles the last fetcher published, made the same way (`overview::VERSION`).
 async fn restore_maps(node: &Node, f: &TerrainFile) -> BTreeMap<(u8, u32, u32), MapTerrainTile> {
     let held = node.state.lock().await.store.get(&source_entity_id(&f.id));
@@ -534,6 +564,7 @@ async fn restore_maps(node: &Node, f: &TerrainFile) -> BTreeMap<(u8, u32, u32), 
         .unwrap_or_default()
 }
 
+#[cfg(feature = "fetch")]
 fn source_of(
     f: &TerrainFile,
     store: Option<&Store>,
@@ -578,6 +609,7 @@ fn source_of(
     }
 }
 
+#[cfg(feature = "fetch")]
 /// GLO-30's no-data value.
 const NO_DATA: f32 = -32767.0;
 
@@ -594,6 +626,7 @@ pub fn glo30_width(tile_lat: i32) -> u32 {
     }
 }
 
+#[cfg(feature = "fetch")]
 /// Where a post is: its tile's south-west corner, its row from the tile's north edge, and its column from the west
 /// edge (None if it isn't on that tile's posts: a square's edge row from a band of another width). In arc seconds:
 /// `la` whole, `lo` a multiple of the square's own spacing.
@@ -606,6 +639,7 @@ fn post_of(la: i64, lo: f64) -> ((i32, i32), usize, Option<usize>) {
     ((tlat, (tlon + 180).rem_euclid(360) - 180), row, on.then_some(col.round() as usize))
 }
 
+#[cfg(feature = "fetch")]
 /// One square of GLO-30's own posts from the store (see the module's comment). Its south row and east column are the
 /// neighbouring tiles' first ones when they fall on a whole degree.
 /// A square's posts: (south row and west column in arc seconds, its rows, its columns, the spacing across in arc
@@ -630,11 +664,13 @@ fn square_posts(lat0: f64, lon0: f64) -> ((i64, f64, usize, usize, f64), Vec<(i3
     ((la0, lo0, nlat, nlon, step), tiles)
 }
 
+#[cfg(feature = "fetch")]
 /// Whether the store can make this square without downloading.
 fn square_on_disk(store: &Store, lat0: f64, lon0: f64) -> bool {
     square_posts(lat0, lon0).1.into_iter().all(|t| store.has(t))
 }
 
+#[cfg(feature = "fetch")]
 pub async fn glo30_square(store: &Store, lat0: f64, lon0: f64) -> Result<Tile, String> {
     let ((la0, lo0, nlat, nlon, step), corners) = square_posts(lat0, lon0);
     let mut tiles: HashMap<(i32, i32), Option<Arc<crate::weather::store::Tile>>> = HashMap::new();
@@ -702,6 +738,7 @@ pub async fn glo30_square(store: &Store, lat0: f64, lon0: f64) -> Result<Tile, S
     .map_err(|e| e.to_string())
 }
 
+#[cfg(feature = "fetch")]
 /// Web Mercator: a point's pixel at zoom `z`, 256 pixels a tile.
 fn pixel(lat: f64, lon: f64, z: u8) -> (f64, f64) {
     let n = 256.0 * f64::from(1u32 << z);
@@ -711,6 +748,7 @@ fn pixel(lat: f64, lon: f64, z: u8) -> (f64, f64) {
     (x, y)
 }
 
+#[cfg(feature = "fetch")]
 /// One square, from the Terrarium tiles under it.
 async fn square(f: &TerrainFile, lat0: f64, lon0: f64, decoded: &mut HashMap<(u32, u32), Arc<Vec<f32>>>) -> Result<Tile, String> {
     let sp = f.spacing_deg();
@@ -742,6 +780,7 @@ async fn square(f: &TerrainFile, lat0: f64, lon0: f64, decoded: &mut HashMap<(u3
     Ok(t)
 }
 
+#[cfg(feature = "fetch")]
 /// A Terrarium tile's heights, 256 × 256, sea as 0.
 async fn heights(f: &TerrainFile, z: u8, x: u32, y: u32, decoded: &mut HashMap<(u32, u32), Arc<Vec<f32>>>) -> Result<Arc<Vec<f32>>, String> {
     if let Some(h) = decoded.get(&(x, y)) {
@@ -758,11 +797,13 @@ async fn heights(f: &TerrainFile, z: u8, x: u32, y: u32, decoded: &mut HashMap<(
     Ok(h)
 }
 
+#[cfg(feature = "fetch")]
 /// Terrarium's encoding: height = R × 256 + G + B / 256 − 32768 metres; below `SEA_BELOW_M` read as sea.
 pub fn decode_terrarium(png_bytes: &[u8]) -> Result<Vec<f32>, String> {
     Ok(decode_terrarium_raw(png_bytes)?.into_iter().map(|h| if h < SEA_BELOW_M { 0.0 } else { h }).collect())
 }
 
+#[cfg(feature = "fetch")]
 /// A Terrarium tile's heights as encoded, 256 × 256, rows north first.
 pub fn decode_terrarium_raw(png_bytes: &[u8]) -> Result<Vec<f32>, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
@@ -786,7 +827,7 @@ pub fn decode_terrarium_raw(png_bytes: &[u8]) -> Result<Vec<f32>, String> {
         .collect())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fetch"))]
 mod tests {
     use super::*;
 

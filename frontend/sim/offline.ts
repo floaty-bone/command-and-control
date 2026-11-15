@@ -39,7 +39,7 @@ async function main() {
   const sources = join(process.env.TEMP ?? '/tmp', `c2-offline-src-${Date.now()}`)
   spawnSync('node', ['-e', `require('fs').mkdirSync(${JSON.stringify(sources)}, { recursive: true })`])
   writeFileSync(join(sources, 'terrain.toml'), readFileSync('../node/sources/terrain.toml'))
-  // lone is given a source to fetch, to show the switch refusing it.
+  // lone is given a source file, to show an asset's node fetching nothing (MESH_DATA_PLAN.md step 6).
   const loneSources = `${sources}-lone`
   spawnSync('node', ['-e', `require('fs').mkdirSync(${JSON.stringify(loneSources)}, { recursive: true })`])
   writeFileSync(join(loneSources, 'metar.toml'), readFileSync('../node/sources/metar.toml'))
@@ -106,9 +106,11 @@ async function main() {
     const differ = here.terrain.filter((t, i) => t.elevationM !== there.terrain[i].elevationM).length
     if (notHeld || differ) throw new Error(`lone: ${notHeld} points not held, ${differ} differ from asset-o`)
     pass('lone, with no internet and no peers, reads the same ground as asset-o at 100 points in the Atlas')
-    // The switch: its METAR fetch is refused, and says why.
-    const why = await until('lone refusing its METAR fetch', 60_000, () => (metar?.source?.error.includes('No internet') ? metar.source.error : undefined))
-    pass(`lone fetches nothing: METAR says "${why}"`)
+    // Given a source file, an asset's node still fetches nothing (MESH_DATA_PLAN.md step 6: drones never fetch). Its
+    // fetchers settle 10 s after starting; a METAR entity from it would have come by 20 s.
+    await sleep(20_000)
+    if (metar) throw new Error(`lone published METAR: ${metar.source?.fetcher} ${metar.source?.error}`)
+    pass("lone, an asset's node given a METAR file, fetches nothing")
     asset.close()
     lone.close()
   } finally {
