@@ -11,7 +11,7 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 | 1 | Ready for the order: critical data along the route, the operator confirms when short | ✅ | 23508e2 |
 | 2 | Transfers in pieces | ✅ | 9ec65ce |
 | 3 | Links by class, and the load over a wire | ✅ | 8ac7543 |
-| 4 | Holdings announced, the nearest holder asked | | |
+| 4 | Holdings announced, the nearest holder asked | ✅ | (this commit) |
 | 5 | Two copies of critical data | | |
 | 6 | No centre: a cut group keeps going | | |
 | 7 | A build per role | | |
@@ -102,4 +102,22 @@ Notes, found in `sim:ready`:
   shell edit.
 - **Left in ISSUES.md:** once, a square's kept pieces were gone and it loaded from scratch (cause not found); an order
   reaches the operator only after its node has worked it through.
+
+**Step 4 done 2026-11-15.** Designed in full in the plan first (it was an outline). Each node says what it is on its
+node entity: disk free and total under its database, mains or battery, internet up, down or cut (from its own
+fetches), and per versioned source the sheets it holds whole; the store announces its own. Clicking a node in the link
+popover opens one line: `3.2 GB free of 238 GB · mains · Terrain 17 squares, 1 sheet whole · 64 MB held`. The loader
+ranks an object's holders: not an asset's node, direct before via, not slow (rate measured from its pieces), then id;
+the best share the pieces and the rest are asked only for what they don't send. A loading line's title names the
+holder: `129 of 192 MB loaded from store-h`. New check `npm run sim:holders` (test mesh 7346–7348).
+Notes:
+- **Every holder was `*` since step 2:** manifests were answered on the asker's wildcard key, so the asker never knew
+  who held what and every piece went to whoever answered. Fixed: a holder answers on its own key.
+- **A group cut off between two revisions stays on the older one** (ISSUES.md, given to step 6's union): the store
+  signs a revision after each round of squares, and cut off mid-way its newest is whole nowhere. The sim's store holds
+  a small box so it finishes, and is cut once the laptop holds its newest whole.
+- **The checks' own mistakes:** the asset's test cap left on after the cut (260 MB at 0.5 MB/s outran the wait); the
+  square in flight at the cut legitimately holds pieces from the store; a regex escape lost in a shell edit, again.
+- **Left in ISSUES.md:** a source's wanted counts a square twice while two editions name it.
+- Two runs were stopped by Claude Code for low memory while the store made all of Morocco; the small region fixed it.
 

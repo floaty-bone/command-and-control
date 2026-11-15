@@ -267,6 +267,13 @@ asker doesn't ask, and the holder doesn't answer a piece, otherwise. Everything 
 budget (radio 2 KB/s, satcom 200 B/s, cellular 20 KB/s), its airtime spent a tenth of a second at a time, so a command
 goes between those slices: a cancel crosses a radio busy with route checks in tens of milliseconds.
 
+The nearest holder is asked first (`pieces::rank`; MESH_DATA_PLAN.md step 4). Every holder of an object answers its
+manifest; the asker ranks them: not an asset's node (its link and time are its own), then direct before reached via
+another node, then not slow (each holder's rate measured from the pieces it sends; under a third of the best is
+slow), then by id. Pieces are spread over the holders sharing the best rank, and the rest are asked only for what the
+best haven't answered. Each node also announces what it is (`machine.rs`: disk, power, internet as its own fetches
+found it) and, per versioned source, the sheets it holds whole, on its node entity's `HeldData`.
+
 ### 5.4 Acoustic links
 
 Underwater acoustic links run at hundreds of bits per second, so no general middleware fits. A dedicated link adapter

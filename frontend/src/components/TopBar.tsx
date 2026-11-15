@@ -4,6 +4,7 @@ import type { AlertLevel } from '../data/alerts'
 import { ALERT_VAR } from '../lib/tokens'
 import { useState } from 'react'
 import type { Link, Peer } from '../lib/useNodePicture'
+import type { HeldData } from '../data/onboard'
 import LinkPopover, { type Impairment } from './LinkPopover'
 import './TopBar.css'
 
@@ -22,6 +23,8 @@ interface Props {
   /** Other nodes in the mesh. */
   peers: Peer[]
   link: Link
+  /** What each node holds and is, for the popover's detail lines. */
+  held: Map<string, HeldData>
   onSetLink: (impairment: Impairment, node?: string) => void
   onOpenAlerts: () => void
   /** Some of the picture is made up by a simulator (`indicators.simulated`), and so says so. */
@@ -30,7 +33,7 @@ interface Props {
   exercise: boolean
 }
 
-export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, connecting, peers, link, onSetLink, onOpenAlerts, simulated, exercise }: Props) {
+export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffline, connecting, peers, link, held, onSetLink, onOpenAlerts, simulated, exercise }: Props) {
   const [linkOpen, setLinkOpen] = useState(false)
   // A revoked node is out on purpose, not unreachable.
   const unreachable = peers.filter((p) => !p.up && !p.revoked)
@@ -97,7 +100,7 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
                 </>
               )}
             </button>
-            {linkOpen && <LinkPopover peers={peers} link={link} onSet={onSetLink} onClose={() => setLinkOpen(false)} />}
+            {linkOpen && <LinkPopover peers={peers} link={link} held={held} onSet={onSetLink} onClose={() => setLinkOpen(false)} />}
           </span>
         ) : nodeOffline ? (
           <span className="topbar__cell">

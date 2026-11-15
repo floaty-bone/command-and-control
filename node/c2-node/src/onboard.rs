@@ -369,7 +369,22 @@ async fn pass(node: &Node) -> HeldData {
     let cable = node.carries_bulk();
     node.load_wake.notify_one();
     let rates = node.received.rates();
+    let from = node.received.holders();
     say_old(node, &sources, now).await;
+    // Each versioned source's sheets held whole (MESH_DATA_PLAN.md step 4): of the edition in force here, or, on its
+    // maker, of its newest; with the parts held and named, which the maker says as its own line.
+    let mut whole: HashMap<&str, (Vec<String>, u32, u32, String)> = HashMap::new();
+    for (id, s) in sources.iter().filter(|(_, s)| !s.editions.is_empty()) {
+        let e = if s.fetcher == node.node_id {
+            crate::editions::in_force_here(node, id, s)
+        } else {
+            chosen.get(id).and_then(|c| c.in_force.clone())
+        };
+        if let Some(e) = e {
+            let (sheets, held, named) = whole_sheets(node, &e).await;
+            whole.insert(id.as_str(), (sheets, held, named, edition_name(&e)));
+        }
+    }
     // What is held now, by source.
     let pinned: BTreeMap<String, (String, u64)> = {
         let st = node.state.lock().await;
@@ -433,8 +448,25 @@ async fn pass(node: &Node) -> HeldData {
                 loading_bytes,
                 rate_bytes_per_s: rate.round() as u32,
                 waits_bytes: waits.get(id.as_str()).copied().unwrap_or(0),
+                whole_sheets: whole.get(id.as_str()).map(|w| w.0.clone()).unwrap_or_default(),
+                from_node: most_from(kept.iter().filter(|w| w.source == *id).filter_map(|w| from.get(&w.id))),
             }
         })
+        // A source this node makes, versioned: what it holds of its own edition, so its copies are counted too.
+        .chain(sources.iter().filter(|(_, s)| s.fetcher == node.node_id).filter_map(|(id, s)| {
+            let (sheets, held, named, edition) = whole.get(id.as_str())?.clone();
+            Some(HeldSource {
+                source_id: id.clone(),
+                name: s.name.clone(),
+                held,
+                wanted: named,
+                edition,
+                tier: s.tier,
+                critical: s.critical,
+                whole_sheets: sheets,
+                ..Default::default()
+            })
+        }))
         .collect();
     HeldData {
         role: node.role.get().cloned().unwrap_or_default(),
@@ -444,7 +476,52 @@ async fn pass(node: &Node) -> HeldData {
         cap_bytes: 0,
         asset_ids,
         received_bytes: node.received.total(),
+        capabilities: Some(crate::machine::read(node.data_dir())),
     }
+}
+
+/// The holder most bytes came from, of those by holder for each object.
+fn most_from<'a>(by: impl Iterator<Item = &'a HashMap<String, usize>>) -> String {
+    let mut total: BTreeMap<&str, usize> = BTreeMap::new();
+    for m in by {
+        for (h, n) in m {
+            *total.entry(h.as_str()).or_default() += n;
+        }
+    }
+    total.into_iter().max_by_key(|&(h, n)| (n, std::cmp::Reverse(h))).map(|(h, _)| h.to_string()).unwrap_or_default()
+}
+
+/// An edition's sheets this node holds every part of, by object id, from the sheets it has (MESH_DATA_PLAN.md step 4);
+/// and its parts held and named over the sheets it has. A sheet naming no part (all sea) isn't counted: holding
+/// nothing is no copy.
+async fn whole_sheets(node: &Node, e: &crate::pb::Edition) -> (Vec<String>, u32, u32) {
+    let mut lists = Vec::new();
+    for sheet in &e.sheets {
+        let cached = node.sheets.lock().expect("sheets").get(&sheet.object_id).cloned();
+        let list = match cached {
+            Some(l) => Some(l),
+            // Its own: the maker holds its sheets as objects, read without asking the mesh.
+            None => node
+                .local_object(&sheet.object_id)
+                .await
+                .and_then(|(_, b)| <crate::pb::SheetList as prost::Message>::decode(&b[..]).ok().map(Arc::new)),
+        };
+        if let Some(l) = list {
+            lists.push((sheet.object_id.clone(), l));
+        }
+    }
+    let st = node.state.lock().await;
+    let (mut out, mut held, mut named) = (Vec::new(), 0u32, 0u32);
+    for (id, list) in lists {
+        let parts: Vec<&str> = list.parts.iter().map(|p| p.object_id.as_str()).filter(|p| !p.is_empty()).collect();
+        let have = parts.iter().filter(|p| st.db.has_object(p).unwrap_or(false)).count();
+        held += have as u32;
+        named += parts.len() as u32;
+        if !parts.is_empty() && have == parts.len() {
+            out.push(id);
+        }
+    }
+    (out, held, named)
 }
 
 /// A versioned source's editions as this node stands with them.

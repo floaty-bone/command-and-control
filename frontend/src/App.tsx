@@ -1281,6 +1281,7 @@ export default function App() {
         connecting={!ready}
         peers={peers}
         link={link}
+        held={held}
         onSetLink={(impairment, node) => act({ case: 'setLinkImpairment', value: { impairment, node } })}
         onOpenAlerts={() => selectRailTab('alerts')}
         simulated={assets.some((a) => a.flags?.simulated) || tracks.some((t) => t.flags?.simulated)}

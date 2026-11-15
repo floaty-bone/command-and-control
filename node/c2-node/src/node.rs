@@ -270,6 +270,8 @@ pub struct Node {
     pub said_old: std::sync::Mutex<std::collections::HashSet<String>>,
     /// What this node has taken in from peers (MESH_DATA_PLAN.md step 2).
     pub received: crate::pieces::Received,
+    /// The folder holding its database, whose disk it announces (MESH_DATA_PLAN.md step 4).
+    data_dir: OnceLock<std::path::PathBuf>,
     /// Objects on their way, one fetch each: a second asker waits for the first.
     pub loading: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// What the on-board pass wants loaded and isn't held, in order, by (object, source, size where known); and the
@@ -302,7 +304,7 @@ impl Node {
     /// tasks, alerts, the task counter and the clock. `:memory:` gives a throwaway database.
     pub fn open(node_id: impl Into<String>, path: impl AsRef<Path>) -> rusqlite::Result<Arc<Node>> {
         let node_id = node_id.into();
-        let mut db = Db::open(path)?;
+        let mut db = Db::open(path.as_ref())?;
         let kept = db.load()?;
 
         let mut clock = Clock::new(node_id.clone());
@@ -374,7 +376,10 @@ impl Node {
             mcu: None,
             resends: HashMap::new(),
         };
-        Ok(Node::with_state(node_id, state))
+        let node = Node::with_state(node_id, state);
+        let dir = path.as_ref().parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let _ = node.data_dir.set(dir.to_path_buf());
+        Ok(node)
     }
 
     fn with_state(node_id: String, state: State) -> Arc<Node> {
@@ -402,6 +407,7 @@ impl Node {
             in_force: Default::default(),
             said_old: Default::default(),
             received: Default::default(),
+            data_dir: OnceLock::new(),
             loading: Default::default(),
             load_list: Default::default(),
             load_wake: Default::default(),
@@ -1988,6 +1994,11 @@ impl Node {
 
     /// An object this node holds itself. One of a versioned source is hashed against its id the first time it is read
     /// after the node starts (CRITICAL_DATA_PLAN.md step 3): bad bytes are dropped, said, and never given out.
+    /// The folder holding this node's database; the working folder for one in memory.
+    pub fn data_dir(&self) -> &Path {
+        self.data_dir.get().map_or(Path::new("."), |p| p.as_path())
+    }
+
     pub async fn local_object(&self, id: &str) -> Option<(String, Vec<u8>)> {
         if !crate::objects::is_id(id) {
             return None;

@@ -44,6 +44,18 @@ export interface HeldSource {
   rate: number
   /** What is wanted and not held while its node isn't on a cable to load bulk (MESH_DATA_PLAN.md step 3). */
   waitsBytes: number
+  /** A versioned source's sheets of the edition in force held whole, by object id; and the holder most of its bytes
+   *  came from over the last 30 s, empty when nothing arrived (MESH_DATA_PLAN.md step 4). */
+  wholeSheets: string[]
+  fromNode: string
+}
+
+/** What a node is, as it reads itself (MESH_DATA_PLAN.md step 4); null where it doesn't say. */
+export interface NodeCapabilities {
+  diskTotal: number
+  diskFree: number
+  power: 'mains' | 'battery' | null
+  internet: 'up' | 'down' | 'cut' | null
 }
 
 export interface HeldData {
@@ -56,6 +68,7 @@ export interface HeldData {
   assetIds: string[]
   /** Everything taken in from peers since the node started (MESH_DATA_PLAN.md step 2). */
   receivedBytes: number
+  capabilities: NodeCapabilities | null
 }
 
 export function entityToHeld(e: Entity): HeldData | null {
@@ -86,12 +99,40 @@ export function entityToHeld(e: Entity): HeldData | null {
       loadingBytes: Number(s.loadingBytes),
       rate: s.rateBytesPerS,
       waitsBytes: Number(s.waitsBytes),
+      wholeSheets: [...s.wholeSheets],
+      fromNode: s.fromNode,
     })),
     reachM: h.reachM,
     bytes: Number(h.bytes),
     assetIds: [...h.assetIds],
     receivedBytes: Number(h.receivedBytes),
+    capabilities: h.capabilities
+      ? {
+          diskTotal: Number(h.capabilities.diskTotalBytes),
+          diskFree: Number(h.capabilities.diskFreeBytes),
+          power: (['mains', 'battery'] as const)[h.capabilities.power - 1] ?? null,
+          internet: (['up', 'down', 'cut'] as const)[h.capabilities.internet - 1] ?? null,
+        }
+      : null,
   }
+}
+
+/**
+ * A node's detail line in the link popover (MESH_DATA_PLAN.md step 4): "1.2 TB free of 2.0 TB · mains · internet up ·
+ * Terrain 84 squares, 2 sheets whole · 7.1 GB held". Only what the node says.
+ */
+export function nodeDetail(h: HeldData): string {
+  const parts: string[] = []
+  const c = h.capabilities
+  if (c && c.diskTotal > 0) parts.push(`${sizeText(c.diskFree)} free of ${sizeText(c.diskTotal)}`)
+  if (c?.power) parts.push(c.power)
+  if (c?.internet) parts.push(`internet ${c.internet}`)
+  for (const s of h.sources.filter((s) => s.edition && s.held > 0)) {
+    const sheets = s.wholeSheets.length
+    parts.push(`${shortName(s)} ${s.held.toLocaleString()} squares${sheets ? `, ${sheets} sheet${sheets === 1 ? '' : 's'} whole` : ''}`)
+  }
+  if (h.bytes > 0) parts.push(`${sizeText(h.bytes)} held`)
+  return parts.join(' · ')
 }
 
 /** `SourceTier` by its number on the wire. */
@@ -128,7 +169,9 @@ export function loadingText(s: HeldSource): { text: string; meta: string; title:
   if (s.waitsBytes > 0) return { text: `${pct}%`, meta: 'waits for cable', title: `${size} loaded, ${sizeText(s.waitsBytes)} waits for cable` }
   const left = (total - done) / Math.max(s.rate, 1)
   const eta = left < 90 ? `~${Math.max(1, Math.round(left))} s` : left < 5400 ? `~${Math.round(left / 60)} min` : `~${Math.round(left / 3600)} h`
-  return { text: `${pct}%`, meta: s.rate > 0 ? `${sizeText(s.rate)}/s · ${eta}` : 'nothing arriving', title: `${size} loaded` }
+  // Where it comes from, in the title beside the sizes (MESH_DATA_PLAN.md step 4).
+  const from = s.fromNode ? ` from ${s.fromNode}` : ''
+  return { text: `${pct}%`, meta: s.rate > 0 ? `${sizeText(s.rate)}/s · ${eta}` : 'nothing arriving', title: `${size} loaded${from}` }
 }
 
 /** One source, as its line says it: "06Z · 12 of 12 · 3.4 MB", "Off · kept to its next run". */

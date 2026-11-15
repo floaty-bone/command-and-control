@@ -66,6 +66,29 @@ pub fn no_internet() -> bool {
     NO_INTERNET.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The last outside fetch's outcome (MESH_DATA_PLAN.md step 4): 0 none yet, 1 a server answered, 2 none did.
+static REACHED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn reached(answered: bool) {
+    REACHED.store(if answered { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether this node reaches the internet, from its own fetches: cut by `--no-internet`, up when a server last
+/// answered at all (any status), down when none did, unknown when it never reached out.
+pub fn internet() -> crate::pb::NodeInternet {
+    internet_of(no_internet(), REACHED.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn internet_of(no_internet: bool, reached: u8) -> crate::pb::NodeInternet {
+    use crate::pb::NodeInternet;
+    match (no_internet, reached) {
+        (true, _) => NodeInternet::Cut,
+        (_, 1) => NodeInternet::Up,
+        (_, 2) => NodeInternet::Down,
+        _ => NodeInternet::Unspecified,
+    }
+}
+
 /// Fetches `req.url`, following redirects, and returns the body of a 2xx answer.
 pub async fn fetch(req: &Request<'_>) -> Result<Bytes, String> {
     if no_internet() {
@@ -74,9 +97,10 @@ pub async fn fetch(req: &Request<'_>) -> Result<Bytes, String> {
     let mut url = req.url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let fut = once(&url, req);
-        let answer = tokio::time::timeout(req.timeout, fut)
-            .await
-            .map_err(|_| format!("no answer within {} s", req.timeout.as_secs()))??;
+        let answer = tokio::time::timeout(req.timeout, fut).await.map_err(|_| {
+            reached(false);
+            format!("no answer within {} s", req.timeout.as_secs())
+        })??;
         match answer {
             Answer::Body(b) => return Ok(b),
             Answer::Redirect(to) => url = to,
@@ -99,9 +123,10 @@ async fn once(url: &str, req: &Request<'_>) -> Result<Answer, String> {
     };
     let host = uri.host().ok_or("the url has no host")?.to_string();
     let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
-    let tcp = TcpStream::connect((host.as_str(), port))
-        .await
-        .map_err(|e| format!("can't reach {host}: {e}"))?;
+    let tcp = TcpStream::connect((host.as_str(), port)).await.map_err(|e| {
+        reached(false);
+        format!("can't reach {host}: {e}")
+    })?;
     let _ = tcp.set_nodelay(true);
     let path = uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
     let authority = uri.authority().map_or(host.clone(), |a| a.to_string());
@@ -155,6 +180,8 @@ where
         .await
         .map_err(|e| e.to_string())?;
     let status = response.status();
+    // A server answered: the internet is up, whatever it said.
+    reached(true);
     if status.is_redirection() {
         let to = response
             .headers()
@@ -210,6 +237,15 @@ pub fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_internet_is_cut_by_the_flag_else_as_the_last_fetch_found_it() {
+        use crate::pb::NodeInternet;
+        assert_eq!(internet_of(false, 0), NodeInternet::Unspecified);
+        assert_eq!(internet_of(false, 1), NodeInternet::Up);
+        assert_eq!(internet_of(false, 2), NodeInternet::Down);
+        assert_eq!(internet_of(true, 1), NodeInternet::Cut);
+    }
 
     #[test]
     fn a_relative_redirect_stays_on_the_host() {

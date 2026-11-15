@@ -109,18 +109,19 @@ pub fn piece_timeout(piece_size: usize, rate_bytes_per_s: u32, latency_ms: u32) 
     there_and_back + Duration::from_secs_f64(airtime * 1.5) + Duration::from_secs(5)
 }
 
-/// What this node has taken in from peers: for the loading lines' rate, and the total.
+/// What this node has taken in from peers: for the loading lines' rate and holder, and the total.
 #[derive(Default)]
 pub struct Received {
-    recent: Mutex<VecDeque<(Instant, String, usize)>>,
+    /// When, which object, from which holder ("" when not known), how many bytes.
+    recent: Mutex<VecDeque<(Instant, String, String, usize)>>,
     total: AtomicU64,
 }
 
 impl Received {
-    pub fn add(&self, id: &str, bytes: usize) {
+    pub fn add(&self, id: &str, from: &str, bytes: usize) {
         self.total.fetch_add(bytes as u64, Ordering::Relaxed);
         let mut r = self.recent.lock().expect("received");
-        r.push_back((Instant::now(), id.to_string(), bytes));
+        r.push_back((Instant::now(), id.to_string(), from.to_string(), bytes));
         while r.front().is_some_and(|(at, ..)| at.elapsed() > RATE_WINDOW) {
             r.pop_front();
         }
@@ -134,13 +135,67 @@ impl Received {
     pub fn rates(&self) -> HashMap<String, f64> {
         let mut out: HashMap<String, f64> = HashMap::new();
         let r = self.recent.lock().expect("received");
-        for (at, id, n) in r.iter() {
+        for (at, id, _, n) in r.iter() {
             if at.elapsed() <= RATE_WINDOW {
                 *out.entry(id.clone()).or_default() += *n as f64 / RATE_WINDOW.as_secs_f64();
             }
         }
         out
     }
+
+    /// Bytes over the last 30 s by object and holder (MESH_DATA_PLAN.md step 4).
+    pub fn holders(&self) -> HashMap<String, HashMap<String, usize>> {
+        let mut out: HashMap<String, HashMap<String, usize>> = HashMap::new();
+        let r = self.recent.lock().expect("received");
+        for (at, id, from, n) in r.iter() {
+            if at.elapsed() <= RATE_WINDOW && !from.is_empty() {
+                *out.entry(id.clone()).or_default().entry(from.clone()).or_default() += n;
+            }
+        }
+        out
+    }
+}
+
+/// A holder of an object as the asker sees it (MESH_DATA_PLAN.md step 4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Holder {
+    pub id: String,
+    /// An asset's node: it serves only what no other holder has, its link and time being its own.
+    pub asset: bool,
+    /// Reached through another node rather than directly: its bytes cross two links.
+    pub via: bool,
+    /// Bytes a second its pieces came at, measured; None until one has.
+    pub rate: Option<f64>,
+}
+
+/// A holder at less than this share of the best measured rate is slow.
+const SLOW: f64 = 1.0 / 3.0;
+
+/// Holders best first: not an asset, then direct, then not slow, then by id. Each with its rank, equal for holders
+/// that share it.
+pub fn rank(holders: &[Holder]) -> Vec<(u8, &Holder)> {
+    let best = holders.iter().filter_map(|h| h.rate).fold(0.0, f64::max);
+    let key = |h: &Holder| {
+        let slow = h.rate.is_some_and(|r| r < best * SLOW);
+        u8::from(h.asset) << 2 | u8::from(h.via) << 1 | u8::from(slow)
+    };
+    let mut out: Vec<(u8, &Holder)> = holders.iter().map(|h| (key(h), h)).collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    out
+}
+
+/// Whom to ask for piece `n`: of the holders not yet tried for it, those sharing the best rank, the pieces spread
+/// over them. None when every holder has been tried.
+pub fn pick<'a>(n: usize, ranked: &[(u8, &'a Holder)], tried: &[String]) -> Option<&'a Holder> {
+    let left: Vec<&(u8, &Holder)> = ranked.iter().filter(|(_, h)| !tried.contains(&h.id)).collect();
+    let best = left.first()?.0;
+    let top: Vec<&Holder> = left.iter().take_while(|(r, _)| *r == best).map(|(_, h)| *h).collect();
+    Some(top[n % top.len()])
+}
+
+/// A running average of a holder's rate: the new measure weighs a quarter.
+pub fn blend(was: Option<f64>, now: f64) -> f64 {
+    was.map_or(now, |w| w * 0.75 + now * 0.25)
 }
 
 #[cfg(test)]
@@ -208,6 +263,46 @@ mod tests {
         let mut short = m.clone();
         short.pieces.pop();
         assert!(!sane(&short));
+    }
+
+    fn holder(id: &str, asset: bool, via: bool, rate: Option<f64>) -> Holder {
+        Holder { id: id.into(), asset, via, rate }
+    }
+
+    #[test]
+    fn an_asset_last_direct_before_via_slow_behind_and_unmeasured_counted_fast() {
+        let hs = [
+            holder("ops-2", false, false, None),
+            holder("asset-1", true, false, Some(1e6)),
+            holder("ops-1", false, false, Some(60_000.0)),
+            holder("store-2", false, true, Some(1e6)),
+            holder("store-1", false, false, Some(1e6)),
+        ];
+        let order: Vec<&str> = rank(&hs).iter().map(|(_, h)| h.id.as_str()).collect();
+        // ops-2, unmeasured, counts as fast; ops-1 at 6% of the best is slow; the asset's node last, however fast.
+        assert_eq!(order, ["ops-2", "store-1", "ops-1", "store-2", "asset-1"]);
+    }
+
+    #[test]
+    fn pieces_spread_over_the_best_and_the_next_rank_only_once_they_failed() {
+        let hs = [
+            holder("store-1", false, false, Some(1e6)),
+            holder("store-2", false, false, Some(9e5)),
+            holder("ops-1", false, false, Some(5e4)),
+            holder("asset-1", true, false, None),
+        ];
+        let ranked = rank(&hs);
+        let asked: Vec<&str> = (0..4).map(|n| pick(n, &ranked, &[]).unwrap().id.as_str()).collect();
+        assert_eq!(asked, ["store-1", "store-2", "store-1", "store-2"]);
+        let tried = vec!["store-1".to_string(), "store-2".to_string()];
+        assert_eq!(pick(0, &ranked, &tried).unwrap().id, "ops-1");
+        let tried = vec!["store-1".into(), "store-2".into(), "ops-1".into()];
+        assert_eq!(pick(0, &ranked, &tried).unwrap().id, "asset-1");
+        let tried = vec!["store-1".into(), "store-2".into(), "ops-1".into(), "asset-1".into()];
+        assert!(pick(0, &ranked, &tried).is_none());
+        // The only holder is asked, an asset's node or not.
+        let only = [holder("asset-1", true, true, Some(10.0))];
+        assert_eq!(pick(3, &rank(&only), &[]).unwrap().id, "asset-1");
     }
 
     #[test]

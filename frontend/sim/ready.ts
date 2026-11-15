@@ -171,7 +171,7 @@ async function main() {
       throw new Error(`${e.message}; last: ${JSON.stringify(terrainHeld() ?? null)}`)
     })
     const said = heldText(loading, 0)
-    if (!/^\d+%$/.test(said.text) || !/\/s · ~/.test(said.meta) || !/ of .* loaded$/.test(said.title ?? '')) throw new Error(`its line reads "${said.text}", "${said.meta}", "${said.title}"`)
+    if (!/^\d+%$/.test(said.text) || !/\/s · ~/.test(said.meta) || !/ of .* loaded( from \S+)?$/.test(said.title ?? '')) throw new Error(`its line reads "${said.text}", "${said.meta}", "${said.title}"`)
     // The cap holds, and data keeps coming: what the node takes in over 20 s while loading (its held data is said every
     // 3 s). Its link also serves the operator node's own loads (step 4 asks the faster holder), so it may take in
     // less. The line's own rate averages 30 s, which at first still holds the reach loaded uncapped just before.

@@ -149,6 +149,30 @@
 .link-popover__status {
   margin-left: auto;
 }
+/* A node's name: opens its detail line. Plain text until pointed at. */
+.link-popover__node {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.link-popover__node:hover:not(:disabled),
+.link-popover__node[aria-expanded='true'] {
+  color: var(--text);
+}
+.link-popover__node:disabled {
+  cursor: default;
+}
+/* What the node is and holds: one quiet line under its row, aligned with its name. */
+.link-popover__peers li.link-popover__detail {
+  display: block;
+  height: auto;
+  padding: 0 0 4px 14px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 
 /* Cut or Reconnect, in each peer row: quiet until pointed at. */
 .link-popover__action {

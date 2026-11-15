@@ -98,7 +98,8 @@ export const runName = (runMs: number) => `${String(new Date(runMs).getUTCHours(
 export function sizeText(bytes: number): string {
   if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`
   if (bytes < 1e9) return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`
-  return `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`
+  if (bytes < 1e12) return `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`
+  return `${(bytes / 1e12).toFixed(bytes < 1e13 ? 1 : 0)} TB`
 }
 
 /** One item of a source, live or from a snapshot: what the map draws and the inspector shows. */

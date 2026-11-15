@@ -653,6 +653,13 @@ export declare type HeldData = Message<"c2.v1alpha.HeldData"> & {
    * @generated from field: uint64 received_bytes = 7;
    */
   receivedBytes: bigint;
+
+  /**
+   * What the node is (MESH_DATA_PLAN.md step 4): its disk, power and internet.
+   *
+   * @generated from field: c2.v1alpha.NodeCapabilities capabilities = 8;
+   */
+  capabilities?: NodeCapabilities | undefined;
 };
 
 /**
@@ -660,6 +667,41 @@ export declare type HeldData = Message<"c2.v1alpha.HeldData"> & {
  * Use `create(HeldDataSchema)` to create a new message.
  */
 export declare const HeldDataSchema: GenMessage<HeldData>;
+
+/**
+ * What a node is, as it reads itself (MESH_DATA_PLAN.md step 4). Unknown is left unset, never guessed.
+ *
+ * @generated from message c2.v1alpha.NodeCapabilities
+ */
+export declare type NodeCapabilities = Message<"c2.v1alpha.NodeCapabilities"> & {
+  /**
+   * The volume holding its database.
+   *
+   * @generated from field: uint64 disk_total_bytes = 1;
+   */
+  diskTotalBytes: bigint;
+
+  /**
+   * @generated from field: uint64 disk_free_bytes = 2;
+   */
+  diskFreeBytes: bigint;
+
+  /**
+   * @generated from field: c2.v1alpha.NodePower power = 3;
+   */
+  power: NodePower;
+
+  /**
+   * @generated from field: c2.v1alpha.NodeInternet internet = 4;
+   */
+  internet: NodeInternet;
+};
+
+/**
+ * Describes the message c2.v1alpha.NodeCapabilities.
+ * Use `create(NodeCapabilitiesSchema)` to create a new message.
+ */
+export declare const NodeCapabilitiesSchema: GenMessage<NodeCapabilities>;
 
 /**
  * @generated from message c2.v1alpha.HeldSource
@@ -791,6 +833,21 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: uint64 waits_bytes = 20;
    */
   waitsBytes: bigint;
+
+  /**
+   * A versioned source's sheets of the edition in force whose every part this node holds, by object id
+   * (MESH_DATA_PLAN.md step 4; step 5 counts copies from them).
+   *
+   * @generated from field: repeated string whole_sheets = 21;
+   */
+  wholeSheets: string[];
+
+  /**
+   * The holder most of its bytes came from over the last 30 s; empty when nothing arrived (step 4).
+   *
+   * @generated from field: string from_node = 22;
+   */
+  fromNode: string;
 };
 
 /**
@@ -1347,6 +1404,66 @@ export declare type Shape = Message<"c2.v1alpha.Shape"> & {
  * Use `create(ShapeSchema)` to create a new message.
  */
 export declare const ShapeSchema: GenMessage<Shape>;
+
+/**
+ * @generated from enum c2.v1alpha.NodePower
+ */
+export enum NodePower {
+  /**
+   * @generated from enum value: NODE_POWER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: NODE_POWER_MAINS = 1;
+   */
+  MAINS = 1,
+
+  /**
+   * @generated from enum value: NODE_POWER_BATTERY = 2;
+   */
+  BATTERY = 2,
+}
+
+/**
+ * Describes the enum c2.v1alpha.NodePower.
+ */
+export declare const NodePowerSchema: GenEnum<NodePower>;
+
+/**
+ * From its own outside fetches: a server answering at all is up; no connection or no answer in time is down; the
+ * last outcome counts. Unset when it never reached out.
+ *
+ * @generated from enum c2.v1alpha.NodeInternet
+ */
+export enum NodeInternet {
+  /**
+   * @generated from enum value: NODE_INTERNET_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: NODE_INTERNET_UP = 1;
+   */
+  UP = 1,
+
+  /**
+   * @generated from enum value: NODE_INTERNET_DOWN = 2;
+   */
+  DOWN = 2,
+
+  /**
+   * Started with --no-internet.
+   *
+   * @generated from enum value: NODE_INTERNET_CUT = 3;
+   */
+  CUT = 3,
+}
+
+/**
+ * Describes the enum c2.v1alpha.NodeInternet.
+ */
+export declare const NodeInternetSchema: GenEnum<NodeInternet>;
 
 /**
  * @generated from enum c2.v1alpha.ReadyState

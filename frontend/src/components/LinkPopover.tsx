@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { LinkClass } from '../gen/c2/v1alpha/api_pb'
+import { nodeDetail, type HeldData } from '../data/onboard'
 import type { Link, Peer } from '../lib/useNodePicture'
 
 /** A link setting, as the harness applies it to every node in the mesh. */
@@ -58,14 +59,18 @@ function describe(link: Link): string {
 interface Props {
   peers: Peer[]
   link: Link
+  /** What each node holds and is, by node id (MESH_DATA_PLAN.md step 4). */
+  held: Map<string, HeldData>
   /** Sets the whole mesh's link, or one node's when `node` is given. */
   onSet: (impairment: Impairment, node?: string) => void
   onClose: () => void
 }
 
 /** The mesh link, behind the node badge: who is reachable, and a test harness to degrade the link. */
-export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
+export default function LinkPopover({ peers, link, held, onSet, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null)
+  // The node whose detail line is open: one at a time.
+  const [open, setOpen] = useState<string | null>(null)
 
   useEffect(() => {
     const away = (e: PointerEvent) => {
@@ -87,10 +92,22 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
       <ul className="link-popover__peers">
         {peers.map((p) => {
           const cut = link.cutNodes.includes(p.id)
+          const h = held.get(p.id)
+          const detail = h ? nodeDetail(h) : ''
           return (
-            <li key={p.id}>
+            <Fragment key={p.id}>
+            <li>
               <span className={`dot ${p.up ? 'dot--active' : p.revoked ? '' : 'dot--pending'}`} />
-              <span>{p.id}</span>
+              {/* What the node is and holds, in a line under it (MESH_DATA_PLAN.md step 4). */}
+              <button
+                className="link-popover__node"
+                aria-expanded={open === p.id}
+                disabled={!detail}
+                title={detail ? undefined : 'Says nothing of what it holds'}
+                onClick={() => setOpen(open === p.id ? null : p.id)}
+              >
+                {p.id}
+              </button>
               {/* The role its certificate gives it, not what it claims. */}
               <span className="link-popover__muted">{ROLE_LABEL[p.role] ?? p.role}</span>
               <span
@@ -110,6 +127,8 @@ export default function LinkPopover({ peers, link, onSet, onClose }: Props) {
                 </button>
               )}
             </li>
+            {open === p.id && detail && <li className="link-popover__detail">{detail}</li>}
+            </Fragment>
           )
         })}
       </ul>

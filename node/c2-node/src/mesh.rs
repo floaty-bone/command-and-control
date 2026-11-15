@@ -4,7 +4,7 @@
 //! keeps a table of the peers it hears; one silent for six seconds is down. Everything a node sends
 //! is a `PeerMessage` stamped with its id and clock.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -143,6 +143,8 @@ pub struct Mesh {
     outbox: Outbox,
     /// Objects lately served in pieces, with their manifests, newest first (MESH_DATA_PLAN.md step 2).
     serving: std::sync::Mutex<VecDeque<(String, Arc<Served>)>>,
+    /// Each holder's rate, measured from the pieces it sent, bytes a second (MESH_DATA_PLAN.md step 4).
+    holder_rates: std::sync::Mutex<HashMap<String, f64>>,
     /// Each configured endpoint with its class, as `--connect` and `--listen` say it (MESH_DATA_PLAN.md step 3).
     connect_classes: Vec<(String, LinkClass)>,
     listen_classes: Vec<(String, LinkClass)>,
@@ -314,6 +316,7 @@ impl Mesh {
             closed: AtomicBool::new(false),
             outbox: Outbox::new(),
             serving: Default::default(),
+            holder_rates: Default::default(),
             connect_classes,
             listen_classes,
             live_class: Default::default(),
@@ -388,7 +391,9 @@ impl Mesh {
                     if !m.bulk_out(&reply_from(&query), reply.len()).await {
                         return;
                     }
-                    let key = query.key_expr().clone();
+                    // On its own key, not the query's: the asker reads the holder from it, and a `*` there would
+                    // send every piece to whichever holder answers (MESH_DATA_PLAN.md step 4).
+                    let key = m.key(&format!("man/{id}/{}", m.node.node_id));
                     if let Err(e) = query.reply(key, reply).await {
                         tracing::warn!(error = %e, "could not answer a manifest query");
                     }
@@ -1016,7 +1021,7 @@ impl Mesh {
         if manifests.is_empty() {
             let got = self.fetch_object(id).await;
             if let Some((_, data)) = &got {
-                self.node.received.add(id, data.len());
+                self.node.received.add(id, "", data.len());
             }
             return got;
         }
@@ -1026,7 +1031,7 @@ impl Mesh {
             if !m.whole.is_empty() {
                 if crate::objects::id_of(&m.whole) == id && crate::objects::check(&m.whole, &m.content_type).is_ok() {
                     self.bulk_in(m.whole.len()).await;
-                    self.node.received.add(id, m.whole.len());
+                    self.node.received.add(id, &holder, m.whole.len());
                     return Some((m.content_type, m.whole));
                 }
                 self.reject("object not matching its id");
@@ -1106,7 +1111,10 @@ impl Mesh {
         }
         let mut missing: VecDeque<usize> = (0..count).filter(|&n| have[n].is_none()).collect();
         let (started, resumed) = (Instant::now(), count - missing.len());
+        // The holders each piece was asked of and didn't come from; and how many each sent (for the log).
+        let mut tried: Vec<Vec<String>> = vec![Vec::new(); count];
         let mut tries = vec![0usize; count];
+        let mut sent: BTreeMap<String, usize> = BTreeMap::new();
         let mut asked = tokio::task::JoinSet::new();
         loop {
             // Off a cable mid-load: stop at the next piece, the ones held kept for when one returns (step 3).
@@ -1115,10 +1123,17 @@ impl Mesh {
                 tracing::info!(id, held, of = count, "off a cable: the load stops");
                 return Loaded::Stopped;
             }
+            // The nearest holder first (MESH_DATA_PLAN.md step 4), ranked again as their rates are measured.
+            let known = self.holders(holders).await;
+            let ranked = crate::pieces::rank(&known);
             while asked.len() < crate::pieces::IN_FLIGHT
                 && let Some(n) = missing.pop_front()
             {
-                let holder = holders[(n + tries[n]) % holders.len()].clone();
+                let Some(holder) = crate::pieces::pick(n, &ranked, &tried[n]) else {
+                    // Every holder tried for it: the next pass tries again, from what is held.
+                    return Loaded::Stopped;
+                };
+                let holder = holder.id.clone();
                 let size = (m.size as usize - n * m.piece_size as usize).min(m.piece_size as usize);
                 let me = self.clone();
                 let id = id.to_string();
@@ -1130,7 +1145,8 @@ impl Mesh {
             let Some(Ok((n, holder, got))) = asked.join_next().await else { break };
             match got {
                 Some(bytes) if crate::pieces::piece_ok(m, n, &bytes) => {
-                    self.node.received.add(id, bytes.len());
+                    self.node.received.add(id, &holder, bytes.len());
+                    *sent.entry(holder).or_default() += 1;
                     // Still coming after longer than a read on demand may wait: reads on demand take what is held
                     // meanwhile, rather than each finding that out by waiting.
                     if started.elapsed() > crate::pieces::ON_DEMAND {
@@ -1153,10 +1169,15 @@ impl Mesh {
                         self.reject("a piece not matching its hash");
                     }
                     tracing::debug!(id, n, holder, "a piece didn't come; asking the next holder");
+                    tried[n].push(holder);
                     tries[n] += 1;
                     if tries[n] >= holders.len().max(2) || self.cut_from("").await {
                         // No holder answers for it now: the next pass tries again, from what is held.
                         return Loaded::Stopped;
+                    }
+                    if tried[n].len() >= holders.len() {
+                        // A lone holder is asked once more.
+                        tried[n].clear();
                     }
                     missing.push_back(n);
                 }
@@ -1170,7 +1191,8 @@ impl Mesh {
         };
         match whole {
             Some(data) => {
-                tracing::info!(id, pieces = count, resumed, secs = started.elapsed().as_secs(), "object loaded in pieces");
+                let from = sent.iter().map(|(h, n)| format!("{h}:{n}")).collect::<Vec<_>>().join(",");
+                tracing::info!(id, pieces = count, resumed, from, secs = started.elapsed().as_secs(), "object loaded in pieces");
                 let st = self.node.state.lock().await;
                 let _ = st.db.drop_pieces(id);
                 Loaded::Whole(data)
@@ -1179,8 +1201,26 @@ impl Mesh {
         }
     }
 
+    /// The holders of an object as this node sees them: an asset's node or not by its certificate's role, direct or
+    /// via another node by its presence, its rate as measured (MESH_DATA_PLAN.md step 4).
+    async fn holders(&self, ids: &[String]) -> Vec<crate::pieces::Holder> {
+        let peers = self.peers.lock().await;
+        let rates = self.holder_rates.lock().expect("holder rates");
+        ids.iter()
+            .map(|id| {
+                let p = peers.get(id);
+                crate::pieces::Holder {
+                    id: id.clone(),
+                    asset: p.is_some_and(|p| p.role == "asset"),
+                    via: p.is_some_and(|p| !p.via.is_empty()),
+                    rate: rates.get(id).copied(),
+                }
+            })
+            .collect()
+    }
+
     /// Asks `holder` for piece `n` of `id`, after spending its airtime on this node's link, and waits for it as long
-    /// as the slower of the two links needs.
+    /// as the slower of the two links needs. The holder's rate is measured from the asking to the answer.
     async fn ask_piece(&self, holder: &str, id: &str, n: usize, size: usize) -> Option<Vec<u8>> {
         if !self.piece_in(size).await || self.cut_from(holder).await {
             return None;
@@ -1191,6 +1231,7 @@ impl Mesh {
             let rate = [mine.rate_bytes_per_s, theirs.rate_bytes_per_s].into_iter().filter(|&r| r > 0).min().unwrap_or(0);
             (rate, mine.latency_ms + theirs.latency_ms)
         };
+        let asked = Instant::now();
         let replies = self
             .session
             .get(format!("{}?{}", self.key(&format!("piece/{holder}/{id}/{n}")), self.asking()))
@@ -1199,7 +1240,12 @@ impl Mesh {
             .ok()?;
         let reply = replies.recv_async().await.ok()?;
         let sample = reply.result().ok()?;
-        Some(sample.payload().to_bytes().to_vec())
+        let bytes = sample.payload().to_bytes().to_vec();
+        let secs = asked.elapsed().as_secs_f64().max(1e-3);
+        let mut rates = self.holder_rates.lock().expect("holder rates");
+        let was = rates.get(holder).copied();
+        rates.insert(holder.to_string(), crate::pieces::blend(was, bytes.len() as f64 / secs));
+        Some(bytes)
     }
 
     /// Sends a request to `home` as a signed command and returns its answer.

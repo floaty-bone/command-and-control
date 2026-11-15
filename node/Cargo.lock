@@ -467,6 +467,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "md-5",
  "netcdf-reader",
  "parquet",

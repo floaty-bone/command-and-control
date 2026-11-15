@@ -344,23 +344,102 @@ between two nodes as opposed to each node's own class.
 
 ## Step 4: Holdings announced, the nearest holder asked
 
+*Outlined 2026-11-14; designed in full 2026-11-15 before building.*
+
 **What the operator sees.**
-- A node's inspector says what it is and holds: `gw-1 · store · disk 1.2 TB free · mains · internet up · Terrain
-  Morocco 84 tiles 7.1 GB · GFS 12Z`.
-- An asset's On board line says where it loads from: `from gw-1 over cable`.
+- **A node's detail, in the link popover.** The popover already lists every node (step 3: `Reachable · cable`).
+  Clicking a node's row opens one quiet line under it, and clicking again (or another row) closes it: `1.2 TB free of
+  2 TB · mains · internet up · Terrain 84 squares, 2 sheets whole · 7.1 GB`. Only what the node says: a node that
+  doesn't know its power leaves it out; one that never reaches outside says nothing of the internet. The node's
+  role is already on the row, and its class beside it.
+- **Where an asset loads from.** While a source loads, its On board line's title (where step 3 put the sizes, to
+  keep the line one line) adds the holder: `256 of 323 MB loaded from store-h`. Bulk crosses only cables (step 3), so
+  "over cable" is not said; the holder is.
 
-**Wire.** `HeldData` gains, per versioned source, the sheets held whole (their ids), and the node's capabilities:
-disk total and free, power (mains or battery), internet (up, down, cut by `--no-internet`), links and their class.
+**Wire.**
+- `HeldData.capabilities` (`NodeCapabilities`): `disk_total_bytes`, `disk_free_bytes` (the volume holding the node's
+  database, read each pass), `power` (`MAINS`, `BATTERY`, unset when unknown), `internet` (`UP`, `DOWN`, `CUT` by
+  `--no-internet`, unset when the node never reached out). Its link class is already in its presence (step 3).
+- `HeldSource.whole_sheets`: for a versioned source, the object ids of the sheets of the edition in force whose every
+  part this node holds. Step 5 counts copies from these; here they are shown as a count.
+- `HeldSource.from_node`: the holder most of the source's bytes came from over the last 30 s; empty when nothing
+  arrived.
 
-**Node.** `fetch_object` asks the nodes announcing the object's sheet first, best link first (cable, then radio,
-then satcom), and only then every peer, as today. Found in step 2: a loader spreads its pieces over every holder
-that answers, so a node on a slow radio spends its own airtime serving a peer that could have asked a store over a
-wire (`sim:ready`'s asset took in 13 to 74 KB/s of its 64 KB/s while the operator node loaded from it too). A holder
-behind a slower link than another's is asked only for what the faster ones lack.
+**Node.**
+- **Disk and power** read from the system: Windows `GetDiskFreeSpaceExW`, `GetSystemPowerStatus`; elsewhere
+  `statvfs` and `/sys/class/power_supply` (mains online, or a battery and no mains online). Unknown is left unset,
+  never guessed.
+- **Internet** from the node's own outside fetches (`sources/http.rs`): a server answering at all (any HTTP status)
+  is up, no connection or no answer in time is down, the last outcome counts. `--no-internet` is cut.
+- **The nearest holder asked first.** Every holder of an object already answers its manifest (step 2), so who holds
+  it is known per object; what changes is whom the pieces are asked of. Holders are ranked by:
+  1. **Not an asset.** An asset's node serves only what no other holder has: its link and time are its own (found
+     in step 2: the operator node loaded from the asset and took a third of its link).
+  2. **Nearest:** a direct link before a peer reached via another node (the presence's `via`), whose bytes cross
+     two links.
+  3. **Not slow:** each holder's rate is measured from the pieces it sends (bytes over the time from asking to the
+     answer, a running average); a holder at less than a third of the best measured is slow. Unmeasured counts as
+     fast, so every holder gets measured once.
+  4. Then the node id, so ties are stable.
 
-**Checks.** `sim:ready` adds a second holder behind a slow link: the asset loads from the near one; the near one cut,
-it loads the rest from the far one. Then the store is cut off from the operator and the asset: an asset given a new
-area inside the operator laptop's theatre loads it from the laptop, and turns ready, with no store heard.
+  The pieces are spread over the holders sharing the best rank (several stores on one LAN share the work) and the
+  rest are asked only for a piece the best haven't answered: "a holder behind a slower link is asked only for what
+  the faster ones lack". A holder that fails a piece is skipped for that piece; the load stops, as today, when no
+  holder is left to try.
+- `Received` keeps each piece's holder, so a source's `from_node` is the holder most of its bytes came from.
+
+**Edge cases.** One holder only: it is asked, whatever its rank (an asset with the only copy still serves it). A fast
+holder cut mid-load: its pieces fail, the next rank is asked for them and the rest. A holder's rate measured while
+the asker's own link was the bottleneck reads all holders alike, so none is slow: right, since none would be faster.
+Rates are kept per node for as long as the node runs; a holder that was slow and got faster is measured again by the
+pieces it still answers when the faster ones fail, and otherwise stays behind, which costs nothing while the others
+answer.
+
+**Limits, said.** The rank uses the node's view of its peers (role from the certificate, `via` from presence), not a
+measured path. Small objects sent whole still take the first good answer from any holder, as today.
+
+**Checks.**
+- Unit tests: the rank (an asset last, direct before via, slow behind, unmeasured counted fast); the holder of a piece
+  (spread over the best, the next rank only after they failed); capabilities read on this PC (a disk size, the
+  power); the internet's state from outcomes.
+- `npm run sim:holders` (new, test mesh 7346–7348: store, operator, asset; ALPHA-1): its own sim, as `sim:ready` is
+  already 13 checks and these need the operator node to hold what the asset lacks.
+  1. Both the operator and asset nodes hold ALPHA-1's reach; the operator node's detail reads its disk, the store's
+     reads its terrain sheets whole.
+  2. ALPHA-1's node on radio; an order 60 km west given anyway; the operator node loads toward it from the store.
+  3. The operator node capped at 64 KB/s (the holder behind a slow link); ALPHA-1's node back on a cable capped at
+     512 KB/s: it loads toward the order from the store, its line saying `from store-h`, and the operator node serves
+     at most a few pieces (each node's log names each object's holders).
+  4. The store cut off from everyone, mid-load (no store heard): ALPHA-1's node loads the rest from the operator node
+     (cap lifted), its line saying `from ops-h`, and the order turns ready.
+- Browser: the popover's detail line, and the title of a loading line, at 11 px.
+
+**Out of scope.** Choosing which node becomes a store from these capabilities (decision 4, later); counting copies
+(step 5); the path between two nodes measured rather than inferred (step 3's limit).
+
+**As built (2026-11-15).** ✅
+- **As designed:** `HeldData.capabilities` (`machine.rs`: the disk under the database by `GetDiskFreeSpaceExW` or
+  `statvfs`, power by `GetSystemPowerStatus` or `/sys/class/power_supply`, internet from `sources/http.rs`'s last
+  outcome); `HeldSource.whole_sheets` and `from_node`; holders ranked and picked (`pieces::rank`, `pieces::pick`),
+  each holder's rate a running average of its pieces (`Mesh::holder_rates`); the popover's detail line; the loading
+  title's `from <node>`. The node making a versioned source announces its own holdings of it as a line, so step 5 can
+  count it as a copy.
+- **Every holder was `*` since step 2.** A holder answered a manifest on the asker's key, `man/<id>/*`, and the asker
+  read the holder from its last segment: every piece went to `piece/*/…`, which any holder answered, so step 2's
+  spread over holders never happened and ranking had nothing to rank. A holder now answers on its own key.
+- **A group cut off between two revisions stays on the older one** (ISSUES.md, for step 6). The store makes squares
+  in rounds and signs a revision after each; cut off mid-way, its newest revision is whole nowhere, the older one the
+  laptop holds whole is never listed to the asset, and the asset stays on its first: its order stayed Data short. In
+  `sim:holders` the store's region is a box round the test, done in a couple of minutes, and it is cut once the
+  laptop holds its newest whole. Step 6's union now covers one maker's revisions too.
+- **Checked.** Unit tests: the rank, the pick (spread over the best, the next rank only after they failed, a lone
+  holder asked), the disk read here, the power and internet states. `sim:holders`, 5 checks: both nodes hold the
+  reach; the detail lines read `3.2 GB free of 238 GB · mains · Terrain 17 squares, 1 sheet whole · 64 MB held` and
+  the store's sheets; with the operator node behind 16 KB/s it served 4 pieces and the store 117 (`… loaded from
+  store-h`); the store cut off mid-load and unheard, the square in flight finished from the operator node (39 of its
+  62 pieces) and every later one came from it (2,690 pieces), and the order turned ready, 9 of 9. `sim:ready` passes
+  its 13; on its 64 KB/s cable the asset now takes in 52 KB/s (13 to 74 in step 3, while the operator node loaded
+  from it). In the browser: the popover's detail line under the node's name, 11 px.
 
 ---
 
@@ -416,7 +495,8 @@ two halves of a split mesh must merge on heal without a central counter deciding
 - Certificates: `pki` gives every operator certificate the perishable sources' rights, listed source by source
   (`data/wx-gfs,data/wx-ecmwf,...`). No `data/perishable` shorthand: a source's tier is said by its own publisher, so
   a right by tier would let a standby call terrain perishable and sign it.
-- `editions.rs`: editions of one version from several makers are held together; a reader takes each sheet from any
+- `editions.rs` (found in step 4, ISSUES.md: a group cut off between two revisions stays on the older one; one
+  maker's revisions are held as a union too): editions of one version from several makers are held together; a reader takes each sheet from any
   of them. The same sheet (or, for a perishable run, the same tile) with different bytes from two makers is the
   alarm above, and the second is refused.
 - Freshness from the lease: no live lease on a source means no fetcher is heard; the source entity's last
@@ -469,6 +549,7 @@ builds; every sim passes.
 | Item 19 step 5 | Readiness shown (On board by tier, `reach_short` problem), never enforced | Step 1 checks it per order and asks the operator to confirm when short (the user, 2026-11-14). The problem stays for the area | Drones decide alone under jamming: an order without its data is unsafe (DATA_STRATEGY.md) |
 | Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); no size cap (removed 2026-11-14) | A radio can't carry terrain; a cap set before each asset's storage is known only cuts data |
 | Item 17 step 2, `Mesh::fetch_object` | Whole objects, 5 s | Pieces, resumable, timed by the link (step 2) | ISSUES.md: a square never arrives over a radio |
+| Step 2 of this item, `load_pieces` | Pieces spread round-robin over every holder that answers | Holders ranked: not an asset, direct, not slow; the best share the pieces, the rest only for what they lack (step 4) | An operator node took a third of an asset's link loading from it while the store had the same |
 | Item 19 step 4, `onboard::choose` | The newest edition whole over the reach in force; what it doesn't name let go | An edition with a sheet not yet in is never whole; nothing of the source let go until its sheets are in (step 2). The edition a node holds whole stays in force until a newer one is whole, listed by its publisher or not (step 3) | Over a slow link a new revision named no parts while its sheets came, and every square held was let go; on a radio, readiness read 0% of a route held whole, as the store lists only its newest revision |
 | `impair.rs` | Four priorities, one link | `Tier::Bulk`; a class per link with budgets (steps 2, 3) | DATA_STRATEGY.md §4.4 |
 | Item 14 step 3, `sources/lease.rs` | One fetcher per source, the lowest id holding the lease | The lowest `(fetch_rank, id)`; standby laptops (step 6) | A laptop with a lower id than the store would take weather from it; a cut group needs its own fetcher |

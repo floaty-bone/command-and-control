@@ -198,6 +198,33 @@ message HeldData {
   repeated string asset_ids = 6;
   // Everything taken in from peers since the node started, pieces and whole objects (MESH_DATA_PLAN.md step 2).
   uint64 received_bytes = 7;
+  // What the node is (MESH_DATA_PLAN.md step 4): its disk, power and internet.
+  NodeCapabilities capabilities = 8;
+}
+
+// What a node is, as it reads itself (MESH_DATA_PLAN.md step 4). Unknown is left unset, never guessed.
+message NodeCapabilities {
+  // The volume holding its database.
+  uint64 disk_total_bytes = 1;
+  uint64 disk_free_bytes = 2;
+  NodePower power = 3;
+  NodeInternet internet = 4;
+}
+
+enum NodePower {
+  NODE_POWER_UNSPECIFIED = 0;
+  NODE_POWER_MAINS = 1;
+  NODE_POWER_BATTERY = 2;
+}
+
+// From its own outside fetches: a server answering at all is up; no connection or no answer in time is down; the
+// last outcome counts. Unset when it never reached out.
+enum NodeInternet {
+  NODE_INTERNET_UNSPECIFIED = 0;
+  NODE_INTERNET_UP = 1;
+  NODE_INTERNET_DOWN = 2;
+  // Started with --no-internet.
+  NODE_INTERNET_CUT = 3;
 }
 
 message HeldSource {
@@ -236,6 +263,11 @@ message HeldSource {
   uint32 rate_bytes_per_s = 19;
   // What is wanted and not held, while the node isn't on a cable to load bulk (MESH_DATA_PLAN.md step 3).
   uint64 waits_bytes = 20;
+  // A versioned source's sheets of the edition in force whose every part this node holds, by object id
+  // (MESH_DATA_PLAN.md step 4; step 5 counts copies from them).
+  repeated string whole_sheets = 21;
+  // The holder most of its bytes came from over the last 30 s; empty when nothing arrived (step 4).
+  string from_node = 22;
 }
 
 // How an order's asset stands with one source along the order's route (MESH_DATA_PLAN.md step 1).
