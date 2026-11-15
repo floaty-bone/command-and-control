@@ -4,7 +4,7 @@ Plan: [PLANNER_PROCESS_PLAN.md](./PLANNER_PROCESS_PLAN.md).
 
 | # | Step | Status | Commit |
 | - | ---- | ------ | ------ |
-| 1 | Every route search in a planner process the node supervises | | |
+| 1 | Every route search in a planner process the node supervises | ✅ | 5540944 |
 
 **Step 1 done 2026-11-15.** Every route search (`plans::plan_for`: orders, bids, routes asked for, replans; and
 `plans::sweep`) runs in a `c2-node planner` process the node starts from its own executable: the same functions, on a
