@@ -13,8 +13,8 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 | 3 | Links by class, and the load over a wire | ✅ | 8ac7543 |
 | 4 | Holdings announced, the nearest holder asked | ✅ | 756306a |
 | 5 | Two copies of critical data | ✅ | 0ee749a |
-| 6 | No centre: a cut group keeps going | | |
-| 7 | A build per role | | |
+| 6 | No centre: a cut group keeps going | ✅ | 52f93ea |
+| 7 | A build per role | ✅ | 52f93ea |
 
 *Outlined 2026-11-13, after item 17; to be planned in full before it starts.* The user: the internet can be cut from
 every node, and critical data (terrain first) must stay available; the mesh mixes drones, operator laptops and
