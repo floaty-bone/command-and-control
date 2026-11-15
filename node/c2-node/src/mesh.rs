@@ -902,6 +902,12 @@ impl Mesh {
         None
     }
 
+    /// The peers heard now and not revoked, each with its certificate's role (MESH_DATA_PLAN.md step 5: copies are
+    /// counted only on nodes heard now).
+    pub async fn up_peers(&self) -> Vec<(String, String)> {
+        self.peers.lock().await.iter().filter(|(_, p)| p.up && !p.revoked).map(|(id, p)| (id.clone(), p.role.clone())).collect()
+    }
+
     /// The node this mesh carries.
     pub fn node(&self) -> &Arc<Node> {
         &self.node

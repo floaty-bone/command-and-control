@@ -48,6 +48,9 @@ export interface HeldSource {
    *  came from over the last 30 s, empty when nothing arrived (MESH_DATA_PLAN.md step 4). */
   wholeSheets: string[]
   fromNode: string
+  /** The nodes its node counts as holding a whole copy of what it holds for, itself included (MESH_DATA_PLAN.md
+   *  step 5); empty on an asset's node and where it isn't counted. */
+  copies: string[]
 }
 
 /** What a node is, as it reads itself (MESH_DATA_PLAN.md step 4); null where it doesn't say. */
@@ -101,6 +104,7 @@ export function entityToHeld(e: Entity): HeldData | null {
       waitsBytes: Number(s.waitsBytes),
       wholeSheets: [...s.wholeSheets],
       fromNode: s.fromNode,
+      copies: [...s.copies],
     })),
     reachM: h.reachM,
     bytes: Number(h.bytes),

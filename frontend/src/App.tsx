@@ -1534,6 +1534,7 @@ export default function App() {
               ticked={layers.ticked}
               onToggle={layers.toggle}
               held={held}
+              selfNode={client?.nodeId ?? ''}
               onOnboard={(on) =>
                 act({ case: 'overrideEntity', value: { entityId: selectedSource.id, fieldPath: 'source.onboard_off', value: create(EntitySchema, { source: { onboardOff: !on } }) } })
               }

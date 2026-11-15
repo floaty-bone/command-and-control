@@ -121,3 +121,22 @@ Notes:
 - **Left in ISSUES.md:** a source's wanted counts a square twice while two editions name it.
 - Two runs were stopped by Claude Code for low memory while the store made all of Morocco; the small region fixed it.
 
+
+**Step 5 done 2026-11-15.** Designed in full in the plan first (it was an outline). Each node but an asset's counts,
+for each critical source, the nodes heard now that hold a whole copy of what it holds for, of the edition in force
+(itself included): from the sheets each announces whole and, new on the wire, a bitmap of the parts held of each sheet
+held in part. A critical source's inspector says `Copies  2 · ops-c, store-c`; fewer than `--copies` (default 2) raises
+a Caution alert on the source, `Too few copies · Terrain heights: one copy left (ops-c)`, one id whoever raises it, not
+while the source's bytes are arriving here; it clears once there are enough. `--store` has any node hold every square of
+each critical edition, not only its reach. New check `npm run sim:copies` (test mesh 7349–7351): a laptop started with
+`--store` fills from the maker and counts two copies; the maker stopped, one copy and the alert; ALPHA-1's node loads
+toward its order from the laptop alone and turns ready (9 of 9 squares); the maker back, the alert clears.
+Notes:
+- **The check stopped the maker too early.** The maker plans each round of squares when it starts it, so the revision
+  in progress when the order is given was planned without it; the check now waits for the laptop to hold the second
+  revision after the order, the first planned with it.
+- **C: filled to 0 bytes** and nothing could run: every stopped or killed check had left its mesh (terrain databases)
+  in the system temp folder since 2026-11-08. The checks now keep them in `target/tmp` on D: (`frontend/sim/scratch.ts`,
+  `C2_SCRATCH` overrides), `bench:route` too; the project's local Claude Code settings put its temp and the npm cache on
+  D: as well.
+- One run was stopped by Claude Code for low memory while the demo stack ran beside it (the maker uses ~1 GB).

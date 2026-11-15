@@ -8,6 +8,7 @@ pub mod backoff;
 pub mod bids;
 pub mod capable;
 pub mod checks;
+pub mod copies;
 pub mod cot;
 pub mod crash;
 pub mod data;

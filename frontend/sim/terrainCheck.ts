@@ -1,6 +1,6 @@
 import { inflateSync } from 'node:zlib'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir } from './scratch'
 import { join } from 'node:path'
 import { fromBinary } from '@bufbuild/protobuf'
 import { ClientRole } from '../src/gen/c2/v1alpha/api_pb'

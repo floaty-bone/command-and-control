@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, openSync, rmSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { tmpdir } from 'node:os'
+import { tmpdir } from './scratch'
 import { join } from 'node:path'
 import { ClientRole } from '../src/gen/c2/v1alpha/api_pb'
 import { NodeClient } from '../src/lib/nodeClient'

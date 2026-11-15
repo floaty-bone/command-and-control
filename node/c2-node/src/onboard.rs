@@ -177,6 +177,8 @@ struct Want {
 struct EditionWants {
     sheets: Vec<String>,
     parts: Vec<crate::pb::SheetPart>,
+    /// A store (`--store`, MESH_DATA_PLAN.md step 5): every part wanted, the reach's first.
+    all: bool,
 }
 
 /// What one source asks of this node, worked out from its entity (and its editions' parts, where it has them).
@@ -212,7 +214,7 @@ fn wants_of(source_id: &str, s: &Source, weather: &[(f64, f64)], terrain: &[(f64
                 }
                 for p in &ed.parts {
                     let t = WeatherTile { lat0: p.lat0, lon0: p.lon0, size_deg: p.size_deg, ..Default::default() };
-                    let Some(near) = rank_of(terrain, &t) else { continue };
+                    let Some(near) = rank_of(terrain, &t).or(ed.all.then_some(terrain.len())) else { continue };
                     let bytes = set.tiles.iter().find(|t| t.object_id == p.object_id).map_or(0, |t| u64::from(t.bytes));
                     out.push(Want { id: p.object_id.clone(), source: source_id.into(), order: (0, 0, near), bytes });
                 }
@@ -314,7 +316,7 @@ async fn pass(node: &Node) -> HeldData {
     let mut chosen: HashMap<String, Chosen> = HashMap::new();
     for (id, s) in sources.iter().filter(|(_, s)| !s.editions.is_empty() && s.fetcher != node.node_id) {
         let kept = node.in_force.lock().expect("in force").get(id).cloned();
-        chosen.insert(id.clone(), choose(node, s, kept, &terrain, &pinned, now).await);
+        chosen.insert(id.clone(), choose(node, s, kept, &terrain, &pinned, now, crate::copies::is_store() && s.critical).await);
     }
     {
         let mut in_force = node.in_force.lock().expect("in force");
@@ -373,7 +375,7 @@ async fn pass(node: &Node) -> HeldData {
     say_old(node, &sources, now).await;
     // Each versioned source's sheets held whole (MESH_DATA_PLAN.md step 4): of the edition in force here, or, on its
     // maker, of its newest; with the parts held and named, which the maker says as its own line.
-    let mut whole: HashMap<&str, (Vec<String>, u32, u32, String)> = HashMap::new();
+    let mut whole: HashMap<&str, (Holding, String)> = HashMap::new();
     for (id, s) in sources.iter().filter(|(_, s)| !s.editions.is_empty()) {
         let e = if s.fetcher == node.node_id {
             crate::editions::in_force_here(node, id, s)
@@ -381,10 +383,13 @@ async fn pass(node: &Node) -> HeldData {
             chosen.get(id).and_then(|c| c.in_force.clone())
         };
         if let Some(e) = e {
-            let (sheets, held, named) = whole_sheets(node, &e).await;
-            whole.insert(id.as_str(), (sheets, held, named, edition_name(&e)));
+            whole.insert(id.as_str(), (holding(node, &e).await, edition_name(&e)));
         }
     }
+    // Whole copies of what this node holds for, of each critical source (MESH_DATA_PLAN.md step 5).
+    let arriving: BTreeSet<&str> =
+        kept.iter().filter(|w| rates.get(&w.id).is_some_and(|r| *r > 0.0)).map(|w| w.source.as_str()).collect();
+    let copies = count_copies(node, &sources, &kept, &whole, &arriving).await;
     // What is held now, by source.
     let pinned: BTreeMap<String, (String, u64)> = {
         let st = node.state.lock().await;
@@ -448,13 +453,16 @@ async fn pass(node: &Node) -> HeldData {
                 loading_bytes,
                 rate_bytes_per_s: rate.round() as u32,
                 waits_bytes: waits.get(id.as_str()).copied().unwrap_or(0),
-                whole_sheets: whole.get(id.as_str()).map(|w| w.0.clone()).unwrap_or_default(),
+                whole_sheets: whole.get(id.as_str()).map(|w| w.0.whole.clone()).unwrap_or_default(),
+                part_sheets: whole.get(id.as_str()).map(|w| w.0.parts.clone()).unwrap_or_default(),
+                copies: copies.get(id.as_str()).cloned().unwrap_or_default(),
                 from_node: most_from(kept.iter().filter(|w| w.source == *id).filter_map(|w| from.get(&w.id))),
             }
         })
         // A source this node makes, versioned: what it holds of its own edition, so its copies are counted too.
         .chain(sources.iter().filter(|(_, s)| s.fetcher == node.node_id).filter_map(|(id, s)| {
-            let (sheets, held, named, edition) = whole.get(id.as_str())?.clone();
+            let (h, edition) = whole.get(id.as_str())?;
+            let (held, named, edition) = (h.held, h.named, edition.clone());
             Some(HeldSource {
                 source_id: id.clone(),
                 name: s.name.clone(),
@@ -463,7 +471,8 @@ async fn pass(node: &Node) -> HeldData {
                 edition,
                 tier: s.tier,
                 critical: s.critical,
-                whole_sheets: sheets,
+                whole_sheets: h.whole.clone(),
+                part_sheets: h.parts.clone(),
                 ..Default::default()
             })
         }))
@@ -491,10 +500,23 @@ fn most_from<'a>(by: impl Iterator<Item = &'a HashMap<String, usize>>) -> String
     total.into_iter().max_by_key(|&(h, n)| (n, std::cmp::Reverse(h))).map(|(h, _)| h.to_string()).unwrap_or_default()
 }
 
-/// An edition's sheets this node holds every part of, by object id, from the sheets it has (MESH_DATA_PLAN.md step 4);
-/// and its parts held and named over the sheets it has. A sheet naming no part (all sea) isn't counted: holding
-/// nothing is no copy.
-async fn whole_sheets(node: &Node, e: &crate::pb::Edition) -> (Vec<String>, u32, u32) {
+/// What a node holds of an edition (MESH_DATA_PLAN.md steps 4, 5), from the sheets it has.
+#[derive(Debug, Clone, Default)]
+struct Holding {
+    /// The sheets it holds every part of, by object id. A sheet naming no part (all sea) isn't counted: holding
+    /// nothing is no copy.
+    whole: Vec<String>,
+    /// The sheets it holds in part, with which parts.
+    parts: Vec<crate::pb::SheetHeld>,
+    /// Parts held and named over the sheets it has.
+    held: u32,
+    named: u32,
+    /// Each part's object id: its sheet and its place in that sheet's list, for counting copies.
+    place: HashMap<String, (String, usize)>,
+}
+
+/// What this node holds of an edition: each sheet from its cache, or, on the maker, its own object.
+async fn holding(node: &Node, e: &crate::pb::Edition) -> Holding {
     let mut lists = Vec::new();
     for sheet in &e.sheets {
         let cached = node.sheets.lock().expect("sheets").get(&sheet.object_id).cloned();
@@ -511,17 +533,110 @@ async fn whole_sheets(node: &Node, e: &crate::pb::Edition) -> (Vec<String>, u32,
         }
     }
     let st = node.state.lock().await;
-    let (mut out, mut held, mut named) = (Vec::new(), 0u32, 0u32);
+    let mut out = Holding::default();
     for (id, list) in lists {
-        let parts: Vec<&str> = list.parts.iter().map(|p| p.object_id.as_str()).filter(|p| !p.is_empty()).collect();
-        let have = parts.iter().filter(|p| st.db.has_object(p).unwrap_or(false)).count();
-        held += have as u32;
-        named += parts.len() as u32;
-        if !parts.is_empty() && have == parts.len() {
-            out.push(id);
+        let have: Vec<bool> = list
+            .parts
+            .iter()
+            .map(|p| !p.object_id.is_empty() && st.db.has_object(&p.object_id).unwrap_or(false))
+            .collect();
+        let named = list.parts.iter().filter(|p| !p.object_id.is_empty()).count();
+        let held = have.iter().filter(|h| **h).count();
+        out.held += held as u32;
+        out.named += named as u32;
+        for (i, p) in list.parts.iter().enumerate().filter(|(_, p)| !p.object_id.is_empty()) {
+            out.place.insert(p.object_id.clone(), (id.clone(), i));
+        }
+        if named > 0 && held == named {
+            out.whole.push(id);
+        } else if held > 0 {
+            out.parts.push(crate::pb::SheetHeld { sheet_id: id, parts: crate::copies::bitmap(have) });
         }
     }
-    (out, held, named)
+    out
+}
+
+/// Counts, for each critical versioned source, the nodes holding a whole copy of the squares this node holds for, of
+/// its edition in force: itself, and every peer heard now but an asset's, by what it announces (MESH_DATA_PLAN.md
+/// step 5). Raises a Caution alert on the source when there are fewer than `--copies`, unless its bytes are arriving
+/// here now (this node is about to be one; one merely wanting what no holder has is not); clears it once there are
+/// enough. Not on an asset's node.
+async fn count_copies(
+    node: &Node,
+    sources: &[(String, Source)],
+    kept: &[Want],
+    whole: &HashMap<&str, (Holding, String)>,
+    arriving: &BTreeSet<&str>,
+) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    if node.is_asset_node() {
+        return out;
+    }
+    let peers = match node.mesh.get() {
+        Some(m) => m.up_peers().await,
+        None => Vec::new(),
+    };
+    for (id, s) in sources.iter().filter(|(_, s)| s.critical && s.fetcher != node.node_id) {
+        let Some((mine, _)) = whole.get(id.as_str()) else { continue };
+        // The squares this node holds for, as places in the edition in force's sheets.
+        let wanted: Vec<(String, usize)> =
+            kept.iter().filter(|w| w.source == *id).filter_map(|w| mine.place.get(&w.id).cloned()).collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        let mut copies = Vec::new();
+        if crate::copies::holds_all(&mine.whole, &mine.parts, &wanted) {
+            copies.push(node.node_id.clone());
+        }
+        {
+            let st = node.state.lock().await;
+            for (peer, _) in peers.iter().filter(|(_, role)| role != "asset") {
+                let Some(e) = st.store.get(&format!("node-{peer}")) else { continue };
+                let Some(h) = e.held_data.as_ref().and_then(|h| h.sources.iter().find(|x| x.source_id == *id)) else {
+                    continue;
+                };
+                if crate::copies::holds_all(&h.whole_sheets, &h.part_sheets, &wanted) {
+                    copies.push(peer.clone());
+                }
+            }
+        }
+        copies.sort();
+        say_copies(node, id, s, &copies, arriving.contains(id.as_str())).await;
+        out.insert(id.clone(), copies);
+    }
+    out
+}
+
+/// Raises, changes or clears the source's too-few-copies alert. One id whoever raises it: laptops seeing the same
+/// shortage raise one alert.
+async fn say_copies(node: &Node, id: &str, s: &Source, copies: &[String], loading: bool) {
+    let alert_id = format!("copies-{id}");
+    let said = node.said_few.lock().expect("said few").get(id).cloned();
+    match crate::copies::short(copies) {
+        Some(what) if !loading => {
+            let detail = format!("{}: {what}", s.name);
+            if said.as_deref() == Some(detail.as_str()) {
+                return;
+            }
+            node.said_few.lock().expect("said few").insert(id.to_string(), detail.clone());
+            node.raise_alert(crate::pb::Alert {
+                alert_id,
+                level: crate::pb::AlertLevel::Caution as i32,
+                subject_id: id.to_string(),
+                subject_name: s.name.clone(),
+                rule: "Too few copies".into(),
+                detail,
+                raised_time: Some(timestamp(Node::now_ms())),
+                ..Default::default()
+            })
+            .await;
+        }
+        None if said.is_some() => {
+            node.said_few.lock().expect("said few").remove(id);
+            node.clear_raised_alert(&alert_id).await;
+        }
+        _ => {}
+    }
 }
 
 /// A versioned source's editions as this node stands with them.
@@ -545,9 +660,11 @@ fn edition_name(e: &crate::pb::Edition) -> String {
 /// before it; and the next, wanted beside it. `kept` is the one this node had in force: it stays until a newer one is
 /// whole here, even once its publisher no longer lists it (a store lists only its newest revision, and over a radio a
 /// node may take minutes to read each new one's sheets; MESH_DATA_PLAN.md step 3).
-async fn choose(node: &Node, s: &Source, kept: Option<crate::pb::Edition>, terrain: &[(f64, f64)], pinned: &BTreeMap<String, (String, u64)>, now: i64) -> Chosen {
+/// A store (`all`) takes every part as within its reach (MESH_DATA_PLAN.md step 5).
+#[allow(clippy::too_many_arguments)]
+async fn choose(node: &Node, s: &Source, kept: Option<crate::pb::Edition>, terrain: &[(f64, f64)], pinned: &BTreeMap<String, (String, u64)>, now: i64, all: bool) -> Chosen {
     let in_reach = |p: &crate::pb::SheetPart| {
-        terrain.iter().any(|&(la, lo)| (la - p.lat0).abs() < 1e-6 && (c2_wx::wrap_lon(lo) - c2_wx::wrap_lon(p.lon0)).abs() < 1e-6)
+        all || terrain.iter().any(|&(la, lo)| (la - p.lat0).abs() < 1e-6 && (c2_wx::wrap_lon(lo) - c2_wx::wrap_lon(p.lon0)).abs() < 1e-6)
     };
     // Each edition's parts within reach, how many are held, and whether its sheets were all had: one whose sheets
     // aren't in yet is never whole, or a new edition would go into force over the one held (MESH_DATA_PLAN.md step 2).
@@ -574,7 +691,7 @@ async fn choose(node: &Node, s: &Source, kept: Option<crate::pb::Edition>, terra
         in_force = Some(k);
     }
     let next = crate::editions::next(&s.editions, in_force.as_ref());
-    let mut wants = EditionWants::default();
+    let mut wants = EditionWants { all, ..Default::default() };
     let mut next_out = None;
     let mut known = true;
     for (e, parts, held, sheets) in &by {

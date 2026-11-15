@@ -445,21 +445,76 @@ measured path. Small objects sent whole still take the first good answer from an
 
 ## Step 5: Two copies of critical data
 
-**What the operator sees.** Each critical source says how many whole copies the mesh holds for each region: `Terrain
-heights · 2 copies (gw-1, store-2)`. Fewer than `copies` raises a Caution problem on the source: `one copy left
-(gw-1)`.
+*Outlined 2026-11-14; designed in full 2026-11-15 before building.*
+
+**What the operator sees.**
+- **A critical source's detail** (the Sources panel, the source's inspector) gets a line: `Copies  2 · store-c,
+  ops-1`. It says how many whole copies the mesh holds of what this operator node holds for (its assets' theatre; on
+  a store, the whole edition), as the operator's own node hears it, naming the nodes. A group cut off sees its own:
+  `1 · ops-2`.
+- **Fewer than `copies` (2)** raises a **Caution alert** on the source, as *Data out of date* does: `Too few copies ·
+  Terrain heights: one copy left (ops-2)`, or `no whole copy heard`. It clears once there are enough. Alerts are the
+  existing place for a source's trouble (problems are drawn on assets only); clicking it opens the source.
+- Not while the source's bytes are arriving at this node (over the last 30 s): it is about to be a copy, so a fresh
+  mesh doesn't alarm while its laptops fill. Merely wanting squares no holder has doesn't count as loading.
+
+**What a copy is.** A node, other than an asset's (it may be lost with its aircraft; it holds only its own reach),
+that holds every square this node holds for, of the edition in force here: a laptop holding the theatre is a copy
+of it, a store holding the region is a copy of anything in it, this node counts itself. A holder on another revision
+of the edition doesn't count meanwhile (its sheets have other ids): an undercount while a store grows, never an
+overcount.
+
+**Wire.**
+- `HeldSource.part_sheets` (`SheetHeld`: a sheet's object id and a bitmap of which of its listed parts are held), for
+  the sheets of the edition in force held in part; sheets held whole stay in `whole_sheets` (step 4). A laptop's
+  theatre is a few bitmaps of 50 bytes; a store's region is whole sheets.
+- `HeldSource.copies`: the nodes this node counts as holding a whole copy, itself included, sorted.
 
 **Node.**
-- A **store** is a node started with `--store` (decision 4), any node: a store machine, or an operator laptop
-  carried to a site with no store. It holds every critical edition whole for its configured regions, copying from
-  any whole holder over cable at bulk priority.
-- Every node counts whole copies from the holdings announced (step 4), **from every whole holder, not only stores**:
-  an operator laptop holding the theatre whole is a copy of it. The count is of the holders this node hears, so a
-  group cut off sees its own: `Terrain heights · 1 copy here (ops-2)`.
+- **`--store`** (decision 4): any node holds every square of each critical edition in force, not only its reach,
+  from whichever holders have them (step 4's ranking), over cable at bulk priority. The node making the edition
+  needs no flag: it holds what it makes.
+- **Counting**, each pass, on every node but an asset's: for each critical versioned source, the squares this node
+  wants (each with its sheet id and place in that sheet's list); each up peer's announced holdings (whole sheets,
+  bitmaps) and this node's own checked against them. Only peers heard now: a stopped store drops out at once, not
+  when its entity expires.
+- **The alert** `copies-<source>`, one id whoever raises it, so laptops seeing the same shortage raise one alert.
+- `--copies N` (default 2) sets how many are enough, beside `--order-gate`.
 
-**Checks.** `sim:ready` with two stores: the second fills from the first; the first stopped, the problem is raised
-and an asset still loads its area from the second. Both stores cut off: the operator laptop's theatre counts as the
-group's one copy, and the asset still loads from it.
+**Edge cases.** A node holding for nothing (no assets known) counts nothing and raises nothing. The maker (fetcher)
+counts itself only for what its objects hold (`has_object`). A peer that never announced part bitmaps (from before
+this step) counts by its whole sheets only.
+
+**Limits, said.** The count is of whole copies of this node's area, not per square: two laptops each holding half
+the theatre are no copy. Revisions differing undercount, as above, until step 6's union.
+
+**Checks.**
+- Unit tests: the bitmap made and read; a copy found from whole sheets and bitmaps; a holder missing one square isn't
+  one; an asset's node never counts.
+- `npm run sim:copies` (new, test mesh 7349–7351, the store's region a box round the test as `sim:holders`): the
+  maker `store-c`, an operator laptop `ops-c` started with `--store`, ALPHA-1's node.
+  1. `ops-c` fills from the maker: it holds the edition's sheets whole, its source line reads `2 · ops-c, store-c`,
+     no alert.
+  2. ALPHA-1's node on radio; an order 60 km west given anyway.
+  3. The maker stopped: `ops-c` reads `1 · ops-c` and raises `Too few copies · Terrain heights: one copy left
+     (ops-c)`.
+  4. ALPHA-1's node on a cable loads toward the order from `ops-c`, the group's one copy, and the order turns ready.
+  5. The maker back: two copies again, the alert cleared.
+- Browser: the Copies line in the source's inspector.
+
+**Out of scope.** Choosing stores from capabilities (later); moving copies to where they are short; copies of
+perishable data (it ages out; step 6's standbys fetch it again).
+
+**Built 2026-11-15, as designed.**
+- **The check, not the node:** the maker plans each round of squares when it starts it, so the revision in progress
+  when the order is given doesn't hold the order's squares; stopped then, the group never held the route's far end
+  (7 of 9). `sim:copies` waits for the laptop to hold the second revision after the order whole.
+- **Checked.** Unit tests: the bitmap, a copy from whole sheets and bitmaps, one square missing is none, another
+  revision's sheet counts nothing, the short count's words. `sim:copies`, 5 checks, twice: `2 · ops-c, store-c` and no
+  alert; the order waits for a cable and the laptop copies r3; the maker stopped, `1 · ops-c` and `Too few copies ·
+  Terrain heights: one copy left (ops-c)`; ALPHA-1's node loads from the laptop alone, 9 of 9 squares along the route,
+  ready; the maker back, the alert cleared. Browser (ops-c's page): the source's On board section reads `Copies  2
+  ops-c, store-c`.
 
 ---
 

@@ -270,6 +270,8 @@ pub struct Node {
     pub said_old: std::sync::Mutex<std::collections::HashSet<String>>,
     /// What this node has taken in from peers (MESH_DATA_PLAN.md step 2).
     pub received: crate::pieces::Received,
+    /// Sources this node has raised too few copies for, with what it said (MESH_DATA_PLAN.md step 5).
+    pub said_few: std::sync::Mutex<HashMap<String, String>>,
     /// The folder holding its database, whose disk it announces (MESH_DATA_PLAN.md step 4).
     data_dir: OnceLock<std::path::PathBuf>,
     /// Objects on their way, one fetch each: a second asker waits for the first.
@@ -407,6 +409,7 @@ impl Node {
             in_force: Default::default(),
             said_old: Default::default(),
             received: Default::default(),
+            said_few: Default::default(),
             data_dir: OnceLock::new(),
             loading: Default::default(),
             load_list: Default::default(),

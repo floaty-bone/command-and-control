@@ -268,6 +268,17 @@ message HeldSource {
   repeated string whole_sheets = 21;
   // The holder most of its bytes came from over the last 30 s; empty when nothing arrived (step 4).
   string from_node = 22;
+  // The sheets of the edition in force held in part, each with which of its parts (MESH_DATA_PLAN.md step 5).
+  repeated SheetHeld part_sheets = 23;
+  // The nodes this node counts as holding a whole copy of what it holds for, itself included, sorted (step 5).
+  repeated string copies = 24;
+}
+
+// A sheet held in part (MESH_DATA_PLAN.md step 5): bit i of `parts` (least significant first, byte by byte) is the
+// sheet's i-th listed part.
+message SheetHeld {
+  string sheet_id = 1;
+  bytes parts = 2;
 }
 
 // How an order's asset stands with one source along the order's route (MESH_DATA_PLAN.md step 1).

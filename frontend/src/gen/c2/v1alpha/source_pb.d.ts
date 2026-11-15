@@ -848,6 +848,20 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: string from_node = 22;
    */
   fromNode: string;
+
+  /**
+   * The sheets of the edition in force held in part, each with which of its parts (MESH_DATA_PLAN.md step 5).
+   *
+   * @generated from field: repeated c2.v1alpha.SheetHeld part_sheets = 23;
+   */
+  partSheets: SheetHeld[];
+
+  /**
+   * The nodes this node counts as holding a whole copy of what it holds for, itself included, sorted (step 5).
+   *
+   * @generated from field: repeated string copies = 24;
+   */
+  copies: string[];
 };
 
 /**
@@ -855,6 +869,30 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
  * Use `create(HeldSourceSchema)` to create a new message.
  */
 export declare const HeldSourceSchema: GenMessage<HeldSource>;
+
+/**
+ * A sheet held in part (MESH_DATA_PLAN.md step 5): bit i of `parts` (least significant first, byte by byte) is the
+ * sheet's i-th listed part.
+ *
+ * @generated from message c2.v1alpha.SheetHeld
+ */
+export declare type SheetHeld = Message<"c2.v1alpha.SheetHeld"> & {
+  /**
+   * @generated from field: string sheet_id = 1;
+   */
+  sheetId: string;
+
+  /**
+   * @generated from field: bytes parts = 2;
+   */
+  parts: Uint8Array;
+};
+
+/**
+ * Describes the message c2.v1alpha.SheetHeld.
+ * Use `create(SheetHeldSchema)` to create a new message.
+ */
+export declare const SheetHeldSchema: GenMessage<SheetHeld>;
 
 /**
  * How an order's asset stands with one source along the order's route (MESH_DATA_PLAN.md step 1).

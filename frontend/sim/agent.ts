@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir } from './scratch'
 import { join } from 'node:path'
 import { AgentEventKind, AgentJobState, AgentMode, ClientRole, EventType, type AgentEvent, type AgentJob } from '../src/gen/c2/v1alpha/api_pb'
 import { Template, type Entity } from '../src/gen/c2/v1alpha/entity_pb'

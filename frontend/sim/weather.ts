@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { crc32, deflateSync } from 'node:zlib'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir } from './scratch'
 import { join } from 'node:path'
 import { ClientRole, EventType } from '../src/gen/c2/v1alpha/api_pb'
 import type { Entity } from '../src/gen/c2/v1alpha/entity_pb'

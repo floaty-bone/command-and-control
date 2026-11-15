@@ -87,6 +87,13 @@ struct Args {
     /// Objects larger than this, KiB, travel in pieces; smaller ones whole.
     #[arg(long, default_value_t = 256)]
     piece_over_kb: usize,
+    /// Hold every square of each critical edition in force, not only the reach (MESH_DATA_PLAN.md step 5): a copy for
+    /// the mesh, on a store machine or a laptop carried to a site with none.
+    #[arg(long)]
+    store: bool,
+    /// Whole copies of critical data the mesh should hold; fewer raises a Caution alert on the source (step 5).
+    #[arg(long, default_value_t = 2)]
+    copies: u32,
 
     /// Keep a terrain store here (TERRAIN_PLAN.md): Copernicus GLO-30's tiles as published, held regions in full and
     /// the rest as needed. Only a node with one makes terrain from GLO-30; others take it from the mesh.
@@ -308,6 +315,8 @@ async fn main() -> std::io::Result<()> {
     }
     c2_node::readiness::set_refuse(args.order_gate == "refuse");
     c2_node::pieces::set_sizes(args.piece_kb, args.piece_over_kb);
+    c2_node::copies::set_store(args.store);
+    c2_node::copies::set_wanted(args.copies);
     if args.no_internet {
         c2_node::sources::http::set_no_internet(true);
         tracing::info!("no internet: every outside fetch is refused");

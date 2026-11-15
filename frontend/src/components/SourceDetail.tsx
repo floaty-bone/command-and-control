@@ -9,6 +9,7 @@ export function SourceDetail({
   ticked,
   onToggle,
   held,
+  selfNode,
   onOnboard,
 }: {
   source: Source
@@ -17,6 +18,8 @@ export function SourceDetail({
   onToggle: (key: string) => void
   /** What every node holds on board, by node id. */
   held: ReadonlyMap<string, HeldData>
+  /** The node this page is on: its count of copies is the one shown. */
+  selfNode: string
   /** Switches it on or off on board, for every node. */
   onOnboard: (on: boolean) => void
 }) {
@@ -92,7 +95,7 @@ export function SourceDetail({
           )}
         </Section>
       )}
-      <OnBoardSection source={s} held={held} onOnboard={onOnboard} />
+      <OnBoardSection source={s} held={held} selfNode={selfNode} onOnboard={onOnboard} />
       {s.layers.length > 0 && (
         <Section title="Layers">
           {s.layers.map((l) => (
@@ -113,7 +116,10 @@ export function SourceDetail({
  * Who holds it on board (WEATHER_PLAN.md step 3): the roles its file names, the switch that turns it off for every
  * node, which node fetches it and which hold it.
  */
-function OnBoardSection({ source: s, held, onOnboard }: { source: Source; held: ReadonlyMap<string, HeldData>; onOnboard: (on: boolean) => void }) {
+function OnBoardSection({ source: s, held, selfNode, onOnboard }: { source: Source; held: ReadonlyMap<string, HeldData>; selfNode: string; onOnboard: (on: boolean) => void }) {
+  // Whole copies of what this page's node holds for, as it counts them (MESH_DATA_PLAN.md step 5).
+  const mine = held.get(selfNode)?.sources.find((x) => x.sourceId === s.id)
+  const copies = mine?.critical && mine.copies ? mine.copies : null
   const holders = [...held.values()]
     .filter((h) => h.sources.some((x) => x.sourceId === s.id && x.held > 0))
     .map((h) => h.node)
@@ -133,6 +139,14 @@ function OnBoardSection({ source: s, held, onOnboard }: { source: Source; held: 
         )}
       </Prop>
       {s.fetcher && <Prop label="Fetched by">{s.fetcher}</Prop>}
+      {copies && mine && mine.held > 0 && (
+        <Prop label="Copies" tone={copies.length < 2 ? 'warn' : undefined}>
+          <span title={`Nodes holding every square ${selfNode} holds for, of the edition in force: assets' nodes aren't counted`}>
+            {copies.length}
+          </span>
+          {copies.length > 0 && <span className="prop-meta">{copies.join(', ')}</span>}
+        </Prop>
+      )}
       {holders.length > 0 && (
         <Prop label="Nodes" wrap>
           <span className="prop-text">{holders.join(' · ')}</span>

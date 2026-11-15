@@ -11,11 +11,11 @@
 //   npm run bench:route -- --release         a release build (slower to build, ~10% quicker to plan)
 //   npm run bench:route -- --jobs 2          plans at once (default 4)
 //
-// Each plan's full report is kept in <tmp>/c2-bench/<name>.txt and its mesh, with --mesh, in dev/meshes/replay/ for
+// Each plan's full report is kept in target/tmp/c2-bench/<name>.txt and its mesh, with --mesh, in dev/meshes/replay/ for
 // dev/mesh.html. Builds into CARGO_TARGET_DIR when set, so it can stay off the demo's node/target.
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
-import { tmpdir, cpus } from 'node:os'
+import { cpus } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,7 +23,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const NODE = join(ROOT, 'node')
 const MESHES = join(ROOT, 'frontend', 'dev', 'meshes')
 const BENCH = join(MESHES, 'bench')
-const OUT = join(tmpdir(), 'c2-bench')
+// Beside the code, not the system's temp folder (the user, 2026-11-15: C: fills up).
+const OUT = join(ROOT, 'target', 'tmp', 'c2-bench')
 
 const args = process.argv.slice(2)
 const flag = (f) => args.includes(f)
