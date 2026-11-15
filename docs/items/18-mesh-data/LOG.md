@@ -12,7 +12,7 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 | 2 | Transfers in pieces | ✅ | 9ec65ce |
 | 3 | Links by class, and the load over a wire | ✅ | 8ac7543 |
 | 4 | Holdings announced, the nearest holder asked | ✅ | 756306a |
-| 5 | Two copies of critical data | | |
+| 5 | Two copies of critical data | ✅ | 0ee749a |
 | 6 | No centre: a cut group keeps going | | |
 | 7 | A build per role | | |
 
