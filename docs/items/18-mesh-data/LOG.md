@@ -10,7 +10,7 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 | ---- | ---- | ------ | ------ |
 | 1 | Ready for the order: critical data along the route, the operator confirms when short | ✅ | 23508e2 |
 | 2 | Transfers in pieces | ✅ | 9ec65ce |
-| 3 | Links by class, and the load over a wire | ✅ | (this commit) |
+| 3 | Links by class, and the load over a wire | ✅ | 8ac7543 |
 | 4 | Holdings announced, the nearest holder asked | | |
 | 5 | Two copies of critical data | | |
 | 6 | No centre: a cut group keeps going | | |
