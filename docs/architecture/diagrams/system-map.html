@@ -126,7 +126,7 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
     <a href="#processes" id="tab-processes">Processes</a>
     <a href="#inside" id="tab-inside">Inside c2-node</a>
   </nav>
-  <p>Checked against the code at commit 2f7f953 on 14 Nov 2026 (the source is unchanged since cfbb87c). Drawn from the source; ARCHITECTURE.md only for where each role runs. Click any block to inspect it.</p>
+  <p>Checked against the code at commit e71ba3c on 15 Nov 2026. Drawn from the source; ARCHITECTURE.md only for where each role runs. Click any block to inspect it.</p>
 </header>
 
 <div class="main">
@@ -158,15 +158,16 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
   <p class="note" style="margin:0 0 6px">In development the three machines above collapse onto one PC: six nodes, three agents, one flight controller, one simulator. <code>concurrently -k</code> runs five launchers; each launcher reuses a process already on its port.</p>
   <div class="tbl"><table>
     <tr><th>Process</th><th>Binary</th><th>Ports</th><th>Plays</th><th>Started by</th><th>If it stops</th></tr>
-    <tr class="grp-row"><td colspan="6">Nodes · scripts/ensure-node.mjs (builds with cargo -j 2, then <code>c2-node pki</code> for missing keys)</td></tr>
-    <tr><td>asset-1</td><td class="m">c2-node</td><td class="m">7071 · zenoh 7447</td><td>asset node; the small vehicles; flies BRAVO-2 through the flight controller (<code>--mcu tcp:127.0.0.1:5760</code>)</td><td>ensure-node</td><td>restarted after 10 s; reloads from asset-1.db</td></tr>
-    <tr><td>ops-1</td><td class="m">c2-node</td><td class="m">7070 · zenoh 7448</td><td>operator node the browser uses; connects to asset-1; agent</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
-    <tr><td>ops-2</td><td class="m">c2-node</td><td class="m">7072 · zenoh 7449</td><td>second operator, only linked to ops-1; keeps positions within 1 km of 31.05,-7.92</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
-    <tr><td>gw-1</td><td class="m">c2-node</td><td class="m">7073 · zenoh 7450 · CoT 8087</td><td>gateway, linked to ops-1: history (Parquet), CoT to TAK, <span class="fix">fetches node/sources, keeps the terrain store</span> (if geodesy/egm2008-1.pgm is there)</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
-    <tr><td>asset-2</td><td class="m">c2-node</td><td class="m">7074 · zenoh 7451</td><td>GOLF-7, the helicopter; linked to asset-1; agent</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
-    <tr><td>asset-3</td><td class="m">c2-node</td><td class="m">7075 · zenoh 7452</td><td>ALPHA-1, the delta wing; linked to asset-1; agent</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr class="grp-row"><td colspan="6">Nodes · scripts/ensure-node.mjs (builds with cargo -j 2, the asset nodes' edge build into target/edge, then <code>c2-node pki --standby</code> for missing keys)</td></tr>
+    <tr><td>asset-1</td><td class="m">c2-node</td><td class="m">7071 · zenoh 7447</td><td>asset node on the edge build; the small vehicles; flies BRAVO-2 through the flight controller (<code>--mcu tcp:127.0.0.1:5760</code>)</td><td>ensure-node</td><td>restarted after 10 s; reloads from asset-1.db</td></tr>
+    <tr><td>ops-1</td><td class="m">c2-node</td><td class="m">7070 · zenoh 7448</td><td>operator node the browser uses; connects to asset-1; agent; stands by for the perishable sources (<code>--sources</code>)</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>ops-2</td><td class="m">c2-node</td><td class="m">7072 · zenoh 7449</td><td>second operator, only linked to ops-1; keeps positions within 1 km of 31.05,-7.92; stands by for the perishable sources</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>gw-1</td><td class="m">c2-node</td><td class="m">7073 · zenoh 7450 · CoT 8087</td><td>gateway, linked to ops-1: history (Parquet), CoT to TAK, fetches node/sources first (rank 0), keeps the terrain store and signs its editions (if geodesy/egm2008-1.pgm is there)</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>asset-2</td><td class="m">c2-node</td><td class="m">7074 · zenoh 7451</td><td>GOLF-7, the helicopter; linked to asset-1; agent; edge build</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
+    <tr><td>asset-3</td><td class="m">c2-node</td><td class="m">7075 · zenoh 7452</td><td>ALPHA-1, the delta wing; linked to asset-1; agent; edge build</td><td>ensure-node</td><td>restarted after 10 s</td></tr>
     <tr class="grp-row"><td colspan="6">Children of nodes</td></tr>
     <tr><td>3 × agent</td><td class="m">c2-agent</td><td class="m">client of 127.0.0.1:7070 / 7074 / 7075</td><td>one beside ops-1, asset-2, asset-3 (<code>--agent</code>); model from scripts/model.mjs</td><td>its node (agent_proc.rs)</td><td>restarted by its node, 2 s backing off to 60 s; stops with the node</td></tr>
+    <tr><td><span class="fix">6 × planner</span></td><td class="m">c2-node planner</td><td class="m">pipe to its node</td><td>every route search of its node: orders, bids, replans, sweeps; reads terrain and weather from the node's db read-only; held to 4 GB</td><td>its node (planner.rs), at its first plan</td><td>its plan answered "The planner stopped"; started again at the next plan; killed past its deadline</td></tr>
     <tr><td>Model server</td><td class="m">ollama serve</td><td class="m">11434</td><td>local model (qwen3.5:4b) shared by all three agents; only when no ANTHROPIC_API_KEY</td><td>model.mjs, if installed and not running</td><td>not restarted</td></tr>
     <tr class="grp-row"><td colspan="6">Other launchers</td></tr>
     <tr><td>Flight controller</td><td class="m">mcu-sitl-quadcopter</td><td class="m">5760 (TCP)</td><td>BRAVO-2's firmware on the PC, simulated vehicle inside; starts hovering 300 m up</td><td>ensure-mcu.mjs (builds firmware/ first)</td><td>not restarted; BRAVO-2 shows no autopilot contact</td></tr>
@@ -181,7 +182,7 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
 
 <section>
   <p class="zone-label">Node roles · what the role really switches</p>
-  <p class="note" style="margin:0 0 6px">One binary, <code>c2-node</code>. The role is not a flag: it comes from the node's certificate (<code>c2-node pki --node id:role</code>). Peers take it from the certificate, not from what the node says.</p>
+  <p class="note" style="margin:0 0 6px">One codebase, <code>c2-node</code>, built per role: an asset's node on the <span class="fix">edge build</span> (no fetchers, bridges or history). The role itself is not a flag: it comes from the node's certificate (<code>c2-node pki --node id:role</code>), and peers take it from there.</p>
   <div class="tbl"><table>
     <tr><th></th><th>asset</th><th>operator</th><th>gateway</th></tr>
     <tr><td>Plans, checks, replans, fits</td><td class="y" colspan="3"><span class="fix">any node, for the assets its own clients publish</span> (in practice asset nodes)</td></tr>
@@ -190,17 +191,19 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
     <tr><td>Writes zones, teams, rules, presets, link settings</td><td class="n">refused</td><td class="y">yes</td><td class="n">refused</td></tr>
     <tr><td>Sends corrections (overrides)</td><td class="n">refused</td><td class="y">yes</td><td class="y">yes (from TAK)</td></tr>
     <tr><td>Its agent, asked in words</td><td class="y"><span class="fix">asks each time; acts alone only under a job</span></td><td class="y">by its card and the ask</td><td>—</td></tr>
+    <tr><td>Fetches outside data (<code>--sources</code>)</td><td class="n"><span class="fix">never; not in its build</span></td><td class="y"><span class="fix">stands by: perishable and event sources, while no store is heard</span></td><td class="y"><span class="fix">first (rank 0)</span></td></tr>
+    <tr><td>Signs data editions (terrain)</td><td class="n">no right</td><td class="n">no right</td><td class="y">with the <code>data</code> right</td></tr>
     <tr><td>History in Parquet (<code>--history</code>)</td><td class="n">ignored</td><td class="n">ignored</td><td class="y">yes</td></tr>
     <tr><td>CoT / TAK, Lattice bridge</td><td class="n">ignored</td><td class="n">ignored</td><td class="y">yes</td></tr>
     <tr><td>Serves a browser</td><td class="y" colspan="3">any node (the client API is always on)</td></tr>
   </table></div>
-  <p class="note">Switched by flags on any role: <code>--sources</code> (fetch outside data; one fetcher per source by a 180 s lease), <code>--terrain-store</code> (+ <code>--egm2008</code>), <code>--agent &lt;model&gt;</code>, <code>--mcu</code>, <code>--vehicles</code>, <code>--scope-km/--scope-center</code>, <code>--onboard-mb</code>.</p>
+  <p class="note">Switched by flags on any role: <code>--sources</code> (fetch what its certificate may publish; one fetcher per source by a 180 s lease, rank then id; <code>--no-standby</code> opts out), <code>--terrain-store</code> (+ <code>--egm2008</code>), <code>--store</code>, <code>--copies N</code>, <code>--planner process|inline</code>, <code>--planner-mb</code>, <code>--agent &lt;model&gt;</code>, <code>--mcu</code>, <code>--vehicles</code>, <code>--scope-km/--scope-center</code>, <code>--no-internet</code>, <code>--order-gate</code>.</p>
 </section>
 
 <section>
   <p class="zone-label">Binaries · what each is built from</p>
   <ul class="list">
-    <li><b>c2-node</b><span>crates c2-node + <code>c2-route</code> (planner) + <code>c2-wx</code> (weather tiles). Rust, tokio; heavy planning on <code>spawn_blocking</code> and on scoped threads (c2-route par.rs, up to 16 cores).</span></li>
+    <li><b>c2-node</b><span>crates c2-node + <code>c2-route</code> (planner) + <code>c2-wx</code> (weather tiles). Rust, tokio. <span class="fix">Built per role by Cargo features: <code>gateway</code> (default: fetch + bridges), <code>operator</code>/<code>store</code> (fetch), <code>edge</code> (neither; 31.9 MB against 47.6 MB, 323 crates against 378). Route searches run in a <code>c2-node planner</code> child</span>, on scoped threads (c2-route par.rs, up to 16 cores).</span></li>
     <li><b>c2-agent</b><span>crate c2-agent, <span class="fix">linking c2-node's library</span> (the protobuf types) <span class="fix">and c2-route</span> (settings, authority). Talks to Claude over HTTPS or a local model over HTTP.</span></li>
     <li><b>mcu-sitl-&lt;vehicle&gt;</b><span>firmware/ core + one controller + one vehicle + boards/pc + sim/ (the simulated plant). The STM32 image is the same code on boards/stm32h743vit.</span></li>
     <li><b>Operator app</b><span>frontend/src, React 19 + Cesium + three, bundled by Vite; <code>src/gen</code> generated from proto/ by protobuf-es.</span></li>
@@ -221,9 +224,9 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
     <tr><td class="fix"><code>agent/&lt;nodeId&gt;</code></td><td>AgentRelay</td><td>relay</td><td>an agent's words to an operator connected to another node</td></tr>
     <tr><td class="fix"><code>link</code></td><td>LinkImpairment, NodeLink</td><td>test harness</td><td>simulated link limits, set by operators</td></tr>
     <tr><td><code>cmd/&lt;nodeId&gt;</code> (queryable)</td><td>a ClientMessage sent to the node that owns the thing</td><td>command</td><td>request/answer, 5 s (orders 300 s: the asset's node plans first); must arrive within 10 s; nonce against replay; held + backoff when unreachable</td></tr>
-    <tr><td><code>obj/&lt;sha256&gt;</code> (queryable)</td><td>objects: stills, weather tiles, terrain squares, feature sets</td><td>object</td><td>fetched on demand; the hash is the check</td></tr>
+    <tr><td><code>obj/&lt;sha256&gt;</code> (queryable)</td><td>objects: stills, weather tiles, terrain squares, edition sheets, feature sets</td><td>object</td><td>fetched on demand; the hash is the check. <span class="fix">Over 256 KiB in 64 KiB pieces, resumable, from ranked holders (not an asset's node, direct, not slow); bulk only between two nodes on a cable</span></td></tr>
   </table></div>
-  <p class="note">Every message is a <code>PeerMessage {origin_node, HLC, body}</code> inside <code>Sealed</code> (Ed25519-signed by the owner, so a relayed record is still the owner's own). Over 1 MB is dropped unread. The outbox (<code>impair.rs</code>) drains commands first, positions last. Transport: Zenoh peer mode over TLS with mutual certificates (a vendored, patched zenoh-link-tls).</p>
+  <p class="note">Every message is a <code>PeerMessage {origin_node, HLC, body}</code> inside <code>Sealed</code> (Ed25519-signed by the owner, so a relayed record is still the owner's own). Over 1 MB is dropped unread. The outbox (<code>impair.rs</code>) drains commands first, positions last, objects as bulk below them all; each link has a class (cable, radio, satcom, cellular; <code>links.rs</code>) and a budget for everything below commands. Transport: Zenoh peer mode over TLS with mutual certificates (a vendored, patched zenoh-link-tls).</p>
 </section>
 
 <section>
@@ -253,7 +256,7 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
 </section>
 
 <section class="wide">
-  <p class="zone-label">Route planner · <code>c2-route</code> (21.4k lines, linked into c2-node and c2-agent, run on the asset's own node)</p>
+  <p class="zone-label">Route planner · <code>c2-route</code> (20.8k lines, linked into c2-node and c2-agent; searches in a planner process beside the asset's own node)</p>
   <div class="flow">
     <div>Inputs<small>inputs.rs · onboard: zones, briefing, threats, terrain, wind</small></div>
     <div>Compile<small>compile/ · volumes w/ levels + times</small></div>
@@ -311,7 +314,8 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
       <li><b>Forward to the owner</b><span>Any client may ask any node; the node sends it to the owning node over <code>cmd/</code>. Orders run on the asset's node.</span></li>
       <li><b>The node judges, clients draw</b><span>Who can, problems, team splits, route plans, bids: computed in the node so browser, agent, rules and TAK agree.</span></li>
       <li><b>Data has a class</b><span>Ephemeral / durable / collaborative / command / object, each with its own key prefix and sync rule.</span></li>
-      <li><b>Signed and sealed</b><span>Ed25519 node certs from a group CA; every peer message sealed by its owner; revocation spreads as durable data.</span></li>
+      <li><b>Signed and sealed</b><span>Ed25519 node certs from a group CA; every peer message sealed by its owner; revocation spreads as durable data. Data editions signed by a node with the right for that source.</span></li>
+      <li><b>A crash stays where it is</b><span>A route search runs in its own process: out of memory or crashed, the planner goes and the node, the mesh and the guard stay.</span></li>
     </ul>
     <ul class="list">
       <li><b>Pure cores, I/O at the edge</b><span>store, tasks, alerts, zones are plain data (unit-tested); node.rs holds them under one lock and writes db.rs.</span></li>
@@ -320,6 +324,7 @@ tr.grp-row td { color: var(--faint); font-weight: 600; padding-top: 6px }
       <li><b>Workloads beside, never inside</b><span>Simulator, agent, firmware are separate processes; a crash there leaves the picture alive.</span></li>
       <li><b>Never in the loop</b><span>Agent → orders → node validation → setpoints → MCU envelope. The MCU never sees a task.</span></li>
       <li><b>Orders expire, never merge</b><span>Monotonic status, deadlines, backoff while unreachable, visible failure.</span></li>
+      <li><b>No centre</b><span>A store fetches first, laptops stand by; one version's editions from every maker read as one union, so a split mesh merges on heal with no counter between them.</span></li>
     </ul>
   </div>
 </section>
@@ -376,6 +381,7 @@ const PE=[
   {a:'p-work',b:'p-asset',p:[[525,162],[525,196]],l:'WS /api · WORKLOAD',lx:530,ly:183},
   {a:'p-agent-a',b:'p-asset',p:[[525,340],[525,308]],l:'spawns · WS 127.0.0.1',lx:530,ly:328},
   {a:'p-fc',b:'p-asset',p:[[715,340],[715,308]],l:'serial · COBS',lx:720,ly:328},
+  {a:'p-planner',b:'p-asset',p:[[715,162],[715,196]],l:'spawns · pipe',lx:720,ly:183},
   {a:'p-ops',b:'p-asset',p:[[392,252],[440,252]],l:'Zenoh',lx:398,ly:246,mesh:1},
   {a:'p-asset',b:'p-gw',p:[[800,252],[848,252]],l:'Zenoh',lx:806,ly:246,mesh:1},
 ];
@@ -391,9 +397,9 @@ const PB=[
    what:'The node does not serve the web app: server.rs has only /api, /objects and /terrain. In development Vite serves frontend/ on :5173 (and geodesy/ for the browser\'s geoid grid). A built app is static files in frontend/dist that anything can serve.',
    to:['p-browser'],keys:['vite.config.ts']},
   {id:'p-ops',x:32,y:196,w:360,h:112,t:'c2-node · operator',s:'client API :7070 · Zenoh peer',k:'PROCESS',cls:'proc',
-   lines:['Serves the browser: WebSocket, /objects, /terrain tiles','Writes zones, teams, rules, presets; gives orders','Forwards an order to the asset\'s node over cmd/','Holds weather + terrain for every asset\'s reach'],
+   lines:['Serves the browser: WebSocket, /objects, /terrain tiles','Writes zones, teams, rules, presets; gives orders','Forwards an order to the asset\'s node over cmd/','Holds every asset\'s data; stands by to fetch weather'],
    path:'node/c2-node · role from its certificate',runs:'the operator\'s machine',
-   what:'The same c2-node binary as every node; the operator role comes from its certificate. It holds the picture, answers its clients\' queries, and forwards anything another node owns (orders go to the asset\'s node, which plans them). Every node has its own SQLite file and pki/ keys. See "Inside c2-node" for its modules.',
+   what:'The default c2-node build; the operator role comes from its certificate. It holds the picture, answers its clients\' queries, and forwards anything another node owns (orders go to the asset\'s node, which plans them). Given --sources it stands by for the perishable and event sources its certificate may publish, fetching them while no store is heard, so a group cut off from the gateway keeps its weather. Like every node it plans in a planner process of its own and has its own SQLite file and pki/ keys. See "Inside c2-node" for its modules.',
    to:['p-browser','p-agent-o','p-asset','p-gw'],keys:['main.rs','node.rs','server.rs','mesh.rs']},
   {id:'p-agent-o',x:32,y:340,w:170,h:58,t:'c2-agent',s:'child of c2-node --agent',k:'PROCESS',cls:'proc',
    path:'node/c2-agent · 9.1k',runs:'beside its node, same machine',
@@ -408,11 +414,15 @@ const PB=[
    path:'frontend/sim/main.ts · 7.2k (dev)',runs:'the vehicle in the field; the PC in dev',
    what:'Whatever publishes the vehicle and its sensors into its node as a WORKLOAD client. Nothing in the repo runs on a real vehicle yet. In dev the simulator (Node.js) plays every vehicle and contact, flying over held terrain, and keeps three WebSockets: asset-1 (7071) for most, asset-2 (7074) for GOLF-7, asset-3 (7075) for ALPHA-1. It sets each camera\'s video URL to the media server.',
    to:['p-asset','x-media'],keys:['sim/main.ts','sim/flown.ts','sim/stills.ts','sim/terrain.ts']},
-  {id:'p-asset',x:440,y:196,w:360,h:112,t:'c2-node · asset',s:'client API :7071 · Zenoh peer',k:'PROCESS',cls:'proc',
-   lines:['Owns the vehicles its workload publishes','Plans, checks in 4D, replans and refits their orders','Holds weather + terrain for their reach, offline','--mcu: flies one through the flight controller'],
+  {id:'p-planner',x:630,y:96,w:170,h:66,t:'Route planner',s:'c2-node planner · child',k:'PROCESS',cls:'proc',
+   path:'node/c2-node/src/planner.rs · 349',runs:'beside its node, same machine; every node starts one',
+   what:'Every route search of its node (an order\'s route and its stored routes, a bid, a replan, a sweep) runs here, in the same c2-node executable started as `planner`: the same functions on a node of its own in memory, given each job what a plan reads over a pipe, reading terrain, weather and sheets from the node\'s database read-only. Killed past its deadline, held to --planner-mb (4 GB) at a lower priority, started again at the next plan: a search that runs out of memory or crashes never takes the node down. --planner inline plans in the node instead.',
+   to:['p-asset'],keys:['planner.rs','plans.rs','planner.proto']},
+  {id:'p-asset',x:440,y:196,w:360,h:112,t:'c2-node · asset',s:'client API :7071 · Zenoh peer · edge build',k:'PROCESS',cls:'proc',
+   lines:['Owns the vehicles its workload publishes','Plans (in its planner), checks in 4D, replans','Holds weather + terrain for their reach, offline','--mcu: flies one through the flight controller'],
    path:'node/c2-node · role from its certificate',runs:'the vehicle\'s companion computer (or a sensor tower)',
-   what:'The same binary in the asset role. Planning, 4D checks, replanning and performance fits run on whichever node owns the asset, which is the asset node. It keeps working cut off: data for its assets\' reach is pinned on board, and its agent carries a job on within its limits. With --mcu it sends setpoints and the route\'s guard data to the flight controller.',
-   to:['p-work','p-agent-a','p-fc','p-ops','p-gw'],keys:['plans.rs','checks.rs','replan.rs','onboard.rs','mcu/']},
+   what:'The asset role, on a drone\'s build of c2-node (--features edge): no source fetchers, bridges or history. Planning, 4D checks, replanning and performance fits run on whichever node owns the asset, which is the asset node; its route searches run in its planner process. It keeps working cut off: data for its assets\' reach is pinned on board, loaded in pieces only over a cable, and its agent carries a job on within its limits. With --mcu it sends setpoints and the route\'s guard data to the flight controller.',
+   to:['p-work','p-agent-a','p-fc','p-ops','p-gw','p-planner'],keys:['plans.rs','checks.rs','replan.rs','onboard.rs','mcu/']},
   {id:'p-agent-a',x:440,y:340,w:170,h:58,t:'c2-agent',s:'vehicles that carry one',k:'PROCESS',cls:'proc',
    path:'node/c2-agent',runs:'beside the asset node, same machine',
    what:'The same agent program beside an asset node. Asked in words it always asks each time; it acts on its own only under a Job, held to the job\'s limits by the node. Never Engage.',
@@ -423,9 +433,9 @@ const PB=[
    to:['p-asset'],keys:['core/','controllers/','vehicles/','boards/','contract/']},
 
   {id:'p-gw',x:848,y:196,w:360,h:112,t:'c2-node · gateway',s:'client API :7073 · Zenoh peer',k:'PROCESS',cls:'proc',
-   lines:['Fetches outside data (--sources; any node may)','Terrain store: GLO-30 → squares + map tiles','Keeps history as Parquet · serves CoT to TAK','Lattice bridge: in the code, not pursued'],
+   lines:['Fetches outside data first (--sources, rank 0)','Terrain store: GLO-30 → signed squares, map tiles','Keeps history as Parquet · serves CoT to TAK','Lattice bridge: in the code, not pursued'],
    path:'node/c2-node · role from its certificate',runs:'a rack or rugged server',
-   what:'The same binary in the gateway role. Only a gateway keeps history and bridges to TAK and Lattice; it may not give orders or edit zones, but brings in TAK users\' edits as corrections. --sources and --terrain-store are flags, not role features: any node with internet may fetch (one fetcher per source by lease), and gw-1 happens to do both in dev.',
+   what:'The default build in the gateway role. Only a gateway keeps history and bridges to TAK and Lattice; it may not give orders or edit zones, but brings in TAK users\' edits as corrections. It fetches first: a source\'s lease goes by rank, a gateway or --store node 0, an operator laptop 1, then by id. Terrain it makes is signed as an edition with its data right, checked by every node that takes it.',
    to:['p-asset','p-ops','x-data','x-tak','x-lattice'],keys:['sources/','weather/store.rs','history.rs','cot.rs','lattice/']},
 
   {id:'x-imagery',x:32,y:462,w:170,h:56,t:'Map imagery',s:'Esri · OSM · Overture',k:'WEB',cls:'ext',
@@ -476,8 +486,8 @@ const B = [
   {id:'server',x:260,y:62,w:680,h:40,t:'Client API',s:'server.rs · axum · /api → WebSocket (ClientMessage / ServerMessage) · /objects/<sha> · /terrain/{z}/{x}/{y}.png',k:'',
    path:'node/c2-node/src/server.rs · 644',what:'The one door for every local client. Hello sets the ClientRole; requests go to node.rs, which applies them here or forwards them to the owning node. Heartbeat every 5 s.',
    to:['browser','sim','agent','drills','node'],keys:['server.rs']},
-  {id:'node',x:260,y:118,w:210,h:56,t:'Node state + event bus',s:'node.rs · 4.2k',k:'HUB',
-   path:'node/c2-node/src/node.rs · 4201',what:'The shared state behind one lock and a broadcast bus. Every mutation changes state and emits events under the lock; a subscriber snapshots and subscribes under it too, so no gap and no duplicate. Applies requests by role, decides what is local and what goes to cmd/<home>. Also runs the expiry, delivery and link-watch loops.',
+  {id:'node',x:260,y:118,w:210,h:56,t:'Node state + event bus',s:'node.rs · 4.4k',k:'HUB',
+   path:'node/c2-node/src/node.rs · 4413',what:'The shared state behind one lock and a broadcast bus. Every mutation changes state and emits events under the lock; a subscriber snapshots and subscribes under it too, so no gap and no duplicate. Applies requests by role, decides what is local and what goes to cmd/<home>. Also runs the expiry, delivery and link-watch loops.',
    to:['server','store','tasks','docs','mesh','db'],keys:['apply / apply_here','order','command','Event bus','State']},
   {id:'store',x:480,y:118,w:148,h:56,t:'Entity store',s:'store.rs · 1.3k',k:'PURE',
    path:'node/c2-node/src/store.rs · 1268',what:'The picture: one writer per entity, older HLC dropped, expiry, operator overrides layered over what the owner publishes. Plain data, every rule a unit test.',
@@ -511,7 +521,8 @@ const G = [
     ['unc','Uncertainty','uncertainty.rs 94','Position ellipse grown by every reader for time since published.'],
   ]},
   {id:'plan',x:492,y:236,w:220,t:'Planning · on the asset\'s own node',rows:[
-    ['plans','Plan an order','plans.rs 662','Before a Move to / RTB is taken: route + same corridor at other cost indices + direct line, from what this node holds (c2_route::search::options). C2_MESH_DUMP writes each corridor for dev/mesh.html.'],
+    ['plans','Plan an order','plans.rs 689','Before a Move to / RTB is taken: route + same corridor at other cost indices + direct line, from what this node holds (c2_route::search::options), in the planner process. C2_MESH_DUMP writes each corridor for dev/mesh.html.'],
+    ['planner','Planner process','planner.rs 349','Every route search in a `c2-node planner` child: the same functions on its own in-memory node, a job (what a plan reads) over a pipe, objects read from this node\'s db read-only. Killed past its deadline, held to --planner-mb, started again; --planner inline plans in place.'],
     ['checks','4D route check','checks.rs 536','A loop on every node over the assets it owns: walks live and queued orders ahead against forecast, briefing, zones, threats, terrain. Publishes check-<id>; refuses an order that meets a hard limit.'],
     ['replan','Replan in flight','replan.rs 649','A loop over this node\'s own assets\' live orders: forced re-plans, and whether a shortcut or detour is worth putting to the operator.'],
     ['diverts','Reach & diverts','diverts.rs 441','The reach polygon through the wind and the ranked divert table.'],
@@ -520,8 +531,10 @@ const G = [
     ['routewire','Plan on the wire','route.rs · inputs.rs · heights.rs','Protobuf side of settings, agent authority, Auto preset; planner inputs; HAE→MSL at every read.'],
   ]},
   {id:'data',x:724,y:236,w:216,t:'Data on board · outside data',rows:[
-    ['onboard','On board','onboard.rs 958','Every 20 s: work out areas (an asset node: its own assets\' reach; others: every asset\'s), fetch missing objects from peers, pin them under --onboard-mb. Answers WeatherAt/Along, TerrainAt/Along.'],
-    ['sources','Sources','sources/ · 3.0k','TOML-configured outside feeds (SIGMET, METAR, TAF, PIREP, lightning, radar, airports). One fetcher by a 180 s lease. Live items or FeatureSet snapshots.'],
+    ['onboard','On board','onboard.rs 1.4k','Every 20 s: work out areas (an asset node: its own assets\' reach; others: every asset\'s), load missing objects from peers in pieces, nearest holder first, no cap. Announces its holdings and what it is (disk, power, internet). Answers WeatherAt/Along, TerrainAt/Along.'],
+    ['editions','Editions · checks','editions.rs · scrub.rs','Signed editions: each maker\'s newest kept on receipt, one version read as one union; held data re-hashed now and then; a square under two objects raised as Different data.'],
+    ['copies','Copies','copies.rs 108','Whole copies of critical data counted from the holdings peers announce; fewer than --copies (2) raises an alert.'],
+    ['sources','Sources','sources/ · 3.0k','TOML-configured outside feeds (SIGMET, METAR, TAF, PIREP, lightning, radar, airports). One fetcher by a 180 s lease, rank then id: a gateway or store first, operator laptops standing by. Only what its certificate may publish. Not in the edge build.'],
     ['weather','Weather grids','weather/mod · models · grib · dafs','GFS, ECMWF, HRRR, RTMA, WAFS, DAFS: GRIB2 decoded once, derived fields, cut into c2-wx tiles as objects. Fetches what views (WeatherView) and reach want.'],
     ['radar','Radar','weather/radar.rs 534','MRMS, OPERA, H-SAF composites.'],
     ['terrain','Terrain squares','weather/terrain.rs 687','0.25° squares of heights, as objects; asset nodes pin those over their reach.'],
@@ -545,7 +558,8 @@ const E = [
     ['trips','Trips','mcu/trips.rs 186','Monitor trips become alerts and a replan from where the vehicle is.'],
   ]},
   {id:'meshg',x:770,y:500,w:170,t:'Mesh',rows:[
-    ['mesh','Zenoh session','mesh.rs 1.4k','Presence, sealed PeerMessages, digests and wants, cmd/ and obj/ queryables, peer table, relaying.'],
+    ['mesh','Zenoh session','mesh.rs 2.0k','Presence, sealed PeerMessages, digests and wants, cmd/ and obj/ queryables, peer table, relaying; a source\'s record merged with the one held on receipt.'],
+    ['pieces','Pieces · links','pieces.rs · links.rs','Objects over 256 KiB in 64 KiB pieces, resumable, from ranked holders; a class per link; bulk only between nodes on a cable.'],
     ['impair','Outbox · budget','impair.rs 283','Priority queue under a byte cap: commands first, latest position only.'],
     ['pki','PKI','pki.rs 488','Ed25519 group CA, node certs (role inside), signatures, revocation list.'],
   ]},
@@ -559,8 +573,8 @@ const X = [
    path:'node/',what:'Per node: SQLite db, pki/ keys and certs, agent/<id>/ jobs and transcripts, flights/<id>/, tables/. Gateway: history/<id>/*.parquet. Store node: terrain-store/.',to:['db','history'],keys:[]},
   {id:'fw',x:600,y:690,w:160,h:56,t:'Flight controller',s:'firmware/ · C++20 · 3.6k',k:'MCU',cls:'proc',
    path:'firmware/',what:'Takes setpoints, flies them in the vehicle\'s envelope through its controller, reports up, flies its contingency alone when the heartbeat stops. mcu-sitl-<vehicle> on this PC; STM32H743 build tested under QEMU.',to:['mculink','wire','guard','trips'],keys:['core/','controllers/','vehicles/','boards/','contract/']},
-  {id:'route',x:16,y:690,w:200,h:56,t:'c2-route',s:'crate · 21.4k · the planner',k:'LIB',
-   path:'node/c2-route/src',what:'Linked into c2-node (and into c2-agent for settings). compile → corridor mesh/tube → time-dependent multi-label A* → MINCO refine → options; plus check, replan, reach, divert, mask, perf, settings, geodesy. Depends only on geographiclib-rs and toml.',to:['plans','checks','replan','diverts','masking','fits','routewire'],keys:['search/','compile/','perf/','settings.rs','minco.rs','check.rs']},
+  {id:'route',x:16,y:690,w:200,h:56,t:'c2-route',s:'crate · 20.8k · the planner',k:'LIB',
+   path:'node/c2-route/src',what:'Linked into c2-node (and into c2-agent for settings); its searches run in the node\'s planner process. compile → corridor mesh/tube → time-dependent multi-label A* → MINCO refine → options; plus check, replan, reach, divert, mask, perf, settings, geodesy. Depends only on geographiclib-rs and toml.',to:['plans','checks','replan','diverts','masking','fits','routewire'],keys:['search/','compile/','perf/','settings.rs','minco.rs','check.rs']},
   {id:'wx',x:226,y:690,w:110,h:56,t:'c2-wx',s:'crate · 1.4k',k:'LIB',
    path:'node/c2-wx/src',what:'Weather tiles: the 4D grid format (16-bit quantised, deflated), sampling (bilinear, by geopotential height, linear in time), derived icing/turbulence/storms. Linked into c2-node.',to:['weather','onboard','terrain'],keys:['tile.rs','sample.rs','derive.rs']},
   {id:'proto',x:770,y:690,w:170,h:56,t:'proto/c2/v1alpha',s:'Buf · prost · protobuf-es',k:'SCHEMA',
@@ -570,7 +584,7 @@ const X = [
 el('rect',{x:240,y:30,width:720,height:620,class:'frame-fill'},svg);
 el('rect',{x:240,y:30,width:720,height:620,class:'frame'},svg);
 txt(252,48,'c2-node','bigframe-t',svg);
-txt(310,48,'one OS process · one Rust binary · role from its certificate · 35.1k lines · tokio','t-s',svg);
+txt(310,48,'one OS process (route searches in a planner child) · built per role · 40.6k lines · tokio','t-s',svg);
 txt(16,48,'Local clients (separate processes)','grp-t',svg);
 txt(16,388,'Outside','grp-t',svg);
 txt(16,684,'Linked crates','grp-t',svg);
@@ -649,7 +663,8 @@ let curView=null;
 function show(v,keep){
   if(v!=='inside') v='processes';
   curView=v;
-  pmap.hidden=v!=='processes'; svg.hidden=v!=='inside';
+  // `hidden` is an HTML property, not an SVG one: set the attribute itself.
+  pmap.toggleAttribute('hidden',v!=='processes'); svg.toggleAttribute('hidden',v!=='inside');
   document.getElementById('legend-p').hidden=v!=='processes';
   document.getElementById('legend-i').hidden=v!=='inside';
   document.getElementById('tab-processes').setAttribute('aria-current',v==='processes');

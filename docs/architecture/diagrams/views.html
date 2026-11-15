@@ -92,7 +92,7 @@ td:first-child { white-space: nowrap; }
 <div class="wrap">
 <header>
   <h1>C2 Architecture Views</h1>
-  <span class="meta">Five views, read from the code at commit 2f7f953 (2026-11-14). Structure: 1 and 3. The inside of the one binary: 2. Behaviour: 4 and 5.</span>
+  <span class="meta">Five views, read from the code at commit e71ba3c (2026-11-15). Structure: 1 and 3. The inside of the one binary: 2. Behaviour: 4 and 5.</span>
 </header>
 <nav aria-label="Views">
   <a href="#mesh">1 Mesh and boundaries</a><a href="#node">2 Inside a node</a><a href="#picture">3 Shared picture</a><a href="#order">4 Life of an order</a><a href="#links">5 When links fail</a>
@@ -126,9 +126,9 @@ td:first-child { white-space: nowrap; }
 <rect class="bx" x="820" y="130" width="170" height="100"/><text class="t" x="832" y="152">Vehicle workload</text><text class="d" x="832" y="171">publishes its asset</text><text class="d" x="832" y="187">reports order steps</text><text class="k" x="832" y="203">demo: frontend/sim</text>
 
 <!-- row C: the node, one binary -->
-<rect class="nd" x="40" y="290" width="340" height="60"/><text class="t" x="52" y="314">c2-node</text><text class="d" x="52" y="333">certificate role: operator</text>
-<rect class="nd" x="430" y="290" width="340" height="60"/><text class="t" x="442" y="314">c2-node</text><text class="d" x="442" y="333">role: gateway · bridges TAK and Lattice, keeps history</text>
-<rect class="nd" x="820" y="290" width="340" height="60"/><text class="t" x="832" y="314">c2-node</text><text class="d" x="832" y="333">role: asset · flies its vehicle through the MCU</text>
+<rect class="nd" x="40" y="290" width="340" height="60"/><text class="t" x="52" y="314">c2-node</text><text class="d" x="52" y="333">certificate role: operator · stands by to fetch weather</text>
+<rect class="nd" x="430" y="290" width="340" height="60"/><text class="t" x="442" y="314">c2-node</text><text class="d" x="442" y="333">role: gateway · fetches first, bridges, keeps history</text>
+<rect class="nd" x="820" y="290" width="340" height="60"/><text class="t" x="832" y="314">c2-node</text><text class="d" x="832" y="333">role: asset · edge build · flies through the MCU</text>
 
 <!-- row D: what each keeps on disk -->
 <rect class="bx" x="40" y="390" width="140" height="56"/><text class="t" x="52" y="412">SQLite</text><text class="d" x="52" y="431">its picture and orders</text>
@@ -145,7 +145,7 @@ td:first-child { white-space: nowrap; }
 <line class="w" x1="300" y1="130" x2="300" y2="77" marker-end="url(#m1)"/><text class="d" x="306" y="93">HTTPS</text>
 <line class="w" x1="480" y1="77" x2="480" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="486" y="180">CoT over TCP,</text><text class="d" x="486" y="194">UDP multicast</text>
 <line class="w" x1="595" y1="77" x2="595" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="601" y="180">PUT entities,</text><text class="d" x="601" y="194">long-poll events</text>
-<line class="w" x1="705" y1="77" x2="705" y2="289" marker-end="url(#m1)"/><text class="d" x="711" y="180">HTTPS,</text><text class="d" x="711" y="194">under lease</text>
+<line class="w" x1="705" y1="77" x2="705" y2="289" marker-end="url(#m1)"/><text class="d" x="711" y="180">HTTPS, under</text><text class="d" x="711" y="194">lease, rank first</text>
 <line class="w" x1="1080" y1="77" x2="1080" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/>
 <text class="d" x="1086" y="146">serial link</text><text class="d" x="1086" y="160">COBS + CRC-32</text><text class="d" x="1086" y="174">heartbeat 10 Hz</text><text class="d" x="1086" y="188">↓ route, guard</text><text class="d" x="1086" y="202">↑ state, health</text>
 <line class="w" x1="115" y1="231" x2="115" y2="289" marker-start="url(#m1)" marker-end="url(#m1)"/><text class="d" x="121" y="254">WebSocket /api</text><text class="d" x="121" y="268">as OPERATOR</text>
@@ -160,7 +160,7 @@ td:first-child { white-space: nowrap; }
 </svg>
 </div>
 <div class="legend"><span><i class="sw ours"></i>runs our code</span><span><i class="sw ext"></i>outside the system</span><span><i class="sw host"></i>one computer</span><span><i class="sw mesh"></i>the mesh</span></div>
-<figcaption>Every node runs the same <code>c2-node</code> binary, and its certificate gives it its role. The browser, the agent and the vehicle's workload are all clients of one WebSocket API, each seated under its own client role. The gateway alone bridges TAK and Lattice and keeps history, which <code>main.rs</code> enforces. Any node given <code>--sources</code> fetches outside data, one node per source by lease. Any node given <code>--terrain-store</code> holds GLO-30, and any node given <code>--mcu</code> flies a flight controller (in simulation, TCP to <code>mcu-sitl</code>).</figcaption>
+<figcaption>Every node runs <code>c2-node</code>, and its certificate gives it its role. An asset's node runs the drone's build (<code>--features edge</code>): no fetchers, no bridges, no history. Every node runs its route searches in a planner process it starts beside it (<code>c2-node planner</code>), so a search that crashes never takes the node down. The browser, the agent and the vehicle's workload are all clients of one WebSocket API, each seated under its own client role. The gateway alone bridges TAK and Lattice and keeps history, which <code>main.rs</code> enforces. Outside data is fetched by one node per source by lease, a store or gateway first and every operator laptop standing by for the perishable sources, so a group cut off from the gateway keeps its weather. Any node given <code>--terrain-store</code> holds GLO-30 and signs its editions, and any node given <code>--mcu</code> flies a flight controller (in simulation, TCP to <code>mcu-sitl</code>).</figcaption>
 </figure>
 </section>
 
@@ -205,13 +205,13 @@ td:first-child { white-space: nowrap; }
 <text class="d" x="780" y="110">expiry</text><text class="k" x="900" y="110">1 s</text><text class="d" x="1010" y="110">drops expired entities</text>
 <text class="d" x="780" y="127">delivery</text><text class="k" x="900" y="127">2 s</text><text class="d" x="1010" y="127">hands on held orders, runs jobs</text>
 <text class="d" x="780" y="144">link watch</text><text class="k" x="900" y="144">≤1 s</text><text class="d" x="1010" y="144">asset silent 60 s: offline</text>
-<text class="d" x="780" y="161">onboard</text><text class="k" x="900" y="161">20 s</text><text class="d" x="1010" y="161">holds what its assets need</text>
+<text class="d" x="780" y="161">onboard</text><text class="k" x="900" y="161">20 s</text><text class="d" x="1010" y="161">loads what its assets need</text>
 <text class="d" x="780" y="178">fits</text><text class="k" x="900" y="178">each report</text><text class="d" x="1010" y="178">refits the vehicle model</text>
 <text class="d" x="780" y="195">checks</text><text class="k" x="900" y="195">continuous</text><text class="d" x="1010" y="195">walks each order ahead in 4D</text>
 <text class="d" x="780" y="212">replan</text><text class="k" x="900" y="212">timer, change</text><text class="d" x="1010" y="212">re-plans live orders</text>
 <text class="g" x="780" y="236">Given a flag</text>
-<text class="d" x="780" y="254">sources</text><text class="k" x="900" y="254">--sources</text><text class="d" x="1010" y="254">fetches feeds under lease</text>
-<text class="d" x="780" y="271">terrain store</text><text class="k" x="900" y="271">--terrain-store</text><text class="d" x="1010" y="271">serves GLO-30 tiles</text>
+<text class="d" x="780" y="254">sources</text><text class="k" x="900" y="254">--sources</text><text class="d" x="1010" y="254">fetches by lease, store first</text>
+<text class="d" x="780" y="271">terrain store</text><text class="k" x="900" y="271">--terrain-store</text><text class="d" x="1010" y="271">makes, signs GLO-30 squares</text>
 <text class="d" x="780" y="288">MCU link</text><text class="k" x="900" y="288">--mcu</text><text class="d" x="1010" y="288">heartbeat 10 Hz, state in</text>
 <text class="d" x="780" y="305">MCU guard</text><text class="k" x="900" y="305">--mcu</text><text class="d" x="1010" y="305">route + guard up, trips in</text>
 <text class="d" x="780" y="322">agent</text><text class="k" x="900" y="322">--agent</text><text class="d" x="1010" y="322">starts, restarts c2-agent</text>
@@ -222,13 +222,13 @@ td:first-child { white-space: nowrap; }
 <line class="w" x1="776" y1="180" x2="701" y2="180" marker-start="url(#m2)" marker-end="url(#m2)"/><text class="d" x="708" y="172">through</text><text class="d" x="708" y="196">the lock</text>
 
 <!-- libraries -->
-<rect class="bx" x="780" y="430" width="190" height="56"/><text class="t" x="792" y="452">c2-route</text><text class="d" x="792" y="471">plans, checks, reach, diverts</text>
+<rect class="bx" x="780" y="430" width="190" height="56"/><text class="t" x="792" y="452">c2-route</text><text class="d" x="792" y="471">searches in a planner process</text>
 <rect class="bx" x="990" y="430" width="190" height="56"/><text class="t" x="1002" y="452">c2-wx</text><text class="d" x="1002" y="471">weather fields, sampled</text>
 <line class="w" x1="875" y1="406" x2="875" y2="429" marker-end="url(#m2)"/>
 <line class="w" x1="971" y1="458" x2="989" y2="458" marker-end="url(#m2)"/>
 </svg>
 </div>
-<figcaption>An operator's request about something another node owns, such as an order for its asset, goes to that node as a command (<code>node.rs</code>, <code>apply</code>). Anything else is changed here. Every change takes the one lock, writes SQLite and sends its events before releasing the lock. A new subscriber therefore gets a snapshot and live events with no gap and no duplicate. The loops are tokio tasks started in <code>main.rs</code>. Problems are worked out by each node from what it holds and are never replicated.</figcaption>
+<figcaption>An operator's request about something another node owns, such as an order for its asset, goes to that node as a command (<code>node.rs</code>, <code>apply</code>). Anything else is changed here. Every change takes the one lock, writes SQLite and sends its events before releasing the lock. A new subscriber therefore gets a snapshot and live events with no gap and no duplicate. The loops are tokio tasks started in <code>main.rs</code>. A route search (an order's, a bid's, a replan's, a sweep) runs in the node's planner process: the same code, given what a plan reads over a pipe and reading terrain and weather from the node's database, killed past its deadline and started again. The route check's walk and the reach table stay in the node. Problems are worked out by each node from what it holds and are never replicated.</figcaption>
 </figure>
 </section>
 
@@ -280,14 +280,14 @@ td:first-child { white-space: nowrap; }
 <text class="d" x="549" y="282" text-anchor="middle">sync: every 30 s each node offers a digest; what a peer lacks it wants, and the owner sends it again in its own sealed message</text>
 </svg>
 </div>
-<figcaption>Only a record's owner sends it, so a receiver checks one signature against one certificate. The outbox matters on a slow radio link: a byte-rate cap costs freshness, never an order (<code>impair.rs</code>). The key space under <code>c2/{group}/</code> is below.</figcaption>
+<figcaption>Only a record's owner sends it, so a receiver checks one signature against one certificate. The outbox matters on a slow radio link: a byte-rate cap costs freshness, never an order (<code>impair.rs</code>). Objects go below every tier, as bulk: only between two nodes on a cable, while a radio, satcom or cellular link keeps everything below commands to its budget (<code>links.rs</code>). A source's record is merged with the one held on arrival, each maker's newest edition kept, so two halves of a split mesh merge on heal. The key space under <code>c2/{group}/</code> is below.</figcaption>
 </figure>
 <div class="tbl">
 <table>
 <thead><tr><th>key</th><th>carries</th><th>written by</th><th>reaches</th><th>copies agree by</th></tr></thead>
 <tbody>
 <tr><td class="mono">node/{id}</td><td>presence, every 2 s</td><td>each node</td><td>all, own lane</td><td>silent 6 s: down</td></tr>
-<tr><td class="mono">eph/{entity}</td><td>entities and deletes: assets, tracks, points</td><td>the entity's one owner</td><td>all, latest only</td><td>older dropped; expiry</td></tr>
+<tr><td class="mono">eph/{entity}</td><td>entities and deletes: assets, tracks, points, sources, each node's holdings</td><td>the entity's one owner</td><td>all, latest only</td><td>older dropped; expiry</td></tr>
 <tr><td class="mono">dur/task/{id}</td><td>orders</td><td>the asset's home node</td><td>all, stored</td><td>higher <span class="mono">status_version</span></td></tr>
 <tr><td class="mono">dur/alert/{id}</td><td>alerts</td><td>the raising node</td><td>all, stored</td><td>the operator's acknowledgement sticks</td></tr>
 <tr><td class="mono">dur/correction/{id}</td><td>operator corrections</td><td>the operator's node</td><td>all, stored</td><td>laid over what the owner publishes</td></tr>
@@ -295,7 +295,7 @@ td:first-child { white-space: nowrap; }
 <tr><td class="mono">crdt/{zone}, crdt/team|rule|preset/{id}</td><td>shared docs</td><td>any operator</td><td>all, whenever stamps differ</td><td>per field, newest HLC</td></tr>
 <tr><td class="mono">sync/{node}</td><td>digest, want</td><td>each node, every 30 s</td><td>one node</td><td>missing records sent again</td></tr>
 <tr><td class="mono">cmd/{node}</td><td>commands, as a query</td><td>the asker, to the owner</td><td>the owner only</td><td>once per nonce; refused after its deadline</td></tr>
-<tr><td class="mono">obj/{sha256}</td><td>objects: pictures, weather tiles, snapshots</td><td>any node holding it</td><td>on request</td><td>the id is the hash of the bytes</td></tr>
+<tr><td class="mono">obj/{sha256}</td><td>objects: pictures, weather tiles, terrain squares, edition sheets, snapshots; over 256 KiB in 64 KiB pieces</td><td>any node holding it</td><td>on request, nearest holder first</td><td>the id is the hash of the bytes; each piece checked</td></tr>
 <tr><td class="mono">agent/{node}</td><td>agent words relayed to an operator's node</td><td>the agent's node</td><td>one node</td><td>—</td></tr>
 <tr><td class="mono">link</td><td>the test harness's link settings</td><td>the harness</td><td>all</td><td>not itself impaired</td></tr>
 </tbody>
@@ -363,7 +363,7 @@ td:first-child { white-space: nowrap; }
 <ul>
 <li>Each side keeps its own picture; owners stay owners.</li>
 <li>Orders for its assets wait on the asking node.</li>
-<li>Split, both sides may fetch one source; once healed, the higher id yields.</li>
+<li>Split, a laptop stands in for the store on its side; healed, the store takes the lease back, a newer run kept, and editions merge as one union.</li>
 </ul>
 </figure>
 <figure class="fig">
@@ -409,9 +409,11 @@ td:first-child { white-space: nowrap; }
 <table>
 <thead><tr><th>link lost</th><th>what happens</th></tr></thead>
 <tbody>
-<tr><td>internet</td><td>Each node already holds what its assets decide with, refreshed every 20 s (<code>onboard.rs</code>). The planner and the agent keep working. A terrain store serves its held region.</td></tr>
-<tr><td>slow radio</td><td>The outbox sends commands first and positions last, keeping only the latest position per entity.</td></tr>
+<tr><td>internet</td><td>Each node already holds what its assets decide with, refreshed every 20 s (<code>onboard.rs</code>). The planner and the agent keep working. A terrain store serves its held region. With no fetcher reaching the internet, a source reads cut off from newer data since the last one was heard.</td></tr>
+<tr><td>the gateway</td><td>An operator laptop takes the perishable sources' lease and fetches them; the store back, it takes the lease again. Critical data held in fewer than two whole copies raises an alert (<code>copies.rs</code>).</td></tr>
+<tr><td>slow radio</td><td>The outbox sends commands first and positions last, keeping only the latest position per entity. Bulk data waits for a cable; a load resumes from the pieces held.</td></tr>
 <tr><td>an asset goes quiet</td><td>After 60 s the receiving node marks it offline. The owner's next publish puts it back.</td></tr>
+<tr><td>a route search crashes</td><td>The planner process dies, not the node: the plan says why, and a new planner starts at the next plan.</td></tr>
 <tr><td>the agent stops</td><td>The node starts it again, waiting 2 s at first and at most 60 s.</td></tr>
 <tr><td>the node stops</td><td>The agent's stdin pipe closes and it exits, so an agent never outlives its node. The flight controller goes on its own.</td></tr>
 </tbody>
