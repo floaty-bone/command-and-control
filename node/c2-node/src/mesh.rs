@@ -20,12 +20,15 @@ use crate::pb::ObjectManifest;
 use crate::node::{Event, NO_HISTORY, Node, PeerInfo};
 use crate::pb::client_message::Body as Request;
 use crate::pb::{
-    Accepted, AgentRelay, ClientMessage, ClientRole, Digest, DigestEntry, HistoryReply,
+    Accepted, AgentRelay, ClientMessage, ClientRole, Digest, DigestEntry, HistoryReply, LinkClass,
     NodePresence, PeerCommand, PeerMessage, PutObject, QueryHistory, RecordKind, Rejected, Sealed,
     ServerMessage, SignedCertificate, SignedRevocations, Want, agent_relay,
     peer_message::Body as PeerBody, server_message,
 };
 use crate::pki::{self, Identity};
+
+/// The most airtime spent at once on what is below commands, so a command waits at most this long behind it.
+const SLICE: Duration = Duration::from_millis(100);
 
 /// How often a node announces itself.
 pub const PRESENCE_EVERY: Duration = Duration::from_secs(2);
@@ -76,6 +79,8 @@ struct Peer {
     revoked: bool,
     /// Events from outside it has dropped, if it is a gateway.
     bridge_rejected: u32,
+    /// The kind of link it is on now, as its presence says (MESH_DATA_PLAN.md step 3).
+    link_class: i32,
     /// The key its certificate vouches for; every message from it must be signed by this.
     key: VerifyingKey,
     /// The rights its certificate carries (`data`, `data/<source>`).
@@ -90,6 +95,7 @@ impl Peer {
             via: self.via.clone(),
             revoked: self.revoked,
             bridge_rejected: self.bridge_rejected,
+            link_class: self.link_class,
         }
     }
 }
@@ -117,6 +123,16 @@ fn reply_from(query: &zenoh::query::Query) -> String {
     query.parameters().get("from").unwrap_or_default().to_string()
 }
 
+/// Whether the asker of a query says it is on a link that carries bulk (`?class=`, MESH_DATA_PLAN.md step 3). An asker
+/// that says nothing predates link classes, and is taken at its word as a cable. Unsigned: a liar only spends its own
+/// airtime.
+fn asker_carries_bulk(query: &zenoh::query::Query) -> bool {
+    match query.parameters().get("class") {
+        None => true,
+        Some(c) => crate::links::parse(&format!("x#{c}")).is_ok_and(|(_, c)| crate::links::carries_bulk(c)),
+    }
+}
+
 pub struct Mesh {
     node: Arc<Node>,
     session: zenoh::Session,
@@ -127,6 +143,11 @@ pub struct Mesh {
     outbox: Outbox,
     /// Objects lately served in pieces, with their manifests, newest first (MESH_DATA_PLAN.md step 2).
     serving: std::sync::Mutex<VecDeque<(String, Arc<Served>)>>,
+    /// Each configured endpoint with its class, as `--connect` and `--listen` say it (MESH_DATA_PLAN.md step 3).
+    connect_classes: Vec<(String, LinkClass)>,
+    listen_classes: Vec<(String, LinkClass)>,
+    /// The class of this node's best live connection, as the last announcement read Zenoh's links.
+    live_class: std::sync::atomic::AtomicI32,
     /// Wakes the sender when something is queued.
     wake: Notify,
     /// The Zenoh ids this node has a direct session with, as of the last announcement.
@@ -204,8 +225,14 @@ impl Mesh {
         // Every node is a Zenoh router: routers run link-state routing among themselves, so data
         // and commands find a path over several hops, and any node relays for the rest.
         z.insert_json5("mode", "\"router\"")?;
-        z.insert_json5("listen/endpoints", &json_list(&config.listen))?;
-        z.insert_json5("connect/endpoints", &json_list(&config.connect))?;
+        // Each endpoint's class taken off before Zenoh sees it (MESH_DATA_PLAN.md step 3).
+        let classes = |list: &[String]| -> zenoh::Result<Vec<(String, LinkClass)>> {
+            list.iter().map(|e| crate::links::parse(e).map_err(zenoh::Error::from)).collect()
+        };
+        let (listen_classes, connect_classes) = (classes(&config.listen)?, classes(&config.connect)?);
+        let endpoints = |l: &[(String, LinkClass)]| l.iter().map(|(e, _)| e.clone()).collect::<Vec<_>>();
+        z.insert_json5("listen/endpoints", &json_list(&endpoints(&listen_classes)))?;
+        z.insert_json5("connect/endpoints", &json_list(&endpoints(&connect_classes)))?;
         z.insert_json5("scouting/multicast/enabled", "false")?;
         // No gossip either: a node links only to the nodes it is configured with, as over radio,
         // and reaches the rest through them.
@@ -287,6 +314,9 @@ impl Mesh {
             closed: AtomicBool::new(false),
             outbox: Outbox::new(),
             serving: Default::default(),
+            connect_classes,
+            listen_classes,
+            live_class: Default::default(),
             wake: Notify::new(),
             direct: Mutex::new(HashSet::new()),
             cut_nodes: Mutex::new(HashSet::new()),
@@ -331,6 +361,10 @@ impl Mesh {
                     let Some((content_type, data)) = m.node.local_object(id).await else {
                         return;
                     };
+                    // A large one is bulk: sent whole only when both ends are on a cable (step 3).
+                    if data.len() > crate::pieces::over() && !m.bulk_with(&query) {
+                        return;
+                    }
                     let reply = PutObject { data, content_type }.encode_to_vec();
                     if !m.bulk_out(&reply_from(&query), reply.len()).await {
                         return;
@@ -370,6 +404,10 @@ impl Mesh {
                     let n: Option<usize> = parts.next().and_then(|n| n.parse().ok());
                     let id = parts.next().unwrap_or_default();
                     let Some(n) = n else { return };
+                    // A piece is bulk: only when both ends are on a cable (MESH_DATA_PLAN.md step 3).
+                    if !m.bulk_with(&query) {
+                        return;
+                    }
                     let Some(served) = m.served(id).await else { return };
                     let Some(piece) = crate::pieces::piece(&served.data, &served.manifest, n) else { return };
                     let piece = piece.to_vec();
@@ -728,7 +766,16 @@ impl Mesh {
 
     /// Sends what is queued, highest priority first, through the link's impairment.
     async fn drain(self: Arc<Self>) {
+        // Airtime owed for what was sent below commands, spent a tenth of a second at a time: a radio sends small
+        // frames, so a command waiting goes between them, never behind a whole route check (MESH_DATA_PLAN.md step 3).
+        let mut owed = Duration::ZERO;
         while !self.closed.load(Ordering::Relaxed) {
+            if !owed.is_zero() && !self.outbox.command_waiting() {
+                let step = owed.min(SLICE);
+                tokio::time::sleep(step).await;
+                owed -= step;
+                continue;
+            }
             let Some(popped) = self.outbox.pop() else {
                 if self.outbox.is_empty() {
                     self.wake.notified().await;
@@ -741,16 +788,17 @@ impl Mesh {
                 }
                 continue;
             };
-            let (position, (key, bytes)) = match popped {
-                Popped::Message(position, m) => (position, m),
+            let (position, command, (key, bytes)) = match popped {
+                Popped::Message(position, command, m) => (position, command, m),
                 // A slice of a transfer's airtime: the bytes go as a query's reply, once it is all spent.
                 Popped::Bulk(n) => {
-                    tokio::time::sleep(self.outbox.airtime(n)).await;
+                    owed += self.outbox.data_airtime(n);
                     continue;
                 }
             };
             let link = self.outbox.impairment();
-            let airtime = self.outbox.airtime(bytes.len());
+            // Commands at the link's rate; the rest within the class's budget too (MESH_DATA_PLAN.md step 3).
+            let airtime = if command { self.outbox.airtime(bytes.len()) } else { self.outbox.data_airtime(bytes.len()) };
             if link.cut || (position && self.outbox.lost()) {
                 // Lost in the air: it still took its airtime. Whatever else a cut drops is
                 // sent again when it heals.
@@ -764,8 +812,10 @@ impl Mesh {
             } else {
                 self.put(key, bytes).await;
             }
-            if !airtime.is_zero() {
+            if command {
                 tokio::time::sleep(airtime).await;
+            } else {
+                owed += airtime;
             }
         }
     }
@@ -825,7 +875,7 @@ impl Mesh {
         }
         let replies = self
             .session
-            .get(self.key(&format!("obj/{id}")))
+            .get(format!("{}?{}", self.key(&format!("obj/{id}")), self.asking()))
             .target(zenoh::query::QueryTarget::All)
             .consolidation(zenoh::query::ConsolidationMode::None)
             .timeout(COMMAND_TIMEOUT)
@@ -845,6 +895,46 @@ impl Mesh {
             self.reject("object not matching its id");
         }
         None
+    }
+
+    /// The node this mesh carries.
+    pub fn node(&self) -> &Arc<Node> {
+        &self.node
+    }
+
+    /// The kind of link this node is on now (MESH_DATA_PLAN.md step 3): the harness's, when it sets one, else that of
+    /// its best live connection.
+    pub fn link_class(&self) -> LinkClass {
+        let set = self.outbox.impairment().link_class;
+        let class = if set != 0 { set } else { self.live_class.load(Ordering::Relaxed) };
+        LinkClass::try_from(class).unwrap_or(LinkClass::Unspecified)
+    }
+
+    /// Whether this node may move bulk now: only on a cable.
+    pub fn carries_bulk(&self) -> bool {
+        crate::links::carries_bulk(self.link_class())
+    }
+
+    /// Whether bulk may go to the asker of a query: this node and it both on a cable.
+    fn bulk_with(&self, query: &zenoh::query::Query) -> bool {
+        self.carries_bulk() && asker_carries_bulk(query)
+    }
+
+    /// What a query says of the asker: who it is and its class.
+    fn asking(&self) -> String {
+        format!("from={}&class={}", self.node.node_id, crate::links::name(self.link_class()))
+    }
+
+    /// Takes up a change of class: its budget for everything below commands, said once, and the loader woken.
+    async fn class_changed(&self, was: LinkClass) {
+        let now = self.link_class();
+        self.outbox.set_budget(crate::links::budget(now));
+        // "No class yet" reads as cable: only a real change is said.
+        if crate::links::name(now) != crate::links::name(was) {
+            tracing::info!(class = crate::links::name(now), was = crate::links::name(was), "link class");
+            self.node.load_wake.notify_one();
+            self.node.link_class_changed().await;
+        }
     }
 
     /// Spends a reply's airtime on this node's link at bulk priority, behind everything else waiting
@@ -869,6 +959,23 @@ impl Mesh {
         let spent = self.outbox.reserve(bytes);
         self.wake.notify_one();
         let _ = spent.await;
+    }
+
+    /// As `bulk_in`, for a piece: gives up, false, as soon as this node is off a cable, rather than wait out the
+    /// piece's airtime at a radio's budget (MESH_DATA_PLAN.md step 3).
+    async fn piece_in(&self, bytes: usize) -> bool {
+        let mut spent = self.outbox.reserve(bytes);
+        self.wake.notify_one();
+        loop {
+            tokio::select! {
+                _ = &mut spent => return self.carries_bulk(),
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                    if !self.carries_bulk() {
+                        return false;
+                    }
+                }
+            }
+        }
     }
 
     /// Whether nothing passes between this node and `peer` now, by the harness's link settings.
@@ -935,6 +1042,11 @@ impl Mesh {
             }
         }
         groups.sort_by_key(|(_, h)| std::cmp::Reverse(h.len()));
+        // In pieces is bulk: only over a cable (MESH_DATA_PLAN.md step 3). It waits for one.
+        if !groups.is_empty() && !self.carries_bulk() {
+            tracing::debug!(id, "bulk waits for a cable");
+            return None;
+        }
         for (m, holders) in groups {
             match self.load_pieces(id, &m, &holders).await {
                 Loaded::Whole(data) => return Some((m.content_type, data)),
@@ -956,7 +1068,7 @@ impl Mesh {
     async fn manifests(&self, id: &str) -> Vec<(String, ObjectManifest)> {
         let Ok(replies) = self
             .session
-            .get(format!("{}?from={}", self.key(&format!("man/{id}/*")), self.node.node_id))
+            .get(format!("{}?{}", self.key(&format!("man/{id}/*")), self.asking()))
             .target(zenoh::query::QueryTarget::All)
             .consolidation(zenoh::query::ConsolidationMode::None)
             .timeout(COMMAND_TIMEOUT)
@@ -997,6 +1109,12 @@ impl Mesh {
         let mut tries = vec![0usize; count];
         let mut asked = tokio::task::JoinSet::new();
         loop {
+            // Off a cable mid-load: stop at the next piece, the ones held kept for when one returns (step 3).
+            if !self.carries_bulk() {
+                let held = have.iter().filter(|p| p.is_some()).count();
+                tracing::info!(id, held, of = count, "off a cable: the load stops");
+                return Loaded::Stopped;
+            }
             while asked.len() < crate::pieces::IN_FLIGHT
                 && let Some(n) = missing.pop_front()
             {
@@ -1023,6 +1141,12 @@ impl Mesh {
                         tracing::warn!(error = %e, "couldn't keep a piece");
                     }
                     have[n] = Some(bytes);
+                }
+                None if !self.carries_bulk() => {
+                    // Off a cable: the load stops here, the pieces held kept for when one returns (step 3).
+                    let held = have.iter().filter(|p| p.is_some()).count();
+                    tracing::info!(id, held, of = count, "off a cable: the load stops");
+                    return Loaded::Stopped;
                 }
                 got => {
                     if got.is_some() {
@@ -1058,8 +1182,7 @@ impl Mesh {
     /// Asks `holder` for piece `n` of `id`, after spending its airtime on this node's link, and waits for it as long
     /// as the slower of the two links needs.
     async fn ask_piece(&self, holder: &str, id: &str, n: usize, size: usize) -> Option<Vec<u8>> {
-        self.bulk_in(size).await;
-        if self.cut_from(holder).await {
+        if !self.piece_in(size).await || self.cut_from(holder).await {
             return None;
         }
         let (rate, latency) = {
@@ -1070,7 +1193,7 @@ impl Mesh {
         };
         let replies = self
             .session
-            .get(format!("{}?from={}", self.key(&format!("piece/{holder}/{id}/{n}")), self.node.node_id))
+            .get(format!("{}?{}", self.key(&format!("piece/{holder}/{id}/{n}")), self.asking()))
             .timeout(crate::pieces::piece_timeout(size, rate, latency))
             .await
             .ok()?;
@@ -1353,7 +1476,9 @@ impl Mesh {
             (st.link_for(&self.node.node_id), st.cut_nodes())
         };
         let healed = self.outbox.impairment().cut && !mine.cut;
+        let was = self.link_class();
         self.outbox.set_impairment(mine);
+        self.class_changed(was).await;
         *self.cut_nodes.lock().await = cut.into_iter().collect();
         if healed {
             // Boxed: digests go out through `share`, which takes up link settings.
@@ -1478,6 +1603,13 @@ impl Mesh {
 
     async fn announce(&self) {
         let info = self.session.info();
+        // The class of the best live connection (MESH_DATA_PLAN.md step 3): a cable unplugged drops its link.
+        let live = crate::links::best(info.links().await.map(|l| {
+            crate::links::class_of_link(&l.src().to_string(), &l.dst().to_string(), &self.connect_classes, &self.listen_classes)
+        }));
+        let was = self.link_class();
+        self.live_class.store(live as i32, Ordering::Relaxed);
+        self.class_changed(was).await;
         let mut direct: HashSet<String> = info.peers_zid().await.map(|z| z.to_string()).collect();
         direct.extend(info.routers_zid().await.map(|z| z.to_string()));
         let links = {
@@ -1499,6 +1631,7 @@ impl Mesh {
             position_interval_ms: self.outbox.interval().as_millis() as u32,
             bridge_rejected: self.node.bridge_rejected.load(Ordering::Relaxed),
             agent: Some(self.node.agent_presence()).filter(|a| a.up),
+            link_class: self.link_class() as i32,
         };
         let rest = format!("node/{}", self.node.node_id);
         self.send(&rest, PeerBody::Presence(presence)).await;
@@ -1603,6 +1736,7 @@ impl Mesh {
                 interval_ms: 0,
                 revoked: false,
                 bridge_rejected: 0,
+                link_class: 0,
                 key,
                 rights: rights.clone(),
             });
@@ -1613,8 +1747,9 @@ impl Mesh {
             peer.zid = presence.zid;
             peer.links = presence.links;
             peer.interval_ms = presence.position_interval_ms;
-            let counted = peer.bridge_rejected != presence.bridge_rejected;
+            let counted = peer.bridge_rejected != presence.bridge_rejected || peer.link_class != presence.link_class;
             peer.bridge_rejected = presence.bridge_rejected;
+            peer.link_class = presence.link_class;
             let came_up = !peer.up;
             peer.up = true;
             if came_up {

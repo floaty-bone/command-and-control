@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, openSync, rmSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -84,7 +84,10 @@ export async function startMesh(nodes: MeshNode[]): Promise<Mesh> {
     const args = ['--node-id', n.id, '--pki', join(dir, 'pki'), '--port', n.port, '--db', join(dir, `${n.id}.db`), '--listen', `tls/127.0.0.1:${n.zenoh}`]
     if (n !== nodes[0]) args.push('--connect', `tls/127.0.0.1:${n.connect ?? nodes[0].zenoh}`)
     args.push(...(n.args ?? []))
-    const child = spawn(NODE_BIN, args.map(String), { stdio: process.env.C2_MESH_LOGS ? 'inherit' : 'ignore' })
+    // `C2_MESH_LOGS=1` prints every node's log here; `C2_MESH_LOG_DIR=<dir>` writes each to `<dir>/<node>.log`.
+    const logDir = process.env.C2_MESH_LOG_DIR
+    const out = logDir ? openSync(join(logDir, `${n.id}.log`), 'w') : process.env.C2_MESH_LOGS ? 'inherit' : 'ignore'
+    const child = spawn(NODE_BIN, args.map(String), { stdio: ['ignore', out, out] })
     children.push(child)
     byId.set(n.id, child)
   }

@@ -272,8 +272,9 @@ pub struct Node {
     pub received: crate::pieces::Received,
     /// Objects on their way, one fetch each: a second asker waits for the first.
     pub loading: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// What the on-board pass wants loaded and isn't held, in order, by (object, source); and the loader's wake.
-    pub load_list: std::sync::Mutex<Vec<(String, String)>>,
+    /// What the on-board pass wants loaded and isn't held, in order, by (object, source, size where known); and the
+    /// loader's wake.
+    pub load_list: std::sync::Mutex<Vec<(String, String, u64)>>,
     pub load_wake: tokio::sync::Notify,
     /// When a read on demand last ran out of time, or a transfer last went on longer than one may wait: for
     /// `pieces::TOO_SLOW` after it, reads on demand take only what is held, as the link can't bring an object in time.
@@ -1937,6 +1938,11 @@ impl Node {
         }
     }
 
+    /// Whether this node may move bulk now: on a cable, or with no mesh (MESH_DATA_PLAN.md step 3).
+    pub fn carries_bulk(&self) -> bool {
+        self.mesh.get().is_none_or(|m| m.carries_bulk())
+    }
+
     /// An object by id, as `object`, for as long as it takes while holders answer: the on-board loader's.
     pub async fn load(&self, id: &str) -> Option<(String, Vec<u8>)> {
         if let Some(held) = self.local_object(id).await {
@@ -2616,7 +2622,14 @@ impl Node {
             oldest_queued_ms: self.oldest_queued_ms.load(Ordering::Relaxed),
             scope_km: st.scope.map(|s| s.km).unwrap_or(0.0),
             rejected: self.rejected.load(Ordering::Relaxed),
+            link_class: self.mesh.get().map_or(0, |m| m.link_class() as i32),
         }
+    }
+
+    /// Tells subscribers the link status once the node's link class has changed (MESH_DATA_PLAN.md step 3).
+    pub async fn link_class_changed(&self) {
+        let st = self.state.lock().await;
+        let _ = self.events.send(Arc::new(Event::Link(self.link_status(&st))));
     }
 
     /// Notes how many records anti-entropy is waiting for, telling subscribers if it changed.
@@ -4081,6 +4094,8 @@ pub struct PeerInfo {
     pub revoked: bool,
     /// Events from outside it has dropped, if it is a gateway.
     pub bridge_rejected: u32,
+    /// The kind of link it is on now (`LinkClass`, MESH_DATA_PLAN.md step 3).
+    pub link_class: i32,
 }
 
 /// A durable record as anti-entropy sees it: what it is, how new, whose, and the record itself.

@@ -10,7 +10,7 @@ with no centre. Plan: [MESH_DATA_PLAN.md](MESH_DATA_PLAN.md); strategy: [DATA_ST
 | ---- | ---- | ------ | ------ |
 | 1 | Ready for the order: critical data along the route, the operator confirms when short | ✅ | 23508e2 |
 | 2 | Transfers in pieces | ✅ | 9ec65ce |
-| 3 | Links by class, and the load over a wire | | |
+| 3 | Links by class, and the load over a wire | ✅ | (this commit) |
 | 4 | Holdings announced, the nearest holder asked | | |
 | 5 | Two copies of critical data | | |
 | 6 | No centre: a cut group keeps going | | |
@@ -81,4 +81,25 @@ Notes, found on a link capped at 64 KB/s in `sim:ready`:
   tested no resume.
 - **Left for step 4:** the asset's radio also serves the operator node's loads, so it takes in 13 to 74 KB/s of its
   64 KB/s. A holder behind a slower link should be asked only for what faster ones lack (in step 4's design).
+
+**Step 3 done 2026-11-15.** Every link has a class (cable, radio, satcom, cellular) from a `#radio` after its endpoint,
+cable when not said; a node is on its best live connection's class, read from Zenoh's open links, so an unplugged
+cable drops it to radio. Bulk (an object in pieces) moves only between two nodes on a cable; on the others everything
+below commands keeps to a budget (radio 2 KB/s). The link popover shows each node's class; an asset's On board line
+says `Terrain 79% · waits for cable`. The design was fleshed out in the plan first (it had been an outline).
+Notes, found in `sim:ready`:
+- **Commands waited behind data on a radio.** A route check's airtime at 2 KB/s held an order's record for seconds;
+  data's airtime is now spent a tenth of a second at a time, commands going between (a cancel crosses in tens of ms).
+- **A load didn't stop on going to radio** while its four pieces waited out their airtime at the radio's budget (32 s
+  each); a piece now gives up as soon as its node is off a cable, and the load resumes from the pieces held.
+- **Readiness read 0% of a route held whole on radio.** The store lists only its newest revision, signing one every
+  25 s while it makes squares, and a node on radio reads each one's sheets slowly; the newest went into force before
+  its sheets were in. The edition held whole now stays in force until a newer one is whole (item 19's rule, kept even
+  when the publisher no longer lists it).
+- **The checks' own mistakes:** an order's time to the operator is mostly its asset's node working it through (3 to
+  10 s), so the link is timed with a cancel; the bytes crossing after a cut can't prove a resume while the asset
+  flies and its reach moves, so the node's own log is read instead (`C2_MESH_LOG_DIR`); a regex escape lost in a
+  shell edit.
+- **Left in ISSUES.md:** once, a square's kept pieces were gone and it loaded from scratch (cause not found); an order
+  reaches the operator only after its node has worked it through.
 

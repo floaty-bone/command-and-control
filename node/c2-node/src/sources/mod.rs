@@ -734,7 +734,7 @@ mod tests {
     fn peer(id: &str, role: &str, up: bool) -> crate::node::Event {
         crate::node::Event::Peer {
             node_id: id.into(),
-            info: crate::node::PeerInfo { role: role.into(), up, via: String::new(), revoked: false, bridge_rejected: 0 },
+            info: crate::node::PeerInfo { role: role.into(), up, via: String::new(), revoked: false, bridge_rejected: 0, link_class: 0 },
         }
     }
 

@@ -519,7 +519,11 @@ function OnBoard({ held, time, onSelect, order }: { held: HeldData; time: number
       {ready && (
         // The live order's data along its route, as this node holds it (MESH_DATA_PLAN.md step 1).
         <Prop label="Order" tone={ready.warn ? 'warn' : undefined}>
-          <span title={ready.title}>{ready.text}</span>
+          <span title={ready.title}>
+            {ready.text}
+            {/* Short, and its node off a cable: what it lacks waits for one (MESH_DATA_PLAN.md step 3). */}
+            {ready.warn && held.sources.some((s) => s.waitsBytes > 0) && ' · waits for cable'}
+          </span>
         </Prop>
       )}
       {byTier(held.sources).map(({ s, first }) => {

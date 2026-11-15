@@ -260,6 +260,13 @@ flight, checks each, and keeps them until the whole is in and matches its id, so
 spend a piece's airtime in the outbox below positions, in slices of a tenth of a second, so a command waits at most
 that long behind a transfer.
 
+Links have a class (`links.rs`; MESH_DATA_PLAN.md step 3): cable, radio, satcom, cellular, from a `#radio` after the
+endpoint (cable when not said). A node is on its best live connection's class, read from Zenoh's open links, so an
+unplugged cable drops it to radio; the harness can set it instead. Bulk moves only between two nodes on a cable: the
+asker doesn't ask, and the holder doesn't answer a piece, otherwise. Everything below commands keeps to its class's
+budget (radio 2 KB/s, satcom 200 B/s, cellular 20 KB/s), its airtime spent a tenth of a second at a time, so a command
+goes between those slices: a cancel crosses a radio busy with route checks in tens of milliseconds.
+
 ### 5.4 Acoustic links
 
 Underwater acoustic links run at hundreds of bits per second, so no general middleware fits. A dedicated link adapter

@@ -7,7 +7,7 @@ import type { Message } from "@bufbuild/protobuf";
 import type { Hlc, Provenance } from "./common_pb";
 import type { Task } from "./task_pb";
 import type { Alert } from "./alert_pb";
-import type { AgentEvent, AgentJobs, AgentPresence, ClientMessage, LinkImpairment } from "./api_pb";
+import type { AgentEvent, AgentJobs, AgentPresence, ClientMessage, LinkClass, LinkImpairment } from "./api_pb";
 import type { PresetDoc, RuleDoc, TeamDoc, ZoneDoc } from "./zone_pb";
 import type { SignedCertificate, SignedRevocations } from "./security_pb";
 import type { Entity } from "./entity_pb";
@@ -254,6 +254,13 @@ export declare type NodePresence = Message<"c2.v1alpha.NodePresence"> & {
    * @generated from field: c2.v1alpha.AgentPresence agent = 8;
    */
   agent?: AgentPresence | undefined;
+
+  /**
+   * The kind of link it is on now: its best live connection's, or the harness's (MESH_DATA_PLAN.md step 3).
+   *
+   * @generated from field: c2.v1alpha.LinkClass link_class = 9;
+   */
+  linkClass: LinkClass;
 };
 
 /**

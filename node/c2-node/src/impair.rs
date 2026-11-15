@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::pb::LinkImpairment;
@@ -29,8 +29,9 @@ pub enum Tier {
 
 /// What leaves next.
 pub enum Popped {
-    /// A message, and whether it is a position (which the impairment may lose).
-    Message(bool, Outgoing),
+    /// A message, whether it is a position (which the impairment may lose), and whether it is a command (which no
+    /// class budget holds back).
+    Message(bool, bool, Outgoing),
     /// A slice of a bulk transfer's airtime, in bytes.
     Bulk(usize),
 }
@@ -65,6 +66,9 @@ struct Queue {
 pub struct Outbox {
     queue: Mutex<Queue>,
     impairment: Mutex<LinkImpairment>,
+    /// What the link's class lets everything below commands spend, bytes a second; 0 for no budget
+    /// (MESH_DATA_PLAN.md step 3).
+    budget: AtomicU32,
     seed: AtomicU64,
 }
 
@@ -100,7 +104,7 @@ impl Outbox {
     pub fn reserve(&self, bytes: usize) -> tokio::sync::oneshot::Receiver<()> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let mut q = self.queue.lock().expect("queue lock");
-        if self.impairment().rate_bytes_per_s == 0 && q.bulk.is_empty() {
+        if self.data_rate() == 0 && q.bulk.is_empty() {
             let _ = tx.send(());
         } else {
             q.bulk.push_back((bytes, Some(tx)));
@@ -111,7 +115,7 @@ impl Outbox {
     /// The bytes of bulk airtime one slice takes: a tenth of a second at the capped rate, so a command queued behind
     /// a transfer waits at most that long; the whole of it without a cap.
     fn slice(&self) -> usize {
-        match self.impairment().rate_bytes_per_s {
+        match self.data_rate() {
             0 => usize::MAX,
             rate => (rate as usize / 10).max(256),
         }
@@ -125,7 +129,7 @@ impl Outbox {
         for tier in 0..3 {
             if let Some(m) = q.ordered[tier].pop_front() {
                 q.sent_bytes += m.1.len();
-                return Some(Popped::Message(false, m));
+                return Some(Popped::Message(false, tier == Tier::Command as usize, m));
             }
         }
         // The first position whose entity hasn't been sent within the interval. The others wait,
@@ -157,14 +161,14 @@ impl Outbox {
         q.since.remove(&key);
         q.sent_bytes += bytes.len();
         q.sent.insert(key.clone(), Instant::now());
-        Some(Popped::Message(true, (key, bytes)))
+        Some(Popped::Message(true, false, (key, bytes)))
     }
 
     /// Widens the position interval while positions wait longer than it allows (the link can't
     /// carry them that often), and narrows it again while the link is less than half used.
     /// Called once a second.
     pub fn adapt(&self) {
-        let rate = self.impairment().rate_bytes_per_s;
+        let rate = self.data_rate();
         let mut q = self.queue.lock().expect("queue lock");
         let oldest = q
             .since
@@ -223,6 +227,35 @@ impl Outbox {
         *self.impairment.lock().expect("impairment lock") = i;
     }
 
+    /// Whether a command waits to be sent: it goes before the airtime owed for what went below it.
+    pub fn command_waiting(&self) -> bool {
+        !self.queue.lock().expect("queue lock").ordered[Tier::Command as usize].is_empty()
+    }
+
+    /// Sets what the link's class lets everything below commands spend, bytes a second; 0 for none.
+    pub fn set_budget(&self, bytes_per_s: u32) {
+        self.budget.store(bytes_per_s, Ordering::Relaxed);
+    }
+
+    /// The rate everything below commands goes at: the harness's cap or the class's budget, whichever is lower; 0
+    /// when neither holds it.
+    pub fn data_rate(&self) -> u32 {
+        let rate = self.impairment().rate_bytes_per_s;
+        match (rate, self.budget.load(Ordering::Relaxed)) {
+            (0, b) => b,
+            (r, 0) => r,
+            (r, b) => r.min(b),
+        }
+    }
+
+    /// How long `bytes` below commands take at the data rate.
+    pub fn data_airtime(&self, bytes: usize) -> Duration {
+        match self.data_rate() {
+            0 => Duration::ZERO,
+            rate => Duration::from_secs_f64(bytes as f64 / f64::from(rate)),
+        }
+    }
+
     /// Whether this message is lost, by the impairment's loss rate.
     pub fn lost(&self) -> bool {
         let loss = self.impairment().loss;
@@ -256,7 +289,7 @@ mod tests {
     fn out(o: &Outbox) -> Vec<String> {
         std::iter::from_fn(|| o.pop())
             .map(|p| match p {
-                Popped::Message(_, (k, b)) => format!("{k}:{}", b[0]),
+                Popped::Message(_, _, (k, b)) => format!("{k}:{}", b[0]),
                 Popped::Bulk(n) => format!("bulk:{n}"),
             })
             .collect()
@@ -306,7 +339,7 @@ mod tests {
         assert!(o.pop().is_some());
         o.push(Tier::Ephemeral, "eph/a".into(), vec![1]);
         o.push(Tier::Ephemeral, "eph/b".into(), vec![1]);
-        assert!(matches!(o.pop(), Some(Popped::Message(_, (k, _))) if k == "eph/b"));
+        assert!(matches!(o.pop(), Some(Popped::Message(_, _, (k, _))) if k == "eph/b"));
         assert!(o.pop().is_none());
         assert_eq!(o.len(), 1);
 
@@ -331,7 +364,7 @@ mod tests {
         let mut done = o.reserve(2_500);
         o.push(Tier::Durable, "dur/z".into(), vec![1]);
         // A command queued while the transfer is under way goes before its next slice.
-        assert!(matches!(o.pop(), Some(Popped::Message(false, (k, _))) if k == "dur/z"));
+        assert!(matches!(o.pop(), Some(Popped::Message(false, false, (k, _))) if k == "dur/z"));
         assert!(matches!(o.pop(), Some(Popped::Bulk(1000))));
         assert!(done.try_recv().is_err(), "1,500 bytes still to go");
         o.push(Tier::Command, "dur/task".into(), vec![1]);
@@ -342,6 +375,27 @@ mod tests {
         drop(o.reserve(5_000));
         assert!(o.pop().is_none());
         assert!(o.is_empty());
+    }
+
+    #[test]
+    fn a_class_budget_holds_everything_but_commands() {
+        let o = Outbox::new();
+        // A radio's 2 KB/s budget with no harness cap: data goes at the budget, a command isn't held.
+        o.set_budget(2_048);
+        assert_eq!(o.data_rate(), 2_048);
+        assert_eq!(o.data_airtime(1_024), Duration::from_millis(500));
+        assert!(o.airtime(1_024).is_zero(), "a command spends only the harness's rate");
+        // The harness's cap, when lower, wins; when higher, the budget does.
+        o.set_impairment(LinkImpairment { rate_bytes_per_s: 1_000, ..Default::default() });
+        assert_eq!(o.data_rate(), 1_000);
+        o.set_impairment(LinkImpairment { rate_bytes_per_s: 10_000, ..Default::default() });
+        assert_eq!(o.data_rate(), 2_048);
+        o.push(Tier::Command, "dur/task".into(), vec![1]);
+        o.push(Tier::Durable, "dur/zone".into(), vec![1]);
+        assert!(matches!(o.pop(), Some(Popped::Message(false, true, _))));
+        assert!(matches!(o.pop(), Some(Popped::Message(false, false, _))));
+        // Bulk waits for its airtime at the budget, not at once.
+        assert!(o.reserve(512).try_recv().is_err());
     }
 
     #[test]

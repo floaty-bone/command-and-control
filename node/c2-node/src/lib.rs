@@ -22,6 +22,7 @@ pub mod identity;
 pub mod impair;
 pub mod inputs;
 pub mod jobs;
+pub mod links;
 pub mod lattice;
 pub mod masking;
 pub mod mcu;

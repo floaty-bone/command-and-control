@@ -73,6 +73,8 @@ message NodePresence {
   uint32 bridge_rejected = 7;
   // The agent serving this node, if one does (NODE_AGENT_PLAN step 2).
   AgentPresence agent = 8;
+  // The kind of link it is on now: its best live connection's, or the harness's (MESH_DATA_PLAN.md step 3).
+  LinkClass link_class = 9;
 }
 
 // An entity as its owner published it, before corrections. `owner` is "<node>/<client>".

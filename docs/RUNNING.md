@@ -28,6 +28,13 @@ Each separately, in its own terminal; start order doesn't matter, each reconnect
 | `firmware/` | `build\host\budget-quadcopter.exe` | What a vehicle's controller costs: RAM, operations a step, time on this PC, an estimate on candidate STM32s |
 | `firmware/` | `python tools/plot.py ../node/logs/mcu-a2.csv` | BRAVO-2's controller log as charts |
 
+A connection's kind of link follows its endpoint: `--connect tls/10.0.0.2:7447#radio` (or `#satcom`, `#cellular`;
+`#cable`, the default, when not said), and the same for `--listen`. A node is on its best live connection's class:
+only between two nodes on a cable do large objects (terrain squares) move, and on the others everything below
+commands keeps to a budget (radio 2 KB/s, satcom 200 B/s, cellular 20 KB/s). The link popover's presets set it for
+tests (Radio), and `SetLinkImpairment.impairment.link_class` per node. In the `sim:*` test meshes,
+`C2_MESH_LOGS=1` prints every node's log, and `C2_MESH_LOG_DIR=<dir>` writes each to `<dir>/<node>.log`.
+
 The gateway's history is Parquet in `node/history/gw-1`: `cargo run -- history --dir history/gw-1` sums it up, and
 DuckDB queries it in place, such as `select entity_id, count(*) from 'history/gw-1/positions-*.parquet' group by 1`.
 

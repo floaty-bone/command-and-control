@@ -179,6 +179,7 @@ fn peer_event(node_id: &str, info: &crate::node::PeerInfo) -> server_message::Bo
         via: info.via.clone(),
         revoked: info.revoked,
         bridge_rejected: info.bridge_rejected,
+        link_class: info.link_class,
     })
 }
 

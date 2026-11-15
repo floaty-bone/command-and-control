@@ -116,3 +116,21 @@ whose critical squares aren't held, but a withheld tile's square is held (all `N
 planner refuses unknown ground; it doesn't (corrected in MESH_DATA_PLAN.md step 1). Fixing it: unknown ground as
 no-go in the compile (DATA_STRATEGY.md principle 2), with a node that holds no terrain source at all told apart from
 one that holds it and lacks a square; and readiness counting a square whose posts are all missing as not held.
+
+## A square's kept pieces were gone once, and it loaded from scratch
+
+*Found 2026-11-15, item 18 step 3.* In one `sim:ready` run, ALPHA-1's node had about 3 MB of a square in when it went
+on radio and was then cut; back on a cable the square loaded from scratch (`resumed=0`), though pieces are kept in
+the `pieces` table until the whole is in. That run's loads still waited out their pieces' airtime on radio; since a
+piece gives up as soon as the node is off a cable, every run has resumed from the pieces held (41 of 60). What
+dropped them wasn't found: the pass lets go of the pieces of an object no longer wanted (the asset flies, so the
+squares wanted at the edge of its reach change), and a load whose whole fails its id drops them. Fixing it: log why
+pieces are dropped, and see whether it comes back.
+
+## An order reaches the operator only after its asset's node has worked it through
+
+*Found 2026-11-15, item 18 step 3.* The operator node hears an order's record 3 s after it is given on this PC, and up
+to 10 s, idle or not: the asset's node plans its route (0.3 s), then works out its reach and diverts (1 s) and plans
+its routes home (3 s), and the record seems to go out only after (in `sim:ready` the operator heard each order just
+after the node logged "stored routes planned"; not traced in the code). A cancel crosses in tens of milliseconds, so
+it is not the link. Fixing it: find what holds the record, and send it as soon as the order is taken.

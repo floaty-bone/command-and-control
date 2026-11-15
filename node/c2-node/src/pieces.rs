@@ -26,6 +26,11 @@ pub fn set_sizes(piece_kb: usize, over_kb: usize) {
     OVER.store(over_kb * 1024, Ordering::Relaxed);
 }
 
+/// Objects larger than this travel in pieces: bulk, which only a cable carries (MESH_DATA_PLAN.md step 3).
+pub fn over() -> usize {
+    OVER.load(Ordering::Relaxed)
+}
+
 /// Pieces of one object asked for at once.
 pub const IN_FLIGHT: usize = 4;
 /// A read on demand (a route check, an order's acceptance, the browser) waits this long, as a command does, then

@@ -250,33 +250,95 @@ an object not yet whole.
 ## Step 3: Links by class, and the load over a wire
 
 **What the operator sees.**
-- Each link in the link popover and the asset's inspector shows its **class**: `cable`, `radio`, `satcom`,
-  `cellular`. In the test harness the class is set there, like loss and rate.
-- On a radio, an asset's On board says what waits for a wire: `Bulk held back: 1.3 GB to load on cable`.
-- On a cable, it loads at the link's speed: `loading over cable 38 MB/s`, and the Data column turns ✓.
-- Satcom and cellular show as *outside network* (someone else's), dimmed.
+- The link popover lists each node with its **class** now: `Reachable · cable`, `Via ops-1 · radio`. Satcom and
+  cellular read `satcom (outside network)`, dimmed further: someone else's network. The presets carry a class:
+  Good and Lossy are cable, Radio is radio.
+- On a node not on a cable, an asset's On board line says what waits for one: `Terrain 44% · waits for cable ·
+  1.3 GB` (in the warning colour, since it is short). On a cable it loads as in step 2, `Terrain 44% · 38 MB/s · ~1
+  min`, and the Data column turns ✓.
+- Readiness (step 1) is unchanged: an order short of its data still asks to be confirmed, and its *Order* line says
+  `waits for cable` the same way.
 
-**Wire.** `LinkImpairment` gains `class`. A node's presence lists its links with their class.
+**Wire.**
+- `LinkClass` (`CABLE`, `RADIO`, `SATCOM`, `CELLULAR`). `LinkImpairment` gains `class`, set by the harness like rate:
+  per node (`NodeLink`) or for the group.
+- `NodePresence` and `PeerEvent` gain `link_class`: the class a node is on now, so every node and the browser know.
 
 **Node.**
-- A link's class comes from configuration: `--connect tcp/10.0.0.2:7447#radio` (cable when not said, so today's
-  demo stays as it is), or from the harness.
-- **Priorities by class** (DATA_STRATEGY.md §4.4): commands and recalls, then hazards, tracks and telemetry, own
-  measurements, routine data, bulk. Each class has a budget for everything below commands; bulk goes only on a cable,
-  never a radio (the user, 2026-11-14).
-- **Bulk is held back at the answer.** Zenoh routes for us, so a node can't pick the link a reply leaves by; instead
-  it answers a piece request at once over a cable link, and holds it back (answering "later") over any other.
+- **A connection's class comes from configuration:** `--connect tls/10.0.0.2:7447#radio`, `--listen
+  tls/0.0.0.0:7447#radio`; cable when not said, so today's demo and tests stay as they are. The suffix is taken off
+  before Zenoh sees the endpoint.
+- **A node's class is that of its best live connection**, read every few seconds from Zenoh's open links (each link's
+  local and remote endpoint matched against the configured ones: a link we opened by its remote end, one we accepted
+  by our listening end). A cable unplugged drops its link, and the node is on radio. The harness's class, when set,
+  overrides it.
+- **Bulk is an object sent in pieces** (over `piece_over_kb`). It moves only between two nodes that are both on a
+  cable now: the asker doesn't ask for pieces otherwise, and the holder answers a manifest of a large object or a
+  piece only when it is on a cable and the asker says it is (`?class=` beside `?from=`; a lie only spends the liar's
+  own airtime). A small object, sent whole, still goes over any link.
+- **Budgets by class** for everything below commands, per node: cable none, radio 2 KB/s, satcom 200 B/s, cellular
+  20 KB/s (the plan's settings table), under the harness's rate when that is lower. Commands are never held to a
+  budget. The tiers stay as they are (command, alert, durable, positions, bulk), which already order the classes of
+  DATA_STRATEGY.md §4.4.
+- **The loader** checks the class before each piece; off a cable, it stops with the pieces held, and the next pass
+  after a cable returns resumes it. `HeldSource` gains `waits_bytes`: what is wanted and not held while the node can't
+  load bulk.
 
-**Edge cases.** A node with only radio links never loads bulk; its readiness says so (step 1) before any order. A
-link whose class changes mid-load stops at the next piece and resumes when a cable returns.
+**Edge cases.** A node with only radio links never loads bulk; its readiness says so before any order. A class that
+changes mid-load stops at the next piece and resumes on a cable without fetching a piece twice. A holder on a cable
+asked by a node on radio answers nothing large: the asker's own check stops it first. Weather tiles and sheets small
+enough to go whole still reach a node on radio, within its budget.
+
+**Limits, said.** A node judges by its own class and the asker's, not the path between them: a node on a cable to one
+peer and on radio to another could still receive pieces from the second over the radio, if Zenoh routed them that
+way. A real asset is either plugged in at the ground station or flying, so this is left until it bites.
 
 **Checks.**
-- `sim:ready` adds: the asset on a radio link loads nothing bulk while its positions and orders flow; switched to
-  cable, it loads its area and turns ready; switched back mid-load, it stops; switched again, it finishes without
-  fetching a piece twice.
-- `sim:check` and `sim:offline` still pass (cable by default).
+- Unit tests: endpoint and class parsing, the class of a set of links, the budget in the outbox (a position under
+  a 2 KB/s radio budget, a command never held).
+- `sim:ready` adds: ALPHA-1's node on radio loads nothing bulk while an order is taken as fast as idle and its line
+  says `waits for cable`; switched to cable, it loads; switched to radio mid-square, it stops; back on cable, it
+  finishes from the pieces held, with no more crossing than was missing.
+- A mesh started with `#radio` on the asset's connection reads `radio` in the popover; the class from Zenoh's links,
+  checked once by hand in the log, as the harness test overrides it.
+- `sim:offline` still passes (cable by default).
 
-**Out of scope.** Choosing which holder to ask (step 4); the in-flight updates for each route (Later).
+**Out of scope.** Choosing which holder to ask (step 4); the in-flight updates for each route (Later); the path
+between two nodes as opposed to each node's own class.
+
+**As built (2026-11-15).** ✅
+- **As designed:** `LinkClass` on `LinkImpairment`, `NodePresence`, `PeerEvent` and `LinkStatus` (the node's own,
+  for the popover); `#class` on `--connect` and `--listen` (`links.rs`, taken off before Zenoh); a node's class read
+  from Zenoh's open links every 2 s (its `unstable` feature, for `session.info().links()`), the harness's when set;
+  bulk asked and answered only between two nodes on a cable (`?class=` beside `?from=`); budgets by class in the
+  outbox; the loader skipping what is known to be bulk off a cable; `HeldSource.waits_bytes`.
+- **The On board line** reads `Terrain 79% · waits for cable`, the sizes in its title (`256 of 323 MB loaded, 63 MB
+  waits for cable`): with the size in the line it was cut short at the word that mattered. The *Order* line adds
+  `· waits for cable` when short.
+- **Airtime in slices for everything below commands.** On a radio, a command waited behind a whole route check's
+  airtime (10 to 20 KB at 2 KB/s): orders took a second or two longer. The drain now owes data's airtime and spends
+  it a tenth of a second at a time, a command going between; a cancel's record crosses in 19 to 48 ms on radio (19
+  to 139 ms idle).
+- **A piece waiting for airtime gives up off a cable.** The four pieces already asked for each waited out 32 s of a
+  radio's budget, so the load didn't stop when it should, and in one run that square later loaded from scratch
+  (`resumed=0`; where its pieces went wasn't pinned down). Now each gives up within a quarter second, the load stops
+  with its pieces kept, and the square resumes from them.
+- **The edition held whole stays in force** until a newer one is whole, though the store lists only its newest
+  revision. On a radio a node reads each new revision's sheets slowly (38 KB at 2 KB/s), the store signs one every
+  25 s while it makes squares, and the newest, its sheets not in, went into force: readiness read 0% of a route held
+  whole, which would have refused orders. Item 19's choice of edition is changed again (Changes earlier work). A
+  sheet's load carries on past its 20 s wait, so what came isn't lost.
+- **The checks measure a cancel, not an order.** The operator hears an order once its asset's node has done the work
+  of taking it (reach, diverts, the routes home: 3 s here, up to 10), which is this PC's load, not the link.
+- **Checked.** Unit tests: an endpoint's class, a node's class from its links (opened by us, accepted on a listening
+  port, best of several), only a cable carries bulk, the budget in the outbox (data at the budget, a command not
+  held, bulk waiting). `sim:ready`, 13 checks: on radio, `waits for cable` and 0 KB in 15 s, a cancel heard as fast
+  as idle; on a 64 KB/s cable it loads; back on radio mid-square the load stops (41 of 60 pieces), and after a cut
+  and back on a cable that square resumes from 41 with no square loaded twice (from the node's own log); on radio
+  for 75 s of new revisions the order stays ready (9 of 9, r6 in force). A two-node mesh with the asset's
+  connection `#radio`: the asset reads radio from its live link, the operator node cable, and the popover says
+  `Reachable · radio`. `sim:offline` passes. In the browser: the popover's classes, the On board line one line.
+  `C2_MESH_LOG_DIR` gives each test-mesh node its own log file.
 
 ---
 
@@ -407,7 +469,7 @@ builds; every sim passes.
 | Item 19 step 5 | Readiness shown (On board by tier, `reach_short` problem), never enforced | Step 1 checks it per order and asks the operator to confirm when short (the user, 2026-11-14). The problem stays for the area | Drones decide alone under jamming: an order without its data is unsafe (DATA_STRATEGY.md) |
 | Item 14 step 3, `onboard.rs` | Every object over any link, one cap for all | Bulk only over cable (step 3); no size cap (removed 2026-11-14) | A radio can't carry terrain; a cap set before each asset's storage is known only cuts data |
 | Item 17 step 2, `Mesh::fetch_object` | Whole objects, 5 s | Pieces, resumable, timed by the link (step 2) | ISSUES.md: a square never arrives over a radio |
-| Item 19 step 4, `onboard::choose` | The newest edition whole over the reach in force; what it doesn't name let go | An edition with a sheet not yet in is never whole; nothing of the source let go until its sheets are in (step 2) | Over a slow link a new revision named no parts while its sheets came, and every square held was let go |
+| Item 19 step 4, `onboard::choose` | The newest edition whole over the reach in force; what it doesn't name let go | An edition with a sheet not yet in is never whole; nothing of the source let go until its sheets are in (step 2). The edition a node holds whole stays in force until a newer one is whole, listed by its publisher or not (step 3) | Over a slow link a new revision named no parts while its sheets came, and every square held was let go; on a radio, readiness read 0% of a route held whole, as the store lists only its newest revision |
 | `impair.rs` | Four priorities, one link | `Tier::Bulk`; a class per link with budgets (steps 2, 3) | DATA_STRATEGY.md §4.4 |
 | Item 14 step 3, `sources/lease.rs` | One fetcher per source, the lowest id holding the lease | The lowest `(fetch_rank, id)`; standby laptops (step 6) | A laptop with a lower id than the store would take weather from it; a cut group needs its own fetcher |
 | Item 19 step 2, `editions.rs` | One maker's `revision` counter replaces a lower one | Editions of one version from any rightful maker held as a union; different bytes for the same name an alarm (step 6) | Two stores in a split would both make "r8"; no central counter (DATA_STRATEGY.md §4.3) |

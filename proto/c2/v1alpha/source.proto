@@ -234,6 +234,8 @@ message HeldSource {
   uint64 wanted_bytes = 17;
   uint64 loading_bytes = 18;
   uint32 rate_bytes_per_s = 19;
+  // What is wanted and not held, while the node isn't on a cable to load bulk (MESH_DATA_PLAN.md step 3).
+  uint64 waits_bytes = 20;
 }
 
 // How an order's asset stands with one source along the order's route (MESH_DATA_PLAN.md step 1).

@@ -256,7 +256,9 @@ past its age said.
 *Superseded in part by item 18 step 2 (2026-11-14): an edition whose sheets aren't all in yet is never whole, and
 nothing of a source is let go until its editions' sheets are in. A new revision named no parts while its sheets were
 on their way, so over a slow link it went into force and every square held was let go; see
-[MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md).*
+[MESH_DATA_PLAN.md](../18-mesh-data/MESH_DATA_PLAN.md). And by step 3: the edition a node holds whole stays in force
+until a newer one is whole there, even once its publisher lists only the newer (a store lists only its newest
+revision, and over a radio a node takes minutes to read each one's sheets).*
 
 ## Step 5 — Readiness and carried data
 

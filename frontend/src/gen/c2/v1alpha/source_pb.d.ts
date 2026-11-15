@@ -784,6 +784,13 @@ export declare type HeldSource = Message<"c2.v1alpha.HeldSource"> & {
    * @generated from field: uint32 rate_bytes_per_s = 19;
    */
   rateBytesPerS: number;
+
+  /**
+   * What is wanted and not held, while the node isn't on a cable to load bulk (MESH_DATA_PLAN.md step 3).
+   *
+   * @generated from field: uint64 waits_bytes = 20;
+   */
+  waitsBytes: bigint;
 };
 
 /**

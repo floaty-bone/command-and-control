@@ -252,8 +252,16 @@ pub async fn run(node: Arc<Node>) {
 async fn load(node: Arc<Node>) {
     let mut failed: BTreeSet<String> = BTreeSet::new();
     loop {
-        let next = node.load_list.lock().expect("load list").iter().find(|(id, _)| !failed.contains(id)).cloned();
-        let Some((id, source)) = next else {
+        // Off a cable, what is known to be bulk waits for one (MESH_DATA_PLAN.md step 3); what is small still comes.
+        let cable = node.carries_bulk();
+        let next = node
+            .load_list
+            .lock()
+            .expect("load list")
+            .iter()
+            .find(|(id, _, bytes)| !failed.contains(id) && (cable || *bytes as usize <= crate::pieces::over()))
+            .cloned();
+        let Some((id, source, _)) = next else {
             node.load_wake.notified().await;
             failed.clear();
             continue;
@@ -262,10 +270,10 @@ async fn load(node: Arc<Node>) {
             Some((_, bytes)) => {
                 let st = node.state.lock().await;
                 // Still wanted: a pass may have let it go meanwhile.
-                if node.load_list.lock().expect("load list").iter().any(|(i, _)| *i == id) {
+                if node.load_list.lock().expect("load list").iter().any(|(i, ..)| *i == id) {
                     let _ = st.db.pin(&id, &source, bytes.len() as u64);
                 }
-                node.load_list.lock().expect("load list").retain(|(i, _)| *i != id);
+                node.load_list.lock().expect("load list").retain(|(i, ..)| *i != id);
             }
             None => {
                 failed.insert(id);
@@ -305,7 +313,8 @@ async fn pass(node: &Node) -> HeldData {
     // Each versioned source's edition in force here, and the next (CRITICAL_DATA_PLAN.md step 4).
     let mut chosen: HashMap<String, Chosen> = HashMap::new();
     for (id, s) in sources.iter().filter(|(_, s)| !s.editions.is_empty() && s.fetcher != node.node_id) {
-        chosen.insert(id.clone(), choose(node, s, &terrain, &pinned, now).await);
+        let kept = node.in_force.lock().expect("in force").get(id).cloned();
+        chosen.insert(id.clone(), choose(node, s, kept, &terrain, &pinned, now).await);
     }
     {
         let mut in_force = node.in_force.lock().expect("in force");
@@ -355,7 +364,9 @@ async fn pass(node: &Node) -> HeldData {
     };
     // What is missing goes to the loader, in order.
     *node.load_list.lock().expect("load list") =
-        kept.iter().filter(|w| !pinned.contains_key(&w.id)).map(|w| (w.id.clone(), w.source.clone())).collect();
+        kept.iter().filter(|w| !pinned.contains_key(&w.id)).map(|w| (w.id.clone(), w.source.clone(), w.bytes)).collect();
+    // Off a cable, the bulk wanted and not held waits for one (MESH_DATA_PLAN.md step 3).
+    let cable = node.carries_bulk();
     node.load_wake.notify_one();
     let rates = node.received.rates();
     say_old(node, &sources, now).await;
@@ -367,6 +378,7 @@ async fn pass(node: &Node) -> HeldData {
     let mut by_source: BTreeMap<&str, (u32, u32, u64)> = BTreeMap::new();
     // While loading: the sizes wanted (known, and how many aren't), the pieces in, the rate.
     let mut sizes: BTreeMap<&str, (u64, u32, u64, f64)> = BTreeMap::new();
+    let mut waits: BTreeMap<&str, u64> = BTreeMap::new();
     for w in &kept {
         let e = by_source.entry(w.source.as_str()).or_default();
         e.1 += 1;
@@ -377,7 +389,12 @@ async fn pass(node: &Node) -> HeldData {
                 e.2 += b;
                 z.0 += b;
             }
-            None if w.bytes > 0 => z.0 += w.bytes,
+            None if w.bytes > 0 => {
+                z.0 += w.bytes;
+                if !cable && w.bytes as usize > crate::pieces::over() {
+                    *waits.entry(w.source.as_str()).or_default() += w.bytes;
+                }
+            }
             None => z.1 += 1,
         }
         z.2 += loading.get(&w.id).copied().unwrap_or(0);
@@ -415,6 +432,7 @@ async fn pass(node: &Node) -> HeldData {
                 wanted_bytes: if live { 0 } else { wanted_bytes },
                 loading_bytes,
                 rate_bytes_per_s: rate.round() as u32,
+                waits_bytes: waits.get(id.as_str()).copied().unwrap_or(0),
             }
         })
         .collect();
@@ -447,16 +465,20 @@ fn edition_name(e: &crate::pb::Edition) -> String {
 }
 
 /// Chooses the edition in force: the newest in effect held whole over this node's reach (`terrain`), else the one
-/// before it; and the next, wanted beside it.
-async fn choose(node: &Node, s: &Source, terrain: &[(f64, f64)], pinned: &BTreeMap<String, (String, u64)>, now: i64) -> Chosen {
+/// before it; and the next, wanted beside it. `kept` is the one this node had in force: it stays until a newer one is
+/// whole here, even once its publisher no longer lists it (a store lists only its newest revision, and over a radio a
+/// node may take minutes to read each new one's sheets; MESH_DATA_PLAN.md step 3).
+async fn choose(node: &Node, s: &Source, kept: Option<crate::pb::Edition>, terrain: &[(f64, f64)], pinned: &BTreeMap<String, (String, u64)>, now: i64) -> Chosen {
     let in_reach = |p: &crate::pb::SheetPart| {
         terrain.iter().any(|&(la, lo)| (la - p.lat0).abs() < 1e-6 && (c2_wx::wrap_lon(lo) - c2_wx::wrap_lon(p.lon0)).abs() < 1e-6)
     };
     // Each edition's parts within reach, how many are held, and whether its sheets were all had: one whose sheets
     // aren't in yet is never whole, or a new edition would go into force over the one held (MESH_DATA_PLAN.md step 2).
     let mut by: Vec<(crate::pb::Edition, Vec<crate::pb::SheetPart>, usize, bool)> = Vec::new();
-    for signed in &s.editions {
-        let Some(e) = crate::editions::read(signed) else { continue };
+    let same = |a: &crate::pb::Edition, b: &crate::pb::Edition| a.version == b.version && a.revision == b.revision && a.made_by == b.made_by;
+    let listed: Vec<crate::pb::Edition> = s.editions.iter().filter_map(crate::editions::read).collect();
+    let kept = kept.filter(|k| !listed.iter().any(|e| same(e, k)));
+    for e in listed.iter().chain(kept.iter()).cloned() {
         let (parts, sheets) = crate::editions::parts(node, &e).await;
         let parts: Vec<_> = parts.into_iter().filter(in_reach).collect();
         let held = parts.iter().filter(|p| pinned.contains_key(&p.object_id)).count();
@@ -467,7 +489,13 @@ async fn choose(node: &Node, s: &Source, terrain: &[(f64, f64)], pinned: &BTreeM
             x.version == e.version && x.revision == e.revision && x.made_by == e.made_by && *sheets && *held == parts.len()
         })
     };
-    let in_force = crate::editions::in_force(&s.editions, now, whole);
+    let mut in_force = crate::editions::in_force(&s.editions, now, whole);
+    // The newest not whole here yet: the one held stays in force while it is whole, listed or not.
+    if !in_force.as_ref().is_some_and(&whole)
+        && let Some(k) = kept.filter(&whole)
+    {
+        in_force = Some(k);
+    }
     let next = crate::editions::next(&s.editions, in_force.as_ref());
     let mut wants = EditionWants::default();
     let mut next_out = None;

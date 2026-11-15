@@ -277,6 +277,8 @@ message PeerEvent {
   bool revoked = 5;
   // A gateway's count of events from outside it has dropped, as NodePresence.bridge_rejected.
   uint32 bridge_rejected = 6;
+  // The kind of link it is on now, as NodePresence.link_class.
+  LinkClass link_class = 7;
 }
 
 // Hands the node a revocation list from the CA, which it takes up if newer and spreads to the
@@ -304,6 +306,19 @@ message LinkImpairment {
   uint32 rate_bytes_per_s = 3;
   // Nothing crosses the link.
   bool cut = 4;
+  // The kind of link (MESH_DATA_PLAN.md step 3): overrides the class a node takes from its connections. Unset, the
+  // node's own.
+  LinkClass link_class = 5;
+}
+
+// What kind of link a node is on (MESH_DATA_PLAN.md step 3). Bulk data moves only between two nodes on a cable; the
+// others carry data below commands within a budget. Satcom and cellular are someone else's network.
+enum LinkClass {
+  LINK_CLASS_UNSPECIFIED = 0;
+  LINK_CLASS_CABLE = 1;
+  LINK_CLASS_RADIO = 2;
+  LINK_CLASS_SATCOM = 3;
+  LINK_CLASS_CELLULAR = 4;
 }
 
 // The link as this node has it set, and how much is waiting to be sent. On subscribe, when it
@@ -325,6 +340,8 @@ message LinkStatus {
   // Peer messages dropped since start because they were malformed, oversized, or not signed by the
   // node they claim to come from.
   uint32 rejected = 8;
+  // The kind of link this node is on now (MESH_DATA_PLAN.md step 3).
+  LinkClass link_class = 9;
 }
 
 // An operator asks the node's agent for something in plain words. Accepted with the conversation's

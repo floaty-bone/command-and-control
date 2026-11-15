@@ -173,6 +173,10 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+/* Someone else's network (satcom, cellular): dimmer still. */
+.link-popover__outside {
+  color: var(--text-tertiary);
+}
 
 @keyframes link-popover-in {
   from {

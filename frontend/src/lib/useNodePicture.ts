@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ClientRole, EventType } from '../gen/c2/v1alpha/api_pb'
+import { ClientRole, EventType, LinkClass } from '../gen/c2/v1alpha/api_pb'
 import { Template } from '../gen/c2/v1alpha/entity_pb'
 import type { Alert } from '../data/alerts'
 import type { Asset } from '../data/assets'
@@ -69,11 +69,15 @@ export interface Peer {
   revoked: boolean
   /** A gateway's count of TAK events it has dropped as malformed, oversized or not taken. */
   bridgeRejected: number
+  /** The kind of link it is on now (MESH_DATA_PLAN.md step 3). */
+  linkClass: LinkClass
 }
 
 /** The mesh link: the harness's setting and how much is waiting to be sent. */
 export interface Link {
-  impairment: { loss: number; latencyMs: number; rateBytesPerS: number; cut: boolean }
+  impairment: { loss: number; latencyMs: number; rateBytesPerS: number; cut: boolean; linkClass: LinkClass }
+  /** The kind of link this node is on now: its best live connection's, or the harness's. */
+  linkClass: LinkClass
   queued: number
   /** Records asked of peers by anti-entropy and not yet arrived. */
   syncing: number
@@ -87,7 +91,7 @@ export interface Link {
   rejected: number
 }
 
-const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false }, queued: 0, syncing: 0, positionIntervalMs: 0, scopeKm: 0, cutNodes: [], rejected: 0 }
+const NO_LINK: Link = { impairment: { loss: 0, latencyMs: 0, rateBytesPerS: 0, cut: false, linkClass: LinkClass.UNSPECIFIED }, linkClass: LinkClass.UNSPECIFIED, queued: 0, syncing: 0, positionIntervalMs: 0, scopeKm: 0, cutNodes: [], rejected: 0 }
 
 // `?node=7072` picks another node on this host, so a second tab can be a second operator.
 const NODE_PORT = new URLSearchParams(location.search).get('node') ?? '7070'
@@ -291,7 +295,8 @@ export function useNodePicture(): NodePicture {
     client.onLink = (l) => {
       const i = l.impairment
       link = {
-        impairment: { loss: i?.loss ?? 0, latencyMs: i?.latencyMs ?? 0, rateBytesPerS: i?.rateBytesPerS ?? 0, cut: i?.cut ?? false },
+        impairment: { loss: i?.loss ?? 0, latencyMs: i?.latencyMs ?? 0, rateBytesPerS: i?.rateBytesPerS ?? 0, cut: i?.cut ?? false, linkClass: i?.linkClass ?? LinkClass.UNSPECIFIED },
+        linkClass: l.linkClass,
         queued: l.queued,
         syncing: l.syncing,
         positionIntervalMs: l.positionIntervalMs,
@@ -302,7 +307,7 @@ export function useNodePicture(): NodePicture {
       dirty = true
     }
     client.onPeer = (p) => {
-      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up, via: p.via, revoked: p.revoked, bridgeRejected: p.bridgeRejected })
+      peers.set(p.nodeId, { id: p.nodeId, role: p.role, up: p.up, via: p.via, revoked: p.revoked, bridgeRejected: p.bridgeRejected, linkClass: p.linkClass })
       dirty = true
     }
     client.onStatus = (up) => {

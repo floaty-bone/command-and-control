@@ -151,7 +151,12 @@ pub async fn sheet_list(node: &crate::node::Node, id: &str) -> Option<std::sync:
     }
     // A sheet is small and names what everything else is judged by, so it is waited for longer than a read on demand
     // (MESH_DATA_PLAN.md step 2): behind a square's pieces on a slow link it still comes in seconds.
-    let (_, bytes) = tokio::time::timeout(SHEET_WAIT, node.load(id)).await.ok()??;
+    // Waited for here up to SHEET_WAIT; the load itself carries on, so what came isn't lost and the next pass has it.
+    let load = {
+        let (node, id) = (node.mesh.get()?.node().clone(), id.to_string());
+        tokio::spawn(async move { node.load(&id).await })
+    };
+    let (_, bytes) = tokio::time::timeout(SHEET_WAIT, load).await.ok()?.ok()??;
     let list = std::sync::Arc::new(SheetList::decode(&bytes[..]).ok()?);
     node.sheets.lock().expect("sheets").insert(id.to_string(), list.clone());
     Some(list)
@@ -176,10 +181,10 @@ pub async fn parts(node: &crate::node::Node, edition: &Edition) -> (Vec<SheetPar
 pub fn in_force_here(node: &crate::node::Node, source_id: &str, source: &crate::pb::Source) -> Option<Edition> {
     let chosen = node.in_force.lock().expect("in force").get(source_id).cloned();
     let all: Vec<Edition> = source.editions.iter().filter_map(read).collect();
-    if let Some(c) = chosen
-        && let Some(e) = all.into_iter().find(|e| e.version == c.version && e.revision == c.revision && e.made_by == c.made_by)
-    {
-        return Some(e);
+    if let Some(c) = chosen {
+        // As listed now, or as this node kept it: one held whole stays in force after its publisher lists only a
+        // newer revision (MESH_DATA_PLAN.md step 3).
+        return Some(all.into_iter().find(|e| e.version == c.version && e.revision == c.revision && e.made_by == c.made_by).unwrap_or(c));
     }
     in_force(&source.editions, crate::node::Node::now_ms(), |_| true)
 }

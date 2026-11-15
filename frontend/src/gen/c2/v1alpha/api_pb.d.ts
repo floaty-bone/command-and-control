@@ -966,6 +966,13 @@ export declare type PeerEvent = Message<"c2.v1alpha.PeerEvent"> & {
    * @generated from field: uint32 bridge_rejected = 6;
    */
   bridgeRejected: number;
+
+  /**
+   * The kind of link it is on now, as NodePresence.link_class.
+   *
+   * @generated from field: c2.v1alpha.LinkClass link_class = 7;
+   */
+  linkClass: LinkClass;
 };
 
 /**
@@ -1052,6 +1059,14 @@ export declare type LinkImpairment = Message<"c2.v1alpha.LinkImpairment"> & {
    * @generated from field: bool cut = 4;
    */
   cut: boolean;
+
+  /**
+   * The kind of link (MESH_DATA_PLAN.md step 3): overrides the class a node takes from its connections. Unset, the
+   * node's own.
+   *
+   * @generated from field: c2.v1alpha.LinkClass link_class = 5;
+   */
+  linkClass: LinkClass;
 };
 
 /**
@@ -1120,6 +1135,13 @@ export declare type LinkStatus = Message<"c2.v1alpha.LinkStatus"> & {
    * @generated from field: uint32 rejected = 8;
    */
   rejected: number;
+
+  /**
+   * The kind of link this node is on now (MESH_DATA_PLAN.md step 3).
+   *
+   * @generated from field: c2.v1alpha.LinkClass link_class = 9;
+   */
+  linkClass: LinkClass;
 };
 
 /**
@@ -3618,6 +3640,44 @@ export enum EventType {
  * Describes the enum c2.v1alpha.EventType.
  */
 export declare const EventTypeSchema: GenEnum<EventType>;
+
+/**
+ * What kind of link a node is on (MESH_DATA_PLAN.md step 3). Bulk data moves only between two nodes on a cable; the
+ * others carry data below commands within a budget. Satcom and cellular are someone else's network.
+ *
+ * @generated from enum c2.v1alpha.LinkClass
+ */
+export enum LinkClass {
+  /**
+   * @generated from enum value: LINK_CLASS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: LINK_CLASS_CABLE = 1;
+   */
+  CABLE = 1,
+
+  /**
+   * @generated from enum value: LINK_CLASS_RADIO = 2;
+   */
+  RADIO = 2,
+
+  /**
+   * @generated from enum value: LINK_CLASS_SATCOM = 3;
+   */
+  SATCOM = 3,
+
+  /**
+   * @generated from enum value: LINK_CLASS_CELLULAR = 4;
+   */
+  CELLULAR = 4,
+}
+
+/**
+ * Describes the enum c2.v1alpha.LinkClass.
+ */
+export declare const LinkClassSchema: GenEnum<LinkClass>;
 
 /**
  * How much the agent may do in a job without asking the operator first (AGENT_PLAN step 5). Engage is never

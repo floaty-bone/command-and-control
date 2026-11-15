@@ -42,6 +42,8 @@ export interface HeldSource {
   wantedBytes: number
   loadingBytes: number
   rate: number
+  /** What is wanted and not held while its node isn't on a cable to load bulk (MESH_DATA_PLAN.md step 3). */
+  waitsBytes: number
 }
 
 export interface HeldData {
@@ -83,6 +85,7 @@ export function entityToHeld(e: Entity): HeldData | null {
       wantedBytes: Number(s.wantedBytes),
       loadingBytes: Number(s.loadingBytes),
       rate: s.rateBytesPerS,
+      waitsBytes: Number(s.waitsBytes),
     })),
     reachM: h.reachM,
     bytes: Number(h.bytes),
@@ -113,13 +116,16 @@ export function shortName(s: HeldSource): string {
  * part-arrived.
  */
 export function loadingText(s: HeldSource): { text: string; meta: string; title: string } | null {
-  if (s.live || s.held >= s.wanted || (s.loadingBytes === 0 && s.rate === 0)) return null
+  if (s.live || s.held >= s.wanted || (s.loadingBytes === 0 && s.rate === 0 && s.waitsBytes === 0)) return null
   const done = s.bytes + s.loadingBytes
   const total = Math.max(s.wantedBytes, done, 1)
   const pct = Math.min(99, Math.floor((100 * done) / total))
   const [n, unit] = sizeText(done).split(' ')
   const of = sizeText(total)
   const size = of.endsWith(` ${unit}`) ? `${n} of ${of}` : `${sizeText(done)} of ${of}`
+  // Off a cable, bulk waits for one (MESH_DATA_PLAN.md step 3): said instead of a rate, its size in the title so the
+  // line stays short enough to read whole in the inspector.
+  if (s.waitsBytes > 0) return { text: `${pct}%`, meta: 'waits for cable', title: `${size} loaded, ${sizeText(s.waitsBytes)} waits for cable` }
   const left = (total - done) / Math.max(s.rate, 1)
   const eta = left < 90 ? `~${Math.max(1, Math.round(left))} s` : left < 5400 ? `~${Math.round(left / 60)} min` : `~${Math.round(left / 3600)} h`
   return { text: `${pct}%`, meta: s.rate > 0 ? `${sizeText(s.rate)}/s · ${eta}` : 'nothing arriving', title: `${size} loaded` }
