@@ -214,11 +214,15 @@ pub async fn sheet_list(node: &crate::node::Node, id: &str) -> Option<std::sync:
     // A sheet is small and names what everything else is judged by, so it is waited for longer than a read on demand
     // (MESH_DATA_PLAN.md step 2): behind a square's pieces on a slow link it still comes in seconds.
     // Waited for here up to SHEET_WAIT; the load itself carries on, so what came isn't lost and the next pass has it.
-    let load = {
-        let (node, id) = (node.mesh.get()?.node().clone(), id.to_string());
-        tokio::spawn(async move { node.load(&id).await })
+    let (_, bytes) = match node.mesh.get() {
+        Some(mesh) => {
+            let (node, id) = (mesh.node().clone(), id.to_string());
+            let load = tokio::spawn(async move { node.load(&id).await });
+            tokio::time::timeout(SHEET_WAIT, load).await.ok()?.ok()??
+        }
+        // No mesh (the planner process, PLANNER_PROCESS_PLAN.md): what is held, or nothing.
+        None => node.local_object(id).await?,
     };
-    let (_, bytes) = tokio::time::timeout(SHEET_WAIT, load).await.ok()?.ok()??;
     let list = std::sync::Arc::new(SheetList::decode(&bytes[..]).ok()?);
     node.sheets.lock().expect("sheets").insert(id.to_string(), list.clone());
     Some(list)

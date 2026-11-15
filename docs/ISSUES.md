@@ -20,6 +20,13 @@ release build. The code under test may well be fine: it wasn't seen to fail, it 
 (`node/c2-route/src/settings.rs`, a development switch for path planning). Expected while the switch is off; it
 should pass again once weather is switched back on. Check it then.
 
+## `sim:fleet` fails its far point while the fuel dev switch is off
+
+*Found 2026-11-15, item 20.* Its stage 5 expects a point 1,000 km away to be past every aircraft's reach, but with
+`fuel_limits` off (`node/c2-route/src/settings.rs`) GOLF-7 plans it (564 min, 78% left) and the rough bids find no
+limit. The same in the node's own process (`--planner inline`) and in the planner process. Expected while the switch
+is off; it should pass again once fuel limits are switched back on. Check it then.
+
 ## The exact search runs out in wind over ocean-crossing routes
 
 *Found 2026-11-13, TRACK_PLAN step 5.* Over the 5,866 km synthetic Atlantic with a 20 m/s jet, the exact search

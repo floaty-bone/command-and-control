@@ -274,6 +274,9 @@ pub struct Node {
     pub said_few: std::sync::Mutex<HashMap<String, String>>,
     /// Sources this node has raised different data for (MESH_DATA_PLAN.md step 6).
     pub said_different: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// On the planner process: the node's database, read-only, where the objects it plans with are held
+    /// (PLANNER_PROCESS_PLAN.md).
+    pub objects_from: OnceLock<std::sync::Mutex<crate::db::Db>>,
     /// The folder holding its database, whose disk it announces (MESH_DATA_PLAN.md step 4).
     data_dir: OnceLock<std::path::PathBuf>,
     /// Objects on their way, one fetch each: a second asker waits for the first.
@@ -413,6 +416,7 @@ impl Node {
             received: Default::default(),
             said_few: Default::default(),
             said_different: Default::default(),
+            objects_from: OnceLock::new(),
             data_dir: OnceLock::new(),
             loading: Default::default(),
             load_list: Default::default(),
@@ -2012,7 +2016,13 @@ impl Node {
         let held = {
             let st = self.state.lock().await;
             st.db.object(id).ok().flatten()
-        }?;
+        };
+        // The planner process reads the node's own database after its (empty) one.
+        let held = match (held, self.objects_from.get()) {
+            (Some(h), _) => h,
+            (None, Some(db)) => db.lock().expect("objects from").object(id).ok().flatten()?,
+            (None, None) => return None,
+        };
         if !crate::scrub::versioned_type(&held.0) || self.verified.lock().expect("verified").contains(id) {
             return Some(held);
         }

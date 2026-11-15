@@ -333,6 +333,14 @@ export declare type Sheet = Message<"c2.v1alpha.Sheet"> & {
    * @generated from field: uint32 parts = 4;
    */
   parts: number;
+
+  /**
+   * The node that made it, filled when a node reads one version's editions as a union (MESH_DATA_PLAN.md step 6);
+   * never signed, empty in a signed edition.
+   *
+   * @generated from field: string made_by = 5;
+   */
+  madeBy: string;
 };
 
 /**

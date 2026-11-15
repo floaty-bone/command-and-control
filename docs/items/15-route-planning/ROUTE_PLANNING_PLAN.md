@@ -1690,3 +1690,5 @@ mcu` 8. `sim:contingency` 10 of 10, twice. Headless Chrome on its mesh: the tele
 - GPS-denied and terrain-referenced navigation.
 - The MPC's own trajectory optimisation.
 - The real airframe's data. The model takes it, through the refit or a manufacturer table, when it exists.
+
+*Superseded in part by item 20 (2026-11-15): every route search runs in a planner process the node supervises, not on its blocking threads; see [PLANNER_PROCESS_PLAN.md](../20-planner-process/PLANNER_PROCESS_PLAN.md).*

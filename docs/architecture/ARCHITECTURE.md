@@ -75,6 +75,12 @@ Three layers, each one able to outlive the layer above it.
 The Rust process that holds the picture. It is the only thing that talks to radios and the only thing that talks to the
 MCU. It runs as its own process with its own watchdog. A restart reloads from SQLite and rejoins the mesh.
 
+Route searches run beside it, in a planner process it starts from its own executable (`c2-node planner`;
+PLANNER_PROCESS_PLAN.md): the same code on a node of its own in memory, given what a plan reads with each job over a
+pipe, reading terrain and weather from the node's database read-only, held to `--planner-mb` (4 GB) at a lower
+priority, killed past its deadline and started again. A search that runs out of memory or crashes takes down the
+planner, never the node; the route check's walk and the reach table stay in the node.
+
 | Service | Job | Lattice equivalent |
 | --- | --- | --- |
 | Entity store | Components, ownership, expiry, overrides, events | Entity Manager |

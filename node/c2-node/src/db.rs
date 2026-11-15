@@ -80,6 +80,14 @@ CREATE TABLE IF NOT EXISTS pieces(object_id TEXT NOT NULL, n INTEGER NOT NULL, b
 
 impl Db {
     /// Opens (creating if need be) the database at `path`; `:memory:` for a throwaway one.
+    /// Another process's database, to read objects from and never write (PLANNER_PROCESS_PLAN.md: the planner reads
+    /// the node's terrain and weather where they are held). WAL gives it a consistent view while the node writes.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Db> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Db { conn })
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Db> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;

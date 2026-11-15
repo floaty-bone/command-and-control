@@ -181,7 +181,7 @@ pub async fn plan_route(node: &Node, q: crate::pb::PlanRoute) -> Result<Route, S
 
 /// The route for `c`; `own`: an order of an asset this node is home to, with its ways out from B; `quick`: the route
 /// alone, without its options or a mesh dump (a bid's).
-async fn plan_for(node: &Node, c: &CreateTask, own: bool, quick: bool) -> Option<Result<Route, String>> {
+pub(crate) async fn plan_for(node: &Node, c: &CreateTask, own: bool, quick: bool) -> Option<Result<Route, String>> {
     if c.spec.as_ref().and_then(crate::jobs::of_spec).is_some() {
         return None;
     }
@@ -260,6 +260,17 @@ async fn plan_for(node: &Node, c: &CreateTask, own: bool, quick: bool) -> Option
         drop(held);
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
+    // In the planner process (PLANNER_PROCESS_PLAN.md), the same function there; here where none can be started. An
+    // asset's own order plans its stored routes too: three searches' time.
+    if crate::planner::delegates() {
+        let budget_ms = match a.used.get("budget") {
+            Some(Value::Num(n)) => *n,
+            _ => 120_000.0,
+        };
+        if let Some(done) = crate::planner::plan_for(node, c, own, quick, budget_ms * if own { 3.0 } else { 1.0 }).await {
+            return done;
+        }
+    }
     let began = std::time::Instant::now();
     let length = distance_m(a.a, a.b);
     let centre = Ll::new((a.a.lat + a.b.lat) / 2.0, (a.a.lon + a.b.lon) / 2.0);
@@ -587,6 +598,17 @@ pub async fn sweep(node: &Node, q: crate::pb::PlanSweep) -> Result<crate::pb::Sw
         return Err(why);
     }
     let _one = worker().lock().await;
+    // In the planner process, as an order's route is: one search per point swept.
+    if crate::planner::delegates() {
+        let budget_ms = match a.used.get("budget") {
+            Some(Value::Num(n)) => *n,
+            _ => 120_000.0,
+        };
+        let searches: usize = axes.iter().map(|x| x.steps.max(1)).product();
+        if let Some(done) = crate::planner::sweep(node, &q, budget_ms, searches).await {
+            return done;
+        }
+    }
     let length = distance_m(a.a, a.b);
     let centre = Ll::new((a.a.lat + a.b.lat) / 2.0, (a.a.lon + a.b.lon) / 2.0);
     let disc = Disc { lat: centre.lat, lon: centre.lon, r_m: length / 2.0 + (length / 4.0).max(20_000.0) + MARGIN_M };

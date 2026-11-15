@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package c2.v1alpha;
+
+import "c2/v1alpha/api.proto";
+import "c2/v1alpha/entity.proto";
+import "c2/v1alpha/source.proto";
+import "c2/v1alpha/task.proto";
+import "c2/v1alpha/zone.proto";
+
+// The route planner in its own process (PLANNER_PROCESS_PLAN.md): what a node sends the planner process it starts,
+// over the child's stdin, and what comes back over its stdout, each message length-prefixed (4 bytes, big-endian).
+// Only between a node and its own child: never on the mesh, never to a client.
+
+message PlanJob {
+  uint64 id = 1;
+  oneof job {
+    // A route for an order, a bid or a route asked for (`plans::plan_for`): `own`, the asset's own order planned on
+    // its home node, with its stored routes; `quick`, a bid's route alone.
+    CreateTask order = 2;
+    PlanSweep sweep = 4;
+  }
+  reserved 3;
+  bool own = 5;
+  bool quick = 6;
+  // What a plan reads of the node's state.
+  repeated OwnedEntity entities = 7;
+  repeated ZoneDoc zones = 8;
+  repeated PresetDoc presets = 9;
+  repeated Task tasks = 10;
+  // Each versioned source's edition in force on the node, by source entity id.
+  map<string, Edition> in_force = 11;
+}
+
+message OwnedEntity {
+  string owner = 1;
+  Entity entity = 2;
+}
+
+message PlanDone {
+  uint64 id = 1;
+  oneof result {
+    Route route = 2;
+    Sweep sweep = 3;
+    // Why there is no route, in words.
+    string error = 4;
+    // Nothing to plan: already there, or no position or model for it.
+    bool none = 5;
+  }
+}

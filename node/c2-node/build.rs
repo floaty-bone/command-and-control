@@ -12,6 +12,7 @@ const FILES: &[&str] = &[
     "c2/v1alpha/zone.proto",
     "c2/v1alpha/security.proto",
     "c2/v1alpha/peer.proto",
+    "c2/v1alpha/planner.proto",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

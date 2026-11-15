@@ -108,6 +108,13 @@ struct Args {
     /// Whole copies of critical data the mesh should hold; fewer raises a Caution alert on the source (step 5).
     #[arg(long, default_value_t = 2)]
     copies: u32,
+    /// Where route searches run (PLANNER_PROCESS_PLAN.md): `process`, a planner process the node starts and
+    /// supervises, so a search that runs out of memory or crashes never takes the node down; `inline`, in the node's own.
+    #[arg(long, default_value = "process", value_parser = ["process", "inline"])]
+    planner: String,
+    /// The planner process's memory limit, MB; 0 none.
+    #[arg(long, default_value_t = 4096)]
+    planner_mb: u64,
     /// An operator node given `--sources` stands by for the perishable sources and fetches them while no store is
     /// heard (MESH_DATA_PLAN.md step 6); this takes it out.
     #[arg(long)]
@@ -169,6 +176,18 @@ struct Args {
 
 #[derive(clap::Subcommand)]
 enum Command {
+    /// The route planner, as a node starts it in its own process (PLANNER_PROCESS_PLAN.md): jobs on stdin, answers
+    /// on stdout, its log on stderr. Not for running by hand.
+    #[command(hide = true)]
+    Planner {
+        /// The node's database, read only.
+        #[arg(long)]
+        db: std::path::PathBuf,
+        #[arg(long)]
+        vehicles: Option<std::path::PathBuf>,
+        #[arg(long)]
+        node_id: String,
+    },
     /// Lists what a gateway's history folder holds: rows and time span per table.
     History {
         #[arg(long)]
@@ -278,8 +297,14 @@ fn parse_lat_lon(s: &str) -> Result<(f64, f64), String> {
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     c2_node::crash::install();
-    tracing_subscriber::fmt().with_target(false).init();
     let args = Args::parse();
+    // The planner process: its stdout is the node's pipe, so its log goes to stderr, the node's (PLANNER_PROCESS_PLAN.md).
+    if let Some(Command::Planner { db, vehicles, node_id }) = &args.command {
+        tracing_subscriber::fmt().with_target(false).with_writer(std::io::stderr).init();
+        let _span = tracing::info_span!("planner").entered();
+        return c2_node::planner::serve(db.clone(), vehicles.clone(), node_id.clone()).await;
+    }
+    tracing_subscriber::fmt().with_target(false).init();
     if let Some(Command::History { dir }) = &args.command {
         for s in c2_node::history::summarize(dir).map_err(std::io::Error::other)? {
             let span = s.span.map_or(String::new(), |(a, b)| {
@@ -356,8 +381,22 @@ async fn main() -> std::io::Result<()> {
         Identity::load(&args.pki, &args.node_id, &args.group).map_err(std::io::Error::other)?;
     tracing::info!(node_id = %args.node_id, port = args.port, "c2-node starting");
 
-    let node = Node::open(args.node_id, &args.db).map_err(std::io::Error::other)?;
+    let node = Node::open(args.node_id.clone(), &args.db).map_err(std::io::Error::other)?;
     tracing::info!(db = %args.db.display(), "database open");
+    // Every route search in a planner process it supervises (PLANNER_PROCESS_PLAN.md), unless told to plan in place
+    // or its database is in memory (the planner reads objects from it).
+    if args.planner == "process" && args.db.to_str() != Some(":memory:") {
+        match std::env::current_exe() {
+            Ok(exe) => c2_node::planner::configure(c2_node::planner::Config {
+                exe,
+                db: args.db.clone(),
+                vehicles: args.vehicles.clone(),
+                node_id: args.node_id.clone(),
+                memory_mb: args.planner_mb,
+            }),
+            Err(e) => tracing::error!(error = %e, "no planner process: its own executable can't be found"),
+        }
+    }
     // Known before the source fetchers start: they fetch only what it may publish (MESH_DATA_PLAN.md step 6).
     let _ = node.identity.set(identity.clone());
     // A store or gateway fetches first; an operator node stands by, fetching only while no store is heard.

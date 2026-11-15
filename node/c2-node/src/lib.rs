@@ -41,6 +41,7 @@ pub mod objects;
 pub mod onboard;
 pub mod perf;
 pub mod pieces;
+pub mod planner;
 pub mod plans;
 pub mod pki;
 pub mod presets;
