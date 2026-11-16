@@ -55,6 +55,7 @@ pub use profile::waypoints;
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use crate::compile::{Block, Constraints, Profile, What};
@@ -414,6 +415,23 @@ pub struct Outcome {
     pub first: Option<Box<Outcome>>,
 }
 
+/// Each join's `Profile` (`Mesh::first_join` order), worked out the first time a search flies it, and shared by
+/// every search across the corridor: what it crosses is the same for every search's settings. Held once per corridor,
+/// not once per search (the options and sweeps search a corridor side by side: over 5,800 km each search's own copy
+/// was half a gigabyte).
+pub struct Profiles(Vec<OnceLock<Profile>>);
+
+impl Profiles {
+    pub fn new(joins: usize) -> Profiles {
+        Profiles((0..joins).map(|_| OnceLock::new()).collect())
+    }
+
+    /// Join `j`'s, from `u` to `v`.
+    fn get<'a>(&'a self, c: &Constraints, mesh: &Mesh, j: usize, u: u32, v: u32) -> &'a Profile {
+        self.0[j].get_or_init(|| c.profile(mesh.nodes[u as usize].at, mesh.nodes[v as usize].at))
+    }
+}
+
 /// Expansions between two `Sample`s.
 pub const SAMPLE_EVERY: usize = 8192;
 
@@ -612,23 +630,16 @@ struct Search<'a> {
     at_point: Vec<u32>,
     at_level: Vec<u32>,
     samples: Vec<Sample>,
-    /// Each join's `Profile` (`Mesh::first_join`) in `profiles`, once worked out; `NONE` not yet.
-    profile_of: Vec<u32>,
-    profiles: Vec<Profile>,
+    profiles: &'a Profiles,
     /// Each join's highest terrain floor anywhere along it (`Constraints::floor_max_along`), once worked out: NaN not
     /// yet, -∞ where none is held.
     floor_along: Vec<f64>,
 }
 
-impl Search<'_> {
-    /// Join `j`'s `Profile`, from `u` to `v`: its place in `profiles`, worked out the first time.
-    fn profile(&mut self, j: usize, u: u32, v: u32) -> usize {
-        if self.profile_of[j] == NONE {
-            self.profile_of[j] = self.profiles.len() as u32;
-            let pr = self.c.profile(self.mesh.nodes[u as usize].at, self.mesh.nodes[v as usize].at);
-            self.profiles.push(pr);
-        }
-        self.profile_of[j] as usize
+impl<'a> Search<'a> {
+    /// Join `j`'s `Profile`, from `u` to `v`, worked out the first time any search across the corridor flies it.
+    fn profile(&self, j: usize, u: u32, v: u32) -> &'a Profile {
+        self.profiles.get(self.c, self.mesh, j, u, v)
     }
 
     /// Join `j`'s highest terrain floor anywhere along it, erring high; -∞ where none is held.
@@ -742,7 +753,7 @@ impl Search<'_> {
             // stays over its highest floor anywhere and under the ceiling, no piece of it can be refused.
             let jn = mesh.join_of(p.node, lj.node);
             let pr = jn.map(|k| self.profile(k, p.node, lj.node));
-            let quiet = pr.is_some_and(|i| self.profiles[i].quiet);
+            let quiet = pr.is_some_and(|p| p.quiet);
             if quiet && self.c.in_window(p.t) && self.c.in_window(lj.t) {
                 let (ra, rb) = (alt - grade * back, alt - grade * (back + cover));
                 let (old_lo, old_hi) = (p.alt.min(lj.alt), p.alt.max(lj.alt));
@@ -773,7 +784,7 @@ impl Search<'_> {
                     continue;
                 }
                 let lc = match pr {
-                    Some(i) => self.c.leg_near(&self.profiles[i].vols, s1, a1, t1, s0, a0, t0),
+                    Some(p) => self.c.leg_near(&p.vols, s1, a1, t1, s0, a0, t0),
                     None => self.c.leg(s1, a1, t1, s0, a0, t0),
                 };
                 if let Some((b, _)) = lc.blocked {
@@ -880,7 +891,7 @@ impl Search<'_> {
         }
         let t1 = l.t + (time * 1000.0).round() as i64;
         let pr = self.profile(jn, l.node, v);
-        let lc = self.c.leg_profile(&self.profiles[pr], l.alt, l.t, alt_v, t1);
+        let lc = self.c.leg_profile(pr, l.alt, l.t, alt_v, t1);
         if let Some((b, _)) = lc.blocked {
             self.block(b);
             return;
@@ -1057,6 +1068,11 @@ impl Search<'_> {
 /// Searches `mesh` (built over `c`'s corridor) for the cheapest route from A to B by the settings, through `air`,
 /// with `h` built for them.
 pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Problem, s: &Settings) -> Outcome {
+    search_with(mesh, c, air, h, p, s, &Profiles::new(mesh.joins()))
+}
+
+/// `search`, with the joins' profiles the corridor's other searches share.
+pub fn search_with(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Problem, s: &Settings, profiles: &Profiles) -> Outcome {
     let began = Instant::now();
     let nl = c.levels.len() + c.floor_level as usize;
     let mut sr = Search {
@@ -1081,8 +1097,7 @@ pub fn search(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p: &Pr
         at_point: vec![0; mesh.len()],
         at_level: vec![0; nl],
         samples: Vec::new(),
-        profile_of: vec![NONE; mesh.joins()],
-        profiles: Vec::new(),
+        profiles,
         floor_along: vec![f64::NAN; mesh.joins()],
     };
     let sample = |sr: &Search, f: f64| Sample {

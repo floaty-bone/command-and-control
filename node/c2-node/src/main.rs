@@ -112,9 +112,9 @@ struct Args {
     /// supervises, so a search that runs out of memory or crashes never takes the node down; `inline`, in the node's own.
     #[arg(long, default_value = "process", value_parser = ["process", "inline"])]
     planner: String,
-    /// The planner process's memory limit, MB; 0 none.
-    #[arg(long, default_value_t = 4096)]
-    planner_mb: u64,
+    /// The planner process's memory limit, MB; 0 none. By default half the machine's memory.
+    #[arg(long)]
+    planner_mb: Option<u64>,
     /// An operator node given `--sources` stands by for the perishable sources and fetches them while no store is
     /// heard (MESH_DATA_PLAN.md step 6); this takes it out.
     #[arg(long)]
@@ -392,7 +392,7 @@ async fn main() -> std::io::Result<()> {
                 db: args.db.clone(),
                 vehicles: args.vehicles.clone(),
                 node_id: args.node_id.clone(),
-                memory_mb: args.planner_mb,
+                memory_mb: args.planner_mb.unwrap_or_else(c2_node::planner::half_the_machine_mb),
             }),
             Err(e) => tracing::error!(error = %e, "no planner process: its own executable can't be found"),
         }

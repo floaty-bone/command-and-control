@@ -95,5 +95,5 @@ in `target/tmp`, never the system's temp folder.
 
 **The planner in its own process** ([PLANNER_PROCESS_PLAN.md](items/20-planner-process/PLANNER_PROCESS_PLAN.md)). Every
 node plans routes in a `c2-node planner` process it starts and restarts (its log lines read `planner:`);
-`--planner inline` plans in the node's own process, `--planner-mb N` (4096; 0 none) limits the planner's memory.
+`--planner inline` plans in the node's own process, `--planner-mb N` (half the machine's memory by default; 0 none) limits the planner's memory.
 `npm run sim:planner` checks the same route both ways, a planner killed mid-plan and one out of memory.

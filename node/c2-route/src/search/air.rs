@@ -19,6 +19,8 @@ pub const HOUR_MS: i64 = 3_600_000;
 /// The width of the course bins the tailwind bound is kept in, degrees.
 pub const BIN_DEG: f64 = 5.0;
 const BINS: usize = (360.0 / BIN_DEG) as usize;
+/// A grid point the forecast wasn't asked at (`AirGrid::slot`).
+const UNREAD: u32 = u32::MAX;
 
 #[derive(Debug, Clone)]
 pub struct AirGrid {
@@ -31,11 +33,17 @@ pub struct AirGrid {
     nz: usize,
     t0: i64,
     nt: usize,
-    /// `[t][z][y][x]`: east, north (m/s), temperature (°C, NaN where not given). NaN wind where not held.
+    /// `[y][x]`: each grid point's place among the points the forecast was asked at, `UNREAD` where it wasn't (off a
+    /// bent tube: most of its box). Only those are held: over 5,800 km a tube's box held three times its points.
+    slot: std::sync::Arc<Vec<u32>>,
+    /// The points the forecast was asked at.
+    read: usize,
+    /// `[t][z][slot]`: east, north (m/s), temperature (°C, NaN where not given). NaN wind where not held.
     cells: std::sync::Arc<Vec<[f32; 3]>>,
-    /// `[y][x][z][bin]`: the most tailwind any hour at that grid point and height gives a course in each `BIN_DEG`
-    /// bin, m/s (never below 0): every hour held, or those to its horizon (`until`).
-    tails: Vec<f32>,
+    /// `[slot][z][bin]`: the most tailwind any hour at that grid point and height gives a course in each `BIN_DEG`
+    /// bin, m/s (never below 0): every hour held, or those to its horizon (`until`). Shared by the copies a search
+    /// with the same hours makes.
+    tails: std::sync::Arc<Vec<f32>>,
     /// The hours the tails are taken over, from `t0`.
     pub tail_hours: usize,
     /// The strongest wind sampled, m/s.
@@ -78,15 +86,24 @@ impl AirGrid {
             .map(|(x, y)| Sd::new(area.s0 + x as f64 * cell, area.d0 + y as f64 * cell))
             .map(|p| tube.reads(p, 2.0 * cell).then(|| frame.to_latlon(p)))
             .collect();
+        let mut slot = vec![UNREAD; points.len()];
+        let mut asked = Vec::new();
+        for (k, p) in points.iter().enumerate() {
+            if let Some(p) = p {
+                slot[k] = asked.len() as u32;
+                asked.push(*p);
+            }
+        }
+        let read = asked.len();
         // Every hour and height on its own core (a 5,700 km corridor over 48 hours asks the forecast ~40 M times).
         let slices = crate::par::map(nt * nz, |tz| {
             let (t, z) = (tz / nz, tz % nz);
             let when = t0 + t as i64 * HOUR_MS;
             let alt = z as f64 * alt_step;
             let (mut max_wind, mut lo, mut hi, mut held) = (0.0f64, f64::INFINITY, f64::NEG_INFINITY, false);
-            let mut cells = Vec::with_capacity(points.len());
-            for &p in &points {
-                match p.and_then(|p| winds.wind_and_temp(p, alt, when)) {
+            let mut cells = Vec::with_capacity(read);
+            for &p in &asked {
+                match winds.wind_and_temp(p, alt, when) {
                     Some(a) => {
                         held = true;
                         max_wind = max_wind.max(a.wind.speed());
@@ -103,7 +120,7 @@ impl AirGrid {
             (cells, max_wind, lo, hi, held)
         });
         let (mut max_wind, mut lo, mut hi, mut held) = (0.0f64, f64::INFINITY, f64::NEG_INFINITY, false);
-        let mut cells = Vec::with_capacity(nt * nz * points.len());
+        let mut cells = Vec::with_capacity(nt * nz * read);
         for (c, w, l, h, any) in slices {
             cells.extend(c);
             max_wind = max_wind.max(w);
@@ -111,8 +128,10 @@ impl AirGrid {
             hi = hi.max(h);
             held |= any;
         }
-        let tails = tails(&cells, nt, nt, nz, ny * nx);
+        let tails = tails(&cells, nt, nt, nz, read);
         AirGrid {
+            slot: std::sync::Arc::new(slot),
+            read,
             s0: area.s0,
             d0: area.d0,
             cell,
@@ -123,7 +142,7 @@ impl AirGrid {
             t0,
             nt,
             cells: std::sync::Arc::new(cells),
-            tails,
+            tails: std::sync::Arc::new(tails),
             tail_hours: nt,
             max_wind_mps: max_wind,
             deviation_k: if lo.is_finite() { (lo, hi) } else { (0.0, 0.0) },
@@ -143,8 +162,10 @@ impl AirGrid {
             nz: 1,
             t0: 0,
             nt: 1,
+            slot: std::sync::Arc::new(vec![0]),
+            read: 1,
             cells: std::sync::Arc::new(vec![[f32::NAN; 3]]),
-            tails: vec![0.0; BINS],
+            tails: std::sync::Arc::new(vec![0.0; BINS]),
             tail_hours: 1,
             max_wind_mps: 0.0,
             deviation_k: (0.0, 0.0),
@@ -161,7 +182,15 @@ impl AirGrid {
         if hours >= self.tail_hours {
             return self.clone();
         }
-        AirGrid { tails: tails(&self.cells, self.nt, hours, self.nz, self.ny * self.nx), tail_hours: hours, ..self.clone() }
+        AirGrid { tails: std::sync::Arc::new(tails(&self.cells, self.nt, hours, self.nz, self.read)), tail_hours: hours, ..self.clone() }
+    }
+
+    /// The most tailwind any hour gives a course in `bin` at grid point `yx` and height `z`; none where unread.
+    fn tail(&self, yx: usize, z: usize, bin: usize) -> f32 {
+        match self.slot[yx] {
+            UNREAD => 0.0,
+            k => self.tails[(k as usize * self.nz + z) * BINS + bin],
+        }
     }
 
     /// The course bin a course falls in, for `tail_near`.
@@ -186,7 +215,7 @@ impl AirGrid {
         let mut most = 0.0f32;
         for y in ay.min(by)..=(ay.max(by) + 1).min(self.ny - 1) {
             for x in ax.min(bx)..=(ax.max(bx) + 1).min(self.nx - 1) {
-                most = most.max(self.tails[((y * self.nx + x) * self.nz + z) * BINS + bin]);
+                most = most.max(self.tail(y * self.nx + x, z, bin));
             }
         }
         most
@@ -224,9 +253,8 @@ impl AirGrid {
             last = cell;
             for x in [fx.floor() as usize, (fx.ceil() as usize).min(self.nx - 1)] {
                 for y in [fy.floor() as usize, (fy.ceil() as usize).min(self.ny - 1)] {
-                    let at = (y * self.nx + x) * self.nz;
                     for (z, o) in out.iter_mut().enumerate() {
-                        *o = o.max(self.tails[(at + z) * BINS + bin] as f64);
+                        *o = o.max(self.tail(y * self.nx + x, z, bin) as f64);
                     }
                 }
             }
@@ -234,7 +262,10 @@ impl AirGrid {
     }
 
     fn get(&self, t: usize, z: usize, y: usize, x: usize) -> [f32; 3] {
-        self.cells[((t * self.nz + z) * self.ny + y) * self.nx + x]
+        match self.slot[y * self.nx + x] {
+            UNREAD => [f32::NAN; 3],
+            k => self.cells[(t * self.nz + z) * self.read + k as usize],
+        }
     }
 
     /// The air at a point, height (m MSL) and time: the wind and the day's temperature, calm and standard where

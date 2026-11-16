@@ -693,9 +693,11 @@ pub struct Profile {
     pub quiet: bool,
     /// `[sample × (keep-ins, then vols)]` signed distances; NaN for one that moves, worked out at the time.
     dist: Vec<f64>,
-    /// `[sample × vols]` the height each one's viewshed starts at, NaN where none.
+    /// `[sample × vols]` the height each one's viewshed starts at, NaN where none; empty where none of them has one.
     mask: Vec<f64>,
-    terrain: Vec<(Option<f64>, Option<f64>)>,
+    /// The ground and the floor at each sample, NaN where not held: the terrain raster's own `f32`s, kept as they
+    /// are (a long route's mesh holds a hundred thousand of these profiles).
+    terrain: Vec<[f32; 2]>,
     /// The sample is in the corridor's area, where the volumes are read at all.
     inside: Vec<bool>,
     /// The highest floor at any sample, m MSL (-∞ where none is held), and whether every sample's is held: for a
@@ -1308,6 +1310,9 @@ impl Constraints {
             if v.vel == Sd::default() { v.signed(p) } else { f64::NAN }
         };
         let masked = pr.vols.iter().any(|&k| self.vols[k as usize].mask.is_some());
+        if !masked {
+            pr.mask = Vec::new();
+        }
         for i in 0..=n {
             let f = i as f64 / n as f64;
             let p = Sd::new(p0.s + (p1.s - p0.s) * f, p0.d + (p1.d - p0.d) * f);
@@ -1316,17 +1321,22 @@ impl Constraints {
                 Some(f) => pr.floor_hi = pr.floor_hi.max(f),
                 None => pr.floor_all = false,
             }
-            pr.terrain.push(here);
+            pr.terrain.push([Self::kept(here.0), Self::kept(here.1)]);
             pr.inside.push(self.index.contains(p));
             pr.dist.extend(self.keep_ins.iter().chain(&pr.vols).map(|&k| fixed(k, p)));
             if masked {
                 let ll = self.frame.to_latlon(p);
                 pr.mask.extend(pr.vols.iter().map(|&k| self.mask_at(k, ll)));
-            } else {
-                pr.mask.extend(pr.vols.iter().map(|_| f64::NAN));
             }
         }
         pr
+    }
+
+    /// A height from the terrain raster as a `Profile` keeps it: its own `f32`, NaN where not held.
+    fn kept(h: Option<f64>) -> f32 {
+        let v = h.map_or(f32::NAN, |h| h as f32);
+        debug_assert!(h.is_none_or(|h| v as f64 == h), "a terrain height that isn't the raster's f32");
+        v
     }
 
     /// `leg` along a join's `Profile`, from its first point at `alt0` and `t0` to its last at `alt1` and `t1`.
@@ -1352,11 +1362,14 @@ impl Constraints {
                 a,
                 t,
                 c,
-                pr.terrain[i],
+                {
+                    let [g, f] = pr.terrain[i];
+                    ((!g.is_nan()).then_some(g as f64), (!f.is_nan()).then_some(f as f64))
+                },
                 if pr.inside[i] { &pr.vols } else { &[] },
                 |j| live(row[j], self.keep_ins[j]),
                 |j, k| live(row[nk + j], k),
-                |j, _| pr.mask[i * nv + j],
+                |j, _| pr.mask.get(i * nv + j).copied().unwrap_or(f64::NAN),
             )
         })
     }

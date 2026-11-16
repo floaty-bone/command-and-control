@@ -12,7 +12,7 @@
 
 use std::time::Instant;
 
-use super::{heuristic, search, AirGrid, Cost, Heuristic, Outcome, Problem, Settings};
+use super::{heuristic, search_with, AirGrid, Cost, Heuristic, Outcome, Problem, Profiles, Settings};
 use crate::compile::{Always, Constraints, Inputs, Params, Vehicle, Window, Zone, ZoneKind};
 use crate::geo::{Frame, LatLon};
 use crate::mesh::{self, Mesh, Spec};
@@ -164,6 +164,8 @@ pub struct Corridor {
     pub air: AirGrid,
     /// Every join at every height and time, for the heuristic (`heuristic::always`): worked out by the first search.
     always: std::sync::OnceLock<Vec<Always>>,
+    /// Each join's profile, worked out as the searches across it fly it and shared by them all.
+    profiles: Profiles,
     /// The route found across it (`known`) and the least the vehicle burns a second, in wind: searches for other
     /// cost indices across it take their horizon from them (`horizon_for`).
     known: Option<(f64, f64)>,
@@ -179,7 +181,8 @@ impl Corridor {
 
     /// One from parts already built (the track pass's, `track`).
     pub(super) fn from_parts(width_m: f64, c: Constraints, mesh: Mesh, air: AirGrid) -> Corridor {
-        Corridor { width_m, c, mesh, air, always: Default::default(), known: None, flow: 0.0 }
+        let profiles = Profiles::new(mesh.joins());
+        Corridor { width_m, c, mesh, air, always: Default::default(), profiles, known: None, flow: 0.0 }
     }
 
     /// `build`, round `tube` (straight, or bent along the track pass's route), its mesh to `spec`.
@@ -197,7 +200,7 @@ impl Corridor {
         let mesh_ms = ms(t);
         let t = Instant::now();
         let air = AirGrid::build_in(&frame, c.area, &c.tube, r.winds, c.params.ceiling, c.params.band_step, win, super::air::CELL_M);
-        Ok((Corridor { width_m: width, c, mesh, air, always: Default::default(), known: None, flow: 0.0 }, [compile_ms, mesh_ms, ms(t)]))
+        Ok((Corridor::from_parts(width, c, mesh, air), [compile_ms, mesh_ms, ms(t)]))
     }
 
     /// Its mesh rebuilt to `spec` (ms).
@@ -207,6 +210,7 @@ impl Corridor {
         let spec = Spec { width: 2.0 * tube.half, tube: (!tube.is_straight()).then(|| tube.clone()), ..spec.clone() };
         self.mesh = Mesh::build_open(self.mesh.frame.clone(), &spec, &self.c.outlines(), Some(&self.c))?;
         self.always = Default::default();
+        self.profiles = Profiles::new(self.mesh.joins());
         Ok(ms(t))
     }
 
@@ -224,12 +228,12 @@ impl Corridor {
         // (inflation at least 3): a good route fast, marked not proven, rather than none.
         let s = Settings { budget_ms: left * FIRST_SHARE, ..settings.clone() };
         let t = Instant::now();
-        let first = search(&self.mesh, &self.c, air, &h, &problem(r), &s);
+        let first = search_with(&self.mesh, &self.c, air, &h, &problem(r), &s, &self.profiles);
         if first.found.is_some() || !first.stats.budget_hit {
             return (heuristic_ms, h.fuel_per_m, first);
         }
         let greedy = Settings { budget_ms: (left - ms(t)).max(0.0), inflation: settings.inflation.max(GREEDY_INFLATION), ..settings.clone() };
-        let mut second = search(&self.mesh, &self.c, air, &h, &problem(r), &greedy);
+        let mut second = search_with(&self.mesh, &self.c, air, &h, &problem(r), &greedy, &self.profiles);
         if let Some(f) = &mut second.found {
             f.proven = false;
         }

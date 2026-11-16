@@ -37,6 +37,36 @@ static IS_PLANNER: AtomicBool = AtomicBool::new(false);
 static SAID_INLINE: AtomicBool = AtomicBool::new(false);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// The planner's memory limit when none is set: half the machine's memory, so a search can use what the hardware
+/// has while the node and the rest of the machine keep the other half. 4 GB where it can't be read.
+pub fn half_the_machine_mb() -> u64 {
+    machine_mb().map_or(4096, |mb| mb / 2)
+}
+
+/// The machine's physical memory, MB.
+#[cfg(windows)]
+fn machine_mb() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: a plain Win32 call filling a struct we own, its length set as it asks.
+    unsafe {
+        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        (GlobalMemoryStatusEx(&mut m) != 0).then(|| m.ullTotalPhys / (1024 * 1024))
+    }
+}
+
+#[cfg(unix)]
+fn machine_mb() -> Option<u64> {
+    // SAFETY: sysconf reads a system value.
+    let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
+    (pages > 0 && size > 0).then(|| pages as u64 * size as u64 / (1024 * 1024))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn machine_mb() -> Option<u64> {
+    None
+}
+
 /// The node plans in a planner process from now on (`--planner process`, the default).
 pub fn configure(c: Config) {
     let _ = CONFIG.set(c);
@@ -323,6 +353,13 @@ async fn run(node: &Node, job: PlanJob) -> PlanDone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_memory_limit_is_half_the_machine() {
+        let mb = half_the_machine_mb();
+        // Every machine this runs on has between 1 GB and 4 TB.
+        assert!((512..=2 * 1024 * 1024).contains(&mb), "{mb} MB");
+    }
 
     #[test]
     fn a_deadline_is_the_budget_and_a_minute() {
