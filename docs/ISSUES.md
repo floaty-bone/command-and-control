@@ -141,3 +141,11 @@ to 10 s, idle or not: the asset's node plans its route (0.3 s), then works out i
 its routes home (3 s), and the record seems to go out only after (in `sim:ready` the operator heard each order just
 after the node logged "stored routes planned"; not traced in the code). A cancel crosses in tens of milliseconds, so
 it is not the link. Fixing it: find what holds the record, and send it as soon as the order is taken.
+
+## A long route's plan runs past its budget
+
+*Found 2026-11-16, item 20.* The budget (120 s) bounds each search, not the plan: the corridor's compile, air grid
+and estimate, the track pass, then the options' searches (each given the budget again, side by side) and the MINCO
+refinement come on top. A 5,000 km Move took 193 s with a 120 s budget; on the check's smaller terrain one took
+392 s and an asset's order then ran into the planner's deadline (three budgets and a minute) with its stored routes.
+Fixing it: one deadline for the whole plan, each part given what is left of it.

@@ -299,9 +299,16 @@ pub struct Node {
     pub lead_lost: std::sync::Mutex<HashMap<String, i64>>,
     /// The last order id this node made, as its millisecond: each new one is later than the last.
     last_order_ms: std::sync::atomic::AtomicI64,
+    /// Itself, for work that outlives a borrow of it (`onboard::held_ground`'s squares, read when first needed).
+    me: std::sync::Weak<Node>,
 }
 
 impl Node {
+    /// The node, shared: for work that runs on after the call that started it.
+    pub fn shared(&self) -> Option<Arc<Node>> {
+        self.me.upgrade()
+    }
+
     /// A node that keeps nothing across restarts.
     pub fn new(node_id: impl Into<String>) -> Arc<Node> {
         Node::open(node_id, ":memory:").expect("an in-memory database opens")
@@ -392,7 +399,8 @@ impl Node {
     fn with_state(node_id: String, state: State) -> Arc<Node> {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let (replicate, _) = broadcast::channel(EVENT_CAPACITY);
-        Arc::new(Node {
+        Arc::new_cyclic(|me| Node {
+            me: me.clone(),
             node_id,
             state: Mutex::new(state),
             events,

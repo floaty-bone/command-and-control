@@ -18,6 +18,8 @@ pub const TERRAIN_CELL_M: f64 = 90.0;
 pub const MAX_CELLS: usize = 40_000_000;
 /// The side of the blocks of cells the raster asks `Ground::may_hold` about, in cells.
 const BLOCK: usize = 32;
+/// The width of the bands along the route the raster reads posts in, metres: about a GLO-30 square's side (0.25°).
+const BAND_M: f64 = 25_000.0;
 
 /// How much of a box's terrain floor is held (`Raster::floor_range`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,15 +140,17 @@ impl Raster {
         // along the straight line in latitude and longitude between them (over 8 cells, ~250 m, within micrometres of
         // exact: only where a cell's box falls, never a height).
         const EXACT_EVERY: usize = 8;
-        let corners = |y: usize| -> Vec<LatLon> {
+        // The corners of cells `xs` (its start a multiple of `EXACT_EVERY`, so each is worked out as across the whole
+        // row): `xs.len() + 1` of them.
+        let corners = |y: usize, xs: std::ops::Range<usize>| -> Vec<LatLon> {
             let d = area.d0 + y as f64 * cell;
             let at = |x: usize| frame.to_latlon(Sd::new(area.s0 + x as f64 * cell, d));
-            let mut out = Vec::with_capacity(nx + 1);
-            let mut x0 = 0;
-            let mut p0 = at(0);
+            let mut out = Vec::with_capacity(xs.len() + 1);
+            let mut x0 = xs.start;
+            let mut p0 = at(x0);
             out.push(p0);
-            while x0 < nx {
-                let x1 = (x0 + EXACT_EVERY).min(nx);
+            while x0 < xs.end {
+                let x1 = (x0 + EXACT_EVERY).min(xs.end);
                 let p1 = at(x1);
                 let dlon = (p1.lon - p0.lon + 180.0).rem_euclid(360.0) - 180.0;
                 for x in x0 + 1..x1 {
@@ -158,20 +162,21 @@ impl Raster {
             }
             out
         };
-        let by_posts = |ys: std::ops::Range<usize>| -> Vec<f32> {
-            let mut out = Vec::with_capacity(ys.len() * nx);
-            let mut below = corners(ys.start);
+        // Cells `xs` of rows `ys`, row by row.
+        let by_posts = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| -> Vec<f32> {
+            let mut out = Vec::with_capacity(ys.len() * xs.len());
+            let mut below = corners(ys.start, xs.clone());
             for y in ys {
-                let above = corners(y + 1);
+                let above = corners(y + 1, xs.clone());
                 let held_row = &held[(y / BLOCK) * bx..][..bx];
-                for x in 0..nx {
+                for (i, x) in xs.clone().enumerate() {
                     if !held_row[x / BLOCK] {
                         out.push(f32::NAN);
                         continue;
                     }
                     // The cell's box of latitude and longitude: its four corners', longitudes taken round to the
                     // first's side of the antimeridian.
-                    let c = [below[x], below[x + 1], above[x], above[x + 1]];
+                    let c = [below[i], below[i + 1], above[i], above[i + 1]];
                     let lon = |p: LatLon| c[0].lon + (p.lon - c[0].lon + 180.0).rem_euclid(360.0) - 180.0;
                     let (mut s, mut n, mut w, mut e) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
                     for p in c {
@@ -184,9 +189,25 @@ impl Raster {
             }
             out
         };
-        // Row by row on every core (a 5,700 km corridor reads ~400 M samples): each run of rows reads the sample row
-        // under its first again, which its neighbour below also read.
-        let highest: Vec<f32> = if posts.is_some() { crate::par::chunks(ny, by_posts) } else { crate::par::chunks(ny, |ys| {
+        // From the posts, in bands along the route, each band's rows on every core: the ground's squares are read
+        // when first asked for and the oldest let go (the node's `HeldGround`), so the squares held at once are those
+        // round one band, not every square the corridor crosses (a long route over held ground: gigabytes).
+        let banded = || -> Vec<f32> {
+            let band = ((BAND_M / cell).ceil() as usize).max(1).next_multiple_of(EXACT_EVERY);
+            let mut out = vec![f32::NAN; nx * ny];
+            for x0 in (0..nx).step_by(band) {
+                let xs = x0..(x0 + band).min(nx);
+                let w = xs.len();
+                let part = crate::par::chunks(ny, |ys| by_posts(xs.clone(), ys));
+                for (y, row) in part.chunks_exact(w).enumerate() {
+                    out[y * nx + x0..][..w].copy_from_slice(row);
+                }
+            }
+            out
+        };
+        // Sampled, row by row on every core (a 5,700 km corridor reads ~400 M samples): each run of rows reads the
+        // sample row under its first again, which its neighbour below also read.
+        let highest: Vec<f32> = if posts.is_some() { banded() } else { crate::par::chunks(ny, |ys| {
             let mut out = Vec::with_capacity(ys.len() * nx);
             let mut below = row(ys.start * sub);
             for y in ys {

@@ -45,7 +45,7 @@ pub fn half_the_machine_mb() -> u64 {
 
 /// The machine's physical memory, MB.
 #[cfg(windows)]
-fn machine_mb() -> Option<u64> {
+pub fn machine_mb() -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: a plain Win32 call filling a struct we own, its length set as it asks.
     unsafe {
@@ -56,14 +56,14 @@ fn machine_mb() -> Option<u64> {
 }
 
 #[cfg(unix)]
-fn machine_mb() -> Option<u64> {
+pub fn machine_mb() -> Option<u64> {
     // SAFETY: sysconf reads a system value.
     let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
     (pages > 0 && size > 0).then(|| pages as u64 * size as u64 / (1024 * 1024))
 }
 
 #[cfg(not(any(windows, unix)))]
-fn machine_mb() -> Option<u64> {
+pub fn machine_mb() -> Option<u64> {
     None
 }
 

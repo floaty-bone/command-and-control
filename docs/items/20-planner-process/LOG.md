@@ -35,3 +35,21 @@ Checked: the replay's routes are the same, point for point (each route's hash), 
 `npm run sim:planner` passes; the 1,500 km query on that check's mesh (new build) answers in 103 s, its planner at
 1,798 MB at most.
 
+
+**Fix 2026-11-16 (2): long routes still ran the planner out of memory, on the terrain.** A Move across the Atlantic
+still said "The planner stopped (it ran out of memory or crashed)". The replay that measured the first fix reads no
+terrain; the node does. For a route it read every terrain square it holds in a disc round the route (radius three
+quarters of the distance) and kept them all decoded for the whole plan. Over 5,000 km that disc holds all of Morocco:
+1,872 squares of 0.25°, about 8 GB, above the 8 GB limit on its own. Now:
+- **A square is read the first time a height in it is asked for** (`HeldGround::lazy`), and the oldest read are let
+  go past an eighth of the machine's memory (2 GB on 16 GB; a quarter of the planner's limit). A square that can't be
+  had reads as not held, as before.
+- **The terrain raster reads the posts in bands along the route**, 25 km wide (about a square's side), each band's
+  rows on every core (`compile/terrain.rs`), so only the squares round one band are held at once. The same raster,
+  bit for bit (a test, lazy at three squares' cap against all held).
+- `Node::shared()`: the node from a borrow of it, for the squares read after the call that set them up.
+
+Checked: `c2-route` 162 pass, `c2-node` lib 298 pass (the new test among them); a 5,000 km Move given to an asset
+node holding 996 squares (4.3 GB decoded) planned its route in 193 s, its planner at 3,573 MB at most (8 GB limit).
+Before, the same check's mesh holding 80 squares reached 3.4 GB. Found: the plan ran 193 s on a 120 s budget
+(ISSUES.md).

@@ -983,13 +983,46 @@ pub async fn terrain_along(node: &Node, path: &[LatLon], spacing_m: f64) -> Vec<
 
 /// The ground held over a disk, its heights and their index (`c2_route::dem::Square`), for work that reads it point by
 /// point without waiting: the planner's terrain floor, masking, the route check.
+///
+/// Each square is read the first time something asks for a height in it, and the oldest read are let go past `cap`:
+/// a long route's disc holds every square of the region (Morocco's, 1,872 of them, about 8 GB decoded), and loading
+/// them all up front ran the planner out of memory. The terrain raster reads them in bands along the route
+/// (`c2_route::compile::terrain`), so only the squares round the band it is in are held at once.
 pub struct HeldGround {
-    tiles: Vec<(WeatherTile, Arc<Square>)>,
+    tiles: Vec<WeatherTile>,
+    slots: Vec<std::sync::RwLock<Slot>>,
+    /// Reads a square by its object id, None where it can't be had; none where every square was given.
+    load: Option<LoadSquare>,
+    /// The squares held now, oldest read first, and their bytes.
+    held: Mutex<(std::collections::VecDeque<usize>, usize)>,
+    /// The most bytes of squares held at once; the oldest read are let go past it.
+    cap: usize,
+    /// The posts' spacing, worked out from the first square read.
+    post_m: std::sync::OnceLock<Option<f64>>,
     /// The tiles by their square, at the size of the first: a point is looked up, not searched for.
     size: f64,
     by_square: HashMap<(i64, i64), Vec<usize>>,
     /// Every tile that size: none need searching for.
     uniform: bool,
+}
+
+/// A square of a `HeldGround`.
+enum Slot {
+    /// Not read yet, or let go.
+    Unread,
+    Held(Arc<Square>),
+    /// Not to be had: not held, or its object is bad.
+    Missing,
+}
+
+type LoadSquare = Box<dyn Fn(&str) -> Option<Arc<Square>> + Send + Sync>;
+
+/// The most a `HeldGround` holds of its squares at once: an eighth of the machine's memory (a quarter of the planner
+/// process's limit), 2 GB on 16 GB, some 470 GLO-30 squares. A band of the raster across a 2,000 km box reads under
+/// 300 of them.
+fn ground_cap() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| (crate::planner::machine_mb().unwrap_or(8192) as usize / 8) << 20)
 }
 
 /// Metres in a degree of latitude, at least (at the equator): the posts' spacing is never taken shorter than it is.
@@ -1015,14 +1048,7 @@ pub async fn square(node: &Node, id: &str) -> Option<Arc<Square>> {
         return Some(s.clone());
     }
     let (_, bytes) = node.object(id).await?;
-    let s = tokio::task::spawn_blocking(move || {
-        let mut t = Tile::decode(&bytes).ok()?;
-        let i = t.fields.iter().position(|f| f.name == "elev")?;
-        let elev = t.fields.swap_remove(i).values;
-        Some(Arc::new(Square::new(t.lat0, t.lon0, t.dlat, t.dlon, t.nlat, t.nlon, elev)))
-    })
-    .await
-    .ok()??;
+    let s = Arc::new(tokio::task::spawn_blocking(move || decode_square(&bytes)).await.ok()??);
     let mut c = squares_cache().lock().expect("square cache");
     let mut held: usize = c.values().map(|(s, _)| s.bytes()).sum();
     while held + s.bytes() > SQUARE_CACHE_BYTES
@@ -1035,19 +1061,88 @@ pub async fn square(node: &Node, id: &str) -> Option<Arc<Square>> {
 }
 
 impl HeldGround {
-    /// Over these squares (the node builds it with `held_ground`; the examples from a store).
+    /// Over these squares, every one held from the start (the examples, from a store).
     pub fn new(tiles: Vec<(WeatherTile, Arc<Square>)>) -> HeldGround {
-        let size = tiles.first().map_or(0.0, |(t, _)| t.size_deg);
+        let (tiles, squares): (Vec<WeatherTile>, Vec<Arc<Square>>) = tiles.into_iter().unzip();
+        let mut g = HeldGround::over(tiles, None, usize::MAX);
+        g.slots = squares.into_iter().map(|s| std::sync::RwLock::new(Slot::Held(s))).collect();
+        g
+    }
+
+    /// Over these tiles, each square read with `load` the first time it is asked for, at most `cap` bytes of them
+    /// held at once.
+    pub fn lazy(tiles: Vec<WeatherTile>, load: impl Fn(&str) -> Option<Arc<Square>> + Send + Sync + 'static, cap: usize) -> HeldGround {
+        HeldGround::over(tiles, Some(Box::new(load)), cap)
+    }
+
+    fn over(tiles: Vec<WeatherTile>, load: Option<LoadSquare>, cap: usize) -> HeldGround {
+        let size = tiles.first().map_or(0.0, |t| t.size_deg);
         let mut by_square: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
         let mut uniform = true;
-        for (k, (t, _)) in tiles.iter().enumerate() {
+        for (k, t) in tiles.iter().enumerate() {
             if (t.size_deg - size).abs() < 1e-9 {
                 by_square.entry(square_key(t.lat0 + size / 2.0, t.lon0 + size / 2.0, size)).or_default().push(k);
             } else {
                 uniform = false;
             }
         }
-        HeldGround { tiles, size, by_square, uniform }
+        let slots = tiles.iter().map(|_| std::sync::RwLock::new(Slot::Unread)).collect();
+        HeldGround { tiles, slots, load, held: Default::default(), cap, post_m: Default::default(), size, by_square, uniform }
+    }
+
+    /// `f` of tile `k`'s square, read first if it isn't held; None where it can't be had.
+    fn with<R>(&self, k: usize, f: impl FnOnce(&Square) -> R) -> Option<R> {
+        {
+            let slot = self.slots[k].read().expect("a square");
+            match &*slot {
+                Slot::Held(s) => return Some(f(s)),
+                Slot::Missing => return None,
+                Slot::Unread => {}
+            }
+        }
+        let load = self.load.as_ref()?;
+        let mut slot = self.slots[k].write().expect("a square");
+        // Another reader may have read it while this one waited.
+        let mut read = 0;
+        if matches!(*slot, Slot::Unread) {
+            *slot = match load(&self.tiles[k].object_id) {
+                Some(s) => {
+                    read = s.bytes();
+                    Slot::Held(s)
+                }
+                None => Slot::Missing,
+            };
+        }
+        let out = match &*slot {
+            Slot::Held(s) => Some(f(s)),
+            _ => None,
+        };
+        drop(slot);
+        if read > 0 {
+            self.keep(k, read);
+        }
+        out
+    }
+
+    /// Counts square `k`, just read, and lets go of the oldest read past the cap (never `k`).
+    fn keep(&self, k: usize, bytes: usize) {
+        let mut held = self.held.lock().expect("held squares");
+        held.0.push_back(k);
+        held.1 += bytes;
+        while held.1 > self.cap && held.0.len() > 1 {
+            let Some(old) = held.0.pop_front() else { break };
+            // Taken only while no reader is in it; a reader holds no other lock, so this waits on none.
+            let mut slot = self.slots[old].write().expect("a square");
+            if let Slot::Held(s) = &*slot {
+                held.1 -= s.bytes();
+                *slot = Slot::Unread;
+            }
+        }
+    }
+
+    /// The bytes of squares held now.
+    pub fn held_bytes(&self) -> usize {
+        self.held.lock().expect("held squares").1
     }
 }
 
@@ -1058,23 +1153,24 @@ fn square_key(lat: f64, lon: f64, size: f64) -> (i64, i64) {
 impl c2_route::compile::Ground for HeldGround {
     fn ground_msl(&self, at: c2_route::geo::LatLon) -> Option<f64> {
         if self.size > 0.0 {
-            let found = self.by_square.get(&square_key(at.lat, at.lon, self.size)).and_then(|ks| {
-                ks.iter().map(|&k| &self.tiles[k]).find_map(|(_, sq)| sq.ground(at.lat, at.lon))
-            });
+            let found = self
+                .by_square
+                .get(&square_key(at.lat, at.lon, self.size))
+                .and_then(|ks| ks.iter().find_map(|&k| self.with(k, |sq| sq.ground(at.lat, at.lon)).flatten()));
             if found.is_some() || self.uniform {
                 return found;
             }
         }
         // Squares of another size.
-        self.tiles
-            .iter()
-            .filter(|(t, _)| in_square(t, at.lat, at.lon))
-            .find_map(|(_, sq)| sq.ground(at.lat, at.lon))
+        (0..self.tiles.len())
+            .filter(|&k| in_square(&self.tiles[k], at.lat, at.lon))
+            .find_map(|k| self.with(k, |sq| sq.ground(at.lat, at.lon)).flatten())
     }
 
-    /// The posts' spacing in latitude, the widest held: a cell is never smaller than the posts are apart.
+    /// The posts' spacing in latitude: a cell is never smaller than the posts are apart. Every square of a terrain
+    /// source has its source's (GLO-30's 1″), so it is read from the first square that can be had.
     fn post_spacing_m(&self) -> Option<f64> {
-        self.tiles.iter().map(|(_, sq)| sq.dlat * M_PER_DEG_LAT).reduce(f64::max)
+        *self.post_m.get_or_init(|| (0..self.tiles.len()).find_map(|k| self.with(k, |sq| sq.dlat * M_PER_DEG_LAT)))
     }
 
     /// The highest post over the box, from every square it meets; None if any part of it isn't held.
@@ -1093,7 +1189,8 @@ impl c2_route::compile::Ground for HeldGround {
                 let ks = self.by_square.get(&(i, j.rem_euclid(per_turn)))?;
                 let mut found = false;
                 for &k in ks {
-                    match self.tiles[k].1.highest_in(south, north, west, east) {
+                    // A square that can't be had is no part of the box held.
+                    match self.with(k, |sq| sq.highest_in(south, north, west, east)).unwrap_or(Highest::Outside) {
                         Highest::Max(v) => {
                             best = best.max(v);
                             found = true;
@@ -1123,7 +1220,7 @@ impl c2_route::compile::Ground for HeldGround {
             return !self.tiles.is_empty();
         }
         let west = c2_wx::wrap_lon(at.lon - dlon);
-        self.tiles.iter().any(|(t, _)| {
+        self.tiles.iter().any(|t| {
             let lat = t.lat0 <= at.lat + dlat && t.lat0 + t.size_deg >= at.lat - dlat;
             let lon0 = c2_wx::wrap_lon(t.lon0);
             let lon = (lon0 - west).rem_euclid(360.0) <= 2.0 * dlon || (west - lon0).rem_euclid(360.0) <= t.size_deg;
@@ -1145,15 +1242,49 @@ pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
         if !sq.iter().any(same) {
             continue;
         }
-        if let Some(sq) = square(node, &t.object_id).await {
+        // Held here, or fetched from a peer while the link allows; read into memory only when asked for.
+        if held_here(node, &t.object_id).await || node.object(&t.object_id).await.is_some() {
             ids.push(t.object_id.clone());
-            tiles.push((t, sq));
+            tiles.push(t);
         }
     }
     ids.sort();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     ids.hash(&mut h);
-    (HeldGround::new(tiles), h.finish())
+    let (shared, runtime) = (node.shared(), tokio::runtime::Handle::current());
+    let load = move |id: &str| {
+        if let Some((s, _)) = squares_cache().lock().expect("square cache").get(id) {
+            return Some(s.clone());
+        }
+        let (_, bytes) = block_on(&runtime, shared.as_ref()?.object(id))?;
+        decode_square(&bytes).map(Arc::new)
+    };
+    (HeldGround::lazy(tiles, load, ground_cap()), h.finish())
+}
+
+/// Whether the object is in this node's database, or the one its planner process reads.
+async fn held_here(node: &Node, id: &str) -> bool {
+    if node.state.lock().await.db.has_object(id).unwrap_or(false) {
+        return true;
+    }
+    node.objects_from.get().is_some_and(|db| db.lock().expect("objects from").has_object(id).unwrap_or(false))
+}
+
+/// A terrain square's heights and index from its object: only `elev` is kept.
+fn decode_square(bytes: &[u8]) -> Option<Square> {
+    let mut t = Tile::decode(bytes).ok()?;
+    let i = t.fields.iter().position(|f| f.name == "elev")?;
+    let elev = t.fields.swap_remove(i).values;
+    Some(Square::new(t.lat0, t.lon0, t.dlat, t.dlon, t.nlat, t.nlon, elev))
+}
+
+/// `f` run to its end from code that can't wait (a square read by the raster on one of its threads, or inside a
+/// blocking task): on a runtime's worker it gives up the worker while it waits.
+fn block_on<F: std::future::Future>(runtime: &tokio::runtime::Handle, f: F) -> F::Output {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(|| runtime.block_on(f)),
+        _ => runtime.block_on(f),
+    }
 }
 
 /// The forecast held over a disk for a span of hours, decoded, for work that reads it point by point without
@@ -1341,6 +1472,65 @@ fn glo30_codes(out: &mut TerrainSample, t: &Tile, i: usize, j: usize, ty: f64, t
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long route's terrain read lazily, its squares let go past a cap of three: the same raster as with every
+    /// square held, and never more than the cap held (and the square being read).
+    #[test]
+    fn squares_read_when_asked_and_let_go_give_the_same_terrain() {
+        use c2_route::compile::terrain::Raster;
+        use c2_route::geo::{Frame, LatLon, Sd};
+        use c2_route::shape::Bbox;
+        // 0.25° squares of 101 × 101 posts, the heights a function of where a post is, so neighbours agree.
+        let (n, sp) = (101usize, 0.25 / 100.0);
+        let height = move |lat: f64, lon: f64| (500.0 + 400.0 * (lat * 37.0).sin() * (lon * 23.0).cos()) as f32;
+        let make = move |lat0: f64, lon0: f64| {
+            let elev = (0..n * n).map(|k| height(lat0 + (k / n) as f64 * sp, lon0 + (k % n) as f64 * sp)).collect();
+            Arc::new(Square::new(lat0, lon0, sp, sp, n, n, elev))
+        };
+        let mut tiles = Vec::new();
+        for i in 0..4 {
+            for j in 0..7 {
+                let (lat0, lon0) = (31.0 + i as f64 * 0.25, -8.0 + j as f64 * 0.25);
+                // One square not to be had.
+                let id = if (i, j) == (2, 3) { "missing".to_string() } else { format!("{lat0},{lon0}") };
+                tiles.push(WeatherTile { lat0, lon0, size_deg: 0.25, object_id: id, ..Default::default() });
+            }
+        }
+        let all = HeldGround::new(
+            tiles.iter().filter(|t| t.object_id != "missing").map(|t| (t.clone(), make(t.lat0, t.lon0))).collect(),
+        );
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let one = make(31.0, -8.0).bytes();
+        let lazy = HeldGround::lazy(
+            tiles,
+            {
+                let reads = reads.clone();
+                move |id: &str| {
+                    reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let (lat0, lon0) = id.split_once(',')?;
+                    Some(make(lat0.parse().ok()?, lon0.parse().ok()?))
+                }
+            },
+            3 * one,
+        );
+        let frame = Frame::new(LatLon::new(31.3, -7.95), LatLon::new(31.8, -6.3));
+        let area = Bbox { s0: 0.0, d0: -15_000.0, s1: frame.length, d1: 15_000.0 };
+        let a = Raster::build(&frame, area, &all, 300.0, 150.0, 1_000.0, 0.0);
+        let b = Raster::build(&frame, area, &lazy, 300.0, 150.0, 1_000.0, 0.0);
+        assert!(lazy.held_bytes() <= 3 * one, "{} bytes held", lazy.held_bytes());
+        assert!(reads.load(std::sync::atomic::Ordering::Relaxed) >= 20, "every square read at least once");
+        assert_eq!((a.nx, a.ny, a.cell), (b.nx, b.ny, b.cell));
+        let (mut held, mut gaps) = (0, 0);
+        for y in 0..a.ny {
+            for x in 0..a.nx {
+                let p = Sd::new(a.s0 + (x as f64 + 0.5) * a.cell, a.d0 + (y as f64 + 0.5) * a.cell);
+                assert_eq!(a.floor(p).map(f64::to_bits), b.floor(p).map(f64::to_bits), "the floor at {x},{y}");
+                assert_eq!(a.ground(p).map(f64::to_bits), b.ground(p).map(f64::to_bits), "the ground at {x},{y}");
+                if a.ground(p).is_some() { held += 1 } else { gaps += 1 }
+            }
+        }
+        assert!(held > 1000 && gaps > 0, "{held} held, {gaps} not (the missing square)");
+    }
 
     #[test]
     fn a_path_is_sampled_at_its_spacing_with_height_and_time_between_its_ends() {
