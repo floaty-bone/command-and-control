@@ -23,6 +23,9 @@ use crate::settings::{Effective, Value};
 const OPTION_CIS: [f64; 3] = [1.0, 0.0, 5.0];
 /// The most options besides the direct line.
 const MAX_OPTIONS: usize = 2;
+/// The routes listed besides the plan's when `options` isn't set: both other cost indices, Direct, and under avoid
+/// what allowing exposure saves.
+const DEFAULT_OPTIONS: f64 = 4.0;
 /// An option differing from the route by less than this share in both time and fuel isn't worth a line.
 const DIFFERENT: f64 = 0.01;
 /// The bisection's steps on the cost index.
@@ -779,12 +782,18 @@ fn options_with(r: &Request, with_options: bool) -> (Options, Option<Corridor>) 
     if let Some(line) = refined_note {
         out.note = if out.note.is_empty() { line } else { format!("{} · {line}", out.note) };
     }
-    if !with_options {
+    // How many other routes to list (`options`): 0, the plan alone.
+    let wanted = num(r.settings, "options").unwrap_or(DEFAULT_OPTIONS).max(0.0).round() as usize;
+    if !with_options || wanted == 0 {
         out.route = Some(route.explained(&k.c, r));
         return (out, Some(k));
     }
-    // The options: other cost indices on the same corridor, and the direct line, side by side.
-    let cis: Vec<f64> = OPTION_CIS.iter().copied().filter(|x| (x - ci).abs() > 0.05).take(MAX_OPTIONS).collect();
+    // The options, side by side, as many as asked for in this order: other cost indices on the same corridor, the
+    // direct line, and under avoid what allowing some exposure would save.
+    let cis: Vec<f64> =
+        OPTION_CIS.iter().copied().filter(|x| (x - ci).abs() > 0.05).take(MAX_OPTIONS.min(wanted)).collect();
+    let with_direct = wanted > cis.len();
+    let with_allow = wanted > cis.len() + with_direct as usize;
     let (variants, direct) = std::thread::scope(|s| {
         let hs: Vec<_> = cis
             .iter()
@@ -802,6 +811,9 @@ fn options_with(r: &Request, with_options: bool) -> (Options, Option<Corridor>) 
             })
             .collect();
         let d = s.spawn(|| {
+            if !with_direct {
+                return None;
+            }
             let (k1, _) = Corridor::build(r, 1.0).ok()?;
             let st = at_ci(&base, r, ci);
             let (_, _, o) = k1.search(r, &st);
@@ -822,7 +834,7 @@ fn options_with(r: &Request, with_options: bool) -> (Options, Option<Corridor>) 
             })
         });
         // Under avoid: what allowing some exposure would save. Shown, not flown: flying it is a person's order.
-        let allow = (base.exposure_mode == ExposureMode::Avoid && k.c.has_threats()).then(|| {
+        let allow = (with_allow && base.exposure_mode == ExposureMode::Avoid && k.c.has_threats()).then(|| {
             let secs = if base.exposure_allowance_s > 0.0 { base.exposure_allowance_s } else { ALLOW_S };
             let k = &k;
             let st = Settings { exposure_mode: ExposureMode::Minimise, exposure_allowance_s: secs, ..at_ci(&base, r, ci) };

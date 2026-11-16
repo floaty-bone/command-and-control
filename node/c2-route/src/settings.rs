@@ -899,11 +899,11 @@ pub static TABLE: &[Setting] = &[
     search(
         "options",
         "",
-        1.0,
-        10.0,
+        0.0,
+        4.0,
         "",
-        Num(3.0),
-        "Routes returned besides the best",
+        Num(4.0),
+        "Other routes planned besides the plan: other cost indices, Direct, under avoid what allowing exposure saves; 0 none",
     ),
     search(
         "option_diversity",

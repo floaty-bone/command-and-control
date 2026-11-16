@@ -777,3 +777,9 @@ the demo's 5,053 m home the quadcopter can't hover, so it has no divert sites an
   signal it was made from is free again. Sensor tracks keep no such tool: their sensor would bring them back.
   Checked by tests (`inputs`, `tests/delete_track.rs`) and in headless Chrome on the running stack (tool and
   question shown on MAN-02, not confirmed). The node side takes effect when the nodes restart.
+
+*Options can be turned off (2026-11-16).* The `options` setting ("Routes returned besides the best", 1–10) was never
+read: every order planned ci 1.0, ci 5.0 and Direct (and under avoid *allow N s*) besides its route. Now it is the
+number planned, 0–4, in that order; 0 plans the route alone. Its default is 4, so nothing changes until it is set.
+Replayed with `options=0`: the same route (its hash), the 351 km Atlas order in 2.5 s against 7.2 s, the 5,866 km
+Atlantic in 81 s against 171 s (peak 1,985 against 2,159 MB). `c2-route` 162 pass.
