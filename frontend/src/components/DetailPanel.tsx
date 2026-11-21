@@ -30,6 +30,7 @@ import RouteTool from './RouteTool'
 import type { OrderCheck, Plan, ReadyLine, RouteTable, SavedPreset } from '../data/route'
 import type { Divert, Performance, Reach } from '../gen/c2/v1alpha/api_pb'
 import PerformanceSection from './PerformanceSection'
+import { IconGauge, IconPlus } from './icons'
 
 interface Props {
   asset: Asset | null
@@ -292,9 +293,7 @@ export default function DetailPanel(props: Props) {
                 takesJobs &&
                 !jobOpen && (
                   <Tool label="Give a job" onClick={() => onJobOpen(true)}>
-                    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                      <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                    </svg>
+                    <IconPlus />
                   </Tool>
                 )
               }
@@ -562,7 +561,5 @@ function byTier(sources: HeldSource[]): { s: HeldSource; first: boolean }[] {
 
 /** A dial with its needle: the telemetry, on request. */
 const GaugeIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <path d="M1.5 9.5a4.5 4.5 0 1 1 9 0M6 9.5 8.5 5.5" fill="none" stroke="currentColor" strokeWidth="1" />
-  </svg>
+  <IconGauge />
 )

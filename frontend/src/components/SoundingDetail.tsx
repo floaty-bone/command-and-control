@@ -5,6 +5,7 @@ import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { LEVELS } from '../map/weather/wxFields'
 import { InspectorHead, Section } from './Inspector'
 import './SoundingDetail.css'
+import { IconSounding } from './icons'
 
 const HOUR = 3_600_000
 const KT = 1.943_844
@@ -186,10 +187,7 @@ export default function SoundingDetail({
     <aside className="inspector">
       <InspectorHead
         icon={
-          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className="sounding__icon">
-            <circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="1.2" />
-            <circle cx="5" cy="5" r="1.2" fill="currentColor" />
-          </svg>
+          <IconSounding className="sounding__icon" />
         }
         name={where(lat, lon)}
         sub="Sounding"

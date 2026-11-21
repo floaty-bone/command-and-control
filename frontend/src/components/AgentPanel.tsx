@@ -5,6 +5,7 @@ import { modesFor, shownMode, type AgentLine, type AgentState } from '../lib/use
 import Select from './Select'
 import LimitsPopover, { type Bounds, type LimitKind } from './LimitsPopover'
 import './AgentPanel.css'
+import { IconClose } from './icons'
 
 interface Props {
   agent: AgentState
@@ -238,9 +239,7 @@ function Job({
         )}
         <span className="agent__time">{clock(Number(job.sinceMs))}</span>
         <button className="agent__job-stop" aria-label="Stop this job" title="Stop this job" onClick={onStop}>
-          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-            <path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-          </svg>
+          <IconClose />
         </button>
       </div>
       <Limits bounds={job.bounds} onSet={onLimits} options={options} />

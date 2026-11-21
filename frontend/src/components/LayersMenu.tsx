@@ -6,6 +6,7 @@ import { ageText, groupsOf, isOld, MAP_GROUP, runName, sourceState, stateText, t
 import type { WeatherSettings } from '../lib/useWeather'
 import { carries, FIELDS } from '../map/weather/wxFields'
 import { hazardRunsOf, isObservation, runsOf } from '../map/weather/wxData'
+import { IconChevron, IconLayers } from './icons'
 
 interface Props {
   /** The map's own detail: the menu's first group. */
@@ -40,16 +41,13 @@ const FOUND_MAX = 8
 
 /** Three sheets stacked: what is drawn on the map. */
 const LayersIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-    <path d="M6 1.5 11 4 6 6.5 1 4Z" fill="none" stroke="currentColor" strokeLinejoin="round" />
-    <path d="M1 6.25 6 8.75 11 6.25M1 8.5 6 11 11 8.5" fill="none" stroke="currentColor" strokeLinejoin="round" strokeLinecap="round" />
-  </svg>
+  <IconLayers />
 )
 
 /** A small square that shows its own state: hollow off, filled with a tick on, a bar when some are. */
 const Check = ({ on }: { on: boolean | 'some' }) => (
   <svg className="map-settings__check" width="10" height="10" viewBox="0 0 10 10" aria-hidden data-on={on !== false}>
-    <rect x="0.5" y="0.5" width="9" height="9" rx="1.5" />
+    <rect x="0.5" y="0.5" width="9" height="9" />
     {on === true && <path d="M2.5 5.2l1.6 1.6 3.4-3.6" />}
     {on === 'some' && <path d="M2.75 5h4.5" />}
   </svg>
@@ -72,9 +70,7 @@ function readFolds(): Record<string, boolean> {
 
 /** A fold's chevron, pointing down when open. */
 const Chevron = ({ open }: { open: boolean }) => (
-  <svg className="layers-menu__chevron" width="8" height="8" viewBox="0 0 8 8" aria-hidden data-open={open}>
-    <path d="M2 1.5 5 4 2 6.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
+  <IconChevron className="layers-menu__chevron" data-open={open} />
 )
 
 const Fold = ({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) => (

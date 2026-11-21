@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepLayout, layout } from '../lib/layout'
 import './Inspector.css'
+import { IconChevron, IconTrash } from './icons'
 
 /**
  * The right panel's parts, as Photoshop's Properties panel and VS Code's views have them: a header with
@@ -151,9 +152,7 @@ export function Section({
     >
       <div className="prop-section__head">
         <button className="prop-section__title" aria-expanded={open} onClick={toggle}>
-          <svg className="prop-section__chevron" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
-            <path d="M2 1.5 5 4 2 6.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <IconChevron className="prop-section__chevron" />
           {title}
         </button>
         {tools}
@@ -186,16 +185,7 @@ export function RowButton({ onClick, primary, disabled, title, children }: { onC
 
 /** The trash can, for the one header tool that deletes. */
 export const TrashIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <path
-      d="M1.5 3h9M4.5 3V1.75h3V3M2.75 3l.5 7.25h5.5l.5-7.25M5 5v3.5M7 5v3.5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.1"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
+  <IconTrash />
 )
 
 /**

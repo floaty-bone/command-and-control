@@ -24,6 +24,7 @@ import { Flip, InspectorHead, NumberField, Prop, RowButton, Section, Tool, Trash
 import ZoneWindowPopover from './ZoneWindowPopover'
 import Select from './Select'
 import ZoneGlyph from './ZoneGlyph'
+import { IconClose } from './icons'
 
 const KINDS: ZoneKind[] = ['keepIn', 'keepOut', 'watch', 'loiter']
 
@@ -155,9 +156,7 @@ export default function ZoneDetail(props: Props) {
                 <span key={`${w.start}-${w.end}`} className={`zone-window${w.end <= time ? ' zone-window--past' : ''}`}>
                   {windowText(w, time)}
                   <button className="zone-window__remove" aria-label={`Remove ${windowText(w, time)}`} title="Remove" onClick={() => onSetLimits({ active: windows.filter((_, j) => j !== i) })}>
-                    <svg width="7" height="7" viewBox="0 0 8 8" aria-hidden="true">
-                      <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                    </svg>
+                    <IconClose size={7} />
                   </button>
                 </span>
               ))
@@ -221,9 +220,7 @@ export default function ZoneDetail(props: Props) {
                 Air
               </button>
               <button className="team-member__remove rule__remove" aria-label="Delete rule" title="Delete rule" onClick={() => onDeleteRule(r.id)}>
-                <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                  <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                </svg>
+                <IconClose />
               </button>
             </div>
           ))

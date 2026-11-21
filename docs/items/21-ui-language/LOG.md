@@ -5,8 +5,8 @@ Plan: [UI_LANGUAGE_PLAN.md](./UI_LANGUAGE_PLAN.md).
 | # | Step | Status | Commit |
 | - | ---- | ------ | ------ |
 | 1 | Type: Geist and Geist Mono | ✅ | 2f72f58 |
-| 2 | Square geometry | ✅ | (this commit) |
-| 3 | Icons | | |
+| 2 | Square geometry | ✅ | 348ea72 |
+| 3 | Icons | ✅ | (this commit) |
 
 **Step 1 done 2026-11-21.** Interface text in Geist Variable, codes and readouts in Geist Mono Variable, both from
 `@fontsource-variable` (bundled, no network); Inter and JetBrains Mono removed. The map's place labels
@@ -22,3 +22,15 @@ with them. The small state dots went square as the table's status dots already w
 dots, the threat flag, the performance chart's best point, the map settings slider's thumb. Round on purpose: the
 Layers menu's radio (square would read as a checkbox) and the busy spinner. Checked in headless Chrome: map controls,
 inspector buttons, video tag.
+
+**Step 3 done 2026-11-21.** One icon set, `frontend/src/components/icons.tsx` (plus, close, chevron, sort, triangle,
+search, trash, clock, stop, play, check, layers, settings, gauge, copy, route, sounding), each drawn at the size it is
+shown so its 1px lines sit on single pixel rows; 18 components use it in place of their own inline SVGs (round caps,
+1.1–1.4px strokes and rounded rects gone). The map settings gear became the rail's sliders; the asset's agent mark the
+rail's prompt and cursor; the Layers checkbox square. The rail's icons are shown at 15px, the size they are drawn.
+The rail's open tab stays an inverted key (aa9df32), the user's choice. Untouched: NATO frames, zone and task glyphs,
+instruments, charts, the favourite star. Checked in headless Chrome at 2×: rail, panel header, search, table
+chevrons, inspector, map controls. `tsc` clean in these files (two errors elsewhere, unchanged).
+Notes:
+- The Layers menu and the map's context menu did not open under headless Chrome's synthetic clicks, so their
+  checkbox, chevrons and check mark were not seen; they are the same components as the ones checked.

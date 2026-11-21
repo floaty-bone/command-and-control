@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { endAt, startAt, whenLabel, type When } from '../data/when'
 import WhenPopover from './WhenPopover'
+import { IconClock } from './icons'
 
 /**
  * When the next order goes: now, or later, and until when. A small tool in the Orders header, lit while
@@ -27,10 +28,7 @@ export default function WhenTool({ when, now, onChange }: { when: When; now: num
           setAt({ x: r.left, y: r.bottom + 2 })
         }}
       >
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="1" />
-          <path d="M5 2.6V5l1.6 1.2" fill="none" stroke="currentColor" strokeWidth="1" />
-        </svg>
+        <IconClock />
         {whenLabel(when, now)}
       </button>
       {at && (

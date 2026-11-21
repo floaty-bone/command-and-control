@@ -4,6 +4,7 @@ import { describe, fieldById, LEVELS, rampAt, usesLevel } from '../map/weather/w
 import { OBSERVED_MS } from '../map/weather/wxData'
 import type { WeatherSettings } from '../lib/useWeather'
 import './WeatherStrip.css'
+import { IconTriangle } from './icons'
 
 const HOUR = 3_600_000
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -179,9 +180,7 @@ function AltitudeField({ value, onChange, asset, idle }: { value: number; onChan
         onKeyDown={key}
       />
       <button type="button" className="wx-alt__open" tabIndex={-1} aria-label="Altitude presets" onPointerDown={(e) => e.preventDefault()} onClick={toggle}>
-        <svg width="7" height="4" viewBox="0 0 7 4" aria-hidden>
-          <path d="M0 0h7L3.5 4z" fill="currentColor" />
-        </svg>
+        <IconTriangle dir="down" />
       </button>
       {rect &&
         createPortal(

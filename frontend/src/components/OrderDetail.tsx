@@ -12,6 +12,7 @@ import type { Zone } from '../data/zones'
 import type { Track } from '../data/tracks'
 import type { NodeClient } from '../lib/nodeClient'
 import { epoch } from '../proto/convert'
+import { IconClock, IconStop } from './icons'
 
 interface Props {
   /** The order: one to an asset, or a team's, read from its shares. Neither: it is no longer kept. */
@@ -94,17 +95,12 @@ export default function OrderDetail({ task, order, check, assets, teams, zones =
               onRetime(r ? r.right - 200 : 0, r ? r.bottom + 2 : 0)
             }}
           >
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-              <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.1" />
-              <path d="M6 3.5V6l1.75 1.25" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
-            </svg>
+            <IconClock />
           </Tool>
         )}
         {(later || live) && (
           <Tool label="Stop" danger onClick={onStop}>
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-              <rect x="3" y="3" width="6" height="6" rx="0.5" fill="currentColor" />
-            </svg>
+            <IconStop size={11} />
           </Tool>
         )}
       </InspectorHead>

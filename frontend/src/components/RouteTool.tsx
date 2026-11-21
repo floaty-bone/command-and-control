@@ -4,6 +4,7 @@ import { AUTO, AUTO_PLAN, changes, choosePreset, isSet, presetName, type Plan, t
 import Select from './Select'
 import SettingsGrid from './SettingsGrid'
 import './RouteTool.css'
+import { IconRoute } from './icons'
 
 interface Props {
   plan: Plan
@@ -41,9 +42,7 @@ export default function RouteTool({ plan, table, saved, onChange, onSave, vehicl
           setAt({ x: r.left, y: r.bottom + 2 })
         }}
       >
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M1.5 8.5 4 3l2.5 3.5L8.5 1.5" fill="none" stroke="currentColor" strokeWidth="1" />
-        </svg>
+        <IconRoute />
         {presetName(plan.preset, table, saved)}
         {n > 0 && <span className="route-tool__count">· {n}</span>}
       </button>

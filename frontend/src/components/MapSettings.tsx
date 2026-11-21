@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { DEFAULT_DISPLAY, type MapDisplay, type MapSymbols } from '../lib/useMapStyle'
+import { IconSettings } from './icons'
 
 interface Props {
   value: MapDisplay
@@ -18,15 +19,7 @@ const SYMBOLS: { key: MapSymbols; label: string }[] = [
 
 /** A gear: the map's settings. */
 const GearIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-    <circle cx="6" cy="6" r="1.75" fill="none" stroke="currentColor" />
-    <path
-      d="M6 1v1.5M6 9.5V11M1 6h1.5M9.5 6H11M2.46 2.46l1.06 1.06M8.48 8.48l1.06 1.06M2.46 9.54l1.06-1.06M8.48 3.52l1.06-1.06"
-      stroke="currentColor"
-      strokeLinecap="round"
-    />
-    <circle cx="6" cy="6" r="3.5" fill="none" stroke="currentColor" />
-  </svg>
+  <IconSettings />
 )
 
 /**

@@ -16,6 +16,7 @@ import TaskGlyph from './TaskGlyph'
 import WhenTool from './WhenTool'
 import RouteTool from './RouteTool'
 import type { RouteToolProps } from './DetailPanel'
+import { IconClose, IconPlus } from './icons'
 
 interface Props {
   team: Team
@@ -128,9 +129,7 @@ export default function TeamDetail(props: Props) {
               {/* A job for the team, led by one member's agent, which orders the rest (NODE_AGENT_PLAN step 6). */}
               {agent && !jobOpen && (
                 <Tool label="Give the team a job" onClick={() => onJobOpen(true)}>
-                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                    <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                  </svg>
+                  <IconPlus />
                 </Tool>
               )}
             </>
@@ -224,9 +223,7 @@ export default function TeamDetail(props: Props) {
                   title="Take out of the team"
                   onClick={() => onSetMembers(team.memberIds.filter((id) => id !== a.id))}
                 >
-                  <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                    <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                  </svg>
+                  <IconClose />
                 </button>
               </div>
             )
@@ -243,9 +240,7 @@ export default function TeamDetail(props: Props) {
               setAdding(adding ? null : { x: r.left + 12, y: r.bottom })
             }}
           >
-            <svg className="team-add__icon" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-              <path d="M4 .5v7M.5 4h7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-            </svg>
+            <IconPlus size={7} className="team-add__icon" />
             Add asset
           </button>
         )}

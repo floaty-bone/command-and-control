@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { IconCheck, IconTriangle } from './icons'
 
 type Row = {
   label: string
@@ -33,15 +34,11 @@ interface Props {
 const FLYOUT_W = 190
 
 const Check = () => (
-  <svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true">
-    <path d="M1 4.2 3.8 7 9 1" fill="none" stroke="currentColor" strokeWidth="1.2" />
-  </svg>
+  <IconCheck />
 )
 
 const Chevron = () => (
-  <svg className="menu__chevron" width="4" height="7" viewBox="0 0 4 7" aria-hidden="true">
-    <path d="M0 0v7l4-3.5z" fill="currentColor" />
-  </svg>
+  <IconTriangle className="menu__chevron" />
 )
 
 /** A right-click menu at the pointer. Closes on a pick, an outside press, Escape or any scroll. */

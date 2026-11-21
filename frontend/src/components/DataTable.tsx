@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { keepLayout, layout } from '../lib/layout'
 import { clearPicked, getAnchor, setAnchor, setPicked, togglePicked, usePicked } from '../lib/pickStore'
 import './DataTable.css'
+import { IconChevron, IconSort } from './icons'
 
 export interface Column<T> {
   /** Header text; empty for a narrow column such as a status dot. Also names the column's sort. */
@@ -233,9 +234,7 @@ export default function DataTable<T>({
                   toggle(`row:${key}`)
                 }}
               >
-                <svg className="table__chevron" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
-                  <path d="M2 1.5 5 4 2 6.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <IconChevron className="table__chevron" />
               </button>
             )}
             {c.primary && renaming ? <RowName name={rename.nameOf(r)} max={rename.max} done={(name) => rename.done(r, name)} /> : c.cell(r)}
@@ -280,9 +279,7 @@ export default function DataTable<T>({
             >
               {c.label}
               {sorted && (
-                <svg className={`table__sort${sort.desc ? ' table__sort--desc' : ''}`} width="7" height="7" viewBox="0 0 8 8" aria-hidden>
-                  <path d="M1.5 5 4 2.5 6.5 5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <IconSort className={`table__sort${sort.desc ? ' table__sort--desc' : ''}`} />
               )}
             </span>
           )
@@ -296,9 +293,7 @@ export default function DataTable<T>({
           return (
             <div key={g.key} role="rowgroup">
               <button className="table__group" aria-expanded={open} onClick={() => toggle(g.key)}>
-                <svg className="table__chevron" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
-                  <path d="M2 1.5 5 4 2 6.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <IconChevron className="table__chevron" />
                 {g.label}
                 <span className="table__group-count">{g.rows.length}</span>
               </button>

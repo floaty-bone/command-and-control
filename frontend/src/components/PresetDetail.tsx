@@ -2,6 +2,7 @@ import { AUTO, BUILTIN, changes, choosePreset, presetPlan, withPlan, type RouteT
 import { InspectorHead, Prop, Section, Tool, TrashIcon } from './Inspector'
 import Select from './Select'
 import SettingsGrid from './SettingsGrid'
+import { IconCopy, IconRoute } from './icons'
 
 const NAME_MAX = 40
 
@@ -18,15 +19,11 @@ interface Props {
 }
 
 const RouteGlyph = () => (
-  <svg className="preset-glyph" width="12" height="12" viewBox="0 0 10 10" aria-hidden="true">
-    <path d="M1.5 8.5 4 3l2.5 3.5L8.5 1.5" fill="none" stroke="currentColor" strokeWidth="1" />
-  </svg>
+  <IconRoute size={11} className="preset-glyph" />
 )
 
 const CopyIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <path d="M4 4h6.5v6.5H4zM2 8V1.5h6.5" fill="none" stroke="currentColor" strokeWidth="1.1" />
-  </svg>
+  <IconCopy />
 )
 
 /**

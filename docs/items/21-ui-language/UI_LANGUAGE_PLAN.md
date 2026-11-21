@@ -19,13 +19,13 @@ as the warning red), every alert and disposition colour, the map's terrain colou
 | - | ---- | ---------------------- |
 | 1 | Type | Geist (a screen-drawn Swiss grotesk) for all interface text, Geist Mono for codes and readouts, bundled so they load with the internet cut. Weights, sizes and spacing as before. The map's text (place labels, marker tags, drafts) takes the same faces; the marks are untouched. |
 | 2 | Square geometry | Corner radii go to zero on controls, fields, badges, menus and popovers: every edge on the grid, as the panels already are. The one float shadow stays. |
-| 3 | Icons | Every interface icon redrawn in one grammar: a 15px box, 1px lines on half-pixels, square caps and mitred joins, and at most one small solid square for the part that matters (as the rail, aa9df32). The rail's open tab goes back to the subtle neutral fill. |
+| 3 | Icons | Every interface icon redrawn in one grammar (`icons.tsx`): drawn at the size shown, 1px lines on half-pixels, butt caps and mitred joins, and at most one small solid square for the part that matters (as the rail, aa9df32). The rail's open tab stays lit as an inverted key (aa9df32), the user's choice. |
 
 Each step is its own commit, so any one can be reverted alone.
 
 ## Changes earlier work
 
-- aa9df32 lit the rail's open tab as an inverted key; step 3 returns it to CLAUDE.md's neutral selection fill.
+- The rail's open tab is an inverted key (aa9df32), not CLAUDE.md's subtle selection fill: the user's choice, kept.
 - The 3–4px radii the user liked (ui-look) give way to square corners, at the user's request for this item.
 
 ## Later

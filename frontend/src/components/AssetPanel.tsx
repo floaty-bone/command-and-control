@@ -44,7 +44,8 @@ function AgentMark({ agent }: { agent: AgentPresence }) {
   return (
     <svg className={`agent-mark${busy ? ' agent-mark--busy' : ''}`} viewBox="0 0 15 15" aria-label="Has an agent">
       <title>{`Agent: ${agent.model} · ${agent.doing || 'Idle'}`}</title>
-      <path d="M2 3.5 6 7.5 2 11.5M7.5 11.5h5.5" />
+      <path d="M1.5 3.5 5.5 7.5 1.5 11.5" />
+      <rect x="8" y="10" width="6" height="3" style={{ fill: 'currentColor', stroke: 'none' }} />
     </svg>
   )
 }

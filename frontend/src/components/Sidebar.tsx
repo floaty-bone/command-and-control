@@ -23,6 +23,7 @@ import PresetPanel from './PresetPanel'
 import type { RouteTable, SavedPreset } from '../data/route'
 import type { HeldData } from '../data/onboard'
 import './Sidebar.css'
+import { IconClose, IconPlus, IconSearch, IconStop, IconTrash } from './icons'
 
 interface Props {
   tab: RailTab
@@ -85,10 +86,7 @@ interface Props {
 const SEARCHABLE: RailTab[] = ['assets', 'tracks', 'zones', 'tasks']
 
 const Magnifier = () => (
-  <svg className="sidebar__search-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <circle cx="5" cy="5" r="3.9" fill="none" stroke="currentColor" strokeWidth="1.3" />
-    <path d="M8 8l3 3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-  </svg>
+  <IconSearch className="sidebar__search-icon" />
 )
 
 const TITLE: Record<RailTab, string> = { assets: 'Assets', tracks: 'Tracks', zones: 'Zones', alerts: 'Alerts', tasks: 'Tasks', agent: 'Agent', settings: 'Settings' }
@@ -227,24 +225,18 @@ export default function Sidebar({
                 title="Stop all jobs"
                 onClick={() => agent.askStop(agent.stopping === '*' ? null : '*')}
               >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="currentColor" />
-                </svg>
+                <IconStop size={11} />
               </button>
             )}
             {tab === 'agent' && (
               <button className="sidebar__tool" aria-label="New conversation" title="New conversation" onClick={agent.fresh}>
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                </svg>
+                <IconPlus />
               </button>
             )}
             {/* A tool, as in a toolbar: pressed while a zone is being drawn, and pressing it again abandons it. */}
             {tab === 'assets' && (
               <button className="sidebar__tool" aria-label="New team" title="New team" onClick={onNewTeam}>
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                </svg>
+                <IconPlus />
               </button>
             )}
             {tab === 'zones' && (
@@ -255,9 +247,7 @@ export default function Sidebar({
                 title={drawing ? 'Cancel drawing' : 'New zone'}
                 onClick={drawing ? onCancelDraw : onNewZone}
               >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                </svg>
+                <IconPlus />
               </button>
             )}
           </span>
@@ -277,9 +267,7 @@ export default function Sidebar({
           />
           {query && (
             <button className="sidebar__search-clear" aria-label="Clear search" onClick={() => onQuery('')}>
-              <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-              </svg>
+              <IconClose />
             </button>
           )}
         </div>
@@ -288,14 +276,10 @@ export default function Sidebar({
         <div className="sidebar__picked" role="status">
           <span>{picked.size} selected</span>
           <button className="sidebar__picked-tool sidebar__picked-tool--danger" title="Delete the selected (Delete)" aria-label="Delete the selected" onClick={() => onDeleteMany([...picked])}>
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <path d="M1.5 2.5h7M4 2.5V1.5h2v1M2.5 2.5l.4 6h4.2l.4-6" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            <IconTrash />
           </button>
           <button className="sidebar__picked-tool" title="Clear the selection" aria-label="Clear the selection" onClick={clearPicked}>
-            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-              <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
+            <IconClose />
           </button>
         </div>
       )}

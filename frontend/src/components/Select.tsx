@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { IconTriangle } from './icons'
 
 interface Props<T extends string> {
   id?: string
@@ -62,9 +63,7 @@ export default function Select<T extends string>({ id, className, title, value, 
         }}
       >
         <span>{options.find((o) => o.value === value)?.label}</span>
-        <svg className="select__chevron" width="7" height="4" viewBox="0 0 7 4" aria-hidden>
-          <path d="M0 0h7L3.5 4z" fill="currentColor" />
-        </svg>
+        <IconTriangle dir="down" className="select__chevron" />
       </button>
       {/* On the page itself, as a desktop menu is: inside a panel, a row that clips its overflow cuts it off. */}
       {rect &&

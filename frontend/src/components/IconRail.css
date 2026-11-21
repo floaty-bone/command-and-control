@@ -27,8 +27,9 @@
   transition: background 0.1s ease, color 0.1s ease;
 }
 .rail__btn svg {
-  width: 14px;
-  height: 14px;
+  /* Shown at the size it is drawn, so its half-pixel lines stay on single rows of pixels. */
+  width: 15px;
+  height: 15px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1;
@@ -44,8 +45,8 @@
   background: var(--bg-control);
   color: var(--text);
 }
-/* The open tab is a lit key: the cell inverts, hard, with no fade. One cell is lit at a time,
-   so it is the brightest mark in the rail and says where the panel's content comes from. */
+/* The open tab is a lit key: the cell inverts, hard, with no fade. One cell is lit at a time, so it is
+   the brightest mark in the rail and says where the panel's content comes from (the user's choice, item 21). */
 .rail__btn[aria-pressed='true'] {
   background: var(--text-value);
   color: var(--bg-elevated);

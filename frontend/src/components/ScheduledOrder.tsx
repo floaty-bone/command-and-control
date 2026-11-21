@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { leftText } from '../data/tasks'
 import { shortTime, timeText, type When } from '../data/when'
 import WhenPopover from './WhenPopover'
+import { IconPlay, IconStop } from './icons'
 
 interface Props {
   /** "TASK-012", and what it is: "Hold · AO". */
@@ -41,14 +42,10 @@ export default function ScheduledOrder({ name, what, startAt, endAt, now, onMove
         </button>
         <span className="prop-meta sched__left">{leftText(startAt - now)}</span>
         <button className="sched__tool" title="Start it now" aria-label="Start it now" onClick={onStartNow}>
-          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-            <path d="M2 1v6l5-3z" fill="currentColor" />
-          </svg>
+          <IconPlay />
         </button>
         <button className="sched__tool" title="Stop it before it starts" aria-label="Stop it" onClick={onStop}>
-          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-            <rect x="1.5" y="1.5" width="5" height="5" fill="currentColor" />
-          </svg>
+          <IconStop />
         </button>
       </span>
       {at && <WhenPopover x={at.x} y={at.y} startAt={startAt} endAt={endAt} now={now} verb="Move" onSet={onMove} onClose={() => setAt(null)} />}

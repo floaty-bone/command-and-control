@@ -37,6 +37,7 @@ design; node core phases 1–6 have built it on the PC, phase 7 waits for the bo
 | 18 | Data held in the mesh: critical data with the internet cut from every node; same language, a build per role (drone, operator, store, compute); holdings announced, nearest holder, two copies, readiness, no centre (a cut group keeps going) | [MESH_DATA_PLAN.md](./items/18-mesh-data/MESH_DATA_PLAN.md) | [LOG](./items/18-mesh-data/LOG.md) | ✅ Done (7/7) |
 | 19 | Critical data: sources in tiers (static, cycled, updated, event, perishable), signed editions verified where held, next editions loaded ahead, perishable data aged, readiness per tier, data carried on a file | [CRITICAL_DATA_PLAN.md](./items/19-critical-data/CRITICAL_DATA_PLAN.md) | [LOG](./items/19-critical-data/LOG.md) | ✅ Done (5/5) |
 | 20 | The route planner in its own process: a search that runs out of memory or crashes never takes the node down | [PLANNER_PROCESS_PLAN.md](./items/20-planner-process/PLANNER_PROCESS_PLAN.md) | [LOG](./items/20-planner-process/LOG.md) | ✅ Done (1/1) |
+| 21 | One design language: Geist type, square geometry, one icon grammar, the star emblem; layout and the Ableton philosophy kept | [UI_LANGUAGE_PLAN.md](./items/21-ui-language/UI_LANGUAGE_PLAN.md) | [LOG](./items/21-ui-language/LOG.md) | ✅ Done (3/3) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
