@@ -9,7 +9,8 @@ Plan: [BRUTALIST_THREAD_PLAN.md](./BRUTALIST_THREAD_PLAN.md).
 | 3 | Altitude and time scales as instruments | ✅ | aba84e0 |
 | 4 | Readouts on rows | ✅ | 366f7a8 |
 | 5 | Controls that step | ✅ | 654bf59 |
-| 6 | The marks on the map | ✅ | (this commit) |
+| 6 | The marks on the map | ✅ | a07b193 |
+| 7 | The shapes themselves | ✅ | (this commit) |
 
 **Step 1 done 2026-11-21.** A `.code` role in `index.css` (Geist Mono, beside the figures). Set on: asset callsigns,
 track, signal and point ids in the tables (team names stay in the sans), the Tasks table's Asset column, the
@@ -68,3 +69,14 @@ Notes:
 - MapView.tsx holds uncommitted planner work; only its `linkLost` line is in this commit.
 - This replaces the lit-neon marks of the map-look memory, at the user's request (an overhaul of the asset and
   track marks); the user reviews it in use and reverts this commit if it doesn't suit.
+
+**Step 7 done 2026-11-21** (added at the user's word: the whole shape, not a restyle). `data/disposition.ts`: the
+frames are `rect`, `diamond`, `square`, `cross`. `MarkerOverlay`: box distance fields on the pixel grid (rect 13×9,
+square 11, diamond to 7px, a stepped cross of 11×5 and 5×11), assets a solid 9px block hollow when the link is lost,
+1px lines (antialias 0.35 px), centres snapped to whole pixels, stale frames in 2px checker dashes, flags 3px planes;
+the centre-lamp code of step 6 gone. `MapView`: signals two nested squares (13 and 5px), points an open crosshair,
+both on half-pixels. `FrameIcon` the same four frames at 12px with 1px mitred lines; `TrackDetail`'s header shows the
+frame unless the map draws NATO symbols. Checked in headless Chrome at 2× on the real GPU at 20 km over the operating
+area, on terrain and satellite (`target/tmp/shots-s6/shapes2-*`), and the track inspector's header and picker.
+Notes:
+- MapView.tsx holds uncommitted planner work; only the signal and point lines are in this commit.

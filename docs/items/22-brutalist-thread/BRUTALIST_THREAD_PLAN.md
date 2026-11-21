@@ -71,7 +71,27 @@ Redrawn as instrument marks:
 look and the redrawn one, on terrain and on satellite. map-look was the user's call ("crisp neon marks"), so the
 redrawn marks replace it only on a yes.
 
-Each step is its own commit and can be reverted alone. Only step 6 waits for a choice.
+### Step 7: the shapes themselves (added 2026-11-21)
+
+The user, after step 6: "when i said change the asset and tracks how they look in the map i said completely the
+entire shape. design should match our brutalist, teenage engineering design." Step 6 restyled the old shapes; step 7
+replaces them. Every mark is built from squares and straight 1px lines on the pixel grid (centres snapped to a whole
+pixel, edges on half-pixels), over the hard dark edge of step 6:
+
+- **Our assets: a solid 9px block** in the asset's colour, a lit key, with a 1px heading line; hollow (an unlit key)
+  once its link is lost.
+- **Tracks: MIL-STD-2525's four frames squared**, so shape alone still carries disposition: friendly the standard's
+  ground rectangle (13×9), hostile and suspicious its diamond, neutral its square (11px), unknown and pending its
+  quatrefoil as a stepped cross. Stale: the frame in 2px dashes.
+- **Flags: 3px solid squares** off the frame's upper corners, red at the right for threat, white at the left for high
+  value.
+- **Signals: two nested squares** (an emitter). **Points: an open crosshair**, a registration mark (was a diamond,
+  which read as hostile's).
+- **The panels match:** `FrameIcon` (the disposition picker and menus) draws the same four frames at 12px, one unit
+  to a pixel, and the track inspector's header shows the frame (the NATO symbol only in NATO mode, as the asset's).
+- NATO symbol mode is unchanged: it draws the standard's own frames.
+
+Each step is its own commit and can be reverted alone.
 
 ## Changes earlier work
 

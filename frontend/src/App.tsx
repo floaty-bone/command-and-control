@@ -1610,6 +1610,7 @@ export default function App() {
             />
           ) : selectedTrack ? (
             <TrackDetail
+              natoSymbols={mapDisplay.symbols === 'nato'}
               track={selectedTrack}
               assets={assets}
               time={time}
