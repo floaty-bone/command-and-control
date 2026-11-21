@@ -1,5 +1,4 @@
 import type { CSSProperties } from 'react'
-import logo from '../assets/image.svg'
 import type { AlertLevel } from '../data/alerts'
 import { ALERT_VAR } from '../lib/tokens'
 import { useState } from 'react'
@@ -42,9 +41,13 @@ export default function TopBar({ tasks, alerts, alertLevel, linksDown, nodeOffli
   return (
     <header className="topbar">
       <div className="topbar__left">
-        <span className="topbar__logo-wrap">
-          <img className="topbar__logo" src={logo} alt="" />
-        </span>
+        {/* The star emblem: a five-pointed star tipped 12° left, with a V cut through it. */}
+        <svg className="topbar__logo" viewBox="0.6 2.2 36.4 36.4" aria-hidden="true">
+          <path
+            transform="rotate(-12 20 21)"
+            d="M18.57 28.47 Q18.79 29.14 18.22 29.55 L8.83 36.37 L13.1 23.24 L1.93 15.13 L13.53 15.13 Q14.23 15.13 14.45 15.8 Z M20 2 L23.3 12.16 Q23.52 12.83 23.3 13.49 L20.22 22.99 Q20 23.65 19.78 22.99 L16.7 13.49 Q16.48 12.83 16.7 12.16 Z M25.55 15.8 Q25.77 15.13 26.47 15.13 L38.07 15.13 L26.9 23.24 L31.17 36.37 L21.78 29.55 Q21.21 29.14 21.43 28.47 Z"
+          />
+        </svg>
       </div>
       {/* The status strip: one joined row of flat cells, Live's transport bar in miniature. Each
           cell's LED carries its state; the count is the bright text, the noun stays quiet. */}
