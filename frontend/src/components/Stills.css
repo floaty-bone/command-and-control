@@ -22,7 +22,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: opacity 0.14s ease;
 }
 .stills__thumb:hover img {
   opacity: 0.85;

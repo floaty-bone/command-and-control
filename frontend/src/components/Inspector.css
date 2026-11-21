@@ -230,7 +230,6 @@
 .prop-section__chevron {
   flex: none;
   transform: rotate(90deg);
-  transition: transform 0.14s ease;
 }
 .prop-section__title[aria-expanded='false'] .prop-section__chevron {
   transform: none;
@@ -532,7 +531,8 @@
   outline-offset: -1px;
 }
 
-/* A checkbox and its label, VS Code's way: a small dark square, a light tick when on. */
+/* A checkbox and its label: a square box that fills when on, a lit square inside a 2px gap, like a lamp
+   (BRUTALIST_THREAD_PLAN step 5). */
 .check {
   display: inline-flex;
   align-items: center;
@@ -548,15 +548,16 @@
   height: 12px;
   margin: 0;
   border: 1px solid #5a5a5f;
-  border-radius: var(--r-sm);
+  border-radius: 0;
   background: rgba(0, 0, 0, 0.18);
 }
 .check input:hover {
   border-color: var(--text-secondary);
 }
 .check input:checked {
-  border-color: var(--text-secondary);
-  background: rgba(0, 0, 0, 0.18) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 5.2 4.2 7.4 8 2.8' fill='none' stroke='%23e6e6ea' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 10px no-repeat;
+  border-color: var(--text-value);
+  background: var(--text-value);
+  box-shadow: inset 0 0 0 2px var(--bg-sidebar);
 }
 .check input:focus-visible {
   outline: 1px solid var(--accent);

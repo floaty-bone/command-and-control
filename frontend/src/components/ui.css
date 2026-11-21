@@ -1,5 +1,6 @@
-/* Shared primitives. One control height, one radius, one transition. A button is a flat box in a
-   hairline frame, 11px regular, that only fills when pointed at; nothing is a coloured block. */
+/* Shared primitives. One control height, one radius, no transitions: state steps (BRUTALIST_THREAD_PLAN
+   step 5). A button is a flat box in a hairline frame, 11px regular, that only fills when pointed at; nothing is a
+   coloured block. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -14,14 +15,16 @@
   white-space: nowrap;
   background: transparent;
   color: var(--text-secondary);
-  transition: background 0.1s ease, color 0.1s ease;
 }
 .btn:hover {
   background: var(--bg-control);
   color: var(--text);
 }
-.btn:active {
-  background: var(--bg-control-active);
+/* A key lights while it is pressed: inverted for the press, like a hardware key (BRUTALIST_THREAD_PLAN step 5). */
+.btn:active:not(:disabled) {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
 }
 .btn:disabled {
   opacity: 0.4;
@@ -143,7 +146,6 @@
   color: var(--text-value);
   font: inherit;
   font-size: 11px;
-  transition: border-color 0.1s ease;
 }
 .field:hover {
   border-color: var(--separator);
@@ -205,7 +207,6 @@
 .badge--button {
   border: 0;
   font-family: inherit;
-  transition: background 0.14s ease, color 0.14s ease;
 }
 .badge--button:hover {
   background: var(--bg-control-hover);
@@ -690,7 +691,6 @@ button.layers-menu__group:disabled {
 }
 .layers-menu__chevron {
   flex: none;
-  transition: transform 0.14s ease;
 }
 .layers-menu__chevron[data-open='true'] {
   transform: rotate(90deg);

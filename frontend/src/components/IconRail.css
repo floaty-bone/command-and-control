@@ -24,7 +24,6 @@
   border-radius: 0;
   background: transparent;
   color: var(--text-secondary);
-  transition: background 0.1s ease, color 0.1s ease;
 }
 .rail__btn svg {
   /* Shown at the size it is drawn, so its half-pixel lines stay on single rows of pixels. */

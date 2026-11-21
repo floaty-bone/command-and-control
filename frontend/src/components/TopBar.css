@@ -59,7 +59,6 @@
 }
 .topbar__cell--button {
   cursor: pointer;
-  transition: background 0.1s ease;
 }
 .topbar__cell--button:hover {
   background: var(--bg-control);
@@ -171,7 +170,6 @@
   font: inherit;
   font-size: 11px;
   line-height: 14px;
-  transition: background 0.1s ease;
 }
 .link-popover__action:hover {
   background: var(--bg-control);

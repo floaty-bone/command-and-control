@@ -9,7 +9,6 @@
   margin: 0;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.12s;
 }
 .busy-cursor--on {
   opacity: 1;

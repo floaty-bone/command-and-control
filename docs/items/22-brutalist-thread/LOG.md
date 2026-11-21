@@ -7,8 +7,8 @@ Plan: [BRUTALIST_THREAD_PLAN.md](./BRUTALIST_THREAD_PLAN.md).
 | 1 | Data in the data voice | ✅ | aa73abd |
 | 2 | The inspector, constructed | ✅ | 38abcd5 |
 | 3 | Altitude and time scales as instruments | ✅ | aba84e0 |
-| 4 | Readouts on rows | ✅ | (this commit) |
-| 5 | Controls that step | | |
+| 4 | Readouts on rows | ✅ | 366f7a8 |
+| 5 | Controls that step | ✅ | (this commit) |
 | 6 | The marks on the map | | |
 
 **Step 1 done 2026-11-21.** A `.code` role in `index.css` (Geist Mono, beside the figures). Set on: asset callsigns,
@@ -44,3 +44,14 @@ rows' star and the high-value flag in the Tracks table (was a ★ character). Th
 hover), Tracks table.
 Notes:
 - The fuel gauge keeps its plain bar: five cells don't fit its 12px on whole pixels.
+
+**Step 5 done 2026-11-21.** Every `transition` gone from the interface's CSS (buttons, fields, table rows and
+chevrons, the rail, the top bar, section chevrons, stills, the busy cursor): hovers, selection and folding step. The
+resize handle still waits 0.1 s before lighting so crossing it doesn't flash, then lights in one step. A key
+(`.btn`) inverts while held down: text-coloured face, dark label. Hover is the quiet fill as before. Checkboxes
+(`.check`, and the When and Limits popovers' native boxes, now drawn the same) are square boxes that, when on, fill
+with a lit square inside a 2px gap. Checked in headless Chrome at 2×: a key held down (mouse never released), a ticked
+box (a ticked clone beside the real one: the live picture re-renders the real one each second).
+Notes:
+- Scrollbars left as they are: already a square thumb that shows only on hover; a drawn track would add pixels
+  that tell the operator nothing (principle 6).

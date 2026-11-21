@@ -22,7 +22,8 @@
   left: 4px;
   width: 1px;
   background: transparent;
-  transition: background 0.12s 0.1s;
+  /* Lights after a beat, so crossing it doesn't flash, and then in one step (BRUTALIST_THREAD_PLAN step 5). */
+  transition: background 0s 0.1s;
 }
 .resize-handle:hover::after,
 body.is-resizing .resize-handle::after {

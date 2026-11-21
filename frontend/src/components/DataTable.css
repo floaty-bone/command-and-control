@@ -80,7 +80,6 @@
 .table__chevron {
   flex: none;
   transform: rotate(90deg);
-  transition: transform 0.14s ease;
 }
 .table__group[aria-expanded='false'] .table__chevron {
   transform: none;
@@ -94,7 +93,6 @@
   height: 22px;
   color: var(--text-secondary);
   cursor: default;
-  transition: background 0.1s ease;
 }
 .table__row:hover {
   background: var(--bg-control);

@@ -44,8 +44,27 @@
   color: var(--text-secondary);
 }
 .when-pop__check {
+  appearance: none;
+  flex: none;
+  width: 12px;
+  height: 12px;
   margin: 0;
-  accent-color: var(--accent);
+  border: 1px solid #5a5a5f;
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0.18);
+}
+.when-pop__check:hover {
+  border-color: var(--text-secondary);
+}
+/* As the inspector's checkbox: a lit square inside a 2px gap when on (BRUTALIST_THREAD_PLAN step 5). */
+.when-pop__check:checked {
+  border-color: var(--text-value);
+  background: var(--text-value);
+  box-shadow: inset 0 0 0 2px var(--bg-elevated);
+}
+.when-pop__check:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 .field.when-pop__time {
   display: inline-flex;
