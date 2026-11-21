@@ -8,8 +8,8 @@ Plan: [BRUTALIST_THREAD_PLAN.md](./BRUTALIST_THREAD_PLAN.md).
 | 2 | The inspector, constructed | ✅ | 38abcd5 |
 | 3 | Altitude and time scales as instruments | ✅ | aba84e0 |
 | 4 | Readouts on rows | ✅ | 366f7a8 |
-| 5 | Controls that step | ✅ | (this commit) |
-| 6 | The marks on the map | | |
+| 5 | Controls that step | ✅ | 654bf59 |
+| 6 | The marks on the map | ✅ | (this commit) |
 
 **Step 1 done 2026-11-21.** A `.code` role in `index.css` (Geist Mono, beside the figures). Set on: asset callsigns,
 track, signal and point ids in the tables (team names stay in the sans), the Tasks table's Asset column, the
@@ -55,3 +55,16 @@ box (a ticked clone beside the real one: the live picture re-renders the real on
 Notes:
 - Scrollbars left as they are: already a square thumb that shows only on hover; a drawn track would add pixels
   that tell the operator nothing (principle 6).
+
+**Step 6 done 2026-11-21.** `MarkerOverlay`'s mark shader: one flat 1.5px line in the mark's colour (was mixed 35%
+toward white, with a whiter core, a glow, a tint inside and a soft shade), over a hard 1px edge in the ground's dark
+tone at 55%. An asset's centre is a 3px square lamp in its colour, dark once it is not heard from (`linkLost`, from
+MapView's existing `quiet`). A stale track's frame is 8 dashes round it at 70% (was 45% and blurred); NATO symbols
+keep their own look. The threat flag is a solid square in the hostile colour; the high-value star has no dark disc
+behind it. Brackets, tags, ellipses, rings and the field of view unchanged. Checked in headless Chrome at 2× on the
+real GPU (`--use-angle=d3d11`; swiftshader drew no marks), over the operating area at 20 km, on terrain and on
+satellite (snow and dark rock): before and after in `target/tmp/shots-s6/`.
+Notes:
+- MapView.tsx holds uncommitted planner work; only its `linkLost` line is in this commit.
+- This replaces the lit-neon marks of the map-look memory, at the user's request (an overhaul of the asset and
+  track marks); the user reviews it in use and reverts this commit if it doesn't suit.

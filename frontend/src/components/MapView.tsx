@@ -978,6 +978,7 @@ export default function MapView({
           label: a.id === selectedId || a.flags?.starred || emergencyOf(a) ? a.callsign : null,
           halfAngleDeg: sensor.halfAngleDeg,
           dim: sensor.state === 'degraded',
+          linkLost: quiet,
           squash,
           // Its NATO symbol, when the operator has chosen them (IDENTITY_PLAN step 5).
           sidc: displayRef.current.symbols === 'nato' ? assetSidc(a) : null,
