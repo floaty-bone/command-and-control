@@ -52,12 +52,12 @@
     "check:geo": "rolldown src/data/geo.check.ts --format esm --platform node --file node_modules/.cache/geo-check.mjs --log-level warn && node node_modules/.cache/geo-check.mjs",
     "check:geoid": "rolldown src/data/geoid.check.ts --format esm --platform node --file node_modules/.cache/geoid-check.mjs --log-level warn && node node_modules/.cache/geoid-check.mjs",
     "bench:route": "node scripts/bench-route.mjs",
-    "check:route":"rolldown src/data/route.check.ts --format esm --platform node --file node_modules/.cache/route.mjs --log-level warn && node node_modules/.cache/route.mjs"
+    "check:route": "rolldown src/data/route.check.ts --format esm --platform node --file node_modules/.cache/route.mjs --log-level warn && node node_modules/.cache/route.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.16.0",
-    "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
     "@mapbox/vector-tile": "^3.0.0",
     "cesium": "^1.146.0",
     "geographiclib-geodesic": "^2.2.0",

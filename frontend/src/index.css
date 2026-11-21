@@ -1,5 +1,7 @@
-@import '@fontsource-variable/inter';
-@import '@fontsource-variable/jetbrains-mono';
+/* Geist: a Swiss grotesk drawn for screens, and its mono for codes and readouts. Bundled, so the faces load
+   with the internet cut. */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
 
 :root {
   color-scheme: dark;
@@ -61,8 +63,8 @@
   /* Width of the icon rail; the left panel and its resize handle sit beside it. */
   --rail-w: 32px;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Segoe UI Variable', system-ui, sans-serif;
-  --font-mono: 'SF Mono', ui-monospace, 'JetBrains Mono Variable', Menlo, monospace;
+  --font-sans: 'Geist Variable', system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
 
   font-family: var(--font-sans);
   font-size: 13px;

@@ -6,7 +6,7 @@ const LINE = 'rgba(245, 245, 247, 0.85)'
 const LINE_FAINT = 'rgba(245, 245, 247, 0.45)'
 const FILL = '#0d0d0f'
 const MARK = '#f5f5f7'
-const FONT = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Segoe UI Variable', system-ui, sans-serif"
+const FONT = "10px 'Geist Variable', system-ui, sans-serif"
 
 /**
  * The zone draft's corners and rubber band, on a 2D canvas over the map. Drawn after every frame (so it

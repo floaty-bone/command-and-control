@@ -261,7 +261,7 @@ const basemap = getBasemap()
  * stem the rasteriser can actually land on. Smaller than before, and crisp because the glyphs are
  * rasterised well past the buffer's own density (TEXT_SCALE).
  */
-const MAP_FONT = `'Inter Variable', system-ui, sans-serif`
+const MAP_FONT = `'Geist Variable', system-ui, sans-serif`
 const MAP_WEIGHT = 400
 /** Each kind of place shows only from close enough that names don't pile up, quieter the smaller it is. */
 const PLACE_STYLE: Record<PlaceKind, { size: number; alpha: number; maxM: number }> = {

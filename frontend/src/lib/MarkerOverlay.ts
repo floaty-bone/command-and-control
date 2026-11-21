@@ -77,7 +77,7 @@ const bracketGeometry = (pad = 0) => {
 }
 
 /** The name tag's type: the interface's mono at 10px, capitals, on a block of the mark's own colour. */
-const TAG_FONT = `600 10px 'SF Mono', ui-monospace, 'JetBrains Mono Variable', Menlo, monospace`
+const TAG_FONT = `600 10px 'Geist Mono Variable', ui-monospace, monospace`
 const TAG_H = 14 // px
 const TAG_PAD = 4 // px either side of the text
 const TAG_GAP = 4 // px from the brackets
