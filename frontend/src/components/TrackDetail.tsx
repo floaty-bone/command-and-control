@@ -21,8 +21,6 @@ import { useState } from 'react'
 import './FlagMark.css'
 
 interface Props {
-  /** The map draws NATO symbols: the header shows the track's; otherwise its frame, as the map draws it. */
-  natoSymbols?: boolean
   track: Track
   /** For the callsigns of the assets holding it. */
   assets: Asset[]
@@ -64,7 +62,7 @@ interface Props {
 }
 
 /** The right panel for a selected track: what the fleet knows about it, and nothing it doesn't. */
-export default function TrackDetail({ natoSymbols, track: t, assets, time, trail, onClassify, onFlag, onThreatRange, onThreatCeiling, onLineOfSight, onThreatAntenna, viewshed, maskedFor, fromSignal, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable, onDelete }: Props) {
+export default function TrackDetail({ track: t, assets, time, trail, onClassify, onFlag, onThreatRange, onThreatCeiling, onLineOfSight, onThreatAntenna, viewshed, maskedFor, fromSignal, tracks, onMerge, onSplit, suggested, onAcceptSuggestion, onOrder, capable, onDelete }: Props) {
   // The suggestion has its own strip above; it isn't offered twice.
   const nearby = mergeCandidates(t, tracks).filter((c) => c.track.id !== suggested?.id)
   // The assets that could go and look, nearest first, as the node judges it: nothing is offered
@@ -83,7 +81,7 @@ export default function TrackDetail({ natoSymbols, track: t, assets, time, trail
   return (
     <aside className="inspector">
       <InspectorHead
-        icon={natoSymbols ? <NatoIcon sidc={trackSidc(t)} color={hex(DISPOSITION_COLOR[t.disposition])} /> : <FrameIcon disposition={t.disposition} />}
+        icon={<NatoIcon sidc={trackSidc(t)} color={hex(DISPOSITION_COLOR[t.disposition])} />}
         code
         name={t.name}
         sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}${t.flags?.exercise ? ' · Exercise' : ''}${t.flags?.simulated ? ' · Sim' : ''}`}

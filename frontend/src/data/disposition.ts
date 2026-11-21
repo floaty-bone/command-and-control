@@ -12,21 +12,19 @@ export type Disposition =
   | 'pending'
 
 /**
- * The frames that carry disposition by outline alone, so a symbol still reads correctly to anyone who can't tell
- * the colours apart. MIL-STD-2525's four, each squared onto the pixel grid in the brand's brutalist language
- * (BRUTALIST_THREAD_PLAN step 7): friendly the standard's ground rectangle, hostile its diamond, neutral its square,
- * unknown its quatrefoil as a stepped cross. Suspicious shares hostile's, and pending unknown's, as the standard has
- * them. (The NATO symbol mode draws the standard's own frames.)
+ * MIL-STD-2525 frame shapes, which carry disposition by outline alone — so a symbol still reads
+ * correctly to anyone who can't tell the colours apart. Suspicious shares hostile's diamond, and
+ * pending shares unknown's quatrefoil, as the standard has them.
  */
-export type Frame = 'rect' | 'diamond' | 'square' | 'cross'
+export type Frame = 'circle' | 'diamond' | 'square' | 'quatrefoil'
 export const FRAME: Record<Disposition, Frame> = {
-  friendly: 'rect',
-  assumedFriendly: 'rect',
+  friendly: 'circle',
+  assumedFriendly: 'circle',
   neutral: 'square',
   suspicious: 'diamond',
   hostile: 'diamond',
-  unknown: 'cross',
-  pending: 'cross',
+  unknown: 'quatrefoil',
+  pending: 'quatrefoil',
 }
 
 /** What an operator can classify a track as, most threatening first. */

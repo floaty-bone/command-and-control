@@ -567,8 +567,8 @@
 .frame-icon {
   width: 12px;
   height: 12px;
-  stroke-width: 1;
-  stroke-linejoin: miter;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
 }
 .zone-glyph {
   flex: none;

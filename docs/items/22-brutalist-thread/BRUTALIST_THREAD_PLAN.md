@@ -41,7 +41,7 @@ Every step keeps the layout, the 11px text, the row heights and the quiet greys.
 | 3 | The altitude and time scales as instruments ✅ | 2, 5 | The weather altitude slider becomes a vertical scale: tick marks with the preset heights (SFC, 500 … FL300) as small mono figures, the shown height drawn full length and at full brightness, the rest short and dim, and the selected asset's height a short bright mark. Drag, click and the keys work as now. The time scale along the map's bottom follows the same reading: hours on ticks, now and the shown hour fully drawn. |
 | 4 | Readouts on asset and track rows ✅ | 2 | The battery becomes a segmented gauge of square cells, lit or dark. Lamps stay square. The data tick and the favourite star are redrawn as parts in the icon grammar. |
 | 5 | Controls that step ✅ | 2, 4 | Buttons read as keys (a hairline edge, a hard inversion on hover, a short press). Checkboxes are square boxes that fill when on. Scrollbars are a square cap in a flat track. Chevrons snap. Every `transition` on hover, selection and open goes. The selected row keeps its neutral fill (CLAUDE.md). |
-| 6 | Asset and track marks on the map, redrawn ✅ | 1, 2, 4, 6 | An overhaul of the marks (`MarkerOverlay`), designed below. Sizes, colours, the disposition frames' shapes and the NATO symbol mode are unchanged. |
+| 6 | Asset and track marks on the map, redrawn (reverted) | 1, 2, 4, 6 | An overhaul of the marks (`MarkerOverlay`), designed below. Sizes, colours, the disposition frames' shapes and the NATO symbol mode are unchanged. |
 
 ### Step 6 in detail: the marks
 
@@ -71,7 +71,7 @@ Redrawn as instrument marks:
 look and the redrawn one, on terrain and on satellite. map-look was the user's call ("crisp neon marks"), so the
 redrawn marks replace it only on a yes.
 
-### Step 7: the shapes themselves (added 2026-11-21)
+### Step 7: the shapes themselves (added 2026-11-21; steps 6 and 7 reverted the same day, the user preferring the neon marks)
 
 The user, after step 6: "when i said change the asset and tracks how they look in the map i said completely the
 entire shape. design should match our brutalist, teenage engineering design." Step 6 restyled the old shapes; step 7

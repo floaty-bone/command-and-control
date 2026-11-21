@@ -9,8 +9,8 @@ Plan: [BRUTALIST_THREAD_PLAN.md](./BRUTALIST_THREAD_PLAN.md).
 | 3 | Altitude and time scales as instruments | ✅ | aba84e0 |
 | 4 | Readouts on rows | ✅ | 366f7a8 |
 | 5 | Controls that step | ✅ | 654bf59 |
-| 6 | The marks on the map | ✅ | a07b193 |
-| 7 | The shapes themselves | ✅ | (this commit) |
+| 6 | The marks on the map | ↩ reverted | a07b193 |
+| 7 | The shapes themselves | ↩ reverted | 1e23782 |
 
 **Step 1 done 2026-11-21.** A `.code` role in `index.css` (Geist Mono, beside the figures). Set on: asset callsigns,
 track, signal and point ids in the tables (team names stay in the sans), the Tasks table's Asset column, the
@@ -80,3 +80,9 @@ frame unless the map draws NATO symbols. Checked in headless Chrome at 2× on th
 area, on terrain and satellite (`target/tmp/shots-s6/shapes2-*`), and the track inspector's header and picker.
 Notes:
 - MapView.tsx holds uncommitted planner work; only the signal and point lines are in this commit.
+
+**Steps 6 and 7 reverted 2026-11-21.** The user: "i don't like how they look right now can you revert to how they
+did way before when they were neon, not matte." The map's marks, signals and points, the disposition frames, the
+panel's `FrameIcon` and the track inspector's header are back as they were before a07b193 (the lit neon outlines of
+the map-look memory). Steps 1 to 5 stay. Checked in headless Chrome at 2× on the real GPU over the operating area.
+MapView.tsx's uncommitted planner work untouched (the two commits reversed as patches, working tree and index).

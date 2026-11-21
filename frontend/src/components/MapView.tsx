@@ -823,8 +823,7 @@ export default function MapView({
           add(`home:${a.id}`, onScreen(reach.home.lat, reach.home.lon, groundAt(reach.home.lat, reach.home.lon) ?? height, circle(60)), assetColor(a), 0.35 * dim, false)
         }
       }
-      // A point: an open crosshair, a registration mark on the ground (BRUTALIST_THREAD_PLAN step 7), its four 1px
-      // arms on a half-pixel so each is one pixel; a click target like a track's; its ellipse only when selected.
+      // A point: a small hollow diamond and a click target like a track's; its ellipse only when selected.
       for (const p of live.current.points) {
         if (p.state === 'dismissed') continue
         const selected = p.id === selectedId
@@ -834,9 +833,7 @@ export default function MapView({
         const [x, y] = [centre[0], centre[1]]
         const r = selected ? 8 : 6
         const opacity = p.state === 'tracked' ? 0.4 : selected ? 1 : 0.85
-        const [px, py] = [Math.round(x) + 0.5, Math.round(y) + 0.5]
-        for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]])
-          add(`poi:${p.id}:${dx}${dy}`, new Float32Array([px + dx * 2, py + dy * 2, px + dx * r, py + dy * r]), DISPOSITION_COLOR.unknown, opacity, false, undefined, true)
+        add(`poi:${p.id}`, new Float32Array([x, y - r, x + r, y, x, y + r, x - r, y]), DISPOSITION_COLOR.unknown, opacity, false)
         if (selected && p.uncertainty) add(`poierr:${p.id}`, onScreen(p.lat, p.lon, height, outlineOf(p.uncertainty)), DISPOSITION_COLOR.unknown, 0.6 * opacity, false)
         if (selected) tags.push({ key: p.id, x, y, label: p.name, color: DISPOSITION_COLOR.unknown })
         projected.push({ id: p.id, x, y })
@@ -859,8 +856,8 @@ export default function MapView({
           add('soundingdot', around(1.5), COLORS.text, 0.9, false)
         }
       }
-      // A located signal: two nested squares at its fix, an emitter (BRUTALIST_THREAD_PLAN step 7), on half-pixels so
-      // each edge is one pixel; a click target like a track's; its ellipse only when selected.
+      // A located signal: a small ring with a dot at its fix and a click target like a track's; its ellipse only
+      // when selected.
       for (const s of live.current.signals) {
         if (!s.fixed || s.lat === undefined || s.lon === undefined) continue
         const selected = s.id === selectedId
@@ -868,11 +865,17 @@ export default function MapView({
         const centre = onScreen(s.lat, s.lon, height, [{ north: 0, east: 0 }])
         if (!centre) continue
         const [x, y] = [centre[0], centre[1]]
-        const [sx, sy] = [Math.round(x) + 0.5, Math.round(y) + 0.5]
-        const square = (h: number) => new Float32Array([sx - h, sy - h, sx + h, sy - h, sx + h, sy + h, sx - h, sy + h])
+        const around = (r: number) => {
+          const pts = new Float32Array(48)
+          for (let i = 0; i < 24; i++) {
+            pts[i * 2] = x + r * Math.cos((i / 24) * 2 * Math.PI)
+            pts[i * 2 + 1] = y + r * Math.sin((i / 24) * 2 * Math.PI)
+          }
+          return pts
+        }
         const faded = isSignalStale(s, time) ? 0.5 : 1
-        add(`fix:${s.id}`, square(6), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
-        add(`fixdot:${s.id}`, square(2), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
+        add(`fix:${s.id}`, around(7), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
+        add(`fixdot:${s.id}`, around(1.5), DISPOSITION_COLOR.unknown, (selected ? 1 : 0.8) * faded, false)
         if (selected && s.uncertainty) add(`fixerr:${s.id}`, onScreen(s.lat, s.lon, height, outlineOf(s.uncertainty)), DISPOSITION_COLOR.unknown, 0.6 * faded, false)
         if (selected) tags.push({ key: s.id, x, y, label: s.name, color: DISPOSITION_COLOR.unknown })
         projected.push({ id: s.id, x, y })
@@ -975,7 +978,6 @@ export default function MapView({
           label: a.id === selectedId || a.flags?.starred || emergencyOf(a) ? a.callsign : null,
           halfAngleDeg: sensor.halfAngleDeg,
           dim: sensor.state === 'degraded',
-          linkLost: quiet,
           squash,
           // Its NATO symbol, when the operator has chosen them (IDENTITY_PLAN step 5).
           sidc: displayRef.current.symbols === 'nato' ? assetSidc(a) : null,

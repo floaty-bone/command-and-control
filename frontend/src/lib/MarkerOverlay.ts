@@ -46,13 +46,10 @@ export interface ProjectedRing {
   open?: boolean
 }
 
-const TRACK_R = 5 // px: the shader's fallback radius (every mark has a shape of its own)
-const STROKE = 1 // px: a mark's line, and its heading tick: one pixel, on the pixel grid
+const TRACK_R = 5 // px: nominal mark radius
+const STROKE = 1.5 // px: a mark's lit line, and its heading tick
 
-/** A flag's centre off the mark's centre, px, each way: just off the frames' upper corners, on a half-pixel. */
-const FLAG_OFF = 8.5
-/** Half an asset's block, px: a 9px square, its edge on half-pixels so it falls on whole pixels. */
-const BLOCK = 4.5
+const ASSET_R = 5 // px: an asset's ring
 
 /**
  * Half the selection brackets' square, in px, and the length and weight of each arm: whole pixels, so with the
@@ -85,21 +82,19 @@ const TAG_H = 14 // px
 const TAG_PAD = 4 // px either side of the text
 const TAG_GAP = 4 // px from the brackets
 
-const SHAPE: Record<Frame | 'block', number> = { rect: 0, diamond: 1, square: 2, cross: 3, block: 5 }
+const SHAPE: Record<Frame, number> = { circle: 0, diamond: 1, square: 2, quatrefoil: 3 }
 /** The shader's shape for a NATO symbol, read from its distance field. */
 const FIELD_SHAPE = 4
 /** A NATO symbol's heading tick, from and to px out: just past its widest frame. */
 const FIELD_TICK: [number, number] = [14, 19]
-/** Half the square a mark is drawn in: room for the frame, its heading tick and the edge round both. */
+/** Half the square a mark is drawn in: room for the frame, its heading tick and the glow round both. */
 const GLYPH_HALF = 26
 
 /**
- * Every mark on the map, drawn as a distance field in px round its centre, built from squares and straight lines on
- * the pixel grid (BRUTALIST_THREAD_PLAN steps 6 and 7): one 1px line in its colour over a hard 1px edge in the
- * ground's dark tone, so it reads on light ground and imagery; no glow, no tint, no curve. A track is its
- * disposition's frame (a wide rectangle, a diamond, a square, a stepped cross), an asset of ours a solid block, lit
- * like a key, hollow once its link is lost. A stale frame is drawn in 2px dashes. The heading tick is part of the
- * same field. Every frame's edges sit on half-pixels round a centre snapped to a whole one, so each is one pixel.
+ * Every mark on the map, drawn as a distance field in px round its centre: a thin lit line with a whiter core,
+ * a tight glow in its colour (gone within 3.5 px), a faint tint inside, and a soft shade under it all that lifts it off light ground.
+ * The heading tick is part of the same field, so it glows with the frame. The four frames are sized
+ * to read as one size: a circle, a diamond and a square on their points' radii 1.3 and 1.2 R, and a four-lobed rose.
  */
 const GLYPH_VERTEX = /* glsl */ `
   varying vec2 vP;
@@ -115,24 +110,22 @@ const GLYPH_FRAGMENT = /* glsl */ `
   uniform float uR;
   uniform float uStroke;
   uniform float uFill;
-  uniform float uDash;
+  uniform float uCore;
+  uniform float uGlow;
   uniform float uHeading;
   uniform vec2 uTick;
   uniform sampler2D uField;
   varying vec2 vP;
 
-  float box(vec2 p, vec2 b) {
-    vec2 d = abs(p) - b;
-    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-  }
-
   float frame(vec2 p) {
-    if (uShape == 0) return box(p, vec2(6.5, 4.5));
-    if (uShape == 1) return (abs(p.x) + abs(p.y) - 7.0) * 0.7071;
-    if (uShape == 2) return box(p, vec2(5.5));
-    if (uShape == 3) return min(box(p, vec2(5.5, 2.5)), box(p, vec2(2.5, 5.5)));
-    if (uShape == 5) return box(p, vec2(${BLOCK.toFixed(1)}));
-    return length(p) - uR;
+    if (uShape == 1) return (abs(p.x) + abs(p.y) - uR * 1.3) * 0.7071;
+    if (uShape == 2) {
+      vec2 d = abs(p) - vec2(uR * 1.2 * 0.7071);
+      return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+    }
+    float r = length(p);
+    if (uShape == 3) return r - uR * (1.0 + 0.18 * cos(4.0 * atan(p.y, p.x)));
+    return r - uR;
   }
 
   void over(inout vec4 acc, vec3 c, float a) {
@@ -151,22 +144,24 @@ const GLYPH_FRAGMENT = /* glsl */ `
     } else {
       d = frame(vP);
       line = abs(d);
-      // Stale: the frame in 2px dashes, alternating on a 2px checker, so every edge (straight or diagonal) breaks.
-      if (uDash > 0.0 && mod(floor(vP.x / 2.0) + floor(vP.y / 2.0), 2.0) > 0.5) line = 1e3;
     }
     if (uTick.y > uTick.x) {
       vec2 dir = vec2(sin(uHeading), cos(uHeading));
       float t = clamp(dot(vP, dir), uTick.x, uTick.y);
       line = min(line, length(vP - dir * t));
     }
-    float aa = 0.35;
+    float aa = 0.6;
     float half_ = uStroke * 0.5;
-    vec3 ground = vec3(0.07, 0.07, 0.08);
+    float out_ = max(line - half_, 0.0);
     vec4 acc = vec4(0.0);
-    // A hard 1px edge in the ground's tone round the line (and round a solid block): no soft shade, no glow.
-    over(acc, ground, 0.55 * (1.0 - smoothstep(half_ + 1.0 - aa, half_ + 1.0 + aa, uFill > 0.5 ? min(line, max(d, 0.0) + half_) : line)));
+    // Glow and shade both end within a few px of the line: a long soft tail looked like fog once marks crowded
+    // together zoomed out.
+    float reach = 1.0 - smoothstep(1.5, 3.5, out_);
+    over(acc, vec3(0.0), 0.2 * exp(-out_ / 1.2) * reach);
+    over(acc, uColor, uGlow * exp(-out_ / 1.0) * reach);
     over(acc, uColor, uFill * (1.0 - smoothstep(-aa, aa, d)));
-    over(acc, uColor, 1.0 - smoothstep(half_ - aa, half_ + aa, line));
+    over(acc, mix(uColor, vec3(1.0), 0.35), 1.0 - smoothstep(half_ - aa, half_ + aa, line));
+    over(acc, mix(uColor, vec3(1.0), 0.8), 1.0 - smoothstep(uCore - aa, uCore + aa, length(vP)));
     if (acc.a < 0.003) discard;
     gl_FragColor = vec4(acc.rgb / acc.a, acc.a * uOpacity);
   }
@@ -176,11 +171,11 @@ const GLYPH_FRAGMENT = /* glsl */ `
 interface GlyphLook {
   color?: number
   opacity?: number
-  shape?: Frame | 'block'
+  shape?: Frame
   r?: number
   fill?: number
-  /** Dashes round the frame; 0 for a solid line. */
-  dash?: number
+  core?: number
+  glow?: number
   /** Heading on screen, degrees clockwise from up. */
   heading?: number
   /** The heading tick, from and to px out from the centre; [0, 0] for none. */
@@ -263,7 +258,8 @@ const glyphMaterial = () =>
       uR: { value: TRACK_R },
       uStroke: { value: STROKE },
       uFill: { value: 0 },
-      uDash: { value: 0 },
+      uCore: { value: 0 },
+      uGlow: { value: 0.45 },
       uHeading: { value: 0 },
       uTick: { value: new THREE.Vector2() },
       uField: { value: null },
@@ -277,7 +273,8 @@ const setGlyph = (mesh: THREE.Mesh, look: GlyphLook) => {
   if (look.shape !== undefined) u.uShape.value = SHAPE[look.shape]
   if (look.r !== undefined) u.uR.value = look.r
   if (look.fill !== undefined) u.uFill.value = look.fill
-  if (look.dash !== undefined) u.uDash.value = look.dash
+  if (look.core !== undefined) u.uCore.value = look.core
+  if (look.glow !== undefined) u.uGlow.value = look.glow
   if (look.heading !== undefined) u.uHeading.value = THREE.MathUtils.degToRad(look.heading)
   if (look.tick) u.uTick.value.set(look.tick[0], look.tick[1])
   if (look.field) {
@@ -320,8 +317,6 @@ export interface ProjectedMarker {
   halfAngleDeg: number
   /** A degraded sensor, drawn fainter than a working one. */
   dim: boolean
-  /** Not heard from: its block goes hollow. */
-  linkLost?: boolean
   /** How much shorter than wide a circle on the ground looks from the camera's pitch. */
   squash: number
   /** Its NATO symbol id, when the map draws NATO symbols; null for the usual ring. */
@@ -361,8 +356,8 @@ interface Selection {
  * body itself is a real 3D Cesium entity (see MapView); this layer only draws
  * the ground-plane sensor field of view, a click target, and the selection's brackets and tag.
  *
- * The marks are flat instrument marks rather than painted shapes: one line in their colour over a hard dark edge,
- * nothing that glows or wobbles. Selection is shown by what is added round a mark, not by the mark growing or pulsing.
+ * The marks are lit lines rather than painted shapes: a thin bright outline in a tight glow, a faint tint inside,
+ * nothing that wobbles. Selection is shown by what is added round a mark, not by the mark growing or pulsing.
  */
 export class MarkerOverlay {
   private renderer: THREE.WebGLRenderer
@@ -414,8 +409,17 @@ export class MarkerOverlay {
 
   private tracks = new Map<string, TrackObjects>()
   private rings = new Map<string, LineSegments2>()
-  // A flag: a 3px solid square, its edges on whole pixels round a pixel-centred middle.
-  private pipGeo = new THREE.PlaneGeometry(3, 3)
+  // The high-value flag: a star over a soft dark disc.
+  private flagBackGeo = new THREE.CircleGeometry(5.5, 24)
+  private starGeo = new THREE.ShapeGeometry(
+    new THREE.Shape(
+      Array.from({ length: 10 }, (_, i) => {
+        const a = Math.PI / 2 + (i * Math.PI) / 5
+        const r = i % 2 ? 1.9 : 4.6
+        return new THREE.Vector2(Math.cos(a) * r, Math.sin(a) * r)
+      }),
+    ),
+  )
 
   /** Every line's material, so each learns the window's size: their widths are in its pixels. */
   private lineMaterials = new Set<LineMaterial>()
@@ -527,7 +531,7 @@ export class MarkerOverlay {
     const edge = new LineSegments2(undefined, this.lineMaterial())
     const cone = new THREE.Mesh(undefined, coneMaterial())
     const glyph = new THREE.Mesh(this.glyphGeo, glyphMaterial())
-    setGlyph(glyph, { shape: 'block', fill: 1, tick: [BLOCK + 1, BLOCK + 7] })
+    setGlyph(glyph, { r: ASSET_R, fill: 0.08, core: 1.6, tick: [ASSET_R + 2, ASSET_R + 7] })
     glyph.renderOrder = 1
     const select = this.createSelection()
     // Render order: field of view under the mark, the selection on top. The field of
@@ -548,17 +552,15 @@ export class MarkerOverlay {
         o = this.create()
         this.markers.set(m.id, o)
       }
-      // On a whole pixel, so the mark's half-pixel edges each fall on one pixel.
-      o.group.position.set(Math.round(m.x), Math.round(this.height - m.y), 0)
+      o.group.position.set(m.x, this.height - m.y, 0)
       // Its NATO symbol, once its field is made; else (or with marks) the ring with a bright centre.
       const field = m.sidc ? fieldFor(m.sidc) : null
       const sidc = field ? m.sidc : null
       if (o.sidc !== sidc) {
-        setGlyph(o.glyph, field ? { field, fill: 0, tick: FIELD_TICK } : { shape: 'block', tick: [BLOCK + 1, BLOCK + 7] })
+        setGlyph(o.glyph, field ? { field, core: 0, tick: FIELD_TICK } : { shape: 'circle', core: 1.6, tick: [ASSET_R + 2, ASSET_R + 7] })
         o.sidc = sidc
       }
-      // Ours, lit like a key while it reports; hollow, an unlit key, once its link is lost.
-      setGlyph(o.glyph, { color: m.color, heading: m.heading, fill: o.sidc || m.linkLost ? 0 : 1 })
+      setGlyph(o.glyph, { color: m.color, heading: m.heading, glow: m.selected ? 0.6 : 0.42 })
       ;(o.edge.material as LineMaterial).color.setHex(m.color)
       const cone = (o.cone.material as THREE.ShaderMaterial).uniforms
       cone.uColor.value.setHex(m.color)
@@ -593,20 +595,24 @@ export class MarkerOverlay {
 
   private createTrack(): TrackObjects {
     const group = new THREE.Group()
-    // The frame as one 1px line, the ground showing through: an outline where an asset of ours is a solid block.
-    // Transparent, with renderOrder below, so tracks draw over the sensor cones.
+    // The frame as a lit outline with only a hint of tint inside, so the ground shows through; unlike an asset's,
+    // no bright centre. Transparent, with renderOrder below, so tracks draw over the sensor cones.
     const glyph = new THREE.Mesh(this.glyphGeo, glyphMaterial())
-    setGlyph(glyph, { r: TRACK_R, fill: 0 })
+    setGlyph(glyph, { r: TRACK_R, fill: 0.06 })
     const select = this.createSelection()
-    // The flags, 3px solid squares off the frame's upper corners, where the heading tick only passes on a diagonal:
-    // the hostile colour at the right for a threat, white at the left for high value. Parts, not lights.
+    // The flags, off the frame's upper corners, where the heading tick only passes on a diagonal: a lit dot for a
+    // threat, a star over a soft dark disc for high value.
     const threat = new THREE.Group()
-    const threatDot = new THREE.Mesh(this.pipGeo, new THREE.MeshBasicMaterial({ color: DISPOSITION_COLOR.hostile, transparent: true }))
+    const threatDot = new THREE.Mesh(this.glyphGeo, glyphMaterial())
+    setGlyph(threatDot, { color: DISPOSITION_COLOR.hostile, r: 2.4, fill: 0.9, core: 1, glow: 0.6 })
     threat.add(threatDot)
-    threat.position.set(FLAG_OFF, FLAG_OFF, 0)
+    threat.position.set(TRACK_R * 1.6, TRACK_R * 1.6, 0)
     const highValue = new THREE.Group()
-    highValue.add(new THREE.Mesh(this.pipGeo, new THREE.MeshBasicMaterial({ color: COLORS.text, transparent: true })))
-    highValue.position.set(-FLAG_OFF, FLAG_OFF, 0)
+    highValue.add(
+      new THREE.Mesh(this.flagBackGeo, new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.45 })),
+      new THREE.Mesh(this.starGeo, new THREE.MeshBasicMaterial({ color: COLORS.text, transparent: true })),
+    )
+    highValue.position.set(-TRACK_R * 1.6, TRACK_R * 1.6, 0)
     group.add(glyph, threat, highValue)
     group.traverse((child) => (child.renderOrder = 1))
     group.add(select.group)
@@ -661,19 +667,18 @@ export class MarkerOverlay {
         o.disposition = t.disposition
         o.sidc = sidc
         // The flags sit off the frame's upper corners, further out round a NATO frame.
-        const off = sidc ? 12.5 : FLAG_OFF
+        const off = sidc ? 12 : TRACK_R * 1.6
         o.threat.position.set(off, off, 0)
         o.highValue.position.set(-off, off, 0)
       }
-      o.group.position.set(Math.round(t.x), Math.round(this.height - t.y), 0)
+      o.group.position.set(t.x, this.height - t.y, 0)
       // The tick stands just off the frame's furthest point (the diamond's), so it reads the same on every shape.
       const moving = t.moving && !t.stale
       setGlyph(o.glyph, {
-        // Stale: the frame in dashes, last known, rather than a fading blur.
-        opacity: t.stale ? 0.7 : 1,
-        dash: t.stale && !o.sidc ? 8 : 0,
+        opacity: t.stale ? 0.45 : 1,
+        glow: t.stale ? 0.2 : t.selected ? 0.6 : 0.42,
         heading: t.heading,
-        tick: moving ? (o.sidc ? FIELD_TICK : [8, 14]) : [0, 0],
+        tick: moving ? (o.sidc ? FIELD_TICK : [TRACK_R * 1.3 + 2, TRACK_R * 1.3 + 7]) : [0, 0],
       })
       this.placeSelection(o.select, t.selected, t.label, DISPOSITION_COLOR[t.disposition], t.x, this.height - t.y)
       o.threat.visible = t.threat
@@ -742,7 +747,7 @@ export class MarkerOverlay {
       g.cone.dispose()
       g.edge.dispose()
     }
-    this.pipGeo.dispose()
+    for (const g of [this.flagBackGeo, this.starGeo]) g.dispose()
     for (const line of [...this.rings.values(), ...[...this.tracks.values()].map((o) => o.ring)]) line.geometry.dispose()
     for (const m of this.lineMaterials) m.dispose()
     this.renderer.dispose()
