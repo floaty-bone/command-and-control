@@ -2,6 +2,7 @@ import { PLATFORM_LABEL } from '../data/contacts'
 import { DISPOSITION_LABEL, type Disposition } from '../data/disposition'
 import { emergencyOf, emergencyText, iffOf, mismatch, squawk } from '../data/identity'
 import Star from './Star'
+import { IconStar } from './icons'
 import { frequencyText, isSignalStale, type Signal } from '../data/signals'
 import { DISMISSED_SHOWN_S, type Point } from '../data/points'
 import { agoShort, isStale, type Track } from '../data/tracks'
@@ -77,7 +78,7 @@ export default function TrackPanel({ tracks, signals, points, investigating, sug
           <>
             <span className="code">{r.t.name}</span>
             {r.t.threat && <span className="flag-mark flag-mark--threat" title="Threat" />}
-            {r.t.highValue && <span className="flag-mark flag-mark--hvt">★</span>}
+            {r.t.highValue && <IconStar filled className="flag-mark flag-mark--hvt" />}
           </>
         ),
       sort: (a, b) => byText(nameOf(a), nameOf(b)),

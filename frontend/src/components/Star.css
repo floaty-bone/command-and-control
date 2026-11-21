@@ -11,12 +11,6 @@
   opacity: 0;
   cursor: pointer;
 }
-.star svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1;
-  stroke-linejoin: round;
-}
 .table__row:hover .star,
 .star:focus-visible {
   opacity: 1;
@@ -27,9 +21,6 @@
 .star--on {
   opacity: 1;
   color: var(--accent);
-}
-.star--on svg {
-  fill: currentColor;
 }
 .star--on:hover {
   color: var(--accent-hover);

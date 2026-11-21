@@ -132,6 +132,15 @@ export function IconCheck(rest: P) {
   )
 }
 
+/** A star: five points with mitred tips, 9px; outlined, or solid when `filled` (a row's star, the high-value flag). */
+export function IconStar({ filled, ...rest }: P & { filled?: boolean }) {
+  return (
+    <Svg size={9} {...rest}>
+      <path {...line} fill={filled ? 'currentColor' : 'none'} d="M4.5 .5 5.6 3.4H8.5L6.2 5.3 7 8.5 4.5 6.6 2 8.5 2.8 5.3.5 3.4H3.4Z" />
+    </Svg>
+  )
+}
+
 /** Map layers: three plates stacked. */
 export function IconLayers(rest: P) {
   return (

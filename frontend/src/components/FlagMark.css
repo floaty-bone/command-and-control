@@ -10,7 +10,5 @@
   background: var(--red);
 }
 .flag-mark--hvt {
-  font-size: 9px;
-  line-height: 1;
   color: var(--text);
 }

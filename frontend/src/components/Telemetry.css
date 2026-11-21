@@ -18,17 +18,29 @@
   opacity: 0.45;
 }
 
-/* A battery: a 1px cell with a terminal nub, filled from the left. Both marks take the same 25px, so
-   a column mixing them keeps one edge. */
+/* A battery: a 1px case with a terminal nub, five 3px cells inside with 1px between, lit in the level's colour or
+   dark (BRUTALIST_THREAD_PLAN step 4). Case 23px plus 2px margin: both marks take the same 25px, so a column mixing
+   them keeps one edge. */
 .batt {
   position: relative;
   flex: none;
-  display: inline-block;
-  width: 22px;
+  display: inline-flex;
+  gap: 1px;
+  width: 23px;
   height: 9px;
-  margin-right: 3px;
+  margin-right: 2px;
+  padding: 1px;
   border: 1px solid var(--power-frame);
   border-radius: 0;
+  box-sizing: border-box;
+}
+.batt__cell {
+  flex: none;
+  width: 3px;
+  background: var(--bg-control);
+}
+.batt__cell--on {
+  background: var(--power);
 }
 /* Doubled class: a table cell clips its spans for ellipsis, which would cut off the nub. */
 .batt.batt {
@@ -42,13 +54,6 @@
   width: 2px;
   height: 3px;
   background: var(--power-frame);
-}
-.batt__fill {
-  position: absolute;
-  top: 1px;
-  bottom: 1px;
-  left: 1px;
-  background: var(--power);
 }
 
 /* Fuel: a pump icon in the frame's colour, then a short bar like the battery's without its nub. Pump

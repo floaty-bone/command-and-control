@@ -6,6 +6,7 @@ import type { MenuTarget } from '../lib/menus'
 import { byText } from '../lib/byText'
 import type { AgentPresence } from '../gen/c2/v1alpha/api_pb'
 import Star from './Star'
+import { IconCheck } from './icons'
 import { emergencyOf } from '../data/identity'
 import DataTable, { type Column } from './DataTable'
 import { PowerBar } from './Telemetry'
@@ -130,7 +131,7 @@ const columnsFor = (agents: Map<string, AgentPresence>, onStar: (id: string, on:
       if (!d) return '—'
       return (
         <span className={d.warn ? 'table__warn' : 'table__quiet'} title={d.title}>
-          {d.text}
+          {d.text === '✓' ? <IconCheck /> : d.text}
         </span>
       )
     },

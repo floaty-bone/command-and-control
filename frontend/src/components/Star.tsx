@@ -1,3 +1,4 @@
+import { IconStar } from './icons'
 import './Star.css'
 
 /**
@@ -17,9 +18,7 @@ export default function Star({ on, onToggle }: { on: boolean; onToggle: (on: boo
         onToggle(!on)
       }}
     >
-      <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
-        <path d="M5 .9 6.2 3.6l2.9.3-2.2 1.9.7 2.9L5 7.2 2.4 8.7l.7-2.9L.9 3.9l2.9-.3z" />
-      </svg>
+      <IconStar filled={on} />
     </button>
   )
 }

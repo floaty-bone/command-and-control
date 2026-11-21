@@ -3,8 +3,6 @@ import { bandOf, type Reading } from '../data/vehicleTelemetry'
 import { BATTERY_FAIL, BATTERY_WARN } from '../data/health'
 import './Telemetry.css'
 
-/** Inside width of the battery's frame, in pixels: the fill is a whole number of these, so it stays crisp. */
-const BATTERY_PX = 18
 /** Inside width of the bar after the pump: the pump and the bar together take the battery's 25px. */
 const FUEL_PX = 8
 
@@ -22,11 +20,23 @@ export function PowerBar({ source, pct, stale }: { source: PowerSource; pct: num
   return source === 'fuel' ? <FuelGauge pct={pct} stale={stale} /> : <BatteryBar pct={pct} stale={stale} />
 }
 
-/** A battery: a hairline cell with a terminal nub, filled from the left to its charge. */
+/** The battery's cells: five, each a fifth of the charge (BRUTALIST_THREAD_PLAN step 4). */
+const CELLS = 5
+
+/** Cells lit for a charge: to the nearest fifth, and one while anything is left. */
+const cellsLit = (pct: number) => (pct <= 0 ? 0 : Math.max(1, Math.round((Math.min(100, pct) / 100) * CELLS)))
+
+/**
+ * A battery: a hairline case with a terminal nub, and five square cells inside, lit or dark like a hardware meter
+ * (BRUTALIST_THREAD_PLAN step 4). Read as a count, not a length.
+ */
 function BatteryBar({ pct, stale }: { pct: number; stale?: boolean }) {
+  const lit = cellsLit(pct)
   return (
     <span className={`batt batt--${levelOf(pct)}${stale ? ' batt--stale' : ''}`} aria-hidden="true">
-      <span className="batt__fill" style={{ width: pixels(pct, BATTERY_PX) }} />
+      {Array.from({ length: CELLS }, (_, i) => (
+        <span key={i} className={i < lit ? 'batt__cell batt__cell--on' : 'batt__cell'} />
+      ))}
     </span>
   )
 }

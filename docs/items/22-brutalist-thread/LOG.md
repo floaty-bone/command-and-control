@@ -6,8 +6,8 @@ Plan: [BRUTALIST_THREAD_PLAN.md](./BRUTALIST_THREAD_PLAN.md).
 | - | ---- | ------ | ------ |
 | 1 | Data in the data voice | ✅ | aa73abd |
 | 2 | The inspector, constructed | ✅ | 38abcd5 |
-| 3 | Altitude and time scales as instruments | ✅ | (this commit) |
-| 4 | Readouts on rows | | |
+| 3 | Altitude and time scales as instruments | ✅ | aba84e0 |
+| 4 | Readouts on rows | ✅ | (this commit) |
 | 5 | Controls that step | | |
 | 6 | The marks on the map | | |
 
@@ -35,3 +35,12 @@ in headless Chrome at 2× with wind at 4,500 m and an asset selected.
 Notes:
 - Vite served a half-written WeatherStrip.tsx after several quick writes (CSS new, time-scale JS old); touching the
   file reloaded it.
+
+**Step 4 done 2026-11-21.** The battery (`Telemetry.tsx`) is a 23px case with five 3px square cells, lit in the
+level's colour to the nearest fifth (one while anything is left) or dark; 25px with its margin as before, so a column
+mixing batteries and fuel keeps one edge. `IconStar` joins `icons.tsx` (mitred points, 9px, outline or solid): the
+rows' star and the high-value flag in the Tracks table (was a ★ character). The Data column's tick is `IconCheck`
+(was a ✓ character). Checked in headless Chrome at 2×: Assets table (0%, 58%, 76%, 77%, 95%, a row's star on
+hover), Tracks table.
+Notes:
+- The fuel gauge keeps its plain bar: five cells don't fit its 12px on whole pixels.
