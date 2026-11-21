@@ -86,3 +86,12 @@ did way before when they were neon, not matte." The map's marks, signals and poi
 panel's `FrameIcon` and the track inspector's header are back as they were before a07b193 (the lit neon outlines of
 the map-look memory). Steps 1 to 5 stay. Checked in headless Chrome at 2× on the real GPU over the operating area.
 MapView.tsx's uncommitted planner work untouched (the two commits reversed as patches, working tree and index).
+
+**Step 3 follow-up 2026-11-21** (the user: "make the slider for setting altitude and time thinner, it's too thick";
+"make sure the animation remains smooth, don't load things until the user lets go of the click"). The altitude
+column 30 → 22px, ticks 2 and 4px, the shown height a 1px line with a 3px square handle at its left end, the asset's
+mark 2px. The time strip 20 → 16px, ticks 2/4/6px, the run's hours and radar's observed band 1px lines, the hour
+shown a 1px line with a 3px square at its top. Dragging either scale moves only the scale (and the time label; the
+altitude's height read beside its handle); `onChange`, which loads and redraws the weather, runs once on release.
+Clicks and keys still apply at once. Checked in headless Chrome at 2×: dragged 4.5 → 9 km, the saved setting
+stayed 4,500 mid-drag (readout "9,000 m") and became 9,000 on release; the time label followed a drag to +45 h.

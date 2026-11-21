@@ -210,17 +210,27 @@ const SCALE_STEP_M = 100
  * figures every 2 km on the ticks, the shown height drawn full width and bright, the rest short and dim, the
  * selected asset's height a short bright mark.
  * ↑ ↓ step 100 m, Page Up / Down 1,000 m, Home the surface. The strip's field shows the exact value.
+ * While dragged only the scale moves, its height read beside the handle; the weather loads for the height let go
+ * at, so the drag stays smooth (nothing is fetched or redrawn for the heights passed over).
  */
 export function AltitudeScale({ settings, onChange, asset }: ControlsProps) {
   const scale = useRef<HTMLDivElement>(null)
+  // The height under the pointer while dragging; null when not.
+  const [drag, setDrag] = useState<number | null>(null)
+  const level = drag ?? settings.levelM
   const y = (m: number) => `${((1 - Math.min(SCALE_TOP_M, Math.max(0, m)) / SCALE_TOP_M) * 100).toFixed(3)}%`
+  const snap = (m: number) => Math.min(SCALE_TOP_M, Math.max(0, Math.round(m / SCALE_STEP_M) * SCALE_STEP_M))
   const set = (m: number) => {
-    const v = Math.min(SCALE_TOP_M, Math.max(0, Math.round(m / SCALE_STEP_M) * SCALE_STEP_M))
+    const v = snap(m)
     if (v !== settings.levelM) onChange({ levelM: v })
   }
   const pick = (clientY: number) => {
     const r = scale.current?.getBoundingClientRect()
-    if (r) set((1 - (clientY - r.top) / r.height) * SCALE_TOP_M)
+    if (r) setDrag(snap((1 - (clientY - r.top) / r.height) * SCALE_TOP_M))
+  }
+  const release = () => {
+    if (drag !== null) set(drag)
+    setDrag(null)
   }
   const key = (e: React.KeyboardEvent) => {
     const by = { ArrowUp: 100, ArrowDown: -100, PageUp: 1000, PageDown: -1000 }[e.key]
@@ -243,13 +253,15 @@ export function AltitudeScale({ settings, onChange, asset }: ControlsProps) {
         aria-orientation="vertical"
         aria-valuemin={0}
         aria-valuemax={SCALE_TOP_M}
-        aria-valuenow={settings.levelM}
-        aria-valuetext={levelText(settings.levelM)}
+        aria-valuenow={level}
+        aria-valuetext={levelText(level)}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           pick(e.clientY)
         }}
         onPointerMove={(e) => e.buttons === 1 && pick(e.clientY)}
+        onPointerUp={release}
+        onPointerCancel={() => setDrag(null)}
         onKeyDown={key}
       >
         {ticks.map((m) => (
@@ -258,7 +270,9 @@ export function AltitudeScale({ settings, onChange, asset }: ControlsProps) {
           </span>
         ))}
         {asset && asset.altM > 0 && <span className="wx-alt-scale__asset" style={{ top: y(asset.altM) }} title={`${asset.name} · ${metres(Math.round(asset.altM))}`} />}
-        <span className="wx-alt-scale__shown" style={{ top: y(settings.levelM) }} />
+        <span className="wx-alt-scale__shown" style={{ top: y(level) }}>
+          {drag !== null && <span className="wx-alt-scale__read">{levelText(drag)}</span>}
+        </span>
       </div>
     </div>
   )
@@ -287,7 +301,11 @@ interface TimeProps {
  */
 export function WeatherTime({ nowMs, span, settings, onChange, source, model, observedMs }: TimeProps) {
   const scale = useRef<HTMLDivElement>(null)
-  const shownMs = nowMs + settings.offsetH * HOUR
+  // The hour under the pointer while dragging; null when not. Only the scale and its label follow the drag; the
+  // weather loads for the hour let go at, so the drag stays smooth.
+  const [drag, setDrag] = useState<number | null>(null)
+  const offsetH = drag ?? settings.offsetH
+  const shownMs = nowMs + offsetH * HOUR
   const def = fieldById(settings.field)
   // From an hour before now (a run's past hours) to the last held.
   const start = Math.floor(nowMs / HOUR) * HOUR - HOUR
@@ -299,7 +317,11 @@ export function WeatherTime({ nowMs, span, settings, onChange, source, model, ob
     const t = start + ((clientX - r.left) / r.width) * (end - start)
     const h = Math.round((t - nowMs) / HOUR)
     const max = Math.floor((end - nowMs) / HOUR)
-    onChange({ offsetH: Math.max(-1, Math.min(max, h)) })
+    setDrag(Math.max(-1, Math.min(max, h)))
+  }
+  const release = () => {
+    if (drag !== null && drag !== settings.offsetH) onChange({ offsetH: drag })
+    setDrag(null)
   }
   // Read as an instrument (BRUTALIST_THREAD_PLAN step 3): every hour a short tick, every 6 h (12 h over a long run)
   // a longer one with its hour as a mono figure, midnight the day's name.
@@ -311,7 +333,7 @@ export function WeatherTime({ nowMs, span, settings, onChange, source, model, ob
     ticks.push({ t, day: h === 0 ? `${DAYS[d.getDay()]} ${pad(d.getDate())}` : null, fig: h !== 0 && h % every === 0 ? pad(h) : null })
   }
   const shown = new Date(shownMs)
-  const ahead = settings.offsetH === 0 ? 'now' : `${settings.offsetH > 0 ? '+' : '−'}${Math.abs(settings.offsetH)} h`
+  const ahead = offsetH === 0 ? 'now' : `${offsetH > 0 ? '+' : '−'}${Math.abs(offsetH)} h`
   const held = !span || (shownMs >= span[0] - HOUR / 2 && shownMs <= span[1])
   // What is drawn, said plainly: the legend's name.
   const what = def ? describe(def, settings.levelM, { model, timeMs: shownMs, observedMs }) : null
@@ -332,13 +354,15 @@ export function WeatherTime({ nowMs, span, settings, onChange, source, model, ob
         aria-label="Weather hour"
         aria-valuemin={-1}
         aria-valuemax={Math.floor((end - nowMs) / HOUR)}
-        aria-valuenow={settings.offsetH}
+        aria-valuenow={offsetH}
         aria-valuetext={ahead}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           pick(e.clientX)
         }}
         onPointerMove={(e) => e.buttons === 1 && pick(e.clientX)}
+        onPointerUp={release}
+        onPointerCancel={() => setDrag(null)}
       >
         {span && <span className="wx-time__held" style={{ left: x(Math.max(span[0], start)), width: `calc(${x(span[1])} - ${x(Math.max(span[0], start))})` }} />}
         {observed && observed[1] > observed[0] && (

@@ -1,4 +1,4 @@
-/* The weather's time scale: one 20px strip along the map's bottom edge between the panels, shown only while
+/* The weather's time scale: one 16px strip along the map's bottom edge between the panels, shown only while
    weather is drawn. A shade of grey and a hairline set it apart, nothing else. */
 .wx-time {
   position: absolute;
@@ -8,7 +8,7 @@
   z-index: 3;
   display: flex;
   align-items: stretch;
-  height: 20px;
+  height: 16px;
   border-top: 1px solid var(--separator);
   background: var(--bg-elevated);
   font-size: 11px;
@@ -48,42 +48,42 @@
   box-shadow: inset 0 -1px 0 var(--accent);
 }
 
-/* The hours the run holds: a faint band, so the operator sees where the forecast ends. */
+/* The hours the run holds: a 1px line, so the operator sees where the forecast ends. */
 .wx-time__held {
   position: absolute;
-  top: 8px;
-  height: 3px;
-  background: var(--bg-control);
+  top: 3px;
+  height: 1px;
+  background: var(--separator);
 }
 
 .wx-time__tick {
   position: absolute;
   bottom: 0;
   width: 1px;
-  height: 3px;
+  height: 2px;
   background: var(--separator);
 }
 .wx-time__tick--day {
-  height: 7px;
+  height: 6px;
   background: var(--text-tertiary);
 }
 .wx-time__tick--fig {
-  height: 5px;
+  height: 4px;
   background: var(--text-tertiary);
 }
 /* A day's name at midnight, an hour's figure every 6 h: the mono, a size down, quiet. */
 .wx-time__day {
   position: absolute;
-  left: 4px;
-  bottom: 3px;
+  left: 3px;
+  bottom: 2px;
   color: var(--text-tertiary);
   font: 10px var(--font-mono);
   text-transform: uppercase;
   white-space: nowrap;
 }
 
-/* Read as an instrument (BRUTALIST_THREAD_PLAN step 3): the hour shown drawn full height and bright, now a thin
-   line in the accent, since now is the one live thing on the scale. */
+/* Read as an instrument (BRUTALIST_THREAD_PLAN step 3): the hour shown a 1px bright line the strip's full height,
+   a 3px square at its top for the handle; now a 1px line in the accent, the one live thing on the scale. */
 .wx-time__now,
 .wx-time__shown {
   position: absolute;
@@ -96,8 +96,15 @@
   background: var(--accent);
 }
 .wx-time__shown {
-  width: 2px;
-  margin-left: -1px;
+  background: var(--text);
+}
+.wx-time__shown::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -1px;
+  width: 3px;
+  height: 3px;
   background: var(--text);
 }
 
@@ -105,8 +112,8 @@
    ends and the model's forecast radar begins. */
 .wx-time__observed {
   position: absolute;
-  top: 8px;
-  height: 3px;
+  top: 3px;
+  height: 1px;
   background: var(--text-tertiary);
 }
 
@@ -312,9 +319,10 @@
 }
 
 /* The altitude as a vertical scale under the map strip, at its right end: up on screen is up in the air. Read as an
-   instrument (BRUTALIST_THREAD_PLAN step 3): a 30px column framed as the strip is, its unit at the top; ticks every
-   1,000 m, every 2,000 m longer with its kilometres as a mono figure; the height shown drawn full width and bright;
-   the selected asset's height a small lit square on the tick edge. */
+   instrument (BRUTALIST_THREAD_PLAN step 3): a 22px column framed as the strip is, its unit at the top; ticks every
+   1,000 m, every 2,000 m longer with its kilometres as a mono figure; the height shown a 1px bright line across the
+   column, a 3px square at its left end for the handle; the selected asset's height a small lit square on the tick
+   edge. */
 .wx-alt-scale {
   position: absolute;
   top: calc(var(--s3) + 22px + 4px);
@@ -322,7 +330,7 @@
   z-index: 3;
   display: flex;
   flex-direction: column;
-  width: 30px;
+  width: 22px;
   height: 214px;
   padding: 2px 0 6px;
   border: 1px solid var(--separator);
@@ -334,7 +342,7 @@
 .wx-alt-scale__unit {
   flex: none;
   height: 12px;
-  padding-left: 4px;
+  padding-left: 2px;
   font: 10px/12px var(--font-mono);
   color: var(--text-tertiary);
   text-transform: uppercase;
@@ -353,17 +361,17 @@
 .wx-alt-scale__tick {
   position: absolute;
   right: 0;
-  width: 3px;
+  width: 2px;
   height: 1px;
   background: var(--separator);
 }
 .wx-alt-scale__tick--major {
-  width: 6px;
+  width: 4px;
   background: var(--text-tertiary);
 }
 .wx-alt-scale__fig {
   position: absolute;
-  right: calc(100% + 3px);
+  right: calc(100% + 2px);
   top: -5px;
   font: 10px/10px var(--font-mono);
   color: var(--text-tertiary);
@@ -372,16 +380,37 @@
   position: absolute;
   left: 0;
   right: 0;
-  height: 2px;
-  margin-top: -1px;
+  height: 1px;
   background: var(--text);
+}
+.wx-alt-scale__shown::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 3px;
+  height: 3px;
+  background: var(--text);
+}
+/* The height under the handle while dragging, beside the column: the strip's field changes only on release. */
+.wx-alt-scale__read {
+  position: absolute;
+  right: calc(100% + 4px);
+  top: -6px;
+  padding: 0 3px;
+  border: 1px solid var(--separator);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: 10px/11px var(--font-mono);
+  white-space: nowrap;
+  pointer-events: none;
 }
 .wx-alt-scale__asset {
   position: absolute;
   right: 0;
-  width: 3px;
-  height: 3px;
-  margin-top: -1.5px;
+  width: 2px;
+  height: 2px;
+  margin-top: -1px;
   background: var(--text);
 }
 
