@@ -35,14 +35,21 @@
   stroke-linecap: butt;
   stroke-linejoin: miter;
 }
+/* The solid parts: filled, no outline. */
+.rail__btn svg .s {
+  fill: currentColor;
+  stroke: none;
+}
 .rail__btn:hover {
   background: var(--bg-control);
   color: var(--text);
 }
-/* The open tab: a neutral fill and the bright icon, as a selected row. */
+/* The open tab is a lit key: the cell inverts, hard, with no fade. One cell is lit at a time,
+   so it is the brightest mark in the rail and says where the panel's content comes from. */
 .rail__btn[aria-pressed='true'] {
-  background: var(--bg-control-hover);
-  color: var(--text);
+  background: var(--text-value);
+  color: var(--bg-elevated);
+  transition: none;
 }
 .rail__btn:focus-visible {
   outline: 1px solid var(--accent);

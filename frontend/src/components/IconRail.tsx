@@ -20,50 +20,56 @@ interface Props {
 }
 
 /* Drawn rather than typed: a text glyph inherits a font's own weight and metrics and lands off-centre
-   at small sizes. One 15px box and a 1px stroke, every straight line on a half-pixel so it lands on
-   exactly one row of pixels: crisp, not antialiased across two. */
+   at small sizes. Teenage Engineering's pictogram language: flat geometry, a 1px line for the outline
+   and a small solid square (`.s`) for the one part that matters. One 15px box, every straight line on
+   a half-pixel and every solid on whole pixels, so both land on exact rows of pixels. */
 const ICON: Record<RailTab, ReactElement> = {
+  // A diamond with a solid core: one asset.
   assets: (
     <svg viewBox="0 0 15 15" aria-hidden="true">
       <path d="M7.5 1.5 13.5 7.5 7.5 13.5 1.5 7.5z" />
+      <rect className="s" x="6" y="6" width="3" height="3" />
     </svg>
   ),
-  // A reticle: what the fleet's sensors are looking at.
+  // A viewfinder: four corner brackets round a solid point, what the sensors hold.
   tracks: (
     <svg viewBox="0 0 15 15" aria-hidden="true">
-      <circle cx="7.5" cy="7.5" r="4" />
-      <path d="M7.5 0v4M7.5 11v4M0 7.5h4M11 7.5h4" />
+      <path d="M1.5 5V1.5H5M10 1.5h3.5V5M13.5 10v3.5H10M5 13.5H1.5V10" />
+      <rect className="s" x="6" y="6" width="3" height="3" />
     </svg>
   ),
-  // A drawn area, dashed as the zones' own symbols are.
+  // A dashed area with solid corner handles: a drawn zone.
   zones: (
     <svg viewBox="0 0 15 15" aria-hidden="true">
-      <path d="M1.5 2.5h12v10h-12z" strokeDasharray="2 2" />
+      <path d="M5 2.5h5M5 12.5h5M2.5 5v5M12.5 5v5" strokeDasharray="1 1" />
+      <path className="s" d="M1 1h3v3H1zM11 1h3v3h-3zM1 11h3v3H1zM11 11h3v3h-3z" />
     </svg>
   ),
-  // A warning triangle.
+  // A solid warning triangle, the mark cut out of it.
   alerts: (
     <svg viewBox="0 0 15 15" aria-hidden="true">
-      <path d="M7.5 1.5 14 13.5H1z" />
-      <path d="M7.5 5v4M7.5 10v1.5" />
+      <path className="s" fillRule="evenodd" d="M7.5 1 14.5 14H.5zM7 6v4h1V6zM7 11v1.5h1V11z" />
     </svg>
   ),
+  // A list: solid square bullets, a line each.
   tasks: (
     <svg viewBox="0 0 15 15" aria-hidden="true">
-      <path d="M1 3.5h13M1 7.5h13M1 11.5h8" />
+      <path className="s" d="M1 2h3v3H1zM1 6h3v3H1zM1 10h3v3H1z" />
+      <path d="M6 3.5h8M6 7.5h8M6 11.5h5" />
     </svg>
   ),
-  // A prompt: where the operator asks in plain words.
+  // A prompt and a solid block cursor: where the operator asks in plain words.
   agent: (
     <svg viewBox="0 0 15 15" aria-hidden="true">
-      <path d="M2 3.5 6 7.5 2 11.5M7.5 11.5h5.5" />
+      <path d="M1.5 3.5 5.5 7.5 1.5 11.5" />
+      <rect className="s" x="8" y="10" width="6" height="3" />
     </svg>
   ),
-  // Sliders: the settings the work is done with (route presets, ROUTE_PLANNING_PLAN step 5.1).
+  // Three sliders, each with a solid cap: the settings the work is done with (route presets).
   settings: (
     <svg viewBox="0 0 15 15" aria-hidden="true">
       <path d="M1 3.5h13M1 7.5h13M1 11.5h13" />
-      <path d="M4.5 2v3M10.5 6v3M6.5 10v3" />
+      <path className="s" d="M3 2h3v3H3zM9 6h3v3H9zM5 10h3v3H5z" />
     </svg>
   ),
 }
