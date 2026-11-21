@@ -38,6 +38,7 @@ design; node core phases 1–6 have built it on the PC, phase 7 waits for the bo
 | 19 | Critical data: sources in tiers (static, cycled, updated, event, perishable), signed editions verified where held, next editions loaded ahead, perishable data aged, readiness per tier, data carried on a file | [CRITICAL_DATA_PLAN.md](./items/19-critical-data/CRITICAL_DATA_PLAN.md) | [LOG](./items/19-critical-data/LOG.md) | ✅ Done (5/5) |
 | 20 | The route planner in its own process: a search that runs out of memory or crashes never takes the node down | [PLANNER_PROCESS_PLAN.md](./items/20-planner-process/PLANNER_PROCESS_PLAN.md) | [LOG](./items/20-planner-process/LOG.md) | ✅ Done (1/1) |
 | 21 | One design language: Geist type, typewriter labels and mono figures, square geometry, one icon grammar, solid frames, the star emblem; layout and the Ableton philosophy kept | [UI_LANGUAGE_PLAN.md](./items/21-ui-language/UI_LANGUAGE_PLAN.md) | [LOG](./items/21-ui-language/LOG.md) | ✅ Done (5/5) |
+| 22 | The brutalist thread: the language's principles, not the store's parts (data in the mono, a constructed inspector, altitude and time scales as instruments, gauges, controls that step, the asset and track marks on the map redrawn) | [BRUTALIST_THREAD_PLAN.md](./items/22-brutalist-thread/BRUTALIST_THREAD_PLAN.md) | — | 📝 Planned (0/6) |
 
 Benchmark scorecard: **✅ 40 · 🟡 19 · ❌ 5** of 64 (after item 12: identity).
 
