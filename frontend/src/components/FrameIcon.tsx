@@ -20,7 +20,8 @@ const SHAPE = {
   quatrefoil: <path d={QUATREFOIL} />,
 }
 
-/** `muted` draws the outline alone in grey: a choice not taken, beside the one that is. */
+/** Solid in its colour, as the tables' status squares are; `muted` draws the outline alone in grey: a choice not
+ *  taken, beside the one that is. (The map draws these frames as lit outlines; MarkerOverlay.) */
 export default function FrameIcon({ disposition, muted }: { disposition: Disposition; muted?: boolean }) {
   const color = DISPOSITION_VAR[disposition]
   return (
@@ -28,7 +29,7 @@ export default function FrameIcon({ disposition, muted }: { disposition: Disposi
       className="frame-icon"
       viewBox="-8 -8 16 16"
       aria-hidden="true"
-      style={muted ? { stroke: 'var(--text-tertiary)', fill: 'none' } : { stroke: color, fill: `color-mix(in srgb, ${color} 18%, transparent)` }}
+      style={muted ? { stroke: 'var(--text-tertiary)', fill: 'none' } : { stroke: color, fill: color }}
     >
       {SHAPE[FRAME[disposition]]}
     </svg>

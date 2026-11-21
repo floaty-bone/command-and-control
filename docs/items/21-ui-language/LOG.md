@@ -7,8 +7,8 @@ Plan: [UI_LANGUAGE_PLAN.md](./UI_LANGUAGE_PLAN.md).
 | 1 | Type: Geist and Geist Mono | ✅ | 2f72f58 |
 | 2 | Square geometry | ✅ | 348ea72 |
 | 3 | Icons | ✅ | 09cfdb5 |
-| 4 | Type roles | ✅ | (this commit) |
-| 5 | Solid frames | | |
+| 4 | Type roles | ✅ | acf8d2f |
+| 5 | Solid frames | ✅ | (this commit) |
 
 **Step 1 done 2026-11-21.** Interface text in Geist Variable, codes and readouts in Geist Mono Variable, both from
 `@fontsource-variable` (bundled, no network); Inter and JetBrains Mono removed. The map's place labels
@@ -45,3 +45,7 @@ Assets tables, inspector sections.
 Notes:
 - **Dot-matrix icons tried and dropped** (prototype at 1× and 3×): 1px dots too faint, 2px pixels read as game
   graphics, 2px dots on a 5×5 grid too coarse for alerts and settings. The icons stay lines plus one solid part.
+
+**Step 5 done 2026-11-21.** `FrameIcon` fills the frame in its disposition's colour (the picker's chosen frame, the
+disposition menus); a choice not taken stays a grey outline. The map's marks are drawn by MarkerOverlay and are
+unchanged (the lit outlines of map-look). Checked in headless Chrome at 2×: the track inspector's picker.
