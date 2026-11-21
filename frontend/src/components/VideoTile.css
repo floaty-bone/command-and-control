@@ -54,7 +54,7 @@
   content: '';
   width: 6px;
   height: 6px;
-  border-radius: 1px;
+  border-radius: 0;
   background: var(--red);
 }
 .video-tile:not(.video-tile--playing) .video-tile__state {

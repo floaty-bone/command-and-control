@@ -224,7 +224,7 @@
   height: 5px;
   margin: 0 5px 1px calc(-1 * var(--s2));
   border: 1px solid var(--text-tertiary);
-  border-radius: 50%;
+  border-radius: 0;
 }
 /* A question for the operator: the agent's words they must answer, as bright as an answer. */
 .agent__question {
@@ -343,7 +343,7 @@
   flex: none;
   width: 5px;
   height: 5px;
-  border-radius: 50%;
+  border-radius: 0;
 }
 .agent__job-dot--you {
   background: var(--accent);

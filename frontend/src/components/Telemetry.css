@@ -28,7 +28,7 @@
   height: 9px;
   margin-right: 3px;
   border: 1px solid var(--power-frame);
-  border-radius: 1px;
+  border-radius: 0;
 }
 /* Doubled class: a table cell clips its spans for ellipsis, which would cut off the nub. */
 .batt.batt {
@@ -75,7 +75,7 @@
   width: 12px;
   height: 9px;
   border: 1px solid var(--power-frame);
-  border-radius: 1px;
+  border-radius: 0;
 }
 .fuel__fill {
   position: absolute;
@@ -151,7 +151,7 @@
   display: inline-block;
   height: 7px;
   border: 1px solid var(--text-tertiary);
-  border-radius: 1px;
+  border-radius: 0;
 }
 .meter__fill {
   position: absolute;
@@ -310,7 +310,7 @@
   display: inline-block;
   height: 7px;
   border: 1px solid var(--text-tertiary);
-  border-radius: 1px;
+  border-radius: 0;
 }
 .gauge__zone,
 .gauge__fill {

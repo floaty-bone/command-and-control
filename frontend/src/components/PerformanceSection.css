@@ -43,7 +43,7 @@
   width: 5px;
   height: 5px;
   margin: -2.5px 0 0 -2.5px;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--text);
   pointer-events: none;
 }

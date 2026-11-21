@@ -130,7 +130,7 @@
   flex: none;
   width: 6px;
   height: 6px;
-  border-radius: 1px;
+  border-radius: 0;
 }
 .attention__row--caution .attention__mark {
   background: var(--orange);
@@ -664,7 +664,7 @@
   height: 8px;
   padding: 0;
   border: 1px solid var(--text-tertiary);
-  border-radius: 1px;
+  border-radius: 0;
   background: transparent;
 }
 .rule__light[aria-pressed='true'] {
@@ -805,7 +805,7 @@
 .ahead__mark {
   width: 6px;
   height: 6px;
-  border-radius: 1px;
+  border-radius: 0;
   transform: translateY(-1px);
 }
 .ahead__row--caution .ahead__mark {

@@ -82,7 +82,7 @@
   flex: none;
   width: 6px;
   height: 6px;
-  border-radius: 1px;
+  border-radius: 0;
   background: var(--text-tertiary);
 }
 .topbar__led--active { background: var(--green); }
