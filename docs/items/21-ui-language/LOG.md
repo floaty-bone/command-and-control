@@ -6,7 +6,9 @@ Plan: [UI_LANGUAGE_PLAN.md](./UI_LANGUAGE_PLAN.md).
 | - | ---- | ------ | ------ |
 | 1 | Type: Geist and Geist Mono | ✅ | 2f72f58 |
 | 2 | Square geometry | ✅ | 348ea72 |
-| 3 | Icons | ✅ | (this commit) |
+| 3 | Icons | ✅ | 09cfdb5 |
+| 4 | Type roles | ✅ | (this commit) |
+| 5 | Solid frames | | |
 
 **Step 1 done 2026-11-21.** Interface text in Geist Variable, codes and readouts in Geist Mono Variable, both from
 `@fontsource-variable` (bundled, no network); Inter and JetBrains Mono removed. The map's place labels
@@ -34,3 +36,12 @@ chevrons, inspector, map controls. `tsc` clean in these files (two errors elsewh
 Notes:
 - The Layers menu and the map's context menu did not open under headless Chrome's synthetic clicks, so their
   checkbox, chevrons and check mark were not seen; they are the same components as the ones checked.
+
+**Step 4 done 2026-11-21.** One block at the end of `index.css`: `.section-label`, `.table__head`, `.table__group` and
+`.prop-section__title` in Geist Mono, 10px, regular, capitals, 0.04em; numeric cells, group and panel counts, rail
+badges and the top bar's counts in Geist Mono. `:root` in front of each so they win over the components' rules.
+Table headers sit in their own span so a long one ends in an ellipsis. Checked in headless Chrome at 2×: Tracks and
+Assets tables, inspector sections.
+Notes:
+- **Dot-matrix icons tried and dropped** (prototype at 1× and 3×): 1px dots too faint, 2px pixels read as game
+  graphics, 2px dots on a 5×5 grid too coarse for alerts and settings. The icons stay lines plus one solid part.

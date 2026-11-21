@@ -178,3 +178,27 @@ button:disabled,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Type roles, shared with the brand's printed work (UI_LANGUAGE_PLAN step 4). Labels that name a place in the
+   interface (a panel, a column, a group, a section) are set as a typewriter label: the mono, in capitals, a size
+   down, quiet. Figures (counts, numeric columns) are set in the mono so they read as readouts and line up. Names
+   and values stay in the sans: the labels frame the content, they never compete with it. `:root` lifts these over
+   the components' own rules, which load after this file. */
+:root .section-label,
+:root .table__head,
+:root .table__group,
+:root .prop-section__title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+:root .table__cell--num,
+:root .table__group-count,
+:root .sidebar__count,
+:root .rail__badge,
+:root .topbar__count {
+  font-family: var(--font-mono);
+  letter-spacing: 0;
+}

@@ -20,6 +20,8 @@ as the warning red), every alert and disposition colour, the map's terrain colou
 | 1 | Type | Geist (a screen-drawn Swiss grotesk) for all interface text, Geist Mono for codes and readouts, bundled so they load with the internet cut. Weights, sizes and spacing as before. The map's text (place labels, marker tags, drafts) takes the same faces; the marks are untouched. |
 | 2 | Square geometry | Corner radii go to zero on controls, fields, badges, menus and popovers: every edge on the grid, as the panels already are. The one float shadow stays. |
 | 3 | Icons | Every interface icon redrawn in one grammar (`icons.tsx`): drawn at the size shown, 1px lines on half-pixels, butt caps and mitred joins, and at most one small solid square for the part that matters (as the rail, aa9df32). The rail's open tab stays lit as an inverted key (aa9df32), the user's choice. |
+| 4 | Type roles | The store's two rules, at C2's size: labels that name a place (panel titles, column headers, group bands, inspector sections) as typewriter labels, the mono in capitals at 10px; figures (counts, numeric columns) in the mono. Names and values stay in the sans. Added 2026-11-21 ("pull more from our brutalist side", "a connecting thread with store 1"). |
+| 5 | Solid frames | A disposition's frame in the panels is solid in its colour, as the tables' status squares are; a choice not taken stays a grey outline. The map's lit-outline marks are unchanged. |
 
 Each step is its own commit, so any one can be reverted alone.
 

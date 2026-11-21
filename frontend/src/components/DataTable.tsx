@@ -277,7 +277,8 @@ export default function DataTable<T>({
                 .join(' ')}
               onClick={() => clickHeader(c)}
             >
-              {c.label}
+              {/* In its own span, so a header too long for its column ends in an ellipsis as a cell does. */}
+              <span>{c.label}</span>
               {sorted && (
                 <IconSort className={`table__sort${sort.desc ? ' table__sort--desc' : ''}`} />
               )}
