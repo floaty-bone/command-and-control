@@ -206,7 +206,9 @@ const SCALE_STEP_M = 100
 
 /**
  * The weather's height as a vertical scale under the map strip, up on screen being up in the air: drag or click
- * to choose a height (in 100 m steps), the shown height in the accent, the selected asset's as a short bright mark.
+ * to choose a height (in 100 m steps). Read as an instrument (BRUTALIST_THREAD_PLAN step 3): kilometres as mono
+ * figures every 2 km on the ticks, the shown height drawn full width and bright, the rest short and dim, the
+ * selected asset's height a short bright mark.
  * ↑ ↓ step 100 m, Page Up / Down 1,000 m, Home the surface. The strip's field shows the exact value.
  */
 export function AltitudeScale({ settings, onChange, asset }: ControlsProps) {
@@ -228,9 +230,10 @@ export function AltitudeScale({ settings, onChange, asset }: ControlsProps) {
     e.preventDefault()
   }
   const ticks: number[] = []
-  for (let m = 1000; m < SCALE_TOP_M; m += 1000) ticks.push(m)
+  for (let m = 0; m <= SCALE_TOP_M; m += 1000) ticks.push(m)
   return (
     <div className="wx-alt-scale" data-idle={idleReason(settings) ? true : undefined} title={idleReason(settings) ?? `Weather altitude: ${levelText(settings.levelM)}`}>
+      <span className="wx-alt-scale__unit">km</span>
       <div
         ref={scale}
         className="wx-alt-scale__track"
@@ -250,10 +253,11 @@ export function AltitudeScale({ settings, onChange, asset }: ControlsProps) {
         onKeyDown={key}
       >
         {ticks.map((m) => (
-          <span key={m} className={m % 3000 ? 'wx-alt-scale__tick' : 'wx-alt-scale__tick wx-alt-scale__tick--major'} style={{ top: y(m) }} />
+          <span key={m} className={m % 2000 ? 'wx-alt-scale__tick' : 'wx-alt-scale__tick wx-alt-scale__tick--major'} style={{ top: y(m) }}>
+            {m % 2000 === 0 && <span className="wx-alt-scale__fig">{m / 1000}</span>}
+          </span>
         ))}
         {asset && asset.altM > 0 && <span className="wx-alt-scale__asset" style={{ top: y(asset.altM) }} title={`${asset.name} · ${metres(Math.round(asset.altM))}`} />}
-        <span className="wx-alt-scale__fill" style={{ top: y(settings.levelM) }} />
         <span className="wx-alt-scale__shown" style={{ top: y(settings.levelM) }} />
       </div>
     </div>
@@ -297,10 +301,14 @@ export function WeatherTime({ nowMs, span, settings, onChange, source, model, ob
     const max = Math.floor((end - nowMs) / HOUR)
     onChange({ offsetH: Math.max(-1, Math.min(max, h)) })
   }
-  const ticks: { t: number; day: string | null }[] = []
+  // Read as an instrument (BRUTALIST_THREAD_PLAN step 3): every hour a short tick, every 6 h (12 h over a long run)
+  // a longer one with its hour as a mono figure, midnight the day's name.
+  const ticks: { t: number; day: string | null; fig: string | null }[] = []
+  const every = (end - start) / HOUR > 96 ? 12 : 6
   for (let t = start + HOUR; t <= end; t += HOUR) {
     const d = new Date(t)
-    ticks.push({ t, day: d.getHours() === 0 ? `${DAYS[d.getDay()]} ${pad(d.getDate())}` : null })
+    const h = d.getHours()
+    ticks.push({ t, day: h === 0 ? `${DAYS[d.getDay()]} ${pad(d.getDate())}` : null, fig: h !== 0 && h % every === 0 ? pad(h) : null })
   }
   const shown = new Date(shownMs)
   const ahead = settings.offsetH === 0 ? 'now' : `${settings.offsetH > 0 ? '+' : '−'}${Math.abs(settings.offsetH)} h`
@@ -336,9 +344,9 @@ export function WeatherTime({ nowMs, span, settings, onChange, source, model, ob
         {observed && observed[1] > observed[0] && (
           <span className="wx-time__observed" style={{ left: x(observed[0]), width: `calc(${x(observed[1])} - ${x(observed[0])})` }} title="Radar observed: the picture shown within an hour of it; forecast radar beyond" />
         )}
-        {ticks.map(({ t, day }) => (
-          <span key={t} className={day ? 'wx-time__tick wx-time__tick--day' : 'wx-time__tick'} style={{ left: x(t) }}>
-            {day && <span className="wx-time__day">{day}</span>}
+        {ticks.map(({ t, day, fig }) => (
+          <span key={t} className={day ? 'wx-time__tick wx-time__tick--day' : fig ? 'wx-time__tick wx-time__tick--fig' : 'wx-time__tick'} style={{ left: x(t) }}>
+            {(day ?? fig) && <span className="wx-time__day">{day ?? fig}</span>}
           </span>
         ))}
         <span className="wx-time__now" style={{ left: x(nowMs) }} />

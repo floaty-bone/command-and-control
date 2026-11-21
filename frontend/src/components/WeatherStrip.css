@@ -67,31 +67,38 @@
   height: 7px;
   background: var(--text-tertiary);
 }
+.wx-time__tick--fig {
+  height: 5px;
+  background: var(--text-tertiary);
+}
+/* A day's name at midnight, an hour's figure every 6 h: the mono, a size down, quiet. */
 .wx-time__day {
   position: absolute;
   left: 4px;
   bottom: 3px;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font: 10px var(--font-mono);
+  text-transform: uppercase;
   white-space: nowrap;
 }
 
+/* Read as an instrument (BRUTALIST_THREAD_PLAN step 3): the hour shown drawn full height and bright, now a thin
+   line in the accent, since now is the one live thing on the scale. */
 .wx-time__now,
 .wx-time__shown {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
+  top: 0;
+  bottom: 0;
   width: 1px;
   margin-left: -0.5px;
 }
 .wx-time__now {
-  background: var(--text);
+  background: var(--accent);
 }
 .wx-time__shown {
-  width: 3px;
-  margin-left: -1.5px;
-  border-radius: 0;
-  background: var(--accent);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
 }
 
 /* Radar's observed hour either side of its picture: the held band lit, so the operator sees where observation
@@ -304,26 +311,38 @@
   color: var(--accent);
 }
 
-/* The altitude as a vertical scale under the map strip, at its right end: up on screen is up in the air. A 22px
-   column framed as the strip is; ticks every 1,000 m (longer every 3,000), the height shown as an accent bar with a
-   faint fill below it, the selected asset's height as a short bright mark. */
+/* The altitude as a vertical scale under the map strip, at its right end: up on screen is up in the air. Read as an
+   instrument (BRUTALIST_THREAD_PLAN step 3): a 30px column framed as the strip is, its unit at the top; ticks every
+   1,000 m, every 2,000 m longer with its kilometres as a mono figure; the height shown drawn full width and bright;
+   the selected asset's height a small lit square on the tick edge. */
 .wx-alt-scale {
   position: absolute;
   top: calc(var(--s3) + 22px + 4px);
   right: calc(var(--right) + var(--s3));
   z-index: 3;
-  width: 22px;
-  height: 200px;
-  padding: 6px 0;
+  display: flex;
+  flex-direction: column;
+  width: 30px;
+  height: 214px;
+  padding: 2px 0 6px;
   border: 1px solid var(--separator);
   border-radius: var(--r-md);
   background: var(--bg-elevated);
   box-sizing: border-box;
   user-select: none;
 }
+.wx-alt-scale__unit {
+  flex: none;
+  height: 12px;
+  padding-left: 4px;
+  font: 10px/12px var(--font-mono);
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+}
 .wx-alt-scale__track {
   position: relative;
-  height: 100%;
+  flex: 1;
+  margin-top: 4px;
   cursor: ns-resize;
   outline: none;
   touch-action: none;
@@ -334,35 +353,35 @@
 .wx-alt-scale__tick {
   position: absolute;
   right: 0;
-  width: 4px;
+  width: 3px;
   height: 1px;
   background: var(--separator);
 }
 .wx-alt-scale__tick--major {
-  width: 8px;
+  width: 6px;
   background: var(--text-tertiary);
 }
-.wx-alt-scale__fill {
+.wx-alt-scale__fig {
   position: absolute;
-  left: 9px;
-  bottom: 0;
-  width: 2px;
-  background: var(--bg-control);
+  right: calc(100% + 3px);
+  top: -5px;
+  font: 10px/10px var(--font-mono);
+  color: var(--text-tertiary);
 }
 .wx-alt-scale__shown {
   position: absolute;
-  left: 3px;
-  right: 3px;
-  height: 3px;
-  margin-top: -1.5px;
-  border-radius: 0;
-  background: var(--accent);
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--text);
 }
 .wx-alt-scale__asset {
   position: absolute;
-  left: 0;
-  width: 5px;
-  height: 1px;
+  right: 0;
+  width: 3px;
+  height: 3px;
+  margin-top: -1.5px;
   background: var(--text);
 }
 
