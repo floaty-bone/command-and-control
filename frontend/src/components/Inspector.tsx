@@ -20,18 +20,18 @@ export interface Rename {
  * The panel header: what is selected, what kind of thing it is, and the few tools that act on it. A
  * name that can be changed is changed where it is read, in place, as a layer or a track is named.
  */
-export function InspectorHead({ icon, name, sub, rename, children }: { icon: ReactNode; name: string; sub: string; rename?: Rename; children?: ReactNode }) {
+export function InspectorHead({ icon, name, sub, rename, code, children }: { icon: ReactNode; name: string; sub: string; rename?: Rename; /** The name is an identifier, set in the mono. */ code?: boolean; children?: ReactNode }) {
   return (
     <div className="inspector__head">
       {icon}
-      {rename ? <NameField name={name} {...rename} /> : <h2 className="inspector__name">{name}</h2>}
+      {rename ? <NameField name={name} code={code} {...rename} /> : <h2 className={`inspector__name${code ? ' code' : ''}`}>{name}</h2>}
       <span className="inspector__sub">{sub}</span>
       {children && <span className="inspector__tools">{children}</span>}
     </div>
   )
 }
 
-function NameField({ name, max, onRename, focus }: Rename & { name: string }) {
+function NameField({ name, max, onRename, focus, code }: Rename & { name: string; code?: boolean }) {
   const [draft, setDraft] = useState(name)
   // A new name from outside (this rename, or another operator's) resets the draft in place: remounting
   // would take the focus again for the same rename and keep Delete typing into the field.
@@ -54,7 +54,7 @@ function NameField({ name, max, onRename, focus }: Rename & { name: string }) {
   return (
     <input
       ref={field}
-      className="inspector__name inspector__name--edit"
+      className={`inspector__name inspector__name--edit${code ? ' code' : ''}`}
       aria-label="Name"
       title="Rename"
       value={draft}
@@ -165,11 +165,11 @@ export function Section({
 export type Tone = 'warn' | 'alarm' | 'quiet'
 
 /** One property: its label, and its value or the control that sets it. */
-export function Prop({ label, tone, wrap, children }: { label: string; tone?: Tone; wrap?: boolean; children: ReactNode }) {
+export function Prop({ label, tone, wrap, mono, children }: { label: string; tone?: Tone; wrap?: boolean; /** The value is data (coordinates, ids): set in the mono. */ mono?: boolean; children: ReactNode }) {
   return (
     <div className={`prop${wrap ? ' prop--wrap' : ''}`}>
       <span className="prop__label">{label}</span>
-      <span className={`prop__value${tone ? ` prop__value--${tone}` : ''}`}>{children}</span>
+      <span className={`prop__value${tone ? ` prop__value--${tone}` : ''}${mono ? ' code' : ''}`}>{children}</span>
     </div>
   )
 }

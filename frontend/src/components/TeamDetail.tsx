@@ -182,7 +182,7 @@ export default function TeamDetail(props: Props) {
           ) : (
             <>
               <Prop label={order.shares[0].name}>{TASK_DEFS[order.type].label}</Prop>
-              {targetLabel(order.shares[0].spec) && <Prop label="Target">{targetLabel(order.shares[0].spec)}</Prop>}
+              {targetLabel(order.shares[0].spec) && <Prop label="Target" mono>{targetLabel(order.shares[0].spec)}</Prop>}
               <Prop label="Status" tone={order.why ? 'warn' : undefined}>
                 {order.why ?? TASK_STATUS_LABEL[order.status]}
               </Prop>

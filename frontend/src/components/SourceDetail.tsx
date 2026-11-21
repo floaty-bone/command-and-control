@@ -250,7 +250,7 @@ export function FeatureDetail({
             )}
           </Prop>
         ))}
-        <Prop label="Position">{`${lat.toFixed(5)}°, ${lon.toFixed(5)}°`}</Prop>
+        <Prop label="Position" mono>{`${lat.toFixed(5)}°, ${lon.toFixed(5)}°`}</Prop>
         {item.at > 0 && (
           <Prop label="Seen">
             {ageText(time - item.at) === 'now' ? 'Now' : `${ageText(time - item.at)} ago`}

@@ -30,6 +30,7 @@ export default function SignalDetail({ signal: s, assets, track, time, onSelect,
     <aside className="inspector">
       <InspectorHead
         icon={<span className="dot" style={{ background: DISPOSITION_VAR.unknown }} />}
+        code
         name={s.name}
         sub={`Signal · ${frequencyText(s.freqMHz)}${isSignalStale(s, time) ? ' · Unheard' : ''}`}
       />
@@ -40,7 +41,7 @@ export default function SignalDetail({ signal: s, assets, track, time, onSelect,
           {strongest && <span className="prop-meta">{callsign(strongest.assetId)}</span>}
         </Prop>
         {s.fixed && s.lat !== undefined && s.lon !== undefined && (
-          <Prop label="Position">{`${s.lat.toFixed(5)}°, ${s.lon.toFixed(5)}°`}</Prop>
+          <Prop label="Position" mono>{`${s.lat.toFixed(5)}°, ${s.lon.toFixed(5)}°`}</Prop>
         )}
         {s.fixed && s.uncertainty && (
           <Prop label="Error" tone={s.uncertainty.semiMajorM > POOR * s.uncertainty.semiMinorM ? 'warn' : undefined}>

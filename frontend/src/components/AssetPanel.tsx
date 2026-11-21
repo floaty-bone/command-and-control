@@ -66,7 +66,7 @@ const columnsFor = (agents: Map<string, AgentPresence>, onStar: (id: string, on:
       const agent = 'asset' in r && r.asset.node ? agents.get(r.asset.node) : undefined
       return (
         <span>
-          {nameOf(r)}
+          {'asset' in r ? <span className="code">{nameOf(r)}</span> : nameOf(r)}
           {agent?.up && <AgentMark agent={agent} />}
         </span>
       )

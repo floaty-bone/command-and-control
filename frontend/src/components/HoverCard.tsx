@@ -75,7 +75,7 @@ export default function HoverCard({ asset, task, next, track, zone, routePoint, 
       <div ref={ref} className="hover-card" role="tooltip">
         <div className="hover-card__title">
           <span className={`dot dot--${HEALTH_DOT[health]}`} />
-          {asset.callsign}
+          <span className="code">{asset.callsign}</span>
         </div>
         <div className="hover-card__meta">
           {kindLabel(asset)} · {offline || asset.source ? HEALTH_LABEL[health] : activity(asset, task, time)}
@@ -109,7 +109,7 @@ export default function HoverCard({ asset, task, next, track, zone, routePoint, 
       <div ref={ref} className={`hover-card${isStale(track, time) ? ' hover-card--stale' : ''}`} role="tooltip">
         <div className="hover-card__title">
           <span className="dot" style={{ background: DISPOSITION_VAR[track.disposition] }} />
-          {track.name}
+          <span className="code">{track.name}</span>
         </div>
         <div className="hover-card__meta">
           {[PLATFORM_LABEL[track.platform], iffWords(track, time), DISPOSITION_LABEL[track.disposition], ...flagsOf(track)].filter(Boolean).join(' · ')}

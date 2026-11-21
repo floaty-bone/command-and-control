@@ -102,7 +102,7 @@ export default function TaskPanel({ tasks, teamOrders, teams, assets, time, sele
     // A team order has no number of its own: its shares, under it, have theirs. It sorts by its first.
     { label: 'ID', width: '30px', numeric: true, cell: (r) => ('task' in r ? nameOf(r).replace(/^TASK-/, '') || '—' : ''), sort: (a, b) => byText(nameOf(a), nameOf(b)) },
     { label: 'Order', width: 'minmax(0, 0.9fr)', primary: true, cell: (r) => <span>{TASK_DEFS[typeOf(r)].label}</span>, sort: (a, b) => byText(TASK_DEFS[typeOf(a)].label, TASK_DEFS[typeOf(b)].label) },
-    { label: 'Asset', width: '62px', cell: (r) => <span>{assigned(r)}</span>, sort: (a, b) => byText(assigned(a), assigned(b)) },
+    { label: 'Asset', width: '62px', cell: (r) => <span className="code">{assigned(r)}</span>, sort: (a, b) => byText(assigned(a), assigned(b)) },
     { label: 'By', width: '40px', cell: (r) => <span>{whoOfRow(r)}</span>, sort: (a, b) => byText(whoOfRow(a), whoOfRow(b)) },
     {
       label: 'Status',

@@ -112,7 +112,7 @@ export default function OrderDetail({ task, order, check, assets, teams, zones =
           <Prop label="Team">{link(order!.teamId, teams.find((t) => t.id === order!.teamId)?.name ?? order!.teamId)}</Prop>
         )}
         {task?.parentId && <Prop label="Part of">{link(task.parentId, `${teams.find((t) => t.id === task.teamId)?.name ?? 'Team'}'s order`)}</Prop>}
-        {targetLabel(spec) && <Prop label="Target">{target ? link(target, targetLabel(spec)!) : targetLabel(spec)}</Prop>}
+        {targetLabel(spec) && <Prop label="Target" mono>{target ? link(target, targetLabel(spec)!) : targetLabel(spec)}</Prop>}
         <Prop label="Status" tone={task?.error && task.error.code !== 'cancelled' ? 'warn' : undefined}>
           {status}
         </Prop>

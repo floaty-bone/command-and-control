@@ -72,10 +72,10 @@ export default function TrackPanel({ tracks, signals, points, investigating, sug
       primary: true,
       cell: (r) =>
         r.kind !== 'track' ? (
-          <span>{nameOf(r)}</span>
+          <span className="code">{nameOf(r)}</span>
         ) : (
           <>
-            <span>{r.t.name}</span>
+            <span className="code">{r.t.name}</span>
             {r.t.threat && <span className="flag-mark flag-mark--threat" title="Threat" />}
             {r.t.highValue && <span className="flag-mark flag-mark--hvt">★</span>}
           </>

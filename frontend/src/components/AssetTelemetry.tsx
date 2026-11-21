@@ -40,7 +40,7 @@ export default function AssetTelemetry({ asset, samples, time, trail }: { asset:
         <Chart label="Speed" value={`${Math.round(asset.speed)} kn`} points={series((s) => s.speed)} from={from} to={time} unit="kn" />
         {/* Heading is on the flight display above; the climb is the one figure it doesn't give. */}
         <Prop label="Climb">{climb === null ? '—' : `${climb > 0 ? '+' : ''}${Math.round(climb)} m/min`}</Prop>
-        <Prop label="Position">{`${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`}</Prop>
+        <Prop label="Position" mono>{`${asset.lat.toFixed(5)}°, ${asset.lon.toFixed(5)}°`}</Prop>
         {/* How far back its trail on the map reaches; "Unavailable" with no gateway. */}
         {trail && (
           <Prop label="Trail" tone={trail === 'Unavailable' ? 'quiet' : undefined}>

@@ -33,6 +33,7 @@ export default function PointDetail({ point: p, track, investigating, time, capa
     <aside className="inspector">
       <InspectorHead
         icon={<span className="dot" style={{ background: DISPOSITION_VAR.unknown }} />}
+        code
         name={p.name}
         sub={`${p.landingSite ? 'Landing site' : 'Point'} · ${state}`}
       >
@@ -52,7 +53,7 @@ export default function PointDetail({ point: p, track, investigating, time, capa
           {p.markedBy}
           <span className="prop-meta">{ago(time, p.at)}</span>
         </Prop>
-        <Prop label="Position">{`${p.lat.toFixed(5)}°, ${p.lon.toFixed(5)}°`}</Prop>
+        <Prop label="Position" mono>{`${p.lat.toFixed(5)}°, ${p.lon.toFixed(5)}°`}</Prop>
         {p.uncertainty && (
           <Prop label="Error">
             <span title={ellipseText(p.uncertainty)}>{plusMinus(p.uncertainty)}</span>

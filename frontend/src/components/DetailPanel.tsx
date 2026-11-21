@@ -140,7 +140,7 @@ export default function DetailPanel(props: Props) {
 
   return (
     <aside className="inspector">
-      <InspectorHead icon={props.natoSymbols ? <NatoIcon sidc={assetSidc(asset)} color={hex(DISPOSITION_COLOR[asset.disposition])} /> : <span className={`dot dot--${HEALTH_DOT[health]}`} />} name={asset.callsign} sub={`${kindLabel(asset)} · ${doing}${asset.flags?.exercise ? ' · Exercise' : ''}${asset.flags?.simulated ? ' · Sim' : ''}`}>
+      <InspectorHead icon={props.natoSymbols ? <NatoIcon sidc={assetSidc(asset)} color={hex(DISPOSITION_COLOR[asset.disposition])} /> : <span className={`dot dot--${HEALTH_DOT[health]}`} />} code name={asset.callsign} sub={`${kindLabel(asset)} · ${doing}${asset.flags?.exercise ? ' · Exercise' : ''}${asset.flags?.simulated ? ' · Sim' : ''}`}>
         {/* Telemetry opens in a window of its own, sized for it, to keep on another screen. */}
         <Tool label="Open telemetry in a new window" onClick={() => openTelemetryWindow(asset.id)}>
           <GaugeIcon />
@@ -227,7 +227,7 @@ export default function DetailPanel(props: Props) {
               }
             >
               <Prop label={task.name}>{TASK_DEFS[task.spec.type].label}</Prop>
-              {targetLabel(task.spec) && <Prop label="Target">{targetLabel(task.spec)}</Prop>}
+              {targetLabel(task.spec) && <Prop label="Target" mono>{targetLabel(task.spec)}</Prop>}
               <Prop label="Status">{statusLabel(task)}</Prop>
               {task.by && <Prop label="By">{whoOf(task.by)}</Prop>}
               {task.progress !== undefined && <Prop label="Progress">{Math.round(task.progress * 100)}%</Prop>}
@@ -418,12 +418,12 @@ function AssetContext(props: { asset: Asset; task: Task | null; zones: Zone[]; t
           {inside.map((z) => link(z.id, z.name))}
         </Prop>
       )}
-      {target && <Prop label="Target">{link(target.id, target.name)}</Prop>}
+      {target && <Prop label="Target" mono>{link(target.id, target.name)}</Prop>}
       {near.length > 0 && (
         <Prop label="Near" wrap>
           {near.slice(0, 3).map(({ t, m }) => (
             <span key={t.id}>
-              {link(t.id, t.name)} <span className="prop-meta">{(m / 1000).toFixed(1)} km</span>
+              <span className="code">{link(t.id, t.name)}</span> <span className="prop-meta">{(m / 1000).toFixed(1)} km</span>
             </span>
           ))}
           {near.length > 3 && <span className="prop-meta">+{near.length - 3}</span>}

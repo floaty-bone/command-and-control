@@ -82,6 +82,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
     <aside className="inspector">
       <InspectorHead
         icon={<NatoIcon sidc={trackSidc(t)} color={hex(DISPOSITION_COLOR[t.disposition])} />}
+        code
         name={t.name}
         sub={`${PLATFORM_LABEL[t.platform]} · ${DISPOSITION_LABEL[t.disposition]}${t.flags?.exercise ? ' · Exercise' : ''}${t.flags?.simulated ? ' · Sim' : ''}`}
       >
@@ -210,7 +211,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
 
       <Section title="Kinematics">
         <Prop label="Platform">{PLATFORM_LABEL[t.platform]}</Prop>
-        <Prop label="Position">{`${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`}</Prop>
+        <Prop label="Position" mono>{`${t.lat.toFixed(5)}°, ${t.lon.toFixed(5)}°`}</Prop>
         {uncertain && (
           <Prop label="Error">
             <span title={ellipseText(uncertain)}>{plusMinus(uncertain)}</span>
@@ -237,7 +238,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         {t.source ? (
           <Prop label="Source">{t.source}</Prop>
         ) : (
-          <Prop label="Tracked by" tone={isHeld(t) ? undefined : 'warn'}>
+          <Prop label="Tracked by" mono tone={isHeld(t) ? undefined : 'warn'}>
             {isHeld(t) ? holders.join(', ') : 'Lost'}
           </Prop>
         )}
