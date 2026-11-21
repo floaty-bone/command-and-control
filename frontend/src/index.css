@@ -17,6 +17,8 @@
   --bg-selected: rgba(255, 255, 255, 0.1);
   /* One hairline weight everywhere, drawn solid so it stays crisp over any surface. */
   --separator: #38383a;
+  /* A rule inside a panel, between the rows of a form: quieter than the separator between zones. */
+  --rule-faint: rgba(255, 255, 255, 0.045);
 
   /* Text */
   --text: #f5f5f7;

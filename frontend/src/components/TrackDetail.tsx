@@ -238,7 +238,7 @@ export default function TrackDetail({ track: t, assets, time, trail, onClassify,
         {t.source ? (
           <Prop label="Source">{t.source}</Prop>
         ) : (
-          <Prop label="Tracked by" mono tone={isHeld(t) ? undefined : 'warn'}>
+          <Prop label="Tracked by" mono={isHeld(t)} tone={isHeld(t) ? undefined : 'warn'}>
             {isHeld(t) ? holders.join(', ') : 'Lost'}
           </Prop>
         )}

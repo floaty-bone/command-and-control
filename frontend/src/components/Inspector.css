@@ -958,3 +958,32 @@
 .zone-window__remove:hover {
   color: var(--text);
 }
+
+/* The inspector, constructed (BRUTALIST_THREAD_PLAN step 2): its structure drawn with rules rather than implied by
+   gaps. The header's description is one line of data in mono capitals. Rows are ruled like a form: a faint hairline
+   between rows and one between the label and value columns, so the values hang from a single edge. A section opens
+   under a heavier rule, the chapter rule. Sizes and row heights are unchanged. */
+.inspector__sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.prop-section__head {
+  border-top-width: 2px;
+}
+.prop-section__body {
+  padding: 0;
+}
+.prop + .prop {
+  border-top: 1px solid var(--rule-faint);
+}
+.prop__label {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  border-right: 1px solid var(--rule-faint);
+}
+.prop--wrap .prop__label {
+  align-items: flex-start;
+}
