@@ -1,0 +1,44 @@
+name: Bug report
+description: Something behaves wrongly in a node, the console, the agent or the firmware.
+labels: [bug]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - c2-node (node core, mesh, API)
+        - c2-route (route planning)
+        - c2-wx (weather)
+        - c2-agent (agent)
+        - Console (frontend)
+        - Simulator or drills (frontend/sim)
+        - Firmware
+        - Schemas (proto)
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The command lines or drill (`npm run sim:*`), and the commit.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Node logs (`C2_MESH_LOGS=1` for the drills), console errors, controller CSV.
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: Windows 11, Rust 1.xx, Node 22, commit abc1234

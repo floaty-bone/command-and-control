@@ -1,0 +1,21 @@
+name: Feature request
+description: A capability the system should have.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: The operator's need
+      description: What someone using the system is trying to do, and why it matters in the field.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How it could work. Which node does the work, what crosses the mesh, what the console shows.
+  - type: textarea
+    id: links
+    attributes:
+      label: Degraded links and no internet
+      description: How it should behave when links drop or the internet is cut.

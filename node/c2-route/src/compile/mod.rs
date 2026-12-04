@@ -942,8 +942,8 @@ impl Constraints {
         if let Some(w) = &self.weather {
             let p = &self.params;
             let quiet = |c: &weather::Cell| {
-                c.ice <= ICE_NONE
-                    && c.turb <= TURB_NONE
+                c.ice == ICE_NONE
+                    && c.turb == TURB_NONE
                     && c.precip as f64 <= PRECIP_SOFT_MM_H
                     && (c.wind as f64) <= p.wind_limit
                     && (c.gust.is_nan() || c.gust as f64 <= GUST_SOFT_SHARE * p.gust_limit)

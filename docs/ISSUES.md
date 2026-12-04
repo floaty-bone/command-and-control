@@ -149,3 +149,32 @@ and estimate, the track pass, then the options' searches (each given the budget 
 refinement come on top. A 5,000 km Move took 193 s with a 120 s budget; on the check's smaller terrain one took
 392 s and an asset's order then ran into the planner's deadline (three budgets and a minute) with its stored routes.
 Fixing it: one deadline for the whole plan, each part given what is left of it.
+
+## `the_next_edition_takes_over_at_its_time` fails
+
+*Found 2026-12-05, setting up CI.* `cargo test -p c2-node --test editions` at commit 17ae372: a terrain edition with an
+`effective_from` 4 s ahead is held beside the current one as it should be, but is not in use 10 s later
+(`tests/editions.rs:283`, "v2 takes over at its time"). Reproduced twice. CI skips this test until it is fixed.
+
+Fixing it: find what switches the source's named tiles at `effective_from` (CRITICAL_DATA_PLAN, "next editions loaded
+ahead") and why it doesn't run or isn't seen by the operator node within 10 s.
+
+## `one_node_cut_off_in_a_mesh_of_three_rejoins_and_all_agree` fails
+
+*Found 2026-12-05, setting up CI.* `cargo test -p c2-node --test mesh`: after the cut and the heal, asset-1 does not
+converge (`tests/mesh.rs:1267`: zone `NO-GO NORTH` at version 3, disposition 4, both peers linked). Seen once, on a
+loaded machine; may be timing. CI skips this test until it is fixed or shown to be flaky.
+
+## `check:schema` and `check:picture` fail
+
+*Found 2026-12-05, setting up CI.* `npm run check:schema` throws in its route check: the round-tripped route check
+differs from what was sent (the first difference is in task `t1`'s findings). `npm run check:picture` fails 2 to 4 of 47
+checks depending on the run (the delta wing's delivery and turn-round, and fixes and glimpses holding the truth at
+least 85% of the time: 224 of 269, 44 of 52). CI runs the other console checks and leaves these two out until fixed.
+
+## The Rust code is not `rustfmt`-formatted
+
+*Found 2026-12-05.* `cargo fmt --check` reports about 2,400 differences: the code is written to a 120-column width by
+hand. CI doesn't check formatting. Fixing it: add a `rustfmt.toml` matching the house style (`max_width = 120` and
+whatever else keeps the diff small), format the workspace in one commit with nothing else in it, then add
+`cargo fmt --check` to CI.
