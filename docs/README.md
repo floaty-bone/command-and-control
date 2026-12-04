@@ -1,32 +1,68 @@
-# Docs
+# Documentation
 
-Start with [PROGRESS.md](./PROGRESS.md): what's built and what's next.
+Start with the page for what you want to do. Everything here lives in the repository and changes in the same commit
+as the code it describes.
+
+## Use it
 
 | | |
 | --- | --- |
-| [PROGRESS.md](./PROGRESS.md) | The one-glance status: now, the roadmap, the scorecard. Updated with every step. |
-| [RUNNING.md](./RUNNING.md) | How to run it: the dev stack, each part on its own, the drills and checks. |
-| [architecture/](./architecture/README.md) | How the system is built, for a new engineer: the diagrams, [ARCHITECTURE.md](./architecture/ARCHITECTURE.md) (the target design), [DATA_SOURCES.md](./architecture/DATA_SOURCES.md) (tiers, editions, data without the internet). |
-| [FUTURE.md](./FUTURE.md) | Things to do one day, so they aren't forgotten. |
-| [ISSUES.md](./ISSUES.md) | Known problems left for later; deleted when fixed. |
+| [Getting started](getting-started.md) | Prerequisites, the demo in four commands, a tour of the console, troubleshooting |
+| [Running](RUNNING.md) | Every way to run it: the dev stack, each node on its own, the flight controller, link classes |
+| [Operating without the internet](offline.md) | Partitions, lost links, `--no-internet`, data carried on a file, degraded links |
+| [Interoperability](interoperability.md) | TAK (Cursor-on-Target), Lattice, history in Parquet and DuckDB, video, your own workloads |
+| [CLI reference](reference/cli.md) | Every option of `c2-node` and `c2-agent`, and the environment variables |
+| [Glossary](glossary.md) | The terms used across the system |
 
-## Items
+## Understand it
 
-Each roadmap item has a folder in [items/](./items/) holding everything about it: its plan (`*_PLAN.md`, step-by-step
-design), any later plans that grew out of it, the research it was planned from, and `LOG.md` (what was built, how it
-was checked, the fixes along the way). Plan files keep their names, so `ROUTE_PLANNING_PLAN step 4.2` in a code
-comment still finds its file. [general/](./items/general/LOG.md) holds work outside the items (the map, the demo) and
-things to know when working on the code.
+| | |
+| --- | --- |
+| [Architecture overview](architecture/README.md) | Start here: the diagrams, then the design |
+| [Architecture diagrams](architecture/diagrams/views.html) | Five views: the mesh, inside a node, the shared picture, the life of an order, when links fail (open in a browser) |
+| [System map](architecture/diagrams/system-map.html) | Every process and module, the mesh key space, the API and the data model |
+| [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | The target design and the reasons behind it |
+| [Decision records](adr/README.md) | The decisions that shape the system, one page each |
+| [Data sources](architecture/DATA_SOURCES.md) | Outside data: tiers, signed editions, ageing, no internet |
+| [Security model](security.md) | Identity, links, signed messages and data, the vehicle, known limits |
 
-**Changing earlier work.** A plan records intent at the time it was written; the code is the truth and
-[ARCHITECTURE.md](./architecture/ARCHITECTURE.md) the current picture. When an item changes what an earlier item built:
+## Build on it
 
-1. The new plan has a **Changes earlier work** section, filled by searching the code and older plans: what item N
-   built, what changes, why. Where the old behaviour was the user's choice, it is put to them, never overridden silently.
-2. When the step ships, the old plan gets one line at the affected spot: *Superseded by item M step K (date): what
-   changed, see NEW_PLAN.* The old text and its LOG stay as history.
-3. Code comments citing the old plan for that behaviour cite the new one, in the same commit; ARCHITECTURE.md is
-   updated if the architecture moved.
+| | |
+| --- | --- |
+| [Contributing](../CONTRIBUTING.md) | Environment, how work is organised, conventions, commits |
+| [Testing](testing.md) | Unit tests, console checks, firmware tests and every multi-node drill |
+| [Schemas](../proto/README.md) | The Protobuf data model and its tooling |
+| [Node workspace](../node/README.md) | The Rust crates: node, planner, weather, agent |
+| [Console](../frontend/README.md) | The React and Cesium console, and the simulator |
+| [Firmware](../firmware/README.md) | The STM32 flight controller, its vehicles and boards |
+| [UI guidelines](../CLAUDE.md) | The console's design philosophy and visual rules |
+
+## Project status
+
+| | |
+| --- | --- |
+| [PROGRESS.md](PROGRESS.md) | What is built and what is next: the roadmap and the benchmark scorecard |
+| [CHANGELOG.md](../CHANGELOG.md) | Notable changes by milestone |
+| [ISSUES.md](ISSUES.md) | Known problems left for later; deleted when fixed |
+| [FUTURE.md](FUTURE.md) | Ideas for one day |
+
+## Reference
+
+| | |
+| --- | --- |
+| [MCU_CONTRACT.md](reference/MCU_CONTRACT.md) | The contract between a node and its flight controller |
+| [WEATHER_ONBOARD.md](reference/WEATHER_ONBOARD.md) | What a node holds of weather and terrain for its planner, and how to read it |
+| [LATTICE_BENCHMARK.md](reference/LATTICE_BENCHMARK.md) | Feature-by-feature scorecard against Lattice's public developer docs |
+| [LATTICE_ARCHITECTURE.md](reference/LATTICE_ARCHITECTURE.md) | Lattice's published architecture and data flows |
+| [LATTICE_TECH_STACK.md](reference/LATTICE_TECH_STACK.md) | Lattice's technology stack compared with its peers |
+
+## Roadmap items
+
+Each roadmap item has a folder in [items/](items/) holding everything about it: its plan (`*_PLAN.md`, the
+step-by-step design), later plans that grew out of it, the research it was planned from, and `LOG.md` (what was built,
+how it was checked, the fixes along the way). Plan files keep their names, so `ROUTE_PLANNING_PLAN step 4.2` in a code
+comment still finds its file. [general/](items/general/LOG.md) holds work outside the items.
 
 | Item | Folder | Holds |
 | --- | --- | --- |
@@ -49,17 +85,20 @@ things to know when working on the code.
 | 17. Terrain | [17-terrain](./items/17-terrain/) | TERRAIN_PLAN, TERRAIN_DATA_SURVEY |
 | 18. Data held in the mesh | [18-mesh-data](./items/18-mesh-data/) | MESH_DATA_PLAN |
 | 19. Critical data | [19-critical-data](./items/19-critical-data/) | CRITICAL_DATA_PLAN |
+| 20. The planner in its own process | [20-planner-process](./items/20-planner-process/) | PLANNER_PROCESS_PLAN |
+| 21. One design language | [21-ui-language](./items/21-ui-language/) | UI_LANGUAGE_PLAN |
+| 22. The brutalist thread | [22-brutalist-thread](./items/22-brutalist-thread/) | BRUTALIST_THREAD_PLAN |
 | Node core, phases 1–7 | [node-core](./items/node-core/) | SCHEMA_PLAN, NODE_CORE_PLAN, TWO_NODES_PLAN, REPLICATION_PLAN, SECURITY_PLAN, GATEWAY_PLAN, HARDWARE_PLAN |
 | Firmware per vehicle | [firmware](./items/firmware/) | FIRMWARE_VEHICLES_PLAN |
 
-## Reference
+### Changing earlier work
 
-What serves the whole project rather than one item.
+A plan records intent at the time it was written; the code is the truth and
+[ARCHITECTURE.md](architecture/ARCHITECTURE.md) the current picture. When an item changes what an earlier item built:
 
-| | |
-| --- | --- |
-| [LATTICE_BENCHMARK.md](./reference/LATTICE_BENCHMARK.md) | Feature-by-feature scorecard from Lattice's public developer docs, and the roadmap. |
-| [LATTICE_ARCHITECTURE.md](./reference/LATTICE_ARCHITECTURE.md) | Lattice's tech stack and data flows. |
-| [LATTICE_TECH_STACK.md](./reference/LATTICE_TECH_STACK.md) | Lattice's technology stack compared with its peers. |
-| [WEATHER_ONBOARD.md](./reference/WEATHER_ONBOARD.md) | What a node holds of weather and terrain for a planner: sources, file format, how to read it. |
-| [MCU_CONTRACT.md](./reference/MCU_CONTRACT.md) | The contract with the vehicle microcontroller. |
+1. The new plan has a **Changes earlier work** section, filled by searching the code and older plans: what item N
+   built, what changes, why. Where the old behaviour was the user's choice, it is put to them, never overridden silently.
+2. When the step ships, the old plan gets one line at the affected spot: *Superseded by item M step K (date): what
+   changed, see NEW_PLAN.* The old text and its LOG stay as history.
+3. Code comments citing the old plan for that behaviour cite the new one, in the same commit; ARCHITECTURE.md is
+   updated if the architecture moved.
