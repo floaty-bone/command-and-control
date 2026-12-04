@@ -1,0 +1,11 @@
+Copyright (c) 2026 Ali Abouelazz. All rights reserved.
+
+This repository and everything in it (source code, schemas, firmware, documentation, images and data) is
+proprietary. No license, express or implied, is granted to use, copy, modify, merge, publish, distribute,
+sublicense or sell any part of it, except as the copyright holder agrees in writing.
+
+The repository being publicly visible does not grant any of these rights.
+
+Third-party components keep their own licenses. Vendored code (node/vendor/, firmware/vendor/) and third-party data
+(geodesy/, terrain and weather fetched at run time) are covered by the licenses and terms stated in their folders
+and sources.
