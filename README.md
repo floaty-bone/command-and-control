@@ -9,7 +9,7 @@ It is a full stack: a Rust node with a route planner and weather engine, flight-
 dense desktop-style web console on a 3D globe, an optional AI agent that takes orders in plain language, and a
 simulator that drives the whole thing as a live demo set in Morocco's High Atlas.
 
-![Operator console: satellite imagery on 3D terrain around Toubkal, with assets, tracks, zones and the selected helicopter's inspector](docs/screenshots/overview-satellite.jpg)
+![Operator console on the dark terrain map around Toubkal: assets, tracks, keep-out and watch zones, and the selected helicopter's inspector](docs/screenshots/tactical-terrain.jpg)
 
 > All vehicles, tracks and events in the screenshots are simulated. Weather, aviation and terrain data are real,
 > fetched from public sources.
@@ -81,11 +81,17 @@ simulator that drives the whole thing as a live demo set in Morocco's High Atlas
 
 ## Screenshots
 
-### Tactical picture on terrain
+### Tactical picture
 The selected helicopter (GOLF-7) with its sensor footprint, friendly assets in blue with altitude stems, unknown
-tracks as yellow diamonds, a watch zone along a road, and keep-out zones in red.
+tracks as yellow diamonds, keep-out zones in red (R-201 to R-204, NO-GO), watch zones in yellow along a road and a
+ridge, and a loiter area (HOLD-1) on the summit.
 
 ![Tactical picture on terrain](docs/screenshots/tactical-terrain.jpg)
+
+### Terrain or satellite
+The dark terrain map is the default working surface; one click switches the same picture onto satellite imagery.
+
+![The same picture on satellite imagery](docs/screenshots/overview-satellite.jpg)
 
 ### The agent
 Asked "What needs my attention right now?", the agent reads the live picture and answers with a prioritised briefing:
@@ -124,7 +130,8 @@ GFS or ECMWF, and terrain.
 ![Layers menu](docs/screenshots/layers-menu.jpg)
 
 ### Regional view with weather
-The GFS wind field over Morocco, the altitude scale on the right, and the weather time strip along the bottom.
+The GFS temperature field 2 m above ground over the High Atlas and Marrakesh, the altitude scale on the right, and
+the weather time strip along the bottom.
 
 ![Regional view with weather](docs/screenshots/regional-weather.jpg)
 
@@ -145,33 +152,23 @@ The GFS wind field over Morocco, the altitude scale on the right, and the weathe
 7. **Commands are not state.** Orders are signed, acknowledged, and they expire. They are never merged.
 8. **The UI is just another client** of the node's public API.
 
-The full design is in [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md).
+The full design is in [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md), and the diagrams below
+come from [docs/architecture/diagrams/views.html](docs/architecture/diagrams/views.html).
+
+### Mesh and boundaries
+
+![Mesh and boundaries: operator, gateway and asset nodes each run c2-node with their own clients, joined by a zenoh mesh over TLS](docs/screenshots/architecture-mesh.png)
+
+### Inside a node
+
+![Inside a node: the client API and the mesh feed one locked state with an event bus, loops run beside it, and route planning and weather sit in their own libraries](docs/screenshots/architecture-node.png)
 
 ### The demo mesh
 
-`npm run dev` starts this on one machine:
-
-```
-                         browser (ops-1's UI)          browser ?node=7072 (ops-2's UI)
-                               │ :7070                        │ :7072
-   ┌──────────┐  zenoh   ┌─────▼─────┐   zenoh   ┌───────────▼┐
-   │  gw-1    ├─────────►│  ops-1    │◄──────────┤   ops-2    │   second operator, linked only
-   │ gateway  │  :7450   │ operator  │   :7449   │  operator  │   to ops-1 (which relays for it)
-   │ history, │          │ + agent   │           └────────────┘
-   │ TAK :8087│          └─────┬─────┘
-   └──────────┘                │ zenoh :7448 → :7447
-                         ┌─────▼─────┐◄──── simulator (publishes the small vehicles)
-                         │  asset-1  │
-                         │   asset   │◄──── flight controller SITL (tcp :5760), flying BRAVO-2
-                         └──▲─────▲──┘
-                  zenoh     │     │     zenoh
-                ┌───────────┴┐   ┌┴───────────┐
-                │  asset-2   │   │  asset-3   │
-                │ GOLF-7     │   │ ALPHA-1    │
-                │ helicopter │   │ delta VTOL │
-                │ + agent    │   │ + agent    │
-                └────────────┘   └────────────┘
-```
+`npm run dev` starts six nodes on one machine: **ops-1** (operator, with an agent, the node the browser uses),
+**ops-2** (a second operator linked only to ops-1, which relays for it), **gw-1** (the gateway: history and TAK),
+**asset-1** (where the simulator publishes the small vehicles and the flight controller SITL flies BRAVO-2), and
+**asset-2** and **asset-3** (GOLF-7 the helicopter and ALPHA-1 the delta VTOL, each with its own agent).
 
 All links are mutual TLS, with keys and certificates from a CA made on first run (`node/pki/`, git-ignored). Each
 node keeps its own SQLite database (`node/<node-id>.db`); the gateway also keeps long history as Parquet. MediaMTX
