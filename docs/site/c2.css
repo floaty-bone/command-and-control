@@ -1,0 +1,353 @@
+/* The documentation site in the console's language (docs/ui-guidelines.md): the same dark surfaces, Geist and Geist
+   Mono, hairlines instead of shadows, square corners, quiet greys and one accent. Values mirror
+   frontend/src/index.css. */
+
+@font-face {
+  font-family: 'Geist';
+  src: url('fonts/geist-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('fonts/geist-mono-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* One theme, whichever mdBook would pick: the console has no light mode. */
+:root,
+.light,
+.rust,
+.coal,
+.navy,
+.ayu {
+  --c2-bg: #19191b;
+  --c2-panel: #212123;
+  --c2-elevated: #282829;
+  --c2-control: rgba(255, 255, 255, 0.07);
+  --c2-hover: rgba(255, 255, 255, 0.06);
+  --c2-selected: rgba(255, 255, 255, 0.1);
+  --c2-separator: #38383a;
+  --c2-rule: rgba(255, 255, 255, 0.045);
+  --c2-text: #f5f5f7;
+  --c2-value: #d6d6da;
+  --c2-secondary: #9b9ba1;
+  --c2-tertiary: #68686e;
+  --c2-accent: #0a84ff;
+  --c2-accent-text: #3b9cff;
+  --c2-caution: #ff9f0a;
+  --c2-sans: 'Geist', system-ui, sans-serif;
+  --c2-mono: 'Geist Mono', ui-monospace, monospace;
+
+  --mono-font: var(--c2-mono);
+  --content-max-width: 820px;
+  --menu-bar-height: 40px;
+  --color-scheme: dark;
+
+  --bg: var(--c2-bg);
+  --fg: var(--c2-value);
+  --sidebar-bg: var(--c2-panel);
+  --sidebar-fg: var(--c2-secondary);
+  --sidebar-non-existant: var(--c2-tertiary);
+  --sidebar-active: var(--c2-text);
+  --sidebar-spacer: var(--c2-separator);
+  --scrollbar: var(--c2-separator);
+  --icons: var(--c2-tertiary);
+  --icons-hover: var(--c2-text);
+  --links: var(--c2-accent-text);
+  --inline-code-color: var(--c2-text);
+  --theme-popup-bg: var(--c2-elevated);
+  --theme-popup-border: var(--c2-separator);
+  --theme-hover: var(--c2-hover);
+  --quote-bg: var(--c2-panel);
+  --quote-border: var(--c2-separator);
+  --warning-border: var(--c2-caution);
+  --table-border-color: var(--c2-separator);
+  --table-header-bg: var(--c2-panel);
+  --table-alternate-bg: transparent;
+  --searchbar-border-color: var(--c2-separator);
+  --searchbar-bg: var(--c2-control);
+  --searchbar-fg: var(--c2-text);
+  --searchbar-shadow-color: transparent;
+  --searchresults-header-fg: var(--c2-tertiary);
+  --searchresults-border-color: var(--c2-separator);
+  --searchresults-li-bg: var(--c2-panel);
+  --search-mark-bg: rgba(10, 132, 255, 0.35);
+}
+
+html {
+  color-scheme: dark;
+  background: var(--c2-bg);
+}
+body {
+  font-family: var(--c2-sans);
+  font-size: 1.45rem;
+  line-height: 1.6;
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Everything sits on the pixel grid: no rounded corners, no shadows. */
+*,
+*::before,
+*::after {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* ---- Top bar: the console's panel chrome ---- */
+#menu-bar,
+#menu-bar.bordered,
+.menu-bar {
+  background: var(--c2-panel);
+  border-block-end: 1px solid var(--c2-separator) !important;
+}
+.menu-title {
+  font-family: var(--c2-mono);
+  font-size: 1.1rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c2-secondary);
+}
+#menu-bar .icon-button {
+  font-size: 1.4rem;
+}
+/* One theme only, so no theme picker. */
+#theme-toggle {
+  display: none;
+}
+
+/* ---- Sidebar: the rail's panel ---- */
+.sidebar {
+  font-size: 1.3rem;
+  border-inline-end: 1px solid var(--c2-separator);
+}
+.sidebar .sidebar-scrollbox {
+  padding: 12px 0;
+}
+.chapter {
+  line-height: 1.5;
+}
+.chapter li.chapter-item {
+  margin-block-start: 0;
+  line-height: 1.5;
+}
+.chapter li a {
+  display: block;
+  padding: 3px 16px;
+  color: var(--c2-secondary);
+  border-inline-start: 2px solid transparent;
+}
+.chapter li a:hover {
+  color: var(--c2-text);
+  background: var(--c2-hover);
+  text-decoration: none;
+}
+.chapter li a.active {
+  color: var(--c2-text);
+  background: var(--c2-selected);
+  border-inline-start-color: var(--c2-accent);
+}
+.chapter li > ol.section li a {
+  padding-inline-start: 28px;
+}
+/* Part titles read as the console's group labels. */
+.chapter li.part-title {
+  margin: 18px 16px 4px;
+  font-family: var(--c2-mono);
+  font-size: 1rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c2-tertiary);
+}
+.chapter li.spacer {
+  background: var(--c2-separator);
+  height: 1px;
+  margin: 8px 0;
+}
+.chapter .toggle {
+  opacity: 0.5;
+}
+.sidebar-resize-handle .sidebar-resize-indicator {
+  background: var(--c2-separator);
+}
+
+/* ---- Content ---- */
+.content main {
+  padding-block-end: 64px;
+}
+.content h1,
+.content h2,
+.content h3,
+.content h4 {
+  font-family: var(--c2-sans);
+  color: var(--c2-text);
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+.content h1 {
+  font-size: 2.6rem;
+  font-weight: 600;
+  margin: 8px 0 20px;
+}
+.content h2 {
+  font-size: 1.8rem;
+  font-weight: 600;
+  margin-block-start: 40px;
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--c2-separator);
+}
+.content h3 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin-block-start: 28px;
+}
+.content h4 {
+  font-family: var(--c2-mono);
+  font-size: 1.1rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c2-secondary);
+}
+.content a.header,
+.content a.header:visited {
+  color: inherit;
+}
+.content a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.content strong {
+  color: var(--c2-text);
+  font-weight: 600;
+}
+.content hr {
+  border: 0;
+  border-block-start: 1px solid var(--c2-separator);
+}
+.content img {
+  border: 1px solid var(--c2-separator);
+}
+
+/* Tables: the Tasks table's column header and compact rows. */
+.content table {
+  width: 100%;
+  margin: 16px 0;
+  border-collapse: collapse;
+  font-size: 1.35rem;
+  line-height: 1.5;
+}
+.content table thead,
+.content table thead tr {
+  background: var(--c2-panel);
+}
+.content table thead th {
+  font-family: var(--c2-mono);
+  font-size: 1rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c2-tertiary);
+  text-align: start;
+}
+.content table td,
+.content table th {
+  padding: 6px 12px;
+  border: 0;
+  border-block-end: 1px solid var(--c2-rule);
+  vertical-align: top;
+}
+.content table tbody tr {
+  background: transparent;
+}
+.content table tbody tr:hover {
+  background: var(--c2-hover);
+}
+.content table thead th:empty {
+  padding: 0;
+}
+.content table td:first-child {
+  color: var(--c2-text);
+}
+
+/* Code: the mono, on the panel surface, framed by a hairline. */
+code,
+pre,
+kbd {
+  font-family: var(--c2-mono) !important;
+}
+:not(pre) > code {
+  font-size: 0.88em;
+  padding: 1px 5px;
+  color: var(--c2-text);
+  background: var(--c2-control);
+}
+pre {
+  font-size: 1.25rem;
+  line-height: 1.55;
+  border: 1px solid var(--c2-separator);
+  background: var(--c2-panel) !important;
+}
+pre > code.hljs,
+.hljs {
+  background: var(--c2-panel) !important;
+  padding: 12px 14px !important;
+}
+pre > .buttons button {
+  color: var(--c2-tertiary);
+  background: var(--c2-elevated);
+  border: 1px solid var(--c2-separator);
+}
+
+/* Quotes and notes: a quiet panel with a hairline edge. */
+blockquote {
+  margin: 16px 0;
+  padding: 2px 16px;
+  color: var(--c2-secondary);
+  background: var(--c2-panel);
+  border: 0;
+  border-inline-start: 2px solid var(--c2-separator);
+}
+
+/* ---- Previous / next: quiet, not giant arrows ---- */
+.nav-chapters {
+  font-size: 2rem;
+  color: var(--c2-tertiary);
+  max-width: 80px;
+}
+.nav-chapters:hover {
+  color: var(--c2-text);
+  background: var(--c2-hover);
+}
+.mobile-nav-chapters {
+  background: var(--c2-panel);
+  border: 1px solid var(--c2-separator);
+  color: var(--c2-secondary);
+}
+
+/* ---- Search ---- */
+#searchbar {
+  font-family: var(--c2-sans);
+  font-size: 1.35rem;
+  padding: 8px 10px;
+  border: 1px solid var(--c2-separator);
+}
+#searchbar:focus {
+  outline: 1px solid var(--c2-accent);
+  outline-offset: -1px;
+}
+ul#searchresults li {
+  border: 1px solid var(--c2-rule);
+}
+ul#searchresults li.focus {
+  background: var(--c2-selected);
+}
+
+::selection {
+  background: rgba(10, 132, 255, 0.35);
+}

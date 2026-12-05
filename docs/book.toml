@@ -23,6 +23,8 @@ site-url = "/command-and-control/"
 git-repository-url = "https://github.com/floaty-bone/command-and-control"
 edit-url-template = "https://github.com/floaty-bone/command-and-control/edit/master/docs/{path}"
 no-section-label = true
+# The console's look: docs/site/c2.css, with Geist and Geist Mono (SIL OFL, docs/site/fonts/OFL.txt).
+additional-css = ["site/c2.css"]
 
 [output.html.search]
 limit-results = 20
