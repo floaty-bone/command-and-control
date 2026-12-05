@@ -1,0 +1,32 @@
+# The documentation site, built with mdBook from this folder and published to GitHub Pages
+# (.github/workflows/docs.yml). Preview locally, from the repository root:
+#
+#   python .github/scripts/prepare-book.py && mdbook serve target/book-src
+#
+# prepare-book.py copies docs/ to target/book-src/, points links that leave the book at GitHub, and fails on any
+# relative link that leads nowhere.
+
+[book]
+title = "Command and Control"
+description = "A local-first, peer-to-peer command-and-control and situational-awareness system for fleets of uncrewed vehicles."
+authors = ["Command and Control maintainers"]
+language = "en"
+src = "."
+
+[build]
+create-missing = false
+
+[output.html]
+default-theme = "coal"
+preferred-dark-theme = "coal"
+site-url = "/command-and-control/"
+git-repository-url = "https://github.com/floaty-bone/command-and-control"
+edit-url-template = "https://github.com/floaty-bone/command-and-control/edit/master/docs/{path}"
+no-section-label = true
+
+[output.html.search]
+limit-results = 20
+
+[output.html.fold]
+enable = true
+level = 1

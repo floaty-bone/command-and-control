@@ -9,6 +9,19 @@ project is pre-release and has no versions yet; milestones are listed by roadmap
 ### Added
 - Repository standards: CI for the node, console, schemas and firmware; contributing guide, security policy,
   decision records, CLI reference and a documentation index.
+- **Operator guide**: using the console, from the window and the picture to orders, zones and rules, alerts and
+  tasks, the agent, the mesh, and every keyboard shortcut.
+- **Documentation site**: `docs/` published with mdBook to GitHub Pages on every push to `master`, with search; pull
+  requests fail on a relative link that leads nowhere.
+
+### Changed
+- Known issues moved from `docs/ISSUES.md` to labelled GitHub issues; the page now indexes them.
+- The console's UI guidelines moved from `CLAUDE.md` to `docs/ui-guidelines.md`, which `CLAUDE.md` imports.
+- `docs/PROGRESS.md` opens with a short status table; the running notes it held moved to the general log.
+
+### Removed
+- `docs/reference/LATTICE_ARCHITECTURE.md` and `LATTICE_TECH_STACK.md`, which inferred another company's internals.
+  The feature benchmark against Lattice's public developer documentation stays.
 
 ## 2026-11: Planning, data and the design language
 

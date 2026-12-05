@@ -13,5 +13,6 @@
 ## Docs
 
 - [ ] The item's `LOG.md` records what was built and how it was checked
-- [ ] Changed behaviour is reflected in `docs/` (architecture, running, CLI reference) in this same PR
+- [ ] Changed behaviour is reflected in `docs/` (operator guide, architecture, running, CLI reference) in this same PR
+- [ ] Operator-visible changes are under *Unreleased* in `CHANGELOG.md`
 - [ ] Schema changes are additive, or the breaking change is called out (`npm run breaking` in proto/)
