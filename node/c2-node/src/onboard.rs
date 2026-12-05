@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use c2_route::dem::{Highest, Square};
+use c2_route::dem::{Highest, Maxima, Square, MAXIMA_BLOCK};
 use c2_wx::Tile;
 
 use crate::node::{Node, State};
@@ -999,6 +999,10 @@ pub struct HeldGround {
     cap: usize,
     /// The posts' spacing, worked out from the first square read.
     post_m: std::sync::OnceLock<Option<f64>>,
+    /// Each square's block maxima (`c2_route::dem::Maxima`), read once and kept: 3.4 KB a square.
+    maxima: Vec<std::sync::OnceLock<Option<Arc<Maxima>>>>,
+    /// Reads a square's maxima as the node made them (`maxima::run`); where it has none, they are made from the posts.
+    load_maxima: Option<LoadMaxima>,
     /// The tiles by their square, at the size of the first: a point is looked up, not searched for.
     size: f64,
     by_square: HashMap<(i64, i64), Vec<usize>>,
@@ -1016,6 +1020,7 @@ enum Slot {
 }
 
 type LoadSquare = Box<dyn Fn(&str) -> Option<Arc<Square>> + Send + Sync>;
+type LoadMaxima = Box<dyn Fn(&str) -> Option<Maxima> + Send + Sync>;
 
 /// The most a `HeldGround` holds of its squares at once: an eighth of the machine's memory (a quarter of the planner
 /// process's limit), 2 GB on 16 GB, some 470 GLO-30 squares. A band of the raster across a 2,000 km box reads under
@@ -1025,8 +1030,6 @@ fn ground_cap() -> usize {
     *CAP.get_or_init(|| (crate::planner::machine_mb().unwrap_or(8192) as usize / 8) << 20)
 }
 
-/// Metres in a degree of latitude, at least (at the equator): the posts' spacing is never taken shorter than it is.
-const M_PER_DEG_LAT: f64 = 110_574.0;
 
 /// The heights of terrain squares, with their index, kept for the planner: about 4.3 MB a GLO-30 square.
 const SQUARE_CACHE_BYTES: usize = 3 << 30;
@@ -1087,7 +1090,69 @@ impl HeldGround {
             }
         }
         let slots = tiles.iter().map(|_| std::sync::RwLock::new(Slot::Unread)).collect();
-        HeldGround { tiles, slots, load, held: Default::default(), cap, post_m: Default::default(), size, by_square, uniform }
+        let maxima = tiles.iter().map(|_| std::sync::OnceLock::new()).collect();
+        HeldGround {
+            tiles,
+            slots,
+            load,
+            held: Default::default(),
+            cap,
+            post_m: Default::default(),
+            maxima,
+            load_maxima: None,
+            size,
+            by_square,
+            uniform,
+        }
+    }
+
+    /// Reading each square's block maxima with `load` first, made from its posts only where it gives none.
+    pub fn with_maxima(mut self, load: impl Fn(&str) -> Option<Maxima> + Send + Sync + 'static) -> HeldGround {
+        self.load_maxima = Some(Box::new(load));
+        self
+    }
+
+    /// Tile `k`'s block maxima: as the node made them, else from its posts; None where neither can be had.
+    fn maxima_of(&self, k: usize) -> Option<Arc<Maxima>> {
+        self.maxima[k]
+            .get_or_init(|| {
+                let made = self.load_maxima.as_ref().and_then(|f| f(&self.tiles[k].object_id));
+                made.or_else(|| self.with(k, |sq| sq.maxima(MAXIMA_BLOCK))).map(Arc::new)
+            })
+            .clone()
+    }
+
+    /// The highest of what `f` says of each square a box meets; None if any part of it isn't held.
+    fn highest_over(&self, south: f64, north: f64, west: f64, east: f64, f: impl Fn(usize) -> Highest) -> Option<f64> {
+        if !self.uniform || self.size <= 0.0 {
+            return None;
+        }
+        let size = self.size;
+        // A box ending on a square's edge needs only the square below it: its edge row is the square's own.
+        let (i0, i1) = (((south + 90.0) / size).floor() as i64, ((north + 90.0) / size - 1e-9).floor() as i64);
+        let (j0, j1) = (((west + 180.0) / size).floor() as i64, ((east + 180.0) / size - 1e-9).floor() as i64);
+        let per_turn = (360.0 / size).round() as i64;
+        let mut best = f32::NEG_INFINITY;
+        for i in i0..=i1 {
+            for j in j0..=j1 {
+                let ks = self.by_square.get(&(i, j.rem_euclid(per_turn)))?;
+                let mut found = false;
+                for &k in ks {
+                    match f(k) {
+                        Highest::Max(v) => {
+                            best = best.max(v);
+                            found = true;
+                        }
+                        Highest::Missing => return None,
+                        Highest::Outside => {}
+                    }
+                }
+                if !found {
+                    return None;
+                }
+            }
+        }
+        best.is_finite().then_some(f64::from(best))
     }
 
     /// `f` of tile `k`'s square, read first if it isn't held; None where it can't be had.
@@ -1170,41 +1235,27 @@ impl c2_route::compile::Ground for HeldGround {
     /// The posts' spacing in latitude: a cell is never smaller than the posts are apart. Every square of a terrain
     /// source has its source's (GLO-30's 1″), so it is read from the first square that can be had.
     fn post_spacing_m(&self) -> Option<f64> {
-        *self.post_m.get_or_init(|| (0..self.tiles.len()).find_map(|k| self.with(k, |sq| sq.dlat * M_PER_DEG_LAT)))
+        *self.post_m.get_or_init(|| (0..self.tiles.len()).find_map(|k| self.maxima_of(k).map(|m| m.post_m())))
     }
 
     /// The highest post over the box, from every square it meets; None if any part of it isn't held.
     fn highest_in(&self, south: f64, north: f64, west: f64, east: f64) -> Option<f64> {
-        if !self.uniform || self.size <= 0.0 {
-            return None;
-        }
-        let size = self.size;
-        // A box ending on a square's edge needs only the square below it: its edge row is the square's own.
-        let (i0, i1) = (((south + 90.0) / size).floor() as i64, ((north + 90.0) / size - 1e-9).floor() as i64);
-        let (j0, j1) = (((west + 180.0) / size).floor() as i64, ((east + 180.0) / size - 1e-9).floor() as i64);
-        let per_turn = (360.0 / size).round() as i64;
-        let mut best = f32::NEG_INFINITY;
-        for i in i0..=i1 {
-            for j in j0..=j1 {
-                let ks = self.by_square.get(&(i, j.rem_euclid(per_turn)))?;
-                let mut found = false;
-                for &k in ks {
-                    // A square that can't be had is no part of the box held.
-                    match self.with(k, |sq| sq.highest_in(south, north, west, east)).unwrap_or(Highest::Outside) {
-                        Highest::Max(v) => {
-                            best = best.max(v);
-                            found = true;
-                        }
-                        Highest::Missing => return None,
-                        Highest::Outside => {}
-                    }
-                }
-                if !found {
-                    return None;
-                }
-            }
-        }
-        best.is_finite().then_some(f64::from(best))
+        // A square that can't be had is no part of the box held.
+        self.highest_over(south, north, west, east, |k| {
+            self.with(k, |sq| sq.highest_in(south, north, west, east)).unwrap_or(Highest::Outside)
+        })
+    }
+
+    /// Blocks of `MAXIMA_BLOCK` posts.
+    fn block_m(&self) -> Option<f64> {
+        self.post_spacing_m().map(|p| p * MAXIMA_BLOCK as f64)
+    }
+
+    /// From each square's block maxima, its posts not read where the node made them.
+    fn highest_round(&self, south: f64, north: f64, west: f64, east: f64) -> Option<f64> {
+        self.highest_over(south, north, west, east, |k| {
+            self.maxima_of(k).map_or(Highest::Outside, |m| m.highest_round(south, north, west, east))
+        })
     }
 
     /// Whether any tile held meets the box of latitude and longitude round the disc (a degree of latitude at least
@@ -1259,7 +1310,17 @@ pub async fn held_ground(node: &Node, disc: Disc) -> (HeldGround, u64) {
         let (_, bytes) = block_on(&runtime, shared.as_ref()?.object(id))?;
         decode_square(&bytes).map(Arc::new)
     };
-    (HeldGround::lazy(tiles, load, ground_cap()), h.finish())
+    let (shared, runtime) = (node.shared(), tokio::runtime::Handle::current());
+    let maxima = move |id: &str| Maxima::decode(&block_on(&runtime, maxima_held(shared.as_ref()?, id))?);
+    (HeldGround::lazy(tiles, load, ground_cap()).with_maxima(maxima), h.finish())
+}
+
+/// A square's block maxima as this node made them (`maxima::run`), or the node its planner process reads.
+async fn maxima_held(node: &Node, id: &str) -> Option<Vec<u8>> {
+    if let Some(b) = node.state.lock().await.db.maxima(id) {
+        return Some(b);
+    }
+    node.objects_from.get()?.lock().expect("objects from").maxima(id)
 }
 
 /// Whether the object is in this node's database, or the one its planner process reads.
@@ -1271,7 +1332,7 @@ async fn held_here(node: &Node, id: &str) -> bool {
 }
 
 /// A terrain square's heights and index from its object: only `elev` is kept.
-fn decode_square(bytes: &[u8]) -> Option<Square> {
+pub fn decode_square(bytes: &[u8]) -> Option<Square> {
     let mut t = Tile::decode(bytes).ok()?;
     let i = t.fields.iter().position(|f| f.name == "elev")?;
     let elev = t.fields.swap_remove(i).values;

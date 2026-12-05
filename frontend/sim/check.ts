@@ -56,8 +56,7 @@ async function main() {
     await until('R-CHK on the operator node', 10_000, () => entities.get('zone-chk'))
     // The asset node holds it too before the order is given.
     await new Promise((r) => setTimeout(r, 1500))
-    // Planned round it (step 4.2): no point of the route within its 3 km, a turn that says why, and the direct line
-    // listed with what closes it.
+    // Planned round it (step 4.2): no point of the route within its 3 km, and a turn that says why.
     const round = await order()
     const planned = await until('the order planned round R-CHK', 20_000, () => tasks.get(round)?.route)
     const metres = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
@@ -66,11 +65,11 @@ async function main() {
     const nearest = Math.min(
       ...pts.slice(1).flatMap((b, i) => Array.from({ length: 21 }, (_, k) => metres({ lat: pts[i].lat + ((b.lat - pts[i].lat) * k) / 20, lon: pts[i].lon + ((b.lon - pts[i].lon) * k) / 20 }, mid))),
     )
-    const direct = planned.options.find((o) => o.label === 'Direct')
-    if (nearest < 3000 || !planned.points.some((p) => p.why.includes('Round R-CHK')) || !direct?.note.includes('R-CHK')) {
-      throw new Error(`round R-CHK: nearest ${Math.round(nearest)} m, ${JSON.stringify(planned.points.map((p) => p.why))}, direct "${direct?.note}"`)
+    // One plan, no options (their default, `options` 0).
+    if (nearest < 3000 || !planned.points.some((p) => p.why.includes('Round R-CHK')) || planned.options.length > 0) {
+      throw new Error(`round R-CHK: nearest ${Math.round(nearest)} m, ${JSON.stringify(planned.points.map((p) => p.why))}, options ${planned.options.map((o) => o.label)}`)
     }
-    pass(`an order across an active keep-out is planned round it on ALPHA-1's node: ${Math.round(nearest)} m off its centre at the closest, "${planned.points.find((p) => p.why.includes('R-CHK'))!.why}", Direct "${direct.note}"`)
+    pass(`an order across an active keep-out is planned round it on ALPHA-1's node, the plan alone: ${Math.round(nearest)} m off its centre at the closest, "${planned.points.find((p) => p.why.includes('R-CHK'))!.why}"`)
     await ops.request({ case: 'cancelTask', value: { taskId: round } })
 
     // Over the point itself: no route, so the order is refused, naming the zone.

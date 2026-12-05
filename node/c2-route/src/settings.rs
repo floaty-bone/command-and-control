@@ -792,11 +792,12 @@ pub static TABLE: &[Setting] = &[
         "m",
         0.0,
         50000.0,
-        "",
+        "auto",
         // 10 km at first; step 4.1's benchmark found 3 km gives the same routes for a quarter of the work; 4 km with
-        // the finer mesh of 2026-11-08.
-        Num(4000.0),
-        "How far round them the fine mesh reaches",
+        // the finer mesh of 2026-11-08. Auto (2026-11-17, the user: the band round zones was too thick): two fine
+        // steps (`mesh::FINE_RADIUS_STEPS`), 1 km on a short route, 4 km on a long one as before.
+        Def::None,
+        "How far round them the fine mesh reaches. Auto: two fine steps",
     ),
     search(
         "band_step",
@@ -806,7 +807,40 @@ pub static TABLE: &[Setting] = &[
         "",
         // 300 m at first; 250 m on 2026-11-08, the performance tables' own step.
         Num(250.0),
-        "Altitude band spacing",
+        "Altitude band spacing: the forecast and limits are read at it, and a climb is priced by the bands it crosses",
+    ),
+    search(
+        "cruise_step",
+        "m",
+        100.0,
+        2000.0,
+        "",
+        // 2026-11-17: 500 m, the global models' own spacing above ~1.5 km; the route's height is then refined
+        // continuously (MINCO). Every height a zone or hazard starts or stops at is a level too, just clear of it.
+        Num(500.0),
+        "Cruise levels the search flies between; a level is added just clear of each zone's floor and top",
+    ),
+    search(
+        "fine_level_radius",
+        "m",
+        0.0,
+        200000.0,
+        "",
+        // 2026-11-17: a point has the band_step levels up to the highest ground this far round it, the cruise_step
+        // levels above; over the sea, the cruise steps alone.
+        Num(25000.0),
+        "How far round a point the ground decides how high its finer levels go",
+    ),
+    search(
+        "open_spacing",
+        "m",
+        2000.0,
+        64000.0,
+        "",
+        // 16 km at first (TRACK_PLAN); 32 km on 2026-11-17: only the wind changes there, and the global models are
+        // 13–25 km apart. Joins are still checked every few hundred metres along their length.
+        Num(32000.0),
+        "Mesh spacing where only the wind changes: far from zones and threats, over flat ground or sea",
     ),
     search(
         "corridor_width",
@@ -902,7 +936,7 @@ pub static TABLE: &[Setting] = &[
         0.0,
         4.0,
         "",
-        Num(4.0),
+        Num(0.0),
         "Other routes planned besides the plan: other cost indices, Direct, under avoid what allowing exposure saves; 0 none",
     ),
     search(

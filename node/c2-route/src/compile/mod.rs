@@ -191,6 +191,19 @@ pub trait Ground: Sync {
     fn highest_in(&self, _south: f64, _north: f64, _west: f64, _east: f64) -> Option<f64> {
         None
     }
+
+    /// The side of the blocks of posts `highest_round` reads, m, where the ground has them (`dem::Maxima`). None, by
+    /// default: every box is read from the posts.
+    fn block_m(&self) -> Option<f64> {
+        None
+    }
+
+    /// The highest post in the blocks of posts a box meets: never lower than `highest_in`, at most a block further
+    /// round the box, and read without the posts themselves. Asked only for cells many blocks across (the coarse
+    /// looks: the track pass, the reach), where the cell's floor is dilated by a cell anyway; `highest_in` by default.
+    fn highest_round(&self, south: f64, north: f64, west: f64, east: f64) -> Option<f64> {
+        self.highest_in(south, north, west, east)
+    }
 }
 
 /// What the forecast says at a point, height and time.
@@ -271,7 +284,12 @@ pub struct Params {
     pub ceiling: f64,
     /// Cruise only at these, m MSL.
     pub bands: Option<Vec<f64>>,
+    /// The forecast's and the limits' vertical step, and what a climb is priced by (`search::levels_crossed`).
     pub band_step: f64,
+    /// Between cruise levels (`cruise_levels`).
+    pub cruise_step: f64,
+    /// How far round a point the ground decides which fine levels it has (`Constraints::fine_cap`).
+    pub fine_level_radius: f64,
     pub terrain_clearance: f64,
     pub terrain_radius: f64,
     pub wind_limit: f64,
@@ -325,6 +343,8 @@ impl Params {
             ceiling: capped("ceiling", v.ceiling_m),
             bands,
             band_step: n("band_step", 250.0),
+            cruise_step: n("cruise_step", 500.0),
+            fine_level_radius: n("fine_level_radius", 25_000.0),
             terrain_clearance: n("terrain_clearance", 150.0),
             terrain_radius: n("terrain_clearance_radius", 1000.0),
             wind_limit: capped("wind_limit", v.wind_limit_mps),
@@ -651,6 +671,11 @@ pub struct Constraints {
     pub tube: crate::tube::Tube,
     /// The cruise levels, m MSL, lowest first.
     pub levels: Vec<f64>,
+    /// Each level that is only in the fine run through the terrain's heights (`cruise_levels`): a point has it only
+    /// where the ground near it rises that high (`has_level`).
+    fine_only: Vec<bool>,
+    /// How high the ground rises near a point (`fine_cap`).
+    ridges: Option<terrain::Ridges>,
     /// Whether the route may also fly at the floor itself (no `bands` set): the terrain-following level that low
     /// and masked legs use.
     pub floor_level: bool,
@@ -874,18 +899,20 @@ impl Constraints {
         });
         let lowest = terrain.as_ref().and_then(|r| r.min_floor()).unwrap_or(p.floor_agl);
         let step = p.band_step.max(1.0);
-        let (levels, floor_level) = match &p.bands {
-            Some(b) => (b.iter().copied().filter(|&x| x <= p.ceiling && x >= 0.0).collect(), false),
+        let (levels, fine_only, floor_level) = match &p.bands {
+            Some(b) => {
+                let l: Vec<f64> = b.iter().copied().filter(|&x| x <= p.ceiling && x >= 0.0).collect();
+                let n = l.len();
+                (l, vec![false; n], false)
+            }
             None => {
-                let mut l = Vec::new();
-                let mut a = (lowest / step).ceil() * step;
-                while a <= p.ceiling + 1e-6 {
-                    l.push(a);
-                    a += step;
-                }
-                (l, true)
+                let highest = terrain.as_ref().and_then(|r| r.max_floor()).unwrap_or(lowest);
+                let (l, fine) = cruise_levels(p, lowest, highest, &vols, area);
+                (l, fine, true)
             }
         };
+        // How high the ground rises near each point, for the fine levels a point has (`has_level`).
+        let ridges = terrain.as_ref().map(|r| r.ridges(RIDGE_BLOCK_M));
         let weather = inputs.weather.map(|w| {
             // The forecast's levels: every band step from the lowest ground (the floor-following level flies there)
             // to the ceiling, whatever the cruise bands.
@@ -908,6 +935,8 @@ impl Constraints {
             area,
             tube,
             levels,
+            fine_only,
+            ridges,
             floor_level,
             step: leg_step,
             timed: vols.iter().any(Vol::timed),
@@ -1494,6 +1523,21 @@ impl Constraints {
         out
     }
 
+    /// How high a point's fine levels reach (`has_level`), m MSL: one band over the highest floor within
+    /// `fine_level_radius` of it. Infinite where no terrain is compiled (every level kept).
+    pub fn fine_cap(&self, p: Sd) -> f64 {
+        match &self.ridges {
+            None => f64::INFINITY,
+            Some(r) => r.highest_within(p, self.params.fine_level_radius).map_or(f64::NEG_INFINITY, |h| h + self.params.band_step),
+        }
+    }
+
+    /// Whether a point whose `fine_cap` is `cap` has cruise level `k`: every cruise step and every level kept for a
+    /// volume, and the fine levels up to its cap. Under the floor is the caller's.
+    pub fn has_level(&self, k: usize, cap: f64) -> bool {
+        !self.fine_only.get(k).copied().unwrap_or(false) || self.levels[k] <= cap + 1e-6
+    }
+
     /// Whether a point is closed at every height and every time: its terrain floor is over the ceiling, it is within
     /// the buffer of a keep-out that is always active, standing and from the ground up with no ceiling, or it is
     /// outside every keep-in while one is always active. The search's heuristic leaves such points out (step 4.1).
@@ -1581,9 +1625,58 @@ impl Constraints {
     }
 }
 
+/// The cruise levels when no bands are set, m MSL: every `band_step` from the lowest floor up through the highest
+/// (the levels just over a ridge, where the cheapest route usually flies, as fine as ever), then every `cruise_step`
+/// to the ceiling (over all the ground, where only the wind and the burn change with height), and just clear of every
+/// height a volume reaching the corridor starts or stops at (its floor and top, MSL, each side of its vertical
+/// buffer), so a layer between two zones, or the room over or under one, is never stepped over. Over sea or a plain
+/// most levels are `cruise_step` apart; over mountains, as before. A 500 m step through the terrain's heights made
+/// two of sixteen dumped routes 0.4–0.8% dearer (each flew one level higher over its ridge, which MINCO kept).
+///
+/// Returns the levels and, for each, whether it is only in the fine run (not a cruise step, not just clear of a
+/// volume): a point has those only where the ground near it rises to them (`Constraints::has_level`), so over the sea
+/// a point has the cruise steps alone while one by the mountains has every band.
+fn cruise_levels(p: &Params, lowest: f64, highest: f64, vols: &[Vol], area: Bbox) -> (Vec<f64>, Vec<bool>) {
+    let (fine, step) = (p.band_step.max(1.0), p.cruise_step.max(1.0));
+    let on_step = |a: f64| ((a / step).round() * step - a).abs() < 1e-6;
+    let mut l: Vec<(f64, bool)> = Vec::new();
+    let mut a = (lowest / fine).ceil() * fine;
+    // Fine to the first level at or over the highest floor, then coarse from the next cruise step.
+    while a <= p.ceiling + 1e-6 && a < highest + fine {
+        l.push((a, !on_step(a)));
+        a += fine;
+    }
+    let mut a = (a / step).ceil() * step;
+    while a <= p.ceiling + 1e-6 {
+        l.push((a, false));
+        a += step;
+    }
+    let clear = p.zone_buffer.min(ZONE_VERTICAL_BUFFER_MAX) + 1.0;
+    for v in vols.iter().filter(|v| v.shape.bbox().grow(v.sheet_reach).overlaps(&area)) {
+        for h in [&v.base, &v.top].into_iter().flatten().filter(|h| !h.agl) {
+            for x in [(h.m - clear).floor(), (h.m + clear).ceil()] {
+                if x >= lowest - 1e-6 && x <= p.ceiling + 1e-6 {
+                    l.push((x, false));
+                }
+            }
+        }
+    }
+    // A level both fine and kept for a volume is kept everywhere (false sorts first, and dedup keeps the first).
+    l.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    l.dedup_by(|a, b| (a.0 - b.0).abs() < 1.0);
+    l.into_iter().unzip()
+}
+
+/// The blocks `Ridges` keeps the highest floor of, metres.
+const RIDGE_BLOCK_M: f64 = 2_000.0;
+
 impl crate::mesh::Open for Constraints {
     fn open(&self, b: Bbox) -> bool {
         Constraints::open(self, b)
+    }
+
+    fn closed(&self, p: Sd) -> bool {
+        self.closed_always(p).is_some()
     }
 }
 

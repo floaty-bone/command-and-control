@@ -396,8 +396,8 @@ console.log(`All ${statuses.length} task statuses round-trip`)
   })
   const back = C.entityToChecks(fromBinary(EntitySchema, toBinary(EntitySchema, e)))
   const want = [
-    { taskId: 't1', live: true, findings: [zone, exposure], note: '', forecast: 'GFS 06Z · ECMWF 00Z' },
-    { taskId: 't2', live: false, findings: [], note: '', forecast: 'GFS 06Z · ECMWF 00Z' },
+    { taskId: 't1', live: true, findings: [zone, exposure], note: '', forecast: 'GFS 06Z · ECMWF 00Z', ready: [] },
+    { taskId: 't2', live: false, findings: [], note: '', forecast: 'GFS 06Z · ECMWF 00Z', ready: [] },
   ]
   if (JSON.stringify(back) !== JSON.stringify(want)) throw new Error(`route check: ${JSON.stringify(back)}`)
   const raw = fromBinary(EntitySchema, toBinary(EntitySchema, e)).routeCheck!.orders[0].findings[0]

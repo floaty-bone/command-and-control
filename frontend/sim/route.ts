@@ -96,7 +96,7 @@ async function main() {
     const last = pts[pts.length - 1]
     if (pts.length < 2 || Math.abs((last.at?.latDeg ?? 0) - 31.07) > 1e-6 || Math.abs((last.at?.lonDeg ?? 0) + 7.93) > 1e-6) throw new Error(`route ends at ${JSON.stringify(last.at)}`)
     if (!pts.every((p, i) => p.why && (i === 0 || Number(p.at!.timeMs) >= Number(pts[i - 1].at!.timeMs)))) throw new Error(`points ${JSON.stringify(pts.map((p) => p.why))}`)
-    if (!r.cost || !(r.cost.timeS > 0) || !(r.cost.fuelUsed > 0) || !r.options.some((o) => o.label === 'Direct')) throw new Error(`cost ${JSON.stringify(r.cost)} options ${r.options.map((o) => o.label)}`)
+    if (!r.cost || !(r.cost.timeS > 0) || !(r.cost.fuelUsed > 0) || r.options.length > 0) throw new Error(`cost ${JSON.stringify(r.cost)} options ${r.options.map((o) => o.label)}`)
     if (!r.modelSource.startsWith('delta-vtol') || !/no weather held/i.test(r.note)) throw new Error(`model "${r.modelSource}", note "${r.note}"`)
     pass(
       `an order naming it reaches ALPHA-1's node with its plan, planned there: ${pts.length} points, ${Math.round(r.cost.timeS / 60)} min, ${r.cost.fuelUsed.toFixed(1)} kg, reserve ${r.cost.reserveAtB.toFixed(0)}%, options ${r.options.map((o) => o.label).join(', ')}; floor 45, reserve 20, threat buffer 1000 from Contested`,

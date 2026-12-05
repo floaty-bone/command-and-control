@@ -1,5 +1,6 @@
 import type { AlertLevel } from '../data/alerts'
 import type { Disposition } from '../data/disposition'
+import type { ZoneKind } from '../data/zones'
 
 // Mirrors the color tokens in index.css for canvas (Three.js) drawing.
 export const COLORS = {
@@ -56,6 +57,17 @@ export const ALERT_COLOR: Record<AlertLevel, string> = {
   warning: '#ff453a',
   caution: '#ff9f0a',
   advisory: '#f5f5f7',
+}
+
+/**
+ * A zone's colour says what it is: keep-in green, keep-out red, watch yellow, loiter violet. Pure neon hues, drawn
+ * nearly clear on the map so they stay vivid instead of muddying the grey ground; used in the panels alike.
+ */
+export const ZONE_KIND_COLOR: Record<ZoneKind, string> = {
+  keepIn: '#00ff9c',
+  keepOut: '#ff1f5a',
+  watch: '#f2ff1f',
+  loiter: '#b84dff',
 }
 
 /** The index.css custom property each alert level is drawn in, for DOM UI. */

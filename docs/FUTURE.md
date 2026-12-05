@@ -62,3 +62,14 @@ onboard model reading the ground (a landing site, a target, a road blocked) want
   (daily ~3 m, sharper on tasking).
 - What to ask a seller first: may it be held offline, copied between our nodes and carried on aircraft that may be
   lost; how fresh; the price per km² for a theatre and for a corridor.
+
+## Learning in the route planner
+
+*Added 2026-11-15.* Not RL in place of the search: the model is known and the cost adds up along the path, so the
+multi-label A\* + MINCO already finds the proven optimum and keeps keep-outs as hard limits, which a learned policy
+can't. Where learning could help, in this order:
+
+1. **Performance model from flight logs** (supervised): the route is only as good as the tables it optimises.
+2. **Forecast uncertainty**: plan against a weather ensemble and keep replanning, not RL.
+3. **A learned heuristic** to order the search, keeping today's bound for the cut-off; only if planning time
+   becomes the bottleneck.

@@ -58,6 +58,7 @@ import {
   Viewer,
 } from 'cesium'
 import { LayerOverlay } from '../map/LayerOverlay'
+import { ZoneLineMaterialProperty } from '../map/zoneLine'
 import { WeatherLayer, type Box, type WeatherShown } from '../map/weather/WeatherLayer'
 import type { FrameInfo } from '../map/weather/wxWorker'
 import './WeatherStrip.css'
@@ -102,10 +103,9 @@ import { warmTileCache } from '../map/prefetch'
 import { TerrariumTerrainProvider } from '../map/TerrariumTerrainProvider'
 import { DraftOverlay } from '../map/DraftOverlay'
 import { ZoneDrawer, type DraftState, type DrawShape } from '../map/ZoneDrawer'
-import { ZoneLineMaterialProperty } from '../map/zoneLine'
 import ZoneDraftPanel from './ZoneDraftPanel'
 import { groundPick, type GroundHeight } from '../map/groundPick'
-import { ALERT_COLOR, COLORS, DISPOSITION_COLOR, hex, OBJECTIVE_COLOR as OBJECTIVE_CSS, OFFLINE_COLOR } from '../lib/tokens'
+import { ALERT_COLOR, COLORS, DISPOSITION_COLOR, hex, OBJECTIVE_COLOR as OBJECTIVE_CSS, OFFLINE_COLOR, ZONE_KIND_COLOR } from '../lib/tokens'
 import { soundingAt, soundingId } from '../data/sounding'
 import './MapView.css'
 
@@ -510,10 +510,13 @@ export default function MapView({
     // scheduling against `next` keeps an even 60 on 120 and 144 Hz screens too.
     const FRAME_MS = 1000 / 60
     let next = 0
+    // While a zone is alerting its animation needs every frame; otherwise the globe renders on demand.
+    let zonesAnimating = false
     let raf = requestAnimationFrame(function loop(t) {
       raf = requestAnimationFrame(loop)
       if (t < next - 1) return
       next = Math.max(next, t - FRAME_MS) + FRAME_MS
+      if (zonesAnimating) scene.requestRender()
       // No viewer.resize() here: it reads clientWidth/clientHeight, so calling it every frame
       // forces a layout flush 60 times a second. The ResizeObserver below already catches every
       // size change, which is the only thing resize() reacts to.
@@ -1359,8 +1362,8 @@ export default function MapView({
     }
 
     // --- Zones ---------------------------------------------------------------
-    // Zones are context, not subject, so they're drawn in quiet white and told apart by line style
-    // alone (see docs/items/02-zones/ZONES_PLAN.md): every strong colour on this map already means a disposition.
+    // A zone's colour says what it is (ZONE_KIND_COLOR): keep-in green, keep-out red, watch yellow, loiter violet,
+    // each a plain solid line. An alerting zone animates in its alert's colour (see syncZones).
     //
     // The outline is an ordinary polyline sampled every ~40 m and lifted just off the terrain, with
     // depth testing off like the task legs, so it reads through ridges rather than
@@ -1369,16 +1372,28 @@ export default function MapView({
     // the terrain is something this file already does for every asset. The fill is a ground-clamped
     // polygon, which does work, but only once Cesium's terrain-height table has loaded: entities
     // added before then were never picked up again.
-    const ZONE_LINE = Color.fromCssColorString('#f5f5f7')
     const ZONE_LIFT_M = 8 // true metres above the sampled ground, clear of z-fighting with it
-    const zoneStyle: Record<ZoneKind, { fill: number; dashLength?: number; dashPattern?: number }> = {
-      // No fill on keep-in: it's usually the whole area of operations, and filling it would grey
-      // out everything that matters.
-      keepIn: { fill: 0 },
-      keepOut: { fill: 0.1, dashLength: 16 },
-      watch: { fill: 0.06, dashLength: 8, dashPattern: 0b0011001100110011 },
-      // Dash-dot, so it can't be mistaken for keep-out's plain dashes: a long dash, a gap, a dot.
-      loiter: { fill: 0.06, dashLength: 24, dashPattern: 0b0011001111111111 },
+    // A zone is its coloured area alone, no outline. Keep-in is the lightest: it's usually the whole area of
+    // operations, and a strong tint there would wash over everything that matters.
+    const zoneStyle: Record<ZoneKind, { line: Color; fill: number }> = {
+      keepIn: { line: Color.fromCssColorString(ZONE_KIND_COLOR.keepIn), fill: 0.03 },
+      keepOut: { line: Color.fromCssColorString(ZONE_KIND_COLOR.keepOut), fill: 0.07 },
+      watch: { line: Color.fromCssColorString(ZONE_KIND_COLOR.watch), fill: 0.05 },
+      loiter: { line: Color.fromCssColorString(ZONE_KIND_COLOR.loiter), fill: 0.06 },
+    }
+    /** Seconds for the animation, kept small so the sine stays precise. */
+    const animationTime = () => (performance.now() / 1000) % 3600
+    /** The breath of an alerting zone's area and walls: 0 to 1 and back, about every 2.5 s. */
+    const breath = () => 0.5 + 0.5 * Math.sin(animationTime() * 2.5)
+    /** A colour that breathes from `base` towards `alert`, its alpha from `alpha` up to `peak`. */
+    const breathing = (base: Color, alert: Color, alpha: number, peak: number) => {
+      const out = new Color()
+      return new CallbackProperty(() => {
+        const b = breath()
+        Color.lerp(base, alert, 0.35 + 0.5 * b, out)
+        out.alpha = alpha + (peak - alpha) * b
+        return out
+      }, false)
     }
     let groundReady = false
     // Terrain refines as it streams (and again after every zoom), so an outline sampled early can
@@ -1404,7 +1419,7 @@ export default function MapView({
         label: Entity
         /** Its volume, for a zone with a ceiling: its walls. */
         volume: Entity[]
-        volumeStyle?: { line: Color; alpha: number }
+        volumeStyle?: { line: Color; alpha: number; alert: Color | null }
         zone: Zone
         points: LatLon[]
         heights: number[]
@@ -1436,12 +1451,12 @@ export default function MapView({
     }
     /**
      * A zone with a ceiling drawn as the volume it is: walls from its floor (the ground when it has none) to its
-     * ceiling in the zone's own colour and a cap across the ceiling, a haze nearly clear, so what is inside still reads. The zone's outline stays on the
-     * ground; only while it is selected (`edges`) are its ceiling and floor drawn as solid hairlines, so the operator
-     * sees exactly where it ends. Levels above ground follow the ground
-     * sample by sample; levels above sea level are flat.
+     * ceiling in the zone's own colour and a cap across the ceiling, a haze nearly clear, so what is inside still
+     * reads. No edges: a zone is its colour, never a line. Levels above ground follow the ground sample by sample;
+     * levels above sea level are flat.
      */
-    const buildVolume = (zone: Zone, line: Color, alpha: number, edges: boolean): Entity[] => {
+    const buildVolume = (zone: Zone, line: Color, alpha: number, alert: Color | null = null): Entity[] => {
+      const haze = () => (alert ? new ColorMaterialProperty(breathing(line, alert, alpha, alpha * 2.5)) : new ColorMaterialProperty(line.withAlpha(alpha)))
       const ceiling = zone.ceiling
       if (!ceiling) return []
       // Its own light ring, not the outline's 300 samples: walls are the most geometry a zone draws, so a polygon
@@ -1457,16 +1472,13 @@ export default function MapView({
       const ceilH = heights.map((_, i) => Math.max(at(ceiling, i), floorH[i]))
       if (ceilH.every((c, i) => c - floorH[i] < drawHeight(1))) return []
       const ringAt = (hs: number[]) => points.map((p, i) => Cartesian3.fromDegrees(p.lon, p.lat, hs[i]))
-      const edge = (hs: number[]) =>
-        viewer.entities.add({ polyline: { positions: ringAt(hs), width: 1, arcType: ArcType.NONE, material: new ColorMaterialProperty(line) } })
       return [
-        ...(edges ? [edge(ceilH), ...(zone.floor ? [edge(floorH)] : [])] : []),
         // The same haze across its ceiling, so it reads as a filled volume from above too, not only side-on.
         viewer.entities.add({
           polygon: {
             hierarchy: new PolygonHierarchy(ringAt(ceilH).slice(0, -1)),
             perPositionHeight: true,
-            material: new ColorMaterialProperty(line.withAlpha(alpha)),
+            material: haze(),
             outline: false,
           },
         }),
@@ -1475,7 +1487,7 @@ export default function MapView({
             positions: ringAt(ceilH),
             minimumHeights: floorH,
             maximumHeights: ceilH,
-            material: new ColorMaterialProperty(line.withAlpha(alpha)),
+            material: haze(),
             outline: false,
           },
         }),
@@ -1486,10 +1498,9 @@ export default function MapView({
       let changed = false
       const resample = terrainDirty
       terrainDirty = false
-      // A zone with an active alert takes that alert's colour (the worst, if several), and a
-      // heavier line: the only time a zone asks to be looked at. No pulse for a Warning, unlike
-      // the plan: the globe renders on demand, and a pulse would mean redrawing all of it
-      // every frame for as long as the breach lasts.
+      // A zone with an active alert animates in that alert's colour (the worst, if several), on a
+      // heavier line: the only time a zone moves, so the only time it asks to be looked at. The
+      // globe renders every frame while any zone does (zonesAnimating).
       const alerting = new Map<string, Alert[]>()
       for (const a of live.current.alerts) {
         if (isAlertActive(a) && a.zoneId) alerting.set(a.zoneId, [...(alerting.get(a.zoneId) ?? []), a])
@@ -1524,14 +1535,14 @@ export default function MapView({
         const top = points.reduce((best, p, i) => (p.lat > points[best].lat ? i : best), 0)
         if (same) {
           if (heights.every((h, i) => Math.abs(h - existing.heights[i]) < drawHeight(ZONE_REBUILD_M))) continue
-          // Only the ground moved: swap the positions, leave the fill and the style alone.
+          // Only the ground moved: move the border, the label and the walls, leave the fill and the style alone.
           existing.line.polyline!.positions = ring as never
           existing.label.position = ring[top] as never
           existing.heights = heights
           if (existing.volume.length) {
             for (const e of existing.volume) viewer.entities.remove(e)
             const v = existing.volumeStyle!
-            existing.volume = buildVolume(zone, v.line, v.alpha, existing.selected)
+            existing.volume = buildVolume(zone, v.line, v.alpha, v.alert)
           }
           changed = true
           continue
@@ -1541,8 +1552,10 @@ export default function MapView({
         }
         changed = true
 
-        const line = level ? Color.fromCssColorString(ALERT_COLOR[level]) : dim ? ZONE_LINE.withAlpha(0.4) : ZONE_LINE
-        const fillAlpha = (selected ? Math.max(style.fill, 0.05) + 0.08 : style.fill) * (dim && !level ? 0.4 : 1)
+        // Advisories are white and ask nothing of the operator: they don't animate. Warnings and cautions do.
+        const alert = level && level !== 'advisory' ? Color.fromCssColorString(ALERT_COLOR[level]) : null
+        const line = dim && !level ? style.line.withAlpha(0.4) : style.line
+        const fillAlpha = (selected ? style.fill + 0.04 : style.fill) * (dim && !level ? 0.4 : 1)
         let fill: Entity | null = null
         if (groundReady && fillAlpha > 0) {
           // The fill needs only the shape's corners (a circle gets a coarse ring): triangulating
@@ -1551,20 +1564,21 @@ export default function MapView({
           fill = viewer.entities.add({
             polygon: {
               hierarchy: new PolygonHierarchy(corners.map((p) => Cartesian3.fromDegrees(p.lon, p.lat))),
-              material: new ColorMaterialProperty(line.withAlpha(level ? Math.max(fillAlpha, 0.12) : fillAlpha)),
+              material: new ColorMaterialProperty(
+                alert ? breathing(line, alert, Math.max(fillAlpha, 0.06), 0.2) : line.withAlpha(level ? Math.max(fillAlpha, 0.1) : fillAlpha),
+              ),
               classificationType: ClassificationType.TERRAIN,
             },
           })
         }
+        // A hairline border in the same colour, about 1.25 px (Cesium draws width plus half a pixel), a little
+        // translucent so the area's colour carries the zone, not its edge. The alert's colour while alerting.
         const lineEntity = viewer.entities.add({
           polyline: {
             positions: ring,
-            // Cesium draws a line this many pixels plus half a pixel. A one pixel line on a screen
-            // with a fractional pixel ratio lands between device pixels and beats along its length;
-            // about two device pixels stays even.
-            width: (level ? 1.5 : 1) + (selected ? 0.5 : 0),
+            width: 0.75,
             arcType: ArcType.NONE,
-            material: new ZoneLineMaterialProperty(line, style.dashLength ?? 0, style.dashPattern ?? 0b11111111).asProperty(),
+            material: new ZoneLineMaterialProperty((level ? Color.fromCssColorString(ALERT_COLOR[level]) : line).withAlpha(dim && !level ? 0.3 : 0.7)).asProperty(),
           },
         })
         // The label hangs off the outline's northernmost sample, at that sample's height: a label
@@ -1574,13 +1588,16 @@ export default function MapView({
           position: ring[top],
           label: {
             text: zone.name,
-            ...tag(line),
+            // A light tint of the zone's colour, not the colour itself: thin saturated strokes at 8 px read soft,
+            // and a halo fringed them grey. Near-white text with a hint of hue, no halo, stays crisp.
+            ...tag(Color.lerp(level ? Color.fromCssColorString(ALERT_COLOR[level]) : line, Color.WHITE, 0.6, new Color()).withAlpha(dim && !level ? 0.5 : 1)),
+            style: LabelStyle.FILL,
           },
         })
         // Its walls: barely there (the near and far wall overlap, so half what a fill would be), a little more while
         // selected or alerting, fainter still out of force.
-        const volumeStyle = { line, alpha: (level ? 0.12 : selected ? 0.09 : 0.06) * (dim && !level ? 0.5 : 1) }
-        const volume = buildVolume(zone, line, volumeStyle.alpha, selected)
+        const volumeStyle = { line, alpha: (level ? 0.06 : selected ? 0.05 : 0.03) * (dim && !level ? 0.5 : 1), alert }
+        const volume = buildVolume(zone, line, volumeStyle.alpha, alert)
         zoneEntities.set(zone.id, { fill, line: lineEntity, label, volume, volumeStyle, zone, points, heights, filled: wantsFill, level, selected, dim })
       }
       for (const [id, z] of zoneEntities) {
@@ -1590,6 +1607,7 @@ export default function MapView({
         changed = true
       }
       if (syncThreatVolume(resample)) changed = true
+      zonesAnimating = [...zoneEntities.values()].some((z) => z.volumeStyle?.alert)
       return changed
     }
     /**

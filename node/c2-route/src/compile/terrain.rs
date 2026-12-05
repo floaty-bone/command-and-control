@@ -20,6 +20,10 @@ pub const MAX_CELLS: usize = 40_000_000;
 const BLOCK: usize = 32;
 /// The width of the bands along the route the raster reads posts in, metres: about a GLO-30 square's side (0.25°).
 const BAND_M: f64 = 25_000.0;
+/// Cells at least this many blocks of posts across (`Ground::block_m`) read the blocks' maxima, so the posts need not
+/// be decoded (the track pass's 8 km cells over 1,900 squares took 130 s): a cell's height is then at most a block
+/// (~1 km) further round it, never lower, against a clearance radius that already reaches a whole cell round.
+const COARSE_BLOCKS: f64 = 4.0;
 
 /// How much of a box's terrain floor is held (`Raster::floor_range`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,6 +166,8 @@ impl Raster {
             }
             out
         };
+        // Cells many blocks of posts across (the coarse looks) read the blocks' maxima, not the posts (`highest_round`).
+        let coarse = ground.block_m().is_some_and(|b| cell >= COARSE_BLOCKS * b);
         // Cells `xs` of rows `ys`, row by row.
         let by_posts = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| -> Vec<f32> {
             let mut out = Vec::with_capacity(ys.len() * xs.len());
@@ -183,7 +189,8 @@ impl Raster {
                         (s, n) = (s.min(p.lat), n.max(p.lat));
                         (w, e) = (w.min(lon(p)), e.max(lon(p)));
                     }
-                    out.push(ground.highest_in(s, n, w, e).map_or(f32::NAN, |g| g as f32));
+                    let h = if coarse { ground.highest_round(s, n, w, e) } else { ground.highest_in(s, n, w, e) };
+                    out.push(h.map_or(f32::NAN, |g| g as f32));
                 }
                 below = above;
             }
@@ -374,6 +381,68 @@ impl Raster {
             .filter(|v| !v.is_nan())
             .fold(None, |m: Option<f32>, &v| Some(m.map_or(v, |m| m.min(v))))
             .map(|v| v as f64)
+    }
+
+    /// The highest floor in each block of `block` metres (`Ridges`), for asking how high the ground rises near a point
+    /// without reading every cell round it.
+    pub fn ridges(&self, block: f64) -> Ridges {
+        let k = (block / self.cell).ceil().max(1.0) as usize;
+        let (nx, ny) = (self.nx.div_ceil(k), self.ny.div_ceil(k));
+        let mut max = vec![f32::NEG_INFINITY; nx * ny];
+        for y in 0..self.ny {
+            for x in 0..self.nx {
+                let v = self.floor[y * self.nx + x];
+                if !v.is_nan() {
+                    let m = &mut max[(y / k) * nx + x / k];
+                    *m = m.max(v);
+                }
+            }
+        }
+        Ridges { s0: self.s0, d0: self.d0, cell: k as f64 * self.cell, nx, ny, max }
+    }
+
+    /// The highest floor held, m MSL; None where none is.
+    pub fn max_floor(&self) -> Option<f64> {
+        self.floor
+            .iter()
+            .filter(|v| !v.is_nan())
+            .fold(None, |m: Option<f32>, &v| Some(m.map_or(v, |m| m.max(v))))
+            .map(|v| v as f64)
+    }
+}
+
+/// The terrain floor's highest in blocks of the raster (`Raster::ridges`): how high the ground rises within some
+/// distance of a point, erring high by up to a block.
+#[derive(Debug, Clone)]
+pub struct Ridges {
+    s0: f64,
+    d0: f64,
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    /// Each block's highest floor, m MSL; -inf where none of it is held.
+    max: Vec<f32>,
+}
+
+impl Ridges {
+    /// The highest floor held within `r` of `p` (the blocks the square round it meets), m MSL; None where none is.
+    pub fn highest_within(&self, p: Sd, r: f64) -> Option<f64> {
+        let span = |lo: f64, hi: f64, o: f64, n: usize| -> Option<(usize, usize)> {
+            let (a, b) = (((lo - o) / self.cell).floor(), ((hi - o) / self.cell).floor());
+            if b < 0.0 || a > (n - 1) as f64 {
+                return None;
+            }
+            Some((a.max(0.0) as usize, (b as usize).min(n - 1)))
+        };
+        let (x0, x1) = span(p.s - r, p.s + r, self.s0, self.nx)?;
+        let (y0, y1) = span(p.d - r, p.d + r, self.d0, self.ny)?;
+        let mut best = f32::NEG_INFINITY;
+        for y in y0..=y1 {
+            for &v in &self.max[y * self.nx + x0..=y * self.nx + x1] {
+                best = best.max(v);
+            }
+        }
+        best.is_finite().then_some(best as f64)
     }
 }
 

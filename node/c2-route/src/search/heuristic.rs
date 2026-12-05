@@ -337,6 +337,10 @@ impl Heuristic {
                 None => true,
             })
             .collect();
+        // And those the mesh left out for it (`Mesh::left_out`), as they were counted when the mesh held them.
+        for b in crate::par::map(mesh.left_out.len(), |k| c.closed_always(mesh.left_out[k])).into_iter().flatten() {
+            *closers.entry(b).or_default() += 1;
+        }
         // Every join flown into each point: its length and course bin, worked out once.
         let mut first: Vec<u32> = Vec::with_capacity(mesh.len() + 1);
         for u in 0..mesh.len() as u32 {
@@ -404,12 +408,16 @@ impl Heuristic {
         // The backward search over points and levels.
         let floors: Vec<Option<f64>> = crate::par::map(mesh.len(), |u| c.floor(mesh.nodes[u].at));
         let cells: Vec<u32> = crate::par::map(mesh.len(), |u| grid.cell_of(mesh.nodes[u].at));
+        let caps: Vec<f64> = crate::par::map(mesh.len(), |u| c.fine_cap(mesh.nodes[u].at));
         let level_alt = |u: usize, k: usize| -> Option<f64> {
             if !open[u] {
                 return None;
             }
             let floor = floors[u];
             if k < nc {
+                if !c.has_level(k, caps[u]) {
+                    return None;
+                }
                 let a = c.levels[k];
                 return floor.is_none_or(|f| a >= f - 1e-6).then_some(a);
             }
@@ -497,33 +505,29 @@ impl Heuristic {
                 }
                 relax(v * nl + k, cost, &mut heap);
             }
-            // Level changes made at u into level k: from the levels the search changes into it from.
+            // Level changes made at u into level k: from the levels the search changes into it from (the next the
+            // point has under and over it, as `Search::next_level`).
             let mut from_levels: [Option<usize>; 3] = [None; 3];
             if k < nc {
-                if k > 0 {
-                    from_levels[0] = Some(k - 1);
-                }
-                if k + 1 < nc {
-                    from_levels[1] = Some(k + 1);
-                }
+                let under = (0..k).rev().find(|&j| level_alt(u, j).is_some());
+                from_levels[0] = under;
+                from_levels[1] = (k + 1..nc).find(|&j| level_alt(u, j).is_some());
                 // From the floor, when k is the first level over it.
-                if c.floor_level
-                    && let Some(f) = floors[u]
-                    && c.levels[k] >= f
-                    && (k == 0 || c.levels[k - 1] < f)
-                {
+                if c.floor_level && floors[u].is_some() && under.is_none() {
                     from_levels[2] = Some(nc);
                 }
-            } else if let Some(j) = (0..nc).find(|&j| c.levels[j] >= alt_u) {
+            } else if let Some(j) = (0..nc).find(|&j| level_alt(u, j).is_some()) {
                 // Into the floor, from the lowest level a point has.
                 from_levels[0] = Some(j);
             }
             for j in from_levels.into_iter().flatten() {
                 let Some(alt_j) = level_alt(u, j) else { continue };
+                // As the search charges it (`levels_crossed`).
+                let charge = s.level_change_cost * super::levels_crossed(alt_j, alt_u, c.params.band_step);
                 let cost = if alt_u > alt_j {
-                    fine_axis.at_least(climb, alt_j, alt_u) + s.level_change_cost
+                    fine_axis.at_least(climb, alt_j, alt_u) + charge
                 } else {
-                    s.level_change_cost - fine_axis.at_most(give, alt_u, alt_j)
+                    charge - fine_axis.at_most(give, alt_u, alt_j)
                 };
                 relax(u * nl + j, cost, &mut heap);
             }

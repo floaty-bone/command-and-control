@@ -371,7 +371,8 @@ mod tests {
         let corridor_keys = [
             "floor", "ceiling", "terrain_clearance", "terrain_clearance_radius", "wind_limit", "gust_limit", "convective_standoff",
             "convective_soft_band", "zone_buffer", "zone_soft_band", "zone_soft_cost", "threat_buffer", "detection_ratio",
-            "max_flight_time", "lateral_spacing", "fine_spacing", "fine_radius", "band_step", "corridor_width",
+            "max_flight_time", "lateral_spacing", "fine_spacing", "fine_radius", "band_step", "cruise_step", "fine_level_radius", "open_spacing",
+            "corridor_width",
             "track_width", "track_spacing", "tube_width",
             "hazard_cost.icing", "hazard_cost.turbulence", "hazard_cost.convection", "hazard_cost.precipitation", "hazard_cost.gust",
         ];

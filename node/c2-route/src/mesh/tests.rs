@@ -154,7 +154,7 @@ fn too_fine_is_refused_with_its_settings() {
 fn from_the_settings() {
     let e = resolve(0, &[]);
     let s = Spec::from_settings(&e, 30_000.0, 0.0);
-    assert_eq!((s.lateral, s.fine, s.fine_radius, s.width), (2000.0, 500.0, 4_000.0, 30_000.0));
+    assert_eq!((s.lateral, s.fine, s.fine_radius, s.width), (2000.0, 500.0, 2_000.0, 30_000.0));
     assert_eq!(corridor_width(&e), None);
     assert_eq!(auto_widths(40_000.0), vec![20_000.0, 40_000.0, 80_000.0, 160_000.0, 320_000.0, 500_000.0]);
     assert_eq!(auto_widths(1_000_000.0)[0], 250_000.0);

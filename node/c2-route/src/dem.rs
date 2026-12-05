@@ -64,17 +64,36 @@ impl Square {
         self.elev[i * self.nlon + j]
     }
 
+    fn grid(&self) -> Grid {
+        Grid { lat0: self.lat0, lon0: self.lon0, dlat: self.dlat, dlon: self.dlon, nlat: self.nlat, nlon: self.nlon }
+    }
+
     /// A longitude taken round to the square's side of the antimeridian.
     fn lon_in(&self, lon: f64) -> f64 {
-        self.lon0 + (lon - self.lon0 + 180.0).rem_euclid(360.0) - 180.0
+        self.grid().lon_in(lon)
     }
 
     fn lat1(&self) -> f64 {
-        self.lat0 + self.dlat * (self.nlat - 1) as f64
+        self.grid().lat1()
     }
 
     fn lon1(&self) -> f64 {
-        self.lon0 + self.dlon * (self.nlon - 1) as f64
+        self.grid().lon1()
+    }
+
+    /// Its block maxima (`Maxima`), blocks of `block` posts a side.
+    pub fn maxima(&self, block: usize) -> Maxima {
+        let b = block.max(1);
+        let (rows, cols) = (self.nlat.div_ceil(b), self.nlon.div_ceil(b));
+        let mut max = vec![f32::NEG_INFINITY; rows * cols];
+        for r in 0..self.nlat {
+            let row = &self.elev[r * self.nlon..(r + 1) * self.nlon];
+            let out = &mut max[(r / b) * cols..(r / b + 1) * cols];
+            for (c, &v) in row.iter().enumerate() {
+                out[c / b] = max_nan(out[c / b], v);
+            }
+        }
+        Maxima { grid: self.grid(), block: b, rows, cols, max }
     }
 
     pub fn covers(&self, lat: f64, lon: f64) -> bool {
@@ -109,21 +128,9 @@ impl Square {
     /// The highest post in or round the box (south, north, west, east, degrees; the posts on and just outside its
     /// edges included, so the ground drawn between posts anywhere in the box is no higher), within this square.
     pub fn highest_in(&self, south: f64, north: f64, west: f64, east: f64) -> Highest {
-        let (west, east) = (self.lon_in(west), self.lon_in(west) + (east - west));
-        if north < self.lat0 - 1e-9 || south > self.lat1() + 1e-9 || east < self.lon0 - 1e-9 || west > self.lon1() + 1e-9 {
+        let Some((r0, r1, c0, c1)) = self.grid().posts_round(south, north, west, east) else {
             return Highest::Outside;
-        }
-        let row = |lat: f64, up: bool| {
-            let f = (lat - self.lat0) / self.dlat;
-            let f = if up { (f - 1e-9).ceil() } else { (f + 1e-9).floor() };
-            f.clamp(0.0, (self.nlat - 1) as f64) as usize
         };
-        let col = |lon: f64, up: bool| {
-            let f = (lon - self.lon0) / self.dlon;
-            let f = if up { (f - 1e-9).ceil() } else { (f + 1e-9).floor() };
-            f.clamp(0.0, (self.nlon - 1) as f64) as usize
-        };
-        let (r0, r1, c0, c1) = (row(south, false), row(north, true), col(west, false), col(east, true));
         // No block wider than the range's narrow side fits inside it: start at the largest that can.
         let span = (r1 - r0 + 1).min(c1 - c0 + 1);
         let k = (usize::BITS - 1 - span.leading_zeros()) as usize;
@@ -177,6 +184,140 @@ impl Square {
     /// Bytes held, posts and index.
     pub fn bytes(&self) -> usize {
         4 * (self.elev.len() + self.levels.iter().map(|l| l.2.len()).sum::<usize>())
+    }
+}
+
+/// Where a square's posts are: the south-west post, the spacing, the count.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Grid {
+    lat0: f64,
+    lon0: f64,
+    dlat: f64,
+    dlon: f64,
+    nlat: usize,
+    nlon: usize,
+}
+
+impl Grid {
+    fn lon_in(&self, lon: f64) -> f64 {
+        self.lon0 + (lon - self.lon0 + 180.0).rem_euclid(360.0) - 180.0
+    }
+
+    fn lat1(&self) -> f64 {
+        self.lat0 + self.dlat * (self.nlat - 1) as f64
+    }
+
+    fn lon1(&self) -> f64 {
+        self.lon0 + self.dlon * (self.nlon - 1) as f64
+    }
+
+    /// The rows and columns of the posts in or round a box (those on and just outside its edges), None where it
+    /// misses the square.
+    fn posts_round(&self, south: f64, north: f64, west: f64, east: f64) -> Option<(usize, usize, usize, usize)> {
+        let (west, east) = (self.lon_in(west), self.lon_in(west) + (east - west));
+        if north < self.lat0 - 1e-9 || south > self.lat1() + 1e-9 || east < self.lon0 - 1e-9 || west > self.lon1() + 1e-9 {
+            return None;
+        }
+        let row = |lat: f64, up: bool| {
+            let f = (lat - self.lat0) / self.dlat;
+            let f = if up { (f - 1e-9).ceil() } else { (f + 1e-9).floor() };
+            f.clamp(0.0, (self.nlat - 1) as f64) as usize
+        };
+        let col = |lon: f64, up: bool| {
+            let f = (lon - self.lon0) / self.dlon;
+            let f = if up { (f - 1e-9).ceil() } else { (f + 1e-9).floor() };
+            f.clamp(0.0, (self.nlon - 1) as f64) as usize
+        };
+        Some((row(south, false), row(north, true), col(west, false), col(east, true)))
+    }
+}
+
+/// What the coarse looks read of a square: the highest post in each block of `block` × `block` posts (the last row
+/// and column of blocks the posts left over), NaN where a post in it isn't held. Every value is a post as held. A box
+/// reads every block it meets, so it gets the highest post in or round it and the rest of those blocks: never lower
+/// than `Square::highest_in`, at most a block's posts further round the box. Small enough to keep for every square
+/// (GLO-30's 0.25° at blocks of 32: 3.4 KB), so a wide box is answered without decoding the posts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Maxima {
+    grid: Grid,
+    pub block: usize,
+    rows: usize,
+    cols: usize,
+    max: Vec<f32>,
+}
+
+/// The blocks a square's `Maxima` are kept at, posts a side: about 1 km at GLO-30's 1″.
+pub const MAXIMA_BLOCK: usize = 32;
+
+const MAXIMA_MAGIC: &[u8; 4] = b"C2MX";
+
+impl Maxima {
+    /// The posts' spacing in latitude, metres (110,574 m a degree, the least): a cell is never smaller.
+    pub fn post_m(&self) -> f64 {
+        self.grid.dlat * 110_574.0
+    }
+
+    /// A block's side in latitude, metres.
+    pub fn block_m(&self) -> f64 {
+        self.post_m() * self.block as f64
+    }
+
+    /// The highest post in the blocks a box meets (degrees, as `Square::highest_in` takes them), within this square.
+    pub fn highest_round(&self, south: f64, north: f64, west: f64, east: f64) -> Highest {
+        let Some((r0, r1, c0, c1)) = self.grid.posts_round(south, north, west, east) else {
+            return Highest::Outside;
+        };
+        let b = self.block;
+        let mut m = f32::NEG_INFINITY;
+        for br in r0 / b..=r1 / b {
+            for &v in &self.max[br * self.cols + c0 / b..=br * self.cols + c1 / b] {
+                m = max_nan(m, v);
+            }
+        }
+        if m.is_nan() { Highest::Missing } else { Highest::Max(m) }
+    }
+
+    /// Bytes held.
+    pub fn bytes(&self) -> usize {
+        4 * self.max.len() + std::mem::size_of::<Maxima>()
+    }
+
+    /// As a node keeps it: magic, the grid (four f64, two u32), the block (u32), the maxima (f32), little endian.
+    pub fn encode(&self) -> Vec<u8> {
+        let g = &self.grid;
+        let mut out = Vec::with_capacity(48 + 4 * self.max.len());
+        out.extend_from_slice(MAXIMA_MAGIC);
+        for v in [g.lat0, g.lon0, g.dlat, g.dlon] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [g.nlat as u32, g.nlon as u32, self.block as u32] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in &self.max {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    /// From `encode`'s bytes, checked; None if they aren't a whole one.
+    pub fn decode(b: &[u8]) -> Option<Maxima> {
+        if b.len() < 48 || &b[..4] != MAXIMA_MAGIC {
+            return None;
+        }
+        let f = |at: usize| f64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+        let u = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        let grid = Grid { lat0: f(4), lon0: f(12), dlat: f(20), dlon: f(28), nlat: u(36), nlon: u(40) };
+        let block = u(44);
+        if block == 0 || grid.nlat < 2 || grid.nlon < 2 {
+            return None;
+        }
+        let (rows, cols) = (grid.nlat.div_ceil(block), grid.nlon.div_ceil(block));
+        let body = &b[48..];
+        if body.len() != 4 * rows * cols {
+            return None;
+        }
+        let max = body.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        Some(Maxima { grid, block, rows, cols, max })
     }
 }
 
@@ -235,6 +376,41 @@ mod tests {
         // The ground at the summit post is the post; beside it, between it and the next.
         assert_eq!(s.ground(lat, lon), Some(5000.0));
         assert!((s.ground(lat, lon + 0.5 * sp).unwrap() - 3000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn block_maxima_are_never_below_the_posts_and_read_no_further_than_their_blocks() {
+        let n = 101;
+        let s = square(n, |r, c| ((r * 7919 + c * 104_729) % 1013) as f32 * 1.37 - 200.0);
+        let m = Maxima::decode(&s.maxima(8).encode()).expect("its bytes read back");
+        let sp = 1.0 / 3600.0;
+        let mut seed = 777u64;
+        let mut next = |k: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % k
+        };
+        for _ in 0..5_000 {
+            let (a, b, c, d) = (next(n), next(n), next(n), next(n));
+            let (r0, r1, c0, c1) = (a.min(b), a.max(b), c.min(d), c.max(d));
+            let (south, north) = (31.0 + r0 as f64 * sp, 31.0 + r1 as f64 * sp);
+            let (west, east) = (-8.0 + c0 as f64 * sp, -8.0 + c1 as f64 * sp);
+            let (Highest::Max(exact), Highest::Max(round)) =
+                (s.highest_in(south, north, west, east), m.highest_round(south, north, west, east))
+            else {
+                panic!("held everywhere");
+            };
+            assert!(round >= exact, "{r0}..{r1} × {c0}..{c1}");
+            // The blocks the box meets, and nothing past them.
+            let wide = brute(&s, r0 / 8 * 8, (r1 / 8 * 8 + 7).min(n - 1), c0 / 8 * 8, (c1 / 8 * 8 + 7).min(n - 1));
+            assert_eq!(round.to_bits(), wide.to_bits(), "{r0}..{r1} × {c0}..{c1}");
+        }
+        assert_eq!(m.highest_round(32.0, 33.0, -8.0, -7.0), Highest::Outside);
+        let holed = square(9, |r, c| if (r, c) == (4, 4) { f32::NAN } else { 100.0 }).maxima(4);
+        let at = |k: f64| (31.0 + k * sp, -8.0 + k * sp);
+        let ((la, lo), (la2, lo2)) = (at(4.0), at(2.0));
+        assert_eq!(holed.highest_round(la, la, lo, lo), Highest::Missing);
+        assert_eq!(holed.highest_round(31.0, la2, -8.0, lo2), Highest::Max(100.0));
+        assert!(Maxima::decode(&holed.encode()[..50]).is_none());
     }
 
     #[test]
