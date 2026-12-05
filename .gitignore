@@ -5,3 +5,6 @@
 geodesy/egm2008-1.pgm
 # The terrain store (--terrain-store): GLO-30 tiles as published.
 node/terrain-store/
+
+# Local scratch: design notes and parked code, kept out of the repository.
+/junk/
