@@ -3,3 +3,6 @@ contact_links:
   - name: Security vulnerability
     url: https://github.com/floaty-bone/command-and-control/security/advisories/new
     about: Report security problems privately, never in a public issue.
+  - name: Documentation
+    url: https://floaty-bone.github.io/command-and-control/
+    about: The operator guide, running the system, reference and design. Check here before asking how something works.

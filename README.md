@@ -8,13 +8,15 @@ Every vehicle, operator laptop and gateway runs the same node. They share one pi
 central server, keep working when links drop or the internet is cut, and merge cleanly when they reconnect.
 
 [![CI](https://github.com/floaty-bone/command-and-control/actions/workflows/ci.yml/badge.svg)](https://github.com/floaty-bone/command-and-control/actions/workflows/ci.yml)
+[![Docs](https://github.com/floaty-bone/command-and-control/actions/workflows/docs.yml/badge.svg)](https://floaty-bone.github.io/command-and-control/)
 ![Rust](https://img.shields.io/badge/node-Rust%202024-b7410e)
 ![TypeScript](https://img.shields.io/badge/console-TypeScript%20%C2%B7%20React%2019%20%C2%B7%20Cesium-3178c6)
 ![C++20](https://img.shields.io/badge/firmware-C%2B%2B20%20%C2%B7%20STM32-00599c)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
-[Getting started](docs/getting-started.md) · [Architecture](docs/architecture/README.md) ·
-[Documentation](docs/README.md) · [Decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md)
+[Documentation site](https://floaty-bone.github.io/command-and-control/) · [Getting started](docs/getting-started.md) ·
+[Operator guide](docs/operator-guide/README.md) · [Architecture](docs/architecture/README.md) ·
+[Decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -138,13 +140,15 @@ What each drill proves is in [docs/testing.md](docs/testing.md).
 | | |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Run the demo and tour the console |
+| [Operator guide](docs/operator-guide/README.md) · [Shortcuts](docs/operator-guide/shortcuts.md) | Using the console: the picture, orders, zones, alerts, the agent, the mesh |
 | [Running](docs/RUNNING.md) · [CLI reference](docs/reference/cli.md) | Every way to run it, every option |
 | [Offline operations](docs/offline.md) · [Interoperability](docs/interoperability.md) | Denied environments; TAK, Lattice, history |
 | [Architecture](docs/architecture/README.md) · [Decisions](docs/adr/README.md) · [Security](docs/security.md) | How and why it is built |
 | [Testing](docs/testing.md) · [Contributing](CONTRIBUTING.md) | Working on the code |
-| [Progress](docs/PROGRESS.md) · [Changelog](CHANGELOG.md) · [Known issues](docs/ISSUES.md) | Where it stands |
+| [Progress](docs/PROGRESS.md) · [Changelog](CHANGELOG.md) · [Known issues](https://github.com/floaty-bone/command-and-control/issues?q=is%3Aissue+is%3Aopen+label%3Aknown-issue) | Where it stands |
 
-The full index is [docs/README.md](docs/README.md).
+All of it is published, with search, at **[floaty-bone.github.io/command-and-control](https://floaty-bone.github.io/command-and-control/)**; the index in the
+repository is [docs/README.md](docs/README.md).
 
 ## Status
 

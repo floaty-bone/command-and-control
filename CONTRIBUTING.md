@@ -35,8 +35,8 @@ Work is planned as numbered **roadmap items** ([docs/PROGRESS.md](docs/PROGRESS.
 Code comments cite plans by name and step (`ROUTE_PLANNING_PLAN step 4.2`), so plan files keep their names. When an
 item changes what an earlier one built, follow **Changing earlier work** in [docs/README.md](docs/README.md#changing-earlier-work).
 
-Known problems go in [docs/ISSUES.md](docs/ISSUES.md) (deleted when fixed); ideas for later in
-[docs/FUTURE.md](docs/FUTURE.md).
+Known problems are [GitHub issues labelled `known-issue`](https://github.com/floaty-bone/command-and-control/issues?q=is%3Aissue+is%3Aopen+label%3Aknown-issue), closed from the commit that fixes them; ideas
+for later go in [docs/FUTURE.md](docs/FUTURE.md).
 
 ## Making a change
 
@@ -67,8 +67,9 @@ See [firmware/README.md](firmware/README.md).
 the TypeScript with `npm run generate` and commit it with the schema change. The Rust types are generated at build
 time.
 
-**UI.** The console follows the design guidelines in [CLAUDE.md](CLAUDE.md): Ableton Live's density and restraint,
-Cubase's fixed zones and inspector; 11px type, one line per item, one accent colour.
+**UI.** The console follows the [UI guidelines](docs/ui-guidelines.md): Ableton Live's density and restraint,
+Cubase's fixed zones and inspector; 11px type, one line per item, one accent colour. [CLAUDE.md](CLAUDE.md) imports
+the same page for AI coding agents.
 
 ## Testing
 
@@ -86,15 +87,25 @@ need a running mesh and are run by hand for the change they cover.
 
 ## Documentation
 
-Docs change in the same commit as the behaviour they describe.
+Docs change in the same commit as the behaviour they describe. `docs/` is published as the
+[documentation site](https://floaty-bone.github.io/command-and-control/) by [.github/workflows/docs.yml](.github/workflows/docs.yml) on every push to
+`master`; pages are listed in [docs/SUMMARY.md](docs/SUMMARY.md). The same workflow fails a pull request with a
+relative link that leads nowhere. To preview the site, install [mdBook](https://rust-lang.github.io/mdBook/) and run,
+from the repository root:
+
+```sh
+python .github/scripts/prepare-book.py && mdbook serve target/book-src
+```
 
 | You changed | Update |
 | --- | --- |
 | A step of an item | Its `LOG.md`, and [docs/PROGRESS.md](docs/PROGRESS.md) when the step is done |
+| Something an operator sees or does in the console | The [operator guide](docs/operator-guide/README.md), and [shortcuts](docs/operator-guide/shortcuts.md) for a key |
 | A command-line option | [docs/reference/cli.md](docs/reference/cli.md) |
 | How to run something | [docs/RUNNING.md](docs/RUNNING.md) |
 | How a part works | [docs/architecture/](docs/architecture/README.md), and its diagram |
-| A decision with lasting consequences | A new record in [docs/adr/](docs/adr/README.md) |
+| A decision with lasting consequences | A new record in [docs/adr/](docs/adr/README.md), listed in [docs/SUMMARY.md](docs/SUMMARY.md) |
+| A new page in `docs/` | [docs/SUMMARY.md](docs/SUMMARY.md) and [docs/README.md](docs/README.md) |
 | Something users will notice | [CHANGELOG.md](CHANGELOG.md) under *Unreleased* |
 
 ## Commits and pull requests

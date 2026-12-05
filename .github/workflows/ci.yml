@@ -35,7 +35,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
       - name: Test
-        # Two tests are skipped until their open issues are fixed (docs/ISSUES.md).
+        # Two tests are skipped until their issues are fixed: #23 and #24.
         run: >-
           cargo test --workspace --locked --
           --skip the_next_edition_takes_over_at_its_time
@@ -59,7 +59,7 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Unit checks
-        # check:schema and check:picture are left out until their open issues are fixed (docs/ISSUES.md).
+        # check:schema and check:picture are left out until #25 is fixed.
         run: |
           npm run check:identity
           npm run check:when

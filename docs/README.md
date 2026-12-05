@@ -1,9 +1,17 @@
 # Documentation
 
 Start with the page for what you want to do. Everything here lives in the repository and changes in the same commit
-as the code it describes.
+as the code it describes. The same pages are published as a website, with search:
+**[floaty-bone.github.io/command-and-control](https://floaty-bone.github.io/command-and-control/)**.
 
-## Use it
+## Operate it
+
+| | |
+| --- | --- |
+| [Operator guide](operator-guide/README.md) | Using the console: the window, the picture, orders, zones and rules, alerts and tasks, the agent, the mesh |
+| [Keyboard shortcuts](operator-guide/shortcuts.md) | Every key |
+
+## Run it
 
 | | |
 | --- | --- |
@@ -36,7 +44,7 @@ as the code it describes.
 | [Node workspace](../node/README.md) | The Rust crates: node, planner, weather, agent |
 | [Console](../frontend/README.md) | The React and Cesium console, and the simulator |
 | [Firmware](../firmware/README.md) | The STM32 flight controller, its vehicles and boards |
-| [UI guidelines](../CLAUDE.md) | The console's design philosophy and visual rules |
+| [UI guidelines](ui-guidelines.md) | The console's design philosophy and visual rules |
 
 ## Project status
 
@@ -44,7 +52,7 @@ as the code it describes.
 | --- | --- |
 | [PROGRESS.md](PROGRESS.md) | What is built and what is next: the roadmap and the benchmark scorecard |
 | [CHANGELOG.md](../CHANGELOG.md) | Notable changes by milestone |
-| [ISSUES.md](ISSUES.md) | Known problems left for later; deleted when fixed |
+| [Known issues](https://github.com/floaty-bone/command-and-control/issues?q=is%3Aissue+is%3Aopen+label%3Aknown-issue) | Known problems left for later, as GitHub issues ([index](ISSUES.md)) |
 | [FUTURE.md](FUTURE.md) | Ideas for one day |
 
 ## Reference
@@ -54,8 +62,6 @@ as the code it describes.
 | [MCU_CONTRACT.md](reference/MCU_CONTRACT.md) | The contract between a node and its flight controller |
 | [WEATHER_ONBOARD.md](reference/WEATHER_ONBOARD.md) | What a node holds of weather and terrain for its planner, and how to read it |
 | [LATTICE_BENCHMARK.md](reference/LATTICE_BENCHMARK.md) | Feature-by-feature scorecard against Lattice's public developer docs |
-| [LATTICE_ARCHITECTURE.md](reference/LATTICE_ARCHITECTURE.md) | Lattice's published architecture and data flows |
-| [LATTICE_TECH_STACK.md](reference/LATTICE_TECH_STACK.md) | Lattice's technology stack compared with its peers |
 
 ## Roadmap items
 

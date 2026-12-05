@@ -1,13 +1,12 @@
 # Architecture
 
 The target system: what runs on each node, how nodes talk, how data is shaped and replicated, and where we
-deliberately depart from Lattice. Today's app is a single React frontend running a local simulation
-([PROGRESS.md](../PROGRESS.md)); §14 explains how it grows into this. This is the design; the code as it stands is
+deliberately depart from Lattice. The node core is built and runs on PCs; the hardware phase waits for the board
+([PROGRESS.md](../PROGRESS.md)); §14 explains how the system grew into this. This is the design; the code as it stands is
 drawn in [diagrams/](./README.md), and outside data has its own page, [DATA_SOURCES.md](./DATA_SOURCES.md).
 
-Sources: Lattice's public model ([LATTICE_ARCHITECTURE.md](../reference/LATTICE_ARCHITECTURE.md),
-[LATTICE_BENCHMARK.md](../reference/LATTICE_BENCHMARK.md), [LATTICE_TECH_STACK.md](../reference/LATTICE_TECH_STACK.md)),
-plus our own design review. From Lattice we take the data model, the task lifecycle and the stream API. The parts
+Sources: Lattice's public developer documentation (scored feature by feature in
+[LATTICE_BENCHMARK.md](../reference/LATTICE_BENCHMARK.md)), plus our own design review. From Lattice we take the data model, the task lifecycle and the stream API. The parts
 Lattice doesn't publish, or gets wrong for us, are our own: clocks, merge rules, the vehicle process split and the
 transport.
 
