@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS onboard(id TEXT PRIMARY KEY, source TEXT NOT NULL, by
 -- Pieces of objects on their way (MESH_DATA_PLAN.md step 2), until the whole is in.
 CREATE TABLE IF NOT EXISTS pieces(object_id TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL,
     PRIMARY KEY(object_id, n));
+-- Each terrain square's block maxima (`c2_route::dem::Maxima`), made from it here (`maxima::run`): what the coarse
+-- looks read instead of the posts. Derived, never sent; one whose square is gone is let go.
+CREATE TABLE IF NOT EXISTS square_maxima(id TEXT PRIMARY KEY, bytes BLOB NOT NULL);
 ";
 
 impl Db {
@@ -347,6 +350,31 @@ impl Db {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
+    }
+
+    /// A terrain square's block maxima, if made (`square_maxima`). None too where the table isn't there: an older
+    /// node's database, read by a planner.
+    pub fn maxima(&self, id: &str) -> Option<Vec<u8>> {
+        self.conn.query_row("SELECT bytes FROM square_maxima WHERE id = ?1", [id], |row| row.get(0)).optional().ok().flatten()
+    }
+
+    pub fn put_maxima(&self, id: &str, bytes: &[u8]) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO square_maxima(id, bytes) VALUES(?1, ?2)", params![id, bytes])?;
+        Ok(())
+    }
+
+    /// Up to `n` held objects of `content_type` with no block maxima made yet.
+    pub fn without_maxima(&self, content_type: &str, n: usize) -> Result<Vec<String>> {
+        let mut q = self.conn.prepare(
+            "SELECT id FROM objects WHERE content_type = ?1 AND id NOT IN (SELECT id FROM square_maxima) LIMIT ?2",
+        )?;
+        let rows = q.query_map(params![content_type, n as i64], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// Lets go of the block maxima whose square is no longer held; how many.
+    pub fn drop_orphan_maxima(&self) -> Result<usize> {
+        self.conn.execute("DELETE FROM square_maxima WHERE id NOT IN (SELECT id FROM objects)", [])
     }
 
     /// Every source entity held, with its owner, read without restoring anything: for `c2-node data export`, which

@@ -260,6 +260,15 @@ fn piece(m: &Model, t: &Tables, s: &State, lo: f64, hi: f64, up: bool, ci: f64, 
     })
 }
 
+/// How many `level_change_cost`s a level change from one height to another (m MSL) is charged: the `band_step` lines it
+/// crosses, at least one. The cruise levels are `cruise_step` apart (500 m) and some sit just clear of a zone, so a
+/// change is priced by the height it covers, as it was when every level was a band apart: a 500 m climb as two, a
+/// climb through a level just over a zone's top as the bands it crosses.
+pub fn levels_crossed(from: f64, to: f64, band_step: f64) -> f64 {
+    let s = band_step.max(1.0);
+    ((from / s).floor() - (to / s).floor()).abs().max(1.0)
+}
+
 /// A level change from one height to another (m MSL) at a state: a piece at a time on the tables' altitudes. A
 /// climb is never cheaper than its cruise; a descent never gives back more than climbing the same piece costs.
 /// None where some piece can't be flown.
@@ -613,6 +622,8 @@ struct Search<'a> {
     /// Levels a point has: the cruise levels, then the floor's.
     nl: usize,
     floors: Vec<Option<f64>>,
+    /// How high each point's fine levels reach (`Constraints::fine_cap`).
+    caps: Vec<f64>,
     time_on: Vec<bool>,
     labels: Vec<Label>,
     heads: Vec<u32>,
@@ -655,14 +666,28 @@ impl<'a> Search<'a> {
         self.c.floor_level.then_some(self.c.levels.len() as u16)
     }
 
-    /// A level's height at a point; None where the point doesn't have it (under the floor, or no floor held).
+    /// A level's height at a point; None where the point doesn't have it (under the floor, no floor held, or a fine
+    /// level over the ground near it: `Constraints::has_level`).
     fn level_alt(&self, node: u32, k: u16) -> Option<f64> {
         let floor = self.floors[node as usize];
         if (k as usize) < self.c.levels.len() {
+            if !self.c.has_level(k as usize, self.caps[node as usize]) {
+                return None;
+            }
             let a = self.c.levels[k as usize];
             return (floor.is_none_or(|f| a >= f - 1e-6)).then_some(a);
         }
         floor.filter(|&f| f <= self.c.params.ceiling + 1e-6)
+    }
+
+    /// The next cruise level a point has over (`up`) or under level `k`: where a level change from `k` goes.
+    fn next_level(&self, node: u32, k: u16, up: bool) -> Option<u16> {
+        let nc = self.c.levels.len() as u16;
+        if up {
+            (k + 1..nc).find(|&j| self.level_alt(node, j).is_some())
+        } else {
+            (0..k).rev().find(|&j| self.level_alt(node, j).is_some())
+        }
     }
 
     fn time_in_state(&self, alt: f64) -> bool {
@@ -828,7 +853,7 @@ impl<'a> Search<'a> {
         }
         let state = burn(m, &l.state, x.used);
         let counted = l.level != START && (alt - l.alt).abs() >= 1.0;
-        let levels = if counted { self.s.level_change_cost } else { 0.0 };
+        let levels = if counted { self.s.level_change_cost * levels_crossed(l.alt, alt, self.c.params.band_step) } else { 0.0 };
         self.push(Label {
             cost: l.cost + x.cost(self.s.cost_index) + levels,
             left: m.left(&state),
@@ -960,19 +985,21 @@ impl<'a> Search<'a> {
             && l.level == fl
         {
             // From the floor to the first level over it.
-            if let Some(k) = (0..nc).find(|&k| self.c.levels[k as usize] >= l.alt) {
+            if let Some(k) = (0..nc).find(|&k| self.level_alt(l.node, k).is_some()) {
                 self.change(id, &l, k);
             }
         } else {
-            if l.level + 1 < nc {
-                self.change(id, &l, l.level + 1);
+            // To the next level the point has, up and down.
+            if let Some(k) = self.next_level(l.node, l.level, true) {
+                self.change(id, &l, k);
             }
-            if l.level > 0 {
-                self.change(id, &l, l.level - 1);
+            let down = self.next_level(l.node, l.level, false);
+            if let Some(k) = down {
+                self.change(id, &l, k);
             }
             if let Some(fl) = self.floor_index()
-                && let Some(f) = self.floors[l.node as usize]
-                && (l.level == 0 || self.c.levels[l.level as usize - 1] < f)
+                && self.floors[l.node as usize].is_some()
+                && down.is_none()
             {
                 // The lowest level a point has goes down to its floor.
                 self.change(id, &l, fl);
@@ -1084,6 +1111,7 @@ pub fn search_with(mesh: &Mesh, c: &Constraints, air: &AirGrid, h: &Heuristic, p
         s,
         nl,
         floors: mesh.nodes.iter().map(|n| c.floor(n.at)).collect(),
+        caps: mesh.nodes.iter().map(|n| c.fine_cap(n.at)).collect(),
         time_on: Vec::new(),
         labels: Vec::new(),
         heads: vec![NONE; mesh.len() * nl.max(1)],

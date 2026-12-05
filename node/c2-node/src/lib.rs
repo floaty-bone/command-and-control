@@ -34,6 +34,7 @@ pub mod machine;
 #[cfg(feature = "bridges")]
 pub mod lattice;
 pub mod masking;
+pub mod maxima;
 pub mod mcu;
 pub mod mesh;
 pub mod node;

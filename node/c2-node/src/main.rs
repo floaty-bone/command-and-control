@@ -531,6 +531,8 @@ async fn main() -> std::io::Result<()> {
     }
     // What it holds of versioned sources, checked again now and then (CRITICAL_DATA_PLAN.md step 3).
     tokio::spawn(c2_node::scrub::run(node.clone()));
+    // Each terrain square's block maxima, for the planner's coarse looks.
+    tokio::spawn(c2_node::maxima::run(node.clone()));
     if let (Some(endpoint), Some(asset), Some(home)) = (args.mcu, args.mcu_asset, args.mcu_home) {
         let (mut mcu, commands) = c2_node::mcu::Mcu::new(asset.clone(), home);
         mcu.expected_vehicle = args.mcu_vehicle;

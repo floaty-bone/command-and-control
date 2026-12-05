@@ -23,9 +23,8 @@ use crate::settings::{Effective, Value};
 const OPTION_CIS: [f64; 3] = [1.0, 0.0, 5.0];
 /// The most options besides the direct line.
 const MAX_OPTIONS: usize = 2;
-/// The routes listed besides the plan's when `options` isn't set: both other cost indices, Direct, and under avoid
-/// what allowing exposure saves.
-const DEFAULT_OPTIONS: f64 = 4.0;
+/// The routes planned besides the plan's when `options` isn't set: none, one plan from its settings.
+const DEFAULT_OPTIONS: f64 = 0.0;
 /// An option differing from the route by less than this share in both time and fuel isn't worth a line.
 const DIFFERENT: f64 = 0.01;
 /// The bisection's steps on the cost index.

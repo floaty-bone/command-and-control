@@ -583,7 +583,7 @@ fn cruise_alt(d: &Described) -> f64 {
 fn with_the_wind_changing_with_height_it_cruises_at_the_band_the_arithmetic_picks() {
     let (m, t) = jet();
     // The search's band arithmetic: the MINCO refinement is free to fly between the bands.
-    let e = resolve(0, &[&changes(&[], &[("bands", "1500,4500"), ("refine", "off")])]);
+    let e = resolve(0, &[&changes(&[("options", 4.0)], &[("bands", "1500,4500"), ("refine", "off")])]);
     let shear = Shear { from_m: 3000.0, mps: 25.0 };
     let a = LatLon::new(31.0, -8.0);
     for course in [90.0, 270.0] {
@@ -608,7 +608,7 @@ fn with_the_wind_changing_with_height_it_cruises_at_the_band_the_arithmetic_pick
             assert!(route.points.iter().any(|p| p.why.starts_with("Climbs to ") && p.why.contains("kt more tailwind")), "{:?}", route.points.iter().map(|p| &p.why).collect::<Vec<_>>());
             assert!(route.points.iter().any(|p| p.why.starts_with("Climbs to 4,500 m")));
         }
-        // The direct line is always offered.
+        // The direct line is offered when options are asked for.
         assert!(o.options.iter().any(|d| d.label == "Direct"));
     }
 }
@@ -909,6 +909,11 @@ fn an_exposure_allowance_saves_what_its_option_says() {
     let threats = [threat("SAM-1", f.to_latlon(Sd::new(10.0 * KM, 0.0)), 2.0 * KM, false)];
     let e = resolve(0, &[&changes(&[("corridor_width", 20.0), ("exposure_allowance_s", 120.0)], &[])]);
     let r = Request { inputs: Inputs { threats: &threats, ..Default::default() }, ..request(m, t, a, b, 1500.0, 0.8, &Calm, &e) };
+    // By default the plan alone: no other route is planned.
+    let alone = options(&r);
+    assert!(alone.route.is_some() && alone.options.is_empty(), "{:?}", alone.options.iter().map(|x| &x.label).collect::<Vec<_>>());
+    let e = resolve(0, &[&changes(&[("corridor_width", 20.0), ("exposure_allowance_s", 120.0), ("options", 4.0)], &[])]);
+    let r = Request { inputs: Inputs { threats: &threats, ..Default::default() }, ..request(m, t, a, b, 1500.0, 0.8, &Calm, &e) };
     let o = options(&r);
     let best = o.route.expect("a route round it");
     assert_eq!(best.cost.exposed_s, 0.0, "avoided");
@@ -1069,9 +1074,10 @@ fn the_track_pass_finds_a_jet_stream_the_straight_corridor_cannot_reach() {
     // Cheaper than the straight corridor's route, and as cheap as the wide corridor's.
     assert!(f_on.cost.total < 0.99 * f_off.cost.total, "{:.3} against {:.3}", f_on.cost.total, f_off.cost.total);
     assert!(f_on.cost.total <= 1.001 * f_wide.cost.total, "{:.3} against the wide {:.3}", f_on.cost.total, f_wide.cost.total);
-    // No bigger than the straight corridor (the tube is half its width), and far smaller than the wide one.
+    // No bigger than the straight corridor (the tube is half its width), and smaller than the wide one. Not half its
+    // size any more: since the open mesh is 32 km (2026-11-17) the wide corridor's extra width is mostly open and cheap.
     assert!(tube.nodes <= off.tries[0].nodes, "{} points against {}", tube.nodes, off.tries[0].nodes);
-    assert!(tube.nodes < wide.tries[0].nodes / 2, "{} points against the wide {}", tube.nodes, wide.tries[0].nodes);
+    assert!(tube.nodes < wide.tries[0].nodes, "{} points against the wide {}", tube.nodes, wide.tries[0].nodes);
 }
 
 /// TRACK_PLAN step 4: a long route with the stream on the line. The track pass runs and stays near the line, so no

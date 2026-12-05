@@ -46,14 +46,25 @@ pub struct Spec {
 /// The most points a mesh may have: about 40 MB with its joins.
 pub const MAX_NODES: usize = 1_500_000;
 
-/// The spacing in the open (`Spec::open`), metres: a long route's corridor is mostly sea or plain far from anything,
-/// where 2 km between points only multiplied the work (the 5,700 km Atlantic order: 767,000 points at 2 km).
-pub const OPEN_SPACING_M: f64 = 16_000.0;
+/// The spacing in the open (`Spec::open`, `open_spacing`), metres: a long route's corridor is mostly sea or plain far
+/// from anything, where 2 km between points only multiplied the work (the 5,700 km Atlantic order: 767,000 points at
+/// 2 km). 16 km at first; 32 km on 2026-11-17: only the wind changes there, and the global models are 13–25 km
+/// apart. Each join is still checked every few hundred metres along it, so nothing between points is missed.
+pub const OPEN_SPACING_M: f64 = 32_000.0;
+/// The most `lateral_spacing` is when auto, metres.
+pub const LATERAL_MAX_M: f64 = 16_000.0;
 
 /// Where the mesh may be coarser than `lateral_spacing` (`Mesh::build_open`): whether nothing in a box (in the frame,
 /// metres) would be missed by points `open_spacing` apart.
 pub trait Open: Sync {
     fn open(&self, b: Bbox) -> bool;
+
+    /// Whether a point is closed at every height and every time (inside an always-active keep-out from the ground
+    /// up, ground over the ceiling): no route can be there, and the search's heuristic leaves it out already, so the
+    /// mesh doesn't make it. Joins between the points round it are made as before, and checked as before.
+    fn closed(&self, _p: Sd) -> bool {
+        false
+    }
 }
 
 /// The narrowest corridor `auto` starts with, metres.
@@ -75,16 +86,21 @@ pub const FINE_M: f64 = 500.0;
 /// When auto, `lateral_spacing` is about the distance over this: a route that long is planned on about as many
 /// points as a short one.
 pub const LATERAL_PER_LENGTH: f64 = 100.0;
+/// When auto, `fine_radius` is this many fine steps: the band of fine points round an outline, two rows each side
+/// (4 km at a fixed radius was eight rows on a short route).
+pub const FINE_RADIUS_STEPS: f64 = 2.0;
+/// And at least this, metres: at 1 km (two 500 m steps) a short route round a keep-out cost 0.8% more.
+pub const FINE_RADIUS_MIN_M: f64 = 2_000.0;
 /// When auto, `fine_spacing` is no coarser than `lateral_spacing` over this.
 pub const FINE_PER_LATERAL: f64 = 8.0;
 
 /// `lateral_spacing` when auto, for a route `length_m` long: `LATERAL_M` × 2ⁿ, the largest no more than a hundredth
-/// of the distance (`LATERAL_PER_LENGTH`), at most `OPEN_SPACING_M`. 2 km to 400 km, 4 km to 800 km, 8 km to 1,600
+/// of the distance (`LATERAL_PER_LENGTH`), at most `LATERAL_MAX_M`. 2 km to 400 km, 4 km to 800 km, 8 km to 1,600
 /// km, then 16 km. Over 900 km of wind the 8 km mesh planned the same route as 2 km in a sixth of the search and
 /// cheaper (40.82 kg against 40.89): a finer mesh pays turns to follow a line the coarse one flies in long joins.
 pub fn auto_lateral(length_m: f64) -> f64 {
     let mut m = LATERAL_M;
-    while m * 2.0 <= (length_m / LATERAL_PER_LENGTH).min(OPEN_SPACING_M) + 1e-6 {
+    while m * 2.0 <= (length_m / LATERAL_PER_LENGTH).min(LATERAL_MAX_M) + 1e-6 {
         m *= 2.0;
     }
     m
@@ -95,11 +111,12 @@ impl Spec {
     /// `corridor_width`, or one of `auto_widths`), for a route `length_m` long (for the spacings when auto).
     pub fn from_settings(e: &Effective, width_m: f64, length_m: f64) -> Spec {
         let lateral = num(e, "lateral_spacing").unwrap_or_else(|| auto_lateral(length_m));
+        let fine = num(e, "fine_spacing").unwrap_or((lateral / FINE_PER_LATERAL).max(FINE_M));
         Spec {
             lateral,
-            fine: num(e, "fine_spacing").unwrap_or((lateral / FINE_PER_LATERAL).max(FINE_M)),
-            fine_radius: num(e, "fine_radius").unwrap_or(4_000.0),
-            open: OPEN_SPACING_M,
+            fine,
+            fine_radius: num(e, "fine_radius").unwrap_or((FINE_RADIUS_STEPS * fine).max(FINE_RADIUS_MIN_M)),
+            open: num(e, "open_spacing").unwrap_or(OPEN_SPACING_M),
             width: width_m,
             tube: None,
             max_nodes: MAX_NODES,
@@ -145,6 +162,8 @@ pub struct Mesh {
     adj: Vec<u32>,
     pub a: u32,
     pub b: u32,
+    /// The points left out as closed at every height and time (`Open::closed`): said in why there is no route.
+    pub left_out: Vec<Sd>,
 }
 
 const DIRS: [(i64, i64); 16] = [
@@ -178,6 +197,10 @@ struct Builder<'a> {
     max_nodes: usize,
     features: &'a [Shape],
     found: HashMap<(i64, i64), i64>,
+    /// Points found closed at every height and time, and those found not.
+    closed: HashMap<(i64, i64), bool>,
+    /// B's lattice column, if it falls on the lattice.
+    b_at: i64,
 }
 
 impl Builder<'_> {
@@ -196,6 +219,16 @@ impl Builder<'_> {
 
     fn inside(&self, p: Sd) -> bool {
         self.tube.holds(p, 1e-6)
+    }
+
+    /// A point closed at every height and time (`Open::closed`), asked once a point; never A or B.
+    fn closed(&mut self, i: i64, j: i64) -> bool {
+        if (i, j) == (0, 0) || (i, j) == (self.b_at, 0) || self.found.contains_key(&(i, j)) {
+            return false;
+        }
+        let Some(o) = self.open else { return false };
+        let at = self.at(i, j);
+        *self.closed.entry((i, j)).or_insert_with(|| o.closed(at))
     }
 
     fn at(&self, i: i64, j: i64) -> Sd {
@@ -232,7 +265,7 @@ impl Builder<'_> {
             }
         }
         for (i, j) in [(i0, j0), (i0 + size, j0), (i0, j0 + size), (i0 + size, j0 + size)] {
-            if !self.inside(self.at(i, j)) {
+            if !self.inside(self.at(i, j)) || self.closed(i, j) {
                 continue;
             }
             let e = self.found.entry((i, j)).or_insert(size);
@@ -295,6 +328,8 @@ impl Mesh {
             max_nodes: spec.max_nodes,
             features: &all,
             found: HashMap::new(),
+            closed: HashMap::new(),
+            b_at: (length / fine).round() as i64,
         };
         let cell_m = top as f64 * fine;
         let i0 = (corridor.s0 / cell_m).floor() as i64;
@@ -311,6 +346,8 @@ impl Mesh {
                 b.cell(si, sj, top, &near)?;
             }
         }
+        let mut left_out: Vec<Sd> = b.closed.iter().filter(|&(_, &c)| c).map(|(&(i, j), _)| Sd::new(i as f64 * fine, j as f64 * fine)).collect();
+        left_out.sort_by(|p, q| p.s.total_cmp(&q.s).then(p.d.total_cmp(&q.d)));
         let mut keys: Vec<((i64, i64), i64)> = b.found.into_iter().collect();
         keys.sort_unstable();
         let mut nodes = Vec::with_capacity(keys.len() + 1);
@@ -386,6 +423,7 @@ impl Mesh {
             adj,
             a,
             b: b_node,
+            left_out,
         })
     }
 

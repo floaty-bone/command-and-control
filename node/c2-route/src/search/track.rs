@@ -110,8 +110,9 @@ pub fn run(r: &Request, settings: &Settings, budget_ms: f64) -> Track {
     params.terrain_sample = params.terrain_sample.max(sp / 8.0);
     params.lateral_spacing = sp;
     params.fine_spacing = sp;
-    // Levels twice as far apart: the wind changes slowly with height, and the tube has every level.
+    // Levels twice the band step apart: the wind changes slowly with height, and the tube has every level.
     params.band_step *= 2.0;
+    params.cruise_step = params.band_step;
     let win = window(r.settings, r.model, r.depart_ms);
     let tube = Tube::straight(frame.length, w);
     let mut out = Track {

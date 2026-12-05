@@ -1,16 +1,9 @@
 import type { AlertLevel } from '../data/alerts'
 import type { ZoneKind } from '../data/zones'
-import { ALERT_VAR } from '../lib/tokens'
+import { ALERT_VAR, ZONE_KIND_COLOR } from '../lib/tokens'
 
-// The map's zone line styles in miniature (MapView's zoneStyle): keep-in solid, keep-out dashed,
-// watch dotted, loiter dash-dot. White like the map, or the alert's colour while it's alerting.
-const DASH: Record<ZoneKind, string | undefined> = {
-  keepIn: undefined,
-  keepOut: '2 1',
-  watch: '1 1',
-  loiter: '3 1 1 1',
-}
-
+// The map's zone in miniature: a faint square of the kind's colour with a hairline edge (MapView's zones), the edge
+// in the alert's colour while it's alerting.
 export default function ZoneGlyph({ kind, level }: { kind: ZoneKind; level: AlertLevel | null }) {
   // A 1px square on half-pixel edges, so it lands on whole pixels like the rest of the indicators.
   return (
@@ -20,8 +13,7 @@ export default function ZoneGlyph({ kind, level }: { kind: ZoneKind; level: Aler
         y="1.5"
         width="9"
         height="9"
-        strokeDasharray={DASH[kind]}
-        style={{ stroke: level ? ALERT_VAR[level] : 'var(--text-secondary)' }}
+        style={{ stroke: level ? ALERT_VAR[level] : ZONE_KIND_COLOR[kind], fill: ZONE_KIND_COLOR[kind], fillOpacity: 0.15 }}
       />
     </svg>
   )
