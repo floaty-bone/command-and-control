@@ -38,16 +38,16 @@ quick-xml = { version = "0.42.0", optional = true }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
 csv = { version = "1", optional = true }
 flate2 = { version = "1", optional = true }
-grib = { optional = true, version = "0.20.3", default-features = false, features = ["ccsds-unpack-with-rust-aec", "jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate"] }
+grib = { optional = true, version = "0.21.0", default-features = false, features = ["ccsds-unpack-with-rust-aec", "jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate"] }
 c2-wx = { path = "../c2-wx" }
 c2-route = { path = "../c2-route" }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
 md-5 = { version = "0.11.0", optional = true }
 sha2 = "0.11.1"
-toml = "0.9"
+toml = "1.2"
 time = { version = "0.3.55", features = ["parsing"] }
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "process", "io-util", "io-std"] }
 tokio-rustls = { optional = true, version = "0.26.6", default-features = false }
@@ -56,12 +56,12 @@ tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 webpki-roots = { version = "1.0.11", optional = true }
 zenoh = { version = "1.10.1", default-features = false, features = ["transport_tcp", "transport_tls", "unstable"] }
-netcdf-reader = { version = "0.12", optional = true }
-png = "0.17"
+netcdf-reader = { version = "0.13", optional = true }
+png = "0.18"
 tiff = { version = "0.11", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_Security"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_Security"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
